@@ -369,4 +369,28 @@ describe('message markers', () => {
     };
     expect(await jumpToMessage(screen, codex, 'ok', 1, new AbortController().signal)).toBe('found');
   });
+
+  it.each(['  Explain this quote:', '  Fix'])(
+    'does not replace a task starting with "%s" with a later quoted heading',
+    async (first) => {
+      const pages = [
+        ['› SessionHub instructions:', '  Example', '  More instructions'],
+        ['', '  SessionHub task:', first],
+        [first, '  SessionHub task:', '  Fix it'],
+      ];
+      let page = 2;
+      const screen = {
+        send: async (key: string) => {
+          if (key === 'end') page = 2;
+          if (key === 'page') page = Math.max(0, page - 1);
+          if (key === 'pageDown' || key === 'down') page = Math.min(2, page + 1);
+          return pages[page]!.map((text) => ({ text, background: 'grey' }));
+        },
+      };
+      expect(await jumpToMessage(screen, codex, 'Fix it', 0, new AbortController().signal)).toBe(
+        'missing',
+      );
+      expect(page).toBe(2);
+    },
+  );
 });

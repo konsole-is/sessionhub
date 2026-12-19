@@ -24,13 +24,23 @@ import type { SideChoice } from './side.ts';
 import { SpeechContext } from '../speech/useSpeech.tsx';
 import { TerminalView, type SideActions } from './TerminalView.tsx';
 
-/** What each terminal shows, as an agent that draws on the second screen. */
-const agentScreen = vi.hoisted(() => ({ rows: [] as string[] }));
+/** What the agent shows in full-screen mode or normal scrollback. */
+const agentScreen = vi.hoisted(() => ({
+  rows: [] as string[],
+  type: 'alternate',
+  scrollToLine: vi.fn(),
+  scrollToBottom: vi.fn(),
+}));
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
     buffer = {
       active: {
-        type: 'alternate',
+        get type() {
+          return agentScreen.type;
+        },
+        get length() {
+          return agentScreen.rows.length;
+        },
         viewportY: 0,
         getLine: (y: number) => ({
           translateToString: () => agentScreen.rows[y],
@@ -39,6 +49,8 @@ vi.mock('@xterm/xterm', () => ({
       },
       onBufferChange() {},
     };
+    scrollToLine = agentScreen.scrollToLine;
+    scrollToBottom = agentScreen.scrollToBottom;
     get rows() {
       return agentScreen.rows.length;
     }
@@ -206,6 +218,9 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(1000);
 });
 afterEach(() => {
+  agentScreen.type = 'alternate';
+  agentScreen.scrollToLine.mockClear();
+  agentScreen.scrollToBottom.mockClear();
   vi.restoreAllMocks();
   localStorage.clear();
 });
@@ -682,6 +697,36 @@ describe('TerminalView side column', () => {
       expect(screen.getByRole('button', message)).toHaveAttribute('aria-current', 'true');
       sends('s1');
       await waitFor(() => expect(screen.queryByRole('button', back)).toBeNull());
+    });
+
+    it('sends no extra keys after a completed full-screen Codex jump', async () => {
+      agentScreen.rows = ['Welcome', '› Fix the restore', '', 'Done.'];
+      const { sends, sent } = await openActivity({
+        history: { ...history, messageMark: '› ', scrollback: true },
+      });
+      await userEvent.click(screen.getByRole('button', message));
+      await screen.findByRole('button', back);
+      sends('s1');
+      await waitFor(() => expect(screen.queryByRole('button', back)).toBeNull());
+      expect(sent).toEqual(['END']);
+    });
+
+    it('returns completed scrollback jumps to live output for a saved prompt', async () => {
+      agentScreen.type = 'normal';
+      agentScreen.rows = ['› Fix the restore', '', 'Done.'];
+      const { sends, sent } = await openActivity({
+        history: { ...history, messageMark: '› ', scrollback: true },
+      });
+      await userEvent.click(screen.getByRole('button', message));
+      await screen.findByRole('button', back);
+      expect(agentScreen.scrollToLine).toHaveBeenCalledOnce();
+      sends('child');
+      expect(await screen.findByText(/And now/)).toBeInTheDocument();
+      expect(agentScreen.scrollToBottom).not.toHaveBeenCalled();
+      sends('s1');
+      await waitFor(() => expect(screen.queryByRole('button', back)).toBeNull());
+      expect(agentScreen.scrollToBottom).toHaveBeenCalledOnce();
+      expect(sent).toEqual([]);
     });
 
     it('stays when the owner sends a message to a session below this one', async () => {

@@ -198,13 +198,27 @@ export async function jumpToMessage(
         sawTask = false;
       }
     }
-    if (still >= STILL || page >= MAX_PAGES || (insideLaunch && heading === 0)) {
+    const taskMismatch =
+      insideLaunch &&
+      launch &&
+      heading >= 0 &&
+      !wanted.start.startsWith(messageAt(rows, heading, history.messageMark, launch.task));
+    if (still >= STILL || page >= MAX_PAGES || (insideLaunch && heading === 0) || taskMismatch) {
       await screen.send(history.toEnd);
       return 'missing';
     }
     let keys = history.pageUp;
     if (insideLaunch) keys = heading < 0 && launch ? launch.pageDown : history.down;
     const next = conversation(await screen.send(keys), history);
+    if (insideLaunch && launch && heading >= 0) {
+      // A later heading may be part of the task itself.
+      const now = heading - movedDown(next, rows, history);
+      if (next[now]?.text.trimEnd() !== launch.task) {
+        if (signal.aborted) return 'stopped';
+        await screen.send(history.toEnd);
+        return 'missing';
+      }
+    }
     still = sameTop(rows, next) ? still + 1 : 0;
     if (passed !== null) {
       passed += movedDown(rows, next, history);

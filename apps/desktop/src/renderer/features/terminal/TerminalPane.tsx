@@ -60,7 +60,7 @@ export interface TerminalHandle {
    */
   jumpTo(history: TerminalHistory, text: string, newer: number): Promise<JumpResult>;
   /** Stops a jump, and scrolls the agent to the bottom of its conversation. */
-  toLatest(history: TerminalHistory): void;
+  toLatest(history: TerminalHistory, mode?: 'scrollbackOnly'): void;
 }
 
 /** How long the agent can take to start to draw, in milliseconds. */
@@ -155,7 +155,7 @@ export function TerminalPane({
         const screen = historyScreen(term, terminalId, stop);
         return jumpToMessage(screen, history, text, newer, stop.signal);
       },
-      toLatest: (history) => {
+      toLatest: (history, mode) => {
         jump.current?.abort();
         const term = terminal.current;
         if (!term) return;
@@ -163,6 +163,7 @@ export function TerminalPane({
           if (history.scrollback) term.scrollToBottom();
           return;
         }
+        if (mode === 'scrollbackOnly') return;
         void request('terminals.write', { terminalId, data: history.toEnd }).catch(() => {});
       },
     }),
