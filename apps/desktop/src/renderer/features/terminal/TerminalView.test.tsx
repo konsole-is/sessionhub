@@ -762,12 +762,12 @@ describe('TerminalView side column', () => {
       expect(screen.queryByRole('button', back)).toBeNull();
     });
 
-    it('says that the terminal no longer has the message', async () => {
+    it('reports a failed lookup without claiming the message is gone', async () => {
       agentScreen.rows = ['Welcome', 'Nothing here'];
       await openActivity({ history });
       await userEvent.click(screen.getByRole('button', message));
       expect(
-        await screen.findByText('This message is no longer in the terminal.', undefined, {
+        await screen.findByText('Couldn’t find this message in the terminal.', undefined, {
           timeout: 4000,
         }),
       ).toBeInTheDocument();

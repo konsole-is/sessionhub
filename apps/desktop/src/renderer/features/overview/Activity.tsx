@@ -125,7 +125,7 @@ export function Activity({
                 )}
                 {at && jump?.missing && (
                   <p className={styles.gone} role="status">
-                    This message is no longer in the terminal.
+                    Couldn’t find this message in the terminal.
                   </p>
                 )}
               </li>
