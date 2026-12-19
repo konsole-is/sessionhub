@@ -1,7 +1,10 @@
-import { itemKey, type PullRequestRef, type PullRequestState } from '../code-host.ts';
+import { itemKey, type PullRequestRef, type PullRequestHead } from '../code-host.ts';
 import { GraphqlError, stateOf, type GraphqlRunner, type StateNode } from './pull-requests.ts';
 
-type Result = Record<string, { pullRequest: StateNode | null } | null>;
+type Result = Record<
+  string,
+  { pullRequest: (StateNode & { headRefOid: string | null }) | null } | null
+>;
 
 /**
  * The state of each pull request `refs`, by `itemKey`, with one GraphQL query. A pull request
@@ -10,12 +13,12 @@ type Result = Record<string, { pullRequest: StateNode | null } | null>;
 export async function pullRequestStates(
   graphql: GraphqlRunner,
   refs: PullRequestRef[],
-): Promise<Map<string, PullRequestState>> {
-  const states = new Map<string, PullRequestState>();
+): Promise<Map<string, PullRequestHead>> {
+  const states = new Map<string, PullRequestHead>();
   if (refs.length === 0) return states;
   const parts = refs.map(
     (ref, index) =>
-      `pr${index}: repository(owner: ${JSON.stringify(ref.owner)}, name: ${JSON.stringify(ref.repo)}) { pullRequest(number: ${ref.number}) { state isDraft } }`,
+      `pr${index}: repository(owner: ${JSON.stringify(ref.owner)}, name: ${JSON.stringify(ref.repo)}) { pullRequest(number: ${ref.number}) { state isDraft headRefOid } }`,
   );
   let data: Result;
   try {
@@ -26,7 +29,7 @@ export async function pullRequestStates(
   }
   refs.forEach((ref, index) => {
     const node = data[`pr${index}`]?.pullRequest;
-    if (node) states.set(itemKey(ref), stateOf(node));
+    if (node) states.set(itemKey(ref), { state: stateOf(node), headRefOid: node.headRefOid });
   });
   return states;
 }

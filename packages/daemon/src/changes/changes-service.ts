@@ -21,7 +21,7 @@ import {
   currentBranch,
   headCommit,
   mergeBase,
-  git,
+  diffCommitsText,
   diffText,
   filesOnRef,
   generatedByAttributes,
@@ -32,7 +32,7 @@ import {
   untrackedFiles,
   type Base,
 } from '../git/git.ts';
-import { slugOf } from '../hosts/code-host.ts';
+import { slugOf, type PullRequestHead } from '../hosts/code-host.ts';
 import { matchRemote, parsePullRequestUrl } from '../hosts/links.ts';
 import type {
   CoverageRecord,
@@ -421,23 +421,21 @@ export class ChangesService {
   }
 
   /** For a clean checkout, whether Changes has work outside the session's pull request. */
-  async hasOutstandingChanges(sessionId: string, root: string): Promise<boolean> {
+  async hasOutstandingChanges(
+    sessionId: string,
+    root: string,
+    current: ReadonlyMap<string, PullRequestHead>,
+  ): Promise<boolean> {
     const found = await folderPullRequest(this.store, sessionId, root);
-    // The done check handles the pull request itself, including a merge since the last poll.
-    const tracked = found?.pr.headRefOid;
+    const latest = found?.pr.state === 'merged' ? found.pr : found && current.get(found.url);
+    const tracked = latest?.state === 'merged' ? latest.headRefOid : null;
+    let baseline: string | null = null;
     if (tracked && /^[0-9a-f]{40,64}$/.test(tracked)) {
       const head = await headCommit(root);
       if (tracked === head) return false;
-      if (head && (await mergeBase(root, tracked, head)) === tracked) {
-        const trees = await git(root, ['rev-parse', `${tracked}^{tree}`, `${head}^{tree}`]);
-        const [before, after] = trees.trim().split('\n');
-        if (before === after) return false;
-        // A squash merge leaves the old merge base behind. A later revert can match it exactly.
-        const base = await resolveBase(root, found.pr.baseRefName);
-        if (!base.commit || (await mergeBase(root, tracked, base.commit)) !== tracked) return true;
-      }
+      if (head && (await mergeBase(root, tracked, head)) === tracked) baseline = tracked;
     }
-    const { files, landed } = await this.comparison(root, found, true);
+    const { files, landed } = await this.comparison(root, found, true, baseline);
     return files.some((file) => !landed.has(file.path));
   }
 
@@ -445,16 +443,27 @@ export class ChangesService {
     root: string,
     found: Awaited<ReturnType<typeof folderPullRequest>>,
     committed = false,
+    baseline: string | null = null,
   ) {
     const prBase = found?.pr.baseRefName;
-    const { base, files } = await this.workspaceDiff(
+    const { base, files: all } = await this.workspaceDiff(
       root,
       found && prBase ? { branch: prBase, slug: found.slug } : null,
     );
+    // A squash merge leaves the old merge base behind. A later revert can match it exactly.
+    const afterSquash =
+      baseline &&
+      (!base.ref || !base.commit || (await mergeBase(root, baseline, base.commit)) !== baseline)
+        ? baseline
+        : null;
+    const files = afterSquash
+      ? parseDiff((await diffCommitsText(root, afterSquash, 'HEAD')).text)
+      : all;
     const landed = base.tip
-      ? await filesOnRef(root, base.tip, files, base.mirror, base.commit, committed).catch(
-          () => new Set<string>(),
-        )
+      ? await filesOnRef(root, base.tip, files, base.mirror, base.commit, {
+          committed,
+          afterSquash,
+        }).catch(() => new Set<string>())
       : new Set<string>();
     return { base, files, landed };
   }

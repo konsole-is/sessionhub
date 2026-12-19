@@ -321,6 +321,17 @@ describe('filesOnRef', () => {
     },
   );
 
+  it('uses the index mode when Git ignores filesystem modes', async () => {
+    const { dir, git } = repo();
+    git('config', 'core.filemode', 'false');
+    git('update-index', '--chmod=+x', 'base.txt');
+    git('commit', '-qm', 'executable');
+    const files = [{ path: 'base.txt', status: 'modified' }];
+    expect(await filesOnRef(dir, 'main', files)).toEqual(new Set(['base.txt']));
+    git('update-index', '--chmod=-x', 'base.txt');
+    expect(await filesOnRef(dir, 'main', files)).toEqual(new Set());
+  });
+
   it('reads the mode as git does, from the execute bit of the owner', async () => {
     const { dir, git } = repo();
     commit(git, dir, 'a.txt', 'one\ntwo\nthree\nfour\nfive\nsix\nseven\n');

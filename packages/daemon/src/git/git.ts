@@ -847,14 +847,12 @@ async function treeEntries(
 }
 
 /**
- * The changed files whose state in the working tree `ref` already has: the same mode and content,
- * or no file for a deletion. With `since`, a file also counts
- * when a first-parent commit of `ref` after `since` had that state, so a later change on
- * `ref` does not hide work that landed. With `since`, a modified text file at the same path
- * and with the same mode also counts when `git merge-file` of the working file into the
- * copy on `ref`, with the copy at `since` as base, reports no conflict and leaves that copy
- * unchanged. For a clean checkout, `committed` reads modes and object IDs from HEAD, including
- * gitlinks and executable bits that the filesystem cannot represent. Empty when git cannot read `ref`.
+ * Files with the same mode and content on `ref`, or absent there for deletions. Empty when
+ * git cannot read `ref`. With `since`, a state in later first-parent history also counts,
+ * as does a text edit that merges into the same path and mode on `ref` without changing it.
+ * For a clean checkout, `committed` reads modes and object IDs from HEAD, including gitlinks.
+ * When comparing work after a squash merge, pass the merged PR head as `afterSquash`.
+ * The edit then starts at that head and must have evidence in the history after `since`.
  */
 export async function filesOnRef(
   root: string,
@@ -862,7 +860,10 @@ export async function filesOnRef(
   files: LandedCandidate[],
   mirror: string | null = null,
   since: string | null = null,
-  committed = false,
+  {
+    committed = false,
+    afterSquash = null,
+  }: { committed?: boolean; afterSquash?: string | null } = {},
 ): Promise<Set<string>> {
   const landed = new Set<string>();
   if (files.length === 0) return landed;
@@ -899,6 +900,27 @@ export async function filesOnRef(
       if (hash) working.set(file.path, blobHash(readlinkSync(full, 'buffer'), hash.length));
     }
   }
+  if (regular.length && (await tryGit(root, ['config', '--bool', 'core.filemode'])) === 'false') {
+    for (let index = 0; index < regular.length; index += 500) {
+      const entries = await gitRecords(
+        root,
+        [
+          '--literal-pathspecs',
+          'ls-files',
+          '--stage',
+          '-z',
+          '--',
+          ...regular.slice(index, index + 500),
+        ],
+        () => true,
+      );
+      for (const entry of entries) {
+        const mode = entry.slice(0, 6);
+        if (mode === '100644' || mode === '100755')
+          modeHere.set(entry.slice(entry.indexOf('\t') + 1), mode);
+      }
+    }
+  }
   const env = committed || regular.length > 0 ? await withoutRepoFilters(root) : undefined;
   for (let index = 0; index < regular.length; index += 500) {
     const chunk = regular.slice(index, index + 500);
@@ -916,7 +938,8 @@ export async function filesOnRef(
         : working.has(file.path) &&
           modeHere.get(file.path) === modeOnRef.get(file.path) &&
           working.get(file.path) === onRef.get(file.path);
-    if (same) landed.add(file.path);
+    // A stale base can still have the pre-merge content of a file reverted after a squash.
+    if (same && !afterSquash) landed.add(file.path);
     else if (file.status === 'deleted' || working.has(file.path)) pending.push(file);
   }
   if (since && pending.length > 0) {
@@ -937,7 +960,9 @@ export async function filesOnRef(
       )
         continue;
       if (file.oldPath && file.oldPath !== file.path) continue;
-      if (await holdsChange(root, since, file.path, hash, env)) landed.add(file.path);
+      if (afterSquash && !history.has(file.path)) continue;
+      if (await holdsChange(root, afterSquash ?? since, file.path, hash, env))
+        landed.add(file.path);
     }
   }
   return landed;

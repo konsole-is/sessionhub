@@ -21,7 +21,7 @@ import {
   type ItemRead,
   type PullRequestRef,
   type PullRequestSnapshot,
-  type PullRequestState,
+  type PullRequestHead,
 } from '../hosts/code-host.ts';
 import { repoKey } from '../hosts/links.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
@@ -177,8 +177,8 @@ export class ReviewService {
    * be read gives no entry. A rate limit of the host holds for this read and for the polls. When
    * a state is new, a poll of the session starts in the background.
    */
-  async pullRequestStates(sessionId: string): Promise<Map<string, PullRequestState>> {
-    const states = new Map<string, PullRequestState>();
+  async pullRequestStates(sessionId: string): Promise<Map<string, PullRequestHead>> {
+    const states = new Map<string, PullRequestHead>();
     if (!this.config().hosts.github.enabled) return states;
     const open = this.store.trackedPullRequests().flatMap((tracked) => {
       const ref = tracked.sessionId === sessionId ? this.hosts.parseUrl(tracked.url) : null;
@@ -193,10 +193,10 @@ export class ReviewService {
       try {
         const found = await host.pullRequestStates(asked.map(({ ref }) => ref));
         for (const { url, ref, last } of asked) {
-          const state = found.get(itemKey(ref));
-          if (!state) continue;
-          states.set(url, state);
-          if (state !== last) changed = true;
+          const snapshot = found.get(itemKey(ref));
+          if (!snapshot) continue;
+          states.set(url, snapshot);
+          if (snapshot.state !== last) changed = true;
         }
       } catch (error) {
         if (error instanceof RateLimitError) {

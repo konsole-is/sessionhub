@@ -1213,8 +1213,11 @@ describe('end_turn done', () => {
 
   it('accepts a merged pull request head but checks later commits on its branch', async () => {
     const { url, status } = openPr('open', 1);
-    const { store, tools } = setup({ pullRequestStates: async () => new Map([[url, 'merged']]) });
     const { dir, git } = committedWork();
+    const headRefOid = git(dir, 'rev-parse', 'HEAD');
+    const { store, tools } = setup({
+      pullRequestStates: async () => new Map([[url, { state: 'merged', headRefOid }]]),
+    });
     git(dir, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
     store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
     const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url });
@@ -1224,6 +1227,43 @@ describe('end_turn done', () => {
     writeFileSync(join(dir, 'base.txt'), 'later\n');
     git(dir, 'commit', '-qam', 'later');
     await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
+  });
+
+  it('does not credit a checkout dropped by a force push before merge', async () => {
+    const { dir, git } = committedWork();
+    const { url, status } = openPr('open', 1);
+    const merged = git(dir, 'rev-parse', 'main');
+    const { store, tools } = setup({
+      pullRequestStates: async () => new Map([[url, { state: 'merged', headRefOid: merged }]]),
+    });
+    git(dir, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url });
+    store.setPullRequest(id, 'PR', { ...status, headRefOid: git(dir, 'rev-parse', 'HEAD') });
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
+  });
+
+  it('recognizes a second squash merge after a tracked squash merge', async () => {
+    const { store, tools } = setup();
+    const { dir, git } = committedWork();
+    git(dir, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    const { url, status } = openPr('merged', 1);
+    const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url });
+    store.setPullRequest(id, 'PR', { ...status, headRefOid: git(dir, 'rev-parse', 'HEAD') });
+    const squash = () => {
+      git(dir, 'checkout', '-q', 'main');
+      git(dir, 'merge', '--squash', '-X', 'theirs', 'feat/a');
+      git(dir, 'commit', '-qm', 'squash');
+      git(dir, 'checkout', '-q', 'feat/a');
+    };
+    squash();
+    writeFileSync(join(dir, 'base.txt'), 'second\n');
+    git(dir, 'commit', '-qam', 'second change');
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
+    squash();
+    await tools.call(caller, 'end_turn', report);
+    expect(store.getSession('a')!.done).not.toBeNull();
   });
 
   it('checks a revert against the squash-merged head even with a stale local base', async () => {
@@ -1600,7 +1640,7 @@ describe('end_turn done', () => {
     const { store, tools } = setup({
       pullRequestStates: async (sessionId) => {
         asked.push(sessionId);
-        return new Map([[url, 'merged']]);
+        return new Map([[url, { state: 'merged' }]]);
       },
     });
     store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
@@ -1616,7 +1656,7 @@ describe('end_turn done', () => {
     const { store, tools } = setup({
       pullRequestStates: async () => {
         store.setPullRequest(id, 'PR', openPr('merged', 1).status);
-        return new Map([[url, 'open']]);
+        return new Map([[url, { state: 'open' }]]);
       },
     });
     store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
@@ -1632,8 +1672,8 @@ describe('end_turn done', () => {
     const { store, tools } = setup({
       pullRequestStates: async () =>
         new Map([
-          [url, 'open'],
-          [unread, 'draft'],
+          [url, { state: 'open' }],
+          [unread, { state: 'draft' }],
         ]),
     });
     store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));

@@ -15,7 +15,7 @@ import { readRegularFile, readRegularFileAsync } from '../fs/regular-file.ts';
 import { detectFormat, parseCoverage } from '../coverage/parse.ts';
 import { addedLines } from '../git/diff-parser.ts';
 import { gitEntryAbove, repoFiles } from '../git/git.ts';
-import type { PullRequestState } from '../hosts/code-host.ts';
+import type { PullRequestHead } from '../hosts/code-host.ts';
 import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../notifier.ts';
 import { PROMPT_LIMIT_BYTES, type SessionService } from '../sessions/session-service.ts';
 import type { ThreadService } from '../sessions/thread-service.ts';
@@ -49,7 +49,7 @@ export interface McpToolsOptions {
    * The states that the code hosts give now for the unmerged pull requests of the session, by URL.
    * The check of "done" uses the stored state of a pull request without an entry.
    */
-  pullRequestStates?: (sessionId: string) => Promise<Map<string, PullRequestState>>;
+  pullRequestStates?: (sessionId: string) => Promise<Map<string, PullRequestHead>>;
   /**
    * Stores the proposals of a review session in order with the other changes of its review.
    * Without it, `propose_review_comments` stores them at once.
@@ -301,15 +301,15 @@ export class McpTools {
    * after a merge, before the next poll. Empty when the code hosts do not answer in time.
    * Never rejects.
    */
-  private async currentStates(sessionId: string): Promise<Map<string, PullRequestState>> {
+  private async currentStates(sessionId: string): Promise<Map<string, PullRequestHead>> {
     let timer: NodeJS.Timeout | undefined;
-    const late = new Promise<Map<string, PullRequestState>>((resolve) => {
+    const late = new Promise<Map<string, PullRequestHead>>((resolve) => {
       timer = setTimeout(() => resolve(new Map()), STATES_MS);
       timer.unref();
     });
     const states = this.pullRequestStates(sessionId).catch((error: Error) => {
       process.stderr.write(`read of pull request states failed: ${error.message}\n`);
-      return new Map<string, PullRequestState>();
+      return new Map<string, PullRequestHead>();
     });
     return Promise.race([states, late]).finally(() => clearTimeout(timer));
   }

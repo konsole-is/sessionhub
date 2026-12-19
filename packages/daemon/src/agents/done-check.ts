@@ -4,7 +4,7 @@ import type { ChangesService } from '../changes/changes-service.ts';
 import { gitRecords, uncommittedFilesOrFail } from '../git/git.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { isBelow, realPath } from '../fs/folders.ts';
-import type { PullRequestState } from '../hosts/code-host.ts';
+import type { PullRequestHead } from '../hosts/code-host.ts';
 
 /**
  * How long git may take for one folder. The MCP client gives up on a call after 120
@@ -40,7 +40,7 @@ export async function findDoneBlockers(
   session: SessionRecord,
   gitRoots: string[],
   missing: string[] = [],
-  states: Promise<ReadonlyMap<string, PullRequestState>> = Promise.resolve(new Map()),
+  states: Promise<ReadonlyMap<string, PullRequestHead>> = Promise.resolve(new Map()),
 ): Promise<DoneBlocker[]> {
   // A submodule can also be a folder of the session: each folder is checked once. The walk
   // goes into the submodules of submodules too.
@@ -61,7 +61,7 @@ export async function findDoneBlockers(
         files.length === 0 &&
         roots.has(root) &&
         !session.review &&
-        (await changes.hasOutstandingChanges(session.id, root));
+        (await changes.hasOutstandingChanges(session.id, root, await states));
       return { files, outstanding };
     } catch {
       return null;
@@ -101,7 +101,7 @@ export async function findDoneBlockers(
     if (pr.sessionId !== session.id) continue;
     const stored = pr.pr?.state;
     // A poll can store a merge after the code host gave the states.
-    const state = stored === 'merged' ? stored : (current.get(pr.url) ?? stored);
+    const state = stored === 'merged' ? stored : (current.get(pr.url)?.state ?? stored);
     if (state !== 'merged')
       items.push({
         key: pr.url,

@@ -1197,7 +1197,9 @@ describe('ReviewService.pullRequestStates', () => {
     });
     const polling = reviews.poll(true);
     host.answer = () => prRead({ state: 'MERGED' });
-    expect(await reviews.pullRequestStates('s')).toEqual(new Map([[url(5), 'merged']]));
+    expect(await reviews.pullRequestStates('s')).toEqual(
+      new Map([[url(5), { state: 'merged', headRefOid: 'c3' }]]),
+    );
     gate.resolve();
     await polling;
   });
@@ -1215,7 +1217,9 @@ describe('ReviewService.pullRequestStates', () => {
   it('starts no poll when no state changed', async () => {
     const { host, reviews } = await statesSetup([5]);
     const polls = host.reads.length;
-    expect(await reviews.pullRequestStates('s')).toEqual(new Map([[url(5), 'open']]));
+    expect(await reviews.pullRequestStates('s')).toEqual(
+      new Map([[url(5), { state: 'open', headRefOid: 'c3' }]]),
+    );
     expect(host.reads).toHaveLength(polls);
   });
 
