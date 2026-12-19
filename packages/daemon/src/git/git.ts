@@ -998,7 +998,12 @@ export async function filesOnRef(
     }
   }
   const pending: LandedCandidate[] = [];
+  const present = new Set(
+    files.filter((file) => file.status !== 'deleted').map((file) => file.path),
+  );
   for (const file of files) {
+    // Git splits a type change into a deletion and an addition. Only the replacement counts.
+    if (file.status === 'deleted' && present.has(file.path)) continue;
     if (file.oldPath && file.oldPath !== file.path && onRef.has(file.oldPath)) continue;
     const same =
       file.status === 'deleted'

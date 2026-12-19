@@ -1426,6 +1426,33 @@ describe('end_turn done', () => {
     await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
   });
 
+  it('requires the symlink replacement even if main deleted and restored the file', async () => {
+    const { store, tools } = setup();
+    const { dir, git } = testRepo();
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    git(dir, 'config', 'core.symlinks', 'false');
+    git(dir, 'branch', 'feature');
+    git(dir, 'rm', '-q', 'base.txt');
+    git(dir, 'commit', '-qm', 'delete');
+    const deletion = git(dir, 'rev-parse', 'HEAD');
+    git(dir, 'revert', '--no-edit', deletion);
+    const restored = git(dir, 'rev-parse', 'HEAD');
+    git(dir, 'switch', '-q', 'feature');
+    writeFileSync(join(dir, 'base.txt'), 'target.txt');
+    const blob = git(dir, 'hash-object', '-w', 'base.txt');
+    git(dir, 'update-index', '--cacheinfo', '120000', blob, 'base.txt');
+    git(dir, 'commit', '-qm', 'replace file with link');
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
+    git(dir, 'branch', '-f', 'main', deletion);
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
+    git(dir, 'branch', '-f', 'main', restored);
+    git(dir, 'switch', '-q', 'main');
+    git(dir, 'cherry-pick', 'feature');
+    git(dir, 'switch', '-q', 'feature');
+    await tools.call(caller, 'end_turn', report);
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
   it('blocks an executable bit change even when git ignores filesystem modes', async () => {
     const { store, tools } = setup();
     const { dir, git } = testRepo();
