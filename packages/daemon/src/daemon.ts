@@ -338,9 +338,11 @@ export class Daemon {
     // database, so nothing may write to it before this point.
     await this.server.listen(this.paths);
     this.startedAt = Date.now();
-    // Spooled events are older than this start, so recovery has the last word.
-    this.drainSpool();
+    // Before the terminals reopen, hooks cannot change the state of a hosted session.
+    const stopped = new Set<string>();
+    this.drainSpool(stopped);
     const interrupted = this.sessions.recoverAfterStart();
+    for (const id of stopped) interrupted.delete(id);
     for (const session of this.store.listSessions()) {
       if (this.sessions.isCodexSession(session) && session.needsReopen)
         collectTranscriptReplies(this.store, session, null, 'codex');
@@ -429,9 +431,15 @@ export class Daemon {
   }
 
   /** Hook events that a hook spools while the daemon cannot answer it, such as during a restart. */
-  private drainSpool(): void {
+  private drainSpool(stopped?: Set<string>): void {
     try {
-      drainSpool(this.paths.spool, (event) => this.handleHook(event, true));
+      drainSpool(this.paths.spool, (event) => {
+        const session = this.handleHook(event, true);
+        if (!stopped || !session || session.outside) return;
+        if (event.event === 'UserPromptSubmit') stopped.delete(session.id);
+        else if (['Stop', 'Interrupt', 'PermissionRequest'].includes(event.event))
+          stopped.add(session.id);
+      });
     } catch (error) {
       process.stderr.write(`could not read the spool: ${(error as Error).message}\n`);
     }

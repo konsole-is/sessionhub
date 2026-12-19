@@ -2274,6 +2274,7 @@ describe('daemon over its socket', () => {
     const recover = async (
       state: 'idle' | 'working' | 'waiting' | 'needs_you',
       agent: 'claude' | 'codex' | null = 'claude',
+      spooled: string[] = [],
     ) => {
       const command = agent === 'codex' ? `${fakeCodex(home)} ${fakeAgent}` : fakeAgentCommand;
       if (agent)
@@ -2284,7 +2285,18 @@ describe('daemon over its socket', () => {
         });
       const { session } = await startSession();
       daemon.store.updateSession(session.id, { state, agentSessionId: 'original' });
-      await restartDaemon(undefined, { spoolDrainMs: 100 });
+      await restartDaemon(
+        () => {
+          if (!spooled.length) return;
+          const events = spooled.map((event) =>
+            JSON.stringify(
+              hookEvent(event, { session_id: 'original' }, { sessionEnv: session.id }),
+            ),
+          );
+          writeFileSync(paths.spool, events.join('\n') + '\n');
+        },
+        { spoolDrainMs: 100 },
+      );
       await waitFor(() => daemon.sessions.agentRunning(session.id));
       const terminal = daemon.sessions.agentTerminal(session.id)!;
       const output = () => daemon.host.buffer(terminal.id);
@@ -2436,6 +2448,21 @@ describe('daemon over its socket', () => {
         expect(await messages()).toHaveLength(0);
       },
     );
+
+    it.each(['Stop', 'Interrupt', 'PermissionRequest'])(
+      'skips a continuation when startup replays %s',
+      async (event) => {
+        const { hook, messages } = await recover('working', 'claude', [event]);
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(0);
+      },
+    );
+
+    it('continues a later turn when startup replays its prompt after a stop', async () => {
+      const { hook, messages } = await recover('working', 'claude', ['Stop', 'UserPromptSubmit']);
+      await hook('SessionStart', 'original');
+      expect(await messages()).toHaveLength(1);
+    });
   });
 
   it('resumes a live session on its own after a restart, and does not end it', async () => {
