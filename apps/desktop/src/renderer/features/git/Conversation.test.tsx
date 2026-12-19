@@ -224,7 +224,7 @@ describe('Conversation', () => {
     );
     await user.click(within(entry('erin commented')).getByRole('button', { name: 'Mark as read' }));
     await user.click(
-      within(entry('src/export.ts lines 10-12')).getByRole('button', { name: 'Open in Changes' }),
+      within(entry('src/export.ts lines 10-12')).getByRole('button', { name: 'View in Changes' }),
     );
     await waitFor(() => expect(calls).toHaveLength(2));
     expect(calls).toEqual([
@@ -234,10 +234,30 @@ describe('Conversation', () => {
     expect(onOpenInChanges).toHaveBeenCalledWith('https://github.com/acme/widgets/pull/5', 'T1');
   });
 
-  it('offers no Open in Changes once the pull request is merged', async () => {
+  it('opens the exact auto-fixed thread from its heading even when two threads share a line', async () => {
+    const user = userEvent.setup();
+    const { onOpenInChanges } = show(
+      item({
+        pullRequest: pullRequestDetail({
+          threads: [
+            thread,
+            { ...thread, id: 'T2', resolved: true, comments: [comment('C3', 'Rename it.', 40)] },
+          ],
+        }),
+        autoFixed: [{ id: 'C3', threadId: 'T2', at: 50 }],
+      }),
+    );
+    await openConversation();
+    await user.click(filter('Auto-fixed'));
+    const heading = headerOf(entry('src/export.ts lines 10-12'));
+    await user.click(within(heading).getByRole('button', { name: 'View in Changes' }));
+    expect(onOpenInChanges).toHaveBeenCalledWith('https://github.com/acme/widgets/pull/5', 'T2');
+  });
+
+  it('offers no View in Changes once the pull request is merged', async () => {
     show(item({ pullRequest: { ...item().pullRequest!, state: 'merged' } }));
     await openConversation();
-    expect(screen.queryByRole('button', { name: 'Open in Changes' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'View in Changes' })).not.toBeInTheDocument();
   });
 
   it('posts a reply to a comment, and keeps the text with the error when the post fails', async () => {
