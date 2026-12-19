@@ -1908,6 +1908,48 @@ describe('daemon over its socket', () => {
       return daemon.host.buffer(terminal!.id);
     };
 
+    it('keeps one scrollback flag from the Codex model on start and resume', async () => {
+      const command = `${fakeCodex(home)} ${fakeAgent}`;
+      await setConfig({
+        agents: {
+          codex: {
+            command,
+            resume: `${command} resume {id}`,
+            model: '--no-alt-screen --model {model}',
+          },
+        },
+      });
+      const session = await client.request('sessions.create', {
+        cwd: repo,
+        agent: 'codex',
+        model: 'test',
+      });
+      expect(await agentArgs(session.id)).toContain(
+        'args: ["--no-alt-screen","--model","test","--no-daemon"]',
+      );
+      await client.request('sessions.stop', { sessionId: session.id });
+      daemon.store.updateSession(session.id, { agentSessionId: 'native' });
+      await client.request('sessions.reopen', { sessionId: session.id });
+      expect(oneLine(await agentArgs(session.id))).toContain(
+        'args: ["resume","native","--no-alt-screen","--model","test","--no-daemon"]',
+      );
+    });
+
+    it('keeps one scrollback flag from the Codex prompt before the quoted separator', async () => {
+      const command = `${fakeCodex(home)} ${fakeAgent}`;
+      await setConfig({
+        agents: { codex: { command, resume: null, prompt: '--no-alt-screen "--" {prompt}' } },
+      });
+      const session = await client.request('sessions.create', {
+        cwd: repo,
+        agent: 'codex',
+        prompt: 'Hello there.',
+      });
+      const output = oneLine(await agentArgs(session.id));
+      expect(output).toContain('args: ["--no-alt-screen","--no-daemon","--","');
+      expect(output).toContain('Hello there."]');
+    });
+
     it('starts the child of spawn_session with the model that the parent chose', async () => {
       await setConfig({ agents: fakeWithModel() });
       const parent = await client.request('sessions.create', { cwd: repo });

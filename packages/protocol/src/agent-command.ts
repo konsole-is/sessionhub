@@ -68,7 +68,7 @@ export function codexCommand(command: string) {
 export function codexArguments(command: string): string[] | null {
   const start = codexCommand(command).argumentsAt;
   if (start === undefined) return null;
-  return splitWords(command.slice(start, argumentsEnd(command, start)), true);
+  return agentArguments(command, start).words;
 }
 
 export function claudeCommand(command: string) {
@@ -82,29 +82,59 @@ export function claudeCommand(command: string) {
 export function addAgentArguments(command: string, words: string): string {
   const codex = codexCommand(command);
   const start = (codex.matches ? codex : claudeCommand(command)).argumentsAt;
-  const end = start === undefined ? command.length : argumentsEnd(command, start);
+  const end = start === undefined ? command.length : agentArguments(command, start).end;
   if (!words || end === command.length) return command + words;
   return `${command.slice(0, end).trimEnd()}${words} ${command.slice(end)}`;
 }
 
-/** The index in `command` where the arguments that start at `from` end. */
-function argumentsEnd(command: string, from: number): number {
-  let quote: string | null = null;
-  let depth = 0;
-  for (let i = from; i < command.length; i++) {
+/** Literal arguments and the point where new options can still be inserted. */
+function agentArguments(command: string, from: number) {
+  const words: string[] = [];
+  let target = false;
+  let i = from;
+  while (i < command.length) {
     const char = command[i]!;
-    if (char === '\\' && quote !== "'") i++;
-    else if (quote) quote = char === quote ? null : quote;
-    else if (`"'\``.includes(char)) quote = char;
-    else if (char === '(') depth++;
-    else if (char === ')') depth--;
-    else if (depth === 0) {
-      const startsWord = i === from || /\s/.test(command[i - 1]!);
-      if (startsWord && (char === '#' || /^--(?=\s|$)/.test(command.slice(i, i + 3)))) return i;
-      if (endsCommand(command, i)) return i;
+    if (char === '#' || endsCommand(command, i)) break;
+    if (/\s/.test(char)) {
+      i++;
+      continue;
     }
+    if (char === '>' || char === '<' || (char === '&' && command[i + 1] === '>')) {
+      const redirect = /^(?:&>>?|>>?|<<?)[&|]?/.exec(command.slice(i))!;
+      i += redirect[0].length;
+      target = true;
+      continue;
+    }
+    const start = i;
+    let quote: string | null = null;
+    let depth = 0;
+    let dynamic = false;
+    for (; i < command.length; i++) {
+      const c = command[i]!;
+      if (c === '\\' && quote !== "'") i++;
+      else if (quote) quote = c === quote ? null : quote;
+      else if (c === '"' || c === "'" || c === '`') {
+        quote = c;
+        if (c === '`') dynamic = true;
+      } else if (c === '(') {
+        depth++;
+        dynamic = true;
+      } else if (c === ')' && depth) depth--;
+      else if (
+        !depth &&
+        (/\s|[<>]/.test(c) || endsCommand(command, i) || (c === '&' && command[i + 1] === '>'))
+      )
+        break;
+    }
+    const raw = command.slice(start, i);
+    if (!target && !dynamic && !(/^\d+$/.test(raw) && /[<>]/.test(command[i] ?? ''))) {
+      const word = splitWords(raw, true)[0];
+      if (word === '--') return { words, end: start };
+      if (word !== undefined) words.push(word);
+    }
+    target = false;
   }
-  return command.length;
+  return { words, end: i };
 }
 
 function agentCommand(command: string, agent: string, variable: string) {

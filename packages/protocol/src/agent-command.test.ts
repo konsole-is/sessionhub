@@ -37,6 +37,9 @@ it('ignores agent names in option values before the executable', () => {
 it.each([
   ['codex', 'codex --new'],
   ['exec codex --profile "a # b" # work', 'exec codex --profile "a # b" --new # work'],
+  ['codex "--" --remote', 'codex --new "--" --remote'],
+  ["codex '--'; echo", "codex --new '--'; echo"],
+  ['codex -->out', 'codex --new -->out'],
   ['codex -- fix', 'codex --new -- fix'],
   ['codex --profile a#b 2>&1 | tee log', 'codex --profile a#b 2>&1 --new | tee log'],
   ['claude --model $(cat m | head -1); echo', 'claude --model $(cat m | head -1) --new ; echo'],

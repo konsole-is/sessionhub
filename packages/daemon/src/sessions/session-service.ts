@@ -473,11 +473,11 @@ export class SessionService {
         /(["']?)\{prompt\}\1/g,
         '"$SESSIONHUB_PROMPT"',
       );
-      const command = addAgentArguments(
+      const command = this.launchCommand(
+        record.id,
         agentConfig.command,
-        (model !== null && template !== undefined ? modelArgs(template) : '') +
-          this.launchArgs(record.id, agentConfig.command) +
-          (prompt ? ` ${promptArgs}` : ''),
+        model !== null && template !== undefined ? modelArgs(template) : '',
+        prompt ? ` ${promptArgs}` : '',
       );
       await this.startAgentTerminal(now, command, {
         ...(prompt ? this.promptEnv(prompt) : {}),
@@ -1042,10 +1042,10 @@ export class SessionService {
       });
       await this.startAgentTerminal(
         this.get(sessionId),
-        addAgentArguments(
+        this.launchCommand(
+          sessionId,
           resume,
-          (model !== null && template !== undefined ? modelArgs(template) : '') +
-            this.launchArgs(sessionId, resume),
+          model !== null && template !== undefined ? modelArgs(template) : '',
         ),
         {
           ...(model !== null ? { SESSIONHUB_MODEL: model } : {}),
@@ -1898,19 +1898,18 @@ export class SessionService {
     return ` ${instructions.args(file).map(shellQuote).join(' ')}`;
   }
 
-  /**
-   * The words, with a space before them, that the start or resume command `command` of the
-   * session gets: its instructions, the words that let its hooks tell their session, and for a
-   * worktree of untrusted code the words that keep its agent from running a command that the
-   * code configures.
-   */
-  private launchArgs(sessionId: string, command: string): string {
+  private launchCommand(sessionId: string, command: string, model: string, prompt = ''): string {
     const instructions = this.instructionArgs(sessionId, command);
     const untrusted = this.inUntrustedCode(this.get(sessionId).cwd)
       ? (instructionsFor(command)?.untrustedCodeArgs(this.cliCommand) ?? [])
       : [];
-    const words = [...untrusted, ...codexLaunchArgs(command)];
-    return instructions + words.map((word) => ` ${shellQuote(word)}`).join('');
+    const assembled = addAgentArguments(
+      command,
+      model + instructions + untrusted.map((word) => ` ${shellQuote(word)}`).join('') + prompt,
+    );
+    const flags = codexLaunchArgs(assembled);
+    if (!flags.length) return assembled;
+    return addAgentArguments(assembled, flags.map((word) => ` ${shellQuote(word)}`).join(''));
   }
 
   private requireIsolatedLaunch(
