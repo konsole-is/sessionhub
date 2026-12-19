@@ -121,18 +121,35 @@ describe('GithubHost.pullRequestStates', () => {
       return {
         pr0: { pullRequest: { state: 'OPEN', isDraft: false } },
         pr1: { pullRequest: { state: 'OPEN', isDraft: true } },
-        pr2: { pullRequest: { state: 'MERGED', isDraft: false } },
+        pr2: {
+          pullRequest: {
+            state: 'MERGED',
+            isDraft: false,
+            headRefName: 'feat/a',
+            baseRefName: 'main',
+            headRefOid: 'final',
+            mergeCommit: { oid: 'landed' },
+          },
+        },
         pr3: { pullRequest: { state: 'CLOSED', isDraft: true } },
       };
     });
     const refs = [1, 2, 3, 4].map((number) => ref(number, 'pr'));
     expect([...(await host.pullRequestStates(refs)).values()]).toEqual([
-      'open',
-      'draft',
-      'merged',
-      'closed',
+      { state: 'open' },
+      { state: 'draft' },
+      {
+        state: 'merged',
+        headRefName: 'feat/a',
+        baseRefName: 'main',
+        headRefOid: 'final',
+        mergeCommitOid: 'landed',
+      },
+      { state: 'closed' },
     ]);
     expect(queries).toHaveLength(1);
+    expect(queries[0]).toContain('headRefName baseRefName headRefOid');
+    expect(queries[0]).toContain('mergeCommit { oid }');
     expect(queries[0]).not.toMatch(/reviewThreads|comments/);
   });
 
@@ -144,7 +161,7 @@ describe('GithubHost.pullRequestStates', () => {
       });
     });
     expect(await host.pullRequestStates([ref(1, 'pr'), ref(2, 'pr')])).toEqual(
-      new Map([['github:acme/widgets#2', 'merged']]),
+      new Map([['github:acme/widgets#2', { state: 'merged' }]]),
     );
   });
 
