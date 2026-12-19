@@ -614,4 +614,114 @@ describe('message markers', () => {
     ).toBe('found');
     expect(top).toBe(3);
   });
+
+  it.each([
+    ['ok', 0, 'found', 0],
+    ['ok', 1, 'missing', 7],
+    ['ok\ndo it', 0, 'found', 3],
+  ] as const)(
+    'checks a clipped ordinary prompt before matching %s with %i newer',
+    async (text, newer, result, expectedTop) => {
+      const lines = [
+        '› ok',
+        '',
+        'Older reply',
+        'More',
+        'Output',
+        '',
+        '› ok',
+        '  do it',
+        '',
+        'Newer reply',
+        'Done',
+      ];
+      let top = 7;
+      const screen = {
+        send: async (key: string) => {
+          if (key === 'end') top = 7;
+          if (key === 'page') top = Math.max(0, top - 4);
+          return lines.slice(top, top + 4).map(plain);
+        },
+      };
+      expect(await jumpToMessage(screen, codex, text, newer, new AbortController().signal)).toBe(
+        result,
+      );
+      expect(top).toBe(expectedTop);
+    },
+  );
+
+  it('joins overlapping screens through the end of an ordinary Codex prompt', async () => {
+    const lines = [
+      'Before',
+      '› Repair',
+      '  the',
+      '  queue',
+      '  and',
+      '  keep',
+      '  logging',
+      '',
+      'Done',
+    ];
+    let top = 6;
+    const screen = {
+      send: async (key: string) => {
+        if (key === 'end') top = 6;
+        if (key === 'page') top = Math.max(0, top - 2);
+        return [...lines.slice(top, top + 3), '', '• Working', '', ' ↓ Bottom · esc'].map(plain);
+      },
+    };
+    expect(
+      await jumpToMessage(
+        screen,
+        codex,
+        'Repair the queue and keep logging',
+        0,
+        new AbortController().signal,
+      ),
+    ).toBe('found');
+    expect(top).toBe(0);
+  });
+
+  it('reads past the Codex progress footer when the first two pages do not overlap', async () => {
+    const screen = {
+      send: async (key: string) =>
+        (key === 'end'
+          ? ['  do it', '', 'Answer']
+          : ['Earlier', '', '› ok', '', '◦ Working (2s •…', '', ' ↓ Bottom · esc']
+        ).map(plain),
+    };
+    expect(await jumpToMessage(screen, codex, 'ok', 0, new AbortController().signal)).toBe(
+      'missing',
+    );
+    expect(await jumpToMessage(screen, codex, 'ok do it', 0, new AbortController().signal)).toBe(
+      'found',
+    );
+  });
+
+  it('keeps an older prompt when only its first line repeats within the page', async () => {
+    const screen = {
+      send: async (key: string) =>
+        (key === 'end'
+          ? ['› ok', '  do it', '', 'Answer']
+          : ['Before', '› ok', '', 'Earlier reply']
+        ).map(plain),
+    };
+    expect(await jumpToMessage(screen, codex, 'ok', 0, new AbortController().signal)).toBe('found');
+  });
+
+  it('counts an overlapping multiline prompt only once across three pages', async () => {
+    const lines = ['Before', 'More', '› ok', '  do it', '', 'Answer', 'Done'];
+    let top = 3;
+    const screen = {
+      send: async (key: string) => {
+        if (key === 'end') top = 3;
+        if (key === 'page') top = Math.max(0, top - 1);
+        return lines.slice(top, top + 4).map(plain);
+      },
+    };
+    expect(await jumpToMessage(screen, codex, 'ok do it', 1, new AbortController().signal)).toBe(
+      'missing',
+    );
+    expect(top).toBe(3);
+  });
 });

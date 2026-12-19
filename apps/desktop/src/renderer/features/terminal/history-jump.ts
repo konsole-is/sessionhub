@@ -174,6 +174,46 @@ function movedDown(from: ScreenRow[], to: ScreenRow[], history: TerminalHistory)
   return best.by;
 }
 
+function newPromptRows(next: ScreenRow[], previous: ScreenRow[]): ScreenRow[] {
+  // Codex can put its progress indicator and scroll hint between adjacent pages.
+  let end = next.length;
+  if (next.at(-1)?.text.trimStart().startsWith('↓ Bottom')) {
+    end--;
+    if (
+      !next[end - 1]?.text.trim() &&
+      /^[•◦] Working/.test(next[end - 2]?.text.trimStart() ?? '')
+    ) {
+      end -= 2;
+      if (!next[end - 1]?.text.trim()) end--;
+    }
+  }
+
+  for (let y = 1; y < end; y++) {
+    const overlap = next.slice(y, end);
+    if (
+      overlap.some((row) => row.text.trim()) &&
+      overlap.every(
+        (row, i) => row.text === previous[i]?.text && row.background === previous[i]?.background,
+      )
+    ) {
+      return next.slice(0, y);
+    }
+  }
+  return next.slice(0, end);
+}
+
+function appendContinuation(page: ScreenRow[], previous: ScreenRow[], mark: string) {
+  // Keep the continuation until the first boundary or enough text to rule out an exact match.
+  let length = 0;
+  for (const row of previous) {
+    if (!continuesMessage(row, previous[0]!.background, mark)) break;
+    page.push(row);
+    length += squash(row.text).length;
+    if (length > START) break;
+  }
+  return page;
+}
+
 const sameTop = (a: ScreenRow[], b: ScreenRow[]) =>
   a.slice(0, Math.ceil(a.length / 2)).every(({ text }, y) => text === b[y]?.text);
 
@@ -191,6 +231,7 @@ export async function jumpToMessage(
 ): Promise<JumpResult> {
   const wanted = wantedOf(text);
   let rows = conversation(await screen.send(history.toEnd), history);
+  let promptRows = rows;
   let toPass = newer;
   let sawTask = false;
   let insideLaunch = false;
@@ -203,7 +244,7 @@ export async function jumpToMessage(
     // The agent can keep a copy of a message on the top row, which is not the message.
     const firstRow = atTop || history.launchTask ? 0 : 1;
     // The launch task is the oldest prompt. Only try it after skipping newer messages.
-    const prompts = insideLaunch ? [] : matches(rows, history, wanted);
+    const prompts = insideLaunch ? [] : matches(promptRows, history, wanted);
     for (const row of prompts.reverse()) {
       if (row < firstRow || (passed !== null && row >= passed)) continue;
       if (toPass === 0) return moveNearTop(screen, history, wanted, row, rows, signal);
@@ -238,9 +279,17 @@ export async function jumpToMessage(
     const keys = insideLaunch && launch ? launch.pageDown : history.pageUp;
     const next = conversation(await screen.send(keys), history);
     still = sameTop(rows, next) ? still + 1 : 0;
-    if (passed !== null) {
-      passed += movedDown(rows, next, history);
-      if (passed >= next.length) passed = null;
+    if (launch && !insideLaunch) {
+      if (!still || movedDown(rows, next, history)) {
+        promptRows = appendContinuation(newPromptRows(next, rows), promptRows, history.messageMark);
+        passed = null;
+      }
+    } else {
+      promptRows = next;
+      if (passed !== null) {
+        passed += movedDown(rows, next, history);
+        if (passed >= next.length) passed = null;
+      }
     }
     rows = next;
   }
