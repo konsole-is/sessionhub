@@ -131,9 +131,13 @@ export function useSpeechController(): SpeechController {
         if (run.ended) return;
         await speech.start(config.speech.model);
         // A release that came just before the engine took audio left a run open there.
-        if (run.ended) return void speech.cancel().catch(ignore);
+        if (run.ended) {
+          if (!current.current) void speech.cancel().catch(ignore);
+          return;
+        }
         const recorder = await openRecorder(
           (samples) => {
+            if (run.ended || run.stage === 'transcribing') return;
             speech.pushAudio(samples);
             run.samples += samples.length;
           },
@@ -145,7 +149,7 @@ export function useSpeechController(): SpeechController {
         );
         if (run.ended) {
           recorder.close();
-          return void speech.cancel().catch(ignore);
+          return;
         }
         run.recorder = recorder;
         if (run.heard) showListening(run);

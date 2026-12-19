@@ -581,7 +581,7 @@ export class ThreadService {
         .messages.filter((m) => m.author === 'agent')
         .at(-1)!;
       // A request that the owner sends while the answer posts starts a fix of its own.
-      if (resolve) this.posting.set(threadId, reply.id);
+      if (resolve && !this.posting.has(threadId)) this.posting.set(threadId, reply.id);
       const newer = () => this.posting.get(threadId) !== reply.id;
       try {
         if (entry !== 'conflict') await this.reviews.postReply(reply.id);

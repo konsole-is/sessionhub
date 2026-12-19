@@ -1030,6 +1030,31 @@ describe('ThreadService.ask from the Git tab', () => {
     expect(store.getThread(thread.id)).toMatchObject({ fix: true, resolved: false });
   });
 
+  it('keeps the host resolved when two completion reports overlap', async () => {
+    const { threads, reopen, github, store, queries } = withItem([{ id: 'A' }], ['A']);
+    reopen('A');
+    const thread = await threads.ask({
+      key: KEY,
+      sessionId: 'A',
+      entry: { kind: 'thread', id: 'T1' },
+      body: '',
+      fix: true,
+    });
+    let release = () => {};
+    github.holdOnly = '{ resolveReviewThread';
+    github.hold = new Promise((resolve) => (release = resolve));
+    const first = threads.agentReply('A', thread.id, 'Renamed.', true);
+    await vi.waitFor(() =>
+      expect(store.getThread(thread.id)!.messages.at(-1)!.postedToHost).toBe(true),
+    );
+    github.hold = null;
+    await threads.agentReply('A', thread.id, 'Also verified.', true);
+    release();
+    await first;
+    expect(queries.join(' ')).not.toContain('unresolveReviewThread');
+    expect(store.getThread(thread.id)).toMatchObject({ fix: false, resolved: true });
+  });
+
   it('opens the thread again for a request that the owner sent while it resolved', async () => {
     const { threads, reopen, github, store, queries } = withItem([{ id: 'A' }], ['A']);
     reopen('A');
