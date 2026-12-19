@@ -195,6 +195,29 @@ describe('resolveBase', () => {
 });
 
 describe('filesOnRef', () => {
+  it('checks committed edits outside a sparse checkout against the base', async () => {
+    const { dir, git } = repo();
+    const path = 'lines.txt';
+    const original = 'one\ntwo\nthree\nfour\nfive\nsix\nseven\n';
+    commit(git, dir, path, original);
+    const since = git('rev-parse', 'HEAD');
+    git('switch', '-qc', 'feature');
+    const partial = original.replace('one', 'ONE');
+    commit(git, dir, path, partial);
+    git('switch', '-q', 'main');
+    commit(git, dir, path, partial.replace('seven', 'SEVEN'));
+    git('switch', '-q', 'feature');
+    git('sparse-checkout', 'set', '--no-cone', '/base.txt');
+    expect(existsSync(join(dir, path))).toBe(false);
+    const check = () =>
+      filesOnRef(dir, 'main', [{ path, status: 'modified' }], null, since, { committed: true });
+    expect(await check()).toEqual(new Set([path]));
+    git('sparse-checkout', 'disable');
+    commit(git, dir, path, partial.replace('four', 'FOUR'));
+    git('sparse-checkout', 'set', '--no-cone', '/base.txt');
+    expect(await check()).toEqual(new Set());
+  });
+
   it('checks the squash tree in a blobless mirror after the base advances', async () => {
     const { dir, git } = repo();
     git('switch', '-qc', 'feature');

@@ -1307,6 +1307,24 @@ describe('end_turn done', () => {
     await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
   });
 
+  it('uses local ancestry for an older merged snapshot when the host gives no answer', async () => {
+    const { store, tools } = setup({ pullRequestStates: async () => new Map() });
+    const { dir, git } = committedWork();
+    git(dir, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    const { url, status } = openPr('merged', 1);
+    const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url });
+    const headRefOid = git(dir, 'rev-parse', 'HEAD');
+    store.setPullRequest(id, 'PR', { ...status, headRefOid });
+    git(dir, 'branch', '-f', 'main', headRefOid);
+    writeFileSync(join(dir, 'base.txt'), 'later\n');
+    git(dir, 'commit', '-qam', 'later');
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
+    git(dir, 'branch', '-f', 'main', 'HEAD');
+    await tools.call(caller, 'end_turn', report);
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
   it('recognizes a second squash merge after a tracked squash merge', async () => {
     const { store, tools } = setup();
     const { dir, git } = committedWork();

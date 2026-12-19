@@ -984,7 +984,16 @@ export async function filesOnRef(
       )
         continue;
       if (file.oldPath && file.oldPath !== file.path) continue;
-      if (await holdsChange(root, afterSquash ?? since, file.path, hash, readEnv))
+      if (
+        await holdsChange(
+          root,
+          afterSquash ?? since,
+          file.path,
+          hash,
+          readEnv,
+          committed ? working.get(file.path) : undefined,
+        )
+      )
         landed.add(file.path);
     }
   }
@@ -992,11 +1001,10 @@ export async function filesOnRef(
 }
 
 /**
- * True when the blob `hash` holds each change that the working file at `path` made since
- * `since`, so that a merge of the working file into it changes nothing. A squash merge
- * gives such a blob when the base branch changed other lines of the file too. False when
- * git cannot read the blob. `env` must disable repository filters and make the mirror
- * objects available when the tip comes from a mirror.
+ * True when applying the edits since `since` to `hash` leaves its text unchanged.
+ * Supply `committedHash` for committed work, including paths outside a sparse checkout.
+ * Otherwise compare the working file with checkout conversions applied to both blobs.
+ * Disable repository filters in `env` and include the mirror objects for a mirrored tip.
  */
 async function holdsChange(
   root: string,
@@ -1004,23 +1012,34 @@ async function holdsChange(
   path: string,
   hash: string,
   env: NodeJS.ProcessEnv | undefined,
+  committedHash: string | undefined,
 ): Promise<boolean> {
-  // The blobs go through the conversions of a checkout, such as eol=crlf, so that all
-  // three inputs of the merge have the form of the working file.
-  const base = await gitBytes(root, ['cat-file', '--filters', `${since}:${path}`], env);
-  const theirs = await gitBytes(root, ['cat-file', '--filters', `--path=${path}`, hash], env);
+  const read = (object: string) =>
+    gitBytes(
+      root,
+      committedHash
+        ? ['cat-file', 'blob', object]
+        : ['cat-file', '--filters', `--path=${path}`, object],
+      env,
+    );
+  const base = await read(`${since}:${path}`);
+  const theirs = await read(hash);
   if (!base || !theirs || base.includes(0) || theirs.includes(0)) return false;
+  const ours = committedHash ? await read(committedHash) : null;
+  if (committedHash && (!ours || ours.includes(0))) return false;
   const dir = mkdtempSync(join(tmpdir(), 'sessionhub-merge-'));
   try {
     writeFileSync(join(dir, 'base'), base);
     writeFileSync(join(dir, 'theirs'), theirs);
+    const source = ours ? join(dir, 'ours') : join(root, path);
+    if (ours) writeFileSync(source, ours);
     const merged = await gitBytes(dir, [
       'merge-file',
       '-p',
       '-q',
       join(dir, 'theirs'),
       join(dir, 'base'),
-      join(root, path),
+      source,
     ]);
     return merged !== null && merged.equals(theirs);
   } finally {

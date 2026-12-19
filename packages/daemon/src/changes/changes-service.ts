@@ -477,13 +477,14 @@ export class ChangesService {
       found && prBase ? { branch: prBase, slug: found.slug } : null,
     );
     // A squash merge leaves the old merge base behind. A later revert can match it exactly.
+    const boundary = mergeCommit ?? baseline;
     const afterSquash =
       baseline &&
-      (!mergeCommit ||
-        !/^[0-9a-f]{40,64}$/.test(mergeCommit) ||
+      (!boundary ||
+        !/^[0-9a-f]{40,64}$/.test(boundary) ||
         !base.ref ||
         !base.commit ||
-        (await mergeBase(root, mergeCommit, base.commit)) !== mergeCommit)
+        (await mergeBase(root, boundary, base.commit)) !== boundary)
         ? baseline
         : null;
     const files = afterSquash
