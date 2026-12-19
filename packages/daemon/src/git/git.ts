@@ -660,9 +660,29 @@ export async function fetchBranch(
   const url = urls[0]!;
   const mirror = mirrorFor(mirrors, slug);
   if (!mirror || matchFetchUrl(url)?.slug !== slug.toLowerCase()) return 'skipped';
+  return queueMirrorFetch(mirror, () => fetchIntoMirror(mirrors, mirror, url, branch));
+}
+
+async function queueMirrorFetch(
+  mirror: string,
+  fetch: () => Promise<FetchResult>,
+): Promise<FetchResult> {
   if ((backoff.get(mirror)?.until ?? 0) > Date.now()) return 'failed';
-  const run = (mirrorQueues.get(mirror) ?? Promise.resolve()).then(() =>
-    fetchIntoMirror(mirrors, mirror, url, branch),
+  const run = (mirrorQueues.get(mirror) ?? Promise.resolve()).then(
+    async (): Promise<FetchResult> => {
+      if ((backoff.get(mirror)?.until ?? 0) > Date.now()) return 'failed';
+      try {
+        const result = await fetch();
+        if (result === 'fetched') backoff.delete(mirror);
+        return result;
+      } catch (error) {
+        if (error instanceof GitTimeout) {
+          const wait = Math.min((backoff.get(mirror)?.wait ?? FIRST_BACKOFF / 2) * 2, MAX_BACKOFF);
+          backoff.set(mirror, { until: Date.now() + wait, wait });
+        }
+        return 'failed';
+      }
+    },
   );
   mirrorQueues.set(mirror, run);
   try {
@@ -722,7 +742,7 @@ async function fetchWithOwnConfig(
   gitDir: string,
   env: NodeJS.ProcessEnv,
   refspecs: string[],
-  options: { timeout: number; filter?: string; allowFile?: boolean },
+  options: { timeout: number; filter?: string; allowFile?: boolean; blobs?: string[] },
 ): Promise<void> {
   const configuredSsh = await git(gitDir, ['config', '--get', 'core.sshCommand'], undefined, env)
     .then((out) => out.trim())
@@ -755,11 +775,16 @@ async function fetchWithOwnConfig(
       '--no-tags',
       '--no-recurse-submodules',
       ...(options.filter ? [`--filter=${options.filter}`] : []),
+      ...(options.blobs ? ['--stdin', '--no-write-fetch-head'] : []),
       'origin',
       ...refspecs,
     ],
     gitDir,
-    { env, timeout: options.timeout },
+    {
+      env,
+      timeout: options.timeout,
+      ...(options.blobs ? { input: options.blobs.join('\n') + '\n' } : {}),
+    },
   );
 }
 
@@ -774,44 +799,64 @@ async function fetchIntoMirror(
   url: string,
   branch: string,
 ): Promise<FetchResult> {
-  // A fetch that waited behind one that timed out does not run either.
-  if ((backoff.get(mirror)?.until ?? 0) > Date.now()) return 'failed';
-  try {
-    makePrivateDir(mirrors);
-    mkdirSync(dirname(mirror), { recursive: true, mode: 0o700 });
-    // A second init only completes what a first one left undone.
-    await git(mirrors, ['init', '-q', '--bare', '--template=', '--object-format=sha1', mirror]);
-    // Only this daemon writes here, and fetches into one mirror wait in turn.
-    removeLeftovers(mirror);
-    const env = mirrorEnv(mirror, { GIT_TERMINAL_PROMPT: '0' });
-    const config = async (key: string, value: string) =>
-      git(mirror, ['config', key, value], undefined, env);
-    // The Changes view reads only commits and trees of the mirror, so blobs stay remote.
-    await config('core.repositoryformatversion', '1');
-    await config('extensions.partialClone', 'origin');
-    await config('remote.origin.url', url);
-    await config('remote.origin.promisor', 'true');
-    await config('remote.origin.partialclonefilter', 'blob:none');
-    const first = (await mirroredTip(mirror, branch)) === null;
-    await fetchWithOwnConfig(mirror, env, [branchRefspec(branch)], {
-      timeout: first ? 10 * 60_000 : 60_000,
-      filter: 'blob:none',
+  makePrivateDir(mirrors);
+  mkdirSync(dirname(mirror), { recursive: true, mode: 0o700 });
+  // A second init only completes what a first one left undone.
+  await git(mirrors, ['init', '-q', '--bare', '--template=', '--object-format=sha1', mirror]);
+  // Only this daemon writes here, and fetches into one mirror wait in turn.
+  removeLeftovers(mirror);
+  const env = mirrorEnv(mirror, { GIT_TERMINAL_PROMPT: '0' });
+  const config = async (key: string, value: string) =>
+    git(mirror, ['config', key, value], undefined, env);
+  // The branch fetch leaves file contents remote. Done can request individual blobs.
+  await config('core.repositoryformatversion', '1');
+  await config('extensions.partialClone', 'origin');
+  await config('remote.origin.url', url);
+  await config('remote.origin.promisor', 'true');
+  await config('remote.origin.partialclonefilter', 'blob:none');
+  const first = (await mirroredTip(mirror, branch)) === null;
+  await fetchWithOwnConfig(mirror, env, [branchRefspec(branch)], {
+    timeout: first ? 10 * 60_000 : 60_000,
+    filter: 'blob:none',
+  });
+  await git(mirror, ['-c', 'gc.autoDetach=false', 'gc', '--auto', '--quiet'], undefined, env).catch(
+    () => {},
+  );
+  return 'fetched';
+}
+
+async function fetchMissingBlobs(
+  root: string,
+  mirror: string,
+  hashes: string[],
+  env: NodeJS.ProcessEnv,
+) {
+  await queueMirrorFetch(mirror, async () => {
+    const checked = await runGit(
+      [...NO_REPO_COMMANDS, 'cat-file', '--batch-check=%(objectname)'],
+      root,
+      {
+        env,
+        input: [...new Set(hashes)].join('\n') + '\n',
+      },
+    );
+    const blobs = checked.split('\n').flatMap((line) => {
+      const match = /^([0-9a-f]{40}) missing$/.exec(line);
+      return match ? [match[1]!] : [];
     });
-    backoff.delete(mirror);
-    await git(
+    if (!blobs.length) return 'skipped';
+    const fetchEnv = mirrorEnv(mirror, { GIT_TERMINAL_PROMPT: '0' });
+    const origin = await tryGit(
       mirror,
-      ['-c', 'gc.autoDetach=false', 'gc', '--auto', '--quiet'],
-      undefined,
-      env,
-    ).catch(() => {});
+      ['config', '--local', '--get-all', 'remote.origin.url'],
+      fetchEnv,
+    );
+    const repo = origin && matchFetchUrl(origin);
+    if (!repo || mirrorFor(dirname(dirname(mirror)), repo.slug) !== mirror) return 'skipped';
+    removeLeftovers(mirror);
+    await fetchWithOwnConfig(mirror, fetchEnv, [], { timeout: 20000, blobs });
     return 'fetched';
-  } catch (error) {
-    if (error instanceof GitTimeout) {
-      const wait = Math.min((backoff.get(mirror)?.wait ?? FIRST_BACKOFF / 2) * 2, MAX_BACKOFF);
-      backoff.set(mirror, { until: Date.now() + wait, wait });
-    }
-    return 'failed';
-  }
+  });
 }
 
 export interface LandedCandidate {
@@ -987,15 +1032,25 @@ export async function filesOnRef(
         landed.add(file.path);
     }
     const readEnv = mirror ? withObjects(join(mirror, 'objects'), env) : env;
-    for (const file of pending) {
+    const candidates = pending.flatMap((file) => {
       const hash = onRef.get(file.path);
-      if (landed.has(file.path) || file.status !== 'modified' || !hash) continue;
+      if (landed.has(file.path) || file.status !== 'modified' || !hash) return [];
       if (
         !modeHere.get(file.path)?.startsWith('100') ||
         modeHere.get(file.path) !== modeOnRef.get(file.path)
       )
-        continue;
-      if (file.oldPath && file.oldPath !== file.path) continue;
+        return [];
+      if (file.oldPath && file.oldPath !== file.path) return [];
+      return [{ file, hash }];
+    });
+    if (committed && mirror && readEnv && candidates.length)
+      await fetchMissingBlobs(
+        root,
+        mirror,
+        candidates.map(({ hash }) => hash),
+        readEnv,
+      );
+    for (const { file, hash } of candidates) {
       if (
         await holdsChange(
           root,

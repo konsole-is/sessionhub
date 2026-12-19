@@ -940,6 +940,41 @@ describe('fetchBranch and the mirror', manyGitCommands, () => {
     return { remote, agent, mirrors, fetch };
   }
 
+  it('fetches only missing base blobs for committed partial matches into the mirror', async () => {
+    const { remote, agent, mirrors, fetch } = setupFetch();
+    const path = 'lines.txt';
+    const original = 'one\ntwo\nthree\nfour\nfive\nsix\nseven\n';
+    const partial = original.replace('one', 'ONE');
+    commit(remote.git, remote.dir, path, original);
+    const since = remote.git('rev-parse', 'HEAD');
+    agent.git('fetch', '-q', remote.dir, 'main');
+    agent.git('switch', '-qc', 'feature', since);
+    commit(agent.git, agent.dir, path, partial);
+    commit(remote.git, remote.dir, path, partial.replace('seven', 'SEVEN'));
+    const tip = remote.git('rev-parse', 'HEAD');
+    const blob = remote.git('rev-parse', 'HEAD:lines.txt');
+    const unrelated = remote.git('rev-parse', 'HEAD:f0.txt');
+    expect(await fetch()).toBe('fetched');
+    const before = stateOf(agent.dir);
+    const mirror = join(mirrors, 'acme', 'widgets.git');
+    const check = (committed: boolean) =>
+      filesOnRef(agent.dir, tip, [{ path, status: 'modified' }], mirror, since, { committed });
+    await withGlobalConfig('[core]\n\tsshCommand = false\n', async () => {
+      expect(await check(true)).toEqual(new Set());
+    });
+    const ssh = slashed(join(agent.dir, 'user-ssh.sh'));
+    await withGlobalConfig(`[core]\n\tsshCommand = ${ssh}\n`, async () => {
+      expect(await check(false)).toEqual(new Set());
+      expect(() => inMirror(mirrors, 'cat-file', '-e', blob)).toThrow();
+      expect(await check(true)).toEqual(new Set([path]));
+      expect(inMirror(mirrors, 'cat-file', '-t', blob)).toBe('blob');
+      expect(() => inMirror(mirrors, 'cat-file', '-e', unrelated)).toThrow();
+      expect(stateOf(agent.dir)).toBe(before);
+      commit(agent.git, agent.dir, path, partial.replace('four', 'FOUR'));
+      expect(await check(true)).toEqual(new Set());
+    });
+  });
+
   it('fetches commits and trees, but no blobs', async () => {
     const { remote, mirrors, fetch } = setupFetch();
     expect(await fetch()).toBe('fetched');
