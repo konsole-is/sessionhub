@@ -9,7 +9,7 @@ allowBuilds:
   esbuild: false
   # koffi loads its binary from a package for the system and CPU; its script only looks for it.
   koffi: false
-  # electron-builder pulls in the Windows installer tool; sessionhub ships no Windows build.
+  # electron-builder needs it only for a Squirrel installer. sessionhub ships an NSIS installer.
   electron-winstaller: false
 patchedDependencies:
   # On Windows, a closed terminal could end a program that has nothing to do with it.

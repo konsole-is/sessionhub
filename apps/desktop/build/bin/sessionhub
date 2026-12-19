@@ -24,7 +24,9 @@ self=$bin/$(basename "$self")
 resources=$(dirname "$bin")
 if [ -e "$resources/../sessionhub.exe" ]; then
   # Windows, where Claude Code starts the app without this file, so SESSIONHUB_CLI stays unset.
-  ELECTRON_RUN_AS_NODE=1 exec "$resources/../sessionhub.exe" "$resources/app/out/main/cli.js" "$@"
+  # Git Bash gives a program a Windows path, but not when the path has an apostrophe.
+  cli=$(cygpath -m "$resources/app/out/main/cli.js")
+  ELECTRON_RUN_AS_NODE=1 exec "$resources/../sessionhub.exe" "$cli" "$@"
 elif [ -x "$resources/../MacOS/sessionhub" ]; then
   app="$resources/../MacOS/sessionhub"
 else

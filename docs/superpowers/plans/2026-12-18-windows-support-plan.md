@@ -19,8 +19,8 @@
 | 3 Paths                            | #270  | `feat/windows-folder-paths`      | #281         | done  |
 | 4 Processes                        | #271  | `feat/windows-processes`         | #282         | done  |
 | 5 Git Bash sessions                | #272  | `feat/windows-git-bash-sessions` | #300         | done  |
-| 6 Claude Code and the command line | #273  | `feat/windows-claude-hooks`      |              | doing |
-| 7 Installer                        | #274  | `feat/windows-installer`         |              | next  |
+| 6 Claude Code and the command line | #273  | `feat/windows-claude-hooks`      | #302         | done  |
+| 7 Installer                        | #274  | `feat/windows-installer`         |              | doing |
 | 8 Documents                        | #275  | `docs/windows-support`           |              | next  |
 
 ## Global Constraints
@@ -144,9 +144,9 @@
 - Create: `apps/desktop/build/installer.nsh`
 - Modify: `electron-builder.yml`, `package.yml`, `release.yml`, `ci.yml` (`e2e-app`), `scripts/smoke-test-package.sh`
 
-- [ ] Build the installer, install it silently in CI, run the smoke test on the installed app, then install again with a running daemon.
-- [ ] Run the Playwright tests on Windows, and keep the screenshots as an artifact.
-- [ ] Publish the `.exe` in the release workflow.
+- [x] Build the installer, install it silently in CI, run the smoke test on the installed app, then install again with a running daemon.
+- [x] Run the Playwright tests on Windows, and keep the screenshots as an artifact.
+- [x] Publish the `.exe` in the release workflow.
 
 ### Task 8: Documents
 
