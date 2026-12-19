@@ -163,6 +163,7 @@ describe('Artifacts with a request of the agent', () => {
     const { rerender } = render(list(false));
     expect(scrolled).toEqual([]);
     rerender(list(true));
+    rerender(list(false));
     rerender(list(true, { ...asked }));
     expect(scrolled).toEqual([document.querySelector('[data-artifact="2"]')]);
   });

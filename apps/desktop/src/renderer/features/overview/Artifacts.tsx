@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { pathBelow, type Artifact, type ArtifactRequest, type Session } from '@sessionhub/protocol';
+import { changesQuery } from '../../api/queries.ts';
 import { bridge, request } from '../../api/bridge.ts';
 import { useKeyedAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
@@ -104,20 +105,27 @@ export function Artifacts({
   /** False while the list is mounted in a part of the window that does not show. */
   visible?: boolean;
 }) {
-  function open({ url, path, savedCopy }: Artifact) {
-    if (url) return void bridge().openUrl(url);
+  const pending = useRef(0);
+  useEffect(
+    () => () => {
+      pending.current++;
+    },
+    [visible, session?.id],
+  );
+  async function open({ url, path, savedCopy }: Artifact) {
+    const click = ++pending.current;
+    if (url) return bridge().openUrl(url);
     if (!path) return;
-    if (
-      session &&
-      !session.review &&
-      !savedCopy &&
-      onOpenFile &&
-      [session.cwd, ...session.workspaces].some((root) => pathBelow(root, path) !== null)
-    ) {
-      onOpenFile(path);
-    } else {
-      void bridge().openPath(path);
+    if (session && !session.review && !savedCopy && onOpenFile) {
+      const contains = (root: string) => pathBelow(root, path) !== null;
+      if ([session.cwd, ...session.workspaces].some(contains)) return onOpenFile(path);
+      const view = await changesQuery(session.id)
+        .queryFn()
+        .catch(() => null);
+      if (click !== pending.current) return;
+      if (view?.workspaces.some(({ root }) => contains(root))) return onOpenFile(path);
     }
+    return bridge().openPath(path);
   }
 
   const [filter, setFilter] = useState<ArtifactFilter>(readFilter);
@@ -141,13 +149,15 @@ export function Artifacts({
       setFilter('all');
   }
   const list = useRef<HTMLUListElement>(null);
+  const scrolled = useRef<number | null>(null);
   const firstAsked = asked?.artifactIds[0];
   useEffect(() => {
     // An element that does not show cannot scroll, so the scroll waits for the list to show.
-    if (!visible || asked?.id === undefined) return;
-    list.current
-      ?.querySelector(`[data-artifact="${firstAsked}"]`)
-      ?.scrollIntoView?.({ block: 'nearest' });
+    if (!visible || asked?.id === undefined || asked.id === scrolled.current) return;
+    const item = list.current?.querySelector(`[data-artifact="${firstAsked}"]`);
+    if (!item) return;
+    item.scrollIntoView?.({ block: 'nearest' });
+    scrolled.current = asked.id;
   }, [visible, asked?.id, firstAsked]);
   // Down and Up move between the links of the artifacts and their thread buttons.
   useArrowList(list, { items: '[data-artifact-link]' });
@@ -197,7 +207,7 @@ export function Artifacts({
                     data-artifact-link
                     onClick={(event) => {
                       event.preventDefault();
-                      open(artifact);
+                      void open(artifact);
                     }}
                   >
                     {artifact.title}

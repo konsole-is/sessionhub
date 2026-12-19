@@ -2177,18 +2177,48 @@ describe('App requests of the agent', () => {
     ).toBeInTheDocument();
   });
 
+  it('shows an unchanged artifact from a child worktree in Changes', async () => {
+    localStorage.setItem('sessionhub.lastSession', 's1');
+    const file: Artifact = {
+      ...pr,
+      sessionId: 'child',
+      kind: 'file',
+      title: 'Read me',
+      path: '/work/child/README',
+      url: null,
+      pr: null,
+    };
+    setup([session({ id: 's1' })], {
+      'overview.get': () => overviewOf({ artifacts: [file] }),
+      'changes.get': () =>
+        changesView({
+          workspaces: [
+            workspace(),
+            workspace({ root: '/work/child', sessionId: 'child', changes: [] }),
+          ],
+        }),
+      'files.read': ({ root, path }) => ({ content: root + '/' + path + ' contents' }),
+    });
+    const external = vi.spyOn(window.sessionhub!, 'openPath');
+    await userEvent.click(await screen.findByRole('link', { name: 'Read me' }));
+    expect(await screen.findByRole('tab', { name: 'Changes', selected: true })).toBeVisible();
+    expect(await screen.findByText('/work/child/README contents')).toBeVisible();
+    expect(external).not.toHaveBeenCalled();
+  });
+
   it('opens a file in a similarly named folder outside the session externally', async () => {
     localStorage.setItem('sessionhub.lastSession', 's1');
     const path = '/work/widgets-api-other/design.md';
     const file: Artifact = { ...pr, kind: 'file', title: 'Design', path, url: null, pr: null };
     setup([session({ id: 's1' })], {
+      'changes.get': () => changesView(),
       'overview.get': () => overviewOf({ artifacts: [file] }),
     });
     const external = vi.spyOn(window.sessionhub!, 'openPath');
     const user = userEvent.setup();
     await user.click(await screen.findByRole('tab', { name: 'Overview' }));
     await user.click(await screen.findByRole('link', { name: 'Design' }));
-    expect(external).toHaveBeenCalledWith(path);
+    await waitFor(() => expect(external).toHaveBeenCalledWith(path));
   });
 
   it('opens the artifacts of the Overview once, also after a switch to another tab', async () => {

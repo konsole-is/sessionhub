@@ -8,7 +8,7 @@ import type {
   Thread,
   Workspace,
 } from '@sessionhub/protocol';
-import { keys, useChanges } from '../../api/queries.ts';
+import { keys, useChanges, useFile } from '../../api/queries.ts';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { WidthResizer, useStoredWidth, type WidthBounds } from '../../components/WidthResizer.tsx';
 import { basename } from '../../components/format.ts';
@@ -107,6 +107,20 @@ const FILE_LIST_WIDTH: WidthBounds = { min: 200, max: 640, default: 300 };
 /** Remembers the width of the file list for the next time the view opens. */
 const FILE_LIST_WIDTH_KEY = 'sessionhub.changesFileListWidth';
 
+function FilePreview({
+  workspace,
+  path,
+  visible,
+}: {
+  workspace: Workspace;
+  path: string;
+  visible: boolean;
+}) {
+  const { data, error } = useFile(workspace.sessionId, workspace.root, path, visible);
+  if (error) return <ErrorText error={error.message} />;
+  return data == null || data.includes('\0') ? null : <pre className={styles.preview}>{data}</pre>;
+}
+
 /** What the session changed, grouped as it explained it, with comments and tests. */
 export function ChangesView({
   sessionId,
@@ -124,7 +138,7 @@ export function ChangesView({
   const { data: view, error, isStale, isFetching } = useChanges(sessionId, visible);
   const queryClient = useQueryClient();
   const [fileListWidth, setFileListWidth] = useStoredWidth(FILE_LIST_WIDTH_KEY, FILE_LIST_WIDTH);
-  const [selected, setSelected] = useState<FileRef | null>(null);
+  const [selected, setSelected] = useState<(FileRef & { preview?: boolean }) | null>(null);
   const [mode, setMode] = useState<ViewMode>('diff');
   const [testPath, setTestPath] = useState<string | null>(null);
   const [focusedThread, setFocusedThread] = useState<number | null>(null);
@@ -154,7 +168,7 @@ export function ChangesView({
     const file = focus.path ? fileAt(view, focus.path) : null;
     const thread = focus.path ? null : findFocusedThread(view.threads, focus);
     if (file) {
-      setSelected(file);
+      setSelected({ ...file, preview: true });
       setTestPath(null);
       setFocusedThread(null);
       setScrollTarget(focus.line !== undefined ? { line: focus.line } : null);
@@ -275,13 +289,14 @@ export function ChangesView({
       />
     );
   } else if (ref) {
-    // A comment on a file that has no changes any more.
+    const workspace = selected?.preview && view.workspaces.find((item) => item.root === ref.root);
     main = (
       <article className={styles.file}>
         <div className={styles.fileHeader}>
           <code className={styles.filePath}>{ref.path}</code>
         </div>
         <p className={styles.muted}>This file has no changes now.</p>
+        {workspace && <FilePreview workspace={workspace} path={ref.path} visible={visible} />}
         {threadsOf(ref.root, ref.path).map((thread) => (
           <ThreadBlock key={thread.id} thread={thread} focused={thread.id === focusedThread} />
         ))}
