@@ -115,7 +115,7 @@ function ansiQuote(line: string, start: number) {
 function shellWord(line: string, start: number, shell: string) {
   const closers: string[] = [];
   let word = '';
-  let escapedAt = -1;
+  let position: 'command' | 'argument' | 'inside' = 'command';
   let i = start;
   for (; i < line.length; i++) {
     const c = line[i]!;
@@ -123,19 +123,20 @@ function shellWord(line: string, start: number, shell: string) {
     const close = closers.at(-1);
     if (!close && /[ \t\n;|&<>]/.test(c)) break;
     if (close === ')' || close === 'esac' || close === '`') {
-      if (c === '#' && escapedAt !== i - 1 && /[ \t\n;|&()<>]/.test(line[i - 1]!)) {
+      if (c === '#' && position !== 'inside') {
         const end = line.indexOf('\n', i);
         i = (end < 0 ? line.length : end) - 1;
         continue;
       }
-      if (shell !== 'fish' && (c === 'c' || c === 'e')) {
-        let previous = i - 1;
-        while (previous > escapedAt && /[ \t]/.test(line[previous]!)) previous--;
-        if (previous > escapedAt && /[(;|&\n)]/.test(line[previous]!)) {
-          if (/^case[ \t\n]/.test(line.slice(i))) closers.push('esac');
-          else if (close === 'esac' && /^esac[ \t\n;|&)]/.test(line.slice(i))) closers.pop();
-        }
+      if (shell !== 'fish' && position === 'command') {
+        if (/^case[ \t\n]/.test(line.slice(i))) closers.push('esac');
+        else if (close === 'esac' && /^esac[ \t\n;|&)]/.test(line.slice(i))) closers.pop();
       }
+      if (/[;|&\n(]/.test(c) || (c === ')' && close === 'esac')) position = 'command';
+      else if (c === ' ' || c === '\t') {
+        if (position === 'inside') position = 'argument';
+      } else if (c === '<' || c === '>') position = 'argument';
+      else if (c !== '\\' || next !== '\n') position = 'inside';
     }
     if (
       c === '$' &&
@@ -151,7 +152,6 @@ function shellWord(line: string, start: number, shell: string) {
     }
     if (c === '\\' && next && close !== "'" && (close !== '"' || '\\"$`\n'.includes(next))) {
       if (next !== '\n') word += next;
-      escapedAt = i + 1;
       i++;
       continue;
     }
@@ -162,16 +162,20 @@ function shellWord(line: string, start: number, shell: string) {
     }
     if (c === close) {
       closers.pop();
+      position = 'inside';
       if (!closers.length && (c === '"' || c === "'")) continue;
     } else if (close !== "'") {
       if (c === '$' && (next === '(' || next === '{')) {
         closers.push(next === '(' ? ')' : '}');
+        position = next === '(' ? 'command' : 'inside';
         word += c + next;
         i++;
         continue;
       }
-      if (c === '`' && shell !== 'fish') closers.push(c);
-      else if (close !== '"') {
+      if (c === '`' && shell !== 'fish') {
+        closers.push(c);
+        position = 'command';
+      } else if (close !== '"') {
         if (c === '"' || c === "'") {
           closers.push(c);
           if (!close) continue;
