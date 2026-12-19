@@ -62,6 +62,14 @@ function messageAt(rows: ScreenRow[], y: number, mark: string): string {
   return squash(message);
 }
 
+function conversation(rows: ScreenRow[], history: TerminalHistory): ScreenRow[] {
+  if (!history.draftBelowRule) return rows;
+  const draft = rows.findIndex(
+    (row, y) => row.text.startsWith(history.messageMark) && /^─+$/.test(rows[y - 1]?.text ?? ''),
+  );
+  return draft < 0 ? rows : rows.slice(0, draft - 1);
+}
+
 /** The rows, from the top, where a message that matches starts. */
 function matches(
   rows: ScreenRow[],
@@ -74,7 +82,6 @@ function matches(
   for (const [y, row] of rows.entries()) {
     let mark = history.messageMark;
     if (row.text.startsWith(mark)) {
-      if (history.draftBelowRule && /^─+$/.test(rows[y - 1]?.text ?? '')) break;
       task =
         row.text.slice(mark.length).trimEnd() === history.launchTask?.instructions
           ? history.launchTask.task
@@ -95,7 +102,7 @@ export function scrollbackLine(
   text: string,
   newer: number,
 ): number | undefined {
-  const row = matches(rows, history, wantedOf(text)).at(-1 - newer);
+  const row = matches(conversation(rows, history), history, wantedOf(text)).at(-1 - newer);
   return row === undefined ? undefined : Math.max(0, row - NEAR_TOP);
 }
 
@@ -137,7 +144,7 @@ export async function jumpToMessage(
   signal: AbortSignal,
 ): Promise<JumpResult> {
   const wanted = wantedOf(text);
-  let rows = await screen.send(history.toEnd);
+  let rows = conversation(await screen.send(history.toEnd), history);
   let toPass = newer;
   let sawTask = false;
   let insideLaunch = false;
@@ -161,14 +168,17 @@ export async function jumpToMessage(
     const launch = history.launchTask;
     const heading = launch ? rows.findIndex((row) => row.text.trimEnd() === launch.task) : -1;
     if (launch && !insideLaunch && toPass === 0) {
-      sawTask ||= heading >= 0 && fits(messageAt(rows, heading, launch.task), wanted);
-      if (
-        sawTask &&
-        rows.some((row) => row.text.trimEnd() === history.messageMark + launch.instructions)
-      ) {
-        insideLaunch = true;
-        still = 0;
-        passed = null;
+      for (let y = rows.length - 1; y >= 0; y--) {
+        const line = rows[y]!.text.trimEnd();
+        if (line === launch.task) sawTask ||= fits(messageAt(rows, y, launch.task), wanted);
+        if (!line.startsWith(history.messageMark)) continue;
+        if (sawTask && line === history.messageMark + launch.instructions) {
+          insideLaunch = true;
+          still = 0;
+          passed = null;
+          break;
+        }
+        sawTask = false;
       }
     }
     if (still >= STILL || page >= MAX_PAGES || (insideLaunch && heading === 0)) {
@@ -177,7 +187,7 @@ export async function jumpToMessage(
     }
     let keys = history.pageUp;
     if (insideLaunch) keys = heading < 0 && launch ? launch.pageDown : history.down;
-    const next = await screen.send(keys);
+    const next = conversation(await screen.send(keys), history);
     still = sameTop(rows, next) ? still + 1 : 0;
     if (passed !== null) {
       passed += movedDown(rows, next);
@@ -198,7 +208,7 @@ async function moveNearTop(
   let still = 0;
   while (row > NEAR_TOP && still < STILL) {
     if (signal.aborted) return 'stopped';
-    const next = await screen.send(history.down);
+    const next = conversation(await screen.send(history.down), history);
     // Another message with the same text can be on the screen, so follow the rows.
     const now = row - movedDown(next, rows);
     const task = rows[row]!.text.trimEnd() === history.launchTask?.task;

@@ -261,7 +261,7 @@ describe('message markers', () => {
     let top = 3;
     const screen = {
       send: async (key: string) => {
-        if (key === 'page') top = 0;
+        if (key === 'page') top = Math.max(0, top - 2);
         if (key === 'pageDown') top = 1;
         if (key === 'down') top = Math.min(3, top + 1);
         return lines.slice(top, top + 4).map((text) => ({ text, background: 'grey' }));
@@ -270,6 +270,26 @@ describe('message markers', () => {
     expect(
       await jumpToMessage(screen, codex, 'Fix the restore', 0, new AbortController().signal),
     ).toBe(result);
+  });
+
+  it('forgets a clipped quote when the search crosses its enclosing prompt', async () => {
+    const pages = [
+      ['› SessionHub instructions:', '  Example', '  More instructions'],
+      ['', '  SessionHub task:', '  Something different'],
+      ['› Review this launch prompt:', '  Example', '  More text'],
+      ['', '  SessionHub task:', '  Fix the restore'],
+    ];
+    let page = 3;
+    const screen = {
+      send: async (key: string) => {
+        if (key === 'page') page = Math.max(0, page - 1);
+        if (key === 'pageDown' || key === 'down') page = Math.min(3, page + 1);
+        return pages[page]!.map((text) => ({ text, background: 'grey' }));
+      },
+    };
+    expect(
+      await jumpToMessage(screen, codex, 'Fix the restore', 0, new AbortController().signal),
+    ).toBe('missing');
   });
 
   it('ignores a task heading quoted in a later prompt', async () => {
