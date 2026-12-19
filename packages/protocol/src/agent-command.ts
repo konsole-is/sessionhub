@@ -70,7 +70,8 @@ export function addAgentArguments(command: string, words: string, shell = 'bash'
   const start = (codex.matches ? codex : claudeCommand(command, shell)).argumentsAt;
   const end = start === undefined ? command.length : shellWords(command, shell, start).end;
   if (!words || end === command.length) return command + words;
-  return `${command.slice(0, end).replace(/[ \t]+$/, '')}${words} ${command.slice(end)}`;
+  const separator = /[ \t]/.test(command[end]!) ? '' : ' ';
+  return `${command.slice(0, end)}${words}${separator}${command.slice(end)}`;
 }
 
 /** A shell word with outer quotes removed and nested expansions left unevaluated. */
@@ -121,16 +122,15 @@ function shellWords(command: string, shell: string, argumentsAt?: number) {
   const words: string[] = [];
   const spans: Span[] = [];
   let target = false;
-  let continuation: number | undefined;
-  let i = argumentsAt ?? 0;
+  let i = argumentsAt ?? /^[ \t\n]*/.exec(command)![0].length;
+  let insertion = i;
   while (i < command.length) {
     const char = command[i]!;
     if (char === '\\' && command[i + 1] === '\n') {
-      continuation ??= i;
       i += 2;
       continue;
     }
-    if (char === '#' || endsCommand(command, i)) return { words, spans, end: continuation ?? i };
+    if (char === '#' || endsCommand(command, i)) break;
     if (/\s/.test(char)) {
       i++;
       continue;
@@ -138,7 +138,7 @@ function shellWords(command: string, shell: string, argumentsAt?: number) {
     if (char === '>' || char === '<' || (char === '&' && command[i + 1] === '>')) {
       const redirect = /^(?:&>>?|>>?|<<?)[&|]?/.exec(command.slice(i))!;
       i += redirect[0].length;
-      continuation = undefined;
+      insertion = i;
       target = true;
       continue;
     }
@@ -147,15 +147,14 @@ function shellWords(command: string, shell: string, argumentsAt?: number) {
     i = end;
     const descriptor = /^\d+$/.test(command.slice(start, end)) && /[<>]/.test(command[end] ?? '');
     if (!target && !descriptor) {
-      if (argumentsAt !== undefined && word === '--')
-        return { words, spans, end: continuation ?? start };
+      if (argumentsAt !== undefined && word === '--') break;
       spans.push({ start, end });
       words.push(word);
     }
-    continuation = undefined;
+    insertion = end;
     target = false;
   }
-  return { words, spans, end: i };
+  return { words, spans, end: insertion };
 }
 
 function agentCommand(command: string, agent: string, variable: string, shell: string) {

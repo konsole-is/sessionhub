@@ -82,6 +82,8 @@ it('gives no Codex inbox before the event tells the session id and the PATH', ()
 
 it.each([
   ['codex', ['--no-daemon', '--no-alt-screen']],
+  ['\n  \n codex --no-alt-screen', ['--no-daemon']],
+  ['>output\ncodex', []],
   ['codex resume x', ['--no-daemon', '--no-alt-screen']],
   ['codex --no-daemon', ['--no-alt-screen']],
   ['codex --no-alt-screen', ['--no-daemon']],
