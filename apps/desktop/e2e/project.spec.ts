@@ -250,3 +250,17 @@ test('command edits wait for Save and only apply after confirmation in Sessionhu
   }
   await expect.poll(readCommand).toBe(changed);
 });
+
+test('selected terminal text stays visible above the highlight', async () => {
+  await startScriptSession(daemon, { cwd: gitRepo(daemon, 'terminal') });
+  app = await launchApp(daemon);
+  const terminal = app.window.getByRole('region', { name: 'Agent terminal' });
+  await terminal.getByText('fake agent ready', { exact: true }).dblclick({ force: true });
+  const highlight = terminal.locator('.xterm-selection > div:visible').first();
+  await expect(highlight).toBeVisible();
+  const selected = await highlight.screenshot();
+  const withoutText = await highlight.screenshot({
+    style: '.xterm-rows span { color: transparent !important; }',
+  });
+  expect(selected.equals(withoutText)).toBe(false);
+});
