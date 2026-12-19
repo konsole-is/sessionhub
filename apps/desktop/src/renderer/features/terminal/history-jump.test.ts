@@ -767,4 +767,57 @@ describe('message markers', () => {
       'missing',
     );
   });
+
+  it('finds a prompt below unchanged blank rows without a measurable shift', async () => {
+    const screen = {
+      send: async (key: string) =>
+        (key === 'end' ? ['', '', '', 'Answer'] : ['', '', '› ok', '']).map(plain),
+    };
+    expect(await jumpToMessage(screen, codex, 'ok', 0, new AbortController().signal)).toBe('found');
+  });
+
+  it.each([
+    [true, 'ok', 'found'],
+    [true, 'okAnswer', 'missing'],
+    [false, 'ok', 'missing'],
+    [false, 'okAnswer', 'found'],
+  ] as const)(
+    'checks the overlap for a real boundary (%s) before matching %s',
+    async (boundary, text, expected) => {
+      const reply = boundary ? '  Answer' : 'Answer';
+      const footer = ['', '• Working', '', ' ↓ Bottom · esc'];
+      let position = 'end';
+      const screen = {
+        send: async (key: string) => {
+          position = key;
+          if (key === 'end') return [reply, '', 'More'].map(plain);
+          if (key === 'down')
+            return ['Earlier', '› ok', boundary ? '' : reply, ...footer].map(plain);
+          return ['Before', 'Earlier', '› ok', ...footer].map(plain);
+        },
+      };
+      expect(await jumpToMessage(screen, codex, text, 0, new AbortController().signal)).toBe(
+        expected,
+      );
+      expect(position).toBe(expected === 'found' ? 'up' : 'end');
+    },
+  );
+
+  it('does not undo a boundary check after cancellation', async () => {
+    const stop = new AbortController();
+    const sent: string[] = [];
+    const screen = {
+      send: async (key: string) => {
+        sent.push(key);
+        if (key === 'end') return ['Answer', '', 'More'].map(plain);
+        if (key === 'down') {
+          stop.abort();
+          return ['› ok', '', 'Answer'].map(plain);
+        }
+        return ['Earlier', '› ok', '', '• Working', '', ' ↓ Bottom · esc'].map(plain);
+      },
+    };
+    expect(await jumpToMessage(screen, codex, 'ok', 0, stop.signal)).toBe('stopped');
+    expect(sent).toEqual(['end', 'page', 'down']);
+  });
 });

@@ -195,17 +195,50 @@ function codexContent(next: ScreenRow[]) {
 const startsWithRows = (rows: ScreenRow[], prefix: ScreenRow[]) =>
   prefix.every((row, i) => row.text === rows[i]?.text && row.background === rows[i]?.background);
 
-function newPromptRows(next: ScreenRow[], previous: ScreenRow[], spacer: boolean): ScreenRow[] {
-  const end = spacer ? next.length - 1 : next.length;
-  for (let y = 1; y < end; y++) {
-    const overlap = next.slice(y, end);
-    if (overlap.some((row) => row.text.trim()) && startsWithRows(previous, overlap)) {
-      return next.slice(0, y);
+function overlapSize(older: ScreenRow[], newer: ScreenRow[]): number {
+  for (let y = 1; y < older.length; y++) {
+    const overlap = older.slice(y);
+    if (overlap.some((row) => row.text.trim()) && startsWithRows(newer, overlap)) {
+      return overlap.length;
     }
   }
-  // Without colors the blank above Working can end a prompt. Codex indents continuation lines.
-  if (spacer && previous[0]?.background === null && !previous[0].text.startsWith('  ')) return next;
-  return next.slice(0, end);
+  return 0;
+}
+
+async function newPromptRows(
+  screen: HistoryScreen,
+  history: TerminalHistory,
+  next: ScreenRow[],
+  previous: ScreenRow[],
+  spacer: boolean,
+  signal: AbortSignal,
+): Promise<ScreenRow[]> {
+  const page = spacer ? next.slice(0, -1) : next;
+  const overlap = overlapSize(page, previous);
+  if (overlap) return page.slice(0, -overlap);
+  const first = previous[0];
+  const last = page.at(-1);
+  if (
+    !spacer ||
+    !last?.text.trim() ||
+    last.background !== null ||
+    !first ||
+    !continuesMessage(first, null, history.messageMark) ||
+    signal.aborted
+  )
+    return page;
+
+  // A blank above Working may belong to the conversation. Scroll one step to see what follows.
+  const probe = codexContent(conversation(await screen.send(history.down), history));
+  const visible = probe.spacer ? probe.rows.slice(0, -1) : probe.rows;
+  if (visible.length !== page.length || !startsWithRows(visible, page)) {
+    if (signal.aborted) return page;
+    await screen.send(history.up);
+    const shared = overlapSize(page, visible);
+    if (shared && visible[shared])
+      return startsWithRows(visible.slice(shared), [first]) ? page : next;
+  }
+  return first.text.startsWith('  ') ? page : next;
 }
 
 function appendContinuation(page: ScreenRow[], previous: ScreenRow[], mark: string) {
@@ -292,7 +325,7 @@ export async function jumpToMessage(
         if (still && !movedDown(rows, next, history)) {
           promptRows = after;
         } else {
-          const fresh = newPromptRows(after, before, spacer);
+          const fresh = await newPromptRows(screen, history, after, before, spacer, signal);
           promptRows = appendContinuation(fresh, promptRows, history.messageMark);
           passed = null;
           still = 0;
