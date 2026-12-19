@@ -19,6 +19,8 @@ class FakeTerminal {
   disposedProviders = 0;
   /** The text of each line, one character per cell. */
   lines: string[] = [];
+  scrollToLine = vi.fn();
+  scrollToBottom = vi.fn();
   /** The color behind each line, or none for the color of the terminal. */
   backgrounds: Array<number | undefined> = [];
   written: string[] = [];
@@ -30,6 +32,9 @@ class FakeTerminal {
     active: {
       type: 'normal' as 'normal' | 'alternate',
       viewportY: 0,
+      baseY: 0,
+      cursorY: 0,
+      length: 0,
       getLine: (y: number) => {
         const text = this.lines[y];
         if (text === undefined) return undefined;
@@ -187,6 +192,58 @@ describe('TerminalPane', () => {
     it('sends no keys to an agent that prints to the first screen', async () => {
       const { pane, sent } = open();
       expect(await pane.jumpTo(history, 'Fix the restore', 0)).toBe('missing');
+      expect(sent).toEqual([]);
+    });
+
+    const codex = { ...history, messageMark: '› ', scrollback: true };
+
+    it('scrolls to the older duplicate in normal Codex history without sending keys', async () => {
+      const { pane, term, sent } = open();
+      term.lines = [...Array<string>(8).fill(''), '› Fix it', '', '› Fix it', ''];
+      term.buffer.active.length = term.lines.length;
+      term.buffer.active.viewportY = 7;
+      expect(await pane.jumpTo(codex, 'Fix it', 1)).toBe('found');
+      expect(term.scrollToLine).toHaveBeenCalledWith(5);
+      pane.toLatest(codex);
+      expect(term.scrollToBottom).toHaveBeenCalledOnce();
+      expect(sent).toEqual([]);
+    });
+
+    it('uses the absolute cursor row to exclude only the editable Codex prompt', async () => {
+      const { pane, term, sent } = open();
+      term.lines = [
+        'Output',
+        '────',
+        '› Sent',
+        '',
+        '────',
+        '› Draft',
+        '  continued',
+        '────',
+        '  status',
+      ];
+      term.buffer.active.length = term.lines.length;
+      term.buffer.active.baseY = 4;
+      term.buffer.active.cursorY = 2;
+      const controls = { ...codex, draftBelowRule: true };
+      expect(await pane.jumpTo(controls, 'Sent', 0)).toBe('found');
+      expect(await pane.jumpTo(controls, 'Draft continued', 0)).toBe('missing');
+      expect(sent).toEqual([]);
+    });
+
+    it('keeps a prompt between output rules when the cursor is below them', async () => {
+      const { pane, term } = open();
+      term.lines = ['────', '› Sent', '', '────', 'Answer'];
+      term.buffer.active.length = term.lines.length;
+      term.buffer.active.cursorY = 4;
+      expect(await pane.jumpTo({ ...codex, draftBelowRule: true }, 'Sent', 0)).toBe('found');
+    });
+
+    it('returns to the bottom when a Codex prompt has left scrollback', async () => {
+      const { pane, term, sent } = open();
+      term.buffer.active.length = term.lines.length;
+      expect(await pane.jumpTo(codex, 'gone', 0)).toBe('missing');
+      expect(term.scrollToBottom).toHaveBeenCalledOnce();
       expect(sent).toEqual([]);
     });
 

@@ -776,24 +776,22 @@ export class ClaudeAdapter {
     const pullRequests =
       opened && !isReviewSession(this.store, session.id) ? findArtifactLinks(opened) : [];
     for (const link of pullRequests) this.turns?.notePullRequest(session.id, link.url);
-    const added: string[] = [];
+    let addedPullRequest = false;
     for (const link of [...pullRequests, ...links]) {
       const { created } = this.store.addArtifact(session.id, {
         kind: link.kind,
         title: link.title,
         url: link.url,
       });
-      if (created && link.kind === 'pr') added.push(link.url);
+      if (created && link.kind === 'pr') addedPullRequest = true;
       if (created) {
         const label =
           link.kind === 'pr' ? 'pull request' : link.kind === 'issue' ? 'issue' : 'Claude artifact';
         this.store.addActivity(session.id, `Linked ${label} ${link.title}`);
       }
     }
-    // A new pull request that the done report does not name ends the done state.
-    if (!this.recovering || !session.done || at > session.done.at)
-      for (const url of added)
-        endDoneForPullRequest(this.store, session.id, url, (id) => this.turns?.dropDone(id));
+    if (addedPullRequest && (!this.recovering || !session.done || at > session.done.at))
+      endDoneForPullRequest(this.store, session.id, (id) => this.turns?.dropDone(id));
     if (payload.tool_name === 'Write') this.collectWrittenFile(session, payload.tool_input);
   }
 

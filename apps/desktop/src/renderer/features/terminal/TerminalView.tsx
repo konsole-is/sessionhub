@@ -378,10 +378,13 @@ export function TerminalView({
   // The shell that started the agent keeps the terminal alive after the agent ends.
   const running = session.state === 'ended' || session.state === 'archived' ? undefined : agent;
   const history = running?.history;
-  const overtaken = lastJump?.state === 'moving' && !jumped;
+  const overtaken =
+    lastJump && lastJump.terminalId === running?.id && !jumped ? lastJump.state : null;
   useEffect(() => {
-    // The search did not stop by itself, and it could leave an old message on the screen.
-    if (overtaken && history) agentPane.current?.toLatest(history);
+    if (!history) return;
+    if (overtaken === 'moving') agentPane.current?.toLatest(history);
+    if (overtaken === 'found' && history.scrollback)
+      agentPane.current?.toLatest(history, 'scrollbackOnly');
   }, [overtaken, history]);
   const jump: MessageJump | undefined = history && {
     entryId: jumped && jumped.state !== 'stopped' ? jumped.entryId : null,

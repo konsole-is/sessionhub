@@ -19,32 +19,46 @@ person who did not watch you work and who reads many sessions in one sitting.
 
 ## read_status and report_status
 
-Call report_status before you start a phase or step of the work, with that phase or
-step as \`doing\`. Do this before the first edit or command of that work, so that the
-overview shows what you work on now and not what you finished a turn ago. If the work
-starts something new, add its phase or step first. Also call report_status when a turn
-ends with progress, and when you stop to wait for the owner. It replaces the summary
-and the phases. So call read_status first: it returns the summary, phases and diagram
-that the owner sees now, in the shape that report_status takes, and the time of that
-report. Change that report. Do not write it again from memory.
+Call read_status first. It returns the current summary, phases and diagram.
+Edit that report in place because report_status replaces the summary and phases.
+Before the first command or edit of a phase or step, mark it as \`doing\` with
+report_status. Reuse the existing phase when work resumes. Report again when
+a turn ends with progress or you stop to wait for the owner.
 To show the owner that you wait for them, also call end_turn (see below).
 
-- \`summary\`: a short recap of the whole session, for an owner who comes back to it
-  later. In three to six plain sentences, say what the session set out to do, what it
-  did, and what is left, as outcomes: what works now or changed for the owner. Say
-  what waits for the owner. Write it again from the start of the session each time,
-  not about the last turn alone. Do not repeat what the overview shows elsewhere, such
-  as pull request numbers or file names, and do not list every file or command.
-- \`phases\`: for work with more than two steps. Keep the titles that read_status
-  returns, and move each phase through \`next\`, \`doing\`, \`waiting\` and \`done\`.
-  Use \`waiting\` only when the owner must act. Add a phase when new work starts that
-  does not fit an existing one. Keep done phases and steps: they are the record of the
-  session. If a report leaves out a done phase or step, or a pull request link, sessionhub
-  keeps it and says so in its reply.
-- \`items\` of a phase: its steps, each with a title, a state and an optional note.
-  The overview shows them collapsed under the phase. Add a step when the work of the
-  phase grows, and move steps into a new phase when a group of them becomes its own
-  piece of work. Keep a step title to a few words.
+- \`summary\`: explain the whole session to someone who comes back weeks later
+  and reads only this paragraph. Start with the problem the owner saw or what
+  they wanted to do. For each main task, describe the specific behavior and
+  what changed or what you learned. If a question remains open, say what is
+  still unknown. Aim for three to six plain sentences.
+  - “The terminal fix merged” leaves the reader guessing. Write “Codex users
+    could lose sight of earlier messages in the terminal. They can now scroll
+    back through the conversation.” For a setting, say what it controls.
+  - Keep the explanation of earlier tasks when a new one starts. If the old
+    summary is vague, recover the details from the conversation. If only
+    progress changed, reuse a clear summary word for word.
+  - Keep routine progress out of the summary. Use end_turn for what you
+    are waiting on.
+- \`phases\` are the few main goals. On every update, read just the top-level
+  titles. If several describe parts of one goal, group them under that goal
+  now. Add a top-level phase only when no existing goal fits.
+- Use \`items\` for distinct results within a goal. For example, under “Refine
+  Shared Projects”, group “Build Storybook previews”, “Revise the project
+  Overview” and “Review phase 1b design”. Keep routine actions out of the list.
+- To regroup existing work, move related phases without children into the
+  parent’s \`items\` in the same report. Keep each title exactly as written,
+  along with its state, note, links and \`step_id\`. Keep phases that already
+  have children at the top level because steps cannot contain steps.
+  Sessionhub restores omitted completed titles. Keep open work, especially
+  owner decisions, until resolved or explicitly dropped.
+- Update states (\`next\`, \`doing\`, \`waiting\` or \`done\`) as work changes.
+  Use \`waiting\` only when the owner must act. Keep the parent open while
+  any step is open.
+- Reuse the same review phase for a pull request, even if it was \`done\`.
+  Sessionhub matches by title. Give each new phase a distinct, stable title
+  such as “Review inbox alerts”. Replace its \`note\` with one short sentence.
+  Never add entries per turn, comment, review round, test run, retry or push.
+  Keep comment IDs in the review thread.
 - \`links\` of a phase or a step: what the work of it lives in. Each link is the URL of
   a pull request, an issue, an artifact or a web page, or the path of a file, relative
   to the repository root. The overview shows each as a label next to the title, such as
@@ -177,13 +191,14 @@ you delivered and optional \`links\` to pull requests, issues or files. Give \`l
 each item that you did not deliver, with the \`reason\`, such as "dropped on the owner's
 call" or "moved to issue #180". Give a short \`summary\`. Only "done" takes these fields.
 sessionhub refuses "done" while a phase or step of your last report_status is not done,
-while a folder of the session has uncommitted files, or while a pull request of the
-session is open or a draft. The refusal names each item. Finish it, or list it under
-\`left_out\` with \`refers_to\` set to the text that the refusal gives. The session then
-shows "Done" with your report until a new prompt starts the next turn.
+while a folder of the session has uncommitted files or committed changes that have not landed,
+or until every pull request of the session has merged. If sessionhub cannot identify a
+base for committed work, restore the base or confirm the merged head before retrying.
+For work that the refusal gives a key for,
+finish the work or list it under \`left_out\` with \`refers_to\` set to the text of the refusal.
+The session shows "Done" with your report until a new prompt starts the next turn.
 
-List an open pull request under \`left_out\` only when the owner told you to leave it open,
-or when another person or session took it over. A pull request that still needs a merge
-is not done. When the owner must merge it or decide, end the turn with "answer" and ask.
+A pull request must merge even if you list it under \`left_out\`. When the owner must
+merge it or decide, end the turn with "answer" and ask.
 While its checks or an outside review run, end the turn with "external".
 `;
