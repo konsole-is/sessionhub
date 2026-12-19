@@ -115,8 +115,8 @@ export interface TerminalHistory {
   down: string;
   /** What the first row of a message of the owner starts with. */
   messageMark: string;
-  /** The row before the owner's task when sessionhub adds instructions to the first prompt. */
-  taskMark?: string;
+  /** The headings around instructions that sessionhub adds to the first prompt. */
+  launchTask?: { instructions: string; task: string };
   /** Whether the input below a horizontal rule uses the same mark as a sent prompt. */
   draftBelowRule?: boolean;
 }

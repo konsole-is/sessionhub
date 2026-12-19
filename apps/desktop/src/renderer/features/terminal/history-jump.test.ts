@@ -219,7 +219,7 @@ describe('message markers', () => {
     ...history,
     messageMark: '› ',
     draftBelowRule: true,
-    taskMark: '  SessionHub task:',
+    launchTask: { instructions: 'SessionHub instructions:', task: '  SessionHub task:' },
   };
   const search = (lines: string[], text: string, draft = ['› ' + text]) => {
     const rows = [
@@ -245,6 +245,22 @@ describe('message markers', () => {
     expect(await search(['', '  SessionHub task:', '  Fix the restore'], 'Fix the restore')).toBe(
       'found',
     );
+  });
+
+  it('ignores a task heading quoted in a later prompt', async () => {
+    const lines = ['› Review this launch prompt:', '', '  SessionHub task:', '  Fix the restore'];
+    expect(await search(lines, 'Fix the restore')).toBe('missing');
+  });
+
+  it('recognizes the task inside the launch instructions', async () => {
+    const lines = [
+      '› SessionHub instructions:',
+      '  Example',
+      '',
+      '  SessionHub task:',
+      '  Fix the restore',
+    ];
+    expect(await search(lines, 'Fix the restore')).toBe('found');
   });
 
   it('ignores the composer even when a long draft matches', async () => {

@@ -1,5 +1,5 @@
 import { codexCommand, type TerminalHistory } from '@sessionhub/protocol';
-import { CODEX_TASK_HEADING } from './codex-events.ts';
+import { CODEX_INSTRUCTIONS_HEADING, CODEX_TASK_HEADING } from './codex-events.ts';
 import { programName } from './launch-instructions.ts';
 
 /**
@@ -22,7 +22,7 @@ const claude: TerminalHistory = {
 const codex: TerminalHistory = {
   ...controls,
   messageMark: '› ',
-  taskMark: `  ${CODEX_TASK_HEADING}`,
+  launchTask: { instructions: CODEX_INSTRUCTIONS_HEADING, task: `  ${CODEX_TASK_HEADING}` },
   draftBelowRule: true,
 };
 

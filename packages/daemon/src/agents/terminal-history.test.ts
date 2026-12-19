@@ -7,7 +7,7 @@ it.each(['codex', 'env -u OPENAI_API_KEY /bin/codex resume abc'])(
     expect(terminalHistoryOf(command)).toEqual({
       messageMark: '› ',
       draftBelowRule: true,
-      taskMark: '  SessionHub task:',
+      launchTask: { instructions: 'SessionHub instructions:', task: '  SessionHub task:' },
       toEnd: '\x1b[1;5F',
       pageUp: '\x1b[5~',
       up: '\x1b[<64;20;10M',

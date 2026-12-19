@@ -64,15 +64,18 @@ function messageAt(rows: ScreenRow[], y: number, mark: string): string {
 /** The rows, from the top, where a message that matches starts. */
 function matches(rows: ScreenRow[], history: TerminalHistory, wanted: Wanted): number[] {
   const found: number[] = [];
+  // The instructions can start above the screen. A later prompt can quote the task heading.
+  let task = history.launchTask?.task;
   for (const [y, row] of rows.entries()) {
-    if (
-      history.draftBelowRule &&
-      row.text.startsWith(history.messageMark) &&
-      /^─+$/.test(rows[y - 1]?.text ?? '')
-    )
-      break;
-    const mark = row.text.trimEnd() === history.taskMark ? history.taskMark : history.messageMark;
-    if (!row.text.startsWith(mark)) continue;
+    let mark = history.messageMark;
+    if (row.text.startsWith(mark)) {
+      if (history.draftBelowRule && /^─+$/.test(rows[y - 1]?.text ?? '')) break;
+      if (row.text.slice(mark.length).trimEnd() !== history.launchTask?.instructions)
+        task = undefined;
+    } else if (task && row.text.trimEnd() === task) {
+      mark = task;
+      task = undefined;
+    } else continue;
     if (fits(messageAt(rows, y, mark), wanted)) found.push(y);
   }
   return found;

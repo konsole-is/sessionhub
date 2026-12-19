@@ -9,7 +9,8 @@ export const CODEX_HOOK_EVENTS = [
   'SessionEnd',
 ] as const;
 
-const instructions = 'SessionHub instructions:\n';
+export const CODEX_INSTRUCTIONS_HEADING = 'SessionHub instructions:';
+const instructions = CODEX_INSTRUCTIONS_HEADING + '\n';
 export const CODEX_TASK_HEADING = 'SessionHub task:';
 const task = `\n\n${CODEX_TASK_HEADING}\n`;
 
