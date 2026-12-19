@@ -911,6 +911,9 @@ describe('ThreadService.ask from the Git tab', () => {
     threads.askOwner('A', thread.id, 'Proceed?');
     await threads.ask({ ...entry, body: 'Why?', fix: false });
     await vi.waitFor(() => expect(typed()).toContain('Why?'));
+    const prompt = typed().slice(typed().lastIndexOf('[sessionhub comment'));
+    expect(prompt).toContain('Can this also export JSON?');
+    expect(prompt).toContain('Proceed?');
     const id = Number([...typed().matchAll(/sessionhub comment (-?\d+)/g)].at(-1)![1]);
     await threads.agentReply('A', id, 'Here is why.', true);
     expect(operations()).toEqual([]);

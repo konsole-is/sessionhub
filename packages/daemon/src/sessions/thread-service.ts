@@ -224,21 +224,16 @@ export class ThreadService {
     const body = params.body.trim() || 'Fix this.';
     const hostName = item.hostName;
     const ref = params.entry.kind === 'conflict' ? 'conflict' : params.entry.id;
-    // A fix request while the session's question waits answers that question.
-    const answering =
-      params.fix &&
-      item.waiting.some(
-        (entry) =>
-          entry.question !== undefined &&
-          (entry.kind === 'thread' ? entry.threadId : entry.id) === ref,
-      );
+    const question = item.waiting.find(
+      (entry) => (entry.kind === 'thread' ? entry.threadId : entry.id) === ref,
+    )?.question;
     const instruction = !params.fix
       ? PRIVATE_DISCUSSION
       : params.entry.kind === 'conflict'
-        ? answering
+        ? question
           ? 'This answers your question. Resolve the merge conflicts as it says and push, then answer with reply_to_comment and resolved: true.'
           : 'Resolve the merge conflicts and push, then answer with reply_to_comment and resolved: true.'
-        : answering
+        : question
           ? `This answers your question. Act on it: make the change that it asks for, if any, and push it, then answer with reply_to_comment and resolved: true. Your answer is posted on ${hostName}.`
           : `Make the change and push it, then answer with reply_to_comment and resolved: true. Your answer is posted on ${hostName}.`;
     const send = (target: number) => {
@@ -247,7 +242,8 @@ export class ThreadService {
         this.store.clearHostQuestion(item.key, ref);
         this.store.updateThread(target, { fix: true, resolved: false });
       }
-      const result = this.addAndSend(target, body, instruction, params.fix ? 'fix' : 'private');
+      const context = question ? `Your pending question: ${question}\n${instruction}` : instruction;
+      const result = this.addAndSend(target, body, context, params.fix ? 'fix' : 'private');
       if (params.fix) this.posting.delete(target);
       this.reviews.touch(item.key);
       return result;
@@ -517,10 +513,6 @@ export class ThreadService {
       : edits
         ? lastHostText(thread.messages)
         : thread.messages.find((message) => message.author === 'host');
-    // The agent gets the first text of the host, and each edit of a comment after it.
-    const unsent =
-      reviewer &&
-      !thread.messages.some((message) => message.author === 'you' && message.id > reviewer.id);
     this.checkReply(thread, body);
     const privateReply = mode === 'private' || mode === 'reopen';
     const messageId = this.store.addMessage({
@@ -533,7 +525,7 @@ export class ThreadService {
     const text = formatComment(
       privateReply ? { ...thread, id: -messageId } : thread,
       body,
-      unsent ? { author: reviewer.authorName, text: reviewer.body } : undefined,
+      reviewer ? { author: reviewer.authorName, text: reviewer.body } : undefined,
       instruction,
     );
     const resolved =
