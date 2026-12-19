@@ -249,11 +249,7 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
    */
   async killAll(): Promise<void> {
     this.closingAll = true;
-    for (const [id, entry] of [...this.running]) {
-      this.kill(id);
-      // node-pty can crash when the shells of two terminals end at the same time on Windows.
-      if (process.platform === 'win32') await Promise.race([entry.exited, sleep(200)]);
-    }
+    for (const id of [...this.running.keys()]) this.kill(id);
     const start = Date.now();
     while ([...closing].some(hasPrograms) && Date.now() < start + STOP_MS + END_MS) {
       if (Date.now() >= start + STOP_MS) for (const programs of closing) endPrograms(programs);

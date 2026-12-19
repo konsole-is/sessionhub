@@ -1,0 +1,23 @@
+diff --git a/lib/windowsPtyAgent.js b/lib/windowsPtyAgent.js
+--- a/lib/windowsPtyAgent.js
++++ b/lib/windowsPtyAgent.js
+@@ -199,16 +199,9 @@ var WindowsPtyAgent = /** @class */ (function () {
+         if (!this._useConptyDll) {
+             this._inSocket.readable = false;
+             this._outSocket.readable = false;
+-            this._getConsoleProcessList().then(function (consoleProcessList) {
+-                consoleProcessList.forEach(function (pid) {
+-                    try {
+-                        process.kill(pid);
+-                    }
+-                    catch (e) {
+-                        // Ignore if process cannot be found (kill ESRCH error)
+-                    }
+-                });
+-            });
++            // Windows ends the programs of the console when the console closes. The list of
++            // them is not read: when that fails, the old process id of the shell can by then
++            // belong to another program.
+             this._ptyNative.kill(this._pty, this._useConptyDll);
+             this._conoutSocketWorker.dispose();
+         }
