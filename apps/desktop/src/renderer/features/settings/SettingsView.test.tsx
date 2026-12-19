@@ -28,6 +28,17 @@ const openSection = async (user: ReturnType<typeof userEvent.setup>, name: strin
   user.click(await findTab(name));
 
 describe('SettingsView', () => {
+  it('keeps Claude configuration folders in Agents and out of General', async () => {
+    const { user, saveConfig } = setup();
+    await findTab('General');
+    const folders = { name: 'Claude configuration folders' };
+    expect(screen.queryByRole('group', folders)).not.toBeInTheDocument();
+    await openSection(user, 'Agents');
+    const claude = within(screen.getByRole('group', folders));
+    await user.type(claude.getByRole('textbox', { name: 'New folder' }), '~/work-claude{Enter}');
+    expect(savedConfig(saveConfig).claudeConfigDirs).toEqual(['~/.claude', '~/work-claude']);
+  });
+
   it('puts the focus on its heading when it opens', async () => {
     setup();
     expect(await screen.findByRole('heading', { name: 'Settings' })).toHaveFocus();

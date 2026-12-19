@@ -465,17 +465,6 @@ function General({ config, save, errors }: SectionProps) {
           }
         />
       </SettingsGroup>
-      <SettingsGroup id="claude">
-        <FolderList
-          label="Claude configuration folders"
-          hint="sessionhub reads the sessions of these folders and checks their hooks."
-          folders={config.claudeConfigDirs}
-          error={errors.claudeConfigDirs}
-          onSave={(claudeConfigDirs) =>
-            save('claudeConfigDirs', (current) => ({ ...current, claudeConfigDirs }))
-          }
-        />
-      </SettingsGroup>
     </>
   );
 }
@@ -486,6 +475,17 @@ function Agents(props: SectionProps) {
     <>
       <SettingsGroup id="providers" card={false}>
         <Providers {...props} />
+      </SettingsGroup>
+      <SettingsGroup id="claude">
+        <FolderList
+          label="Claude configuration folders"
+          hint="sessionhub reads the sessions of these folders and checks their hooks."
+          folders={config.claudeConfigDirs}
+          error={errors.claudeConfigDirs}
+          onSave={(claudeConfigDirs) =>
+            save('claudeConfigDirs', (current) => ({ ...current, claudeConfigDirs }))
+          }
+        />
       </SettingsGroup>
       <IntegrationsSection />
       <SettingsGroup id="new-sessions">
