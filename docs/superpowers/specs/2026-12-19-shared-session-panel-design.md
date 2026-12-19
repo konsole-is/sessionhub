@@ -20,7 +20,7 @@ Keep the current Terminal default order of Shells, Phases and Artifacts, with Ac
 
 ## Implementation choice
 
-Keep one resizable panel mounted in the session layout alongside the active main view. Two panels that share only a tab selection would still have separate scroll positions and shell lifetimes. Keep the terminal and shell screens alive while hidden. Preserve keyboard navigation and ensure hidden controls cannot receive focus. No changes to the daemon or the layouts inside Changes, Git or Review.
+Keep one resizable panel mounted in the session layout alongside the active main view. Two panels that share only a tab selection would still have separate scroll positions and shell lifetimes. Keep the terminal and shell screens alive while hidden. Preserve keyboard navigation and ensure hidden controls cannot receive focus. Use the daemon’s file lookup for session artifacts. Changes can preview unchanged text. Git and Review keep their layouts.
 
 ## Appearance and file links
 

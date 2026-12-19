@@ -20,4 +20,4 @@ Keep Terminal styles, keyboard zones and the current request and shell placement
 - [x] Add failing App tests for both directions, minimizing and full-width views.
 - [x] Share the Terminal layout and SideColumn, move Worktrees and phase link focus into it, and remove Overview's panel state.
 - [x] Exercise keyboard, shell and artifact navigation. Run type checks, lint, tests and a build.
-- [ ] Commit and review locally until clean before publishing.
+- [x] Commit and review locally until clean before publishing.
