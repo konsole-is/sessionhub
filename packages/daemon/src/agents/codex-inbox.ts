@@ -1,5 +1,5 @@
 import { execFile, type ExecFileException } from 'node:child_process';
-import { commandFor } from '../processes/command.ts';
+import { BatchArgumentError, commandFor } from '../processes/command.ts';
 import type { AgentInbox, OpenInbox } from './agent-inbox.ts';
 
 const QUEUE_MS = 10_000;
@@ -45,8 +45,11 @@ export class CodexInbox implements AgentInbox {
       () => true,
       (error: ExecFileException) => {
         // The text of the error holds the command line, and so the message.
-        process.stderr.write(`codex queue failed: ${error.code ?? error.signal}
-`);
+        const reason =
+          error instanceof BatchArgumentError
+            ? 'Use codex.exe for queued messages. The batch launcher cannot pass this argument.'
+            : (error.code ?? error.signal ?? 'launch failed');
+        process.stderr.write(`codex queue failed: ${reason}\n`);
         return false;
       },
     );

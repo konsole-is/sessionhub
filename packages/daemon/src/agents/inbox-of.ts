@@ -1,5 +1,5 @@
 import { claudeCommand, codexCommand, type HookEventParams } from '@sessionhub/protocol';
-import { expandHome } from '../config.ts';
+import { expandHome, nativeShellPath } from '../config.ts';
 import { childEnv } from '../sessions/child-process.ts';
 import type { SessionRecord } from '../store/store.ts';
 import type { AgentInbox } from './agent-inbox.ts';
@@ -36,7 +36,7 @@ export function inboxOf(
     if (!program || !hook.session_id || !event.searchPath) return undefined;
     const home = event.configDir ?? session.configDir;
     return new CodexInbox({
-      program: expandHome(program, env.HOME),
+      program: nativeShellPath(expandHome(program, env.HOME)),
       threadId: hook.session_id,
       cwd: session.cwd,
       env: {
