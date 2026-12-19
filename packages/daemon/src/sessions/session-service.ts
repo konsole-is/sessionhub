@@ -387,7 +387,7 @@ export class SessionService {
         model ? template : undefined,
         params.prompt ? agentConfig.prompt : undefined,
       );
-    const usesCodex = agent === 'codex' || codexCommand(agentConfig.command).matches;
+    const usesCodex = agent === 'codex' || this.isCodexCommand(agentConfig.command);
     let prompt = params.prompt;
     if (prompt && usesCodex) {
       // Codex can leave installed hooks pending approval until after the first prompt.
@@ -1002,7 +1002,7 @@ export class SessionService {
         ? // Quotes that the owner put around {id} would quote the quoted id a second time.
           agentConfig.resume.replaceAll(/(["']?)\{id\}\1/g, () => shellQuote(agentSessionId))
         : (agentConfig?.command ?? session.agent);
-    const codex = this.isCodex(session.agent) || codexCommand(resume).matches;
+    const codex = this.isCodex(session.agent) || this.isCodexCommand(resume);
     // A resumed agent does not keep the model that it started with.
     const template = agentConfig && modelTemplate(session.agent, agentConfig);
     const model = session.model ?? null;
@@ -1226,13 +1226,13 @@ export class SessionService {
   }
 
   isCodex(agent: string): boolean {
-    return agent === 'codex' || codexCommand(this.agentConfig(agent)?.command ?? '').matches;
+    return agent === 'codex' || this.isCodexCommand(this.agentConfig(agent)?.command ?? '');
   }
 
   /** A dynamic shell expression cannot safely name a trust record. */
   codexHome(agent: string): string | null {
     if (!this.isCodex(agent)) return null;
-    const { home } = codexCommand(this.agentConfig(agent)?.command ?? '');
+    const { home } = codexCommand(this.agentConfig(agent)?.command ?? '', this.shellName());
     if (home === null) return null;
     return literalFolder(home ?? (this.env.CODEX_HOME || '~/.codex'), this.env.HOME);
   }
@@ -1903,7 +1903,7 @@ export class SessionService {
     const untrusted = this.inUntrustedCode(this.get(sessionId).cwd)
       ? (instructionsFor(command)?.untrustedCodeArgs(this.cliCommand) ?? [])
       : [];
-    const shell = process.platform === 'win32' ? 'bash' : basename(this.ownShell());
+    const shell = this.shellName();
     const assembled = addAgentArguments(
       command,
       model + instructions + untrusted.map((word) => ` ${shellQuote(word)}`).join('') + prompt,
@@ -1981,6 +1981,14 @@ export class SessionService {
     return { shell, args: ['--rcfile', rcFile.replaceAll('\\', '/'), '-i'], stateFile };
   }
 
+  private shellName(): string {
+    return process.platform === 'win32' ? 'bash' : basename(this.ownShell());
+  }
+
+  private isCodexCommand(command: string): boolean {
+    return codexCommand(command, this.shellName()).matches;
+  }
+
   private ownShell(): string {
     return this.env.SHELL || '/bin/bash';
   }
@@ -2026,7 +2034,11 @@ export class SessionService {
     };
     const shell = this.shellCommand(record.id);
     this.store.insertTerminal(record);
-    this.launches.set(record.id, { command, hasMessageRule: this.messageCodes.has(session.id) });
+    this.launches.set(record.id, {
+      command,
+      shell: this.shellName(),
+      hasMessageRule: this.messageCodes.has(session.id),
+    });
     const history = terminalHistoryOf(command);
     if (history) this.histories.set(record.id, history);
     this.host.spawn({

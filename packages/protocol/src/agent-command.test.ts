@@ -36,6 +36,11 @@ it('ignores agent names in option values before the executable', () => {
 
 it.each([
   ['codex', 'codex --new'],
+  ['codex hello\u00a0#world', 'codex hello\u00a0#world --new'],
+  ["codex $'\\x2d\\055' --remote", "codex --new $'\\x2d\\055' --remote"],
+  ['codex $(echo hi # )\n); echo', 'codex $(echo hi # )\n) --new ; echo'],
+  ['codex $(echo hi\\ #word); echo', 'codex $(echo hi\\ #word) --new ; echo'],
+  ['codex $(case x in x) echo ok;; esac)', 'codex $(case x in x) echo ok;; esac) --new'],
   ['\n  \n codex --profile work; echo', '\n  \n codex --profile work --new ; echo'],
   ['codex word\\ ; echo', 'codex word\\  --new ; echo'],
   ['codex word\\  # note', 'codex word\\  --new # note'],

@@ -634,6 +634,12 @@ describe('daemon over its socket', () => {
     expect(existsSync(join(home, '.claude'))).toBe(false);
   });
 
+  it.skipIf(process.platform === 'win32')('recognizes a custom Codex profile in Fish', async () => {
+    await restartDaemon(undefined, { env: { ...daemonEnv(), SHELL: '/bin/fish' } });
+    await setConfig({ agents: { work: { command: 'PROFILE=a`b codex', resume: null } } });
+    expect(daemon.sessions.isCodex('work')).toBe(true);
+  });
+
   it('keeps an exec Codex profile visible to foreground checks and hooks', async () => {
     const command = fakeCodex(home);
     writeFileSync(join(home, '.bashrc'), 'CODEX_PROFILE=work\n');

@@ -74,18 +74,84 @@ export function addAgentArguments(command: string, words: string, shell = 'bash'
   return `${command.slice(0, end)}${words}${separator}${command.slice(end)}`;
 }
 
+const ansiEscapes: Record<string, string> = {
+  a: '\x07',
+  b: '\b',
+  e: '\x1b',
+  E: '\x1b',
+  f: '\f',
+  n: '\n',
+  r: '\r',
+  t: '\t',
+  v: '\v',
+};
+
+function ansiQuote(line: string, start: number) {
+  let value = '';
+  let i = start;
+  while (i < line.length && line[i] !== "'") {
+    const c = line[i++]!;
+    if (c !== '\\' || i === line.length) {
+      value += c;
+      continue;
+    }
+    const escape = /^(?:x[\da-fA-F]{1,2}|u[\da-fA-F]{1,4}|U[\da-fA-F]{1,8}|[0-7]{1,3})/.exec(
+      line.slice(i),
+    )?.[0];
+    if (escape) {
+      const octal = /^[0-7]/.test(escape);
+      const code = octal ? parseInt(escape, 8) & 255 : parseInt(escape.slice(1), 16);
+      value += String.fromCodePoint(code <= 0x10ffff ? code : 0xfffd);
+      i += escape.length;
+    } else {
+      const key = line[i++]!;
+      value += ansiEscapes[key] ?? ('\\\'"?'.includes(key) ? key : '\\' + key);
+    }
+  }
+  return { word: value.split('\0')[0]!, end: Math.min(i + 1, line.length) };
+}
+
 /** A shell word with outer quotes removed and nested expansions left unevaluated. */
 function shellWord(line: string, start: number, shell: string) {
   const closers: string[] = [];
   let word = '';
+  let escapedAt = -1;
   let i = start;
   for (; i < line.length; i++) {
     const c = line[i]!;
     const next = line[i + 1];
     const close = closers.at(-1);
-    if (!close && /[\s;|&<>]/.test(c)) break;
+    if (!close && /[ \t\n;|&<>]/.test(c)) break;
+    if (close === ')' || close === 'esac' || close === '`') {
+      if (c === '#' && escapedAt !== i - 1 && /[ \t\n;|&()<>]/.test(line[i - 1]!)) {
+        const end = line.indexOf('\n', i);
+        i = (end < 0 ? line.length : end) - 1;
+        continue;
+      }
+      if (shell !== 'fish' && (c === 'c' || c === 'e')) {
+        let previous = i - 1;
+        while (previous > escapedAt && /[ \t]/.test(line[previous]!)) previous--;
+        if (previous > escapedAt && /[(;|&\n)]/.test(line[previous]!)) {
+          if (/^case[ \t\n]/.test(line.slice(i))) closers.push('esac');
+          else if (close === 'esac' && /^esac[ \t\n;|&)]/.test(line.slice(i))) closers.pop();
+        }
+      }
+    }
+    if (
+      c === '$' &&
+      next === "'" &&
+      close !== "'" &&
+      close !== '"' &&
+      (shell === 'bash' || shell === 'zsh')
+    ) {
+      const quoted = ansiQuote(line, i + 2);
+      word += quoted.word;
+      i = quoted.end - 1;
+      continue;
+    }
     if (c === '\\' && next && close !== "'" && (close !== '"' || '\\"$`\n'.includes(next))) {
       if (next !== '\n') word += next;
+      escapedAt = i + 1;
       i++;
       continue;
     }
@@ -131,7 +197,7 @@ function shellWords(command: string, shell: string, argumentsAt?: number) {
       continue;
     }
     if (char === '#' || endsCommand(command, i)) break;
-    if (/\s/.test(char)) {
+    if (char === ' ' || char === '\t') {
       i++;
       continue;
     }
@@ -209,7 +275,8 @@ function agentCommand(command: string, agent: string, variable: string, shell: s
     }
     if (program === 'exec') {
       foreground =
-        command.slice(0, spans[index]!.start) + command.slice(spans[index]!.end).trimStart();
+        command.slice(0, spans[index]!.start) +
+        command.slice(spans[index]!.end).replace(/^[ \t]+/, '');
       exec = true;
       continue;
     }

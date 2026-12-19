@@ -120,6 +120,10 @@ it.each([
   ['codex "--no-alt-\\\nscreen"', ['--no-daemon']],
   ['codex prompt\\>& echo --no-alt-screen', ['--no-daemon', '--no-alt-screen']],
   ['codex --remote=unix:///x', ['--no-alt-screen']],
+  ["codex $'--remote' unix:///x", ['--no-alt-screen']],
+  ["codex $'--re\\x6dote'=unix:///x", ['--no-alt-screen']],
+  ["codex $'--' --no-alt-screen", ['--no-daemon', '--no-alt-screen']],
+  ['codex $(case x in x) echo --remote;; esac) --no-alt-screen', ['--no-daemon']],
   ['claude', []],
 ])('adds missing scrollback and session flags to %s', (command, args) => {
   expect(codexLaunchArgs(command)).toEqual(args);
@@ -140,4 +144,11 @@ it('ignores flags on the receiving side of a Fish stderr pipe', () => {
     '--no-daemon',
     '--no-alt-screen',
   ]);
+});
+
+it('creates the Codex inbox for a Fish profile containing a literal backtick', () => {
+  const launch = { command: 'PROFILE=a`b codex', shell: 'fish', hasMessageRule: false };
+  expect(
+    inboxOf(sessionRecord({ id: 'S', cwd: '/r' }), launch, event('codex'), { session_id: 'T' }, {}),
+  ).toBeInstanceOf(CodexInbox);
 });
