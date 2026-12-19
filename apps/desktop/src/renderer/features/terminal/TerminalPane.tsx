@@ -74,6 +74,7 @@ function screenRow(term: Terminal, y: number): ScreenRow {
   const cell = line?.getCell(0);
   return {
     text: line?.translateToString(true) ?? '',
+    cursor: y === buffer.baseY + buffer.cursorY,
     background:
       !cell || cell.isBgDefault() ? null : `${cell.getBgColorMode()}:${cell.getBgColor()}`,
   };

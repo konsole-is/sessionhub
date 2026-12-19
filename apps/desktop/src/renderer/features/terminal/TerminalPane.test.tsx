@@ -32,6 +32,8 @@ class FakeTerminal {
     active: {
       type: 'normal' as 'normal' | 'alternate',
       viewportY: 0,
+      baseY: 0,
+      cursorY: 0,
       length: 0,
       getLine: (y: number) => {
         const text = this.lines[y];
@@ -205,6 +207,36 @@ describe('TerminalPane', () => {
       pane.toLatest(codex);
       expect(term.scrollToBottom).toHaveBeenCalledOnce();
       expect(sent).toEqual([]);
+    });
+
+    it('uses the absolute cursor row to exclude only the editable Codex prompt', async () => {
+      const { pane, term, sent } = open();
+      term.lines = [
+        'Output',
+        '────',
+        '› Sent',
+        '',
+        '────',
+        '› Draft',
+        '  continued',
+        '────',
+        '  status',
+      ];
+      term.buffer.active.length = term.lines.length;
+      term.buffer.active.baseY = 4;
+      term.buffer.active.cursorY = 2;
+      const controls = { ...codex, draftBelowRule: true };
+      expect(await pane.jumpTo(controls, 'Sent', 0)).toBe('found');
+      expect(await pane.jumpTo(controls, 'Draft continued', 0)).toBe('missing');
+      expect(sent).toEqual([]);
+    });
+
+    it('keeps a prompt between output rules when the cursor is below them', async () => {
+      const { pane, term } = open();
+      term.lines = ['────', '› Sent', '', '────', 'Answer'];
+      term.buffer.active.length = term.lines.length;
+      term.buffer.active.cursorY = 4;
+      expect(await pane.jumpTo({ ...codex, draftBelowRule: true }, 'Sent', 0)).toBe('found');
     });
 
     it('returns to the bottom when a Codex prompt has left scrollback', async () => {

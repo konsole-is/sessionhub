@@ -1245,4 +1245,29 @@ describe('message markers', () => {
     );
     expect(lines.slice(screen.top(), screen.top() + 5)).toContain('  Fix it');
   });
+
+  it.each([true, false])(
+    'keeps prompts after output rules in both buffers (composer %s)',
+    async (composer) => {
+      const rows = ['Output', '────', '› First', '', 'Answer', '', '› Later', '', 'Done'].map(
+        plain,
+      );
+      if (composer) rows.push(...['────', '› Draft', '  line two', '────', '  status'].map(plain));
+      const screen = { send: async () => rows };
+      for (const [text, expected] of [
+        ['First', 0],
+        ['Later', 3],
+        ['Draft line two', undefined],
+      ] as const) {
+        expect(scrollbackLine(rows, codex, text, 0)).toBe(expected);
+        expect(await jumpToMessage(screen, codex, text, 0, new AbortController().signal)).toBe(
+          expected === undefined ? 'missing' : 'found',
+        );
+      }
+    },
+  );
+
+  it('keeps a sent prompt below a rule without a composer', () => {
+    expect(scrollbackLine(['────', '› Sent', '', 'Answer'].map(plain), codex, 'Sent', 0)).toBe(0);
+  });
 });

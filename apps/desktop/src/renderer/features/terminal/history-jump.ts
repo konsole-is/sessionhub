@@ -2,6 +2,7 @@ import type { TerminalHistory } from '@sessionhub/protocol';
 
 export interface ScreenRow {
   text: string;
+  cursor?: boolean;
   /** The color behind the start of the row, or null for the color of the terminal. */
   background: string | null;
 }
@@ -127,10 +128,18 @@ function launchMessageAt(rows: ScreenRow[], y: number, history: TerminalHistory)
 
 function conversation(rows: ScreenRow[], history: TerminalHistory): ScreenRow[] {
   if (!history.draftBelowRule) return rows;
-  const draft = rows.findIndex(
-    (row, y) => row.text.startsWith(history.messageMark) && /^─+$/.test(rows[y - 1]?.text ?? ''),
-  );
-  if (draft < 0) return rows;
+  // Output can contain the same horizontal rule as the composer.
+  const cursor = rows.findLastIndex((row) => row.cursor);
+  const draft =
+    cursor < 0
+      ? rows.findLastIndex((row) => row.text.startsWith(history.messageMark))
+      : rows.findLastIndex((row, y) => y < cursor && /^─+$/.test(row.text)) + 1;
+  const rule = rows[draft - 1]?.text;
+  if (!rule || !/^─+$/.test(rule) || !rows[draft]?.text.startsWith(history.messageMark))
+    return rows;
+  const framed = rows.slice(draft + 1).some((row) => row.text === rule);
+  if (!framed && cursor !== draft && !rows[draft - 2]?.text.trimStart().startsWith('↓ Bottom'))
+    return rows;
   const content = rows.slice(0, draft - 1);
   if (content.at(-1)?.text.trimStart().startsWith('↓ Bottom')) {
     const notice = content.findLastIndex((row) => /^[•◦] Reconnecting/.test(row.text));
