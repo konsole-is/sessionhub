@@ -19,7 +19,7 @@ import { ReviewService } from '../review/review-service.ts';
 import { TerminalHost } from '../pty/terminal-host.ts';
 import { SessionService } from '../sessions/session-service.ts';
 import { ThreadService } from '../sessions/thread-service.ts';
-import { testRepoWithPullRequest } from '../worktrees/test-repo.ts';
+import { testRepo, testRepoWithPullRequest } from '../worktrees/test-repo.ts';
 import type { Identity } from '../projects/identity.ts';
 import { ProjectService } from '../projects/project-service.ts';
 import { McpTools, type McpToolsOptions } from './mcp-tools.ts';
@@ -1187,6 +1187,43 @@ describe('end_turn done', () => {
     const left = { ...report, left_out: [{ item: 'Sub', reason: 'Later', refers_to: sub }] };
     await tools.call(caller, 'end_turn', left);
     expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
+  function committedWork() {
+    const { dir, git } = testRepo();
+    git(dir, 'checkout', '-qb', 'feat/a');
+    writeFileSync(join(dir, 'base.txt'), 'changed\n');
+    git(dir, 'commit', '-qam', 'change');
+    return { dir, git };
+  }
+
+  it('refuses done for committed changes until they land on the base branch', async () => {
+    const { store, tools } = setup();
+    const { dir, git } = committedWork();
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow(`refers_to "${dir}"`);
+    expect(store.getSession('a')!.done).toBeNull();
+    git(dir, 'checkout', '-q', 'main');
+    git(dir, 'merge', '--squash', 'feat/a');
+    git(dir, 'commit', '-qm', 'squash');
+    git(dir, 'checkout', '-q', 'feat/a');
+    await tools.call(caller, 'end_turn', report);
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
+  it('accepts a merged pull request head but checks later commits on its branch', async () => {
+    const { url, status } = openPr('open', 1);
+    const { store, tools } = setup({ pullRequestStates: async () => new Map([[url, 'merged']]) });
+    const { dir, git } = committedWork();
+    git(dir, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url });
+    store.setPullRequest(id, 'PR', { ...status, headRefOid: git(dir, 'rev-parse', 'HEAD') });
+    await tools.call(caller, 'end_turn', report);
+    expect(store.getSession('a')!.done).not.toBeNull();
+    writeFileSync(join(dir, 'base.txt'), 'later\n');
+    git(dir, 'commit', '-qam', 'later');
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
   });
 
   it('refuses done while a folder of the session is gone', async () => {

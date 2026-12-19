@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import type { ChangesService } from '../changes/changes-service.ts';
 import { gitRecords, uncommittedFilesOrFail } from '../git/git.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { isBelow, realPath } from '../fs/folders.ts';
@@ -25,7 +26,8 @@ export interface DoneBlocker {
 /**
  * The open work of a session: each phase and step of its last status report that is not
  * done; each git folder of its own, and each initialized submodule in it at any depth, with
- * uncommitted files or with a git status that sessionhub could not read;
+ * uncommitted files or with a git status that sessionhub could not read. A session's
+ * own checkouts also count when committed changes have yet to land, except in reviews;
  * each folder in the list `missing`; and each of its pull requests that is open, a draft, or
  * of a state that sessionhub did not read yet. `gitRoots` gives the git folders of the
  * session, without those of its children, and the list `missing` gives the folders of the
@@ -34,6 +36,7 @@ export interface DoneBlocker {
  */
 export async function findDoneBlockers(
   store: Store,
+  changes: ChangesService,
   session: SessionRecord,
   gitRoots: string[],
   missing: string[] = [],
@@ -50,26 +53,43 @@ export async function findDoneBlockers(
     for (const path of level) seen.add(path);
   }
   const folders = [...seen];
-  const results = await inBatches(folders, (root) =>
-    uncommittedFilesOrFail(root, GIT_TIMEOUT_MS).catch((): string[] | null => null),
-  );
+  const roots = new Set(gitRoots);
+  const results = await inBatches(folders, async (root) => {
+    try {
+      const files = await uncommittedFilesOrFail(root, GIT_TIMEOUT_MS);
+      const outstanding =
+        files.length === 0 &&
+        roots.has(root) &&
+        !session.review &&
+        (await changes.hasOutstandingChanges(session.id, root));
+      return { files, outstanding };
+    } catch {
+      return null;
+    }
+  });
   const items: Item[] = missing.map((dir) => ({
     key: dir,
     why: `The folder ${dir} of the session does not exist anymore.`,
     open: true,
   }));
   folders.forEach((root, index) => {
-    const files = results[index];
-    if (files === null || files === undefined || unreadable.has(root))
+    const result = results[index];
+    if (!result || unreadable.has(root))
       items.push({
         key: root,
         why: `sessionhub could not read the git status of ${root}.`,
         open: true,
       });
-    else if (files.length > 0)
+    else if (result.outstanding)
       items.push({
         key: root,
-        why: `${root} has ${files.length === 1 ? '1 uncommitted file' : `${files.length} uncommitted files`}.`,
+        why: `${root} has committed changes that have not landed.`,
+        open: true,
+      });
+    else if (result.files.length > 0)
+      items.push({
+        key: root,
+        why: `${root} has ${result.files.length === 1 ? '1 uncommitted file' : `${result.files.length} uncommitted files`}.`,
         open: true,
       });
   });

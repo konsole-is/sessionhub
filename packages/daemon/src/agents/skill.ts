@@ -177,8 +177,9 @@ you delivered and optional \`links\` to pull requests, issues or files. Give \`l
 each item that you did not deliver, with the \`reason\`, such as "dropped on the owner's
 call" or "moved to issue #180". Give a short \`summary\`. Only "done" takes these fields.
 sessionhub refuses "done" while a phase or step of your last report_status is not done,
-while a folder of the session has uncommitted files, or while a pull request of the
-session is open or a draft. The refusal names each item. Finish it, or list it under
+while a folder of the session has uncommitted files or committed changes that have not landed,
+or while a pull request of the session is open or a draft.
+The refusal names each item. Finish it, or list it under
 \`left_out\` with \`refers_to\` set to the text that the refusal gives. The session then
 shows "Done" with your report until a new prompt starts the next turn.
 

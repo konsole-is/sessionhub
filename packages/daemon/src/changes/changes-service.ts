@@ -19,6 +19,7 @@ import { worktreeMaker } from '../worktrees/git-worktrees.ts';
 import { addedLines, parseDiff, untrackedFileDiff } from '../git/diff-parser.ts';
 import {
   currentBranch,
+  headCommit,
   diffText,
   filesOnRef,
   generatedByAttributes,
@@ -417,6 +418,29 @@ export class ChangesService {
     return start.bytes.toString('utf8');
   }
 
+  /** For a clean checkout, whether Changes has work outside the session's pull request. */
+  async hasOutstandingChanges(sessionId: string, root: string): Promise<boolean> {
+    const found = await folderPullRequest(this.store, sessionId, root);
+    // The done check handles the pull request itself, including a merge since the last poll.
+    if (found?.pr.headRefOid && found.pr.headRefOid === (await headCommit(root))) return false;
+    const { files, landed } = await this.comparison(root, found);
+    return files.some((file) => !landed.has(file.path));
+  }
+
+  private async comparison(root: string, found: Awaited<ReturnType<typeof folderPullRequest>>) {
+    const prBase = found?.pr.baseRefName;
+    const { base, files } = await this.workspaceDiff(
+      root,
+      found && prBase ? { branch: prBase, slug: found.slug } : null,
+    );
+    const landed = base.tip
+      ? await filesOnRef(root, base.tip, files, base.mirror, base.commit).catch(
+          () => new Set<string>(),
+        )
+      : new Set<string>();
+    return { base, files, landed };
+  }
+
   private async workspace(ref: RootRef): Promise<Workspace> {
     const name = basename(ref.root);
     if (!ref.isGit) {
@@ -435,16 +459,7 @@ export class ChangesService {
       };
     }
     const found = await folderPullRequest(this.store, ref.sessionId, ref.root);
-    const prBase = found?.pr.baseRefName;
-    const { base, files } = await this.workspaceDiff(
-      ref.root,
-      found && prBase ? { branch: prBase, slug: found.slug } : null,
-    );
-    const landed = base.tip
-      ? await filesOnRef(ref.root, base.tip, files, base.mirror, base.commit).catch(
-          () => new Set<string>(),
-        )
-      : new Set<string>();
+    const { base, files, landed } = await this.comparison(ref.root, found);
     const generated = await generatedByAttributes(
       ref.root,
       files.map((file) => file.path),

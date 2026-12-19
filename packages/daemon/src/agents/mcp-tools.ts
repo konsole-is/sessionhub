@@ -292,7 +292,7 @@ export class McpTools {
     const missing = [current.cwd, ...current.workspaces].filter((dir) => !existsSync(dir));
     const states = this.currentStates(session.id);
     return {
-      blockers: await findDoneBlockers(this.store, current, roots, missing, states),
+      blockers: await findDoneBlockers(this.store, this.changes, current, roots, missing, states),
       current,
     };
   }
