@@ -879,4 +879,68 @@ describe('message markers', () => {
     };
     expect(await jumpToMessage(screen, codex, 'ok', 1, new AbortController().signal)).toBe('found');
   });
+
+  it.each([8, 5])(
+    'recognizes a wrapped launch heading across four-row pages from offset %i',
+    async (split) => {
+      const lines = [
+        ...(split === 8 ? ['First', 'Second'] : []),
+        'Before',
+        '› SessionHub',
+        '  instructions:',
+        '  Example',
+        '  SessionHub',
+        '  task:',
+        '  Fix it',
+        '',
+        'Answer',
+      ];
+      let top = split;
+      const screen = {
+        send: async (key: string) => {
+          if (key === 'end') top = split;
+          if (key === 'page') top = Math.max(0, top - 4);
+          if (key === 'pageDown') top = Math.min(split, top + 4);
+          if (key === 'down') top = Math.min(split, top + 1);
+          if (key === 'up') top = Math.max(0, top - 1);
+          return lines.slice(top, top + 4).map(plain);
+        },
+      };
+      expect(await jumpToMessage(screen, codex, 'Fix it', 0, new AbortController().signal)).toBe(
+        'found',
+      );
+      expect(lines.slice(top, top + 4)).toContain('  SessionHub');
+    },
+  );
+
+  it('does not claim a match from a page that a clamped footer check scrolled away from', async () => {
+    const footer = ['', '• Working', '', ' ↓ Bottom · esc'];
+    let visible: string[] = [];
+    const screen = {
+      send: async (key: string) => {
+        if (key === 'end') visible = ['Answer', '', 'More'];
+        if (key === 'page') visible = ['Before', 'Earlier', '› ok', ...footer];
+        if (key === 'down') visible = ['› ok', '', 'Answer'];
+        if (key === 'up') visible = ['Beginning', 'Before', 'Earlier', ...footer];
+        return visible.map(plain);
+      },
+    };
+    expect(await jumpToMessage(screen, codex, 'ok', 0, new AbortController().signal)).toBe('found');
+    expect(visible).toContain('› ok');
+  });
+
+  it('does not report a match after a failed positioning step loses the prompt', async () => {
+    let last = '';
+    const screen = {
+      send: async (key: string) => {
+        last = key;
+        if (key === 'page') return ['A', 'B', 'C', 'D', '› ok', ''].map(plain);
+        return ['A', 'B', 'C', 'D', 'No prompt', ''].map(plain);
+      },
+    };
+    expect(await jumpToMessage(screen, codex, 'ok', 0, new AbortController().signal)).toBe(
+      'missing',
+    );
+    expect(last).toBe('end');
+  });
 });

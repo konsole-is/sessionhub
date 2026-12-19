@@ -74,6 +74,7 @@ function headingEnd(
   y: number,
   history: TerminalHistory,
   heading: string,
+  allowPartial = false,
 ): number {
   const first = rows[y];
   if (!first || !first.text.trim()) return -1;
@@ -81,6 +82,7 @@ function headingEnd(
   let text = squash(first.text);
   while (text !== wanted && wanted.startsWith(text)) {
     const next = rows[++y];
+    if (!next && allowPartial) return y;
     if (
       !next ||
       next.background !== first.background ||
@@ -226,7 +228,8 @@ async function newPromptRows(
   previous: ScreenRow[],
   spacer: boolean,
   signal: AbortSignal,
-): Promise<ScreenRow[]> {
+  fromBottom: boolean,
+): Promise<{ fresh: ScreenRow[]; restored?: ScreenRow[] }> {
   const page = spacer ? next.slice(0, -1) : next;
   const first = previous[0];
   const last = page.at(-1);
@@ -238,19 +241,25 @@ async function newPromptRows(
     !continuesMessage(first, null, history.messageMark) ||
     signal.aborted
   )
-    return page;
+    return { fresh: page };
 
   // A blank above Working may belong to the conversation. Scroll one step to see what follows.
   const probe = codexContent(conversation(await screen.send(history.down), history));
   const visible = probe.spacer ? probe.rows.slice(0, -1) : probe.rows;
   if (visible.length !== page.length || !startsWithRows(visible, page)) {
-    if (signal.aborted) return page;
-    await screen.send(history.up);
+    if (signal.aborted) return { fresh: page };
+    let restored = conversation(await screen.send(history.up), history);
+    // A clamped wheel step can move farther back up than it moved down.
+    if (!startsWithRows(restored, page) && fromBottom && !signal.aborted) {
+      await screen.send(history.toEnd);
+      if (!signal.aborted) restored = conversation(await screen.send(history.pageUp), history);
+    }
+    if (!startsWithRows(restored, page)) return { fresh: restored, restored };
     const shared = overlapSize(page, visible);
     if (shared && visible[shared])
-      return startsWithRows(visible.slice(shared), [first]) ? page : next;
+      return { fresh: startsWithRows(visible.slice(shared), [first]) ? page : next };
   }
-  return first.text.startsWith('  ') ? page : next;
+  return { fresh: first.text.startsWith('  ') ? page : next };
 }
 
 function appendContinuation(page: ScreenRow[], previous: ScreenRow[], mark: string) {
@@ -307,12 +316,12 @@ export async function jumpToMessage(
     const launch = history.launchTask;
     const heading = launch ? rows.findIndex((_, y) => taskEnd(rows, y, history) >= 0) : -1;
     if (launch && !insideLaunch && toPass === 0) {
-      for (let y = rows.length - 1; y >= 0; y--) {
-        const line = rows[y]!.text.trimEnd();
-        const task = launchMessageAt(rows, y, history);
+      for (let y = promptRows.length - 1; y >= 0; y--) {
+        const line = promptRows[y]!.text.trimEnd();
+        const task = launchMessageAt(promptRows, y, history);
         if (task) sawTask ||= fits(task.text, wanted) || wanted.start.startsWith(task.text);
         if (!line.startsWith(history.messageMark)) continue;
-        if (sawTask && startsLaunch(rows, y, history)) {
+        if (sawTask && startsLaunch(promptRows, y, history)) {
           insideLaunch = true;
           still = 0;
           passed = null;
@@ -327,8 +336,16 @@ export async function jumpToMessage(
       await screen.send(history.toEnd);
       return 'missing';
     }
-    const keys = insideLaunch && launch ? launch.pageDown : history.pageUp;
-    const next = conversation(await screen.send(keys), history);
+    let keys = history.pageUp;
+    if (insideLaunch && launch) {
+      const content = codexContent(rows);
+      const visible = content.spacer ? content.rows.slice(0, -1) : content.rows;
+      const split = visible.some(
+        (_, y) => headingEnd(visible, y, history, launch.task, true) === visible.length,
+      );
+      keys = split ? history.down : launch.pageDown;
+    }
+    let next = conversation(await screen.send(keys), history);
     let stationary = sameTop(rows, next);
     if (launch && !insideLaunch) {
       const before = codexContent(rows).rows;
@@ -350,11 +367,17 @@ export async function jumpToMessage(
         if (stationary) {
           promptRows = after;
         } else {
-          const fresh = overlap
-            ? visible.slice(0, shift)
-            : await newPromptRows(screen, history, after, before, spacer, signal);
-          promptRows = appendContinuation(fresh, promptRows, history.messageMark);
-          passed = displaced && passed !== null ? passed + shift : null;
+          const { fresh, restored } = overlap
+            ? { fresh: visible.slice(0, shift) }
+            : await newPromptRows(screen, history, after, before, spacer, signal, page === 0);
+          if (restored) {
+            next = restored;
+            promptRows = restored;
+            passed = null;
+          } else {
+            promptRows = appendContinuation(fresh, promptRows, history.messageMark);
+            passed = displaced && passed !== null ? passed + shift : null;
+          }
         }
       }
     } else {
@@ -435,7 +458,15 @@ async function moveNearTop(
       now <= 0 ||
       (task ? taskEnd(next, now, history) < 0 : !matches(next, history, wanted).includes(now))
     ) {
-      if (!signal.aborted) await screen.send(history.up);
+      if (signal.aborted) return 'stopped';
+      const restored = conversation(await screen.send(history.up), history);
+      if (history.launchTask && !signal.aborted) {
+        const back = now + movedDown(next, restored, history);
+        if (restored[back]?.text !== rows[row]?.text) {
+          await screen.send(history.toEnd);
+          return 'missing';
+        }
+      }
       break;
     }
     still = now === row ? still + 1 : 0;
