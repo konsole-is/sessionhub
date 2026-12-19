@@ -367,6 +367,46 @@ describe('ClaudeAdapter', () => {
     expect(store.getSession('hosted')!.state).toBe('working');
   });
 
+  it.each([false, true])(
+    'restores a pending decision after answering the other (question first: %s)',
+    (questionFirst) => {
+      const { store, adapter } = setup();
+      const env = { sessionEnv: 'hosted' };
+      store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+      const permission = { tool_name: 'Bash', tool_use_id: 'p' };
+      const question = { tool_name: 'AskUserQuestion', tool_use_id: 'q' };
+      const first = questionFirst ? question : permission;
+      const second = questionFirst ? permission : question;
+      adapter.handle(hook(questionFirst ? 'PreToolUse' : 'PermissionRequest', first, env));
+      const original = store.getSession('hosted')!;
+      adapter.handle(hook(questionFirst ? 'PermissionRequest' : 'PreToolUse', second, env));
+      adapter.handle(hook('PostToolUse', second, env));
+      expect(store.getSession('hosted')).toMatchObject({
+        state: 'needs_you',
+        attention: original.attention,
+        attentionKind: original.attentionKind,
+      });
+      adapter.handle(hook('PostToolUse', first, env));
+      expect(store.getSession('hosted')!.state).toBe('working');
+    },
+  );
+
+  it('keeps an anonymous permission pending after a separate question is answered', () => {
+    const { store, adapter } = setup();
+    const env = { sessionEnv: 'hosted' };
+    const question = { tool_name: 'AskUserQuestion', tool_use_id: 'q' };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    adapter.handle(hook('PermissionRequest', { tool_name: 'Bash' }, env));
+    adapter.handle(hook('PreToolUse', question, env));
+    adapter.handle(hook('PostToolUse', question, env));
+    expect(store.getSession('hosted')).toMatchObject({
+      state: 'needs_you',
+      attentionKind: 'permission',
+    });
+    adapter.handle(hook('PostToolUse', { tool_name: 'Bash' }, env));
+    expect(store.getSession('hosted')!.state).toBe('working');
+  });
+
   it('forgets the tool of a permission prompt once the prompt is answered', () => {
     const { store, adapter } = setup();
     const env = { sessionEnv: 'hosted' };

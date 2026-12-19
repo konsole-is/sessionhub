@@ -2276,7 +2276,7 @@ describe('daemon over its socket', () => {
       agent: 'claude' | 'codex' | null = 'claude',
       spooled: (string | { event: string; toolId?: string; at?: number })[] = [],
       payload = {},
-      live: { event: string; at: number; toolId?: string }[] = [],
+      live: { event: string; at: number; toolId?: string; toolName?: string }[] = [],
     ) => {
       const command = agent === 'codex' ? `${fakeCodex(home)} ${fakeAgent}` : fakeAgentCommand;
       if (agent)
@@ -2287,12 +2287,12 @@ describe('daemon over its socket', () => {
         });
       const { session } = await startSession();
       daemon.store.updateSession(session.id, { state, agentSessionId: 'original' });
-      for (const { event, at, toolId } of live)
+      for (const { event, at, toolId, toolName } of live)
         await client.request(
           'hooks.event',
           hookEvent(
             event,
-            { session_id: 'original', tool_use_id: toolId },
+            { session_id: 'original', tool_use_id: toolId, tool_name: toolName },
             { sessionEnv: session.id, at },
           ),
         );
@@ -2618,6 +2618,27 @@ describe('daemon over its socket', () => {
       await hook('SessionStart', 'original');
       expect(await messages()).toHaveLength(1);
     });
+
+    it.each([false, true])(
+      'waits for permission after a live question is answered (approval replayed: %s)',
+      async (approved) => {
+        const at = Date.now() - 1000;
+        const question = { toolId: 'q', toolName: 'AskUserQuestion' };
+        const { hook, messages } = await recover(
+          'working',
+          'claude',
+          approved ? [{ event: 'PostToolUse', toolId: 'p' }] : [],
+          {},
+          [
+            { event: 'PermissionRequest', at, toolId: 'p' },
+            { event: 'PreToolUse', at: at + 1, ...question },
+            { event: 'PostToolUse', at: at + 2, ...question },
+          ],
+        );
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(approved ? 1 : 0);
+      },
+    );
 
     it.each([
       [-1, 1],
