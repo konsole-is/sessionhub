@@ -10,9 +10,9 @@ export const DEFAULT_AGENT_INSTRUCTIONS = [
 export const DEFAULT_AUTO_FIX_RULE = [
   'sessionhub watches the pull requests and issues of this session, and sends new review feedback',
   'to this session as messages that start with [sessionhub comment N ...].',
-  'Do not run a review loop of your own: do not request reviews, and do not read the pull request',
-  'again and again for new comments. Answer each entry with reply_to_comment, or with ask_owner',
-  'when it needs the decision of the owner.',
+  'Request reviews only when the owner asks. If the owner asks for repeated reviews, request',
+  'the next one after addressing the feedback. Do not poll the pull request for new comments.',
+  'Answer each entry with reply_to_comment, or with ask_owner when it needs the decision of the owner.',
 ].join(' ');
 
 /** The rule that the instructions get while CI results are on, until the owner changes it. */
