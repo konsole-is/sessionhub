@@ -786,20 +786,23 @@ describe('message markers', () => {
     async (boundary, text, expected) => {
       const reply = boundary ? '  Answer' : 'Answer';
       const footer = ['', '• Working', '', ' ↓ Bottom · esc'];
-      let position = 'end';
+      let visible: string[] = [];
       const screen = {
         send: async (key: string) => {
-          position = key;
-          if (key === 'end') return [reply, '', 'More'].map(plain);
-          if (key === 'down')
-            return ['Earlier', '› ok', boundary ? '' : reply, ...footer].map(plain);
-          return ['Before', 'Earlier', '› ok', ...footer].map(plain);
+          if (key === 'end') visible = [reply, '', 'More'];
+          else if (key === 'down') visible = ['Earlier', '› ok', boundary ? '' : reply];
+          else visible = ['Before', 'Earlier', '› ok'];
+          return (key === 'end' ? visible : [...visible, ...footer]).map(plain);
         },
       };
       expect(await jumpToMessage(screen, codex, text, 0, new AbortController().signal)).toBe(
         expected,
       );
-      expect(position).toBe(expected === 'found' ? 'up' : 'end');
+      if (expected === 'missing') expect(visible).toEqual([reply, '', 'More']);
+      else {
+        expect(visible).toContain('› ok');
+        if (!boundary) expect(visible).toContain(reply);
+      }
     },
   );
 
@@ -1011,5 +1014,62 @@ describe('message markers', () => {
     expect(await jumpToMessage(screen, codex, 'ok', 2, new AbortController().signal)).toBe(
       'missing',
     );
+  });
+
+  it.each([
+    ['Fix it', 'found'],
+    ['Quoted', 'missing'],
+  ])(
+    'ignores a quoted heading above the launch prompt when searching for %s',
+    async (text, expected) => {
+      const rows = [
+        '› Review this',
+        '  SessionHub task:',
+        '  Quoted',
+        '',
+        '› SessionHub instructions:',
+        '  Example',
+        '  SessionHub task:',
+        '  Fix it',
+        '',
+      ].map(plain);
+      expect(
+        await jumpToMessage(
+          { send: async () => rows },
+          codex,
+          text,
+          0,
+          new AbortController().signal,
+        ),
+      ).toBe(expected);
+    },
+  );
+
+  it('does not follow a quoted task when paging back down skips the genuine heading', async () => {
+    const pages = [
+      ['› SessionHub instructions:', '  Example', '  More'],
+      ['  SessionHub task:', '  Please review', '  this quote'],
+      ['  SessionHub task:', '  Quoted', ''],
+    ];
+    let page = 2;
+    const screen = {
+      send: async (key: string) => {
+        page = key === 'page' ? Math.max(0, page - 1) : 2;
+        return pages[page]!.map(plain);
+      },
+    };
+    expect(await jumpToMessage(screen, codex, 'Quoted', 0, new AbortController().signal)).toBe(
+      'missing',
+    );
+  });
+
+  it('reveals the wrapped text when a prompt begins on the last row of a short pane', async () => {
+    const lines = ['One', 'Two', 'Three', '› Repair', '  the', '  retry', '  queue', ''];
+    const screen = pagedCodex(lines, 4, 4);
+    expect(
+      await jumpToMessage(screen, codex, 'Repair the retry queue', 0, new AbortController().signal),
+    ).toBe('found');
+    expect(lines.slice(screen.top(), screen.top() + 4)).toContain('  retry');
+    expect(lines.slice(screen.top(), screen.top() + 4)).toContain('› Repair');
   });
 });

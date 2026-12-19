@@ -314,14 +314,15 @@ export async function jumpToMessage(
     // Only the launch prompt owns the task heading. Page up to verify its start before
     // scrolling back down through instructions that span more than one screen.
     const launch = history.launchTask;
-    const heading = launch ? rows.findIndex((_, y) => taskEnd(rows, y, history) >= 0) : -1;
+    let launchStart = -1;
     if (launch && !insideLaunch && toPass === 0) {
       for (let y = promptRows.length - 1; y >= 0; y--) {
         const line = promptRows[y]!.text.trimEnd();
         const task = launchMessageAt(promptRows, y, history);
-        if (task) sawTask ||= fits(task.text, wanted) || wanted.start.startsWith(task.text);
+        if (task) sawTask = fits(task.text, wanted) || wanted.start.startsWith(task.text);
         if (!line.startsWith(history.messageMark)) continue;
         if (sawTask && startsLaunch(promptRows, y, history)) {
+          launchStart = y;
           insideLaunch = true;
           still = 0;
           passed = null;
@@ -330,8 +331,10 @@ export async function jumpToMessage(
         sawTask = false;
       }
     }
-    if (insideLaunch && heading >= 0)
-      return readLaunchTask(screen, history, wanted, heading, rows, signal);
+    if (insideLaunch) {
+      const heading = rows.findIndex((_, y) => y > launchStart && taskEnd(rows, y, history) >= 0);
+      if (heading >= 0) return readLaunchTask(screen, history, wanted, heading, rows, signal);
+    }
     if (still >= STILL || page >= MAX_PAGES) {
       await screen.send(history.toEnd);
       return 'missing';
@@ -342,7 +345,8 @@ export async function jumpToMessage(
       const content = codexContent(rows);
       const visible = content.spacer ? content.rows.slice(0, -1) : content.rows;
       const split = visible.some(
-        (_, y) => headingEnd(visible, y, history, launch.task, true) === visible.length,
+        (_, y) =>
+          y > launchStart && headingEnd(visible, y, history, launch.task, true) === visible.length,
       );
       keys = split ? history.down : launch.pageDown;
     }
@@ -466,14 +470,22 @@ async function moveNearTop(
   signal: AbortSignal,
 ): Promise<JumpResult> {
   let still = 0;
-  while (row > NEAR_TOP && still < STILL) {
+  let target = NEAR_TOP;
+  if (history.launchTask) {
+    const content = codexContent(rows);
+    const visible = content.spacer ? content.rows.slice(0, -1) : content.rows;
+    const task = launchMessageAt(visible, row, history);
+    const message = task ?? messageAt(visible, row, history.messageMark);
+    if (!fits(message.text, wanted)) target = Math.min(NEAR_TOP, Math.floor(visible.length / 3));
+  }
+  while (row > target && still < STILL) {
     if (signal.aborted) return 'stopped';
     const next = conversation(await screen.send(history.down), history);
     // Another message with the same text can be on the screen, so follow the rows.
     const now = row - movedDown(next, rows, history);
     const task = taskEnd(rows, row, history) >= 0;
     if (
-      now <= 0 ||
+      now < (history.launchTask ? 0 : 1) ||
       (task
         ? taskEnd(next, now, history) < 0
         : !stillMatches(next, now, history, wanted, rows[row]!.text))
