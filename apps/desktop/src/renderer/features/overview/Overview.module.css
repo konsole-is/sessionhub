@@ -15,6 +15,25 @@
   overflow: auto;
 }
 
+.sessionMain {
+  composes: main;
+  gap: var(--space-5);
+  padding: var(--space-5) clamp(var(--space-4), 2.4vw, 36px);
+  overflow-wrap: anywhere;
+}
+
+.sessionMain .heading {
+  margin-bottom: 6px;
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.sessionMain .summary {
+  max-width: 75ch;
+  color: var(--text-soft);
+  line-height: 1.65;
+}
+
 .side {
   display: flex;
   flex-direction: column;

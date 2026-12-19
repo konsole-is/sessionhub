@@ -85,7 +85,7 @@ const MAX_SAVED_COPY_BYTES = 512_000;
 
 const HOOK_CLAUDES_KEPT = 100;
 
-const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh', 'fish']);
+const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh', 'fish', 'powershell', 'pwsh']);
 
 /** A Claude process that ran a hook, and its place in the ancestors of the hook. */
 interface HookClaude {
@@ -99,8 +99,8 @@ interface HookClaude {
  */
 function hookClaude(event: HookEventParams): HookClaude | null {
   const names = event.ancestorNames;
-  if (!names || names.length !== event.ancestors.length) return null;
-  const index = SHELLS.has(names[0]!.replace(/^-/, '')) ? 1 : 0;
+  if (!names?.length || names.length !== event.ancestors.length) return null;
+  const index = SHELLS.has(names[0]!.replace(/^-/, '').toLowerCase()) ? 1 : 0;
   const pid = event.ancestors[index];
   return pid === undefined ? null : { pid, index };
 }

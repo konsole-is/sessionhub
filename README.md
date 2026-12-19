@@ -26,7 +26,7 @@ sessionhub supports Claude Code and Codex CLI. Use Codex with native hooks (test
 
 ## Installation
 
-sessionhub runs on Linux (x64), macOS 12 or later, and Windows 10 or later (x64). You must have git and either Claude Code (`claude`) or Codex CLI (`codex`) installed. Windows support is a preview: its tests run on a Windows machine, but with a script in place of Claude Code. sessionhub does not connect to Codex CLI on Windows yet.
+sessionhub runs on Linux (x64), macOS 12 or later, and Windows 10 or later (x64). You must have git and either Claude Code (`claude`) or Codex CLI (`codex`) installed. Windows support for Claude Code and Codex CLI is in preview. The Windows tests use scripts in place of both agents.
 
 Download the package for your system from the [latest release](https://github.com/konsole-is/sessionhub/releases/latest).
 
@@ -46,7 +46,7 @@ On Windows, first install [Git for Windows](https://git-scm.com/downloads/win), 
 
 ### Connect Claude Code and Codex CLI
 
-Run this command in a terminal after installing sessionhub. On macOS, use `/Applications/sessionhub.app/Contents/Resources/bin/sessionhub` in place of `sessionhub` if it is outside your PATH. On Windows, connect Claude Code in the app instead: click **Connect** on its card in the sidebar, or open **Settings** > **Agents** > **Integrations**.
+Run this command in a terminal after installing sessionhub. On macOS, use `/Applications/sessionhub.app/Contents/Resources/bin/sessionhub` in place of `sessionhub` if it is outside your PATH. On Windows, click **Connect** on the Claude Code or Codex card in the sidebar, or open **Settings** > **Agents** > **Integrations**. You can also run `sessionhub install codex` in Git Bash if the launcher is on your PATH.
 
 ```sh
 sessionhub install
@@ -69,6 +69,8 @@ To choose a target directly, use one of these commands. Plain `sessionhub instal
 Before the launcher or an interactive `sessionhub open` starts a session, it checks the selected profile. If setup is missing or incomplete, you can install or repair it, skip setup for this session, or cancel. Skipping can leave session activity and reports unavailable. To start new sessions with Codex by default, select `codex` under **Default agent** in Settings.
 
 ### Approve Codex hooks
+
+On Windows, Codex runs the hooks in PowerShell even when the session starts in Git Bash. The installed hooks and MCP server set `ELECTRON_RUN_AS_NODE=1` to run the CLI inside `sessionhub.exe`. Use the native `codex.exe` for queued messages. Windows batch launchers cannot forward messages that span multiple lines.
 
 Sessionhub adds hooks and the MCP server under `CODEX_HOME` (by default `~/.codex`) and installs the two skills in `~/.agents/skills`.
 

@@ -292,7 +292,7 @@ export function Overview({
       main={
         /* A click in a column focuses it, so the keys that scroll start there. */
         <div
-          className={styles.main}
+          className={styles.sessionMain}
           tabIndex={-1}
           data-main-scroller
           data-part-column
@@ -310,7 +310,7 @@ export function Overview({
           />
           <Waiting session={session} now={now} />
           <DoneCard session={session} links={links} />
-          <section className={styles.card} aria-label="Summary">
+          <section aria-label="Summary">
             <h2 className={styles.heading}>
               Summary{' '}
               {status && <span className={styles.muted}>· {reportedAt(status.at, now)}</span>}
@@ -339,13 +339,13 @@ export function Overview({
             )}
           </section>
           {status && status.phases.length > 0 && (
-            <section ref={phasesRef} className={styles.card} aria-label="Phases">
+            <section ref={phasesRef} aria-label="Phases">
               <h2 className={styles.heading}>Phases</h2>
               <Phases phases={status.phases} links={links} />
             </section>
           )}
           {children.length > 0 && (
-            <section className={styles.card} aria-label="Sessions">
+            <section aria-label="Sessions">
               <h2 className={styles.heading}>Sessions it started</h2>
               <ul className={styles.children}>
                 {children.map((child) => (
@@ -363,7 +363,7 @@ export function Overview({
             </section>
           )}
           {status?.diagram && (
-            <section className={styles.card} aria-label="Diagram">
+            <section aria-label="Diagram">
               <h2 className={styles.heading}>Diagram</h2>
               <Diagram source={status.diagram} />
             </section>

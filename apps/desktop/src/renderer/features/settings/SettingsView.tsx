@@ -96,7 +96,7 @@ export interface SectionProps {
 
 /**
  * The Settings page: a sidebar with a search box and the tabs, and the chosen tab beside it.
- * Each change saves at once. A search shows the matching settings of every tab, and Ctrl F
+ * A search shows the matching settings of every tab, and Ctrl F
  * focuses its box. The heading takes the focus when the page opens. Escape, outside a field
  * that holds an edit or a search, and the Back button call onClose.
  */
@@ -447,6 +447,7 @@ function General({ config, save, errors }: SectionProps) {
       </SettingsGroup>
       <SettingsGroup id="apps">
         <TextSetting
+          explicitSave
           label="Editor command"
           hint="{file} and {line} are replaced. A change asks for your approval."
           value={config.editor}
@@ -454,6 +455,7 @@ function General({ config, save, errors }: SectionProps) {
           onSave={(editor) => save('editor', (current) => ({ ...current, editor }))}
         />
         <TextSetting
+          explicitSave
           label="External terminal command"
           hint="{dir} is replaced. A change asks for your approval."
           value={config.externalTerminal}

@@ -52,16 +52,6 @@ export function changedCommands(before: Config, after: Config): CommandChange[] 
   return changes;
 }
 
-/** The text of the confirmation dialog: each change with its old and its new command. */
-export function describeChanges(changes: CommandChange[]): string {
-  return changes
-    .map(
-      ({ label, before, after }) =>
-        `${label}\nOld: ${before ?? '(none)'}\nNew: ${after ?? '(none)'}`,
-    )
-    .join('\n\n');
-}
-
 /**
  * Saves a configuration that the renderer sent. A value that the configuration schema refuses
  * is not saved, and the error is the schema's message for the first refused value. When a

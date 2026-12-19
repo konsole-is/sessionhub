@@ -73,6 +73,17 @@ it('runs the Codex program of the session, with its PATH and its folder', () => 
   });
 });
 
+it('uses the drive of a Git Bash Codex profile for its Windows queue', () => {
+  const { platform } = process;
+  try {
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    const inbox = of("'/d/Agent Tools/codex.exe'", event('codex'), { session_id: 'T' });
+    expect(inbox).toMatchObject({ options: { program: 'D:\\Agent Tools\\codex.exe' } });
+  } finally {
+    Object.defineProperty(process, 'platform', { value: platform });
+  }
+});
+
 it('gives no Codex inbox before the event tells the session id and the PATH', () => {
   expect(of('codex', event('codex'), {})).toBeUndefined();
   expect(of('codex', event('codex', { searchPath: undefined }), { session_id: 'T' })).toBe(

@@ -84,6 +84,8 @@ function programFile(command: string, env: NodeJS.ProcessEnv, cwd: string): stri
   return null;
 }
 
+export class BatchArgumentError extends Error {}
+
 const escapeMeta = (text: string) => text.replace(/[()\][%!^"`<>&|;, *?]/g, '^$&');
 
 /**
@@ -93,11 +95,13 @@ const escapeMeta = (text: string) => text.replace(/[()\][%!^"`<>&|;, *?]/g, '^$&
  * in it could then end the argument early and start another program, so it is refused.
  */
 function batchArgument(text: string, forwards: boolean): string {
-  if (/[\r\n\0]/.test(text)) throw new Error('a batch file cannot take an argument of two lines');
+  if (/[\r\n\0]/.test(text))
+    throw new BatchArgumentError('a batch file cannot take an argument of two lines');
   // The quoting that programs on Windows undo: a backslash counts only before a quote.
   const quoted = `"${text.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1')}"`;
   if (forwards) return escapeMeta(escapeMeta(quoted));
-  if (text.includes('"')) throw new Error('this batch file cannot take an argument with a quote');
+  if (text.includes('"'))
+    throw new BatchArgumentError('this batch file cannot take an argument with a quote');
   return escapeMeta(quoted);
 }
 

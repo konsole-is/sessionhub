@@ -1,0 +1,30 @@
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+
+// Like Codex, one native process starts a fresh shell for each hook and writes JSON to stdin.
+const { hooks } = JSON.parse(readFileSync(join(process.cwd(), '.codex', 'hooks.json'), 'utf8'));
+function hook(event) {
+  const command = hooks[event][0].hooks[0].command;
+  const input = JSON.stringify({
+    session_id: 'thread',
+    hook_event_name: event,
+    cwd: process.cwd(),
+    prompt: 'Fix it',
+  });
+  const windows = process.platform === 'win32';
+  const shell = windows
+    ? join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    : '/bin/sh';
+  const args = windows ? ['-NoProfile', '-NonInteractive', '-Command', command] : ['-c', command];
+  execFileSync(shell, args, { input, stdio: ['pipe', 'inherit', 'inherit'], timeout: 5000 });
+  console.log(`Sent ${event}`);
+}
+
+const lines = createInterface({ input: process.stdin });
+hook('SessionStart');
+hook('UserPromptSubmit');
+lines.on('line', (line) => {
+  if (line === 'stop') hook('Stop');
+});

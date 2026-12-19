@@ -125,6 +125,8 @@ describe('SettingsView', () => {
     const resume = within(claude).getByRole('textbox', { name: 'Resume command' });
     await user.clear(resume);
     await user.tab();
+    expect(saveConfig).not.toHaveBeenCalled();
+    await user.click(within(claude).getByRole('button', { name: 'Save Resume command' }));
     expect(savedConfig(saveConfig).agents.claude!.resume).toBeNull();
   });
 
@@ -136,10 +138,10 @@ describe('SettingsView', () => {
     const model = within(claude).getByRole('textbox', { name: 'Model arguments' });
     await user.clear(model);
     await user.type(model, '-m {{model}');
-    await user.tab();
+    await user.click(within(claude).getByRole('button', { name: 'Save Model arguments' }));
     expect(savedConfig(saveConfig).agents.claude!.model).toBe('-m {model}');
     await user.clear(model);
-    await user.tab();
+    await user.click(within(claude).getByRole('button', { name: 'Save Model arguments' }));
     expect(savedConfig(saveConfig).agents.claude).not.toHaveProperty('model');
   });
 
@@ -205,6 +207,7 @@ describe('SettingsView', () => {
     const command = screen.getByRole('textbox', { name: 'Start command' });
     await user.clear(command);
     await user.type(command, 'claud');
+    await user.click(screen.getByRole('button', { name: 'Save Start command' }));
     await user.click(claude);
     expect(claude).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByRole('alert')).toHaveTextContent('The command is wrong.');

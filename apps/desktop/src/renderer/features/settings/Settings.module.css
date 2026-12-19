@@ -352,6 +352,16 @@
   font-size: 13.5px;
 }
 
+.textField {
+  display: flex;
+  gap: var(--space-2);
+  max-width: 100%;
+}
+
+.textField .input {
+  min-width: 0;
+}
+
 .input {
   width: 300px;
   max-width: 100%;

@@ -18,7 +18,7 @@
   },
   "dependencies": {
     "@sessionhub/protocol": "workspace:*",
-    "node-pty": "1.1.0",
+    "node-pty": "1.2.0-beta.19",
     "smol-toml": "1.4.2",
     "zod": "4.6.7"
   }
