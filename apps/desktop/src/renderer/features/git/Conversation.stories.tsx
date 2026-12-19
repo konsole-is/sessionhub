@@ -44,7 +44,7 @@ const threads: HostReviewThread[] = [
     line: null,
     resolved: true,
     outdated: true,
-    reviewId: null,
+    reviewId: 'landing',
     comments: [
       comment(
         'c1',
@@ -98,18 +98,18 @@ const threads: HostReviewThread[] = [
     line: 129,
     resolved: true,
     outdated: false,
-    reviewId: null,
+    reviewId: 'landing',
     comments: [
       comment(
         't1',
         bot,
-        -22,
+        9,
         'Add a regression test for an empty commit after the pull request merges.',
       ),
       comment(
         't2',
         'sourcehawk',
-        -16,
+        17,
         'Added the stale base case in 01045c79. The empty commit leaves the session eligible for Done.',
       ),
     ],
@@ -142,6 +142,13 @@ const item = prItem(221, {
     comments,
     commentCount: comments.length,
     reviews: [
+      {
+        id: 'landing',
+        author: { login: bot, bot: true },
+        state: 'commented',
+        submittedAt: at(11),
+        body: 'Two edge cases remain after a squash merge. Check for reverted changes and cover empty commits when the local base is stale.',
+      },
       {
         id: 'approval',
         author: { login: 'sam', bot: false },
@@ -183,7 +190,7 @@ const item = prItem(221, {
   ],
   autoFixed: [
     { threadId: 'changes', id: 'c1', at: at(18) },
-    { threadId: 'tests', id: 't1', at: at(-16) },
+    { threadId: 'tests', id: 't1', at: at(17) },
   ],
 });
 const topics: Record<string, string> = {
@@ -193,12 +200,27 @@ const topics: Record<string, string> = {
   tests: 'Cover empty commits after a merge',
 };
 const filters = Object.keys(conversationFilterLabels) as ConversationFilter[];
-function FlatPanel({ item, filter, onFilter, sessionId }: ComponentProps<typeof Conversation>) {
+function groupByReview(entries: ConversationEntry[]) {
+  const groups = new Map<string, ConversationEntry[]>();
+  for (const entry of entries) {
+    if (entry.kind === 'review') groups.set(entry.id, []);
+  }
+  const roots = entries.filter((entry) => {
+    if (entry.kind !== 'thread' || !entry.thread.reviewId) return true;
+    const children = groups.get(entry.thread.reviewId);
+    if (!children) return true;
+    children.push(entry);
+    return false;
+  });
+  return roots.map((entry) => ({ entry, threads: groups.get(entry.id) ?? [] }));
+}
+
+function GroupedPanel({ item, filter, onFilter, sessionId }: ComponentProps<typeof Conversation>) {
   const [open, setOpen] = useState<string | null>(null);
   const client = useQueryClient();
   const [previous, setPrevious] = useState<HostItem | null>(null);
   const entries = conversation(item);
-  const shown = filterConversation(entries, filter);
+  const shown = new Set(filterConversation(entries, filter));
   const update = (next: HostItem) => {
     setPrevious(next === previous ? null : item);
     client.setQueryData<View>(
@@ -234,23 +256,42 @@ function FlatPanel({ item, filter, onFilter, sessionId }: ComponentProps<typeof 
         )}
         <span>Newest first</span>
       </div>
-      {shown.length === 0 && <p>No entries in this view.</p>}
-      {entries.map((entry) => (
-        <Row
-          key={entry.id}
-          entry={entry}
-          item={item}
-          update={update}
-          visible={shown.includes(entry)}
-          expanded={open === entry.id}
-          onOpen={() => setOpen(open === entry.id ? null : entry.id)}
-        />
-      ))}
+      {shown.size === 0 && <p>No entries in this view.</p>}
+      {groupByReview(entries).map(({ entry, threads }) => {
+        const count = threads.filter((child) => shown.has(child)).length;
+        const row = (current: ConversationEntry) => (
+          <Row
+            key={current.id}
+            entry={current}
+            item={item}
+            update={update}
+            threadCount={current === entry ? count : 0}
+            visible={shown.has(current) || (current === entry && count > 0)}
+            expanded={open === current.id}
+            onOpen={() => setOpen(open === current.id ? null : current.id)}
+          />
+        );
+        if (!threads.length) return row(entry);
+        return (
+          <div
+            key={entry.id}
+            role="group"
+            aria-label={entryHeading(entry)}
+            hidden={!shown.has(entry) && count === 0}
+          >
+            {row(entry)}
+            <div className={styles.threads} hidden={count === 0}>
+              {threads.map(row)}
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 }
 
 function Row({
+  threadCount,
   visible,
   expanded,
   onOpen,
@@ -258,6 +299,7 @@ function Row({
   item,
   update,
 }: {
+  threadCount: number;
   visible: boolean;
   expanded: boolean;
   onOpen: () => void;
@@ -329,7 +371,7 @@ function Row({
         data-part
         aria-expanded={expanded}
         onClick={() => {
-          setPanel(entry.question ? 'chat' : '');
+          setPanel(entry.question || chat.length ? 'chat' : '');
           onOpen();
         }}
       >
@@ -342,6 +384,8 @@ function Row({
           <small>
             {thread ? path.split('/').at(-1) : review ? entryHeading(entry) : first?.author.login} ·{' '}
             {when(entry.at)}
+            {threadCount > 0 &&
+              ' · ' + threadCount + (threadCount === 1 ? ' code thread' : ' code threads')}
             {thread && ' · ' + count + (count === 1 ? ' message' : ' messages')}
             {!thread &&
               replies.length > 0 &&
@@ -396,10 +440,7 @@ function Row({
           {auto && (
             <p className={styles.prompt}>Codex marked this fixed. Does the change look right?</p>
           )}
-          {entry.question && !privateChat && (
-            <p className={styles.prompt}>Codex is waiting for your decision.</p>
-          )}
-          {(panel === '' || panel === 'more' || panel === 'changes') && (
+          {panel !== 'reopen' && panel !== 'resolve' && (
             <footer>
               {auto && (
                 <>
@@ -416,21 +457,31 @@ function Row({
                   Mark as read
                 </Button>
               )}
-              {entry.question && (
-                <Button variant="primary" onClick={() => toggle('chat')}>
-                  Answer Codex privately
-                </Button>
-              )}
-              {!waiting && !auto && (
-                <Button onClick={() => toggle('reply')}>Reply on GitHub</Button>
-              )}
+              <Button
+                variant={entry.question ? 'primary' : 'default'}
+                onClick={() => toggle('chat')}
+                aria-expanded={privateChat}
+              >
+                <Icon name="comment" size={14} />
+                {entry.question ? 'Answer Codex privately' : 'Chat with Codex'}
+                {(note || chat.length > 0) && ' (' + (Number(!!note) + chat.length) + ')'}
+              </Button>
               <Button
                 variant="ghost"
-                onClick={() => toggle('more')}
-                aria-expanded={panel === 'more'}
+                onClick={() => toggle('reply')}
+                aria-expanded={panel === 'reply'}
               >
-                More actions <Icon name="down" size={12} />
+                Reply on GitHub
               </Button>
+              {thread && (
+                <Button
+                  variant="ghost"
+                  onClick={() => toggle('more')}
+                  aria-expanded={panel === 'more'}
+                >
+                  More actions <Icon name="down" size={12} />
+                </Button>
+              )}
             </footer>
           )}
           {panel === 'reopen' && (
@@ -450,15 +501,6 @@ function Row({
           )}
           {panel === 'more' && (
             <div className={styles.more}>
-              {!entry.question && (
-                <button onClick={() => toggle('chat')}>
-                  Private chat with Codex
-                  {(note || chat.length > 0) && ' (' + (Number(!!note) + chat.length) + ')'}
-                </button>
-              )}
-              {(waiting || auto) && (
-                <button onClick={() => toggle('reply')}>Reply publicly on GitHub</button>
-              )}
               {thread && (
                 <button onClick={() => toggle('resolve')}>
                   {thread.resolved ? 'Unresolve' : 'Resolve'} on GitHub only…
@@ -541,9 +583,9 @@ const meta = {
   component: GitView,
   args: {
     sessionId: 's1',
-    target: { key: item.key, entry: { kind: 'thread', threadId: 'changes', id: 'c1' }, nonce: 1 },
+    target: { key: item.key, entry: { kind: 'review', threadId: null, id: 'landing' }, nonce: 1 },
   },
-  render: (args) => <GitView {...args} conversationPanel={FlatPanel} />,
+  render: (args) => <GitView {...args} conversationPanel={GroupedPanel} />,
   decorators: [
     (Story) => (
       <div style={{ height: '100vh' }}>
