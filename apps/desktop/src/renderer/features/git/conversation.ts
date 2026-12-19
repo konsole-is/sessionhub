@@ -30,7 +30,7 @@ export const conversationFilterLabels: Record<ConversationFilter, string> = {
 };
 
 /**
- * The review threads, comments and review texts of an item, oldest first, each with what
+ * The review threads, comments and review texts of an item, newest first, each with what
  * waits for the owner on it and whether the session fixed it on its own.
  */
 export function conversation(item: HostItem): ConversationEntry[] {
@@ -72,7 +72,7 @@ export function conversation(item: HostItem): ConversationEntry[] {
       ...waiting('thread', '', thread.id),
       autoFixed: fixed('', thread.id),
     });
-  return entries.sort((a, b) => a.at - b.at);
+  return entries.sort((a, b) => b.at - a.at);
 }
 
 /** The entries that a filter of the Conversation tab shows. */

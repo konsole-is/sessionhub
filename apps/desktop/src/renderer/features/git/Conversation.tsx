@@ -22,7 +22,7 @@ import styles from './Git.module.css';
 const filters = Object.keys(conversationFilterLabels) as ConversationFilter[];
 
 /**
- * The review threads, comments and review texts of an item, oldest first, with the filters
+ * The review threads, comments and review texts of an item, newest first, with the filters
  * All, Waits for me and Auto-fixed. Entries that wait have a red label in their header,
  * Auto-fixed ones a blue one.
  */

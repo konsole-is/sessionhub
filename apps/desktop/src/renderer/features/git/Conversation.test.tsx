@@ -81,11 +81,11 @@ const filter = (name: string) =>
   within(screen.getByRole('radiogroup', { name: 'Show entries' })).getByRole('radio', { name });
 
 describe('conversation', () => {
-  it('orders threads, comments and review texts by when they started, and names each', () => {
+  it('shows review texts, threads and comments newest first by start time', () => {
     expect(conversation(item()).map(entryHeading)).toEqual([
-      'erin commented',
-      'src/export.ts lines 10-12',
       'carol requested changes',
+      'src/export.ts lines 10-12',
+      'erin commented',
     ]);
   });
 });
@@ -908,15 +908,15 @@ describe('Conversation with the keyboard', () => {
     await openConversation();
     act(() => filter('All').focus());
     expect(move('down')).toBe(true);
-    expect(entry('erin commented')).toHaveFocus();
+    expect(entry('carol requested changes')).toHaveFocus();
     expect(move('down')).toBe(true);
     expect(entry('src/export.ts lines 10-12')).toHaveFocus();
     expect(move('down')).toBe(true);
-    expect(entry('carol requested changes')).toHaveFocus();
+    expect(entry('erin commented')).toHaveFocus();
     expect(move('down')).toBe(true);
     expect(screen.getByRole('button', { name: 'Comment on GitHub' })).toHaveFocus();
     expect(move('up')).toBe(true);
-    expect(entry('carol requested changes')).toHaveFocus();
+    expect(entry('erin commented')).toHaveFocus();
   });
 
   it('leaves the filter as it is on Shift Right', async () => {
