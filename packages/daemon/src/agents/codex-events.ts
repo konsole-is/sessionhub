@@ -14,14 +14,14 @@ const instructions = CODEX_INSTRUCTIONS_HEADING + '\n';
 export const CODEX_TASK_HEADING = 'SessionHub task:';
 const task = `\n\n${CODEX_TASK_HEADING}\n`;
 
+const exampleHeading = new RegExp(
+  `(^|\\n[\\t \\r]*\\n)(?=${CODEX_TASK_HEADING.replace(' ', '\\s+')})`,
+  'g',
+);
+
 export function codexLaunchPrompt(context: string, prompt: string): string {
   // Indent example headings so only the launch boundary separates instructions from the task.
-  const body = context
-    .split('\n')
-    .map((line, i, lines) =>
-      line.trimEnd() === CODEX_TASK_HEADING && i > 0 && !lines[i - 1]!.trim() ? ' ' + line : line,
-    )
-    .join('\n');
+  const body = context.replace(exampleHeading, '$1 ');
   return instructions + body + task + prompt;
 }
 

@@ -1219,4 +1219,30 @@ describe('message markers', () => {
     );
     expect(lines.slice(pane.top(), pane.top() + 2)).toContain('  Fix it');
   });
+
+  it('finds the actual task after an indented inline example wraps into a heading', async () => {
+    const lines = [
+      '› SessionHub',
+      '  instructions:',
+      '  Use this',
+      '  format:',
+      '',
+      '   SessionHub',
+      '  task:',
+      '  PlaceholderEx',
+      '  ample',
+      '',
+      '  SessionHub',
+      '  task:',
+      '  Fix it',
+      '',
+      'Answer',
+    ];
+    expect(scrollbackLine(lines.map(plain), codex, 'Fix it', 0)).toBe(7);
+    const screen = pagedCodex(lines, 5, 4);
+    expect(await jumpToMessage(screen, codex, 'Fix it', 0, new AbortController().signal)).toBe(
+      'found',
+    );
+    expect(lines.slice(screen.top(), screen.top() + 5)).toContain('  Fix it');
+  });
 });
