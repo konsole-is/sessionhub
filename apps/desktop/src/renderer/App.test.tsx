@@ -4049,7 +4049,7 @@ describe('App Back', () => {
   const back = { key: 'Backspace', code: 'Backspace', shiftKey: true };
   beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
 
-  it('restores the View in Changes button of the originating thread', async () => {
+  it('restores the Open in Changes button of the originating thread', async () => {
     const threads = [hostThread(), hostThread({ id: 'PRRT_2', path: 'second.go' })];
     setup([session()], {
       'git.get': () => ({
@@ -4063,11 +4063,13 @@ describe('App Back', () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole('tab', { name: 'Git' }));
     await user.click(await screen.findByRole('tab', { name: 'Conversation' }));
-    const links = () => screen.getAllByRole('button', { name: 'View in Changes' });
-    await user.click(links()[1]!);
+    const origin = () => within(screen.getByRole('article', { name: 'second.go line 20' }));
+    await user.click(origin().getByRole('button', { expanded: false }));
+    const link = () => origin().getByRole('button', { name: 'Open in Changes' });
+    await user.click(link());
     await screen.findByRole('tab', { name: 'Changes', selected: true });
     press(back);
-    await waitFor(() => expect(links()[1]).toHaveFocus());
+    await waitFor(() => expect(link()).toHaveFocus());
   });
 
   it('does not save a session reselected before changing the file display', async () => {
@@ -4085,6 +4087,31 @@ describe('App Back', () => {
     await user.click(await screen.findByRole('button', { name: 'Whole file' }));
     press(back);
     expect(screen.getByRole('tab', { name: 'Terminal', selected: true })).toBeInTheDocument();
+  });
+
+  it('reopens the notified code thread after Summary and Back', async () => {
+    const thread = hostThread();
+    const item = prItem(5, { pullRequest: pullRequestDetail({ threads: [thread] }) });
+    const { alerts } = setup([session()], {
+      'git.get': () => ({ items: [item], hosts: [], threads: [] }),
+    });
+    await screen.findByRole('tab', { name: 'Terminal' });
+    act(() =>
+      alerts.open(
+        {
+          kind: 'git',
+          sessionId: 's1',
+          key: item.key,
+          entry: { kind: 'thread', id: thread.comments[0]!.id, threadId: thread.id },
+        },
+        'thread-notice',
+      ),
+    );
+    await waitFor(() => expect(alerts.mark).toHaveBeenCalledWith(['thread-notice'], true));
+    await userEvent.click(screen.getByRole('tab', { name: 'Summary' }));
+    press(back);
+    const restored = within(await screen.findByRole('article', { name: 'retry.go line 20' }));
+    expect(restored.getByRole('textbox')).toBeVisible();
   });
 
   it('returns to the previous notification on the same pull request', async () => {
@@ -4123,6 +4150,8 @@ describe('App Back', () => {
     await waitFor(() =>
       expect(screen.getByRole('article', { name: 'erin commented' })).toHaveFocus(),
     );
+    const restored = within(screen.getByRole('article', { name: 'erin commented' }));
+    expect(restored.getByRole('textbox')).toBeVisible();
     press(back);
     expect(screen.getByRole('tab', { name: 'Terminal', selected: true })).toBeInTheDocument();
   });
@@ -4696,7 +4725,12 @@ describe('Back to Git selections', () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole('tab', { name: 'Git' }));
     await user.click(await screen.findByRole('tab', { name: 'Conversation' }));
-    await user.click(await screen.findByRole('button', { name: 'View in Changes' }));
+    await user.click(
+      within(await screen.findByRole('article', { name: 'old.go line 20' })).getByRole('button', {
+        expanded: false,
+      }),
+    );
+    await user.click(await screen.findByRole('button', { name: 'Open in Changes' }));
     await screen.findByText('This file has no changes now.');
     await user.click(screen.getByRole('button', { name: /^retry\.go/ }));
     expect(document.getElementById('thread-9')).toBeNull();

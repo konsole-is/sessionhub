@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { Message } from '@sessionhub/protocol';
 import { thread } from '../../test/changes.ts';
@@ -28,6 +28,14 @@ const review = (messages: Message[]) =>
   });
 
 describe('ThreadBlock', () => {
+  it('groups the discussion and actions by review source and line for screen readers', () => {
+    render(<ThreadBlock thread={review([message(1, 'host')])} />);
+    const discussion = within(screen.getByRole('region', { name: /GitHub review.*Line 20/ }));
+    expect(discussion.getByText('Message 1')).toBeInTheDocument();
+    expect(discussion.getByRole('button', { name: 'Resolve on GitHub' })).toBeInTheDocument();
+    expect(discussion.getByRole('textbox')).toBeInTheDocument();
+  });
+
   it('asks for a first reply to a review thread from a daemon that sends no firstReply', () => {
     const { rerender } = render(<ThreadBlock thread={review([message(1, 'host')])} />);
     expect(

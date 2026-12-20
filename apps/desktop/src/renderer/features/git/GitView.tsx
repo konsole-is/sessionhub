@@ -8,7 +8,7 @@ import { FilterMenu, type FilterOption } from '../../components/FilterMenu.tsx';
 import { WidthResizer, useStoredWidth, type WidthBounds } from '../../components/WidthResizer.tsx';
 import { GitItem } from './GitItem.tsx';
 import type { ConversationFilter } from './conversation.ts';
-import type { GitTarget } from './target.ts';
+import { conversationEntryId, type GitTarget } from './target.ts';
 import { useParts } from '../../keys/useParts.ts';
 import {
   filterItems,
@@ -89,7 +89,7 @@ export function GitView({
     if (target.entry)
       setItemView({
         key: targetKey,
-        entryId: target.entry.id,
+        entryId: conversationEntryId(target.entry),
         tab: target.entry.kind === 'conflict' ? 'conflicts' : 'conversation',
         conversationFilter: 'all',
       });
@@ -418,6 +418,11 @@ export function GitView({
             key={selected.key}
             item={selected}
             items={items}
+            agent={
+              selected.sessionIds.length === 1
+                ? sessions?.find((session) => session.id === selected.sessionIds[0])?.agent
+                : undefined
+            }
             sessionId={sessionId}
             source={sourceOf(selected)}
             {...(onShowSession && titles.has(sourceSession(selected, sessionId))
@@ -425,6 +430,7 @@ export function GitView({
               : {})}
             threads={view?.threads ?? []}
             onOpenItem={openItem}
+            initialEntryId={itemView?.entryId ?? null}
             chosen={tab}
             conversationFilter={conversationFilter}
             onTab={(next, filter = conversationFilter) => {
