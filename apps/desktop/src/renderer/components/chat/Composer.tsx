@@ -1,8 +1,15 @@
-import { useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Icon } from '../Icon.tsx';
+import { DraftSpeech } from '../../features/speech/DraftSpeech.tsx';
 import styles from './Chat.module.css';
 
 interface ComposerProps {
+  active?: boolean;
+  label?: string;
+  sendLabel?: string;
+  hint?: string;
+  secondaryAction?: ReactNode;
+  onDictating?: (busy: boolean) => void;
   placeholder: string;
   /**
    * Resolves when the message is sent. The text stays when it rejects. An error without a
@@ -11,12 +18,14 @@ interface ComposerProps {
   onSend: (text: string) => Promise<unknown> | void;
   /** Lets an empty message be sent, for a review comment of a code host that speaks for itself. */
   allowEmpty?: boolean;
+  preserveWhitespace?: boolean;
   autoFocus?: boolean;
   /**
    * Closes the field. A Close button calls it, and so does Escape while the field is empty. With
    * text, Escape leaves the field and keeps it.
    */
   onCancel?: () => void;
+  onSent?: () => void;
   /** The text of the field, for a parent that sends it with a button of its own. */
   value?: string;
   /** Called on each change of the text, with `value`. */
@@ -26,10 +35,18 @@ interface ComposerProps {
 /** A message field that grows with its text. Enter sends, Shift+Enter adds a new line. */
 export function Composer({
   placeholder,
+  active = true,
+  label = placeholder,
+  sendLabel = 'Send',
+  secondaryAction,
+  hint = 'Enter to send, Shift + Enter for newline',
+  onDictating,
   onSend,
   allowEmpty = false,
+  preserveWhitespace = false,
   autoFocus = false,
   onCancel,
+  onSent,
   value,
   onChange,
 }: ComposerProps) {
@@ -43,7 +60,16 @@ export function Composer({
   };
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const canSend = !sending && (allowEmpty || text.trim().length > 0);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const [dictating, setDictating] = useState(false);
+  const busyChanged = useCallback(
+    (busy: boolean) => {
+      setDictating(busy);
+      onDictating?.(busy);
+    },
+    [onDictating],
+  );
+  const canSend = !dictating && !sending && (allowEmpty || text.trim().length > 0);
 
   const send = async () => {
     if (!canSend) return;
@@ -51,8 +77,11 @@ export function Composer({
     setError(null);
     try {
       const sent = text;
-      await onSend(sent.trim());
-      if (latest.current === sent) setText('');
+      await onSend(preserveWhitespace ? sent : sent.trim());
+      if (field.current && latest.current === sent) {
+        setText('');
+        onSent?.();
+      }
     } catch (failure) {
       setError((failure as Error).message || null);
     } finally {
@@ -64,51 +93,67 @@ export function Composer({
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       void send();
-    } else if (event.key === 'Escape' && onCancel && !text.trim()) {
+    } else if (event.key === 'Escape' && !sending && onCancel && !text.trim()) {
       event.preventDefault();
       onCancel();
     }
   };
 
   return (
-    <div className={styles.composer}>
+    <div data-composer className={styles.composer}>
       <div className={styles.field}>
         <textarea
+          ref={field}
           rows={1}
           value={text}
           placeholder={placeholder}
-          aria-label={placeholder}
+          aria-label={label}
           autoFocus={autoFocus}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={onKeyDown}
         />
-        <button
-          type="button"
-          className={styles.send}
-          aria-label="Send"
-          aria-disabled={!canSend}
-          onClick={() => void send()}
-        >
-          <Icon name="send" size={14} />
-        </button>
-        {onCancel && (
+        <div className={styles.tools}>
+          {active && (
+            <DraftSpeech
+              disabled={sending}
+              cancelClassName={styles.cancel!}
+              field={field}
+              onBusy={busyChanged}
+            />
+          )}
           <button
             type="button"
-            className={styles.close}
-            aria-label="Close"
-            title="Close (Esc)"
-            onClick={onCancel}
+            className={styles.send}
+            aria-label={sendLabel}
+            title={sendLabel}
+            aria-disabled={!canSend}
+            onClick={() => void send()}
           >
-            <Icon name="close" size={14} />
+            <Icon name="send" size={13} />
           </button>
-        )}
+          {onCancel && (
+            <button
+              type="button"
+              className={styles.close}
+              aria-label="Close"
+              disabled={sending}
+              title="Close (Esc)"
+              onClick={onCancel}
+            >
+              <Icon name="close" size={14} />
+            </button>
+          )}
+        </div>
       </div>
       <div className={styles.hint}>
         {error ? (
-          <span className={styles.error}>{error}</span>
+          <span role="alert" className={styles.error}>
+            {error}
+          </span>
         ) : (
-          'Enter to send, Shift + Enter for newline'
+          <span>{hint}</span>
         )}
+        {secondaryAction}
       </div>
     </div>
   );

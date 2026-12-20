@@ -9,6 +9,8 @@ import {
   startTestDaemon,
   type TestDaemon,
 } from '../../../test/e2e/harness.ts';
+import { shellQuote } from '@sessionhub/protocol/node';
+import { slashed } from '../../../test/platform.ts';
 import { launchApp, type TestApp } from './app.ts';
 
 let daemon: TestDaemon;
@@ -178,13 +180,9 @@ test('launches into a project and deletes the project without losing its session
 });
 
 test('offers Codex setup before opening the first session', async () => {
-  test.skip(
-    process.platform === 'win32',
-    'sessionhub does not connect Codex on Windows yet (#289)',
-  );
   const { client, home } = daemon;
   const repo = gitRepo(daemon, 'widgets');
-  const command = join(home, 'codex');
+  const command = slashed(join(home, 'codex'));
   writeFileSync(
     command,
     [
@@ -280,4 +278,122 @@ test('accept a decision once and read the changed requirement from the guide ses
     await guide.close();
     await daemon.client.request('projects.delete', { projectId: project.id });
   }
+});
+
+test('command edits wait for Save and only apply after confirmation in Sessionhub', async () => {
+  app = await launchApp(daemon);
+  const { window } = app;
+  const readCommand = async () =>
+    (await daemon.client.request('config.get', {})).agents.script!.command;
+  const original = await readCommand();
+  const changed = original + ' --no-alt-screen <test> & "quotes"';
+  await window.getByRole('button', { name: 'Settings', exact: true }).click();
+  await window
+    .getByRole('navigation', { name: 'Settings sections' })
+    .getByRole('button', { name: 'Agents' })
+    .click();
+  await window.getByRole('button', { name: 'script', exact: true }).click();
+  const field = window.getByRole('textbox', { name: 'Start command' });
+  for (const action of ['Cancel', 'Escape', 'Save']) {
+    await field.fill(changed);
+    await field.press('Tab');
+    const opened = window.context().waitForEvent('page');
+    await window.getByRole('button', { name: 'Save Start command' }).click();
+    const confirm = await opened;
+    await expect(confirm.getByRole('heading', { name: 'Save a changed command?' })).toBeVisible();
+    await expect(confirm.getByText(original, { exact: true })).toBeVisible();
+    await expect(confirm.getByText(changed, { exact: true })).toBeVisible();
+    expect(await readCommand()).toBe(original);
+    const closed = confirm.waitForEvent('close');
+    if (action === 'Escape') await confirm.keyboard.press('Escape');
+    else await confirm.getByRole('button', { name: action, exact: true }).click();
+    await closed;
+    if (action !== 'Save') await expect(field).toHaveValue(original);
+  }
+  await expect.poll(readCommand).toBe(changed);
+});
+
+test('selected terminal text stays visible above the highlight', async () => {
+  await startScriptSession(daemon, { cwd: gitRepo(daemon, 'terminal') });
+  app = await launchApp(daemon);
+  const terminal = app.window.getByRole('region', { name: 'Agent terminal' });
+  await terminal.getByText('fake agent ready', { exact: true }).dblclick({ force: true });
+  await expectReadableSelection(app.window);
+});
+
+test('a full-screen terminal still receives the wheel and allows local selection after trimming', async () => {
+  test.skip(process.platform === 'win32', 'ConPTY translates mouse events into console input.');
+  const script = join(daemon.home, 'mouse.cjs');
+  writeFileSync(
+    script,
+    String.raw`
+    process.stdin.setRawMode(true);
+    process.stdout.write('\x1b[?1049h\x1b[?1003h\x1b[?1006h');
+    process.stdout.write('x'.repeat(2_100_000));
+    process.stdout.write('\x1b[2J\x1b[Hfake agent ready');
+    process.stdin.on('data', data => {
+      if (data.toString().includes('\x1b[<64;')) process.stdout.write('\r\nwheel received');
+    });
+  `,
+  );
+  const config = await daemon.client.request('config.get', {});
+  const command = [process.execPath, script].map(shellQuote).join(' ');
+  await daemon.client.request('config.set', {
+    config: { ...config, agents: { script: { command, resume: null } } },
+  });
+  await startScriptSession(daemon, { cwd: gitRepo(daemon, 'full-screen') });
+  app = await launchApp(daemon);
+  const { window } = app;
+  const terminal = window.getByRole('region', { name: 'Agent terminal' });
+  const ready = terminal.getByText('fake agent ready', { exact: true });
+  await ready.hover({ force: true });
+  await window.mouse.wheel(0, -120);
+  await expect(terminal.getByText('wheel received')).toBeVisible();
+  await ready.dblclick({
+    force: true,
+    modifiers: [process.platform === 'darwin' ? 'Alt' : 'Shift'],
+  });
+  await expectReadableSelection(window);
+});
+
+async function expectReadableSelection(window: Page) {
+  const terminal = window.getByRole('region', { name: 'Agent terminal' });
+  const highlight = terminal.locator('.xterm-selection > div:visible').first();
+  await expect(highlight).toBeVisible();
+  const clip = (await highlight.boundingBox())!;
+  const selected = await window.screenshot({ clip });
+  const withoutText = await window.screenshot({
+    clip,
+    style: '.xterm-rows span { color: transparent !important; }',
+  });
+  expect(selected.equals(withoutText)).toBe(false);
+}
+
+test('Shift+Backspace retraces a project step and the original session tab', async () => {
+  const repo = gitRepo(daemon, 'widgets');
+  const project = await daemon.client.request('projects.create', { name: 'Export' });
+  const holder = await startScriptSession(daemon, {
+    cwd: repo,
+    projectId: project.id,
+    title: 'Parser',
+  });
+  await daemon.client.request('projects.changePlan', {
+    projectId: project.id,
+    changes: [{ kind: 'add', title: 'Read input', after: null, sessionId: holder.id }],
+  });
+  const original = await startScriptSession(daemon, { cwd: repo, title: 'Original' });
+  app = await launchApp(daemon);
+  const { window } = app;
+  await window.locator(`[data-session-id="${original.id}"]`).click();
+  const overview = window.getByRole('tab', { name: 'Overview' });
+  await overview.click();
+  const view = await openProject(window, 'Export');
+  const link = view.getByRole('region', { name: 'Plan' }).getByRole('button', { name: 'Parser' });
+  await link.click();
+  await expect(window.getByRole('heading', { name: 'Parser' })).toBeVisible();
+  await window.keyboard.press('Shift+Backspace');
+  await expect(link).toBeFocused();
+  await window.keyboard.press('Shift+Backspace');
+  await expect(window.getByRole('heading', { name: 'Original' })).toBeVisible();
+  await expect(overview).toHaveAttribute('aria-selected', 'true');
 });

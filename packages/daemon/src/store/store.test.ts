@@ -13,7 +13,7 @@ import { ACTIVITY_KEPT, Store } from './store.ts';
 function toVersion3(db: Database): void {
   dropProjectTables(db);
   db.exec(`
-    ALTER TABLE sessions DROP COLUMN uses_codex;
+    DROP TABLE turn_results; ALTER TABLE sessions DROP COLUMN uses_codex;
     DROP TABLE artifact_requests;
     ALTER TABLE activity DROP COLUMN kind;
     ALTER TABLE sessions DROP COLUMN model;
@@ -28,7 +28,7 @@ function toVersion3(db: Database): void {
     DROP TABLE host_item_marks;
     DROP TABLE host_fixes;
     DROP TABLE host_sends;
-    DROP TABLE host_questions;
+    ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions; DROP TABLE host_questions;
     DROP TABLE daemon_values;
     DROP TABLE host_alerts;
     ALTER TABLE sessions DROP COLUMN waiting_since;
@@ -53,6 +53,28 @@ function dropProjectTables(db: Database): void {
 }
 
 describe('Store', () => {
+  it('keeps the newest result per session and clears results at turn boundaries', () => {
+    const store = new Store(openDatabase(':memory:'));
+    for (const id of ['a', 'b']) {
+      store.insertSession(sessionRecord({ id }));
+      store.saveTurnResult(id, 'tool', 300);
+      store.saveTurnResult(id, 'tool', 100);
+    }
+    store.saveTurnResult('a', 'old', 150);
+    store.clearTurnResults('a', 200, true);
+    expect(store.hasTurnResult('a', 'old', 100)).toBe(false);
+    expect(store.hasTurnResult('a', 'tool', 300)).toBe(true);
+    expect(store.hasTurnResult('a', 'tool', 301)).toBe(false);
+    store.saveTurnResult('a', 'tool:edit', 400);
+    store.saveTurnResult('a', 'hook:edit', 400);
+    store.clearTurnResults('a', 400, false);
+    expect(store.hasTurnResult('a', 'tool:edit', 400)).toBe(false);
+    expect(store.hasTurnResult('a', 'hook:edit', 400)).toBe(true);
+    expect(store.hasTurnResult('a', 'tool', 100)).toBe(false);
+    expect(store.hasTurnResult('b', 'tool', 300)).toBe(true);
+    store.db.close();
+  });
+
   it('moves review threads and comments from GitHub columns to neutral ones', () => {
     const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'db.sqlite');
     const fresh = new Store(openDatabase(file));
@@ -236,7 +258,7 @@ describe('Store', () => {
       authorName: 'Claude',
       body: 'Because.',
     });
-    expect(store.threadsAwaitingAgent('a').map((thread) => thread.id)).toEqual([waiting]);
+    expect(store.requestsAwaitingAgent('a').map((request) => request.threadId)).toEqual([waiting]);
   });
 
   it('finds a terminal by its id', () => {
@@ -311,8 +333,8 @@ describe('Store', () => {
       'DROP TABLE project_designs; DROP TABLE project_updates; DROP TABLE project_discussions;',
     );
     old.db
-      .exec(`ALTER TABLE sessions DROP COLUMN uses_codex; DROP TABLE artifact_requests; ALTER TABLE activity DROP COLUMN kind;
-       PRAGMA user_version = ${version - 4};`);
+      .exec(`DROP TABLE turn_results; ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions; ALTER TABLE sessions DROP COLUMN uses_codex; DROP TABLE artifact_requests; ALTER TABLE activity DROP COLUMN kind;
+       PRAGMA user_version = ${version - 6};`);
     old.db.close();
     const store = new Store(openDatabase(file));
     const entries = store.activityOf(['a']).reverse();
@@ -742,8 +764,8 @@ describe('Store projects', () => {
     fresh.insertSession(sessionRecord({ id: 'a' }));
     dropProjectTables(fresh.db);
     fresh.db
-      .exec(`ALTER TABLE sessions DROP COLUMN uses_codex; DROP TABLE artifact_requests; ALTER TABLE activity DROP COLUMN kind;
-       PRAGMA user_version = ${version - 5}`);
+      .exec(`DROP TABLE turn_results; ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions; ALTER TABLE sessions DROP COLUMN uses_codex; DROP TABLE artifact_requests; ALTER TABLE activity DROP COLUMN kind;
+       PRAGMA user_version = ${version - 7}`);
     fresh.db.close();
     const store = new Store(openDatabase(file));
     expect(store.getSession('a')).not.toBeNull();

@@ -12,8 +12,12 @@
   color: var(--accent);
 }
 
-/* The box and the microphone button, at the right end of the agent terminal header. */
-.controls {
+.draftControls {
+  max-width: 100%;
+}
+
+.controls,
+.draftControls {
   position: relative;
   display: flex;
   flex: 0 1 auto;

@@ -19,7 +19,7 @@ import { McpTools } from './agents/mcp-tools.ts';
 import { END_TURN_CHOICES, TurnReports } from './agents/turn-reports.ts';
 import { lastAssistantMessage } from './agents/transcript.ts';
 import { ChangesService } from './changes/changes-service.ts';
-import { expandHome, fillTemplate, literalFolder, loadConfig, saveConfig } from './config.ts';
+import { expandHome, literalFolder, loadConfig, saveConfig } from './config.ts';
 import { fetchBranch } from './git/git.ts';
 import { GithubHost } from './hosts/github/github-host.ts';
 import { HostRegistry } from './hosts/registry.ts';
@@ -44,7 +44,7 @@ import { changesChanged, Notifier, overviewChanged } from './notifier.ts';
 import { TerminalHost } from './pty/terminal-host.ts';
 import type { Handlers } from './server/socket-server.ts';
 import { SocketServer } from './server/socket-server.ts';
-import { spawnDetached } from './sessions/child-process.ts';
+import { launchEditor } from './sessions/editor.ts';
 import { publicSession, SessionService } from './sessions/session-service.ts';
 import { Alerts } from './review/alerts.ts';
 import { AutoFix, takesAutoFix } from './review/auto-fix.ts';
@@ -130,6 +130,7 @@ export class Daemon {
   /** The reopen of the sessions that the last stop cut off. */
   private resuming: Promise<void> = Promise.resolve();
   private spoolTimer: NodeJS.Timeout | null = null;
+  private drainingSpool = false;
   /** Looks once a minute for waits on outside work that ran out. */
   private waitTimer: NodeJS.Timeout | null = null;
   private readonly pendingStops = new Map<string, HookEventParams>();
@@ -154,6 +155,8 @@ export class Daemon {
     const gitHooksDir = join(this.paths.stateDir, 'git-hooks');
     installGitHooks(gitHooksDir);
     this.sessions = new SessionService({
+      recordPermissionAnswer: (session, allow) =>
+        this.claude.recordPermissionAnswer(session, allow),
       store: this.store,
       host: this.host,
       notifier: this.notifier,
@@ -340,15 +343,14 @@ export class Daemon {
     // database, so nothing may write to it before this point.
     await this.server.listen(this.paths);
     this.startedAt = Date.now();
-    // Spooled events are older than this start, so recovery has the last word.
-    this.drainSpool();
-    this.sessions.recoverAfterStart();
+    await this.drainSpool(true);
+    const interrupted = this.sessions.recoverAfterStart();
     for (const session of this.store.listSessions()) {
       if (this.sessions.isCodexSession(session) && session.needsReopen)
         collectTranscriptReplies(this.store, session, null, 'codex');
     }
-    this.resuming = this.sessions.resumeAfterStart();
-    this.spoolTimer = setInterval(() => this.drainSpool(), this.spoolDrainMs);
+    this.resuming = this.sessions.resumeAfterStart(interrupted);
+    this.spoolTimer = setInterval(() => void this.drainSpool(), this.spoolDrainMs);
     this.spoolTimer.unref();
     // While sessionhub watches CI for the session, a long CI run is no reason to ask the owner.
     this.waitTimer = setInterval(
@@ -433,11 +435,17 @@ export class Daemon {
   }
 
   /** Hook events that a hook spools while the daemon cannot answer it, such as during a restart. */
-  private drainSpool(): void {
+  private async drainSpool(recovering = false): Promise<void> {
+    if (this.drainingSpool) return;
+    this.drainingSpool = true;
     try {
-      drainSpool(this.paths.spool, (event) => this.handleHook(event, true));
+      if (!recovering && existsSync(this.paths.spool)) await this.sessions.refreshAgents();
+      if (this.stopping) return;
+      drainSpool(this.paths.spool, (event) => this.handleHook(event, true, recovering));
     } catch (error) {
       process.stderr.write(`could not read the spool: ${(error as Error).message}\n`);
+    } finally {
+      this.drainingSpool = false;
     }
   }
 
@@ -448,8 +456,7 @@ export class Daemon {
    */
   private async answerHook(params: unknown): Promise<HookAnswer | null> {
     const event = params as HookEventParams;
-    if (event?.agent === 'codex' && event.event === 'SessionStart')
-      await this.sessions.refreshAgents();
+    if (event?.event === 'SessionStart') await this.sessions.refreshAgents();
     const session = this.handleHook(params);
     // A done check of the turn before must not store its report in the new turn.
     if (session && ['UserPromptSubmit', 'Interrupt', 'SessionEnd'].includes(event.event)) {
@@ -532,6 +539,7 @@ export class Daemon {
       if (now !== undefined && now !== 'ended' && now !== 'archived') {
         if (this.turns.dropDone(session.id))
           redo = `sessionhub: When you are done, call end_turn again: ${END_TURN_CHOICES}`;
+        this.claude.recordBlockedStop(session.id, event.at);
         this.store.updateSession(session.id, { state: 'working', attention: null, done: null });
         this.notifier.changed('sessions');
         overviewChanged(this.notifier, this.store, session.id);
@@ -547,7 +555,7 @@ export class Daemon {
   }
 
   /** Applies a hook event, and returns the session that it applied to, or null. */
-  private handleHook(params: unknown, spooled = false): SessionRecord | null {
+  private handleHook(params: unknown, spooled = false, recovering = false): SessionRecord | null {
     const parsed = hookEventSchema.safeParse(params);
     if (!parsed.success)
       throw new RpcError('the hook event does not have the expected form', 'invalid');
@@ -565,7 +573,16 @@ export class Daemon {
       if (this.handledHooks.size > HANDLED_HOOKS_KEPT)
         this.handledHooks.delete(this.handledHooks.values().next().value!);
     }
-    return this.claude.handle(event, spooled);
+    const session = this.claude.handle(event, spooled, recovering);
+    if (session && spooled && event.event === 'SessionStart') {
+      const shell = this.sessions.agentShellPid(session.id);
+      if (recovering || shell === null || !event.ancestors.includes(shell)) return session;
+    }
+    if (session && (!spooled || event.at >= this.startedAt))
+      void this.sessions.continueAfterRestart(session, event).catch((error: Error) => {
+        process.stderr.write(`could not continue session ${session.id}: ${error.message}\n`);
+      });
+    return session;
   }
 
   private async openInEditor(
@@ -576,13 +593,7 @@ export class Daemon {
   ): Promise<void> {
     await this.sessions.withFolderInUse(root, async () => {
       const file = await this.changes.resolveFile(this.sessions.get(sessionId), root, path);
-      const [command, ...args] = fillTemplate(this.config.editor, {
-        file,
-        line: String(line),
-        dir: root,
-      });
-      if (!command) throw new RpcError('the editor command is empty', 'invalid');
-      await spawnDetached(command, args, root, this.env);
+      await launchEditor(this.config.editor, file, line, root, this.env);
     });
   }
 
@@ -667,6 +678,10 @@ export class Daemon {
         await this.reviews.updateDescription(key, body, expectedBody);
         return null;
       },
+      'git.resolveDiscussion': ({ key, ref }) => {
+        this.reviews.resolveDiscussion(key, ref);
+        return null;
+      },
       'git.markRead': ({ key, ids }) => {
         this.reviews.markRead(key, ids);
         return null;
@@ -674,7 +689,12 @@ export class Daemon {
       'files.read': async ({ sessionId, root, path }) => ({
         content: await this.changes.readFile(this.sessions.get(sessionId), root, path),
       }),
-      'files.locate': async ({ terminalId, paths }) => {
+      'files.locate': async (params) => {
+        if ('sessionId' in params) {
+          const session = this.sessions.get(params.sessionId);
+          return this.changes.locate(session, session.cwd, params.paths);
+        }
+        const { terminalId, paths } = params;
         const terminal = this.store.getTerminal(terminalId);
         if (!terminal) throw new RpcError(`no terminal ${terminalId}`, 'not_found');
         return this.changes.locate(this.sessions.get(terminal.sessionId), terminal.cwd, paths);
@@ -768,6 +788,8 @@ export class Daemon {
               if (dir && isAbsolute(dir) && this.sessions.isCodexSession(session))
                 homes.add(resolve(dir));
             }
+            for (const dir of this.config.codexConfigDirs)
+              homes.add(resolve(expandHome(dir, this.env.HOME)));
           }
           const seen = new Set<string>();
           for (const home of homes) {
@@ -832,7 +854,7 @@ export class Daemon {
     const agents = this.config.agents;
     if (!Object.hasOwn(agents, profile)) return [];
     const codex = this.sessions.isCodex(profile);
-    const claude = claudeCommand(agents[profile]!.command);
+    const claude = claudeCommand(agents[profile]!.command, this.sessions.shellName());
     if (!codex && !claude.matches && profile !== 'claude') return [];
     const agent = codex ? 'codex' : 'claude';
     const dir = codex ? this.sessions.codexHome(profile) : this.claudeHome(claude.home);
@@ -864,7 +886,7 @@ export class Daemon {
   private knownConfigDirs(): string[] {
     const dirs = new Set(this.config.claudeConfigDirs.map((dir) => expandHome(dir, this.env.HOME)));
     for (const { command } of Object.values(this.config.agents)) {
-      const claude = claudeCommand(command);
+      const claude = claudeCommand(command, this.sessions.shellName());
       if (!claude.matches || (!this.env.CLAUDE_CONFIG_DIR && claude.home === undefined)) continue;
       const dir = this.claudeHome(claude.home);
       if (dir) dirs.add(dir);

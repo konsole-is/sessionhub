@@ -106,6 +106,8 @@ export type TerminalKind = 'agent' | 'shell';
 
 /** How to move through the history that an agent keeps itself, and how its messages look. */
 export interface TerminalHistory {
+  /** The keys that go to the top of the conversation when the agent supports it. */
+  toStart?: string;
   /** The keys that go to the bottom of the conversation. */
   toEnd: string;
   /** The keys that go up by less than one screen. */
@@ -116,6 +118,12 @@ export interface TerminalHistory {
   down: string;
   /** What the first row of a message of the owner starts with. */
   messageMark: string;
+  /** The headings and key to page through instructions that sessionhub adds to the first prompt. */
+  launchTask?: { pageDown: string; instructions: string; task: string };
+  /** Whether the input below a horizontal rule uses the same mark as a sent prompt. */
+  draftBelowRule?: boolean;
+  /** Whether the agent also prints prompts to normal terminal scrollback. */
+  scrollback?: boolean;
 }
 
 export interface Terminal {
@@ -298,6 +306,8 @@ export interface PullRequestStatus {
   headRefName: string | null;
   /** The last commit of that branch. Missing in data from before 0.3. */
   headRefOid?: string | null | undefined;
+  /** The commit that landed the pull request on its base. Missing from older snapshots. */
+  mergeCommitOid?: string | null | undefined;
 }
 
 /**
@@ -412,6 +422,8 @@ export interface HostComment {
   /** The host's id of the comment. */
   id: string;
   author: HostUser;
+  /** The agent that posted this comment through Sessionhub. The host author and body stay intact. */
+  agentLabel?: string;
   /** Markdown source. */
   body: string;
   createdAt: number;
@@ -508,7 +520,7 @@ export interface PullRequestDetail {
   checks: HostCheck[];
   /** True when the host has more checks than `checks` holds. Missing in older stored data. */
   checksTruncated?: boolean;
-  /** Comments on the pull request as a whole, oldest first, at most the last 100. */
+  /** Pull request comments, oldest first, including older comments under discussion. */
   comments: HostComment[];
   commentCount: number;
   /** Reviews that have a summary text, oldest first. */
@@ -538,7 +550,7 @@ export interface IssueDetail {
   updatedAt: number;
   /** The description, as markdown source. */
   body: string;
-  /** Oldest first, at most the last 100. */
+  /** Issue comments, oldest first, including older comments under discussion. */
   comments: HostComment[];
   commentCount: number;
   /** The pull requests that close it, then those that mention it. */
@@ -563,6 +575,8 @@ export interface WaitingEntry {
   author: HostUser | null;
   /** When it was written or last changed. */
   at: number;
+  /** Stays open until the owner resolves it, independently of read marks and fixes. */
+  discussion?: boolean;
   /** The question of the session, when the session handed the entry back with `ask_owner`. */
   question?: string;
   /** When the session asked `question`. */
@@ -804,6 +818,9 @@ export interface Message {
   at: number;
   /** The owner's message is posted on the code host too. */
   postedToHost: boolean;
+  /** The host revision that a private question or an agent reply refers to. */
+  quoteId?: number;
+  privateReplyPending?: boolean;
   /** The reply came from the agent's transcript, not from reply_to_comment. */
   fromTranscript: boolean;
 }

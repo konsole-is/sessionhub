@@ -81,7 +81,7 @@ const threadFields = `id isResolved isOutdated path line startLine
   reviewOf: comments(first: 1) { nodes { pullRequestReview { id } } }`;
 
 const fields = `
-  id title state isDraft reviewDecision baseRefName headRefName headRefOid baseRefOid
+  id title state isDraft reviewDecision baseRefName headRefName headRefOid baseRefOid mergeCommit { oid }
   body updatedAt mergeable ${userFields}
   baseRef { branchProtectionRule { requiredApprovingReviewCount }
     rules(first: 20) { nodes { parameters { ... on PullRequestParameters { requiredApprovingReviewCount } } } } }
@@ -225,6 +225,7 @@ export interface PullRequestNode {
   baseRefName: string;
   headRefName: string;
   headRefOid?: string;
+  mergeCommit?: { oid: string } | null;
   baseRefOid?: string;
   reviewDecision: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | null;
   commits: {
@@ -410,6 +411,7 @@ export function toSnapshot(
       baseRefName: node.baseRefName,
       headRefName: node.headRefName,
       headRefOid: node.headRefOid ?? null,
+      mergeCommitOid: state === 'merged' ? (node.mergeCommit?.oid ?? null) : undefined,
     },
     detail: {
       state,

@@ -1,4 +1,13 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import {
   phaseLinks,
   type Artifact,
@@ -13,6 +22,10 @@ import { useArrowList } from '../../keys/useArrowList.ts';
 import { itemState } from '../git/git.ts';
 import styles from './Overview.module.css';
 import { basename } from '../../components/format.ts';
+
+export const PhaseChoices = createContext<
+  [Map<string, boolean>, (choices: Map<string, boolean>) => void] | null
+>(null);
 
 const phaseLabel: Record<Phase['state'], string> = {
   done: 'Done',
@@ -33,6 +46,7 @@ const phaseLabel: Record<Phase['state'], string> = {
  * between them. Right on a closed toggle opens its phase, and Left on an open one closes it.
  */
 export function Phases({
+  scope = 'session',
   phases,
   links = {},
   stepTitles,
@@ -40,10 +54,12 @@ export function Phases({
 }: {
   phases: Phase[];
   revealStep?: { id: string } | undefined;
+  scope?: string;
   links?: PhaseLinkContext;
   stepTitles?: ReadonlyMap<string, string> | undefined;
 }) {
-  const [chosen, setChosen] = useState<Map<string, boolean>>(new Map());
+  const local = useState<Map<string, boolean>>(new Map());
+  const [chosen, setChosen] = useContext(PhaseChoices) ?? local;
   const keys = phaseKeys(phases);
   const list = useRef<HTMLOListElement>(null);
   useArrowList(list, { items: '[data-phase-control]' });
@@ -68,11 +84,12 @@ export function Phases({
   return (
     <ol ref={list} className={styles.phases}>
       {phases.map((phase, index) => {
-        const key = keys[index]!;
+        const key = JSON.stringify([scope, keys[index]!]);
         const open = chosen.get(key) ?? (phase.state === 'doing' || phase.state === 'waiting');
         return (
           <PhaseRow
             key={key}
+            phaseKey={key}
             phase={phase}
             links={links}
             stepTitles={stepTitles}
@@ -99,12 +116,14 @@ export function phaseKeys(phases: Phase[]): string[] {
 }
 
 function PhaseRow({
+  phaseKey,
   phase,
   links,
   stepTitles,
   open,
   onToggle,
 }: {
+  phaseKey: string;
   phase: Phase;
   links: PhaseLinkContext;
   stepTitles: ReadonlyMap<string, string> | undefined;
@@ -119,7 +138,7 @@ function PhaseRow({
     </>
   );
   return (
-    <li className={styles.phase} data-state={phase.state}>
+    <li className={styles.phase} data-phase-key={phaseKey} data-state={phase.state}>
       <span className={styles.phaseMark} aria-hidden="true" />
       <div className={styles.phaseBody}>
         {items.length === 0 ? (

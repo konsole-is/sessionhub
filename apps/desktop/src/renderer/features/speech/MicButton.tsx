@@ -1,7 +1,6 @@
 import { IconButton } from '../../components/Button.tsx';
 import { Icon } from '../../components/Icon.tsx';
-import { useShortcuts } from '../../keys/useShortcuts.ts';
-import { useSpeech, type SpeechView } from './useSpeech.tsx';
+import { type SpeechTarget, useSpeech, type SpeechView } from './useSpeech.tsx';
 import styles from './Speech.module.css';
 
 type ButtonState = 'idle' | 'downloading' | 'listening' | 'transcribing';
@@ -19,27 +18,34 @@ function buttonState(view: SpeechView): ButtonState {
   }
 }
 
-/**
- * The microphone button of the agent terminal of the session called sessionId. A click starts
- * listening, and the next click stops it. It shows the state of a run of that session only.
- */
-export function MicButton({ sessionId }: { sessionId: string }) {
+export function MicButton({
+  target,
+  shortcut,
+  disabled = false,
+}: {
+  target: SpeechTarget;
+  shortcut?: string;
+  disabled?: boolean;
+}) {
   const speech = useSpeech();
-  const shortcut = useShortcuts().label('pushToTalk');
   if (!speech) return null;
-  const state = speech.sessionId === sessionId ? buttonState(speech.view) : 'idle';
+  const state = speech.target === target ? buttonState(speech.view) : 'idle';
   const open = state === 'listening' || state === 'downloading';
+  const busy = speech.view.phase !== 'idle' && speech.view.phase !== 'error';
+  const otherDraft =
+    speech.target !== target &&
+    (typeof target === 'function' || typeof speech.target === 'function');
   const label = open ? 'Stop listening' : 'Start listening';
   return (
     <IconButton
       label={label}
+      disabled={disabled || (busy && (otherDraft || state === 'transcribing'))}
       title={shortcut ? `${label} (${shortcut})` : label}
       aria-pressed={open}
       data-state={state}
       className={styles.mic}
-      // The focus stays in the terminal, so Enter sends the prompt and does not click again.
       onMouseDown={(event) => event.preventDefault()}
-      onClick={() => void speech.talk({ kind: 'click' }, sessionId)}
+      onClick={() => void speech.talk({ kind: 'click' }, target)}
     >
       <Icon name="mic" size={14} />
     </IconButton>

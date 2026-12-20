@@ -130,7 +130,7 @@ function Provider({
   const summaryId = useId();
   const bodyId = useId();
   return (
-    <div className={styles.provider}>
+    <div>
       <button
         type="button"
         className={styles.providerHead}
@@ -161,12 +161,14 @@ function Provider({
         className={styles.providerBody}
       >
         <TextSetting
+          explicitSave
           label="Start command"
           value={settings.command}
           error={errors.command}
           onSave={(command) => setAgent('command', (value) => ({ ...value, command }))}
         />
         <TextSetting
+          explicitSave
           label="Resume command"
           hint="{id} is the session id of the agent. Leave it empty when the agent cannot resume."
           value={settings.resume ?? ''}
@@ -176,6 +178,7 @@ function Provider({
           }
         />
         <TextSetting
+          explicitSave
           label="Prompt arguments"
           hint="Such as -- {prompt}. Empty gives the prompt as the only argument."
           value={settings.prompt ?? ''}
@@ -187,6 +190,7 @@ function Provider({
           }
         />
         <TextSetting
+          explicitSave
           label="Model arguments"
           hint="Such as --model {model}, for a session that starts with a model. Empty uses those of the built-in agent with the same name and command."
           value={settings.model ?? ''}

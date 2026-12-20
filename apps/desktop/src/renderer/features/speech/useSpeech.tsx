@@ -13,7 +13,7 @@ import { bridge, request } from '../../api/bridge.ts';
 import { configQuery, keys } from '../../api/queries.ts';
 import { isLive } from '../../components/sessionState.ts';
 import { platform } from '../../platform.ts';
-import { dictationInput } from './clean-text.ts';
+import { cleanDictation, dictationInput } from './clean-text.ts';
 import { NOT_SENT_MESSAGE, NO_AGENT_MESSAGE, speechErrorMessage } from './errors.ts';
 import { nextTalk, type Holding, type TalkInput } from './push-to-talk.ts';
 import { openRecorder, type Recorder } from './recorder.ts';
@@ -36,16 +36,15 @@ export type SpeechView =
   | { phase: 'transcribing'; levels: number[] }
   | { phase: 'error'; message: string };
 
+/** A terminal session id or a callback that inserts text in one draft. */
+export type SpeechTarget = string | ((text: string) => void);
+
 export interface SpeechController {
   view: SpeechView;
-  /** The session of the run, or of the error shown. Null when idle. */
-  sessionId: string | null;
-  /**
-   * Starts or stops listening. A start goes to the session called sessionId, and does nothing
-   * without one or while another run is open. Returns whether the input started or stopped a
-   * run, so a keyup that did is kept from the terminal.
-   */
-  talk(input: TalkInput, sessionId: string | null): boolean;
+  target: SpeechTarget | null;
+  /** Returns whether the input started or stopped a run, so the terminal can skip that key. */
+  talk(input: TalkInput, target: SpeechTarget | null): boolean;
+  cancelDraft(target: (text: string) => void): void;
   /** Clears an error. An error also clears by itself after 5 seconds. */
   dismiss(): void;
 }
@@ -54,7 +53,7 @@ const ERROR_MS = 5000;
 const idle: SpeechView = { phase: 'idle' };
 
 interface Run {
-  sessionId: string;
+  target: SpeechTarget;
   /** The agent terminal that the final text goes to, found when the run starts. */
   terminalId: string | null;
   stage: 'starting' | 'listening' | 'transcribing' | 'typing';
@@ -74,23 +73,18 @@ async function agentTerminal(sessionId: string): Promise<string | null> {
   return terminals.find((terminal) => terminal.kind === 'agent' && terminal.alive)?.id ?? null;
 }
 
-/**
- * Runs speech to text for the window: one run at a time. A run records the microphone, shows
- * its loudness, and types the cleaned final text, without Enter, into the agent terminal of
- * the session where it started. That session gets the text also when the owner moved to
- * another one. When its agent no longer runs, nothing is typed, and the view says so.
- */
+/** Runs one dictation at a time and delivers the result only to its original target. */
 export function useSpeechController(): SpeechController {
   const client = useQueryClient();
-  const [state, setState] = useState<{ view: SpeechView; sessionId: string | null }>({
+  const [state, setState] = useState<{ view: SpeechView; target: SpeechTarget | null }>({
     view: idle,
-    sessionId: null,
+    target: null,
   });
   const holding = useRef<Holding>(null);
   const current = useRef<Run | null>(null);
 
   const show = useCallback((run: Run, view: SpeechView) => {
-    if (current.current === run) setState({ view, sessionId: run.sessionId });
+    if (current.current === run) setState({ view, target: run.target });
   }, []);
 
   const end = useCallback((run: Run, view: SpeechView) => {
@@ -101,7 +95,7 @@ export function useSpeechController(): SpeechController {
     if (current.current !== run) return;
     current.current = null;
     holding.current = null;
-    setState({ view, sessionId: view.phase === 'error' ? run.sessionId : null });
+    setState({ view, target: view.phase === 'error' ? run.target : null });
   }, []);
 
   /** Shows the levels of a run whose microphone is open and has given audio. */
@@ -125,9 +119,11 @@ export function useSpeechController(): SpeechController {
     async (run: Run) => {
       const speech = bridge().speech;
       try {
-        run.terminalId = await agentTerminal(run.sessionId);
-        if (run.ended) return;
-        if (!run.terminalId) return end(run, { phase: 'error', message: NO_AGENT_MESSAGE });
+        if (typeof run.target === 'string') {
+          run.terminalId = await agentTerminal(run.target);
+          if (run.ended) return;
+          if (!run.terminalId) return end(run, { phase: 'error', message: NO_AGENT_MESSAGE });
+        }
         if (!(await speech.requestMicrophone()))
           throw new DOMException('The system refused the microphone.', 'NotAllowedError');
         if (run.ended) return;
@@ -135,9 +131,13 @@ export function useSpeechController(): SpeechController {
         if (run.ended) return;
         await speech.start(config.speech.model);
         // A release that came just before the engine took audio left a run open there.
-        if (run.ended) return void speech.cancel().catch(ignore);
+        if (run.ended) {
+          if (!current.current) void speech.cancel().catch(ignore);
+          return;
+        }
         const recorder = await openRecorder(
           (samples) => {
+            if (run.ended || run.stage === 'transcribing') return;
             speech.pushAudio(samples);
             run.samples += samples.length;
           },
@@ -149,7 +149,7 @@ export function useSpeechController(): SpeechController {
         );
         if (run.ended) {
           recorder.close();
-          return void speech.cancel().catch(ignore);
+          return;
         }
         run.recorder = recorder;
         if (run.heard) showListening(run);
@@ -165,13 +165,18 @@ export function useSpeechController(): SpeechController {
   const type = useCallback(
     async (run: Run, text: string) => {
       run.stage = 'typing';
+      if (typeof run.target === 'function') {
+        const cleaned = cleanDictation(text);
+        if (cleaned) run.target(cleaned);
+        return end(run, idle);
+      }
       const data = dictationInput(text);
       if (!data || !run.terminalId) return end(run, idle);
       try {
         const sessions = client.getQueryData<Session[]>(keys.sessions);
-        const session = sessions?.find((each) => each.id === run.sessionId);
+        const session = sessions?.find((each) => each.id === run.target);
         const live =
-          session && isLive(session) && (await agentTerminal(run.sessionId)) === run.terminalId;
+          session && isLive(session) && (await agentTerminal(run.target)) === run.terminalId;
         if (!live) return end(run, { phase: 'error', message: NOT_SENT_MESSAGE });
         await request('terminals.write', { terminalId: run.terminalId, data });
         end(run, idle);
@@ -183,9 +188,9 @@ export function useSpeechController(): SpeechController {
   );
 
   const start = useCallback(
-    (sessionId: string) => {
+    (target: SpeechTarget) => {
       const run: Run = {
-        sessionId,
+        target,
         terminalId: null,
         stage: 'starting',
         recorder: null,
@@ -217,12 +222,22 @@ export function useSpeechController(): SpeechController {
     }
   }, [end, fail, show]);
 
+  const cancelDraft = useCallback(
+    (target: (text: string) => void) => {
+      const run = current.current;
+      if (run?.target !== target) return;
+      end(run, idle);
+      void bridge().speech.cancel().catch(ignore);
+    },
+    [end],
+  );
+
   const talk = useCallback(
-    (input: TalkInput, sessionId: string | null) => {
+    (input: TalkInput, target: SpeechTarget | null) => {
       const next = nextTalk(holding.current, input);
-      if (next.command === 'start' && (!sessionId || current.current)) return false;
+      if (next.command === 'start' && (!target || current.current)) return false;
       holding.current = next.holding;
-      if (next.command === 'start') start(sessionId!);
+      if (next.command === 'start') start(target!);
       else if (next.command === 'stop') stop();
       return next.command !== null;
     },
@@ -258,20 +273,20 @@ export function useSpeechController(): SpeechController {
   useEffect(() => {
     if (shown.phase !== 'error') return;
     const timer = setTimeout(
-      () => setState((now) => (now.view === shown ? { view: idle, sessionId: null } : now)),
+      () => setState((now) => (now.view === shown ? { view: idle, target: null } : now)),
       ERROR_MS,
     );
     return () => clearTimeout(timer);
   }, [shown]);
 
   const dismiss = useCallback(
-    () => setState((now) => (now.view.phase === 'error' ? { view: idle, sessionId: null } : now)),
+    () => setState((now) => (now.view.phase === 'error' ? { view: idle, target: null } : now)),
     [],
   );
 
   return useMemo(
-    () => ({ view: state.view, sessionId: state.sessionId, talk, dismiss }),
-    [state, talk, dismiss],
+    () => ({ view: state.view, target: state.target, talk, cancelDraft, dismiss }),
+    [state, talk, cancelDraft, dismiss],
   );
 }
 

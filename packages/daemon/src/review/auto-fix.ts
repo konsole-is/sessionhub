@@ -93,9 +93,9 @@ export class AutoFix {
       if (settings.autoFix) reviews.skipWaiting();
     }
     if (!settings.autoFix) return;
-    const due = reviews.autoFixDue();
-    if (due.size === 0) return;
+    if (reviews.autoFixDue().size === 0) return;
     await sessions.refreshAgents();
+    const due = reviews.autoFixDue();
     for (const [sessionId, groups] of due) {
       const session = store.getSession(sessionId);
       if (!session || !takesAutoFix(store, sessions, sessionId)) continue;

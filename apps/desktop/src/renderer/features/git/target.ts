@@ -8,6 +8,7 @@ export interface GitTarget {
   key?: string;
   url?: string;
   entry?: GitAlert['entry'];
+  onOpened?: () => void;
   /** A new value for each request, so that the same entry opens again. */
   nonce: number;
 }

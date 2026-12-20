@@ -7,7 +7,8 @@ import { FilterMenu } from '../../components/FilterMenu.tsx';
 import { Chip, ChipRow } from '../../components/Chip.tsx';
 import { MergePrerequisite, type MergeRequirement } from './MergePrerequisite.tsx';
 import { GitItem } from '../git/GitItem.tsx';
-import { itemState, stateLabels } from '../git/git.ts';
+import type { ConversationFilter } from '../git/conversation.ts';
+import { itemState, stateLabels, type ItemTab } from '../git/git.ts';
 import { useDetailKeys } from './ProjectFilePage.tsx';
 import styles from './ProjectGitPage.module.css';
 
@@ -36,7 +37,14 @@ export function ProjectGitPage({
   const [repo, setRepo] = useState<string | null>(null);
   const [session, setSession] = useState<string | null>(null);
   const [kind, setKind] = useState<HostItem['kind'] | null>(null);
-  const [key, select] = useState(initial.key);
+  const [key, chooseItem] = useState(initial.key);
+  const [chosen, selectTab] = useState<ItemTab>('summary');
+  const [filter, setFilter] = useState<ConversationFilter>('all');
+  function select(next: string) {
+    chooseItem(next);
+    selectTab('summary');
+    setFilter('all');
+  }
   const scroll = useDetailKeys(onClose);
   const owners = new Map(sessions.map((s) => [s.id, s]));
   const ownerId = (item: HostItem) =>
@@ -195,6 +203,15 @@ export function ProjectGitPage({
             <GitItem
               key={selected.key}
               item={selected}
+              agent={undefined}
+              initialEntryId={null}
+              chosen={chosen}
+              conversationFilter={filter}
+              onTab={(tab, mode) => {
+                selectTab(tab);
+                if (mode) setFilter(mode);
+              }}
+              onFilter={setFilter}
               stateDetails={
                 requirement && selected.key === requirement.pullRequest.key ? (
                   <MergePrerequisite

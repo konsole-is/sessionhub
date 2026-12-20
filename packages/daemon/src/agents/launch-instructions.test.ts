@@ -13,6 +13,13 @@ describe('programName', () => {
 });
 
 describe('instructionsFor', () => {
+  it('finds Claude instructions after a literal backtick in a Fish assignment', () => {
+    expect(instructionsFor('LABEL="work`copy" claude', 'fish')?.args('/state/x.md')).toEqual([
+      '--append-system-prompt-file',
+      '/state/x.md',
+    ]);
+  });
+
   it('hands a file to Claude Code with --append-system-prompt-file', () => {
     expect(instructionsFor('claude --resume abc')?.args('/state/x.md')).toEqual([
       '--append-system-prompt-file',

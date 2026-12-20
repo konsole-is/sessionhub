@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Project, Session } from '@sessionhub/protocol';
+import type { NoticeSource } from '../shared/bridge.ts';
 import { bridge, request } from './api/bridge.ts';
 import { useProjects, useSessions } from './api/queries.ts';
 import { useKeyedAction } from './api/useAction.ts';
@@ -15,7 +16,8 @@ import { ProjectView } from './features/projects/ProjectView.tsx';
 import { RestartDialog } from './features/restart/RestartDialog.tsx';
 import { SettingsView, type SectionId } from './features/settings/SettingsView.tsx';
 import type { SessionActions } from './features/session/SessionHeader.tsx';
-import { SessionView, type Tab } from './features/session/SessionView.tsx';
+import { NavigationContext, useNavigation } from './navigation.ts';
+import { shownTabOf, SessionView, type Tab } from './features/session/SessionView.tsx';
 import { StartingView } from './features/session/StartingView.tsx';
 import { isTalkKey, releasesTalk } from './features/speech/push-to-talk.ts';
 import { SpeechContext, useSpeechController } from './features/speech/useSpeech.tsx';
@@ -43,7 +45,7 @@ import { appShortcut, focusKey, isTerminal, isTextField, stepSession } from './s
 import styles from './App.module.css';
 import { playAlertSound } from './features/alerts/sounds.ts';
 import type { GitTarget } from './features/git/target.ts';
-import { dialogOpen } from './components/Dialog.tsx';
+import { afterDialogs, dialogOrInboxOpen } from './components/Dialog.tsx';
 
 const LAST_SESSION = 'sessionhub.lastSession';
 const noSessions: Session[] = [];
@@ -87,7 +89,7 @@ function closeShell(zones: ZoneRegistry) {
 
 export function App() {
   const connection = useConnection();
-  const { data: sessions = noSessions } = useSessions();
+  const { data: sessions = noSessions, isFetching: loadingSessions } = useSessions();
   const projects = useProjects();
   const grouped = useMemo(() => groupSessions(sessions, projects), [sessions, projects]);
   // A daemon without projects leaves projectId out of each session.
@@ -115,7 +117,9 @@ export function App() {
   const [focus, setFocus] = useState<{ sessionId: string; focus: ThreadFocus } | null>(null);
   const clearFocus = useCallback(() => setFocus(null), []);
   // The entry that the Git tab of a session opens, such as that of a clicked notification.
-  const [gitTarget, setGitTarget] = useState<({ sessionId: string } & GitTarget) | null>(null);
+  const [gitTarget, setGitTarget] = useState<
+    ({ sessionId: string; recordOrigin?: () => void } & GitTarget) | null
+  >(null);
   // The shell placement of each session, so a session that opens again keeps its tabs.
   const [placements, setPlacements] = useState<Record<string, Placement>>({});
   const placeShellsOf = useCallback(
@@ -135,13 +139,7 @@ export function App() {
       }),
     [],
   );
-  // The request of the agent that the Overview opened last, for each session.
-  const [overviewRequests, setOverviewRequests] = useState<Record<string, number>>({});
-  const overviewRequestOf = useCallback(
-    (sessionId: string) => (requestId: number) =>
-      setOverviewRequests((all) => ({ ...all, [sessionId]: requestId })),
-    [],
-  );
+  const [minimized, setMinimized] = useState<Record<string, boolean>>({});
   // The section that Settings opens at.
   const [settingsSection, setSettingsSection] = useState<SectionId>('general');
   const shortcuts = useShortcuts();
@@ -153,7 +151,8 @@ export function App() {
   const openShell = useCallback(
     (sessionId: string) =>
       void runShell(sessionId, () => {
-        setTab('terminal');
+        setTab((current) => (current === 'overview' ? current : 'terminal'));
+        setMinimized((all) => (all[sessionId] ? { ...all, [sessionId]: false } : all));
         return request('terminals.openShell', { sessionId });
       }),
     [runShell],
@@ -197,11 +196,23 @@ export function App() {
     : 0;
   const runningBelow = selected ? liveBelow(sessions, selected.id) : 0;
 
-  const select = (sessionId: string) => {
-    setView('session');
-    setSelectedId(sessionId);
-  };
+  const { navigation, remember, captureOrigin, back, leaveSettings } = useNavigation({
+    view,
+    sessionId: selected?.id ?? null,
+    projectId: view === 'project' ? projectId : null,
+    tab,
+    visibleTab: shownTabOf(tab, Boolean(selected?.review)),
+  });
+  const select = useCallback(
+    (sessionId: string) => {
+      remember(sessionId);
+      setView('session');
+      setSelectedId(sessionId);
+    },
+    [remember],
+  );
   const openProject = (id: string) => {
+    if (view !== 'project' || projectId !== id) remember();
     setProjectId(id);
     setView('project');
   };
@@ -215,31 +226,88 @@ export function App() {
   useEffect(() => bridge().alerts.setShownSession(shownId), [shownId]);
   // A clicked notification opens its entry once: the owner who leaves the Git tab or the
   // session and comes back sees the tab as they left it.
-  if (gitTarget && (tab !== 'git' || openId !== gitTarget.sessionId)) setGitTarget(null);
+  if (gitTarget && (tab !== 'git' || shownId !== gitTarget.sessionId)) setGitTarget(null);
   const switchTarget = useSessionSwitcher({
     active: order,
     // The project view shows no session, so Ctrl+Tab can open the one that was open before.
     current: view === 'project' ? null : openId,
-    enabled: () => !dialogOpen(),
+    enabled: () => !dialogOrInboxOpen(),
     onOpen: select,
   });
 
-  useEffect(() => bridge().onShowSession(select), []);
+  useEffect(() => bridge().onShowSession(select), [select]);
   useEffect(() => bridge().alerts.onPlaySound(playAlertSound), []);
-  useEffect(
-    () =>
-      bridge().alerts.onOpen((alert) => {
-        select(alert.sessionId);
-        setTab('git');
-        setGitTarget({
-          sessionId: alert.sessionId,
-          key: alert.key,
-          entry: alert.entry,
+  const [missing, setMissing] = useState(false);
+  const [pendingNotice, setPendingNotice] = useState<{
+    recordOrigin: () => void;
+    source: NoticeSource;
+    noticeId: string;
+    fromSession: string | null;
+    fromView: typeof view;
+    fromTab: Tab;
+    nonce: number;
+  } | null>(null);
+  const cancelOpen = useRef<(() => void) | undefined>(undefined);
+  const openNotice = useCallback(
+    (source: NoticeSource, noticeId: string) => {
+      cancelOpen.current?.();
+      setGitTarget(null);
+      setPendingNotice(null);
+      cancelOpen.current = afterDialogs(() => {
+        setPendingNotice({
+          recordOrigin: captureOrigin(),
+          source,
+          noticeId,
           nonce: Date.now(),
+          fromSession: selectedId,
+          fromView: view,
+          fromTab: tab,
         });
-      }),
-    [],
+      });
+    },
+    [selectedId, view, tab, captureOrigin],
   );
+  useEffect(() => {
+    const off = bridge().alerts.onOpen(openNotice);
+    return () => {
+      off();
+      cancelOpen.current?.();
+    };
+  }, [openNotice]);
+  if (
+    pendingNotice &&
+    (pendingNotice.fromSession !== selectedId ||
+      pendingNotice.fromView !== view ||
+      pendingNotice.fromTab !== tab)
+  ) {
+    setPendingNotice(null);
+  } else if (pendingNotice && !loadingSessions) {
+    const { source, noticeId } = pendingNotice;
+    setPendingNotice(null);
+    const available = sessions.some((s) => s.id === source.sessionId && s.state !== 'archived');
+    setMissing(!available);
+    if (!available) setGitTarget(null);
+    else {
+      setView('session');
+      setSelectedId(source.sessionId);
+      setTab('git');
+      setGitTarget({
+        recordOrigin: pendingNotice.recordOrigin,
+        sessionId: source.sessionId,
+        key: source.key,
+        entry: source.entry,
+        onOpened: () => {
+          bridge().alerts.mark([noticeId], true);
+          setGitTarget(null);
+        },
+        nonce: pendingNotice.nonce,
+      });
+    }
+  }
+
+  useLayoutEffect(() => {
+    gitTarget?.recordOrigin?.();
+  }, [gitTarget]);
 
   const zones = useZoneRegistry();
   // A terminal zone in a hidden tab gets the focus once its tab shows.
@@ -254,7 +322,10 @@ export function App() {
   // Whether the focus went to the zone, or will once the Terminal tab shows.
   const goToZone = useCallback(
     (zone: Zone): boolean => {
-      if ((zone.kind === 'agent' || zone.kind === 'shell') && tab !== 'terminal') {
+      if (
+        (zone.kind === 'agent' || (zone.kind === 'shell' && tab !== 'overview')) &&
+        tab !== 'terminal'
+      ) {
         if (!zones.has(zone)) return false;
         pendingZone.current = zone;
         setTab('terminal');
@@ -269,8 +340,10 @@ export function App() {
   // nothing to focus, such as a header without buttons, is passed over in the same direction.
   const moveFocus = useCallback(
     (from: Element, move: Move, plain: boolean): boolean => {
-      if (!plain && claimMove(from, move)) return true;
       let zone = zones.zoneOf(from);
+      const verticalShellMove =
+        (zone?.kind === 'shell' || zone?.kind === 'shellBar') && (move === 'up' || move === 'down');
+      if (!plain && !verticalShellMove && claimMove(from, move)) return true;
       // With the focus on no control, a move starts from the page or the open tab.
       if (!zone) {
         if (from !== document.body || plain) return false;
@@ -278,6 +351,7 @@ export function App() {
         if (tab === 'terminal') return goToZone(agentZone);
         zone = panelZone;
       }
+      if (plain && zone.kind === 'sideTabs') return false;
       const step = itemStep(zone, move);
       if (plain && step === null) return false;
       if (step !== null && zones.stepItem(zone, step)) return true;
@@ -303,7 +377,7 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       // A dialog takes the keyboard while it is open, and so does a shortcut being recorded.
-      if (dialogOpen()) return;
+      if (dialogOrInboxOpen()) return;
       if (event.target instanceof Element && event.target.closest('[data-key-recorder]')) return;
       const input = {
         key: event.key,
@@ -326,6 +400,36 @@ export function App() {
         return;
       }
       const action = appShortcut(input, shortcutMap);
+      if (action === 'back') {
+        if (
+          event.defaultPrevented ||
+          (event.target instanceof Element && event.target.closest('[role="menu"]'))
+        )
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.repeat) return;
+        const previous = back((route) => {
+          if (route.view === 'project')
+            return projects.some((project) => project.id === route.projectId);
+          return (
+            route.view === 'settings' ||
+            sessions.some(
+              (session) => session.id === route.sessionId && session.state !== 'archived',
+            )
+          );
+        });
+        if (!previous) return;
+        setPendingNotice(null);
+        pendingZone.current = null;
+        setFocus(null);
+        setGitTarget(null);
+        setView(previous.view);
+        setSelectedId(previous.sessionId);
+        setProjectId(previous.projectId);
+        setTab(previous.tab);
+        return;
+      }
       const header = sessionActions.current;
       if (!action) {
         const target = event.target instanceof Element ? event.target : null;
@@ -361,6 +465,7 @@ export function App() {
       header?.closeMenu();
       if (action === 'launcher') setLauncherOpen(true);
       else if (action === 'settings') {
+        if (view !== 'settings') remember();
         setSettingsSection('general');
         setView('settings');
       } else if (action === 'prevSession' || action === 'nextSession') {
@@ -373,18 +478,23 @@ export function App() {
       const hosted = selected && !selected.outside && isLive(selected);
       // A tab shortcut also moves the focus, so it does not stay in a hidden terminal.
       if (action === 'tab1') {
+        if (tab !== 'terminal') remember();
         if (!goToZone(agentZone)) setTab('terminal');
       } else if (action === 'tab2' || action === 'tab3' || action === 'tab4') {
         const next = action === 'tab2' ? 'overview' : action === 'tab3' ? 'changes' : 'git';
-        if (next === tab) focusMainScrollerWhenReady(zones.elementOf(panelZone));
+        if (
+          shownTabOf(next, Boolean(selected?.review)) === shownTabOf(tab, Boolean(selected?.review))
+        )
+          focusMainScrollerWhenReady(zones.elementOf(panelZone));
         else {
           pendingZone.current = panelZone;
-          setTab(next);
+          remember();
         }
+        setTab(next);
       } else if (action === 'shell' && hosted) openShell(selected.id);
       else if (action === 'closeShell') {
         // A shell that does not show must not close, and a held key closes one shell only.
-        if (tab === 'terminal' && !event.repeat) closeShell(zones);
+        if ((tab === 'terminal' || tab === 'overview') && !event.repeat) closeShell(zones);
       } else if (action === 'resizePane') focusPaneHandle(zones.zoneOf(document.activeElement));
       else if (action === 'prompts' && hosted) {
         const closing = promptsFor === selected.id;
@@ -392,10 +502,10 @@ export function App() {
         setPromptsFor(closing ? null : selected.id);
         if (closing) goToZone(agentZone);
       } else if (action === 'phases' && selected && !selected.outside) {
-        // The side that has the focus goes out of view, so the focus goes to the agent.
         const from = zones.zoneOf(document.activeElement)?.kind;
-        if (from === 'shell' || from === 'shellBar' || from === 'sideBody') goToZone(agentZone);
-        setTab('terminal');
+        if (from === 'shell' || from === 'shellBar' || from === 'sideBody')
+          goToZone(tab === 'overview' ? panelZone : agentZone);
+        if (tab !== 'overview') setTab('terminal');
         sideActions.current?.showNext();
       } else if (action === 'editor') header?.openEditor();
       else if (action === 'external') header?.openExternal();
@@ -409,7 +519,7 @@ export function App() {
     // that used it can prevent it.
     const onEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
-      if (dialogOpen() || isTerminal(event.target)) return;
+      if (dialogOrInboxOpen() || isTerminal(event.target)) return;
       if (isTextField(event.target)) {
         if (view === 'session' && event.target === document.activeElement) {
           (event.target as HTMLElement).blur();
@@ -427,6 +537,11 @@ export function App() {
       window.removeEventListener('keydown', onEscape);
     };
   }, [
+    back,
+    remember,
+    projects,
+    sessions,
+    select,
     order,
     selected,
     openShell,
@@ -457,13 +572,15 @@ export function App() {
   }, [shortcutMap, talk]);
 
   const openSettings = useCallback(() => {
+    if (view !== 'settings') remember();
     setSettingsSection('general');
     setView('settings');
-  }, []);
+  }, [remember, view]);
   const openPromptSettings = useCallback(() => {
+    remember();
     setSettingsSection('prompts');
     setView('settings');
-  }, []);
+  }, [remember]);
   const onPrompts = useCallback(
     (sessionId: string) => (open: boolean, refocus: boolean) => {
       setPromptsFor(open ? sessionId : null);
@@ -471,14 +588,25 @@ export function App() {
     },
     [goToZone],
   );
-  const closeSettings = useCallback(() => setView('session'), []);
+  const closeSettings = useCallback(() => {
+    leaveSettings();
+    setView('session');
+  }, [leaveSettings]);
   const launcherKeys = keyParts(shortcutMap.get('launcher')?.text ?? '', platform);
 
-  return (
+  const content = (
     <FocusZonesProvider value={zones}>
       <SpeechContext value={speech}>
         <div className={styles.app}>
           <TitleBar />
+          {missing && (
+            <div role="status" className={styles.connection}>
+              This session is unavailable.{' '}
+              <button className={styles.link} onClick={() => setMissing(false)}>
+                Dismiss
+              </button>
+            </div>
+          )}
           {connection.state !== 'connected' && (
             <div className={styles.connection} role="status">
               {connection.state === 'connecting'
@@ -486,7 +614,11 @@ export function App() {
                 : 'The daemon stopped. Reconnecting'}
             </div>
           )}
-          <div className={styles.body}>
+          <div
+            className={styles.body}
+            onClickCapture={pendingNotice ? () => setPendingNotice(null) : undefined}
+            onKeyDownCapture={pendingNotice ? () => setPendingNotice(null) : undefined}
+          >
             <Sidebar
               grouped={grouped}
               starts={shownStarts}
@@ -497,6 +629,7 @@ export function App() {
               onOpenProject={openProject}
               onDeleteProject={setDeleting}
               projectsSupported={projectsSupported}
+              onOpenNotice={(notice) => openNotice(notice.source, notice.id)}
               onOpenLauncher={() => setLauncherOpen(true)}
               onOpenRestart={() => setRestartOpen(true)}
               onOpenSettings={openSettings}
@@ -531,23 +664,33 @@ export function App() {
                 childCount={childCount}
                 runningBelow={runningBelow}
                 tab={tab}
-                onTab={setTab}
+                onTab={(next) => {
+                  if (next !== shownTabOf(tab, Boolean(selected.review))) remember();
+                  setTab(next);
+                }}
                 focus={focus?.sessionId === selected.id ? focus.focus : null}
                 onFocusHandled={clearFocus}
                 gitTarget={gitTarget?.sessionId === selected.id ? gitTarget : null}
                 onShowSession={select}
                 onOpenThreads={(prUrl, hostThreadId) => {
+                  remember();
                   setTab('changes');
                   setFocus({
                     sessionId: selected.id,
-                    focus: { prUrl, ...(hostThreadId ? { hostThreadId } : {}), nonce: Date.now() },
+                    focus: {
+                      prUrl,
+                      ...(hostThreadId ? { hostThreadId } : {}),
+                      nonce: Date.now(),
+                    },
                   });
                 }}
                 onOpenGitItem={(url) => {
+                  remember();
                   setTab('git');
                   setGitTarget({ sessionId: selected.id, url, nonce: Date.now() });
                 }}
                 onOpenFile={(path, line) => {
+                  remember();
                   setTab('changes');
                   setFocus({
                     sessionId: selected.id,
@@ -563,8 +706,12 @@ export function App() {
                 side={sides[selected.id] ?? null}
                 onSide={sideOf(selected.id)}
                 sideActions={sideActions}
-                overviewRequest={overviewRequests[selected.id] ?? null}
-                onOverviewRequest={overviewRequestOf(selected.id)}
+                minimized={minimized[selected.id] ?? false}
+                onMinimized={(value) =>
+                  setMinimized((all) =>
+                    !!all[selected.id] === value ? all : { ...all, [selected.id]: value },
+                  )
+                }
                 promptsOpen={promptsFor === selected.id}
                 onPrompts={onPrompts(selected.id)}
                 onOpenPromptSettings={openPromptSettings}
@@ -611,6 +758,7 @@ export function App() {
       </SpeechContext>
     </FocusZonesProvider>
   );
+  return <NavigationContext value={navigation}>{content}</NavigationContext>;
 }
 
 /** The main column with no session open: how to start one, and a link to Settings. */

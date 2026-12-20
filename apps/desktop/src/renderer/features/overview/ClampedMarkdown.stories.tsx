@@ -90,12 +90,15 @@ const veryLong = [
 function Column({ text, height }: { text: string; height?: number }) {
   const phases = useRef<HTMLElement>(null);
   return (
-    <div className={styles.main} style={{ height: height ?? '100vh', boxSizing: 'border-box' }}>
-      <section className={styles.card} aria-label="Summary">
+    <div
+      className={styles.sessionMain}
+      style={{ height: height ?? '100vh', boxSizing: 'border-box' }}
+    >
+      <section aria-label="Summary">
         <h2 className={styles.heading}>Summary</h2>
         <ClampedMarkdown key={text} className={styles.summary} text={text} reserve={phases} />
       </section>
-      <section ref={phases} className={styles.card} aria-label="Phases">
+      <section ref={phases} aria-label="Phases">
         <h2 className={styles.heading}>Phases</h2>
         <Phases
           phases={[

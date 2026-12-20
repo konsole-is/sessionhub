@@ -1048,7 +1048,7 @@ function SessionPage({
       )}
       {mine ? (
         <div className={styles.sessionView}>
-          <SessionOverview sessionId={name} onShowSession={select} onOpenThreads={() => {}} />
+          <SessionOverview sessionId={name} onShowSession={select} />
         </div>
       ) : (
         <div className={styles.shared}>

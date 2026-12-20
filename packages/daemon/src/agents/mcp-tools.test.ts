@@ -19,7 +19,7 @@ import { ReviewService } from '../review/review-service.ts';
 import { TerminalHost } from '../pty/terminal-host.ts';
 import { SessionService } from '../sessions/session-service.ts';
 import { ThreadService } from '../sessions/thread-service.ts';
-import { testRepoWithPullRequest } from '../worktrees/test-repo.ts';
+import { testRepo, testRepoWithPullRequest } from '../worktrees/test-repo.ts';
 import type { Identity } from '../projects/identity.ts';
 import { ProjectService } from '../projects/project-service.ts';
 import { McpTools, type McpToolsOptions } from './mcp-tools.ts';
@@ -295,6 +295,44 @@ describe('McpTools.call', () => {
     expect(store.getThread(threadId)).toMatchObject({
       resolved: true,
       messages: [{ author: 'agent', authorName: 'Claude', body: 'Done.' }],
+    });
+  });
+
+  it('keeps a private answer off the host even when the thread has a fix in progress', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    const threadId = store.createThread({
+      sessionId: 'a',
+      root: '/r',
+      path: 'a.go',
+      fromLine: 1,
+      toLine: 1,
+      host: {
+        host: 'github',
+        hostName: 'GitHub',
+        prUrl: 'https://github.com/acme/widgets/pull/2',
+        threadId: 'T1',
+        outdated: false,
+      },
+    });
+    store.updateThread(threadId, { fix: true });
+    const messageId = store.addMessage({
+      threadId,
+      author: 'you',
+      authorName: 'You',
+      body: 'Why?',
+    });
+    expect(
+      await tools.call(caller, 'reply_to_comment', {
+        comment_id: -messageId,
+        text: 'Just an explanation.',
+        resolved: true,
+      }),
+    ).toBe('Reply recorded.');
+    expect(store.getThread(threadId)).toMatchObject({
+      resolved: false,
+      fix: true,
+      messages: [{ body: 'Why?' }, { body: 'Just an explanation.', postedToHost: false }],
     });
   });
 
@@ -739,6 +777,14 @@ describe('McpTools read_status', () => {
   });
 });
 
+it('explains private replies even to agents without the installed skill', () => {
+  for (const instructions of [serverInstructions, SKILL_MARKDOWN]) {
+    expect(instructions).toMatch(/negative comment id means a private discussion/i);
+    expect(instructions).toContain('Keep the minus sign');
+    expect(instructions).toContain('Do not change code');
+  }
+});
+
 describe('guidance on session worktrees', () => {
   /** The parts of text, cut at each separator, that name the placeholder branch prefix. */
   const ruleOf = (text: string, separator: string) =>
@@ -969,7 +1015,7 @@ describe('end_turn done', () => {
     execFileSync('git', ['init', '-q'], { cwd: dir });
     return dir;
   };
-  const openPr = (state: 'open' | 'draft' | 'merged', number: number) => ({
+  const openPr = (state: 'open' | 'draft' | 'merged' | 'closed', number: number) => ({
     url: `https://github.com/acme/widgets/pull/${number}`,
     status: {
       state,
@@ -1189,6 +1235,359 @@ describe('end_turn done', () => {
     expect(store.getSession('a')!.done).not.toBeNull();
   });
 
+  function committedWork() {
+    const { dir, git } = testRepo();
+    git(dir, 'checkout', '-qb', 'feat/a');
+    writeFileSync(join(dir, 'base.txt'), 'changed\n');
+    git(dir, 'commit', '-qam', 'change');
+    return { dir, git };
+  }
+
+  it.each([false, true])(
+    'blocks Done without a base for committed work (dirty: %s)',
+    async (dirty) => {
+      const { store, tools } = setup();
+      const { dir, git } = committedWork();
+      git(dir, 'branch', '-m', 'main', 'trunk');
+      store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+      if (dirty) writeFileSync(join(dir, 'scratch.txt'), 'scratch');
+      const left_out = [{ item: 'Folder', reason: 'Later', refers_to: dir }];
+      await expect(tools.call(caller, 'end_turn', { ...report, left_out })).rejects.toThrow(
+        `could not identify a base branch for ${dir}`,
+      );
+      expect(store.getSession('a')!.done).toBeNull();
+    },
+  );
+
+  it('uses the confirmed branch and head before the first PR poll', async () => {
+    const { dir, git } = committedWork();
+    const { url } = openPr('open', 1);
+    const headRefOid = git(dir, 'rev-parse', 'HEAD');
+    const { store, tools } = setup({
+      pullRequestStates: async () =>
+        new Map([
+          [
+            url,
+            {
+              state: 'merged',
+              headRefOid,
+              headRefName: 'feat/a',
+              baseRefName: 'main',
+            },
+          ],
+        ]),
+    });
+    git(dir, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    store.addArtifact('a', { kind: 'pr', title: 'PR', url });
+    git(dir, 'branch', '-m', 'unrelated');
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
+    git(dir, 'branch', '-m', 'feat/a');
+    await tools.call(caller, 'end_turn', report);
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
+  it('accepts a confirmed merged head without a local base branch', async () => {
+    const { store, tools } = setup();
+    const { dir, git } = committedWork();
+    git(dir, 'branch', '-m', 'main', 'trunk');
+    git(dir, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    const { url, status } = openPr('merged', 1);
+    const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url });
+    store.setPullRequest(id, 'PR', { ...status, headRefOid: git(dir, 'rev-parse', 'HEAD') });
+    await tools.call(caller, 'end_turn', report);
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
+  it('accepts a new repository before its first commit', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: repo() }));
+    await tools.call(caller, 'end_turn', report);
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
+  it('refuses done for committed changes until they land on the base branch', async () => {
+    const { store, tools } = setup();
+    const { dir, git } = committedWork();
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow(`refers_to "${dir}"`);
+    expect(store.getSession('a')!.done).toBeNull();
+    git(dir, 'checkout', '-q', 'main');
+    git(dir, 'merge', '--squash', 'feat/a');
+    git(dir, 'commit', '-qm', 'squash');
+    git(dir, 'checkout', '-q', 'feat/a');
+    await tools.call(caller, 'end_turn', report);
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
+  it('accepts a merged pull request head but checks later commits on its branch', async () => {
+    const { url, status } = openPr('open', 1);
+    const { dir, git } = committedWork();
+    const headRefOid = git(dir, 'rev-parse', 'HEAD');
+    const { store, tools } = setup({
+      pullRequestStates: async () => new Map([[url, { state: 'merged', headRefOid }]]),
+    });
+    git(dir, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url });
+    store.setPullRequest(id, 'PR', { ...status, headRefOid: git(dir, 'rev-parse', 'HEAD') });
+    await tools.call(caller, 'end_turn', report);
+    expect(store.getSession('a')!.done).not.toBeNull();
+    writeFileSync(join(dir, 'base.txt'), 'later\n');
+    git(dir, 'commit', '-qam', 'later');
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
+  });
+
+  it('does not credit a checkout dropped by a force push before merge', async () => {
+    const { dir, git } = committedWork();
+    const { url, status } = openPr('open', 1);
+    const merged = git(dir, 'rev-parse', 'main');
+    const { store, tools } = setup({
+      pullRequestStates: async () => new Map([[url, { state: 'merged', headRefOid: merged }]]),
+    });
+    git(dir, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url });
+    store.setPullRequest(id, 'PR', { ...status, headRefOid: git(dir, 'rev-parse', 'HEAD') });
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
+  });
+
+  it('uses local ancestry for an older merged snapshot when the host gives no answer', async () => {
+    const { store, tools } = setup({ pullRequestStates: async () => new Map() });
+    const { dir, git } = committedWork();
+    git(dir, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    const { url, status } = openPr('merged', 1);
+    const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url });
+    const headRefOid = git(dir, 'rev-parse', 'HEAD');
+    store.setPullRequest(id, 'PR', { ...status, headRefOid });
+    git(dir, 'branch', '-f', 'main', headRefOid);
+    writeFileSync(join(dir, 'base.txt'), 'later\n');
+    git(dir, 'commit', '-qam', 'later');
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
+    git(dir, 'branch', '-f', 'main', 'HEAD');
+    await tools.call(caller, 'end_turn', report);
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
+  it('recognizes a second squash merge after a tracked squash merge', async () => {
+    const { store, tools } = setup();
+    const { dir, git } = committedWork();
+    git(dir, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    const { url, status } = openPr('merged', 1);
+    const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url });
+    const headRefOid = git(dir, 'rev-parse', 'HEAD');
+    const squash = () => {
+      git(dir, 'checkout', '-q', 'main');
+      git(dir, 'merge', '--squash', '-X', 'theirs', 'feat/a');
+      git(dir, 'commit', '-qm', 'squash');
+      git(dir, 'checkout', '-q', 'feat/a');
+    };
+    squash();
+    store.setPullRequest(id, 'PR', {
+      ...status,
+      headRefOid,
+      mergeCommitOid: git(dir, 'rev-parse', 'main'),
+    });
+    writeFileSync(join(dir, 'base.txt'), 'second\n');
+    git(dir, 'commit', '-qam', 'second change');
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
+    squash();
+    await tools.call(caller, 'end_turn', report);
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
+  it('accepts a matching file from main once main includes the tracked squash merge', async () => {
+    const { store, tools } = setup();
+    const { dir, git } = committedWork();
+    git(dir, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+    const headRefOid = git(dir, 'rev-parse', 'HEAD');
+    git(dir, 'checkout', '-q', 'main');
+    writeFileSync(join(dir, 'b.txt'), 'from main\n');
+    git(dir, 'add', 'b.txt');
+    git(dir, 'commit', '-qm', 'add b');
+    git(dir, 'merge', '--squash', 'feat/a');
+    git(dir, 'commit', '-qm', 'squash');
+    const mergeCommitOid = git(dir, 'rev-parse', 'HEAD');
+    git(dir, 'checkout', '-q', 'feat/a');
+    git(dir, 'checkout', 'main', '--', 'b.txt');
+    git(dir, 'commit', '-qm', 'adopt b');
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    const { url, status } = openPr('merged', 1);
+    const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url });
+    store.setPullRequest(id, 'PR', { ...status, headRefOid, mergeCommitOid });
+    git(dir, 'branch', '-f', 'main', 'main^');
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
+    git(dir, 'branch', '-f', 'main', mergeCommitOid);
+    await tools.call(caller, 'end_turn', report);
+    expect(store.getSession('a')!.done).not.toBeNull();
+    git(dir, 'checkout', '-q', 'main');
+    writeFileSync(join(dir, 'b.txt'), 'newer\n');
+    git(dir, 'commit', '-qam', 'update b after merge');
+    git(dir, 'checkout', '-q', 'feat/a');
+    await tools.call(caller, 'end_turn', report);
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
+  it('ignores a revert target seen only before the PR was squash merged', async () => {
+    const { store, tools } = setup();
+    const { dir, git } = committedWork();
+    git(dir, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+    const headRefOid = git(dir, 'rev-parse', 'HEAD');
+    git(dir, 'checkout', '-q', 'main');
+    writeFileSync(join(dir, 'base.txt'), 'temporary\n');
+    git(dir, 'commit', '-qam', 'temporary');
+    git(dir, 'revert', '--no-edit', 'HEAD');
+    git(dir, 'merge', '--squash', 'feat/a');
+    git(dir, 'commit', '-qm', 'squash');
+    const mergeCommitOid = git(dir, 'rev-parse', 'HEAD');
+    git(dir, 'checkout', '-q', 'feat/a');
+    git(dir, 'revert', '--no-edit', headRefOid);
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    const { url, status } = openPr('merged', 1);
+    const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url });
+    store.setPullRequest(id, 'PR', { ...status, headRefOid, mergeCommitOid });
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
+    git(dir, 'checkout', '-q', 'main');
+    git(dir, 'revert', '--no-edit', mergeCommitOid);
+    git(dir, 'checkout', '-q', 'feat/a');
+    await tools.call(caller, 'end_turn', report);
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
+  it('checks a revert against the squash-merged head even with a stale local base', async () => {
+    const { store, tools } = setup();
+    const { dir, git } = committedWork();
+    git(dir, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    const { url, status } = openPr('merged', 1);
+    const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url });
+    const headRefOid = git(dir, 'rev-parse', 'HEAD');
+    store.setPullRequest(id, 'PR', { ...status, headRefOid });
+    git(dir, 'commit', '--allow-empty', '-qm', 'empty');
+    await tools.call(caller, 'end_turn', report);
+    git(dir, 'revert', '--no-edit', headRefOid);
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
+  });
+
+  it('checks the deletion and child separately when main creates a directory before the squash', async () => {
+    const { store, tools } = setup();
+    const { dir, git } = testRepo();
+    git(dir, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+    git(dir, 'switch', '-qc', 'feat/a');
+    writeFileSync(join(dir, 'feature.txt'), 'feature\n');
+    git(dir, 'add', 'feature.txt');
+    git(dir, 'commit', '-qm', 'feature');
+    const headRefOid = git(dir, 'rev-parse', 'HEAD');
+    git(dir, 'switch', '-q', 'main');
+    git(dir, 'rm', '-q', 'base.txt');
+    mkdirSync(join(dir, 'base.txt'));
+    writeFileSync(join(dir, 'base.txt', 'child'), 'landed\n');
+    git(dir, 'add', 'base.txt');
+    git(dir, 'commit', '-qm', 'replace file with directory');
+    git(dir, 'merge', '--squash', 'feat/a');
+    git(dir, 'commit', '-qm', 'squash');
+    const mergeCommitOid = git(dir, 'rev-parse', 'HEAD');
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    const { url, status } = openPr('merged', 1);
+    const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url });
+    store.setPullRequest(id, 'PR', { ...status, headRefOid, mergeCommitOid });
+    git(dir, 'switch', '-q', 'feat/a');
+    git(dir, 'rm', '-q', 'base.txt');
+    git(dir, 'commit', '-qm', 'adopt deletion');
+    await tools.call(caller, 'end_turn', report);
+    expect(store.getSession('a')!.done).not.toBeNull();
+    git(dir, 'switch', '-q', 'main');
+    git(dir, 'revert', '--no-edit', 'HEAD^');
+    git(dir, 'switch', '-q', 'feat/a');
+    await tools.call(caller, 'end_turn', report);
+    expect(store.getSession('a')!.done).not.toBeNull();
+    mkdirSync(join(dir, 'base.txt'));
+    writeFileSync(join(dir, 'base.txt', 'child'), 'unlanded\n');
+    git(dir, 'add', 'base.txt');
+    git(dir, 'commit', '-qm', 'add child');
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
+    writeFileSync(join(dir, 'base.txt', 'child'), 'landed\n');
+    git(dir, 'commit', '-qam', 'match main');
+    await tools.call(caller, 'end_turn', report);
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
+  it('requires the symlink replacement even if main deleted and restored the file', async () => {
+    const { store, tools } = setup();
+    const { dir, git } = testRepo();
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    git(dir, 'config', 'core.symlinks', 'false');
+    git(dir, 'branch', 'feature');
+    git(dir, 'rm', '-q', 'base.txt');
+    git(dir, 'commit', '-qm', 'delete');
+    const deletion = git(dir, 'rev-parse', 'HEAD');
+    git(dir, 'revert', '--no-edit', deletion);
+    const restored = git(dir, 'rev-parse', 'HEAD');
+    git(dir, 'switch', '-q', 'feature');
+    writeFileSync(join(dir, 'base.txt'), 'target.txt');
+    const blob = git(dir, 'hash-object', '-w', 'base.txt');
+    git(dir, 'update-index', '--cacheinfo', '120000', blob, 'base.txt');
+    git(dir, 'commit', '-qm', 'replace file with link');
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
+    git(dir, 'branch', '-f', 'main', deletion);
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
+    git(dir, 'branch', '-f', 'main', restored);
+    git(dir, 'switch', '-q', 'main');
+    git(dir, 'cherry-pick', 'feature');
+    git(dir, 'switch', '-q', 'feature');
+    await tools.call(caller, 'end_turn', report);
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
+  it('blocks an executable bit change even when git ignores filesystem modes', async () => {
+    const { store, tools } = setup();
+    const { dir, git } = testRepo();
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    git(dir, 'config', 'core.filemode', 'false');
+    git(dir, 'checkout', '-qb', 'feat/a');
+    git(dir, 'update-index', '--chmod=+x', 'base.txt');
+    git(dir, 'commit', '-qm', 'executable');
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
+  });
+
+  it('does not count a historical blob that never had the committed mode', async () => {
+    const { store, tools } = setup();
+    const { dir, git } = committedWork();
+    git(dir, 'config', 'core.filemode', 'false');
+    git(dir, 'update-index', '--chmod=+x', 'base.txt');
+    git(dir, 'commit', '-qm', 'executable');
+    git(dir, 'checkout', '-q', 'main');
+    writeFileSync(join(dir, 'base.txt'), 'changed\n');
+    git(dir, 'commit', '-qam', 'same content');
+    writeFileSync(join(dir, 'base.txt'), 'later\n');
+    git(dir, 'commit', '-qam', 'later');
+    git(dir, 'checkout', '-q', 'feat/a');
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
+  });
+
+  it('accepts a clean submodule update only after the gitlink lands', async () => {
+    const { store, tools } = setup();
+    const { dir, git } = testRepo();
+    const inner = testRepo('lib');
+    git(dir, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', inner.dir, 'lib');
+    git(dir, 'commit', '-qm', 'submodule');
+    git(dir, 'checkout', '-qb', 'feat/a');
+    git(join(dir, 'lib'), 'commit', '--allow-empty', '-qm', 'new version');
+    git(dir, 'commit', '-qam', 'update');
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('committed changes');
+    git(dir, 'checkout', '-q', 'main');
+    git(dir, 'merge', '--squash', 'feat/a');
+    git(dir, 'commit', '-qm', 'squash');
+    git(dir, 'checkout', '-q', 'feat/a');
+    await tools.call(caller, 'end_turn', report);
+    expect(store.getSession('a')!.done).not.toBeNull();
+  });
+
   it('refuses done while a folder of the session is gone', async () => {
     const { store, tools } = setup();
     const gone = join(folder(), 'moved');
@@ -1288,14 +1687,16 @@ describe('end_turn done', () => {
     expect(store.getSession('a')!.done).not.toBeNull();
   });
 
-  it('ends the done state when the agent adds a pull request that left_out does not name', async () => {
+  it('ends the done state even when left_out names a newly added pull request', async () => {
     const { store, tools } = setup();
     store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
     const url = 'https://github.com/acme/widgets/pull/9';
     const left = { ...report, left_out: [{ item: 'PR', reason: 'Review', refers_to: url }] };
     await tools.call(caller, 'end_turn', left);
     await tools.call(caller, 'add_artifact', { kind: 'pr', title: 'PR', url });
-    expect(store.getSession('a')!.done).not.toBeNull();
+    expect(store.getSession('a')!.done).toBeNull();
+    store.setPullRequest(store.trackedPullRequests()[0]!.id, 'PR', openPr('merged', 9).status);
+    await tools.call(caller, 'end_turn', report);
     const listed = 'https://github.com/acme/widgets/pull/8';
     store.addArtifact('a', { kind: 'pr', title: 'Merged', url: listed });
     await tools.call(caller, 'add_artifact', { kind: 'pr', title: 'Merged', url: listed });
@@ -1470,13 +1871,29 @@ describe('end_turn done', () => {
     store.addArtifact('a', { kind: 'pr', title: 'PR', url: openPr('open', 4).url });
     const refused = tools.call(caller, 'end_turn', report);
     const message = (await refused.catch((error: Error) => error.message)) as string;
-    expect(message).toContain(`refers_to "${prs[0]!.url}"`);
-    expect(message).toContain(`refers_to "${prs[1]!.url}"`);
+    expect(message).toContain(prs[0]!.url);
+    expect(message).toContain(prs[1]!.url);
     expect(message).not.toContain(prs[2]!.url);
     expect(message).toContain(
       `did not read the state of the pull request ${openPr('open', 4).url}`,
     );
   });
+
+  it.each(['open', 'draft', 'closed'] as const)(
+    'cannot excuse a PR in state %s with left_out',
+    async (state) => {
+      const { store, tools } = setup();
+      store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+      const { url, status } = openPr(state, 1);
+      const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url });
+      store.setPullRequest(id, 'PR', status);
+      const left_out = [{ item: 'PR', reason: 'Later', refers_to: url }];
+      await expect(tools.call(caller, 'end_turn', { ...report, left_out })).rejects.toThrow(
+        'must merge',
+      );
+      expect(store.getSession('a')!.done).toBeNull();
+    },
+  );
 
   it('accepts done for a pull request that merged since the last read of the code host', async () => {
     const { url, status } = openPr('open', 1);
@@ -1484,7 +1901,7 @@ describe('end_turn done', () => {
     const { store, tools } = setup({
       pullRequestStates: async (sessionId) => {
         asked.push(sessionId);
-        return new Map([[url, 'merged']]);
+        return new Map([[url, { state: 'merged' }]]);
       },
     });
     store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
@@ -1500,7 +1917,7 @@ describe('end_turn done', () => {
     const { store, tools } = setup({
       pullRequestStates: async () => {
         store.setPullRequest(id, 'PR', openPr('merged', 1).status);
-        return new Map([[url, 'open']]);
+        return new Map([[url, { state: 'open' }]]);
       },
     });
     store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
@@ -1516,8 +1933,8 @@ describe('end_turn done', () => {
     const { store, tools } = setup({
       pullRequestStates: async () =>
         new Map([
-          [url, 'open'],
-          [unread, 'draft'],
+          [url, { state: 'open' }],
+          [unread, { state: 'draft' }],
         ]),
     });
     store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));

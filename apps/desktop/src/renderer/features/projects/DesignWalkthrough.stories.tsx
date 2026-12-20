@@ -286,11 +286,7 @@ function Playback({
         </header>
         {inSession ? (
           <div className={ui.sessionView}>
-            <SessionOverview
-              sessionId={projectSession.id}
-              onShowSession={() => {}}
-              onOpenThreads={() => {}}
-            />
+            <SessionOverview sessionId={projectSession.id} onShowSession={() => {}} />
           </div>
         ) : (
           <>

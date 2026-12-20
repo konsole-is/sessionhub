@@ -20,6 +20,16 @@ const IGNORED =
   // eslint-disable-next-line no-control-regex
   /^\x1b(?:$|\[M|\[<|\[[IO]$|\[\??[\d;]*[cnR]$|\[\?[\d;]*u$|\[\?[\d;]*\$y$|[\]P_^])/;
 
+const CURSOR_SHORTCUTS = new Set(['\x01', '\x02', '\x05', '\x06', '\x1bb', '\x1bf']);
+
+function movesCursor(key: string): boolean {
+  return (
+    CURSOR_SHORTCUTS.has(key) ||
+    (key.startsWith('\x1b') &&
+      /^(?:O[CDFH]|\[[\d;]*[CDFH]|\[[145678](?:;\d+)?~)$/.test(key.slice(1)))
+  );
+}
+
 interface Draft {
   /** The text as far as the keys tell. */
   text: string[];
@@ -31,35 +41,46 @@ interface Draft {
 /**
  * Follows what the owner types into agent terminals, to tell if an input box holds text that
  * is not submitted. It sees keys and not the screen. After a key that it does not follow, the
- * text counts as a draft until an Enter or a key that clears the box. It misses text that the
- * agent puts there itself, such as an earlier prompt that the Up key brings back.
+ * input counts as a draft until Enter or a key that clears the box.
  */
 export class DraftTracker {
   private readonly drafts = new Map<string, Draft>();
 
   /** True when the input box of the terminal holds a draft. */
   has(terminalId: string): boolean {
-    return (this.drafts.get(terminalId)?.text.length ?? 0) > 0;
+    const draft = this.drafts.get(terminalId);
+    return !!draft && (draft.unsure || draft.text.length > 0);
   }
 
-  /** Follows input that goes to the terminal. */
-  typed(terminalId: string, data: string): void {
-    const draft = this.drafts.get(terminalId) ?? { text: [], unsure: false, pasting: false };
+  /** Returns true if Enter submitted input. */
+  typed(terminalId: string, data: string): boolean {
+    let submitted = false;
+    const draft = this.drafts.get(terminalId) ?? {
+      text: [],
+      unsure: false,
+      pasting: false,
+    };
     this.drafts.set(terminalId, draft);
     for (const [key] of data.matchAll(INPUT)) {
       if (key === PASTE_START) draft.pasting = true;
       else if (key === PASTE_END) draft.pasting = false;
       else if (draft.pasting) draft.text.push(key);
       else if (SOFT_NEWLINES.has(key)) draft.text.push('\n');
-      else if (key === '\r' || key === KITTY_ENTER) this.enter(draft);
-      else if (CLEARS.has(key)) this.clear(draft);
+      else if (key === '\r' || key === KITTY_ENTER) {
+        const hadInput = this.has(terminalId);
+        this.enter(draft);
+        if (hadInput && !draft.text.length) submitted = true;
+      } else if (CLEARS.has(key)) this.clear(draft);
       else if (key === CLEAR_LINE) {
+        // History recall can bring back earlier lines that Ctrl+U leaves intact.
         if (!draft.unsure) draft.text.length = draft.text.lastIndexOf('\n') + 1;
       } else if (ERASES.has(key)) {
         if (!draft.unsure) draft.text.pop();
       } else if (key >= ' ') draft.text.push(key);
-      else if (!IGNORED.test(key)) draft.unsure = true;
+      else if (!IGNORED.test(key) && (this.has(terminalId) || !movesCursor(key)))
+        draft.unsure = true;
     }
+    return submitted;
   }
 
   /** Forgets a terminal that ended. */

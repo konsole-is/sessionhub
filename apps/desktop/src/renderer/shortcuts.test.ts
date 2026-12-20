@@ -266,3 +266,24 @@ describe('shellTabStep', () => {
     expect(shellTabStep(key({ code: 'PageUp', ctrlKey: true, inTextField: true }), map)).toBeNull();
   });
 });
+
+describe('Back', () => {
+  const back = key({ code: 'Backspace', shiftKey: true });
+  it('uses the configured binding on both platforms', () => {
+    expect(appShortcut(back)).toBe('back');
+    expect(appShortcut(back, 'mac')).toBe('back');
+    expect(appShortcutWith(back, buildShortcutMap({ back: null }, 'other'))).toBeNull();
+    expect(
+      appShortcutWith(
+        key({ code: 'KeyB', ctrlKey: true }),
+        buildShortcutMap({ back: 'Ctrl+B' }, 'other'),
+      ),
+    ).toBe('back');
+  });
+  it('leaves deletion and composition alone', () => {
+    expect(appShortcut({ ...back, shiftKey: false })).toBeNull();
+    expect(appShortcut({ ...back, inTerminal: true })).toBeNull();
+    expect(appShortcut({ ...back, inTextField: true })).toBeNull();
+    expect(appShortcut({ ...back, isComposing: true })).toBeNull();
+  });
+});

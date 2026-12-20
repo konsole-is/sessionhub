@@ -1,11 +1,11 @@
-import { codexCommand } from '@sessionhub/protocol';
+import { codexArguments } from '@sessionhub/protocol';
 
-/** The words that `command` needs so that the hooks of Codex can tell which session they run in. */
-export function codexLaunchArgs(command: string): string[] {
-  if (!codexCommand(command).matches) return [];
-  // Codex refuses the flag twice, and next to --remote.
-  if (/\s--(?:no-daemon|remote)(?=[\s=]|$)/.test(command)) return [];
-  // Hooks get the environment of the process that runs them. On the shared server of Codex,
-  // that is the environment of whichever session started the server.
+/** Keep Codex's screen mode so it can collapse tool calls and scroll its own transcript. */
+export function codexLaunchArgs(command: string, shell = 'bash'): string[] {
+  const existing = codexArguments(command, shell);
+  if (!existing) return [];
+  // Hooks on the shared server inherit the environment of whichever session started it.
+  // Codex refuses --no-daemon twice or alongside --remote.
+  if (existing.some((word) => /^--(?:no-daemon|remote)(?:=|$)/.test(word))) return [];
   return ['--no-daemon'];
 }

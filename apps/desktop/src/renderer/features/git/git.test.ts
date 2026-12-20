@@ -135,7 +135,7 @@ describe('itemState', () => {
 });
 
 describe('itemTabs', () => {
-  it('shows Conflicts only while the pull request has conflicts, and Pull requests for an issue', () => {
+  it('shows Conflicts for a conflicting pull request, and Pull requests for an issue', () => {
     expect(itemTabs(prItem(5))).toEqual(['summary', 'conversation', 'commits', 'checks']);
     expect(
       itemTabs(prItem(5, { pullRequest: pullRequestDetail({ mergeable: 'conflicting' }) })),
@@ -164,6 +164,24 @@ describe('actionRows', () => {
       ['Merge', 'Needs 1 approval', 'Ask for a review on GitHub', 'browser'],
       ['Checks', '1 failed, 1 passed', 'See the checks', 'tab'],
     ]);
+  });
+
+  it('opens the remaining conflict discussion from Waits for you', () => {
+    const [waiting] = actionRows(
+      prItem(5, {
+        waiting: [
+          {
+            kind: 'conflict',
+            id: 'conflict',
+            threadId: null,
+            author: null,
+            at: 1,
+            discussion: true,
+          },
+        ],
+      }),
+    );
+    expect(waiting?.action).toEqual({ kind: 'tab', tab: 'conflicts' });
   });
 
   it('opens the conflicts from the merge row of a conflicting pull request', () => {

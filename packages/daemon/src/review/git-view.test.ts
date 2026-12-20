@@ -313,6 +313,81 @@ describe('ReviewService items', () => {
     expect(host.writes).toEqual(['resolve T1', 'unresolve T1']);
   });
 
+  it.each(['pr', 'issue'] as const)(
+    'keeps an open %s discussion accessible beyond the last 100 comments',
+    async (kind) => {
+      const { store, host, reviews } = setup();
+      const url = kind === 'pr' ? PR : ISSUE;
+      store.addArtifact('child', { kind, title: 'Discussion', url });
+      await reviews.poll(false);
+      const item = () => reviews.gitView('child').items.find((i) => i.url === url)!;
+      const comments = () => (item().pullRequest ?? item().issue)!.comments;
+      const original = comments()[0]!;
+      const { key, number } = item();
+      store.openDiscussion(key, original.id, Date.now());
+      if (kind === 'pr') store.openDiscussion(key, 'R_2', Date.now());
+      const page = Array.from({ length: 100 }, (_, i) => ({
+        ...original,
+        id: `new-${i}`,
+        createdAt: original.createdAt + i + 1,
+        author: { login: 'owner', bot: false },
+      }));
+      const read = kind === 'pr' ? prRead() : issueRead();
+      read.detail.comments = page;
+      read.detail.commentCount = 102;
+      if ('reviews' in read.detail) read.detail.reviews = [];
+      host.answer = (ref) => (ref.number === number ? read : issueRead());
+      await reviews.poll(true);
+      await reviews.poll(true);
+      expect(comments()).toEqual([original, ...page]);
+      expect(item().waiting).toContainEqual(
+        expect.objectContaining({ id: original.id, discussion: true }),
+      );
+      if (kind === 'pr') {
+        expect(item().pullRequest!.reviews).toMatchObject([{ id: 'R_2' }]);
+        expect(item().waiting).toContainEqual(
+          expect.objectContaining({ id: 'R_2', discussion: true }),
+        );
+        reviews.resolveDiscussion(key, 'R_2');
+      }
+      const edited = { ...original, body: 'Updated text', editedAt: Date.now() - 1 };
+      read.detail.comments = [edited, ...page.slice(1)];
+      await reviews.poll(true);
+      expect(comments()).toEqual([edited, ...page.slice(1)]);
+      read.detail.comments = page;
+      await reviews.poll(true);
+      expect(comments()).toEqual([edited, ...page]);
+      reviews.resolveDiscussion(key, original.id);
+      expect(item().waiting.some((e) => e.discussion)).toBe(false);
+      await reviews.poll(true);
+      expect(comments()).toEqual(page);
+      expect(host.writes).toEqual([]);
+    },
+  );
+
+  it('keeps the discussion visible until resolution and leaves the fix for separate approval', async () => {
+    const { store, reviews, host } = setup();
+    store.addArtifact('child', { kind: 'pr', title: '#5', url: PR });
+    await reviews.poll(false);
+    const key = 'github:acme/widgets#5';
+    store.openDiscussion(key, 'T1', Date.now());
+    reviews.recordFix(key, 'C1', 'T1');
+    reviews.markRead(key, ['C1']);
+    const view = () => reviews.gitView('child').items[0]!;
+    expect(view().autoFixed).toEqual([]);
+    expect(view().waiting).toContainEqual(
+      expect.objectContaining({ threadId: 'T1', discussion: true }),
+    );
+    store.updateSession('child', { state: 'working' });
+    expect(reviews.asShown([store.getSession('child')!])[0]!.state).toBe('needs_you');
+    reviews.resolveDiscussion(key, 'T1');
+    expect(view().waiting.map((entry) => entry.threadId)).not.toContain('T1');
+    expect(view().autoFixed).toMatchObject([{ id: 'C1', threadId: 'T1' }]);
+    await reviews.reviewFix(key, 'C1', false);
+    expect(view().autoFixed).toEqual([]);
+    expect(host.writes).toEqual([]);
+  });
+
   it('shows a fix as Auto-fixed until the owner says it looks right', async () => {
     const { store, reviews } = setup();
     store.addArtifact('child', { kind: 'pr', title: '#5', url: PR });

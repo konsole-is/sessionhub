@@ -490,7 +490,7 @@ describe('AutoFix', () => {
 
     it('is a plain fix request once the owner closed the question without answering', async () => {
       const { fix, typed, reviews, key, waiting } = await asking();
-      reviews.markRead(key, ['IC_ask']);
+      reviews.resolveDiscussion(key, 'IC_ask');
       expect(waiting().map((entry) => entry.id)).not.toContain('IC_ask');
       await fix('Rename it everywhere.');
       await vi.waitFor(() => expect(typed()).toContain('Rename it everywhere.'));
@@ -717,7 +717,29 @@ describe('AutoFix', () => {
     expect(typed()).not.toContain('Its threads:');
   });
 
-  it('lets the session hand an entry back with a question, which waits until the owner reads it', async () => {
+  it('does not send an entry to auto-fix while the owner discusses it', async () => {
+    const { autoFix, settings, add, store, reviews, waiting } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    await add(comment('IC_chat', 'erin', 'Change the API?'));
+    store.openDiscussion(KEY, 'IC_chat', Date.now());
+    expect(reviews.autoFixDue().size).toBe(0);
+    expect(waiting()).toContainEqual(expect.objectContaining({ id: 'IC_chat', discussion: true }));
+  });
+
+  it('keeps a closed conflict discussion read until another conflict appears', async () => {
+    const { store, reviews, waiting, code } = await setup();
+    store.openDiscussion(KEY, 'conflict', Date.now());
+    reviews.resolveDiscussion(KEY, 'conflict');
+    expect(waiting().map((entry) => entry.kind)).not.toContain('conflict');
+    code.answer = () => prRead({ mergeable: 'MERGEABLE' as 'CONFLICTING' });
+    await reviews.poll(true);
+    code.answer = () => prRead();
+    await reviews.poll(true);
+    expect(waiting().map((entry) => entry.kind)).toContain('conflict');
+  });
+
+  it('lets the session hand an entry back with a question, which waits until the owner resolves it', async () => {
     const { autoFix, settings, add, threads, store, reviews, waiting } = await setup();
     settings.reviews.autoFix = true;
     await autoFix.run();
@@ -738,6 +760,14 @@ describe('AutoFix', () => {
     );
     expect(store.getSession('A')).toMatchObject({ state: 'needs_you', attentionKind: 'review' });
     reviews.markRead(KEY, ['IC_new']);
+    expect(waiting()).toContainEqual(
+      expect.objectContaining({
+        id: 'IC_new',
+        discussion: true,
+        question: 'This touches the public API. Go ahead?',
+      }),
+    );
+    reviews.resolveDiscussion(KEY, 'IC_new');
     expect(waiting().map((entry) => entry.id)).not.toContain('IC_new');
   });
 
@@ -808,7 +838,7 @@ describe('AutoFix', () => {
     await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(2));
   });
 
-  it('clears the question when the session resolves the entry with an answer', async () => {
+  it('keeps the discussion open after the session reports a resolution', async () => {
     const { autoFix, settings, threads, store, reviews, code, waiting } = await setup();
     settings.reviews.autoFix = true;
     await autoFix.run();
@@ -828,11 +858,13 @@ describe('AutoFix', () => {
     threads.askOwner('A', threadId, 'This touches the public API. Go ahead?');
     expect(store.getSession('A')).toMatchObject({ attentionKind: 'review' });
     await threads.agentReply('A', threadId, 'The owner said yes in the terminal. Renamed.', true);
+    expect(waiting()).toMatchObject([{ id: 'IC_new', discussion: true }]);
+    reviews.resolveDiscussion(KEY, 'IC_new');
     expect(waiting()).toEqual([]);
     expect(store.getSession('A')!.attentionKind).not.toBe('review');
   });
 
-  it('withdraws the question about a review thread when the session resolves it with an answer', async () => {
+  it('only the owner can close a discussion on a review thread', async () => {
     const { autoFix, settings, addReviews, threads, store, reviews, waiting } = await setup();
     settings.reviews.autoFix = true;
     await autoFix.run();
@@ -847,11 +879,15 @@ describe('AutoFix', () => {
     await threads.agentReply('A', threadId, 'Still looking.', false);
     expect(waiting().map((entry) => entry.threadId)).toContain('T_a');
     await threads.agentReply('A', threadId, 'The follow-up solved this.', true);
+    expect(waiting()).toContainEqual(
+      expect.objectContaining({ threadId: 'T_a', discussion: true }),
+    );
+    reviews.resolveDiscussion(KEY, 'T_a');
     expect(waiting().map((entry) => entry.threadId)).not.toContain('T_a');
   });
 
-  it('withdraws the question about merge conflicts when the session resolves it with an answer', async () => {
-    const { threads, store, waiting } = await setup();
+  it('keeps the discussion visible after the merge conflict disappears', async () => {
+    const { threads, code, reviews, waiting } = await setup();
     const thread = await threads.ask({
       key: KEY,
       sessionId: 'A',
@@ -862,11 +898,17 @@ describe('AutoFix', () => {
     threads.askOwner('A', thread.id, 'Keep both changes?');
     expect(waiting()).toContainEqual(expect.objectContaining({ question: 'Keep both changes?' }));
     await threads.agentReply('A', thread.id, 'Kept both.', true);
-    expect(store.hostQuestions().get(KEY)?.size ?? 0).toBe(0);
+    code.answer = () => prRead({ mergeable: 'MERGEABLE' as 'CONFLICTING' });
+    await reviews.poll(true);
+    expect(waiting()).toContainEqual(
+      expect.objectContaining({ kind: 'conflict', discussion: true }),
+    );
+    reviews.resolveDiscussion(KEY, 'conflict');
+    expect(waiting().map((entry) => entry.kind)).not.toContain('conflict');
   });
 
-  it('gives an edited comment that the owner sends to fix again to the agent, and clears it with the answer', async () => {
-    const { add, threads, typed, waiting } = await setup();
+  it('keeps an edited comment open when the owner sends it to fix again', async () => {
+    const { add, threads, typed, waiting, reviews } = await setup();
     const ask = { ...comment('IC_ask', 'erin', 'Rename it.'), createdAt: Date.now() - 10_000 };
     await add(ask);
     const send = () =>
@@ -883,11 +925,14 @@ describe('AutoFix', () => {
     await send();
     await vi.waitFor(() => expect(typed()).toContain('Rename it to fetchWidgets.'));
     await threads.agentReply('A', thread.id, 'Renamed to fetchWidgets.', true);
+    expect(waiting()).toContainEqual(expect.objectContaining({ id: 'IC_ask', discussion: true }));
+    expect(reviews.gitView('A').items[0]!.autoFixed).toEqual([]);
+    reviews.resolveDiscussion(KEY, 'IC_ask');
     expect(waiting().map((entry) => entry.id)).not.toContain('IC_ask');
   });
 
   it('clears a comment that its author edited back to the text that the agent answered', async () => {
-    const { add, threads, waiting } = await setup();
+    const { add, threads, waiting, reviews } = await setup();
     const ask = { ...comment('IC_ask', 'erin', 'Rename it.'), createdAt: Date.now() - 10_000 };
     await add(ask);
     const send = () =>
@@ -903,7 +948,38 @@ describe('AutoFix', () => {
     await add({ ...ask, editedAt: Date.now() - 5_000 });
     await send();
     await threads.agentReply('A', thread.id, 'Still renamed.', true);
+    expect(waiting()).toContainEqual(expect.objectContaining({ id: 'IC_ask', discussion: true }));
+    expect(reviews.gitView('A').items[0]!.autoFixed).toEqual([]);
+    reviews.resolveDiscussion(KEY, 'IC_ask');
     expect(waiting().map((entry) => entry.id)).not.toContain('IC_ask');
+  });
+
+  it('quotes the original fix request after a private question about a later edit', async () => {
+    const { add, threads, code, store, typed } = await setup();
+    const original = { ...comment('IC_ask', 'erin', 'Rename it.'), createdAt: Date.now() - 10_000 };
+    await add(original);
+    const entry = {
+      key: KEY,
+      sessionId: 'A',
+      entry: { kind: 'comment' as const, id: original.id },
+    };
+    const thread = await threads.ask({ ...entry, body: '', fix: true });
+    const editedAt = Date.now() - 5_000;
+    await add({ ...original, body: 'Delete it.', editedAt });
+    await threads.ask({ ...entry, body: 'Why delete it?', fix: false });
+    await vi.waitFor(() => expect(typed()).toContain('Delete it.'));
+    await threads.agentReply('A', thread.id, 'Renamed.', true);
+    expect(code.writes.at(-1)).toContain('> @erin: Rename it.');
+    expect(store.hostItemMarks().get(KEY)?.get(original.id) ?? 0).toBeLessThan(editedAt);
+    const ref = Number([...typed().matchAll(/sessionhub comment (-?\d+)/g)].at(-1)![1]);
+    await threads.agentReply('A', ref, 'The edit proposes removal.', true);
+    expect(code.writes).toHaveLength(1);
+    const explanation = store
+      .getThread(thread.id)!
+      .messages.find((m) => m.body === 'The edit proposes removal.')!;
+    const post = vi.spyOn(code, 'addComment').mockResolvedValue('IC_explanation');
+    await threads.postToHost(explanation.id);
+    expect(post.mock.calls[0]![1]).toContain('> @erin: Delete it.');
   });
 
   it('sends an edit only after the agent answered the text that it got before', async () => {

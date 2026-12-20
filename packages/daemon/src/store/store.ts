@@ -392,6 +392,10 @@ function toMessage(row: Row): Message {
     body: row.body as string,
     at: row.at as number,
     postedToHost: row.posted === 1,
+    ...(typeof row.private_reply_pending === 'number'
+      ? { privateReplyPending: row.private_reply_pending === 1 }
+      : {}),
+    ...(typeof row.quote_id === 'number' ? { quoteId: row.quote_id } : {}),
     fromTranscript: row.from_transcript === 1,
   };
 }
@@ -929,6 +933,7 @@ export class Store {
       'host_fixes',
       'host_sends',
       'host_questions',
+      'host_discussions',
       'host_alerts',
       'ci_results',
     ];
@@ -979,6 +984,34 @@ export class Store {
       sends.set(key, (sends.get(key) ?? new Set()).add(row.entry_id as string));
     }
     return sends;
+  }
+
+  /** The ref is a review thread, comment or review id, or "conflict". */
+  openDiscussion(key: string, ref: string, at: number): void {
+    this.db
+      .prepare('INSERT OR IGNORE INTO host_discussions (key, ref, opened_at) VALUES (?, ?, ?)')
+      .run(key, ref, at);
+  }
+
+  hasDiscussion(key: string, ref: string): boolean {
+    return !!this.db
+      .prepare('SELECT 1 FROM host_discussions WHERE key = ? AND ref = ?')
+      .get(key, ref);
+  }
+
+  discussions(key: string): Map<string, number> {
+    const rows = this.db
+      .prepare('SELECT ref, opened_at FROM host_discussions WHERE key = ?')
+      .all(key) as Row[];
+    return new Map(rows.map((row) => [row.ref as string, row.opened_at as number]));
+  }
+
+  clearConflictMark(key: string): void {
+    this.db.prepare("DELETE FROM host_item_marks WHERE key = ? AND entry_id = 'conflict'").run(key);
+  }
+
+  closeDiscussion(key: string, ref: string): void {
+    this.db.prepare('DELETE FROM host_discussions WHERE key = ? AND ref = ?').run(key, ref);
   }
 
   /**
@@ -1112,6 +1145,30 @@ export class Store {
       )
       .run(name, value);
     return this.value(name)!;
+  }
+
+  hasTurnResult(sessionId: string, key: string, at: number): boolean {
+    return !!this.db
+      .prepare('SELECT 1 FROM turn_results WHERE session_id = ? AND request_key = ? AND at >= ?')
+      .get(sessionId, key, at);
+  }
+
+  saveTurnResult(sessionId: string, key: string, at: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO turn_results (session_id, request_key, at) VALUES (?, ?, ?)
+       ON CONFLICT (session_id, request_key) DO UPDATE SET at = max(at, excluded.at)`,
+      )
+      .run(sessionId, key, at);
+  }
+
+  clearTurnResults(sessionId: string, before: number, delayed: boolean): void {
+    this.db
+      .prepare(
+        `DELETE FROM turn_results WHERE session_id = ?
+         AND (at < ? OR (? = 0 AND request_key GLOB 'tool:*'))`,
+      )
+      .run(sessionId, before, Number(delayed));
   }
 
   /** A value that the daemon keeps for itself, or null. */
@@ -1375,13 +1432,20 @@ export class Store {
     posted?: boolean;
     fromTranscript?: boolean;
     hostId?: string | null;
-  }): void {
-    this.db
+    quoteId?: number | undefined;
+    privateReplyPending?: boolean;
+  }): number {
+    const result = this.db
       .prepare(
-        `INSERT INTO messages (thread_id, author, author_name, body, at, posted, from_transcript, host_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+        `INSERT INTO messages (thread_id, author, author_name, body, at, posted, from_transcript, host_id, quote_id, private_reply_pending)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (thread_id, host_id) DO UPDATE
+           SET body = excluded.body, author_name = excluded.author_name
+           WHERE messages.author = 'host' AND excluded.author = 'host'
+             AND (messages.body <> excluded.body OR messages.author_name <> excluded.author_name)
+         RETURNING id`,
       )
-      .run(
+      .get(
         input.threadId,
         input.author,
         input.authorName,
@@ -1390,7 +1454,29 @@ export class Store {
         input.posted ? 1 : 0,
         input.fromTranscript ? 1 : 0,
         input.hostId ?? null,
+        input.quoteId ?? null,
+        input.privateReplyPending === undefined ? null : Number(input.privateReplyPending),
       );
+    return Number(result?.id ?? 0);
+  }
+
+  addAgentReply(
+    commentId: number,
+    reply: Omit<Parameters<Store['addMessage']>[0], 'author'>,
+  ): number {
+    return this.transaction(() => {
+      if (commentId < 0)
+        this.db
+          .prepare(
+            'UPDATE messages SET private_reply_pending = 0 WHERE thread_id = ? AND id = ? AND private_reply_pending = 1',
+          )
+          .run(reply.threadId, -commentId);
+      return this.addMessage({
+        ...reply,
+        author: 'agent',
+        ...(commentId < 0 ? { privateReplyPending: false } : {}),
+      });
+    });
   }
 
   /**
@@ -1424,6 +1510,33 @@ export class Store {
       )
       .all(hostThreadId) as Row[];
     return new Set(rows.map((row) => row.host_id as string));
+  }
+
+  /** Agent replies across sessions, with the owner request that preceded each reply in its copy. */
+  postedAgentReplies(
+    hostIds: string[],
+  ): Map<string, { agent: string; requestedBy: string | null }> {
+    if (!hostIds.length) return new Map();
+    const rows = this.db
+      .prepare(
+        `SELECT m.host_id, m.author_name,
+        (SELECT q.author_name FROM messages q
+         WHERE q.thread_id = m.thread_id AND q.author = 'you' AND q.id < m.id
+         AND q.private_reply_pending IS NULL AND m.private_reply_pending IS NULL
+         ORDER BY q.at DESC, q.id DESC LIMIT 1) AS requested_by
+       FROM messages m WHERE m.author = 'agent' AND m.posted = 1
+       AND m.host_id IN (SELECT value FROM json_each(?))`,
+      )
+      .all(JSON.stringify(hostIds)) as Row[];
+    return new Map(
+      rows.map((row) => [
+        row.host_id as string,
+        {
+          agent: row.author_name as string,
+          requestedBy: str(row.requested_by),
+        },
+      ]),
+    );
   }
 
   /** Every copy of one review thread on a code host, in every session, oldest first. */
@@ -1473,11 +1586,14 @@ export class Store {
     return new Map(rows.map((row) => [row.id as number, row.written_at as string]));
   }
 
-  /** Threads whose last message is from the owner and still waits for the agent. */
-  threadsAwaitingAgent(sessionId: string): Thread[] {
-    return this.threadsOf(sessionId).filter((thread) => {
-      const last = thread.messages.at(-1);
-      return !thread.resolved && last !== undefined && last.author === 'you';
+  requestsAwaitingAgent(sessionId: string): Message[] {
+    return this.threadsOf(sessionId).flatMap(({ messages, resolved }) => {
+      const publicMessage = messages.findLast(
+        (m) => m.author !== 'host' && m.privateReplyPending === undefined,
+      );
+      return messages.filter(
+        (m) => m.privateReplyPending || (!resolved && m === publicMessage && m.author === 'you'),
+      );
     });
   }
 

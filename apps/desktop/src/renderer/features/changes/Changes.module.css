@@ -315,6 +315,11 @@ section > .navBranch {
   background: var(--bg);
 }
 
+.preview {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .filePath {
   color: var(--text);
   font-size: var(--text-md);
@@ -537,45 +542,59 @@ section > .navBranch {
 }
 
 .thread {
-  max-width: 760px;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
+  --tone: var(--text-muted);
+  container-type: inline-size;
+  border-top: 1px solid var(--border);
   font-family: var(--font-sans);
+  overflow-wrap: anywhere;
 }
 
-.thread[data-resolved='true'] {
-  opacity: 0.7;
+.thread[data-collapsed='false'] {
+  border-bottom: 1px solid var(--border-strong);
+  background: var(--surface);
+  box-shadow: inset 2px 0 var(--tone);
 }
 
 .focused {
+  --tone: var(--attention);
   border-color: var(--attention-line);
-  box-shadow: 0 0 0 3px var(--attention-tint);
+}
+
+.threadHeader,
+.threadToggle,
+.threadKind {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .threadHeader {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: var(--space-2);
-  color: var(--text-soft);
+  padding: 10px var(--space-4);
+  color: var(--tone);
   font-size: var(--text-sm);
+}
+
+.thread[data-collapsed='false'] .threadHeader {
+  background: color-mix(in srgb, var(--tone) 6%, transparent);
+}
+
+.threadKind {
+  color: var(--text);
+  font-size: var(--text-md);
+  font-weight: 500;
+}
+
+.threadKind svg {
+  color: var(--text-muted);
 }
 
 .threadHeader > button {
   margin-left: auto;
 }
 
-.collapsedHeader {
-  margin-bottom: 0;
-}
-
 .threadHeader > .threadToggle {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 6px;
+  flex: 1 1 320px;
   min-width: 0;
   margin-left: 0;
   padding: 0;
@@ -587,24 +606,32 @@ section > .navBranch {
   cursor: pointer;
 }
 
-/* Only the excerpt shrinks, so the kind, the line range and the badges stay on one line. */
-.threadHeader > span,
-.threadToggle > span {
-  flex-shrink: 0;
-  white-space: nowrap;
-}
-
-.threadHeader > span.threadExcerpt,
-.threadToggle > span.threadExcerpt {
-  flex: 1 1 auto;
-  min-width: 0;
+.threadToggle:hover .threadKind {
+  color: var(--accent);
 }
 
 .threadExcerpt {
+  flex: 1 1 8ch;
+  min-width: 0;
   overflow: hidden;
-  color: var(--text-dim);
+  color: var(--text-soft);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.threadDetail {
+  padding: 4px var(--space-4) 14px;
+}
+
+.thread > [role='alert'] {
+  margin-inline: var(--space-4);
+}
+
+@container (max-width: 680px) {
+  .threadHeader,
+  .threadDetail {
+    padding-inline: 10px;
+  }
 }
 
 .replyComing {

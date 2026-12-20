@@ -73,6 +73,17 @@ it('runs the Codex program of the session, with its PATH and its folder', () => 
   });
 });
 
+it('uses the drive of a Git Bash Codex profile for its Windows queue', () => {
+  const { platform } = process;
+  try {
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    const inbox = of("'/d/Agent Tools/codex.exe'", event('codex'), { session_id: 'T' });
+    expect(inbox).toMatchObject({ options: { program: 'D:\\Agent Tools\\codex.exe' } });
+  } finally {
+    Object.defineProperty(process, 'platform', { value: platform });
+  }
+});
+
 it('gives no Codex inbox before the event tells the session id and the PATH', () => {
   expect(of('codex', event('codex'), {})).toBeUndefined();
   expect(of('codex', event('codex', { searchPath: undefined }), { session_id: 'T' })).toBe(
@@ -82,10 +93,57 @@ it('gives no Codex inbox before the event tells the session id and the PATH', ()
 
 it.each([
   ['codex', ['--no-daemon']],
+  ['\n  \n codex --no-daemon', []],
+  ['>output\ncodex', []],
   ['codex resume x', ['--no-daemon']],
   ['codex --no-daemon', []],
+  ['codex --no-alt-screen', ['--no-daemon']],
+  ['codex "--no-daemon"', []],
+  ['codex --no-daemon&& echo done', []],
+  ['codex # --no-daemon', ['--no-daemon']],
+  ['codex --no-daemon>log', []],
+  ['codex 2> --no-daemon', ['--no-daemon']],
+  ['codex --profile $(echo --no-daemon | cat)', ['--no-daemon']],
+  ['codex "--" --no-daemon', ['--no-daemon']],
+  ['codex --no-alt-screen --no-daemon', []],
+  ['>codex claude', []],
+  ['PROFILE=$(<profile.txt) codex', ['--no-daemon']],
+  ['2>claude codex', ['--no-daemon']],
+  ['PROFILE=$(cat profile 2>/dev/null) codex', ['--no-daemon']],
+  ['codex > \\\n  --no-daemon', ['--no-daemon']],
+  ['codex \\\n# ignore --no-daemon', ['--no-daemon']],
+  ['codex>codex.log', ['--no-daemon']],
+  ['codex "Explain $(printf "text --no-daemon text")"', ['--no-daemon']],
+  ['codex ${PROMPT:-explain --no-daemon here}', ['--no-daemon']],
+  ['codex --remote=$(cat endpoint)', []],
+  ['codex --re\\\nmote=unix:///x', []],
+  ['codex "--no-dae\\\nmon"', []],
+  ['codex prompt\\>& echo --no-daemon', ['--no-daemon']],
   ['codex --remote=unix:///x', []],
+  ["codex $'--remote' unix:///x", []],
+  ["codex $'--re\\x6dote'=unix:///x", []],
+  ["codex $'--' --no-daemon", ['--no-daemon']],
+  ['codex $(case x in x) echo --remote;; esac) --no-daemon', []],
   ['claude', []],
-])('starts %s apart from the shared Codex server when it can', (command, args) => {
+])('leaves the screen mode alone and adds only missing hook flags to %s', (command, args) => {
   expect(codexLaunchArgs(command)).toEqual(args);
+});
+
+it('sees existing options after an escaped apostrophe in Fish', () => {
+  expect(codexLaunchArgs("codex 'it\\'s a prompt' --no-daemon", 'fish')).toEqual([]);
+});
+
+it('keeps a backslash literal at the end of a single-quoted Bash argument', () => {
+  expect(codexLaunchArgs("codex 'a\\' --remote=unix:///x", 'bash')).toEqual([]);
+});
+
+it('ignores flags on the receiving side of a Fish stderr pipe', () => {
+  expect(codexLaunchArgs('codex "a | pipe" 2>| sink --no-daemon', 'fish')).toEqual(['--no-daemon']);
+});
+
+it('creates the Codex inbox for a Fish profile containing a literal backtick', () => {
+  const launch = { command: 'PROFILE=a`b codex', shell: 'fish', hasMessageRule: false };
+  expect(
+    inboxOf(sessionRecord({ id: 'S', cwd: '/r' }), launch, event('codex'), { session_id: 'T' }, {}),
+  ).toBeInstanceOf(CodexInbox);
 });

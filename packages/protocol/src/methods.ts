@@ -194,6 +194,8 @@ export interface Methods {
   'overview.get': { params: { sessionId: string }; result: Overview };
   'changes.get': { params: { sessionId: string }; result: ChangesView };
   'git.get': { params: { sessionId: string }; result: GitView };
+  /** Closes the local discussion by review thread, comment or review id, or "conflict". */
+  'git.resolveDiscussion': { params: { key: string; ref: string }; result: null };
   /** Marks comments and reviews of the item `key` as read by the owner, by the ids of `WaitingEntry`. */
   'git.markRead': { params: { key: string; ids: string[] }; result: null };
   /**
@@ -243,11 +245,11 @@ export interface Methods {
   };
   'files.read': { params: ReadFileParams; result: { content: string } };
   /**
-   * The regular files of the session that `paths` name, read from the terminal's folder, in
-   * order. Null for a path that names no file in one of the session's folders. At most 64 paths.
+   * Resolves up to 64 paths from a terminal or session folder. Each result names a regular
+   * file inside the session's folders, or is null. Results follow the input order.
    */
   'files.locate': {
-    params: { terminalId: string; paths: string[] };
+    params: { terminalId: string; paths: string[] } | { sessionId: string; paths: string[] };
     result: Array<FileLocation | null>;
   };
   'files.openInEditor': { params: ReadFileParams & { line: number }; result: null };

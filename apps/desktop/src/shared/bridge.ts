@@ -9,6 +9,17 @@ import type {
   SpeechModelId,
 } from '@sessionhub/protocol';
 
+export type NoticeSource = { kind: 'git' } & Pick<GitAlert, 'sessionId' | 'key' | 'entry'>;
+
+export interface Notice {
+  id: string;
+  at: number;
+  title: string;
+  body: string;
+  read: boolean;
+  source: NoticeSource;
+}
+
 export type ConnectionState = 'connecting' | 'connected' | 'disconnected';
 
 /**
@@ -95,7 +106,7 @@ export interface Bridge {
     hasOnlyImage(): Promise<boolean>;
   };
   openUrl(url: string): Promise<void>;
-  /** Opens a plain document, data file or folder with its default app. Any other path is shown in its folder. */
+  /** Opens text in the configured editor, uses the desktop viewer for media and reveals unknown files. */
   openPath(path: string): Promise<void>;
   openPanel(): Promise<void>;
   /** Brings the main window forward, and opens it when it is closed. */
@@ -120,10 +131,13 @@ export interface Bridge {
   onShowSession(listener: (sessionId: string) => void): () => void;
   speech: SpeechBridge;
   alerts: {
+    showInbox(): void;
+    onInbox(listener: (items: Notice[], open?: boolean) => void): () => void;
+    mark(ids: string[], read: boolean): void;
     /** Tells the main process which session the main window shows, or null. */
     setShownSession(sessionId: string | null): void;
     /** The owner clicked the notification of an alert: show its entry. */
-    onOpen(listener: (alert: GitAlert) => void): () => void;
+    onOpen(listener: (source: NoticeSource, noticeId: string) => void): () => void;
     /** Plays a sound of the app for a notification. */
     onPlaySound(
       listener: (sound: Config['reviews']['notifications']['soundName']) => void,
@@ -170,6 +184,9 @@ export const channels = {
   speechPort: 'sessionhub:speech-port',
   /** The main window tells the main process which session it shows. */
   alertShownSession: 'sessionhub:alert-shown-session',
+  inbox: 'sessionhub:inbox',
+  showInbox: 'sessionhub:show-inbox',
+  mark: 'sessionhub:mark',
   /** The main process tells the main window to show the entry of a clicked notification. */
   alertOpen: 'sessionhub:alert-open',
   /** The main process asks a window to play the sound of a notification. */

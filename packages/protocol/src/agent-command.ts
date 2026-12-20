@@ -4,7 +4,7 @@
  * never splits a word, also when it holds spaces.
  */
 export function fillTemplate(template: string, values: Record<string, string>): string[] {
-  return splitWords(template, false).map((part) =>
+  return templateWords(template).map((part) =>
     part.replace(/\{(\w+)\}/g, (match, key: string) =>
       Object.hasOwn(values, key) ? values[key]! : match,
     ),
@@ -19,37 +19,23 @@ interface Span {
 
 /** True when the unquoted character at the index `i` ends a command of a shell line. */
 function endsCommand(line: string, i: number): boolean {
-  // In a redirection such as 2>&1, & does not end the command.
-  if (line[i] === '&' && (line[i - 1] === '>' || line[i + 1] === '>')) return false;
+  if (line[i] === '&' && line[i + 1] === '>') return false;
   return ';|&\n'.includes(line[i]!);
 }
 
-/** With `shell`, backslashes escape, and the end of a command also ends a word. */
-function splitWords(template: string, shell: boolean, spans?: Span[]): string[] {
+function templateWords(template: string): string[] {
   const words: string[] = [];
   let word: string | null = null;
   let quote: string | null = null;
-  for (let i = 0; i < template.length; i++) {
-    const char = template[i]!;
-    const between = !quote && (/\s/.test(char) || (shell && endsCommand(template, i)));
-    if (word === null && !between) spans?.push({ start: i, end: template.length });
-    const next = template[i + 1];
-    if (shell && char === '\\' && next && (!quote || (quote === '"' && '\\"$`'.includes(next)))) {
-      word = (word ?? '') + next;
-      i++;
-      continue;
-    }
+  for (const char of template) {
     if (quote) {
       if (char === quote) quote = null;
       else word += char;
     } else if (char === '"' || char === "'") {
       quote = char;
       word ??= '';
-    } else if (between) {
-      if (word !== null) {
-        words.push(word);
-        if (spans) spans.at(-1)!.end = i;
-      }
+    } else if (/\s/.test(char)) {
+      if (word !== null) words.push(word);
       word = null;
     } else {
       word = (word ?? '') + char;
@@ -60,49 +46,190 @@ function splitWords(template: string, shell: boolean, spans?: Span[]): string[] 
 }
 
 /** Recognizes Codex and literal CODEX_HOME assignments in a profile's launch command. */
-export function codexCommand(command: string) {
-  return agentCommand(command, 'codex', 'CODEX_HOME');
+export function codexCommand(command: string, shell = 'bash') {
+  return agentCommand(command, 'codex', 'CODEX_HOME', shell);
 }
 
-export function claudeCommand(command: string) {
-  return agentCommand(command, 'claude', 'CLAUDE_CONFIG_DIR');
+/** Codex arguments before a shell separator, comment or `--`, or null for another program. */
+export function codexArguments(command: string, shell = 'bash'): string[] | null {
+  const start = codexCommand(command, shell).argumentsAt;
+  if (start === undefined) return null;
+  return shellWords(command, shell, start).words;
+}
+
+export function claudeCommand(command: string, shell = 'bash') {
+  return agentCommand(command, 'claude', 'CLAUDE_CONFIG_DIR', shell);
 }
 
 /**
  * Adds the shell words `words`, which start with a space, to the arguments of the agent that
  * `command` starts: before a comment, another command or a `--` that follows them.
  */
-export function addAgentArguments(command: string, words: string): string {
-  const codex = codexCommand(command);
-  const start = (codex.matches ? codex : claudeCommand(command)).argumentsAt;
-  const end = start === undefined ? command.length : argumentsEnd(command, start);
+export function addAgentArguments(command: string, words: string, shell = 'bash'): string {
+  const codex = codexCommand(command, shell);
+  const start = (codex.matches ? codex : claudeCommand(command, shell)).argumentsAt;
+  const end = start === undefined ? command.length : shellWords(command, shell, start).end;
   if (!words || end === command.length) return command + words;
-  return `${command.slice(0, end).trimEnd()}${words} ${command.slice(end)}`;
+  const separator = /[ \t]/.test(command[end]!) ? '' : ' ';
+  return `${command.slice(0, end)}${words}${separator}${command.slice(end)}`;
 }
 
-/** The index in `command` where the arguments that start at `from` end. */
-function argumentsEnd(command: string, from: number): number {
-  let quote: string | null = null;
-  let depth = 0;
-  for (let i = from; i < command.length; i++) {
-    const char = command[i]!;
-    if (char === '\\' && quote !== "'") i++;
-    else if (quote) quote = char === quote ? null : quote;
-    else if (`"'\``.includes(char)) quote = char;
-    else if (char === '(') depth++;
-    else if (char === ')') depth--;
-    else if (depth === 0) {
-      const startsWord = i === from || /\s/.test(command[i - 1]!);
-      if (startsWord && (char === '#' || /^--(?=\s|$)/.test(command.slice(i, i + 3)))) return i;
-      if (endsCommand(command, i)) return i;
+const ansiEscapes: Record<string, string> = {
+  a: '\x07',
+  b: '\b',
+  e: '\x1b',
+  E: '\x1b',
+  f: '\f',
+  n: '\n',
+  r: '\r',
+  t: '\t',
+  v: '\v',
+};
+
+function ansiQuote(line: string, start: number) {
+  let value = '';
+  let i = start;
+  while (i < line.length && line[i] !== "'") {
+    const c = line[i++]!;
+    if (c !== '\\' || i === line.length) {
+      value += c;
+      continue;
+    }
+    const escape = /^(?:x[\da-fA-F]{1,2}|u[\da-fA-F]{1,4}|U[\da-fA-F]{1,8}|[0-7]{1,3})/.exec(
+      line.slice(i),
+    )?.[0];
+    if (escape) {
+      const octal = /^[0-7]/.test(escape);
+      const code = octal ? parseInt(escape, 8) & 255 : parseInt(escape.slice(1), 16);
+      value += String.fromCodePoint(code <= 0x10ffff ? code : 0xfffd);
+      i += escape.length;
+    } else {
+      const key = line[i++]!;
+      value += ansiEscapes[key] ?? ('\\\'"?'.includes(key) ? key : '\\' + key);
     }
   }
-  return command.length;
+  return { word: value.split('\0')[0]!, end: Math.min(i + 1, line.length) };
 }
 
-function agentCommand(command: string, agent: string, variable: string) {
+/** A shell word with outer quotes removed and nested expansions left unevaluated. */
+function shellWord(line: string, start: number, shell: string) {
+  const closers: string[] = [];
+  let word = '';
+  let position: 'command' | 'argument' | 'inside' = 'command';
+  let i = start;
+  for (; i < line.length; i++) {
+    const c = line[i]!;
+    const next = line[i + 1];
+    const close = closers.at(-1);
+    if (!close && /[ \t\n;|&<>]/.test(c)) break;
+    if (close === ')' || close === 'esac' || close === '`') {
+      if (c === '#' && position !== 'inside') {
+        const end = line.indexOf('\n', i);
+        i = (end < 0 ? line.length : end) - 1;
+        continue;
+      }
+      if (shell !== 'fish' && position === 'command') {
+        if (/^case[ \t\n]/.test(line.slice(i))) closers.push('esac');
+        else if (close === 'esac' && /^esac[ \t\n;|&)]/.test(line.slice(i))) closers.pop();
+      }
+      if (/[;|&\n(]/.test(c) || (c === ')' && close === 'esac')) position = 'command';
+      else if (c === ' ' || c === '\t') {
+        if (position === 'inside') position = 'argument';
+      } else if (c === '<' || c === '>') position = 'argument';
+      else if (c !== '\\' || next !== '\n') position = 'inside';
+    }
+    if (
+      c === '$' &&
+      next === "'" &&
+      close !== "'" &&
+      close !== '"' &&
+      (shell === 'bash' || shell === 'zsh')
+    ) {
+      const quoted = ansiQuote(line, i + 2);
+      word += quoted.word;
+      i = quoted.end - 1;
+      continue;
+    }
+    if (c === '\\' && next && close !== "'" && (close !== '"' || '\\"$`\n'.includes(next))) {
+      if (next !== '\n') word += next;
+      i++;
+      continue;
+    }
+    if (shell === 'fish' && close === "'" && c === '\\' && (next === "'" || next === '\\')) {
+      word += next;
+      i++;
+      continue;
+    }
+    if (c === close) {
+      closers.pop();
+      position = 'inside';
+      if (!closers.length && (c === '"' || c === "'")) continue;
+    } else if (close !== "'") {
+      if (c === '$' && (next === '(' || next === '{')) {
+        closers.push(next === '(' ? ')' : '}');
+        position = next === '(' ? 'command' : 'inside';
+        word += c + next;
+        i++;
+        continue;
+      }
+      if (c === '`' && shell !== 'fish') {
+        closers.push(c);
+        position = 'command';
+      } else if (close !== '"') {
+        if (c === '"' || c === "'") {
+          closers.push(c);
+          if (!close) continue;
+        } else if (c === '(') closers.push(')');
+      }
+    }
+    word += c;
+  }
+  return { word, end: i };
+}
+
+/** Shell words without redirects. After the executable, `--` ends the options. */
+function shellWords(command: string, shell: string, argumentsAt?: number) {
+  const words: string[] = [];
   const spans: Span[] = [];
-  const words = splitWords(command, true, spans);
+  let target = false;
+  let i = argumentsAt ?? /^[ \t\n]*/.exec(command)![0].length;
+  let insertion = i;
+  while (i < command.length) {
+    const char = command[i]!;
+    if (char === '\\' && command[i + 1] === '\n') {
+      i += 2;
+      continue;
+    }
+    if (char === '#' || endsCommand(command, i)) break;
+    if (char === ' ' || char === '\t') {
+      i++;
+      continue;
+    }
+    if (shell === 'fish' && /^\d*>\|/.test(command.slice(i))) break;
+    if (char === '>' || char === '<' || (char === '&' && command[i + 1] === '>')) {
+      const redirect = /^(?:&>>?|>>?|<<?)[&|]?/.exec(command.slice(i))!;
+      i += redirect[0].length;
+      insertion = i;
+      target = true;
+      continue;
+    }
+    const start = i;
+    const { word, end } = shellWord(command, start, shell);
+    i = end;
+    const descriptor = /^\d+$/.test(command.slice(start, end)) && /[<>]/.test(command[end] ?? '');
+    if (!target && !descriptor) {
+      if (argumentsAt !== undefined && word === '--') break;
+      spans.push({ start, end });
+      words.push(word);
+    }
+    insertion = end;
+    target = false;
+  }
+  return { words, spans, end: insertion };
+}
+
+function agentCommand(command: string, agent: string, variable: string, shell: string) {
+  const { words, spans } = shellWords(command, shell);
   let foreground: string | undefined;
   let home: string | undefined;
   let changesHome = false;
@@ -151,7 +278,9 @@ function agentCommand(command: string, agent: string, variable: string) {
       continue;
     }
     if (program === 'exec') {
-      foreground = command.slice(0, spans[index]!.start) + command.slice(spans[index + 1]?.start);
+      foreground =
+        command.slice(0, spans[index]!.start) +
+        command.slice(spans[index]!.end).replace(/^[ \t]+/, '');
       exec = true;
       continue;
     }

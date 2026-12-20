@@ -420,7 +420,7 @@ describe('sessionhub daemon', () => {
     const cli = (...args: string[]) =>
       spawnSync(process.execPath, [bin, ...args], { env, encoding: 'utf8', timeout: 20_000 });
     try {
-      expect(cli('install', '--agent', 'codex')).toMatchObject({
+      expect(cli('install', 'codex')).toMatchObject({
         status: 0,
         stdout: expect.stringContaining('/hooks'),
       });

@@ -24,13 +24,23 @@ import type { SideChoice } from './side.ts';
 import { SpeechContext } from '../speech/useSpeech.tsx';
 import { TerminalView, type SideActions } from './TerminalView.tsx';
 
-/** What each terminal shows, as an agent that draws on the second screen. */
-const agentScreen = vi.hoisted(() => ({ rows: [] as string[] }));
+/** What the agent shows in full-screen mode or normal scrollback. */
+const agentScreen = vi.hoisted(() => ({
+  rows: [] as string[],
+  type: 'alternate',
+  scrollToLine: vi.fn(),
+  scrollToBottom: vi.fn(),
+}));
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
     buffer = {
       active: {
-        type: 'alternate',
+        get type() {
+          return agentScreen.type;
+        },
+        get length() {
+          return agentScreen.rows.length;
+        },
         viewportY: 0,
         getLine: (y: number) => ({
           translateToString: () => agentScreen.rows[y],
@@ -39,6 +49,8 @@ vi.mock('@xterm/xterm', () => ({
       },
       onBufferChange() {},
     };
+    scrollToLine = agentScreen.scrollToLine;
+    scrollToBottom = agentScreen.scrollToBottom;
     get rows() {
       return agentScreen.rows.length;
     }
@@ -206,6 +218,9 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(1000);
 });
 afterEach(() => {
+  agentScreen.type = 'alternate';
+  agentScreen.scrollToLine.mockClear();
+  agentScreen.scrollToBottom.mockClear();
   vi.restoreAllMocks();
   localStorage.clear();
 });
@@ -244,11 +259,11 @@ describe('TerminalView shell rows', () => {
     ).toBeTruthy();
   });
 
-  it('gives the agent terminal the full width when no shell is open', async () => {
+  it('shows the side panel even without a shell', async () => {
     setup(0);
     await screen.findByRole('region', { name: 'Agent terminal' });
     expect(screen.queryByRole('group', { name: 'Shells' })).toBeNull();
-    expect(agentRegion().style.flexGrow).toBe('1');
+    expect(await screen.findByRole('tab', { name: 'Activity' })).toBeVisible();
   });
 
   it('opens a third shell as the second tab of the top row, with the default of two rows', async () => {
@@ -372,10 +387,10 @@ describe('TerminalView sizes', () => {
     expect(screen.getAllByRole('separator')).toHaveLength(3);
   });
 
-  it('shows no handle without a shell', async () => {
+  it('keeps the width handle without a shell', async () => {
     setup(0);
     await screen.findByRole('region', { name: 'Agent terminal' });
-    expect(screen.queryByRole('separator')).toBeNull();
+    expect(handle('Agent terminal width')).toBeVisible();
   });
 
   it('shows only the width handle with one row', async () => {
@@ -444,7 +459,7 @@ describe('TerminalView sizes', () => {
   it('sets the default sizes again on Enter on a handle', async () => {
     setup(2);
     const width = await screen.findByRole('separator', { name: 'Agent terminal width' });
-    const between = handle('Shell row 1 height');
+    const between = await screen.findByRole('separator', { name: 'Shell row 1 height' });
     fireEvent.keyDown(width, { key: 'ArrowRight', code: 'ArrowRight' });
     fireEvent.keyDown(between, { key: 'ArrowDown', code: 'ArrowDown' });
     fireEvent.keyDown(width, { key: 'Enter', code: 'Enter' });
@@ -589,17 +604,17 @@ describe('TerminalView side column', () => {
     setupArtifacts();
     const region = await screen.findByRole('region', { name: 'Artifacts' });
     expect(within(region).getByRole('link', { name: 'Retry plan' })).toBeInTheDocument();
-    expect(sideTabNames()).toEqual(['Artifacts 1', 'Activity']);
+    expect(sideTabNames()).toEqual(['Artifacts 1', 'Activity', 'Worktrees']);
     await userEvent.click(await sideTab(/^Activity$/));
     expect(
       within(screen.getByRole('region', { name: 'Activity' })).getByText('Fix the restore'),
     ).toBeInTheDocument();
   });
 
-  it('does not open for the activity alone', async () => {
+  it('starts on Activity when there are no artifacts, phases or shells', async () => {
     const { client } = setupArtifacts([], [], []);
     await waitFor(() => expect(client.getQueryData(['overview', 's1'])).toBeDefined());
-    expect(screen.queryByRole('tablist', { name: 'Side column' })).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
   });
 
   it('keeps the side that the owner works in when phases appear', async () => {
@@ -620,13 +635,13 @@ describe('TerminalView side column', () => {
         selected: true,
       }).textContent;
     await sideTab(/^Artifacts 1$/);
-    expect(sideTabNames()).toEqual(['Phases', 'Artifacts 1', 'Activity', 'Shells 1']);
+    expect(sideTabNames()).toEqual(['Phases', 'Artifacts 1', 'Activity', 'Worktrees', 'Shells 1']);
     const seen = [];
-    for (let step = 0; step < 4; step++) {
+    for (let step = 0; step < 5; step++) {
       act(() => sideActions.current!.showNext());
       seen.push(selected());
     }
-    expect(seen).toEqual(['Phases', 'Artifacts 1', 'Activity', 'Shells 1']);
+    expect(seen).toEqual(['Phases', 'Artifacts 1', 'Activity', 'Worktrees', 'Shells 1']);
   });
 
   describe('a jump to a message', () => {
@@ -684,6 +699,36 @@ describe('TerminalView side column', () => {
       await waitFor(() => expect(screen.queryByRole('button', back)).toBeNull());
     });
 
+    it('sends no extra keys after a completed full-screen Codex jump', async () => {
+      agentScreen.rows = ['Welcome', '› Fix the restore', '', 'Done.'];
+      const { sends, sent } = await openActivity({
+        history: { ...history, messageMark: '› ', scrollback: true },
+      });
+      await userEvent.click(screen.getByRole('button', message));
+      await screen.findByRole('button', back);
+      sends('s1');
+      await waitFor(() => expect(screen.queryByRole('button', back)).toBeNull());
+      expect(sent).toEqual(['END']);
+    });
+
+    it('returns completed scrollback jumps to live output for a saved prompt', async () => {
+      agentScreen.type = 'normal';
+      agentScreen.rows = ['› Fix the restore', '', 'Done.'];
+      const { sends, sent } = await openActivity({
+        history: { ...history, messageMark: '› ', scrollback: true },
+      });
+      await userEvent.click(screen.getByRole('button', message));
+      await screen.findByRole('button', back);
+      expect(agentScreen.scrollToLine).toHaveBeenCalledOnce();
+      sends('child');
+      expect(await screen.findByText(/And now/)).toBeInTheDocument();
+      expect(agentScreen.scrollToBottom).not.toHaveBeenCalled();
+      sends('s1');
+      await waitFor(() => expect(screen.queryByRole('button', back)).toBeNull());
+      expect(agentScreen.scrollToBottom).toHaveBeenCalledOnce();
+      expect(sent).toEqual([]);
+    });
+
     it('stays when the owner sends a message to a session below this one', async () => {
       agentScreen.rows = ['Welcome', '❯ Fix the restore', '', 'Done.'];
       const { sends } = await openActivity({ history });
@@ -717,12 +762,12 @@ describe('TerminalView side column', () => {
       expect(screen.queryByRole('button', back)).toBeNull();
     });
 
-    it('says that the terminal no longer has the message', async () => {
+    it('reports a failed lookup without claiming the message is gone', async () => {
       agentScreen.rows = ['Welcome', 'Nothing here'];
       await openActivity({ history });
       await userEvent.click(screen.getByRole('button', message));
       expect(
-        await screen.findByText('This message is no longer in the terminal.', undefined, {
+        await screen.findByText('Couldn’t find this message in the terminal.', undefined, {
           timeout: 4000,
         }),
       ).toBeInTheDocument();
@@ -770,6 +815,7 @@ describe('TerminalView side column', () => {
       );
       expect(phasesTab).toHaveAttribute('aria-selected', 'true');
       expect(screen.getByRole('img', agentAsks)).toBeInTheDocument();
+      act(() => agent.focus());
       arrives(client, asks(2));
       expect(await screen.findByText('Read option 2.')).toBeInTheDocument();
       expect(screen.queryByRole('img', agentAsks)).toBeNull();
@@ -921,7 +967,8 @@ describe('TerminalView speech', () => {
       <SpeechContext
         value={{
           view: { phase: 'error', message: 'The text was not sent.' },
-          sessionId: 's1',
+          target: 's1',
+          cancelDraft: vi.fn(),
           talk: vi.fn(() => true),
           dismiss: vi.fn(),
         }}

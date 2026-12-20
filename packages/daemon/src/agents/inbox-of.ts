@@ -1,5 +1,5 @@
 import { claudeCommand, codexCommand, type HookEventParams } from '@sessionhub/protocol';
-import { expandHome } from '../config.ts';
+import { expandHome, nativeShellPath } from '../config.ts';
 import { childEnv } from '../sessions/child-process.ts';
 import type { SessionRecord } from '../store/store.ts';
 import type { AgentInbox } from './agent-inbox.ts';
@@ -15,6 +15,7 @@ export interface InboxFields {
 /** How the agent of a session was started. */
 export interface AgentLaunch {
   command: string;
+  shell?: string;
   /** The system prompt of the agent has the text of `messageRule`. */
   hasMessageRule: boolean;
 }
@@ -32,11 +33,11 @@ export function inboxOf(
   env: NodeJS.ProcessEnv,
 ): AgentInbox | null | undefined {
   if (event.agent === 'codex') {
-    const { program } = codexCommand(launch.command);
+    const { program } = codexCommand(launch.command, launch.shell);
     if (!program || !hook.session_id || !event.searchPath) return undefined;
     const home = event.configDir ?? session.configDir;
     return new CodexInbox({
-      program: expandHome(program, env.HOME),
+      program: nativeShellPath(expandHome(program, env.HOME)),
       threadId: hook.session_id,
       cwd: session.cwd,
       env: {
@@ -47,7 +48,8 @@ export function inboxOf(
     });
   }
   // A Claude that another agent started has the session id of that agent in its environment.
-  if (!claudeCommand(launch.command).matches || !hook.permission_mode) return undefined;
+  if (!claudeCommand(launch.command, launch.shell).matches || !hook.permission_mode)
+    return undefined;
   const delivers = deliversIn(hook.permission_mode) && settingsAccept(event.configDir ?? undefined);
   if (!delivers || !launch.hasMessageRule) return null;
   return event.inbox && new ClaudeInbox(event.inbox, event.configDir);

@@ -93,8 +93,19 @@ const bridge: Bridge = {
   showSession: (sessionId) => ipcRenderer.invoke(channels.requestShowSession, sessionId),
   onShowSession: (listener) => subscribe(channels.showSession, listener),
   alerts: {
+    showInbox: () => ipcRenderer.send(channels.showInbox),
+    onInbox: (listener) => {
+      const off = subscribe(channels.inbox, listener);
+      ipcRenderer.send(channels.inbox);
+      return off;
+    },
+    mark: (ids, read) => ipcRenderer.send(channels.mark, ids, read),
     setShownSession: (sessionId) => ipcRenderer.send(channels.alertShownSession, sessionId),
-    onOpen: (listener) => subscribe(channels.alertOpen, listener),
+    onOpen: (listener) => {
+      const off = subscribe(channels.alertOpen, listener);
+      ipcRenderer.send(channels.alertOpen);
+      return off;
+    },
     onPlaySound: (listener) => subscribe(channels.alertPlaySound, listener),
   },
   speech: {

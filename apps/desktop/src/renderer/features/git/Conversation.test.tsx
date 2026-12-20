@@ -9,7 +9,7 @@ import { keys } from '../../api/queries.ts';
 import { installBridge } from '../../test/bridge.ts';
 import { prItem, pullRequestDetail } from '../../test/git.ts';
 import { renderWithQueries } from '../../test/render.tsx';
-import { conversation, entryHeading } from './conversation.ts';
+import { commentBody, conversation, entryHeading } from './conversation.ts';
 import { GitView } from './GitView.tsx';
 import { SessionChat } from './SessionChat.tsx';
 
@@ -72,25 +72,63 @@ async function openConversation() {
 
 const entry = (name: string) => screen.getByRole('article', { name });
 /** The header of an entry, which holds its label. */
-const headerOf = (box: HTMLElement) => within(box).getByRole('banner');
+const headerOf = (box: HTMLElement) => within(box).getByRole('button', { expanded: false });
 /** Opens the private chat of an entry, which stays closed while nothing waits for the owner. */
 async function openChat(box: HTMLElement) {
-  await userEvent.setup().click(within(box).getByRole('button', { name: /^Open chat/ }));
+  await userEvent.setup().click(headerOf(box));
 }
 const filter = (name: string) =>
   within(screen.getByRole('radiogroup', { name: 'Show entries' })).getByRole('radio', { name });
 
 describe('conversation', () => {
-  it('orders threads, comments and review texts by when they started, and names each', () => {
+  it('shows review texts, threads and comments newest first by start time', () => {
     expect(conversation(item()).map(entryHeading)).toEqual([
-      'erin commented',
-      'src/export.ts lines 10-12',
       'carol requested changes',
+      'src/export.ts lines 10-12',
+      'erin commented',
     ]);
   });
 });
 
 describe('Conversation', () => {
+  it('groups only linked threads, keeps the review under filters and separates public and private drafts', async () => {
+    const user = userEvent.setup();
+    show(
+      item({
+        pullRequest: {
+          ...item().pullRequest!,
+          threads: [
+            thread,
+            {
+              ...thread,
+              id: 'T2',
+              path: 'linked.ts',
+              reviewId: 'R_1',
+              comments: [comment('C3', 'First line.\nMore detail.', 25)],
+            },
+          ],
+        },
+        waiting: [{ kind: 'thread', threadId: 'T2', id: 'C3', author: erin, at: 25 }],
+      }),
+    );
+    await openConversation();
+    const group = screen.getByRole('group', { name: 'carol requested changes' });
+    const linked = entry('linked.ts lines 10-12');
+    expect(group).toContainElement(entry('carol requested changes'));
+    expect(group).toHaveAttribute('aria-owns', linked.parentElement!.id);
+    expect(linked).toHaveTextContent('First line.…');
+    await user.click(filter('Needs you'));
+    expect(screen.queryByRole('article', { name: /src\/export/ })).toBeNull();
+    await user.click(within(linked).getByRole('button', { name: /First line/ }));
+    expect(linked).toHaveTextContent('More detail.');
+    await user.type(within(linked).getByRole('textbox'), 'Private');
+    await user.click(within(linked).getByRole('tab', { name: /GitHub/ }));
+    expect(within(linked).getByRole('textbox')).toHaveValue('');
+    await user.type(within(linked).getByRole('textbox'), 'Public');
+    await user.keyboard('{Shift>}{Tab}{/Shift}{ArrowLeft}');
+    expect(within(linked).getByRole('textbox')).toHaveValue('Private');
+  });
+
   it('nests the replies of a thread and marks what waits for the owner', async () => {
     show(
       item({
@@ -98,11 +136,38 @@ describe('Conversation', () => {
       }),
     );
     await openConversation();
-    expect(headerOf(entry('erin commented'))).toHaveTextContent('Waits for you');
+    expect(headerOf(entry('erin commented'))).toHaveTextContent('Needs you');
     const replies = entry('src/export.ts lines 10-12');
     expect(replies).toHaveTextContent('Name the constant.');
+
+    expect(headerOf(replies)).not.toHaveTextContent(/Needs you|Auto-fixed|asks you/);
+    await openChat(replies);
     expect(replies).toHaveTextContent('Which one?');
-    expect(headerOf(replies)).not.toHaveTextContent(/Waits for you|Auto-fixed|asks you/);
+  });
+
+  it('preserves Markdown indentation after the verified reply label', () => {
+    const body = '    const x = 1;';
+    const reply = comment('C3', '[Codex Autofix]\n\n' + body, 35);
+    expect(commentBody({ ...reply, agentLabel: 'Codex Autofix' })).toBe(body);
+  });
+
+  it('shows the verified agent label once and preserves personal comments with the same prefix', async () => {
+    const body = '[Codex Autofix] Fixed the buffer.';
+    const reply = { ...comment('C3', body, 35), agentLabel: 'Codex Autofix' };
+    show(
+      item({
+        pullRequest: pullRequestDetail({
+          threads: [{ ...thread, comments: [...thread.comments, reply] }],
+          comments: [comment('personal', body, 40)],
+        }),
+      }),
+    );
+    await openConversation();
+    await openChat(entry('src/export.ts lines 10-12'));
+    const replies = within(entry('src/export.ts lines 10-12'));
+    expect(replies.getByText('Codex Autofix')).toBeInTheDocument();
+    expect(replies.getByText('Fixed the buffer.')).toBeInTheDocument();
+    expect(entry('erin commented')).toHaveTextContent(body);
   });
 
   it('marks the comments that a bot wrote, and no others', async () => {
@@ -171,7 +236,7 @@ describe('Conversation', () => {
       }),
     );
     await openConversation();
-    await user.click(filter('Waits for me'));
+    await user.click(filter('Needs you'));
     expect(
       within(screen.getByRole('list', { name: 'Conversation' }))
         .getAllByRole('article')
@@ -197,7 +262,7 @@ describe('Conversation', () => {
       'aria-selected',
       'true',
     );
-    expect(filter('Waits for me')).toHaveAttribute('aria-checked', 'true');
+    expect(filter('Needs you')).toHaveAttribute('aria-checked', 'true');
   });
 
   it('resolves a thread, marks a comment as read and opens a thread in Changes', async () => {
@@ -217,12 +282,17 @@ describe('Conversation', () => {
       },
     );
     await openConversation();
+    await openChat(entry('src/export.ts lines 10-12'));
     await user.click(
       within(entry('src/export.ts lines 10-12')).getByRole('button', {
         name: 'Resolve on GitHub',
       }),
     );
-    await user.click(within(entry('erin commented')).getByRole('button', { name: 'Mark as read' }));
+    await openChat(entry('erin commented'));
+    await user.click(
+      within(entry('erin commented')).getByRole('button', { name: 'Mark read in Sessionhub' }),
+    );
+    await openChat(entry('src/export.ts lines 10-12'));
     await user.click(
       within(entry('src/export.ts lines 10-12')).getByRole('button', { name: 'Open in Changes' }),
     );
@@ -234,11 +304,123 @@ describe('Conversation', () => {
     expect(onOpenInChanges).toHaveBeenCalledWith('https://github.com/acme/widgets/pull/5', 'T1');
   });
 
+  it('opens the exact auto-fixed thread from its heading even when two threads share a line', async () => {
+    const user = userEvent.setup();
+    const { onOpenInChanges } = show(
+      item({
+        pullRequest: pullRequestDetail({
+          threads: [
+            thread,
+            { ...thread, id: 'T2', resolved: true, comments: [comment('C3', 'Rename it.', 40)] },
+          ],
+        }),
+        autoFixed: [{ id: 'C3', threadId: 'T2', at: 50 }],
+      }),
+    );
+    await openConversation();
+    await user.click(filter('Auto-fixed'));
+    const heading = entry('src/export.ts lines 10-12');
+    await openChat(heading);
+    await user.click(within(heading).getByRole('button', { name: 'Open in Changes' }));
+    expect(onOpenInChanges).toHaveBeenCalledWith('https://github.com/acme/widgets/pull/5', 'T2');
+  });
+
   it('offers no Open in Changes once the pull request is merged', async () => {
     show(item({ pullRequest: { ...item().pullRequest!, state: 'merged' } }));
     await openConversation();
+    await openChat(entry('src/export.ts lines 10-12'));
     expect(screen.queryByRole('button', { name: 'Open in Changes' })).not.toBeInTheDocument();
   });
+
+  it('sorts threads independently when the review summary is missing', async () => {
+    show(
+      item({
+        pullRequest: pullRequestDetail({
+          threads: [
+            { ...thread, reviewId: 'missing' },
+            {
+              ...thread,
+              id: 'T2',
+              reviewId: 'missing',
+              path: 'new.ts',
+              comments: [comment('C3', 'New', 40)],
+            },
+          ],
+          comments: [comment('IC', 'Between', 30)],
+        }),
+      }),
+    );
+    await openConversation();
+    expect(
+      within(screen.getByRole('list', { name: 'Conversation' }))
+        .getAllByRole('article')
+        .map((el) => el.getAttribute('aria-label')),
+    ).toEqual(['new.ts lines 10-12', 'erin commented', 'src/export.ts lines 10-12']);
+  });
+
+  it('preserves both drafts if a review drops out of the results but its thread remains', async () => {
+    const user = userEvent.setup();
+    const view = (withParent: boolean): GitViewData => ({
+      items: [
+        item({
+          pullRequest: {
+            ...item().pullRequest!,
+            reviews: withParent ? item().pullRequest!.reviews : [],
+            threads: [{ ...thread, reviewId: 'R_1' }],
+          },
+        }),
+      ],
+      hosts: [],
+      threads: [],
+    });
+    installBridge({ 'git.get': () => view(true) });
+    const { client } = renderWithQueries(<GitView sessionId="s1" />);
+    await openConversation();
+    const box = entry('src/export.ts lines 10-12');
+    await openChat(box);
+    await user.type(within(box).getByRole('textbox'), 'My question');
+    await user.click(within(box).getByRole('tab', { name: /Public/ }));
+    await user.type(within(box).getByRole('textbox'), 'My reply');
+    await act(async () => {
+      client.setQueryData(keys.git('s1'), view(false));
+    });
+    await waitFor(() =>
+      expect(screen.queryByRole('article', { name: 'carol requested changes' })).toBeNull(),
+    );
+    expect(box).toBeVisible();
+    expect(within(box).getByRole('textbox')).toHaveValue('My reply');
+    await user.click(within(box).getByRole('tab', { name: /Private/ }));
+    expect(within(box).getByRole('textbox')).toHaveValue('My question');
+  });
+
+  it.each([true, false])(
+    'keeps the composer while posting and preserves later edits (failed %s)',
+    async (fail) => {
+      const user = userEvent.setup();
+      let finish!: () => void;
+      const pending = new Promise<null>((resolve, reject) => {
+        finish = () => (fail ? reject(new Error('Post failed')) : resolve(null));
+      });
+      show(item(), { 'git.reply': () => pending });
+      await openConversation();
+      const field = () => screen.getByRole('textbox', { name: 'Comment on GitHub' });
+      await user.click(screen.getByRole('button', { name: 'Comment on GitHub' }));
+      await user.type(field(), 'First{Enter}');
+      expect(screen.getByRole('button', { name: 'Close' })).toBeDisabled();
+      if (!fail) {
+        await user.clear(field());
+        await user.keyboard('{Escape}');
+        await user.type(field(), 'Next');
+      }
+      await act(async () => {
+        finish();
+        await pending.catch(() => null);
+      });
+      if (fail) expect(await screen.findByRole('alert')).toHaveTextContent('Post failed');
+      expect(field()).toHaveValue(fail ? 'First' : 'Next');
+      expect(screen.getByRole('button', { name: 'Close' })).toBeEnabled();
+    },
+  );
 
   it('posts a reply to a comment, and keeps the text with the error when the post fails', async () => {
     const user = userEvent.setup();
@@ -253,7 +435,8 @@ describe('Conversation', () => {
     });
     await openConversation();
     const box = entry('erin commented');
-    await user.click(within(box).getByRole('button', { name: 'Reply on GitHub' }));
+    await openChat(box);
+    await user.click(within(box).getByRole('tab', { name: 'GitHub · Public' }));
     await user.type(within(box).getByRole('textbox', { name: 'Reply on GitHub' }), 'Thanks.');
     await user.click(within(box).getByRole('button', { name: 'Post' }));
     expect(await within(box).findByRole('alert')).toHaveTextContent('GitHub refused the comment.');
@@ -261,9 +444,7 @@ describe('Conversation', () => {
     fail = false;
     await user.click(within(box).getByRole('button', { name: 'Post' }));
     await waitFor(() =>
-      expect(
-        within(box).queryByRole('textbox', { name: 'Reply on GitHub' }),
-      ).not.toBeInTheDocument(),
+      expect(within(box).getByRole('textbox', { name: 'Reply on GitHub' })).toHaveValue(''),
     );
     expect(posts).toEqual([
       {
@@ -273,6 +454,35 @@ describe('Conversation', () => {
       },
     ]);
   });
+
+  it.each(['item', 'thread'])(
+    'preserves Markdown whitespace when posting a public %s comment',
+    async (kind) => {
+      const user = userEvent.setup();
+      const posts: unknown[] = [];
+      show(item(), {
+        'git.reply': (params) => {
+          posts.push(params);
+          return null;
+        },
+      });
+      await openConversation();
+      if (kind === 'item') {
+        await user.click(screen.getByRole('button', { name: 'Comment on GitHub' }));
+      } else {
+        const box = entry('src/export.ts lines 10-12');
+        await openChat(box);
+        await user.click(within(box).getByRole('tab', { name: 'GitHub · Public' }));
+      }
+      const field = screen.getByRole('textbox');
+      await user.type(field, '    {Enter}');
+      expect(posts).toHaveLength(0);
+      await user.type(field, 'const x = 1;  {Enter}');
+      await waitFor(() =>
+        expect(posts[0]).toMatchObject({ target: { kind }, body: '    const x = 1;  ' }),
+      );
+    },
+  );
 
   it('replies in a review thread by its id', async () => {
     const user = userEvent.setup();
@@ -285,14 +495,15 @@ describe('Conversation', () => {
     });
     await openConversation();
     const box = entry('src/export.ts lines 10-12');
-    await user.click(within(box).getByRole('button', { name: 'Reply on GitHub' }));
+    await openChat(box);
+    await user.click(within(box).getByRole('tab', { name: 'GitHub · Public' }));
     await user.type(within(box).getByRole('textbox', { name: 'Reply on GitHub' }), 'The timeout.');
     await user.click(within(box).getByRole('button', { name: 'Post' }));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]).toMatchObject({ target: { kind: 'thread', threadId: 'T1' } });
   });
 
-  it('labels an Auto-fixed entry that waits again in red, not as Auto-fixed', async () => {
+  it('labels an Auto-fixed entry that waits again as Needs you', async () => {
     show(
       item({
         autoFixed: [{ id: 'C1', threadId: 'T1', at: 50 }],
@@ -300,11 +511,12 @@ describe('Conversation', () => {
       }),
     );
     await openConversation();
-    const label = within(headerOf(entry('src/export.ts lines 10-12'))).getByText('Waits for you');
-    expect(label.className).toMatch(/danger/);
+    const box = entry('src/export.ts lines 10-12');
+    expect(headerOf(box)).toHaveTextContent('Needs you');
+    expect(box).toHaveAttribute('data-tone', 'wait');
   });
 
-  it('ends the review of an Auto-fixed thread with Looks right or Reopen', async () => {
+  it('ends the review of an Auto-fixed thread with Accept fix or Reopen', async () => {
     const user = userEvent.setup();
     const reviews: unknown[] = [];
     show(item({ autoFixed: [{ id: 'C1', threadId: 'T1', at: 50 }] }), {
@@ -316,8 +528,10 @@ describe('Conversation', () => {
     await openConversation();
     const box = entry('src/export.ts lines 10-12');
     expect(headerOf(box)).toHaveTextContent('Auto-fixed');
-    await user.click(within(box).getByRole('button', { name: 'Looks right' }));
-    await user.click(within(box).getByRole('button', { name: 'Reopen' }));
+    await openChat(box);
+    await user.click(within(box).getByRole('button', { name: 'Accept fix' }));
+    await user.click(within(box).getByRole('button', { name: 'Reopen…' }));
+    await user.click(within(box).getByRole('button', { name: 'Move to Needs you' }));
     await waitFor(() => expect(reviews).toHaveLength(2));
     expect(reviews).toEqual([
       { key: 'github:acme/widgets#5', id: 'C1', reopen: false },
@@ -392,31 +606,22 @@ describe('The private chat with the session', () => {
     await openConversation();
     const box = entry('erin commented');
     await openChat(box);
-    const header = within(box).getByRole('banner');
+    const header = box;
     expect(within(header).getByText(/Auto-fix sent this to Claude ·/)).toBeInTheDocument();
     const privateChat = within(box).getByRole('region', { name: /only you see this/ });
     expect(within(privateChat).queryByText(/Auto-fix sent this/)).not.toBeInTheDocument();
     expect(within(privateChat).getByText('Is it?')).toBeInTheDocument();
   });
 
-  it('keeps the chat closed with its last message while nothing waits for the owner', async () => {
+  it('shows the private messages only when the entry opens', async () => {
     show(item(), {}, vi.fn(), [asked('IC_1', {}, 'comment')]);
     await openConversation();
-    const chat = within(entry('erin commented')).getByRole('region', {
-      name: /only you see this/,
-    });
-    expect(chat).toHaveTextContent('Nothing to answer');
-    expect(chat).toHaveTextContent('Claude: Yes, it is.');
-    expect(within(chat).queryByRole('textbox')).not.toBeInTheDocument();
-    expect(within(chat).queryByRole('button', { name: 'Send to fix' })).not.toBeInTheDocument();
-    await openChat(chat);
-    expect(within(chat).getByRole('textbox', { name: 'Message Claude' })).toBeInTheDocument();
-    expect(within(chat).getByRole('button', { name: 'Close chat' })).toHaveAttribute(
-      'aria-expanded',
-      'true',
-    );
+    const box = entry('erin commented');
+    expect(within(box).queryByRole('textbox')).toBeNull();
+    await openChat(box);
+    expect(within(box).getByText('Yes, it is.')).toBeVisible();
+    expect(within(box).getByRole('textbox', { name: 'Message Claude' })).toBeVisible();
   });
-
   it('asks the session about a comment with Enter in the message field', async () => {
     const user = userEvent.setup();
     const asks: unknown[] = [];
@@ -537,13 +742,14 @@ describe('The private chat with the session', () => {
   it('offers no post of an answer that the fix still posts after it resolved the entry', async () => {
     show(item(), {}, vi.fn(), [asked('IC_1', { fix: true, resolved: true }, 'comment')]);
     await openConversation();
+    await openChat(entry('erin commented'));
     const chat = within(entry('erin commented')).getByRole('region', {
       name: 'With Claude, only you see this',
     });
-    await openChat(chat);
+
     expect(chat).toHaveTextContent('Yes, it is.');
     expect(within(chat).queryByRole('button', { name: /Post to|Send to fix/ })).toBeNull();
-    expect(within(chat).getByRole('textbox', { name: 'Add to the fix' })).toBeInTheDocument();
+    expect(within(chat).getByRole('textbox', { name: 'Message Claude' })).toBeInTheDocument();
   });
 
   it('shows the private answer with a button that posts only it to the code host', async () => {
@@ -561,10 +767,11 @@ describe('The private chat with the session', () => {
       [asked('IC_1', {}, 'comment')],
     );
     await openConversation();
+    await openChat(entry('erin commented'));
     const chat = within(entry('erin commented')).getByRole('region', {
       name: 'With Claude, only you see this',
     });
-    await openChat(chat);
+
     expect(chat).toHaveTextContent('Is it?');
     expect(chat).toHaveTextContent('Yes, it is.');
     expect(chat).not.toHaveTextContent('Looks useful.');
@@ -572,7 +779,7 @@ describe('The private chat with the session', () => {
     await waitFor(() => expect(posts).toEqual([{ messageId: 3 }]));
   });
 
-  it('shows a thread sent to fix as waiting, adds messages to the fix and offers no post', async () => {
+  it('keeps follow-ups private during a fix', async () => {
     const user = userEvent.setup();
     const asks: unknown[] = [];
     show(
@@ -587,19 +794,20 @@ describe('The private chat with the session', () => {
       [asked('T1', { fix: true, messages: asked('T1').messages.slice(0, 2) })],
     );
     await openConversation();
+    await openChat(entry('src/export.ts lines 10-12'));
     const chat = within(entry('src/export.ts lines 10-12')).getByRole('region', {
       name: /^With the session/,
     });
-    await openChat(chat);
+
     expect(within(chat).getByRole('status')).toHaveTextContent(
-      'Waiting for the session. Its answer is posted on GitHub.',
+      'Waiting for the session to answer.',
     );
     expect(within(chat).queryByRole('button', { name: /Post to|Send to fix/ })).toBeNull();
     await user.type(
-      within(chat).getByRole('textbox', { name: 'Add to the fix' }),
+      within(chat).getByRole('textbox', { name: 'Message the session' }),
       'Also X.{Enter}',
     );
-    await waitFor(() => expect(asks).toEqual([expect.objectContaining({ fix: true })]));
+    await waitFor(() => expect(asks).toEqual([expect.objectContaining({ fix: false })]));
   });
 
   it('shows the note of auto-fix on merge conflicts in the Conflicts tab', async () => {
@@ -643,7 +851,196 @@ describe('The private chat with the session', () => {
     rerender(chat('Rename it?', 'C2'));
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     rerender(chat('And the docs?', 'C3'));
-    expect(screen.getByRole('textbox', { name: 'Answer Claude' })).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Message Claude' })).toBeInTheDocument();
+  });
+
+  it('opens a new question privately without hiding the other active composer', async () => {
+    installBridge({ 'git.get': () => ({ items: [item()], hosts: [], threads: [] }) });
+    const { client } = renderWithQueries(<GitView sessionId="s1" />);
+    await openConversation();
+    const user = userEvent.setup();
+    const box = entry('src/export.ts lines 10-12');
+    await openChat(box);
+    await user.click(within(box).getByRole('tab', { name: /Public/ }));
+    await user.type(within(box).getByRole('textbox'), 'Public draft');
+    const other = entry('erin commented');
+    await openChat(other);
+    const active = within(other).getByRole('textbox');
+    await user.type(active, 'Keep typing');
+    await act(async () => {
+      client.setQueryData<GitViewData>(keys.git('s1'), {
+        items: [
+          item({
+            waiting: [
+              {
+                kind: 'thread',
+                threadId: 'T1',
+                id: 'C2',
+                at: 31,
+                author: erin,
+                question: 'Proceed?',
+                discussion: true,
+              },
+            ],
+          }),
+        ],
+        hosts: [],
+        threads: [],
+      });
+    });
+    await waitFor(() =>
+      expect(within(box).getByRole('tab', { name: /Private/ })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      ),
+    );
+    expect(active).toBeVisible();
+    expect(active).toHaveFocus();
+    expect(active).toHaveValue('Keep typing');
+    await user.click(within(box).getByRole('tab', { name: /Public/ }));
+    expect(within(box).getByRole('textbox')).toHaveValue('Public draft');
+  });
+
+  const discussionView = (question: string | null, id: string, chat: Thread): GitViewData => ({
+    items: [
+      item({
+        waiting: [
+          {
+            kind: 'thread',
+            threadId: 'T1',
+            id,
+            at: 30,
+            author: erin,
+            discussion: true,
+            ...(question ? { question } : {}),
+          },
+        ],
+      }),
+    ],
+    hosts: [],
+    threads: [chat],
+  });
+
+  it('labels new private messages without interrupting a public draft', async () => {
+    const user = userEvent.setup();
+    const initial = asked('T1');
+    installBridge({ 'git.get': () => discussionView(null, 'C2', initial) });
+    const { client } = renderWithQueries(<GitView sessionId="s1" />);
+    await openConversation();
+    const box = within(entry('src/export.ts lines 10-12'));
+    const publicTab = box.getByRole('tab', { name: /Public/ });
+    const privateTab = box.getByRole('tab', { name: /Private/ });
+    await user.click(publicTab);
+    const draft = box.getByRole('textbox');
+    await user.type(draft, 'Keep this draft');
+    const refresh = (chat: Thread, question: string | null = null) =>
+      act(async () => {
+        client.setQueryData(keys.git('s1'), discussionView(question, 'C2', chat));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    await refresh(initial);
+    expect(privateTab).not.toHaveTextContent('New');
+    const reply = asked('T1', {
+      messages: [...initial.messages, { ...initial.messages[2]!, id: 99, body: 'Next answer' }],
+    });
+    await refresh(reply);
+    expect(privateTab).toHaveTextContent('New reply');
+    expect(draft).toHaveFocus();
+    await refresh(reply, 'Proceed?');
+    expect(privateTab).toHaveTextContent('New question');
+    expect(publicTab).toHaveAttribute('aria-selected', 'true');
+    expect(draft).toHaveFocus();
+    await user.click(publicTab);
+    expect(privateTab).toHaveTextContent('New question');
+    await user.keyboard('{ArrowLeft}');
+    expect(privateTab).not.toHaveTextContent('New');
+    expect(box.getByText('Proceed?')).toBeVisible();
+    await user.click(publicTab);
+    await refresh(reply, 'Proceed?');
+    expect(privateTab).not.toHaveTextContent('New');
+    expect(draft).toBeVisible();
+    expect(draft).toHaveValue('Keep this draft');
+  });
+
+  it('reopens the collapsed row only for new replies, questions or waiting entries', async () => {
+    const user = userEvent.setup();
+    const initial = asked('T1');
+    installBridge({ 'git.get': () => discussionView(null, 'C2', initial) });
+    const { client } = renderWithQueries(<GitView sessionId="s1" />);
+    await openConversation();
+    const box = within(entry('src/export.ts lines 10-12'));
+    const collapse = () => user.click(box.getByRole('button', { expanded: true }));
+    const refresh = (data: GitViewData) =>
+      act(async () => {
+        client.setQueryData(keys.git('s1'), data);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    await collapse();
+    await refresh(discussionView(null, 'C2', { ...initial, resolved: true }));
+    expect(box.queryByRole('textbox')).toBeNull();
+    const reply = asked('T1', {
+      messages: [...initial.messages, { ...initial.messages[2]!, id: 99, body: 'Next answer' }],
+    });
+    await refresh(discussionView(null, 'C2', reply));
+    expect(box.getByText('Next answer')).toBeVisible();
+    await collapse();
+    await refresh(discussionView('Proceed?', 'C2', reply));
+    expect(box.getByText('Proceed?')).toBeVisible();
+    await collapse();
+    await refresh(discussionView('Proceed?', 'C3', reply));
+    expect(box.getByRole('textbox')).toBeVisible();
+  });
+
+  it('reopens a collapsed discussion when a reply arrives', async () => {
+    installBridge();
+    const chat = (thread: Thread) => (
+      <SessionChat
+        item={item()}
+        sessionId="s1"
+        entry={{ kind: 'thread', id: 'T1' }}
+        thread={thread}
+        waitingId="C2"
+        discussion
+      />
+    );
+    const { rerender } = renderWithQueries(
+      chat(asked('T1', { messages: asked('T1').messages.slice(0, 2) })),
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Close chat' }));
+    const messages = asked('T1').messages;
+    const report = { ...messages[2]!, body: 'Fixed.', at: 4, postedToHost: true };
+    const before = [...messages.slice(0, 2), report];
+    rerender(chat(asked('T1', { messages: before })));
+    expect(screen.getByRole('textbox')).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Close chat' }));
+    rerender(chat(asked('T1', { messages: before })));
+    expect(screen.queryByRole('textbox')).toBeNull();
+    const recovered = { ...messages[2]!, id: 4, fromTranscript: true, privateReplyPending: false };
+    rerender(chat(asked('T1', { messages: [...messages.slice(0, 2), recovered, report] })));
+    expect(screen.getByRole('textbox')).toBeVisible();
+    expect(screen.getByText(recovered.body)).toBeVisible();
+  });
+
+  it('keeps the conflict discussion available after the conflict is fixed', async () => {
+    show(
+      prItem(5, {
+        waiting: [
+          {
+            kind: 'conflict',
+            id: 'conflict',
+            threadId: null,
+            author: null,
+            at: 1,
+            discussion: true,
+          },
+        ],
+      }),
+    );
+    await userEvent.setup().click(await screen.findByRole('tab', { name: 'Conflicts' }));
+    expect(screen.getByRole('button', { name: 'Resolve discussion' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Send to fix' })).toBeNull();
   });
 
   it('opens the chat of a comment that waits again after the owner closed it and read it', async () => {
@@ -684,7 +1081,7 @@ describe('The private chat with the session', () => {
         waitingId="C2"
       />,
     );
-    const field = () => screen.getByRole('textbox', { name: 'Answer Claude' });
+    const field = () => screen.getByRole('textbox', { name: 'Message Claude' });
     await user.type(field(), 'First{Enter}');
     await user.click(screen.getByRole('button', { name: 'Close chat' }));
     await user.click(screen.getByRole('button', { name: /^Open chat/ }));
@@ -721,6 +1118,7 @@ describe('The private chat with the session', () => {
   it('says the session works on a fix while the fix runs after an answer', async () => {
     show(item(), {}, vi.fn(), [asked('T1', { fix: true })]);
     await openConversation();
+    await openChat(entry('src/export.ts lines 10-12'));
     const chat = within(entry('src/export.ts lines 10-12')).getByRole('region', {
       name: /only you see this/,
     });
@@ -732,7 +1130,17 @@ describe('The private chat with the session', () => {
     const question = 'Rename it in the public API too?';
     const waits = () =>
       item({
-        waiting: [{ kind: 'thread', id: 'C2', threadId: 'T1', author: erin, at: 30, question }],
+        waiting: [
+          {
+            kind: 'thread',
+            id: 'C2',
+            threadId: 'T1',
+            author: erin,
+            at: 30,
+            question,
+            discussion: true,
+          },
+        ],
       });
     const askedThread = () =>
       asked('T1', {
@@ -746,11 +1154,25 @@ describe('The private chat with the session', () => {
       show(waits(), {}, vi.fn(), [askedThread()]);
       await openConversation();
       const box = entry('src/export.ts lines 10-12');
-      expect(headerOf(box)).toHaveTextContent('Claude asks you');
+      expect(within(box).getByRole('button', { expanded: true })).toHaveTextContent('Needs you');
       const chat = within(box).getByRole('region', { name: /only you see this/ });
       expect(chat).toHaveTextContent('Claude asks you');
-      expect(within(chat).getByRole('button', { name: 'Close chat' })).toBeInTheDocument();
-      expect(within(chat).getByRole('textbox', { name: 'Answer Claude' })).toBeInTheDocument();
+      expect(chat).toHaveTextContent(/pushes changes and posts the fix report to GitHub/);
+      expect(within(box).getByRole('tab', { name: /Private/ })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      );
+      expect(within(chat).getByRole('textbox', { name: 'Message Claude' })).toBeInTheDocument();
+    });
+
+    it('keeps waiting for the private answer after a public fix report', async () => {
+      const thread = askedThread();
+      const messages = thread.messages.map((m) =>
+        m.author === 'you' ? { ...m, privateReplyPending: true } : m,
+      );
+      show(waits(), {}, vi.fn(), [{ ...thread, resolved: true, fix: false, messages }]);
+      await openConversation();
+      expect(screen.getByText('Waiting for Claude to answer.')).toBeInTheDocument();
     });
 
     it('marks the question in the chat as waiting, and offers no Mark as read', async () => {
@@ -760,10 +1182,10 @@ describe('The private chat with the session', () => {
       const chat = within(box).getByRole('region', { name: /^With Claude/ });
       expect(within(chat).getByText('Waits for you')).toBeInTheDocument();
       expect(within(chat).getAllByText(question)).toHaveLength(1);
-      expect(within(box).queryByRole('button', { name: 'Mark as read' })).toBeNull();
+      expect(within(box).queryByRole('button', { name: 'Mark read in Sessionhub' })).toBeNull();
     });
 
-    it('answers it as a fix request with Enter, or with Go ahead', async () => {
+    it('keeps Enter private and authorizes a fix only with Go ahead', async () => {
       const user = userEvent.setup();
       const asks: unknown[] = [];
       show(
@@ -781,21 +1203,35 @@ describe('The private chat with the session', () => {
       const chat = within(entry('src/export.ts lines 10-12')).getByRole('region', {
         name: /^With Claude/,
       });
-      await user.type(within(chat).getByRole('textbox', { name: 'Answer Claude' }), 'No.{Enter}');
+      await user.type(within(chat).getByRole('textbox', { name: 'Message Claude' }), 'No.{Enter}');
       await user.click(within(chat).getByRole('button', { name: 'Go ahead' }));
       await waitFor(() => expect(asks).toHaveLength(2));
       expect(asks).toEqual([
-        expect.objectContaining({ entry: { kind: 'thread', id: 'T1' }, body: 'No.', fix: true }),
+        expect.objectContaining({ entry: { kind: 'thread', id: 'T1' }, body: 'No.', fix: false }),
         expect.objectContaining({ body: 'Yes, go ahead as you propose.', fix: true }),
       ]);
     });
 
-    /** Shows a question that the owner's answer closes, as the daemon does. */
     const showAnswerable = () => {
       let answered = false;
       installBridge({
         'git.get': () => ({
-          items: [answered ? item() : waits()],
+          items: [
+            answered
+              ? item({
+                  waiting: [
+                    {
+                      kind: 'thread',
+                      id: 'C2',
+                      threadId: 'T1',
+                      author: erin,
+                      at: 30,
+                      discussion: true,
+                    },
+                  ],
+                })
+              : waits(),
+          ],
           hosts: [],
           threads: [
             answered
@@ -817,7 +1253,7 @@ describe('The private chat with the session', () => {
       const { client } = renderWithQueries(<GitView sessionId="s1" />);
     };
 
-    it.each(['All', 'Waits for me'])(
+    it.each(['All', 'Needs you'])(
       'keeps the entry and its open chat after the owner answers, with the filter %s',
       async (name) => {
         const user = userEvent.setup();
@@ -825,10 +1261,11 @@ describe('The private chat with the session', () => {
         await openConversation();
         await user.click(filter(name));
         await user.type(
-          screen.getByRole('textbox', { name: 'Answer Claude' }),
+          screen.getByRole('textbox', { name: 'Message Claude' }),
           'Yes, there too.{Enter}',
         );
-        const field = await screen.findByRole('textbox', { name: 'Message Claude' });
+        await screen.findByText('Yes, there too.');
+        const field = screen.getByRole('textbox', { name: 'Message Claude' });
         expect(field).toBeVisible();
         const chat = within(entry('src/export.ts lines 10-12')).getByRole('region', {
           name: /^With Claude/,
@@ -838,22 +1275,23 @@ describe('The private chat with the session', () => {
       },
     );
 
-    it('drops an answered entry from Waits for me when the owner chooses the filter again', async () => {
+    it('keeps the approved fix in Needs you until the owner resolves the discussion', async () => {
       const user = userEvent.setup();
       showAnswerable();
       await openConversation();
-      await user.click(filter('Waits for me'));
+      await user.click(filter('Needs you'));
       await user.click(screen.getByRole('button', { name: 'Go ahead' }));
-      await screen.findByRole('textbox', { name: 'Message Claude' });
-      await user.click(filter('Waits for me'));
-      expect(screen.getByText('Nothing here for this filter.')).toBeInTheDocument();
+      await screen.findByText('Yes, there too.');
+      await user.click(filter('Needs you'));
+      expect(screen.getByRole('button', { name: 'Resolve discussion' })).toBeVisible();
+      expect(screen.queryByRole('button', { name: 'Mark read in Sessionhub' })).toBeNull();
     });
 
-    it('closes it without telling the session by marking the entry as read', async () => {
+    it('resolves the discussion without sending an answer', async () => {
       const user = userEvent.setup();
       const reads: unknown[] = [];
       show(waits(), {
-        'git.markRead': (params) => {
+        'git.resolveDiscussion': (params) => {
           reads.push(params);
           return null;
         },
@@ -864,14 +1302,14 @@ describe('The private chat with the session', () => {
       await openConversation();
       await user.click(
         within(entry('src/export.ts lines 10-12')).getByRole('button', {
-          name: 'Close without answering',
+          name: 'Resolve discussion',
         }),
       );
-      await waitFor(() => expect(reads).toEqual([{ key: 'github:acme/widgets#5', ids: ['C2'] }]));
+      await waitFor(() => expect(reads).toEqual([{ key: 'github:acme/widgets#5', ref: 'T1' }]));
     });
   });
 
-  it('sends merge conflicts to fix from the Conflicts tab, and a message there is a fix note', async () => {
+  it('sends merge conflicts to fix from the Conflicts tab, and keeps messages there private', async () => {
     const user = userEvent.setup();
     const asks: unknown[] = [];
     show(prItem(5, { pullRequest: pullRequestDetail({ mergeable: 'conflicting' }) }), {
@@ -889,7 +1327,7 @@ describe('The private chat with the session', () => {
     await waitFor(() => expect(asks).toHaveLength(2));
     expect(asks).toEqual([
       expect.objectContaining({ entry: { kind: 'conflict', id: 'conflict' }, body: '', fix: true }),
-      expect.objectContaining({ body: 'Keep ours.', fix: true }),
+      expect.objectContaining({ body: 'Keep ours.', fix: false }),
     ]);
   });
 });
@@ -908,15 +1346,15 @@ describe('Conversation with the keyboard', () => {
     await openConversation();
     act(() => filter('All').focus());
     expect(move('down')).toBe(true);
-    expect(entry('erin commented')).toHaveFocus();
+    expect(entry('carol requested changes')).toHaveFocus();
     expect(move('down')).toBe(true);
     expect(entry('src/export.ts lines 10-12')).toHaveFocus();
     expect(move('down')).toBe(true);
-    expect(entry('carol requested changes')).toHaveFocus();
+    expect(entry('erin commented')).toHaveFocus();
     expect(move('down')).toBe(true);
     expect(screen.getByRole('button', { name: 'Comment on GitHub' })).toHaveFocus();
     expect(move('up')).toBe(true);
-    expect(entry('carol requested changes')).toHaveFocus();
+    expect(entry('erin commented')).toHaveFocus();
   });
 
   it('leaves the filter as it is on Shift Right', async () => {
