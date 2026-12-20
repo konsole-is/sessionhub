@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { basename, resolve, win32 } from 'node:path';
+import { posix, win32 } from 'node:path';
 import {
   isWindowsPath,
   sessionPathKey,
@@ -11,8 +11,13 @@ import {
 import { parseItemLink } from '../hosts/links.ts';
 
 export function savedCopySuffix(path: string): string {
+  return copySuffix(isWindowsPath(path) ? sessionPathKey(path, path) : path);
+}
+
+function copySuffix(path: string): string {
   const source = createHash('sha256').update(path).digest('hex').slice(0, 12);
-  return `${source}-${basename(path)}`;
+  const paths = isWindowsPath(path) ? win32 : posix;
+  return `${source}-${paths.basename(path)}`;
 }
 
 export function resolveOverviewLinks(
@@ -23,6 +28,7 @@ export function resolveOverviewLinks(
   requested: number[],
 ): void {
   const windows = isWindowsPath(cwd);
+  const paths = windows ? win32 : posix;
   const hasCopies = artifacts.some((a) => a.savedCopy && a.path);
   if (!windows && !hasCopies) return;
   const steps = phases.flatMap((phase) => [phase, ...(phase.items ?? [])]);
@@ -33,16 +39,17 @@ export function resolveOverviewLinks(
       if (link.kind !== 'file') continue;
       if (windows && /^[a-z]:(?![\\/])/i.test(link.path)) link.path = win32.resolve(cwd, link.path);
       if (!hasCopies) continue;
-      const path = resolve(cwd, link.path);
-      const suffix = savedCopySuffix(path);
+      const path = paths.resolve(cwd, link.path);
+      const suffixes = [savedCopySuffix(path)];
+      if (windows) suffixes.push(copySuffix(path));
       const target = sessionPathKey(cwd, path);
       const matches = artifacts.filter(
-        (a) =>
-          a.kind === 'file' &&
-          a.path &&
-          (a.savedCopy
-            ? basename(a.path) === `${a.sessionId}-${suffix}`
-            : sessionPathKey(cwd, a.path) === target),
+        ({ kind, path: stored, savedCopy, sessionId }) =>
+          kind === 'file' &&
+          stored &&
+          (savedCopy
+            ? suffixes.some((suffix) => paths.basename(stored) === `${sessionId}-${suffix}`)
+            : sessionPathKey(cwd, stored) === target),
       );
       const shared = matches.find((a) => requested.includes(a.id)) ?? matches[0];
       if (shared?.savedCopy) links[index] = { kind: 'artifact', artifactId: shared.id };
