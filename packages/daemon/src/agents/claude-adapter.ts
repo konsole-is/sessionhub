@@ -358,10 +358,16 @@ export class ClaudeAdapter {
       event.event === 'PermissionRequest' ||
       (event.event === 'PreToolUse' && question);
     const results = new Map(saved?.results);
+    const endsTurn = event.event === 'Stop' || event.event === 'Interrupt';
     if (delayed && event.event !== 'PostToolUse' && event.event !== 'UserPromptSubmit') {
-      if (!request || event.at <= (saved.boundaryAt ?? -Infinity)) return null;
-      if (decisionNotice && event.at <= (saved.noticeAt ?? -Infinity)) return null;
-      if (saved.pending?.some(([id, tool]) => id === toolId && tool.at >= event.at)) return null;
+      if ((!request && !endsTurn) || event.at <= (saved.boundaryAt ?? -Infinity)) return null;
+      if (
+        (decisionNotice || (endsTurn && session.state === 'needs_you')) &&
+        event.at <= (saved.noticeAt ?? -Infinity)
+      )
+        return null;
+      if (saved.pending?.some(([id, tool]) => (endsTurn || id === toolId) && tool.at >= event.at))
+        return null;
     }
     if (this.recovering && request && (results.get(requestKey) ?? -Infinity) >= event.at)
       return null;
@@ -564,7 +570,7 @@ export class ClaudeAdapter {
     ) {
       const ids = saved && saved.at >= event.at ? saved.ids : [];
       if (!delayed && !ids.includes(hookId)) ids.push(hookId);
-      const boundary = turnBoundary || event.event === 'Stop' || event.event === 'Interrupt';
+      const boundary = turnBoundary || endsTurn;
       const tools = current?.state === 'needs_you' && this.pendingTools.get(session.id);
       this.store.setValue(
         turnKey,

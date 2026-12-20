@@ -2705,6 +2705,22 @@ describe('daemon over its socket', () => {
       expect(await messages()).toHaveLength(0);
     });
 
+    it.each([
+      ['Stop', 200, 0],
+      ['Interrupt', 200, 0],
+      ['Stop', 50, 1],
+    ] as const)(
+      'orders a spooled %s at %i against the prompt despite a later tool result',
+      async (event, at, count) => {
+        const { hook, messages } = await recover('idle', 'claude', [{ event, at }], {}, [
+          { event: 'UserPromptSubmit', at: 100 },
+          { event: 'PostToolUse', at: 300, toolId: 'background' },
+        ]);
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(count);
+      },
+    );
+
     it('honors an unseen Stop before a live authentication notice', async () => {
       const at = Date.now() - 1000;
       const { hook, messages } = await recover(
