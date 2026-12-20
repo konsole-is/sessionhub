@@ -52,7 +52,10 @@ export function GitView({
   const { data: sessions } = useSessions();
   const [filter, setFilter] = useState<GitFilter>('all');
   const [sessionFilter, setSessionFilter] = useState<string | null>(null);
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [selection, setSelection] = useState<{ key: string; target?: GitTarget } | null>(null);
+  const setSelectedKey = (key: string) => setSelection({ key });
+  const selectedKey = selection?.key;
+  const activeTarget = selection?.target === target ? target : null;
   // The item that is open although the owner chose none. It stays open when it leaves the filter.
   const [openedKey, setOpenedKey] = useState<string | null>(null);
   const [targeted, setTargeted] = useState<number | null>(null);
@@ -63,7 +66,7 @@ export function GitView({
     setTargeted(target.nonce);
     setFilter('all');
     setSessionFilter(null);
-    setSelectedKey(targetKey);
+    setSelection({ key: targetKey, target });
   }
   const [width, setWidth] = useStoredWidth(LIST_WIDTH_KEY, LIST_WIDTH);
   const rows = useRef<HTMLDivElement>(null);
@@ -103,9 +106,9 @@ export function GitView({
   const indexOf = new Map(shown.map((item, index) => [item.key, index]));
   const selected =
     items.find((item) => item.key === selectedKey) ??
-    items.find((item) => item.key === openedKey) ??
-    shown[0] ??
-    null;
+    (activeTarget?.entry
+      ? null
+      : (items.find((item) => item.key === openedKey) ?? shown[0] ?? null));
   if (selected && selected.key !== openedKey) setOpenedKey(selected.key);
   const chooseFilter = (next: GitFilter) => {
     setFilter(next);
@@ -239,7 +242,7 @@ export function GitView({
         data-part
         data-part-self
       >
-        {view && target?.entry && selectedKey === targetKey && selected?.key !== targetKey ? (
+        {view && !isFetching && activeTarget?.entry && !selected ? (
           <p role="status" className={styles.empty}>
             This pull request or issue is unavailable.
           </p>
@@ -254,8 +257,10 @@ export function GitView({
             threads={view?.threads ?? []}
             onOpenItem={openItem}
             target={
-              target && targetKey === selected.key && (!target.entry || (!isFetching && !error))
-                ? target
+              activeTarget &&
+              targetKey === selected.key &&
+              (!activeTarget.entry || (!isFetching && !error))
+                ? activeTarget
                 : null
             }
             {...(onOpenInChanges ? { onOpenInChanges } : {})}

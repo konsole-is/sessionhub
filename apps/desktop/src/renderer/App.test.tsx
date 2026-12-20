@@ -2169,6 +2169,34 @@ describe('App review alerts', () => {
     },
   );
 
+  it('leaves other Git items unselected when the requested item is gone', async () => {
+    const { alerts } = setup([session({ id: 's1' })], {
+      'git.get': () => ({ items: [prItem(7)], hosts: [], threads: [] }),
+    });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    act(() => alerts.open(source, 'removed'));
+    await screen.findByText('This pull request or issue is unavailable.');
+    expect(screen.getByRole('button', { name: /#7.*Add widget export/ })).not.toHaveAttribute(
+      'aria-current',
+      'true',
+    );
+    expect(alerts.mark).not.toHaveBeenCalled();
+  });
+
+  it('keeps focus in the item list after leaving and returning to a missing entry', async () => {
+    const { alerts } = setup([session({ id: 's1' })], {
+      'git.get': () => ({ items: [prItem(5), prItem(7)], hosts: [], threads: [] }),
+    });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    act(() => alerts.open(source, 'removed'));
+    await screen.findByText('This entry is no longer available.');
+    const row = screen.getByRole('button', { name: /#5.*Add widget export/ });
+    row.focus();
+    await userEvent.keyboard('{ArrowDown}{ArrowUp}');
+    expect(row).toHaveFocus();
+    expect(alerts.mark).not.toHaveBeenCalled();
+  });
+
   it('does not steal focus again after reporting a missing notification source', async () => {
     const { alerts } = setup([session({ id: 's1' })], {
       'git.get': () => ({ items: [prItem(5)], hosts: [], threads: [] }),
