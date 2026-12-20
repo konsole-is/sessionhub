@@ -455,6 +455,35 @@ describe('Conversation', () => {
     ]);
   });
 
+  it.each(['item', 'thread'])(
+    'preserves Markdown whitespace when posting a public %s comment',
+    async (kind) => {
+      const user = userEvent.setup();
+      const posts: unknown[] = [];
+      show(item(), {
+        'git.reply': (params) => {
+          posts.push(params);
+          return null;
+        },
+      });
+      await openConversation();
+      if (kind === 'item') {
+        await user.click(screen.getByRole('button', { name: 'Comment on GitHub' }));
+      } else {
+        const box = entry('src/export.ts lines 10-12');
+        await openChat(box);
+        await user.click(within(box).getByRole('tab', { name: 'GitHub · Public' }));
+      }
+      const field = screen.getByRole('textbox');
+      await user.type(field, '    {Enter}');
+      expect(posts).toHaveLength(0);
+      await user.type(field, 'const x = 1;  {Enter}');
+      await waitFor(() =>
+        expect(posts[0]).toMatchObject({ target: { kind }, body: '    const x = 1;  ' }),
+      );
+    },
+  );
+
   it('replies in a review thread by its id', async () => {
     const user = userEvent.setup();
     const posts: unknown[] = [];

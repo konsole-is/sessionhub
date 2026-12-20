@@ -18,6 +18,7 @@ interface ComposerProps {
   onSend: (text: string) => Promise<unknown> | void;
   /** Lets an empty message be sent, for a review comment of a code host that speaks for itself. */
   allowEmpty?: boolean;
+  preserveWhitespace?: boolean;
   autoFocus?: boolean;
   /**
    * Closes the field. A Close button calls it, and so does Escape while the field is empty. With
@@ -42,6 +43,7 @@ export function Composer({
   onDictating,
   onSend,
   allowEmpty = false,
+  preserveWhitespace = false,
   autoFocus = false,
   onCancel,
   onSent,
@@ -75,7 +77,7 @@ export function Composer({
     setError(null);
     try {
       const sent = text;
-      await onSend(sent.trim());
+      await onSend(preserveWhitespace ? sent : sent.trim());
       if (field.current && latest.current === sent) {
         setText('');
         onSent?.();

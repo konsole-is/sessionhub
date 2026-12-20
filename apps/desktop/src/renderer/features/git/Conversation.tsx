@@ -545,6 +545,7 @@ function Row({
             </div>
             <div hidden={privateChat}>
               <Composer
+                preserveWhitespace
                 active={visible && expanded && !privateChat}
                 placeholder={`Reply to this ${entry.kind} on ${item.hostName}…`}
                 label={`Reply on ${item.hostName}`}
@@ -573,6 +574,7 @@ function ItemComment({ item }: { item: HostItem }) {
   const label = `Comment on ${item.hostName}`;
   return open ? (
     <Composer
+      preserveWhitespace
       autoFocus
       placeholder={label}
       sendLabel="Post"
