@@ -545,6 +545,8 @@ export class ClaudeAdapter {
         break;
       }
       case 'PostToolUse': {
+        if (!spooled && saved && event.at < saved.at && this.pendingTools.has(session.id))
+          this.turnUpdated = true;
         if (
           !this.stale &&
           (!saved?.closed || session.state === 'working' || this.pendingTools.has(session.id))

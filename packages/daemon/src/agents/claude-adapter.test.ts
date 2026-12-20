@@ -506,6 +506,24 @@ describe('ClaudeAdapter', () => {
     });
   });
 
+  it.each([
+    [50, 'needs_you'],
+    [200, 'working'],
+  ] as const)(
+    'checks a replayed approval result at %i after an unrelated live result reveals clock rollback',
+    (at, state) => {
+      const { store, adapter } = setup();
+      store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+      const env = { sessionEnv: 'hosted' };
+      const tool = { tool_use_id: 'pending', tool_name: 'Bash' };
+      adapter.handle(hook('PermissionRequest', tool, { ...env, at: 500 }));
+      adapter.handle(hook('PostToolUse', { tool_use_id: 'other' }, { ...env, at: 100 }));
+      expect(store.getSession('hosted')!.state).toBe('needs_you');
+      setup(store).adapter.handle(hook('PostToolUse', tool, { ...env, at }), true, true);
+      expect(store.getSession('hosted')!.state).toBe(state);
+    },
+  );
+
   it('ignores a resolved permission replayed after hundreds of other tool results', () => {
     const { store, adapter } = setup();
     store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
