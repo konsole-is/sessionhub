@@ -1382,6 +1382,18 @@ describe('end_turn done', () => {
     expect(store.getSession('a')!.done).toBeNull();
   });
 
+  it('refuses Done when a comparison misses the HEAD of an additional workspace', async () => {
+    const { store, tools } = setup();
+    const { dir } = committedWork();
+    store.insertSession(sessionRecord({ id: 'a', cwd: repo(), workspaces: [dir] }));
+    vi.spyOn(tools['changes'], 'committedWork').mockResolvedValue('no-head');
+    const left_out = [{ item: 'Publish', reason: 'Local work only', refers_to: dir }];
+    await expect(tools.call(caller, 'end_turn', { ...report, left_out })).rejects.toThrow(
+      `could not check committed changes in ${dir}`,
+    );
+    expect(store.getSession('a')!.done).toBeNull();
+  });
+
   it('refuses done for committed changes until they land on the base branch', async () => {
     const { store, tools } = setup();
     const { dir, git } = committedWork();

@@ -53,28 +53,32 @@ export async function findDoneBlockers(
     for (const path of level) seen.add(path);
   }
   const folders = [...seen];
-  const roots = new Set(gitRoots);
+  const roots = new Set(session.review ? [] : gitRoots);
+  const readHead = async (root: string) => (roots.has(root) ? headCommit(root) : undefined);
   const results = await inBatches(folders, async (root) => {
-    const checkCommits = roots.has(root) && !session.review;
-    const before = checkCommits ? await headCommit(root) : null;
-    const committed = checkCommits
+    const before = await readHead(root);
+    const committed = roots.has(root)
       ? await changes
           .committedWork(session.id, root, await states)
           .catch(() => 'unverified' as const)
       : 'clear';
-    if (committed !== 'clear' && committed !== 'no-head') return { committed };
+    if (committed !== 'clear' && committed !== 'no-head') return { committed, before };
     const files = await uncommittedFilesOrFail(root, GIT_TIMEOUT_MS).catch(() => null);
-    if (checkCommits && before !== (await headCommit(root))) return { committed: 'unverified' };
-    return { files, committed };
+    return { files, committed, before };
   });
+  const after = await inBatches(folders, readHead);
   const items: Item[] = missing.map((dir) => ({
     key: dir,
     why: `The folder ${dir} of the session does not exist anymore.`,
     open: true,
   }));
   folders.forEach((root, index) => {
-    const result = results[index];
-    if (result?.committed === 'unverified')
+    const result = results[index]!;
+    if (
+      result.committed === 'unverified' ||
+      result.before !== after[index] ||
+      (result.committed === 'no-head' && result.before !== null)
+    )
       items.push({
         key: root,
         why: `sessionhub could not check committed changes in ${root}.`,
@@ -82,7 +86,7 @@ export async function findDoneBlockers(
           'Retry when Git can verify the commits, or use waiting_for "nothing" for Idle.',
         open: true,
       });
-    else if (result?.committed === 'unknown-base')
+    else if (result.committed === 'unknown-base')
       items.push({
         key: root,
         why: `sessionhub could not identify a base branch for ${root} to check its commits.`,
@@ -90,7 +94,7 @@ export async function findDoneBlockers(
           'Fetch the base branch and its history or configure origin/HEAD, then retry.',
         open: true,
       });
-    else if (result?.committed === 'outstanding')
+    else if (result.committed === 'outstanding')
       items.push({
         key: root,
         why: `${root} has committed changes that have not landed.`,
@@ -98,12 +102,12 @@ export async function findDoneBlockers(
           'Those changes must land before Done. If the work stays local, use waiting_for "nothing" for Idle.',
         open: true,
       });
-    else if (!result?.files || unreadable.has(root))
+    else if (!result.files || unreadable.has(root))
       items.push({
         key: root,
         why: `sessionhub could not read the git status of ${root}.`,
         requiredAction:
-          result?.committed === 'no-head'
+          result.committed === 'no-head'
             ? 'Fix the Git error and retry, or use waiting_for "nothing" for Idle.'
             : undefined,
         open: true,
