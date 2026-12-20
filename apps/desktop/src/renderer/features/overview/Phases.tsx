@@ -337,10 +337,7 @@ function LinkLabels({ step, context }: { step: PhaseItem; context: PhaseLinkCont
 
 function repository(url: string) {
   try {
-    return new URL(url).pathname
-      .split(/\/(?:pull|issues|merge_requests)\//)[0]!
-      .replace(/^\//, '')
-      .replace(/\/-$/, '');
+    return new URL(url).pathname.split('/').slice(1, 3).join('/');
   } catch {
     return hostName(url);
   }

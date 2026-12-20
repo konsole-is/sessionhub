@@ -198,6 +198,21 @@ describe('Phases with links', () => {
     return { openUrl, context, user: userEvent.setup() };
   };
 
+  it('identifies a repository named issues', () => {
+    render(
+      <Phases
+        phases={[
+          {
+            title: 'Fix',
+            state: 'doing',
+            links: [{ kind: 'pr', url: 'https://github.com/acme/issues/pull/42', number: 42 }],
+          },
+        ]}
+      />,
+    );
+    expect(screen.getByRole('link', { name: 'acme/issues#42' })).toBeVisible();
+  });
+
   it('keeps the original order within each group and skips absent artifacts', () => {
     render(
       <Phases

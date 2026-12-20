@@ -2765,6 +2765,44 @@ describe('App phase links', () => {
     },
   );
 
+  it('keeps the Phases panel when a request arrives while reading', async () => {
+    const file: Artifact = {
+      ...pr,
+      kind: 'file',
+      path: '/work/widgets-api/design.md',
+      title: 'Design',
+      pr: null,
+      url: null,
+    };
+    let overview = { ...withLinks([{ kind: 'artifact', artifactId: file.id }]), artifacts: [file] };
+    const { client } = setup([session()], {
+      'overview.get': () => overview,
+      'files.locate': () => [{ root: '/work/widgets-api', path: 'design.md' }],
+      'files.read': () => ({ content: '# Design notes' }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: /Phases/ }));
+    const link = await screen.findByRole('link', { name: 'Design' });
+    await user.click(link);
+    await screen.findByRole('heading', { name: 'Design notes' });
+    overview = {
+      ...overview,
+      artifactRequest: {
+        id: 1,
+        sessionId: 's1',
+        artifactIds: [file.id],
+        note: 'Please check.',
+        at: 1,
+      },
+    };
+    await act(() => client.invalidateQueries({ queryKey: keys.overview('s1') }));
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(link).toHaveFocus());
+    expect(screen.getByRole('tab', { name: /Phases/ })).toHaveAttribute('aria-selected', 'true');
+    await user.click(screen.getByRole('tab', { name: /Artifacts/ }));
+    expect(await screen.findByText('Please check.')).toBeVisible();
+  });
+
   it('returns from a linked artifact to the Phases side tab', async () => {
     setup([session()], {
       'overview.get': () => withLinks([{ kind: 'artifact', artifactId: pr.id }]),
@@ -3255,29 +3293,50 @@ describe('App projects', () => {
     expect(screen.getByRole('button', { name: /^Session export/ })).toHaveFocus();
   });
 
-  it('opens the session that holds a step from the plan of the project view', async () => {
-    localStorage.setItem('sessionhub.lastSession', 's2');
-    setup(
-      [
-        session({ id: 's1', title: 'Export API', projectId: 'p1' }),
-        session({ id: 's2', title: 'Plain work', projectId: null, createdAt: 1 }),
-      ],
-      {
-        'projects.list': () => [projectView().project],
-        'projects.get': () =>
-          projectView({
-            sessionIds: ['s1'],
-            steps: [projectStep({ id: 'st1', title: 'Export command', sessionId: 's1' })],
-          }),
-      },
-    );
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole('button', { name: /^Session export/ }));
-    const plan = await screen.findByRole('region', { name: 'Plan' });
-    await user.click(within(plan).getByRole('button', { name: 'Export API' }));
-    expect(await screen.findByRole('heading', { name: 'Export API' })).toBeInTheDocument();
-    expect(screen.queryByRole('region', { name: 'Session export' })).not.toBeInTheDocument();
-  });
+  it.each(['session button', 'file artifact'])(
+    'opens the holder session from a project step %s',
+    async (entry) => {
+      const file: Artifact = {
+        ...pr,
+        kind: 'file',
+        path: '/work/design.md',
+        title: 'Design',
+        pr: null,
+        url: null,
+      };
+      localStorage.setItem('sessionhub.lastSession', 's2');
+      setup(
+        [
+          session({ id: 's1', title: 'Export API', projectId: 'p1' }),
+          session({ id: 's2', title: 'Plain work', projectId: null, createdAt: 1 }),
+        ],
+        {
+          'overview.get': () => overviewOf({ artifacts: [file] }),
+          'projects.list': () => [projectView().project],
+          'projects.get': () =>
+            projectView({
+              sessionIds: ['s1'],
+              steps: [
+                projectStep({
+                  id: 'st1',
+                  title: 'Export command',
+                  sessionId: 's1',
+                  links: [{ kind: 'artifact', artifactId: file.id }],
+                }),
+              ],
+            }),
+        },
+      );
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('button', { name: /^Session export/ }));
+      const plan = await screen.findByRole('region', { name: 'Plan' });
+      if (entry === 'file artifact')
+        await user.click(await within(plan).findByRole('link', { name: 'Design' }));
+      else await user.click(within(plan).getByRole('button', { name: 'Export API' }));
+      expect(await screen.findByRole('heading', { name: 'Export API' })).toBeInTheDocument();
+      expect(screen.queryByRole('region', { name: 'Session export' })).not.toBeInTheDocument();
+    },
+  );
 
   it('opens the session that was open before with Ctrl+Tab from the project view', async () => {
     localStorage.setItem('sessionhub.lastSession', 's2');

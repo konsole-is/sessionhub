@@ -781,7 +781,7 @@ export function App() {
   );
   return (
     <NavigationContext value={navigation}>
-      <SharedFileContext value={reader}>{content}</SharedFileContext>
+      <SharedFileContext value={view === 'session' ? reader : null}>{content}</SharedFileContext>
     </NavigationContext>
   );
 }
