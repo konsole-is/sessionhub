@@ -2276,7 +2276,13 @@ describe('daemon over its socket', () => {
       agent: 'claude' | 'codex' | null = 'claude',
       spooled: (string | { event: string; toolId?: string; at?: number })[] = [],
       payload = {},
-      live: { event: string; at: number; toolId?: string; toolName?: string }[] = [],
+      live: {
+        event: string;
+        at: number;
+        toolId?: string;
+        toolName?: string;
+        notice?: string;
+      }[] = [],
     ) => {
       const command = agent === 'codex' ? `${fakeCodex(home)} ${fakeAgent}` : fakeAgentCommand;
       if (agent)
@@ -2287,12 +2293,17 @@ describe('daemon over its socket', () => {
         });
       const { session } = await startSession();
       daemon.store.updateSession(session.id, { state, agentSessionId: 'original' });
-      for (const { event, at, toolId, toolName } of live)
+      for (const { event, at, toolId, toolName, notice } of live)
         await client.request(
           'hooks.event',
           hookEvent(
             event,
-            { session_id: 'original', tool_use_id: toolId, tool_name: toolName },
+            {
+              session_id: 'original',
+              tool_use_id: toolId,
+              tool_name: toolName,
+              notification_type: notice,
+            },
             { sessionEnv: session.id, at },
           ),
         );
@@ -2688,6 +2699,22 @@ describe('daemon over its socket', () => {
         [
           { event: 'PermissionRequest', at, toolName: 'Bash' },
           { event: 'PermissionRequest', at: at + 1, toolName: 'Bash' },
+        ],
+      );
+      await hook('SessionStart', 'original');
+      expect(await messages()).toHaveLength(0);
+    });
+
+    it('honors an unseen Stop before a live authentication notice', async () => {
+      const at = Date.now() - 1000;
+      const { hook, messages } = await recover(
+        'idle',
+        'claude',
+        [{ event: 'Stop', at: at + 1 }],
+        {},
+        [
+          { event: 'UserPromptSubmit', at },
+          { event: 'Notification', at: at + 2, notice: 'auth_success' },
         ],
       );
       await hook('SessionStart', 'original');

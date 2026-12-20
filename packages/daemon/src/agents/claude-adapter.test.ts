@@ -603,6 +603,76 @@ describe('ClaudeAdapter', () => {
     },
   );
 
+  it.each([1500, 2500])(
+    'orders a startup prompt at %i against Done without undoing a later Stop',
+    (at) => {
+      const { store, adapter } = setup();
+      const env = { sessionEnv: 'hosted' };
+      const done = { delivered: [], leftOut: [], summary: 'Complete', at: 2000, clearedAt: null };
+      store.insertSession(sessionRecord({ id: 'hosted', state: 'idle', done }));
+      adapter.handle(hook('Stop', {}, { ...env, at: 3000 }));
+      adapter.handle(hook('UserPromptSubmit', {}, { ...env, at }), true, true);
+      expect(store.getSession('hosted')).toMatchObject({
+        state: 'idle',
+        done: at > done.at ? null : done,
+      });
+    },
+  );
+
+  it.each(['AskUserQuestion', 'request_user_input'])(
+    'keeps distinct anonymous %s requests until both answers arrive',
+    (tool_name) => {
+      const { store, adapter } = setup();
+      const env = {
+        sessionEnv: 'hosted',
+        agent: tool_name === 'AskUserQuestion' ? 'claude' : 'codex',
+      };
+      store.insertSession(
+        sessionRecord({
+          id: 'hosted',
+          state: 'working',
+          agent: env.agent,
+          agentSessionId: 'claude-1',
+        }),
+      );
+      const ask = (question: string) => ({ tool_name, tool_input: { questions: [{ question }] } });
+      const first = ask('First?');
+      const second = ask('Second?');
+      adapter.handle(hook('PreToolUse', first, { ...env, at: 10 }), true, true);
+      adapter.handle(hook('PreToolUse', second, { ...env, at: 20 }), true, true);
+      adapter.handle(hook('PostToolUse', second, { ...env, at: 30 }), true, true);
+      adapter.handle(hook('PostToolUse', second, { ...env, at: 31 }), true, true);
+      expect(store.getSession('hosted')).toMatchObject({
+        state: 'needs_you',
+        attention: 'Asks: First?',
+      });
+      adapter.handle(hook('PostToolUse', first, { ...env, at: 40 }), true, true);
+      expect(store.getSession('hosted')!.state).toBe('working');
+    },
+  );
+
+  it('treats a question and its permission hook as one anonymous call', () => {
+    const { store, adapter } = setup();
+    const env = { sessionEnv: 'hosted' };
+    const question = { tool_name: 'AskUserQuestion' };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    adapter.handle(hook('PreToolUse', question, { ...env, at: 10 }), true, true);
+    adapter.handle(hook('PermissionRequest', question, { ...env, at: 20 }), true, true);
+    adapter.handle(hook('PostToolUse', question, { ...env, at: 30 }), true, true);
+    expect(store.getSession('hosted')!.state).toBe('working');
+  });
+
+  it('keeps indistinguishable question calls pending after a single replayed answer', () => {
+    const { store, adapter } = setup();
+    const env = { sessionEnv: 'hosted' };
+    const question = { tool_name: 'AskUserQuestion' };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    adapter.handle(hook('PreToolUse', question, { ...env, at: 10 }), true, true);
+    adapter.handle(hook('PreToolUse', question, { ...env, at: 20 }), true, true);
+    adapter.handle(hook('PostToolUse', question, { ...env, at: 30 }), true, true);
+    expect(store.getSession('hosted')!.state).toBe('needs_you');
+  });
+
   it('does not guess which of two pending questions an anonymous result answered', () => {
     const { store, adapter } = setup();
     const env = { sessionEnv: 'hosted' };

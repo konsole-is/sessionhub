@@ -42,6 +42,7 @@ type Payload = z.infer<typeof payloadSchema>;
 
 interface PendingTool {
   at: number;
+  hook?: string;
   toolName?: string;
   ambiguous?: boolean;
   attention?: string;
@@ -234,6 +235,13 @@ function askedQuestion(name: string | undefined, input: unknown): string | null 
   return truncate(`Asks: ${typeof first === 'string' ? first : 'a question'}`, 160);
 }
 
+function questionKey(input: unknown): string {
+  const questions = (input as { questions?: unknown } | undefined)?.questions;
+  if (!Array.isArray(questions) || !questions.length) return 'question';
+  const text = JSON.stringify(questions.map((item) => item?.question));
+  return `question:${createHash('sha256').update(text).digest('hex')}`;
+}
+
 function describeTool(name: string | undefined, input: unknown): string {
   const fields = (input ?? {}) as Record<string, unknown>;
   const detail = fields.command ?? fields.file_path ?? fields.url ?? fields.pattern ?? '';
@@ -270,6 +278,7 @@ export class ClaudeAdapter {
   private readonly startedAt: () => number;
   private readonly newestSocketAt = new Map<string, number>();
   private stale = false;
+  private turnUpdated = false;
   private recovering = false;
   private readonly isCodex: (agent: string) => boolean;
   private readonly codexTurns = new Map<string, string>();
@@ -326,7 +335,7 @@ export class ClaudeAdapter {
       event.id ??
       `${event.event}:${createHash('sha256').update(JSON.stringify(event.payload)).digest('hex')}`;
     const delayed = this.recovering && saved && event.at < saved.at;
-    if (delayed && event.event !== 'PostToolUse') return null;
+    if (delayed && event.event !== 'PostToolUse' && event.event !== 'UserPromptSubmit') return null;
     if (
       this.recovering &&
       saved?.at === event.at &&
@@ -359,17 +368,23 @@ export class ClaudeAdapter {
     const accepted = session.outside || this.fromRecordedAgent(session, event, payload, spooled);
     if (!session.outside) this.noteHookClaude(session.id, event);
     if (!accepted) return null;
+    // A Stop can be newer than the prompt that invalidated a completion report.
+    if (
+      event.event === 'UserPromptSubmit' &&
+      session.done &&
+      session.state !== 'archived' &&
+      (!spooled || event.at > session.done.at)
+    )
+      this.store.updateSession(session.id, { done: null });
+    if (delayed && event.event === 'UserPromptSubmit') return null;
     const question = askedQuestion(payload.tool_name, payload.tool_input);
-    const toolId = payload.tool_use_id
-      ? `tool:${payload.tool_use_id}`
-      : question
-        ? 'question'
-        : null;
+    const questionId = question ? questionKey(payload.tool_input) : null;
+    const toolId = payload.tool_use_id ? `tool:${payload.tool_use_id}` : questionId;
     if (delayed) {
       if (session.state === 'needs_you' && saved.pending?.length) {
         const pending = new Map(saved.pending);
         this.pendingTools.set(session.id, pending);
-        this.finishTool(session, toolId, payload.tool_name, event.at);
+        this.finishTool(session, toolId, payload.tool_name, event.at, questionId);
         this.store.setValue(turnKey, JSON.stringify({ ...saved, pending: [...pending] }));
       }
       this.collectArtifacts(session, payload, event.at);
@@ -382,8 +397,6 @@ export class ClaudeAdapter {
         this.codexTurns.delete(session.id);
       }
     }
-    // A refused event must not make a spooled event of the agent stale.
-    if (!spooled) this.newestSocketAt.set(session.id, Math.max(newest, event.at));
     const inbox = this.stale ? undefined : this.inboxOf(session, event, payload);
     // An event from the spool can only take an inbox away.
     if (inbox === null || (inbox && !spooled)) this.setInbox(session.id, inbox);
@@ -400,6 +413,7 @@ export class ClaudeAdapter {
       patch.ancestors = [...new Set([...session.ancestors, ...event.ancestors])];
     this.store.updateSession(session.id, patch);
 
+    this.turnUpdated = false;
     switch (event.event) {
       case 'SessionStart':
         if (session.state === 'starting' || session.state === 'ended')
@@ -407,14 +421,6 @@ export class ClaudeAdapter {
         break;
       case 'UserPromptSubmit': {
         this.setState(session, 'working');
-        // A new turn ends the done state: the report was about the turn before. A replayed
-        // prompt from before the report does not.
-        if (
-          session.done &&
-          (!spooled || event.at > session.done.at) &&
-          session.state !== 'archived'
-        )
-          this.store.updateSession(session.id, { done: null });
         if (!spooled) void this.turns?.start(session.id, event.at);
         if (codex && payload.prompt) payload.prompt = codexTask(payload.prompt);
         const commentId = payload.prompt ? commentIdOf(payload.prompt) : null;
@@ -432,26 +438,26 @@ export class ClaudeAdapter {
         if (this.stale) break;
         // AskUserQuestion waits for the owner's answer, so the session does not work.
         if (question) {
-          this.requestTool(session, toolId, event.at, question, null);
+          this.requestTool(session, toolId, event, question, null);
         } else if (this.canResumeOnActivity(session.id)) this.setState(session, 'working');
         break;
       }
       case 'PostToolUse': {
-        if (!this.stale) this.finishTool(session, toolId, payload.tool_name, event.at);
+        if (!this.stale) this.finishTool(session, toolId, payload.tool_name, event.at, questionId);
         this.collectArtifacts(session, payload, spooled ? event.at : undefined);
         break;
       }
       case 'PermissionRequest': {
         if (this.stale) break;
         if (question) {
-          this.requestTool(session, toolId, event.at, question, null);
+          this.requestTool(session, toolId, event, question, null);
           break;
         }
         if (codex && this.codexAnswersItself(session, payload)) break;
         this.requestTool(
           session,
           toolId,
-          event.at,
+          event,
           `Wants to run ${describeTool(payload.tool_name, payload.tool_input)}`,
           'permission',
           payload.tool_name,
@@ -512,11 +518,14 @@ export class ClaudeAdapter {
           endedAt: event.at,
           attention: null,
         });
+        this.turnUpdated = true;
         this.store.addActivity(session.id, 'Ended', 'done', event.at);
         break;
     }
     const current = this.store.getSession(session.id);
-    if (!session.outside && !this.stale && (!saved || event.at >= saved.at)) {
+    if (!spooled && this.turnUpdated)
+      this.newestSocketAt.set(session.id, Math.max(newest, event.at));
+    if (this.turnUpdated && !session.outside && !this.stale && (!saved || event.at >= saved.at)) {
       const ids = saved?.at === event.at ? saved.ids : [];
       if (!ids.includes(hookId)) ids.push(hookId);
       const tools = current?.state === 'needs_you' && this.pendingTools.get(session.id);
@@ -533,16 +542,26 @@ export class ClaudeAdapter {
   private requestTool(
     session: SessionRecord,
     toolId: string | null,
-    at: number,
+    event: HookEventParams,
     attention: string,
     attentionKind: 'permission' | null,
     toolName?: string,
   ): void {
     const pending = this.pendingTools.get(session.id) ?? new Map<string | null, PendingTool>();
-    const ambiguous = toolId === null && pending.has(null);
-    pending.set(toolId, { at, attention, attentionKind, toolName, ambiguous });
+    const previous = pending.get(toolId);
+    const sameCall = previous?.hook === 'PreToolUse' && event.event === 'PermissionRequest';
+    const ambiguous =
+      previous?.ambiguous || (!!previous && !toolId?.startsWith('tool:') && !sameCall);
+    pending.set(toolId, {
+      at: event.at,
+      hook: event.event,
+      attention,
+      attentionKind,
+      toolName,
+      ambiguous,
+    });
     this.pendingTools.set(session.id, pending);
-    this.needsYou(session, attention, at, attentionKind);
+    this.needsYou(session, attention, event.at, attentionKind);
   }
 
   private canResumeOnActivity(sessionId: string): boolean {
@@ -555,6 +574,7 @@ export class ClaudeAdapter {
     toolId: string | null,
     toolName: string | undefined,
     at: number,
+    questionId: string | null,
   ): void {
     const question = toolName === 'AskUserQuestion';
     const pending = this.pendingTools.get(session.id);
@@ -562,22 +582,23 @@ export class ClaudeAdapter {
       if (!this.recovering) this.setState(session, 'working');
       return;
     }
-    if (question && toolId === 'question') {
-      const questions = [...pending].filter(
-        ([id, tool]) => id === 'question' || tool.attentionKind === null,
-      );
-      if (questions.length !== 1) return;
-      toolId = questions[0]![0];
-    } else if (question && !pending.has(toolId)) {
-      toolId = 'question';
+    if (questionId && (toolId === 'question' || !pending.has(toolId))) {
+      if (questionId !== 'question' && pending.has(questionId)) toolId = questionId;
+      else {
+        const questions = [...pending].filter(
+          ([id, tool]) => id === 'question' || tool.attentionKind === null,
+        );
+        if (questions.length !== 1) return;
+        const [id] = questions[0]!;
+        if (id?.startsWith('tool:') && toolId?.startsWith('tool:')) return;
+        if (id?.startsWith('question:') && questionId !== 'question') return;
+        toolId = id;
+      }
     }
     const request = pending.get(toolId);
-    if (!request || (this.recovering && at < request.at)) return;
-    if (
-      toolId === null &&
-      (request.ambiguous || request.toolName !== toolName || pending.size !== 1)
-    )
-      return;
+    if (!request || request.ambiguous || (this.recovering && at < request.at)) return;
+    if (toolId === null && (request.toolName !== toolName || pending.size !== 1)) return;
+    this.turnUpdated = true;
     pending.delete(toolId);
     if (!pending.size) {
       this.pendingTools.delete(session.id);
@@ -735,12 +756,14 @@ export class ClaudeAdapter {
 
   private setState(session: SessionRecord, state: SessionRecord['state']): void {
     if (!this.live(session)) return;
+    this.turnUpdated = true;
     this.store.updateSession(session.id, { state, attention: null, endedAt: null });
   }
 
   /** Shows the session as waiting on outside work, from `at` for WAIT_MS. */
   private waitOn(session: SessionRecord, waitingOn: string, at: number): void {
     if (!this.live(session)) return;
+    this.turnUpdated = true;
     this.store.updateSession(session.id, {
       state: 'waiting',
       attention: waitingOn,
@@ -761,6 +784,7 @@ export class ClaudeAdapter {
     options: string[] | null = null,
   ): void {
     if (!this.live(session)) return;
+    this.turnUpdated = true;
     this.store.updateSession(session.id, {
       state: 'needs_you',
       attention,
