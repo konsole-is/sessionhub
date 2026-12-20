@@ -3609,3 +3609,47 @@ describe('App Back', () => {
     );
   });
 });
+
+describe('Back after an inbox or list action', () => {
+  const back = { key: 'Backspace', code: 'Backspace', shiftKey: true };
+  beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+  it('ignores a notification for a removed session even after the file display changes', async () => {
+    const { alerts } = setup([session()], {
+      'changes.get': () => changesView(),
+      'files.read': () => ({ content: fileContent }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+    act(() =>
+      alerts.open(
+        {
+          kind: 'git',
+          sessionId: 'gone',
+          key: prItem(1).key,
+          entry: { kind: 'comment', id: 'lost', threadId: null },
+        },
+        'lost',
+      ),
+    );
+    await screen.findByText(/This session is unavailable/);
+    await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+    await user.click(await screen.findByRole('button', { name: 'Whole file' }));
+    press(back);
+    expect(screen.getByRole('tab', { name: 'Terminal', selected: true })).toBeInTheDocument();
+  });
+  it('restores the Git list scroll separately from the open item', async () => {
+    setup([session()], {
+      'git.get': () => ({ items: [prItem(1)], hosts: [], threads: [] }),
+      'config.get': () => defaultConfig(),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Git' }));
+    const list = () => screen.getByRole('navigation', { name: 'Pull requests and issues' });
+    await user.click(await screen.findByRole('button', { name: /Add widget export/ }));
+    list().scrollTop = 322;
+    press({ code: 'Comma', key: ',', ctrlKey: true });
+    await screen.findByRole('heading', { name: 'Settings' });
+    press(back);
+    await waitFor(() => expect(list().scrollTop).toBe(322));
+  });
+});

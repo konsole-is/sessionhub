@@ -53,6 +53,8 @@ type Detail =
     };
 
 const controls = 'button,a,[role="link"],[data-file-key],[data-entry],[data-reply]';
+const listScroller = () =>
+  document.querySelector<HTMLElement>('[data-list-scroller]:not([hidden] *)');
 const sideScroller = () =>
   document.querySelector<HTMLElement>('[data-session-side] > section:not([hidden] *)');
 const scroller = () => document.querySelector<HTMLElement>('[data-main-scroller]:not([hidden] *)');
@@ -81,6 +83,7 @@ function capturePosition() {
   const panel = scroller();
   return {
     control,
+    listTop: listScroller()?.scrollTop,
     sideTop: sideScroller()?.scrollTop,
     top: panel?.scrollTop,
     left: panel?.scrollLeft,
@@ -90,7 +93,7 @@ function capturePosition() {
 type Entry = { route: Route; detail: Detail | null; position: ReturnType<typeof capturePosition> };
 
 function restorePosition(
-  { control, top, left, sideTop }: Entry['position'],
+  { control, top, left, sideTop, listTop }: Entry['position'],
   fallbackAllowed: boolean,
 ) {
   if (dialogOrInboxOpen()) return true;
@@ -118,6 +121,8 @@ function restorePosition(
   const fallback =
     panel ?? document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
   if (target || fallbackAllowed) (target || fallback)?.focus({ preventScroll: true });
+  const list = listScroller();
+  if (list && listTop !== undefined) list.scrollTop = listTop;
   const side = sideScroller();
   if (side && sideTop !== undefined) side.scrollTop = sideTop;
   if (panel && top !== undefined && left !== undefined) {
@@ -126,6 +131,7 @@ function restorePosition(
   }
   return (
     (!control || target) &&
+    (listTop === undefined || list?.scrollTop === listTop) &&
     (sideTop === undefined || side?.scrollTop === sideTop) &&
     (top === undefined || (panel?.scrollTop === top && panel.scrollLeft === left))
   );
@@ -181,15 +187,24 @@ export function useNavigation(route: Route) {
   useLayoutEffect(() => {
     current.current = route;
   });
-  const remember = useCallback((nextSessionId?: string) => {
+  const captureOrigin = useCallback((nextSessionId?: string) => {
     setPosition(null);
     const route = current.current;
-    if (route.view === 'session' && (!route.sessionId || route.sessionId === nextSessionId)) return;
-    const previous = stack.current.at(-1);
-    if (previous && samePlace(previous, route, detail.current)) stack.current.pop();
-    stack.current.push({ route, detail: detail.current, position: capturePosition() });
-    if (stack.current.length > 100) stack.current.shift();
+    const selection = detail.current;
+    const position = capturePosition();
+    return () => {
+      if (route.view === 'session' && (!route.sessionId || route.sessionId === nextSessionId))
+        return;
+      const previous = stack.current.at(-1);
+      if (previous && samePlace(previous, route, selection)) stack.current.pop();
+      stack.current.push({ route, detail: selection, position });
+      if (stack.current.length > 100) stack.current.shift();
+    };
   }, []);
+  const remember = useCallback(
+    (nextSessionId?: string) => captureOrigin(nextSessionId)(),
+    [captureOrigin],
+  );
   const leaveSettings = useCallback(() => {
     while (stack.current.at(-1)?.route.view === 'settings') stack.current.pop();
   }, []);
@@ -228,5 +243,5 @@ export function useNavigation(route: Route) {
     return stop;
   }, [position]);
   const navigation = useMemo(() => ({ remember, register }), [remember, register]);
-  return { navigation, remember, back, leaveSettings };
+  return { navigation, remember, captureOrigin, back, leaveSettings };
 }

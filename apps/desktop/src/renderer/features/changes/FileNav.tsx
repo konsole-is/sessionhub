@@ -485,6 +485,7 @@ export function FileNav({
       ref={nav}
       className={styles.nav}
       aria-label="Changed files"
+      data-list-scroller
       tabIndex={-1}
       onKeyDown={onKeyDown}
       data-part

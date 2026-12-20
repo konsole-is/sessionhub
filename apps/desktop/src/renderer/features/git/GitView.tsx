@@ -213,7 +213,12 @@ export function GitView({
       className={styles.layout}
       style={{ gridTemplateColumns: `${width}px auto minmax(0, 1fr)` }}
     >
-      <nav className={styles.list} aria-label="Pull requests and issues" data-part-column>
+      <nav
+        data-list-scroller
+        className={styles.list}
+        aria-label="Pull requests and issues"
+        data-part-column
+      >
         <div
           ref={filterRow}
           className={styles.filters}

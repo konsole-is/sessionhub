@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Project, Session } from '@sessionhub/protocol';
 import type { NoticeSource } from '../shared/bridge.ts';
 import { bridge, request } from './api/bridge.ts';
@@ -117,7 +117,9 @@ export function App() {
   const [focus, setFocus] = useState<{ sessionId: string; focus: ThreadFocus } | null>(null);
   const clearFocus = useCallback(() => setFocus(null), []);
   // The entry that the Git tab of a session opens, such as that of a clicked notification.
-  const [gitTarget, setGitTarget] = useState<({ sessionId: string } & GitTarget) | null>(null);
+  const [gitTarget, setGitTarget] = useState<
+    ({ sessionId: string; recordOrigin?: () => void } & GitTarget) | null
+  >(null);
   // The shell placement of each session, so a session that opens again keeps its tabs.
   const [placements, setPlacements] = useState<Record<string, Placement>>({});
   const placeShellsOf = useCallback(
@@ -194,7 +196,7 @@ export function App() {
     : 0;
   const runningBelow = selected ? liveBelow(sessions, selected.id) : 0;
 
-  const { navigation, remember, back, leaveSettings } = useNavigation({
+  const { navigation, remember, captureOrigin, back, leaveSettings } = useNavigation({
     view,
     sessionId: selected?.id ?? null,
     projectId: view === 'project' ? projectId : null,
@@ -236,6 +238,7 @@ export function App() {
   useEffect(() => bridge().alerts.onPlaySound(playAlertSound), []);
   const [missing, setMissing] = useState(false);
   const [pendingNotice, setPendingNotice] = useState<{
+    recordOrigin: () => void;
     source: NoticeSource;
     noticeId: string;
     fromSession: string | null;
@@ -250,8 +253,8 @@ export function App() {
       setGitTarget(null);
       setPendingNotice(null);
       cancelOpen.current = afterDialogs(() => {
-        remember();
         setPendingNotice({
+          recordOrigin: captureOrigin(),
           source,
           noticeId,
           nonce: Date.now(),
@@ -261,7 +264,7 @@ export function App() {
         });
       });
     },
-    [selectedId, view, tab, remember],
+    [selectedId, view, tab, captureOrigin],
   );
   useEffect(() => {
     const off = bridge().alerts.onOpen(openNotice);
@@ -288,6 +291,7 @@ export function App() {
       setSelectedId(source.sessionId);
       setTab('git');
       setGitTarget({
+        recordOrigin: pendingNotice.recordOrigin,
         sessionId: source.sessionId,
         key: source.key,
         entry: source.entry,
@@ -299,6 +303,10 @@ export function App() {
       });
     }
   }
+
+  useLayoutEffect(() => {
+    gitTarget?.recordOrigin?.();
+  }, [gitTarget]);
 
   const zones = useZoneRegistry();
   // A terminal zone in a hidden tab gets the focus once its tab shows.
