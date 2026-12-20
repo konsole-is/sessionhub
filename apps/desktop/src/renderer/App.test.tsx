@@ -2685,6 +2685,32 @@ describe('session repositories', () => {
     expect(external).toHaveBeenCalledWith(url);
   });
 
+  it('keeps keyboard focus when a PR request resets the Issues filter', async () => {
+    const { client } = setup([session()], {
+      'overview.get': () => overviewOf(),
+      'git.get': () => ({ items: [issueItem(8)], hosts: [], threads: [] }),
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'Issues' }));
+    const row = await screen.findByRole('link', { name: /Issue #8/ });
+    act(() => row.focus());
+    act(() =>
+      client.setQueryData(
+        ['overview', 's1'],
+        overviewOf({
+          artifactRequest: {
+            id: 99,
+            artifactIds: [pr.id],
+            sessionId: 's1',
+            note: 'Review PR',
+            at: 10,
+          },
+        }),
+      ),
+    );
+    await screen.findByRole('link', { name: /PR #7/ });
+    expect(screen.getByRole('link', { name: /Issue #8/ })).toHaveFocus();
+  });
+
   it('keeps focus when a child takes ownership of a tracked PR', async () => {
     const child = { ownerSessionId: 'c', sessionIds: ['c'] };
     const git = { items: [prItem(7), prItem(8, child)], hosts: [], threads: [] };

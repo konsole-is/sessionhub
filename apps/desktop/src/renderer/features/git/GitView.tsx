@@ -134,7 +134,7 @@ export function GitView({
     ...Array.from(names, ([id, label]) => ({ id, label, count: repoCounts.get(id)?.length ?? 0 })),
   ];
   const showRepos = multipleRepos && !repo;
-  const showSessions = multipleSessions && !chosenSession;
+  const showSessions = !chosenSession && sources.some((group) => group.sessionId !== sessionId);
   const repositories = (rows: HostItem[]) =>
     Array.from(Map.groupBy(rows, repositoryId), ([id, items]) => ({
       id,

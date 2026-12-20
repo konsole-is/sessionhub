@@ -144,9 +144,17 @@ export function Repositories({
   useArrowList(list, { items: 'button, a', rows: true });
   const rows = repositoryItems(items, artifacts, sessionId);
   const restoring = useContext(NavigationContext)?.restoringRepositoryItem;
-  const [focused, setFocused] = useState<{ key: string; source: string } | null>(null);
+  const [focused, setFocused] = useState<{
+    key: string;
+    source: string;
+    filter: typeof filter;
+  } | null>(null);
   const moved =
-    focused && rows.find((row) => row.key === focused.key && row.source !== focused.source);
+    focused &&
+    rows.find(
+      (row) =>
+        row.key === focused.key && (row.source !== focused.source || filter !== focused.filter),
+    );
   useLayoutEffect(() => {
     if (!moved || !visible || document.activeElement !== document.body) return;
     const links = list.current?.querySelectorAll<HTMLAnchorElement>('a[data-repository-item]');
@@ -218,7 +226,7 @@ export function Repositories({
       >
         <a
           data-repository-item={item.key}
-          onFocus={() => setFocused({ key: item.key, source: item.source })}
+          onFocus={() => setFocused({ key: item.key, source: item.source, filter })}
           onBlur={() => setFocused(null)}
           className={styles.item}
           href={artifact?.url || url || '#'}

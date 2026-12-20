@@ -216,6 +216,13 @@ describe('GitView', () => {
     expect(numbers(list())).toEqual(['#5', '#9', '#7', '#8']);
   });
 
+  it('identifies a sole child source without a redundant session menu', async () => {
+    showTree([from(prItem(9), 'c2')]);
+    await screen.findByRole('button', { name: /#9/ });
+    expect(within(list()).getByRole('heading', { name: 'Fix import' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Session' })).toBeNull();
+  });
+
   it('uses the same repository for different capitalizations of the same slug', async () => {
     showTree([prItem(1, { repo: 'Acme/Widgets' }), issueItem(2)]);
     await screen.findByRole('button', { name: /#1/ });
