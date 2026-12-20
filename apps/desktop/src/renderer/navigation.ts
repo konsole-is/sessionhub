@@ -152,10 +152,12 @@ function restorePosition(
     panel.scrollTop = top;
     panel.scrollLeft = left;
   }
+  const repositoryLink = target?.dataset.repositoryItem;
+  if (repositoryLink) target.scrollIntoView?.({ block: 'nearest' });
   return (
     (!control || target) &&
-    (listTop === undefined || list?.scrollTop === listTop) &&
-    (sideTop === undefined || side?.scrollTop === sideTop) &&
+    (repositoryLink || listTop === undefined || list?.scrollTop === listTop) &&
+    (repositoryLink || sideTop === undefined || side?.scrollTop === sideTop) &&
     (top === undefined || (panel?.scrollTop === top && panel.scrollLeft === left))
   );
 }

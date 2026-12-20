@@ -2701,7 +2701,15 @@ describe('session repositories', () => {
     expect(screen.getByRole('link', { name: /PR #7/ })).toHaveFocus();
   });
 
-  it('returns to a PR that moved into a collapsed child group while Git was open', async () => {
+  it('returns to a PR that moved into a collapsed child group while Git was open', async ({
+    onTestFinished,
+  }) => {
+    const original = Element.prototype.scrollIntoView;
+    onTestFinished(() => {
+      Element.prototype.scrollIntoView = original;
+    });
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
     const child = { ownerSessionId: 'c', sessionIds: ['c'] };
     let git = { items: [prItem(7), prItem(8, child)], hosts: [], threads: [] };
     const { client } = setup([session(), session({ id: 'c', parentId: 's1' })], {
@@ -2714,6 +2722,7 @@ describe('session repositories', () => {
     act(() => client.setQueryData(keys.git('s1'), git));
     press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
     await waitFor(() => expect(screen.getByRole('link', { name: /PR #7/ })).toHaveFocus());
+    expect(scroll.mock.contexts).toContain(document.activeElement);
   });
 
   it('restores focus to a repository link after its title and status load', async () => {
