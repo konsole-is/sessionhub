@@ -2782,18 +2782,23 @@ describe('daemon over its socket', () => {
       expect(await messages()).toHaveLength(1);
     });
 
-    it.each([true, false])(
-      'keeps an interrupted turn closed after a late permission finishes (live interrupt: %s)',
-      async (live) => {
-        const interrupt = { event: 'Interrupt', at: 200 };
+    it.each([
+      ['Interrupt', true],
+      ['Interrupt', false],
+      ['Stop', true],
+      ['Stop', false],
+    ] as const)(
+      'keeps a turn closed after a late permission finishes following %s (live: %s)',
+      async (event, live) => {
+        const ending = { event, at: 200 };
         const { hook, messages } = await recover(
           'working',
           'claude',
-          [...(live ? [] : [interrupt]), { event: 'PostToolUse', at: 400, toolId: 'background' }],
+          [...(live ? [] : [ending]), { event: 'PostToolUse', at: 400, toolId: 'background' }],
           {},
           [
             { event: 'UserPromptSubmit', at: 100 },
-            ...(live ? [interrupt] : []),
+            ...(live ? [ending] : []),
             { event: 'PermissionRequest', at: 300, toolId: 'background' },
           ],
         );
@@ -2802,19 +2807,38 @@ describe('daemon over its socket', () => {
       },
     );
 
-    it('allows a new prompt between a replayed interrupt and a pending permission', async () => {
+    it.each(['Stop', 'Interrupt'])(
+      'allows a new prompt between a replayed %s and a pending permission',
+      async (event) => {
+        const { hook, messages } = await recover(
+          'working',
+          'claude',
+          [
+            { event, at: 200 },
+            { event: 'UserPromptSubmit', at: 250 },
+            { event: 'PostToolUse', at: 400, toolId: 'foreground' },
+          ],
+          {},
+          [
+            { event: 'UserPromptSubmit', at: 100 },
+            { event: 'PermissionRequest', at: 300, toolId: 'foreground' },
+          ],
+        );
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(1);
+      },
+    );
+
+    it('resumes a tool that started live after Stop and finished during replay', async () => {
       const { hook, messages } = await recover(
         'working',
         'claude',
-        [
-          { event: 'Interrupt', at: 200 },
-          { event: 'UserPromptSubmit', at: 250 },
-          { event: 'PostToolUse', at: 400, toolId: 'foreground' },
-        ],
+        [{ event: 'PostToolUse', at: 400, toolId: 'new' }],
         {},
         [
-          { event: 'UserPromptSubmit', at: 100 },
-          { event: 'PermissionRequest', at: 300, toolId: 'foreground' },
+          { event: 'Stop', at: 100 },
+          { event: 'PreToolUse', at: 200, toolId: 'new' },
+          { event: 'PermissionRequest', at: 300, toolId: 'new' },
         ],
       );
       await hook('SessionStart', 'original');

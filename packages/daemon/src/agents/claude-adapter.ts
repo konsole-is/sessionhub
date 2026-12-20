@@ -495,7 +495,7 @@ export class ClaudeAdapter {
           event.at,
           questionId,
           results,
-          saved.closed === 'interrupted',
+          !!saved.closed,
         );
         saved.pending = [...pending];
       }
@@ -556,6 +556,7 @@ export class ClaudeAdapter {
             recordResolution(results, request, null, Math.max(event.at, request.at));
             this.pendingTools.delete(session.id);
           }
+          if (saved) saved.closed = false;
           this.setState(session, 'working');
         }
         break;
@@ -574,7 +575,7 @@ export class ClaudeAdapter {
             event.at,
             questionId,
             results,
-            saved?.closed === 'interrupted',
+            !!saved?.closed,
           );
         this.collectArtifacts(session, payload, spooled ? event.at : undefined);
         break;
@@ -828,7 +829,7 @@ export class ClaudeAdapter {
     at: number,
     questionId: string | null,
     results: Map<string, number>,
-    interrupted: boolean,
+    closed: boolean,
   ): void {
     const pending = this.pendingTools.get(session.id);
     if (!pending) {
@@ -860,7 +861,7 @@ export class ClaudeAdapter {
     if (!tools.length) {
       pending.clear();
       this.pendingTools.delete(session.id);
-      this.setState(session, interrupted ? 'idle' : 'working');
+      this.setState(session, closed ? 'idle' : 'working');
       return;
     }
     const remaining = tools.find((tool) => tool.displayed) ?? tools.at(-1);
