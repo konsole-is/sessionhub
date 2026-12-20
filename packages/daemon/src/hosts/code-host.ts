@@ -7,6 +7,8 @@ import type {
 } from '@sessionhub/protocol';
 
 export type PullRequestState = PullRequestStatus['state'];
+export type PullRequestHead = Pick<PullRequestStatus, 'state' | 'headRefOid' | 'mergeCommitOid'> &
+  Partial<Pick<PullRequestStatus, 'headRefName' | 'baseRefName'>>;
 
 /** A repository on a code host. `slug` is "owner/repo" in lower case. */
 export interface RepoRef {
@@ -209,11 +211,11 @@ export interface CodeHost extends HostLinks {
    */
   fetchItems(refs: ItemRef[]): Promise<Map<string, ItemRead>>;
   /**
-   * The state now of each pull request `refs`, by `itemKey`, without its reviews, comments and
+   * The state and head commit of each pull request `refs`, by `itemKey`, without its reviews, comments and
    * checks. A pull request that the host does not find gives no entry. Rejects when the host
    * cannot be read.
    */
-  pullRequestStates(refs: PullRequestRef[]): Promise<Map<string, PullRequestState>>;
+  pullRequestStates(refs: PullRequestRef[]): Promise<Map<string, PullRequestHead>>;
   /**
    * The owner's login on this host, as the last `fetchItems` learned it, so that the daemon
    * can tell the owner's comments from other people's. Null before a read gave it.

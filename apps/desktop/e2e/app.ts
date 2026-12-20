@@ -22,8 +22,8 @@ export interface TestApp {
  * folder of its own, so its single-instance lock never hands over to an app that the user has
  * open.
  */
-export async function launchApp(daemon: TestDaemon): Promise<TestApp> {
-  const profile = mkdtempSync(join(daemon.home, 'profile-'));
+export async function launchApp(daemon: TestDaemon, savedProfile?: string): Promise<TestApp> {
+  const profile = savedProfile ?? mkdtempSync(join(daemon.home, 'profile-'));
   const env: Record<string, string> = { ...daemon.env };
   const args = [join(desktop, 'out/main/index.js'), `--user-data-dir=${profile}`];
   // WAYLAND_DISPLAY stays out, so that the app does not start itself again under XWayland.
@@ -34,6 +34,7 @@ export async function launchApp(daemon: TestDaemon): Promise<TestApp> {
     if (process.env.XAUTHORITY) env.XAUTHORITY = process.env.XAUTHORITY;
   } else if (process.platform === 'linux') args.push('--ozone-platform=headless');
   const removeProfile = () =>
+    !savedProfile &&
     rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   let app: ElectronApplication;
   try {

@@ -1,3 +1,4 @@
+import { RpcError } from '@sessionhub/protocol';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { keys } from '../../api/queries.ts';
@@ -179,6 +180,139 @@ describe('ChangesView', () => {
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ['/work/repo', '/work/repo/child/.././retry.go'],
+    ['/work/repo', '/work/other/../repo//retry.go'],
+    ['C:\\work\\repo', 'c:/work/REPO/child\\..\\.\\Retry.go'],
+    ['C:\\work\\repo', 'C:/../../work/repo/retry.go'],
+    ['\\\\files\\team\\repo', '//FILES/team/../../repo/./retry.go'],
+  ])('resolves dot segments for %s before choosing the workspace for %s', async (root, path) => {
+    const { request } = installBridge({
+      'changes.get': () =>
+        changesView({
+          workspaces: [
+            workspace({ root: root + '/child', sessionId: 'child' }),
+            workspace({ root }),
+          ],
+        }),
+      'files.read': () => ({ content: fileContent }),
+    });
+    renderWithQueries(<ChangesView sessionId="s1" focus={{ path, nonce: 1 }} />);
+    await screen.findByRole('button', { name: 'Diff' });
+    expect(request).toHaveBeenCalledWith('files.read', { sessionId: 's1', root, path: 'retry.go' });
+  });
+
+  it('keeps the threads of an unchanged file in the deepest matching worktree', async () => {
+    const root = '/work/widgets-api/child';
+    const child = workspace({ root, sessionId: 'child', changes: [] });
+    const { request } = installBridge({
+      'changes.get': () =>
+        changesView({
+          workspaces: [workspace(), child],
+          threads: [thread({ id: 7, root, sessionId: 'child', path: 'guide.txt' })],
+        }),
+      'files.read': () => ({ content: 'Guide contents' }),
+    });
+    renderWithQueries(
+      <ChangesView sessionId="s1" focus={{ path: root + '/guide.txt', nonce: 1 }} />,
+    );
+    await screen.findByText('Guide contents');
+    expect(document.getElementById('thread-7')).toBeInTheDocument();
+    expect(request).toHaveBeenCalledWith('files.read', {
+      sessionId: 'child',
+      root,
+      path: 'guide.txt',
+    });
+  });
+
+  it.each(['too_large', 'invalid'])(
+    'offers an external action for an oversized preview (%s)',
+    async (code) => {
+      installBridge({
+        'changes.get': () => changesView(),
+        'files.read': () => {
+          throw new RpcError('big.txt is too large to show', code);
+        },
+      });
+      const open = vi.spyOn(window.sessionhub!, 'openPath');
+      renderWithQueries(<ChangesView sessionId="s1" focus={{ path: 'big.txt', nonce: 1 }} />);
+      await screen.findByText('big.txt is too large to show');
+      await userEvent.click(screen.getByRole('button', { name: 'Open externally' }));
+      expect(open).toHaveBeenCalledWith('/work/widgets-api/big.txt');
+    },
+  );
+
+  it('keeps a rejected path out of the external file handler', async () => {
+    installBridge({
+      'changes.get': () => changesView(),
+      'files.read': () => {
+        throw new RpcError('the path leaves the folder', 'invalid');
+      },
+    });
+    renderWithQueries(<ChangesView sessionId="s1" focus={{ path: '../secret.txt', nonce: 1 }} />);
+    await screen.findByText('the path leaves the folder');
+    expect(screen.queryByRole('button', { name: 'Open externally' })).toBeNull();
+  });
+
+  it.each([
+    ['archive.bin', 'modified', '\0data'],
+    ['large.txt', 'added', 'x'.repeat(1_000_001)],
+    ['huge.txt', 'added', null],
+  ] as const)(
+    'offers external access for %s when its diff has no preview',
+    async (path, status, content) => {
+      installBridge({
+        'changes.get': () =>
+          changesView({
+            workspaces: [
+              workspace({
+                changes: [change([changeFile({ path })])],
+                diff: [diffFile({ path, status, binary: true, hunks: [] })],
+              }),
+            ],
+          }),
+        'files.read': () => {
+          if (content === null) throw new RpcError(path + ' is too large to show', 'too_large');
+          return { content };
+        },
+      });
+      const open = vi.spyOn(window.sessionhub!, 'openPath');
+      renderWithQueries(<ChangesView sessionId="s1" focus={{ path, nonce: 1 }} />);
+      await userEvent.click(await screen.findByRole('button', { name: 'Open externally' }));
+      expect(open).toHaveBeenCalledWith('/work/widgets-api/' + path);
+    },
+  );
+
+  it.each(['guide.txt', 'retry.go'])(
+    'waits for Changes to be visible before scrolling %s once',
+    async (path) => {
+      let load!: (value: { content: string }) => void;
+      installBridge({
+        'changes.get': () => changesView(),
+        'files.read': () =>
+          new Promise((resolve) => {
+            load = resolve;
+          }),
+      });
+      const show = (visible: boolean) => (
+        <ChangesView sessionId="s1" visible={visible} focus={{ path, line: 20, nonce: 1 }} />
+      );
+      const { rerender } = renderWithQueries(show(true));
+      await waitFor(() => expect(load).toBeDefined());
+      rerender(show(false));
+      await act(async () => load({ content: fileContent }));
+      await frames();
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      rerender(show(true));
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+      expect((scrollIntoView.mock.contexts[0] as HTMLElement).getAttribute('data-line')).toBe('20');
+      rerender(show(false));
+      rerender(show(true));
+      await frames();
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    },
+  );
+
   describe('a file request with a line', () => {
     const show = (line: number | undefined) => {
       installBridge({
@@ -194,6 +328,31 @@ describe('ChangesView', () => {
     };
     const scrolledLine = () =>
       (scrollIntoView.mock.contexts.at(-1) as HTMLElement | undefined)?.getAttribute('data-line');
+
+    it('centers a linked line in an unchanged file and preserves the surrounding text', async () => {
+      installBridge({
+        'changes.get': () => changesView(),
+        'files.read': () => ({ content: fileContent }),
+      });
+      renderWithQueries(
+        <ChangesView sessionId="s1" focus={{ path: 'guide.txt', line: 12, nonce: 1 }} />,
+      );
+      await waitFor(() => expect(scrolledLine()).toBe('12'));
+      const target = scrollIntoView.mock.contexts.at(-1) as HTMLElement;
+      expect(target.textContent).toBe('line 12');
+      expect(target.closest('pre')?.textContent).toBe(fileContent);
+    });
+
+    it('offers the desktop file handler for an unchanged binary file', async () => {
+      installBridge({
+        'changes.get': () => changesView(),
+        'files.read': () => ({ content: '\0binary' }),
+      });
+      const open = vi.spyOn(window.sessionhub!, 'openPath');
+      renderWithQueries(<ChangesView sessionId="s1" focus={{ path: 'archive.bin', nonce: 1 }} />);
+      await userEvent.click(await screen.findByRole('button', { name: 'Open externally' }));
+      expect(open).toHaveBeenCalledWith('/work/widgets-api/archive.bin');
+    });
 
     it('scrolls to a line that the diff shows, and keeps the diff', async () => {
       show(20);

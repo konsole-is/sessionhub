@@ -1,26 +1,25 @@
+import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { MicButton } from './MicButton.tsx';
 import { SpeechOverlay } from './SpeechOverlay.tsx';
 import styles from './Speech.module.css';
 
 /**
- * With onTranscript, the microphone dictates into the draft identified by sessionId.
- * Otherwise it dictates into the agent terminal of that session.
+ * The speech box and the microphone button of the agent terminal of the session sessionId.
  * With `microphone` false, there is no microphone button, but the box still shows the errors
  * of a run.
  */
 export function SpeechControls({
   sessionId,
   microphone = true,
-  onTranscript,
 }: {
   sessionId: string;
   microphone?: boolean;
-  onTranscript?: (text: string) => void;
 }) {
+  const shortcut = useShortcuts().label('pushToTalk');
   return (
     <span className={styles.controls}>
-      <SpeechOverlay sessionId={sessionId} />
-      {microphone && <MicButton sessionId={sessionId} onTranscript={onTranscript} />}
+      <SpeechOverlay target={sessionId} />
+      {microphone && <MicButton shortcut={shortcut} target={sessionId} />}
     </span>
   );
 }

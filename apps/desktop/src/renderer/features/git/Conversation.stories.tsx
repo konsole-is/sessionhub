@@ -203,7 +203,7 @@ const item = prItem(221, {
 const owner = session({ id: 's1', title: 'Session completion', agent: 'codex' });
 
 function SampleSpeech({ children }: { children: ReactNode }) {
-  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [target, setTarget] = useState<SpeechController['target']>(null);
   const transcript = useRef<((words: string) => void) | undefined>(undefined);
   const [view, setView] = useState<SpeechView>({ phase: 'idle' });
   useEffect(() => {
@@ -233,28 +233,29 @@ function SampleSpeech({ children }: { children: ReactNode }) {
     }, 850);
     return () => window.clearTimeout(timer);
   }, [view.phase]);
-  const talk: SpeechController['talk'] = (_, id, receive) => {
-    if (view.phase === 'listening' && id === sessionId)
+  const talk: SpeechController['talk'] = (_, id) => {
+    if (typeof id !== 'function') return false;
+    if (view.phase === 'listening' && id === target)
       setView({ phase: 'transcribing', levels: view.levels });
     else if (view.phase === 'idle') {
-      setSessionId(id);
-      transcript.current = receive;
+      setTarget(() => id);
+      transcript.current = id;
       setView({ phase: 'listening', levels: [], seconds: 0 });
     } else return false;
     return true;
   };
   const cancel = useCallback(
-    (id: string) => {
-      if (id === sessionId) {
+    (id: (text: string) => void) => {
+      if (id === target) {
         transcript.current = undefined;
         setView({ phase: 'idle' });
       }
     },
-    [sessionId],
+    [target],
   );
   return (
     <SpeechContext.Provider
-      value={{ view, sessionId, talk, cancel, dismiss: () => setView({ phase: 'idle' }) }}
+      value={{ view, target, talk, cancelDraft: cancel, dismiss: () => setView({ phase: 'idle' }) }}
     >
       {children}
     </SpeechContext.Provider>
@@ -333,6 +334,13 @@ function Preview({
         'files.read': () => ({ content: fileContent }),
         'threads.resolve': ({ resolved }) => changeDiscussion({ ...discussion, resolved }),
         'threads.reply': ({ body }) => changeDiscussion(addMessage(discussion, body)),
+        'git.resolveDiscussion': ({ ref }) => {
+          update((row) => ({
+            ...row,
+            waiting: row.waiting.filter((w) => (w.threadId ?? w.id) !== ref),
+          }));
+          return null;
+        },
         'git.markRead': ({ ids }) => {
           update((row) => ({ ...row, waiting: row.waiting.filter((w) => !ids.includes(w.id)) }));
           return null;
@@ -343,7 +351,7 @@ function Preview({
               {
                 ...row,
                 waiting: row.waiting.filter(
-                  (w) => !resolved || w.threadId !== threadId || w.question,
+                  (w) => !resolved || w.threadId !== threadId || w.discussion || w.question,
                 ),
               },
               threadId,
@@ -414,7 +422,22 @@ function Preview({
           });
           update((row) => ({
             ...row,
-            waiting: row.waiting.filter((w) => (w.threadId ?? w.id) !== entry.id),
+            autoFixed: row.autoFixed.filter((f) => (f.threadId ?? f.id) !== entry.id),
+            waiting: [
+              ...row.waiting.filter((w) => (w.threadId ?? w.id) !== entry.id),
+              {
+                kind: entry.kind,
+                threadId: entry.kind === 'thread' ? entry.id : null,
+                id:
+                  entry.kind === 'thread'
+                    ? (row.pullRequest?.threads.find((t) => t.id === entry.id)?.comments.at(-1)
+                        ?.id ?? entry.id)
+                    : entry.id,
+                at: Date.now(),
+                author: null,
+                discussion: true,
+              },
+            ],
           }));
           return next;
         },

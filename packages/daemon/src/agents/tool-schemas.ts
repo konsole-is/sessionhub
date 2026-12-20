@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { PROJECT_RULE } from '@sessionhub/protocol';
 import { hostLinks } from '../hosts/links.ts';
+import { PRIVATE_COMMENT_RULE } from './skill.ts';
 import { PROJECT_SKILL_NAME } from './project-skill.ts';
 
 /**
@@ -236,7 +237,10 @@ export const toolSchemas = {
       .describe('One or two plain sentences: what the owner must look at, and why.'),
   }),
   reply_to_comment: z.object({
-    comment_id: z.number().int().positive(),
+    comment_id: z
+      .number()
+      .int()
+      .refine((id) => id !== 0),
     text: z.string().min(1),
     resolved: z.boolean().optional().describe('True when the reply settles the comment.'),
   }),
@@ -269,7 +273,10 @@ export const toolSchemas = {
       .max(50),
   }),
   ask_owner: z.object({
-    comment_id: z.number().int().positive(),
+    comment_id: z
+      .number()
+      .int()
+      .refine((id) => id !== 0),
     question: z.string().min(1).describe('What you need the owner to decide or tell you.'),
   }),
   spawn_session: z.object({
@@ -385,7 +392,7 @@ export const toolSchemas = {
             ])
             .optional()
             .describe(
-              'The open work that this item accounts for, as the refusal of "done" names it: a phase or step, a pull request URL, or a folder. Give a list when one reason covers several.',
+              'The open work that this item accounts for, as the refusal of "done" names it: a phase, a step or a folder. Give a list when one reason covers several.',
             ),
         }),
       )
@@ -419,9 +426,10 @@ export const toolDescriptions: Record<ToolName, string> = {
     'Group the changed files into changes a person can review, with a summary and notes.',
   link_tests: 'Link a test file to the code it covers, with one line per new test.',
   report_coverage: 'Give sessionhub a coverage report from the full test suite.',
-  add_artifact: 'Show a pull request, issue, document or other result in the overview.',
+  add_artifact:
+    'List a pull request, issue, document, preview or other result in the overview. Register each missing preview URL or file you invite the owner to try. To request review now, follow with show_artifacts.',
   show_artifacts:
-    'Ask the owner to look at artifacts of this session. sessionhub opens the list of artifacts beside your terminal, marks these and shows your note. Use it only when the owner must look at something in this turn, such as a plan to approve. Add the artifact with add_artifact first. A new call replaces the request before it, and the next message of the owner ends it.',
+    'Open the artifact list and highlight the items you ask the owner to review now, including previews to try or compare. Register any missing URLs or files with add_artifact first. Before ending the turn, call show_artifacts once for the whole set, starting point first, with a short note on what to check. For more than ten items, show ten at a time and wait for a reply between groups. Skip incidental links and work that can wait. The request stays visible until the owner marks it as read or a new call replaces it.',
   reply_to_comment: 'Answer a comment that starts with [sessionhub comment N ...].',
   propose_review_comments:
     'Only in a review session: propose review comments on lines of the pull request. The owner accepts, edits or rejects each one before it goes out. The lines of a comment must be in one hunk of the diff of the pull request, on the new side.',
@@ -435,7 +443,7 @@ export const toolDescriptions: Record<ToolName, string> = {
   name_session:
     'Give the session a short title that names its task, once you know what the session is about. The title stays when the owner named the session.',
   end_turn:
-    'Call it last in every turn. Say whether you wait for an answer from the owner, watch outside work, finished all the work, or wait for nothing. When the turn ends, the session shows "Needs you" with the question, "Waiting" with the work, "Done" with your report, or "Idle". Use "done" only when you delivered everything that you were asked for: give delivered, left_out and summary, which only "done" takes. sessionhub refuses "done" while a phase or step of your last report_status is not done, while a folder of the session has uncommitted files, or while a pull request of the session is open or a draft. Finish that work, or list it under left_out with why and with refers_to as the refusal names it. List an open pull request there only when the owner told you to leave it open, or when another person or session took it over: when the owner must merge it, use "answer" and ask. A new prompt ends the done state. If a short answer is enough, give options with the question: the owner then answers with a button. A wait on outside work lasts one hour: to keep it, end a later turn with "external" again before the hour ends. When your instructions say that sessionhub watches CI, do not watch it yourself, and do not renew a wait on CI.',
+    'Call it last in every turn. Say whether you wait for an answer from the owner, watch outside work, finished all the work, or wait for nothing. When the turn ends, the session shows "Needs you" with the question, "Waiting" with the work, "Done" with your report, or "Idle". Use "done" only when you delivered everything that you were asked for: give delivered, left_out and summary, which only "done" takes. sessionhub refuses "done" while a phase or step of your last report_status is not done, while a folder of the session has uncommitted files or committed changes that have not landed, or until every pull request of the session has merged. If sessionhub cannot identify a base for committed work, restore the base or confirm the merged head before retrying. For work with a key in the refusal, finish the work or list it under left_out with why and with refers_to as the refusal names it. A pull request must merge even if you list it under left_out. When the owner must merge it, use "answer" and ask. A new prompt ends the done state. If a short answer is enough, give options with the question: the owner then answers with a button. A wait on outside work lasts one hour: to keep it, end a later turn with "external" again before the hour ends. When your instructions say that sessionhub watches CI, do not watch it yourself, and do not renew a wait on CI.',
 };
 
 export const serverInstructions = [
@@ -444,11 +452,11 @@ export const serverInstructions = [
   '- When a turn ends with progress, call read_status, then report_status with the phases updated. Keep a clear summary from read_status unless the goals, findings or outcomes changed. Preserve the concrete problem and outcome of each main task, including earlier ones. Give a phase or step its pull_request when a pull request holds its work.',
   '- When a piece of work is done, call explain_changes to group the changed files into reviewable changes.',
   '- When you add or change tests, run them with coverage, then call link_tests with one plain line per test and the report as coverage_file.',
-  '- A message that starts with [sessionhub comment N ...] is a review comment. Do the work, then answer with reply_to_comment. When review feedback needs the decision of the owner, call ask_owner instead.',
+  `- For [sessionhub comment N ...], N is the comment id. ${PRIVATE_COMMENT_RULE} For a positive id, handle the review comment and answer with reply_to_comment. When review feedback needs the decision of the owner, call ask_owner instead.`,
   '- A message that starts with [sessionhub message from session ...] comes from your parent or child session. Do the work it asks for. When it waits for an answer, answer with send_to_session.',
   '- Only in a review session, propose review comments with propose_review_comments, and only when the owner asks for them.',
-  '- When you open a pull request or issue, or write a document for the owner, call add_artifact.',
-  '- When the owner must look at an artifact in this turn, such as a plan to approve, call show_artifacts before the turn ends. Do not call it for work that can wait.',
+  '- Call add_artifact for each pull request or issue you open and each document you write for the owner. When you invite the owner to try, inspect, compare or review previews now, register each missing preview URL or file with add_artifact.',
+  '- Registration and links in chat or phase details do not request review. For review now, including previews or a plan to approve, call show_artifacts once before ending the turn with the whole set, starting point first, and a short note on what to check. For more than ten items, show ten at a time and wait for a reply between groups. Skip incidental links and work that can wait.',
   `- When read_status shows a project, follow the ${PROJECT_SKILL_NAME} skill, or without skills: ${PROJECT_RULE}`,
   '- When you know what the session is about, call name_session once with a short title for its task. It keeps a title that the owner chose.',
   '- When the session runs in a git worktree on a session/ branch, work in that worktree, not in the main checkout. Rename the branch with git branch -m before the first push, to a name that fits the task and the conventions of the repository.',

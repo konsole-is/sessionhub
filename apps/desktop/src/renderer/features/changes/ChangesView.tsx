@@ -1,3 +1,4 @@
+import { useNavigationDetail } from '../../navigation.ts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type {
@@ -8,13 +9,13 @@ import type {
   Thread,
   Workspace,
 } from '@sessionhub/protocol';
-import { keys, useChanges } from '../../api/queries.ts';
+import { keys, useChanges, useFile } from '../../api/queries.ts';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { WidthResizer, useStoredWidth, type WidthBounds } from '../../components/WidthResizer.tsx';
 import { basename } from '../../components/format.ts';
 import { useParts } from '../../keys/useParts.ts';
 import { FileNav, type FileRef } from './FileNav.tsx';
-import { FileView, TestFileView, type ViewMode } from './FileView.tsx';
+import { FileFallback, FileView, TestFileView, type ViewMode } from './FileView.tsx';
 import { findFocusedThread, type ThreadFocus } from './focus.ts';
 import { ThreadBlock } from './ThreadBlock.tsx';
 import { fileKey, noThreads, ViewerContext } from './threads.ts';
@@ -39,9 +40,23 @@ function locate(view: View, ref: FileRef | null): Located | null {
   return null;
 }
 
-/** `path` from the folder `root`, or null when it is absolute and not below `root`. */
-function pathFrom(root: string, path: string): string | null {
-  if (path.startsWith('/') || isWindowsPath(path)) return pathBelow(root, path);
+function normalizeAbsolutePath(path: string): string {
+  const windows = isWindowsPath(path);
+  const plain = windows ? path.replaceAll('\\', '/') : path;
+  const parts = plain.split('/').filter(Boolean);
+  let root = '';
+  if (windows) {
+    root = plain.startsWith('//') ? '//' + parts.splice(0, 2).join('/') : parts.shift()!;
+  }
+  const names: string[] = [];
+  for (const part of parts) {
+    if (part === '..') names.pop();
+    else if (part !== '.') names.push(part);
+  }
+  return root + '/' + names.join('/');
+}
+
+function relativePath(root: string, path: string): string {
   const plain = isWindowsPath(root) ? path.replaceAll('\\', '/') : path;
   return plain.replace(/^\.\//, '');
 }
@@ -55,20 +70,27 @@ function changedPath(workspace: Workspace, path: string): string | null {
 }
 
 /**
- * The file at `path`: a changed file of a workspace whose root holds it, or of any workspace
- * for a relative path. Else the path in the first workspace, which shows that it has no changes.
+ * Absolute links belong to the deepest containing workspace. A relative link prefers
+ * a changed file in any workspace, then a file in the first workspace.
  */
 function fileAt(view: View, path: string): FileRef | null {
+  if (path.startsWith('/') || isWindowsPath(path)) {
+    const absolute = normalizeAbsolutePath(path);
+    let owner: FileRef | null = null;
+    for (const workspace of view.workspaces) {
+      const relative = pathBelow(workspace.root, absolute);
+      if (relative === null || (owner && owner.root.length >= workspace.root.length)) continue;
+      owner = { root: workspace.root, path: changedPath(workspace, relative) ?? relative };
+    }
+    return owner;
+  }
   for (const workspace of view.workspaces) {
-    const relative = pathFrom(workspace.root, path);
-    const changed = relative === null ? null : changedPath(workspace, relative);
+    const relative = relativePath(workspace.root, path);
+    const changed = changedPath(workspace, relative);
     if (changed !== null) return { root: workspace.root, path: changed };
   }
-  const workspace =
-    view.workspaces.find((candidate) => pathBelow(candidate.root, path) !== null) ??
-    view.workspaces[0];
-  if (!workspace) return null;
-  return { root: workspace.root, path: pathFrom(workspace.root, path) ?? path };
+  const workspace = view.workspaces[0];
+  return workspace ? { root: workspace.root, path: relativePath(workspace.root, path) } : null;
 }
 
 function firstFile(view: View): FileRef | null {
@@ -107,6 +129,55 @@ const FILE_LIST_WIDTH: WidthBounds = { min: 200, max: 640, default: 300 };
 /** Remembers the width of the file list for the next time the view opens. */
 const FILE_LIST_WIDTH_KEY = 'sessionhub.changesFileListWidth';
 
+function PreviewText({ text, line }: { text: string; line: number | undefined }) {
+  if (!line || line < 1) return text;
+  let start = 0;
+  for (let n = 1; n < line; n++) {
+    const newline = text.indexOf('\n', start);
+    if (newline < 0) return text;
+    start = newline + 1;
+  }
+  const newline = text.indexOf('\n', start);
+  const end = newline < 0 ? text.length : newline;
+  return (
+    <>
+      {text.slice(0, start)}
+      <span data-line={line}>{text.slice(start, end)}</span>
+      {text.slice(end)}
+    </>
+  );
+}
+
+function FilePreview({
+  workspace,
+  path,
+  visible,
+  line,
+}: {
+  workspace: Workspace;
+  path: string;
+  visible: boolean;
+  line: number | undefined;
+}) {
+  const { data, error } = useFile(workspace.sessionId, workspace.root, path, visible);
+  if (error || data?.includes('\0')) {
+    return (
+      <FileFallback
+        root={workspace.root}
+        path={path}
+        error={error}
+        message="This binary file has no text preview."
+      />
+    );
+  }
+  if (data == null) return null;
+  return (
+    <pre className={styles.preview}>
+      <PreviewText text={data} line={line} />
+    </pre>
+  );
+}
+
 /** What the session changed, grouped as it explained it, with comments and tests. */
 export function ChangesView({
   sessionId,
@@ -124,14 +195,14 @@ export function ChangesView({
   const { data: view, error, isStale, isFetching } = useChanges(sessionId, visible);
   const queryClient = useQueryClient();
   const [fileListWidth, setFileListWidth] = useStoredWidth(FILE_LIST_WIDTH_KEY, FILE_LIST_WIDTH);
-  const [selected, setSelected] = useState<FileRef | null>(null);
+  const [selected, setSelected] = useState<(FileRef & { preview?: ThreadFocus }) | null>(null);
   const [mode, setMode] = useState<ViewMode>('diff');
   const [testPath, setTestPath] = useState<string | null>(null);
   const [focusedThread, setFocusedThread] = useState<number | null>(null);
   const [handledFocus, setHandledFocus] = useState<number | null>(null);
-  const [scrollTarget, setScrollTarget] = useState<{ threadId: number } | { line: number } | null>(
-    null,
-  );
+  const [scrollTarget, setScrollTarget] = useState<
+    { threadId: number } | { line: number; preview: boolean } | null
+  >(null);
   const mainScroller = useRef<HTMLDivElement>(null);
   // Shift and an arrow move between the file list and the parts of the open file.
   const layout = useRef<HTMLDivElement>(null);
@@ -154,10 +225,11 @@ export function ChangesView({
     const file = focus.path ? fileAt(view, focus.path) : null;
     const thread = focus.path ? null : findFocusedThread(view.threads, focus);
     if (file) {
-      setSelected(file);
+      const changed = locate(view, file);
+      setSelected({ ...file, preview: focus });
       setTestPath(null);
       setFocusedThread(null);
-      setScrollTarget(focus.line !== undefined ? { line: focus.line } : null);
+      setScrollTarget(focus.line !== undefined ? { line: focus.line, preview: !changed } : null);
     } else if (thread) {
       // A changed test file opens on its own, with its diff. A test that did not change opens
       // in full from the code file that it tests.
@@ -178,7 +250,7 @@ export function ChangesView({
   }, [handledFocus, onFocusHandled]);
 
   useEffect(() => {
-    if (!scrollTarget) return;
+    if (!visible || !scrollTarget) return;
     let frame = 0;
     let tries = 0;
     const attempt = () => {
@@ -195,7 +267,7 @@ export function ChangesView({
           : mainScroller.current?.querySelector(`[data-line="${scrollTarget.line}"]`);
       if (element) element.scrollIntoView({ block: 'center' });
       // A line that the diff hides shows in the whole file, which loads and then scrolls.
-      if (!element && 'line' in scrollTarget && mode === 'diff') {
+      if (!element && 'line' in scrollTarget && !scrollTarget.preview && mode === 'diff') {
         setMode('file');
         return;
       }
@@ -206,15 +278,33 @@ export function ChangesView({
     };
     frame = requestAnimationFrame(attempt);
     return () => cancelAnimationFrame(frame);
-  }, [scrollTarget, queryClient, mode]);
+  }, [scrollTarget, queryClient, mode, visible]);
 
+  const currentFile: typeof selected = selected ?? (view ? firstFile(view) : null);
+  const remember = useNavigationDetail(
+    visible ? { kind: 'changes', file: currentFile, mode, testPath, thread: focusedThread } : null,
+    (saved) => {
+      const missing =
+        view &&
+        saved.file &&
+        !saved.file.preview &&
+        !locate(view, saved.file) &&
+        !threadsByFile.has(fileKey(saved.file.root, saved.file.path));
+      setSelected(missing ? null : saved.file);
+      setMode(saved.mode);
+      setTestPath(missing ? null : saved.testPath);
+      setFocusedThread(saved.thread);
+      setScrollTarget(null);
+    },
+  );
   if (!view) return error ? <p className={styles.empty}>{error.message}</p> : null;
 
-  const ref = selected ?? firstFile(view);
+  const ref = currentFile;
   const located = locate(view, ref);
   const threadsOf = (root: string, path: string) =>
     threadsByFile.get(fileKey(root, path)) ?? noThreads;
-  const select = (file: FileRef) => {
+  const select = (file: FileRef, record = true) => {
+    if (record && (file.path !== ref?.path || file.root !== ref?.root || testPath)) remember?.();
     setSelected(file);
     setTestPath(null);
     setFocusedThread(null);
@@ -228,7 +318,10 @@ export function ChangesView({
   const openTest = (path: string) => {
     if (located && locate(view, { root: located.workspace.root, path }))
       select({ root: located.workspace.root, path });
-    else setTestPath(path);
+    else {
+      remember?.();
+      setTestPath(path);
+    }
   };
 
   let main;
@@ -268,20 +361,30 @@ export function ChangesView({
               testOf: {
                 codePath: code.file.path,
                 notes: code.notes,
-                onBack: () => select({ root: located.workspace.root, path: code.file.path }),
+                onBack: () => select({ root: located.workspace.root, path: code.file.path }, false),
               },
             }
           : {})}
       />
     );
   } else if (ref) {
-    // A comment on a file that has no changes any more.
+    const preview = selected?.preview;
+    const workspace = view.workspaces.find((item) => item.root === ref.root);
     main = (
       <article className={styles.file}>
         <div className={styles.fileHeader}>
           <code className={styles.filePath}>{ref.path}</code>
         </div>
         <p className={styles.muted}>This file has no changes now.</p>
+        {workspace && preview && (
+          <FilePreview
+            key={preview.nonce}
+            workspace={workspace}
+            path={ref.path}
+            visible={visible}
+            line={preview.line}
+          />
+        )}
         {threadsOf(ref.root, ref.path).map((thread) => (
           <ThreadBlock key={thread.id} thread={thread} focused={thread.id === focusedThread} />
         ))}

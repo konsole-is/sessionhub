@@ -38,3 +38,30 @@ export async function presentAlert(alert: GitAlert, deps: AlertDeps): Promise<bo
   if (settings.sound) deps.playSound(settings.soundName);
   return true;
 }
+
+export class AlertNavigation {
+  private listening: number | undefined;
+  private pending: { windowId: number; send: () => void } | undefined;
+
+  open(windowId: number, send: () => void) {
+    if (this.listening === windowId) send();
+    else this.pending = { windowId, send };
+  }
+
+  ready(windowId: number) {
+    this.listening = windowId;
+    if (this.pending?.windowId !== windowId) return;
+    const { send } = this.pending;
+    this.pending = undefined;
+    send();
+  }
+
+  reset(windowId: number) {
+    if (this.listening === windowId) this.listening = undefined;
+  }
+
+  closed(windowId: number) {
+    this.reset(windowId);
+    if (this.pending?.windowId === windowId) this.pending = undefined;
+  }
+}

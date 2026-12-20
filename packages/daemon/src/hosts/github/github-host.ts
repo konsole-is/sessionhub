@@ -13,7 +13,7 @@ import {
   type PullRequestCandidate,
   type PullRequestForReview,
   type PullRequestRef,
-  type PullRequestState,
+  type PullRequestHead,
   type SubmitReviewInput,
   DescriptionChangedError,
   slugOf,
@@ -201,7 +201,7 @@ export class GithubHost implements CodeHost {
     return this.login;
   }
 
-  pullRequestStates(refs: PullRequestRef[]): Promise<Map<string, PullRequestState>> {
+  pullRequestStates(refs: PullRequestRef[]): Promise<Map<string, PullRequestHead>> {
     return pullRequestStates(this.graphql, refs);
   }
 

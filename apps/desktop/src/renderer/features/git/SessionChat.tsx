@@ -40,15 +40,8 @@ export function AutoFixNote({ thread }: { thread: Thread | undefined }) {
 }
 
 /**
- * The private chat with the session about one entry: what auto-fix sent, the session's
- * question and answers, and the owner's messages. Nothing here reaches the code host, except
- * the session's answer to a fix and a message that the owner posts with Post.
- *
- * While the session's question waits, the message field answers it, and Go ahead answers
- * "Yes, go ahead as you propose."; either closes the question and lets the session finish
- * the fix. Close without answering marks the entry as read and tells the session nothing.
- * Otherwise the field asks the session, which answers here without changing code, and Send
- * to fix has it make the change, with the text of the field as its instruction. While a fix runs, the field adds to that fix.
+ * Enter and Send keep replies private. Only Go ahead and Send to fix authorize a fix.
+ * The owner can collapse the chat or resolve the discussion independently of that work.
  */
 export function SessionChat({
   item,
@@ -56,6 +49,7 @@ export function SessionChat({
   entry,
   thread,
   question,
+  discussion = false,
   waitingId,
   onMessage,
   embedded,
@@ -66,6 +60,7 @@ export function SessionChat({
   thread: Thread | undefined;
   /** The question with which the session handed the entry back, while it waits. */
   question?: string | null;
+  discussion?: boolean;
   /** The id that marks the entry as read, while it waits for the owner. */
   waitingId?: string | null;
   /** Called when a message to the session starts to send. */
@@ -74,7 +69,7 @@ export function SessionChat({
 }) {
   const action = useAction();
   const messages = (thread?.messages ?? []).filter((message) => message.author !== 'host');
-  const agent = messages.findLast((message) => message.author === 'agent')?.authorName;
+  const reply = messages.findLast((message) => message.author === 'agent');
   const asked = question
     ? messages.findLast((message) => message.author === 'agent' && message.body === question)
     : undefined;
@@ -87,43 +82,50 @@ export function SessionChat({
     latestDraft.current = next;
     setDraft(next);
   };
-  const waiting = messages.at(-1)?.author === 'you' && !thread?.resolved;
+  const waiting =
+    messages.some((m) => m.privateReplyPending) ||
+    (messages.at(-1)?.author === 'you' && (discussion || !thread?.resolved));
+  const canFix = entry.kind !== 'conflict' || item.pullRequest?.mergeable === 'conflicting';
   // The note of auto-fix shows on the entry, since the owner did not write it.
   const chat = messages.filter((message) => !isAutoFixNote(message));
   const run = (perform: () => Promise<unknown>) => void action.run(perform);
   const [dictating, setDictating] = useState(false);
-  const name = embedded?.agent ?? agent ?? 'the session';
+  const name = embedded?.agent ?? reply?.authorName ?? 'the session';
   const canPost = (message: Message) =>
     entry.kind !== 'conflict' && !fixing && message.author === 'agent';
 
   // The chat opens by itself only when the owner has something to do in it, and stays open
   // after a message of the owner.
-  const needsYou = Boolean(question) || Boolean(waitingId) || entry.kind === 'conflict';
+  const needsYou =
+    discussion || Boolean(question) || Boolean(waitingId) || entry.kind === 'conflict';
   // What the owner is asked now. A choice to open or close the chat holds only while it
   // stays the same: an edit of a comment that waits again keeps its waiting id.
-  const attention = needsYou ? `${waitingId ?? ''}:${question ?? ''}` : null;
+  const replyId = discussion
+    ? messages.reduce(
+        (latest, message) => (message.author === 'agent' ? Math.max(latest, message.id) : latest),
+        0,
+      )
+    : null;
+  const attention = needsYou ? JSON.stringify([waitingId, question, discussion, replyId]) : null;
   const [chosen, setChosen] = useState<{
     open: boolean;
     attention: string | null;
-    /** The owner sent a message, so the chat stays open when its question closes. */
-    sent?: boolean;
   } | null>(null);
-  if (chosen && chosen.attention !== attention)
-    setChosen(chosen.sent ? { ...chosen, attention } : null);
-  const open = !!embedded || (chosen && chosen.attention === attention ? chosen.open : needsYou);
+  if (chosen && chosen.attention !== attention) setChosen(null);
+  const open = !!embedded || (chosen?.attention === attention ? chosen.open : needsYou);
   const send = (body: string, fix: boolean) => {
     onMessage?.();
-    setChosen({ open: true, attention, sent: true });
     return request('git.ask', { key: item.key, sessionId, entry, body, fix });
   };
   const Name = name.charAt(0).toUpperCase() + name.slice(1);
-  const status = question
-    ? `${Name} asks you`
-    : waitingId
-      ? 'Waits for you'
-      : waiting || fixing
-        ? `${Name} works on it`
-        : 'Nothing to answer';
+  const status =
+    waiting || fixing
+      ? `${Name} works on it`
+      : question
+        ? `${Name} asks you`
+        : discussion || waitingId
+          ? 'Waits for you'
+          : 'Nothing to answer';
   const last = chat.at(-1);
 
   return (
@@ -154,7 +156,9 @@ export function SessionChat({
       )}
       {/* Hidden, not unmounted, while closed: a request that still runs keeps its state. */}
       <div className={styles.chatBody} hidden={!open}>
-        {!embedded && <p className={styles.muted}>A private chat, only you see this.</p>}
+        {!embedded && (
+          <p className={styles.muted}>Enter and Send keep your conversation private.</p>
+        )}
         {embedded && ((question && asked) || (fixing && !waiting)) && (
           <span className={styles.chatStatus}>{status}</span>
         )}
@@ -174,83 +178,76 @@ export function SessionChat({
         )}
         {waiting && (
           <p className={styles.muted} role="status">
-            {fixing
-              ? `Waiting for ${name}. Its answer is posted on ${item.hostName}.`
-              : `Waiting for ${name} to answer.`}
+            Waiting for {name} to answer.
           </p>
         )}
-        {question && (
-          <div className={styles.entryActions}>
-            <Button
-              size="sm"
-              disabled={action.busy || dictating}
-              onClick={() => run(() => send(GO_AHEAD, true))}
-            >
-              Go ahead
-            </Button>
-            {waitingId && (
-              <Button
-                size="sm"
-                disabled={action.busy || dictating}
-                onClick={() =>
-                  run(() => request('git.markRead', { key: item.key, ids: [waitingId] }))
-                }
-              >
-                Close without answering
-              </Button>
-            )}
-          </div>
+        {canFix && !embedded && (
+          <p className={styles.muted}>
+            {entry.kind === 'conflict'
+              ? 'A fix pushes the conflict resolution to the branch.'
+              : `A fix pushes changes and posts the fix report to ${item.hostName}.`}
+          </p>
         )}
         <Composer
-          secondaryAction={
-            !question &&
-            !fixing && (
-              <Button
-                size="sm"
-                variant="ghost"
-                title={`Ask ${name} to fix this and post the result on ${item.hostName}`}
-                disabled={action.busy || dictating}
-                onClick={() =>
-                  run(async () => {
-                    const sent = draft;
-                    await send(sent.trim(), true);
-                    if (latestDraft.current === sent) changeDraft('');
-                  })
-                }
-              >
-                Send to fix
-              </Button>
-            )
-          }
           active={embedded?.active ?? open}
           onDictating={setDictating}
+          secondaryAction={
+            <div className={styles.entryActions}>
+              {canFix && !fixing && question && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={action.busy || dictating}
+                  onClick={() => run(() => send(GO_AHEAD, true))}
+                >
+                  Go ahead
+                </Button>
+              )}
+              {canFix && !fixing && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={action.busy || dictating}
+                  title={`Ask ${name} to push changes and post the fix report to ${item.hostName}`}
+                  onClick={() =>
+                    run(async () => {
+                      const sent = draft;
+                      await send(sent.trim(), true);
+                      if (latestDraft.current === sent) changeDraft('');
+                    })
+                  }
+                >
+                  Send to fix
+                </Button>
+              )}
+              {discussion && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={action.busy || dictating}
+                  onClick={() =>
+                    run(() => request('git.resolveDiscussion', { key: item.key, ref: entry.id }))
+                  }
+                >
+                  Resolve discussion
+                </Button>
+              )}
+            </div>
+          }
           {...(embedded
-            ? {
-                hint:
-                  question || fixing
-                    ? `Your message is private. The fix reply will be posted on ${item.hostName}.`
-                    : `Only you and ${name} can see this.`,
-                label: question ? `Answer ${name}` : fixing ? 'Add to the fix' : `Message ${name}`,
-              }
+            ? { hint: `Only you and ${name} can see this.`, label: `Message ${name}` }
             : {})}
           placeholder={
-            embedded && !question && !fixing
+            embedded
               ? `Talk to ${name} about this ${entry.kind}…`
-              : question
-                ? `Answer ${name}`
-                : fixing
-                  ? `Add to the fix`
-                  : entry.kind === 'conflict'
-                    ? `Message ${name} about the conflicts`
-                    : `Message ${name}`
+              : entry.kind === 'conflict'
+                ? `Message ${name} about the conflicts`
+                : `Message ${name}`
           }
           value={draft}
           onChange={changeDraft}
-          // A conflict can only be sent to fix, so a message about it is a note for the fix.
           onSend={async (body) => {
-            const fix = Boolean(question) || fixing || entry.kind === 'conflict';
-            // One send at a time with the buttons. ErrorText shows a failure, and the draft stays.
-            if (!(await action.run(() => send(body, fix)))) throw new Error();
+            if (!(await action.run(() => send(body, false)))) throw new Error();
           }}
         />
       </div>

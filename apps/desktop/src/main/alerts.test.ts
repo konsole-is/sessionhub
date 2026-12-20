@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { defaultConfig, type GitAlert } from '@sessionhub/protocol';
-import { presentAlert, type AlertDeps, type Look } from './alerts.ts';
+import { AlertNavigation, presentAlert, type AlertDeps, type Look } from './alerts.ts';
 
 const alert: GitAlert = {
   sessionId: 'A',
@@ -64,4 +64,32 @@ describe('presentAlert', () => {
     const { fake } = deps();
     expect(await presentAlert(alert, { ...fake, settings: async () => null })).toBe(false);
   });
+});
+
+it('delivers only the latest popup click once the main renderer is listening', () => {
+  const navigation = new AlertNavigation();
+  const send = vi.fn();
+  navigation.open(1, () => send('first'));
+  navigation.open(1, () => send('second'));
+  navigation.ready(2);
+  expect(send).not.toHaveBeenCalled();
+  navigation.ready(1);
+  navigation.ready(1);
+  expect(send.mock.calls).toEqual([['second']]);
+  navigation.open(1, () => send('third'));
+  expect(send.mock.calls).toEqual([['second'], ['third']]);
+  navigation.reset(1);
+  navigation.open(1, () => send('after reload'));
+  expect(send).toHaveBeenCalledTimes(2);
+  navigation.ready(1);
+  expect(send).toHaveBeenLastCalledWith('after reload');
+});
+
+it('drops an undelivered popup click when its window closes', () => {
+  const navigation = new AlertNavigation();
+  const send = vi.fn();
+  navigation.open(1, send);
+  navigation.closed(1);
+  navigation.ready(1);
+  expect(send).not.toHaveBeenCalled();
 });

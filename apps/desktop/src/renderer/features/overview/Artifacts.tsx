@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Artifact, ArtifactRequest } from '@sessionhub/protocol';
+import { pathBelow, type Artifact, type ArtifactRequest, type Session } from '@sessionhub/protocol';
+import { usesDesktopViewer } from '../../../shared/viewer.ts';
 import { bridge, request } from '../../api/bridge.ts';
 import { useKeyedAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
-import { IconButton } from '../../components/Button.tsx';
+import { Button } from '../../components/Button.tsx';
 import { Chip, ChipRow } from '../../components/Chip.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
-import { Icon } from '../../components/Icon.tsx';
 import { useArrowList } from '../../keys/useArrowList.ts';
 import {
   availableFilters,
@@ -24,11 +24,6 @@ const kindLabel: Record<Artifact['kind'], string> = {
   file: 'File',
   other: 'Link',
 };
-
-function open(artifact: Artifact): void {
-  if (artifact.url) void bridge().openUrl(artifact.url);
-  else if (artifact.path) void bridge().openPath(artifact.path);
-}
 
 /** A request to show an artifact, with a new nonce for each request. */
 export interface ArtifactFocus {
@@ -68,16 +63,16 @@ function RequestNote({
         {asked.note}
         <ErrorText error={error} />
       </div>
-      <IconButton
-        label="Dismiss"
+      <Button
+        size="sm"
         aria-disabled={busy}
         onClick={() => {
           onDismiss();
           void action.run(key, () => request('artifacts.dismissRequest', { sessionId, requestId }));
         }}
       >
-        <Icon name="close" size={14} />
-      </IconButton>
+        Mark as read
+      </Button>
     </div>
   );
 }
@@ -88,6 +83,8 @@ function RequestNote({
  */
 export function Artifacts({
   artifacts,
+  session,
+  onOpenFile,
   onOpenThreads,
   focus = null,
   onFocused,
@@ -95,6 +92,8 @@ export function Artifacts({
   visible = true,
 }: {
   artifacts: Artifact[];
+  session?: Session;
+  onOpenFile?: ((path: string) => void) | undefined;
   onOpenThreads: (prUrl: string) => void;
   /** An artifact to show and focus, such as one that a phase links to. */
   focus?: ArtifactFocus | null;
@@ -105,6 +104,37 @@ export function Artifacts({
   /** False while the list is mounted in a part of the window that does not show. */
   visible?: boolean;
 }) {
+  const pending = useRef(0);
+  useEffect(
+    () => () => {
+      pending.current++;
+    },
+    [visible, session?.id],
+  );
+  async function open({ url, path, savedCopy }: Artifact) {
+    const click = ++pending.current;
+    if (url) return bridge().openUrl(url);
+    if (!path) return;
+    if (session && !session.review && !savedCopy && onOpenFile) {
+      const result = await request('files.locate', { sessionId: session.id, paths: [path] }).catch(
+        () => undefined,
+      );
+      if (click !== pending.current) return;
+      const location = result?.[0];
+      if (location) {
+        if (usesDesktopViewer(location.path)) return bridge().openPath(path);
+        return onOpenFile(`${location.root}/${location.path}`);
+      }
+      if (
+        !result &&
+        !usesDesktopViewer(path) &&
+        [session.cwd, ...session.workspaces].some((root) => pathBelow(root, path) !== null)
+      )
+        return onOpenFile(path);
+    }
+    return bridge().openPath(path);
+  }
+
   const [filter, setFilter] = useState<ArtifactFilter>(readFilter);
   const choose = (next: ArtifactFilter) => {
     setFilter(next);
@@ -120,19 +150,32 @@ export function Artifacts({
     if (!shown.some((artifact) => artifact.id === focus.id)) setFilter('all');
   }
   const [handledRequest, setHandledRequest] = useState<number | null>(null);
+  const [opened, setOpened] = useState<number[]>([]);
+  const openedKey = `sessionhub.openedArtifacts.${asked?.sessionId}`;
   if (asked && asked.id !== handledRequest) {
     setHandledRequest(asked.id);
+    const [requestId, ...ids] = (localStorage.getItem(openedKey) ?? '').split(',').map(Number);
+    setOpened(requestId === asked.id ? ids : []);
     if (asked.artifactIds.some((id) => !shown.some((artifact) => artifact.id === id)))
       setFilter('all');
   }
+  function markOpened(id: number) {
+    if (!asked?.artifactIds.includes(id) || opened.includes(id)) return;
+    const next = [...opened, id];
+    setOpened(next);
+    localStorage.setItem(openedKey, [asked.id, ...next].join(','));
+  }
+
   const list = useRef<HTMLUListElement>(null);
+  const scrolled = useRef<number | null>(null);
   const firstAsked = asked?.artifactIds[0];
   useEffect(() => {
     // An element that does not show cannot scroll, so the scroll waits for the list to show.
-    if (!visible || asked?.id === undefined) return;
-    list.current
-      ?.querySelector(`[data-artifact="${firstAsked}"]`)
-      ?.scrollIntoView?.({ block: 'nearest' });
+    if (!visible || asked?.id === undefined || asked.id === scrolled.current) return;
+    const item = list.current?.querySelector(`[data-artifact="${firstAsked}"]`);
+    if (!item) return;
+    item.scrollIntoView?.({ block: 'nearest' });
+    scrolled.current = asked.id;
   }, [visible, asked?.id, firstAsked]);
   // Down and Up move between the links of the artifacts and their thread buttons.
   useArrowList(list, { items: '[data-artifact-link]' });
@@ -182,11 +225,21 @@ export function Artifacts({
                     data-artifact-link
                     onClick={(event) => {
                       event.preventDefault();
-                      open(artifact);
+                      void open(artifact);
+                      markOpened(artifact.id);
+                    }}
+                    onAuxClick={(event) => {
+                      if (event.button === 1 && artifact.url) markOpened(artifact.id);
                     }}
                   >
                     {artifact.title}
                   </a>
+                  {asked && opened.includes(artifact.id) && (
+                    <>
+                      {' '}
+                      <Badge>Opened</Badge>
+                    </>
+                  )}
                   {artifact.savedCopy && <span className={styles.muted}> · saved copy</span>}
                   {artifact.pr && (
                     <div className={styles.badges}>

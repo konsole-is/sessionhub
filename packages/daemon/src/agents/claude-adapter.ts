@@ -8,7 +8,8 @@ import { z } from 'zod';
 import { isFromOwner, type HookEventParams } from '@sessionhub/protocol';
 import { readRegularFile } from '../fs/regular-file.ts';
 import { isBarePullRequestUrl, parsePullRequestUrl, pullRequestUrlsIn } from '../hosts/links.ts';
-import { changesChanged, overviewChanged, type Notifier } from '../notifier.ts';
+import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../notifier.ts';
+import { lastHostText } from '../review/review-service.ts';
 import { makePrivateDir } from '../private-dir.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { findArtifactLinks, flattenToText } from './artifact-links.ts';
@@ -116,7 +117,7 @@ function isAlive(pid: number): boolean {
 
 /** The thread id in a prompt that sessionhub typed for a comment. */
 function commentIdOf(prompt: string): number | null {
-  const id = prompt.match(/^\[sessionhub comment (\d+) /)?.[1];
+  const id = prompt.match(/^\[sessionhub comment (-?\d+) /)?.[1];
   return id === undefined ? null : Number(id);
 }
 
@@ -356,13 +357,8 @@ export class ClaudeAdapter {
         if (codex && payload.prompt) payload.prompt = codexTask(payload.prompt);
         const commentId = payload.prompt ? commentIdOf(payload.prompt) : null;
         this.turnComments.set(session.id, { commentId, at: event.at });
-        if (payload.prompt && isFromOwner(payload.prompt)) {
+        if (payload.prompt && isFromOwner(payload.prompt))
           this.store.addOwnerMessage(session.id, truncate(payload.prompt, 160), event.at);
-          // A replayed message from before the request does not end it.
-          const asked = this.store.artifactRequest(session.id);
-          if (asked && (!spooled || event.at >= asked.at))
-            this.store.endArtifactRequest(session.id, asked.id);
-        }
         break;
       }
       case 'PreToolUse': {
@@ -427,8 +423,10 @@ export class ClaudeAdapter {
         const current = this.store.getSession(session.id)!;
         const turn = this.turnComments.get(session.id) ?? null;
         this.turnComments.delete(session.id);
-        if (collectTranscriptReplies(this.store, current, turn, event.agent) > 0)
+        if (collectTranscriptReplies(this.store, current, turn, event.agent) > 0) {
           changesChanged(this.notifier, this.store, session.id);
+          gitChanged(this.notifier, this.store, session.id);
+        }
         break;
       }
       case 'Interrupt':
@@ -649,23 +647,22 @@ export class ClaudeAdapter {
     const pullRequests =
       opened && !isReviewSession(this.store, session.id) ? findArtifactLinks(opened) : [];
     for (const link of pullRequests) this.turns?.notePullRequest(session.id, link.url);
-    const added: string[] = [];
+    let addedPullRequest = false;
     for (const link of [...pullRequests, ...links]) {
       const { created } = this.store.addArtifact(session.id, {
         kind: link.kind,
         title: link.title,
         url: link.url,
       });
-      if (created && link.kind === 'pr') added.push(link.url);
+      if (created && link.kind === 'pr') addedPullRequest = true;
       if (created) {
         const label =
           link.kind === 'pr' ? 'pull request' : link.kind === 'issue' ? 'issue' : 'Claude artifact';
         this.store.addActivity(session.id, `Linked ${label} ${link.title}`);
       }
     }
-    // A new pull request that the done report does not name ends the done state.
-    for (const url of added)
-      endDoneForPullRequest(this.store, session.id, url, (id) => this.turns?.dropDone(id));
+    if (addedPullRequest)
+      endDoneForPullRequest(this.store, session.id, (id) => this.turns?.dropDone(id));
     if (payload.tool_name === 'Write') this.collectWrittenFile(session, payload.tool_input);
   }
 
@@ -726,7 +723,7 @@ export function collectTranscriptReplies(
   agent = session.usesCodex ? 'codex' : session.agent,
 ): number {
   if (!session.transcriptPath) return 0;
-  const waiting = store.threadsAwaitingAgent(session.id);
+  const waiting = store.requestsAwaitingAgent(session.id);
   if (waiting.length === 0) return 0;
   const entries = transcriptEntries(session.transcriptPath, undefined, agent);
   const last = entries.findLastIndex((entry) => entry.role === 'user');
@@ -738,13 +735,14 @@ export function collectTranscriptReplies(
   });
   if (turn) reached.set(turn.commentId, { at: turn.at, from: 0, during: false });
   let answers = 0;
-  for (const thread of waiting) {
-    const comment = reached.get(thread.id);
-    const asked = thread.messages.at(-1)!.at;
+  for (const request of waiting) {
+    const commentId = request.privateReplyPending ? -request.id : request.threadId;
+    const comment = reached.get(commentId);
+    const asked = request.at;
     // The agent did not see a later message of the thread that still waits.
     if (!comment || comment.at < asked) continue;
     // The text after a comment that came during the turn can be about the prompt of the turn.
-    const names = new RegExp(`\\bcomment #?${thread.id}\\b`, 'i');
+    const names = new RegExp(`\\bcomment #?${commentId}\\b`, 'i');
     const answer = entries
       .slice(comment.from)
       .findLast(
@@ -754,13 +752,15 @@ export function collectTranscriptReplies(
           (!comment.during || names.test(entry.text)),
       );
     if (!answer) continue;
-    store.addMessage({
-      threadId: thread.id,
-      author: 'agent',
+    store.addAgentReply(commentId, {
+      threadId: request.threadId,
       authorName: agent === 'codex' ? 'Codex' : 'Claude',
       body: answer.text,
       at: answer.at,
       fromTranscript: true,
+      quoteId:
+        request.quoteId ??
+        lastHostText(store.getThread(request.threadId)!.messages, request.id)?.id,
     });
     answers += 1;
   }

@@ -15,7 +15,7 @@ import { readRegularFile, readRegularFileAsync } from '../fs/regular-file.ts';
 import { detectFormat, parseCoverage } from '../coverage/parse.ts';
 import { addedLines } from '../git/diff-parser.ts';
 import { gitEntryAbove, repoFiles } from '../git/git.ts';
-import type { PullRequestState } from '../hosts/code-host.ts';
+import type { PullRequestHead } from '../hosts/code-host.ts';
 import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../notifier.ts';
 import { PROMPT_LIMIT_BYTES, type SessionService } from '../sessions/session-service.ts';
 import type { ThreadService } from '../sessions/thread-service.ts';
@@ -46,10 +46,10 @@ export interface McpToolsOptions {
   /** Drops the "done" choice that the turn of the session recorded. */
   dropDone?: (sessionId: string) => void;
   /**
-   * The states that the code hosts give now for the open pull requests of the session, by URL.
+   * The states that the code hosts give now for the unmerged pull requests of the session, by URL.
    * The check of "done" uses the stored state of a pull request without an entry.
    */
-  pullRequestStates?: (sessionId: string) => Promise<Map<string, PullRequestState>>;
+  pullRequestStates?: (sessionId: string) => Promise<Map<string, PullRequestHead>>;
   /**
    * Stores the proposals of a review session in order with the other changes of its review.
    * Without it, `propose_review_comments` stores them at once.
@@ -236,8 +236,7 @@ export class McpTools {
   }
 
   /**
-   * Stores the report of end_turn "done", unless open work that no left_out item refers to
-   * remains. The refusal names each such item with the text that refers_to takes.
+   * Stores the report once all pull requests have merged and the report accounts for other open work.
    */
   private async markDone(
     session: SessionRecord,
@@ -292,25 +291,25 @@ export class McpTools {
     const missing = [current.cwd, ...current.workspaces].filter((dir) => !existsSync(dir));
     const states = this.currentStates(session.id);
     return {
-      blockers: await findDoneBlockers(this.store, current, roots, missing, states),
+      blockers: await findDoneBlockers(this.store, this.changes, current, roots, missing, states),
       current,
     };
   }
 
   /**
-   * The states of the open pull requests of the session now: an agent often ends its turn right
+   * The states of the unmerged pull requests of the session now: an agent often ends its turn right
    * after a merge, before the next poll. Empty when the code hosts do not answer in time.
    * Never rejects.
    */
-  private async currentStates(sessionId: string): Promise<Map<string, PullRequestState>> {
+  private async currentStates(sessionId: string): Promise<Map<string, PullRequestHead>> {
     let timer: NodeJS.Timeout | undefined;
-    const late = new Promise<Map<string, PullRequestState>>((resolve) => {
+    const late = new Promise<Map<string, PullRequestHead>>((resolve) => {
       timer = setTimeout(() => resolve(new Map()), STATES_MS);
       timer.unref();
     });
     const states = this.pullRequestStates(sessionId).catch((error: Error) => {
       process.stderr.write(`read of pull request states failed: ${error.message}\n`);
-      return new Map<string, PullRequestState>();
+      return new Map<string, PullRequestHead>();
     });
     return Promise.race([states, late]).finally(() => clearTimeout(timer));
   }
@@ -362,9 +361,10 @@ export class McpTools {
       throw new RpcError(
         [
           'The work is not done:',
-          ...open.map(
-            (blocker) =>
-              `- ${blocker.why} Finish it, or list it under left_out with refers_to "${blocker.key}".`,
+          ...open.map((blocker) =>
+            blocker.requiredAction
+              ? `- ${blocker.why} ${blocker.requiredAction}`
+              : `- ${blocker.why} Finish it, or list it under left_out with refers_to "${blocker.key}".`,
           ),
         ].join('\n'),
         'invalid',
@@ -735,7 +735,7 @@ export class McpTools {
       created &&
       args.kind === 'pr' &&
       args.url &&
-      endDoneForPullRequest(this.store, session.id, args.url, (id) => this.dropDone(id))
+      endDoneForPullRequest(this.store, session.id, (id) => this.dropDone(id))
     )
       this.notifier.changed('sessions');
     overviewChanged(this.notifier, this.store, session.id);
@@ -762,7 +762,7 @@ export class McpTools {
     const ids = new Set(args.artifacts.map((name) => find(name)!.id));
     this.store.setArtifactRequest(session.id, [...ids], args.note ?? null);
     this.notifier.changed('overview', session.id);
-    return 'The owner sees the artifacts marked, until their next message.';
+    return 'The artifacts stay marked until the owner marks the request as read or you replace it.';
   }
 
   private replyToComment(

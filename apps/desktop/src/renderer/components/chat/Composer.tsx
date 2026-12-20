@@ -1,17 +1,7 @@
-import {
-  useCallback,
-  createContext,
-  useContext,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type ReactNode,
-} from 'react';
+import { useCallback, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Icon } from '../Icon.tsx';
 import { DraftSpeech } from '../../features/speech/DraftSpeech.tsx';
 import styles from './Chat.module.css';
-
-export const ComposerActiveContext = createContext(true);
 
 interface ComposerProps {
   active?: boolean;
@@ -66,7 +56,7 @@ export function Composer({
   };
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const visible = useContext(ComposerActiveContext);
+  const field = useRef<HTMLTextAreaElement>(null);
   const [dictating, setDictating] = useState(false);
   const busyChanged = useCallback(
     (busy: boolean) => {
@@ -106,6 +96,7 @@ export function Composer({
     <div data-composer className={styles.composer}>
       <div className={styles.field}>
         <textarea
+          ref={field}
           rows={1}
           value={text}
           placeholder={placeholder}
@@ -115,14 +106,8 @@ export function Composer({
           onKeyDown={onKeyDown}
         />
         <div className={styles.tools}>
-          {active && visible && (
-            <DraftSpeech
-              cancelClassName={styles.cancel!}
-              onBusy={busyChanged}
-              onTranscript={(words) =>
-                setText(text + (text && !/\s$/.test(text) ? ' ' : '') + words)
-              }
-            />
+          {active && (
+            <DraftSpeech cancelClassName={styles.cancel!} field={field} onBusy={busyChanged} />
           )}
           <button
             type="button"

@@ -33,6 +33,7 @@ describe('defaultShortcuts', () => {
       shell: 'Ctrl+`',
       closeShell: 'Mod+Shift+W',
       phases: 'Mod+Shift+P',
+      back: 'Shift+Backspace',
       prevSession: 'Alt+ArrowUp',
       nextSession: 'Alt+ArrowDown',
       editor: 'Mod+Shift+E',

@@ -7,7 +7,6 @@ import type {
   DiffFile,
   FileLocation,
   FileRole,
-  PullRequestStatus,
   TestLink,
   Workspace,
 } from '@sessionhub/protocol';
@@ -19,6 +18,9 @@ import { worktreeMaker } from '../worktrees/git-worktrees.ts';
 import { addedLines, parseDiff, untrackedFileDiff } from '../git/diff-parser.ts';
 import {
   currentBranch,
+  headCommit,
+  mergeBase,
+  diffCommitsText,
   diffText,
   filesOnRef,
   generatedByAttributes,
@@ -29,7 +31,7 @@ import {
   untrackedFiles,
   type Base,
 } from '../git/git.ts';
-import { slugOf } from '../hosts/code-host.ts';
+import { slugOf, type PullRequestHead } from '../hosts/code-host.ts';
 import { matchRemote, parsePullRequestUrl } from '../hosts/links.ts';
 import type {
   CoverageRecord,
@@ -117,13 +119,14 @@ export interface PullRequestBase {
 /**
  * The session's pull request for this folder: the one whose branch is the branch of the
  * folder, in the code host repository of the folder, an open one before a merged one.
- * Null when the session has no such pull request, or pull request polling is off.
+ * A fresh merge in `current` can match before the first poll. Null when none matches.
  */
 export async function folderPullRequest(
   store: Store,
   sessionId: string,
   root: string,
-): Promise<{ url: string; number: number; slug: string; pr: PullRequestStatus } | null> {
+  current?: ReadonlyMap<string, PullRequestHead>,
+): Promise<{ url: string; number: number; slug: string; pr: PullRequestHead } | null> {
   const branch = await currentBranch(root);
   if (!branch) return null;
   const repo = matchRemote(await remoteUrl(root));
@@ -134,7 +137,15 @@ export async function folderPullRequest(
     .trackedPullRequests()
     .flatMap((tracked) => {
       const ref = parsePullRequestUrl(tracked.url);
-      const pr = tracked.pr;
+      const fresh = current?.get(tracked.url);
+      const pr =
+        fresh?.state === 'merged'
+          ? {
+              ...fresh,
+              headRefName: fresh.headRefName ?? tracked.pr?.headRefName ?? null,
+              baseRefName: fresh.baseRefName ?? tracked.pr?.baseRefName ?? null,
+            }
+          : tracked.pr;
       return tracked.sessionId === sessionId &&
         pr?.headRefName === branch &&
         ref &&
@@ -413,8 +424,86 @@ export class ChangesService {
     if (!isBelow(folder, target)) throw new RpcError('the path leaves the folder', 'invalid');
     const start = await readRegularFileAsync(target, MAX_READ_BYTES);
     if (!start) throw new RpcError(`cannot read ${path}`, 'not_found');
-    if (start.truncated) throw new RpcError(`${path} is too large to show`, 'invalid');
+    if (start.truncated) throw new RpcError(`${path} is too large to show`, 'too_large');
     return start.bytes.toString('utf8');
+  }
+
+  /** A dirty checkout still needs a base, but its edits are reported separately. */
+  async committedWork(
+    sessionId: string,
+    root: string,
+    current: ReadonlyMap<string, PullRequestHead>,
+    dirty: boolean,
+  ): Promise<'clear' | 'outstanding' | 'unknown-base' | 'dirty'> {
+    const found = await folderPullRequest(this.store, sessionId, root, current);
+    const latest = found?.pr;
+    const tracked = latest?.state === 'merged' ? latest.headRefOid : null;
+    let baseline: string | null = null;
+    if (tracked && /^[0-9a-f]{40,64}$/.test(tracked)) {
+      const head = await headCommit(root);
+      if (tracked === head) return 'clear';
+      if (head && (await mergeBase(root, tracked, head)) === tracked) baseline = tracked;
+    }
+    if (dirty) {
+      if (baseline) return 'dirty';
+      const base = await resolveBase(
+        root,
+        found?.pr.baseRefName,
+        found && this.mirrors ? { mirrors: this.mirrors, slug: found.slug } : null,
+      );
+      return !base.ref && base.commit ? 'unknown-base' : 'dirty';
+    }
+    const { base, files, landed } = await this.comparison(
+      root,
+      found,
+      true,
+      baseline,
+      latest?.mergeCommitOid,
+    );
+    if (!base.ref && base.commit && !baseline) return 'unknown-base';
+    return files.some((file) => !landed.has(file.path)) ? 'outstanding' : 'clear';
+  }
+
+  private async comparison(
+    root: string,
+    found: Awaited<ReturnType<typeof folderPullRequest>>,
+    committed = false,
+    baseline: string | null = null,
+    mergeCommit: string | null = null,
+  ) {
+    const prBase = found?.pr.baseRefName;
+    const { base, files: all } = await this.workspaceDiff(
+      root,
+      found && prBase ? { branch: prBase, slug: found.slug } : null,
+    );
+    // A squash merge leaves the old merge base behind. A later revert can match it exactly.
+    const boundary = mergeCommit ?? baseline;
+    const afterSquash =
+      baseline &&
+      (!boundary ||
+        !/^[0-9a-f]{40,64}$/.test(boundary) ||
+        !base.ref ||
+        !base.commit ||
+        (await mergeBase(root, boundary, base.commit)) !== boundary)
+        ? baseline
+        : null;
+    const files = afterSquash
+      ? parseDiff((await diffCommitsText(root, afterSquash, 'HEAD')).text)
+      : all;
+    const landed = base.tip
+      ? await filesOnRef(
+          root,
+          base.tip,
+          files,
+          base.mirror,
+          afterSquash ? mergeCommit : base.commit,
+          {
+            committed,
+            afterSquash,
+          },
+        ).catch(() => new Set<string>())
+      : new Set<string>();
+    return { base, files, landed };
   }
 
   private async workspace(ref: RootRef): Promise<Workspace> {
@@ -435,16 +524,7 @@ export class ChangesService {
       };
     }
     const found = await folderPullRequest(this.store, ref.sessionId, ref.root);
-    const prBase = found?.pr.baseRefName;
-    const { base, files } = await this.workspaceDiff(
-      ref.root,
-      found && prBase ? { branch: prBase, slug: found.slug } : null,
-    );
-    const landed = base.tip
-      ? await filesOnRef(ref.root, base.tip, files, base.mirror, base.commit).catch(
-          () => new Set<string>(),
-        )
-      : new Set<string>();
+    const { base, files, landed } = await this.comparison(ref.root, found);
     const generated = await generatedByAttributes(
       ref.root,
       files.map((file) => file.path),

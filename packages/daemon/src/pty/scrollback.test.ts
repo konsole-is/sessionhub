@@ -35,6 +35,22 @@ describe('Scrollback', () => {
     expect(scrollback.text()).toBe('one\r\ntwothree\r\n');
   });
 
+  it('replays a screen switch split at the cut without repeating the retained text', () => {
+    const scrollback = new Scrollback(9);
+    scrollback.append('old\x1b[?10');
+    scrollback.append('49houtput');
+    expect(scrollback.replay()).toBe('\x1b[?1049houtput');
+    expect(scrollback.text()).toBe('49houtput');
+  });
+
+  it('restores only the last mouse protocol and clears modes on terminal reset', () => {
+    const scrollback = new Scrollback(6);
+    scrollback.append('\x1b[?1000;1006h\x1b[?1003h\noutput');
+    expect(scrollback.replay()).toBe('\x1b[?1003h\x1b[?1006houtput');
+    scrollback.append('\x1bccleared');
+    expect(scrollback.replay()).toBe('leared');
+  });
+
   it('gives the last lines of the screen without escape sequences', () => {
     const scrollback = new Scrollback();
     scrollback.append('\x1b[32mfirst\x1b[0m\r\nsecond\r\n\x1b[1mDo you want to proceed?\x1b[0m');

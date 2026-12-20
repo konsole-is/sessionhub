@@ -116,7 +116,12 @@ function StepRow({
     : undefined;
   const name = `"${step.title}"`;
   return (
-    <li className={`${overview.phase} ${styles.step}`} data-state={step.state} data-plan-step>
+    <li
+      className={`${overview.phase} ${styles.step}`}
+      data-state={step.state}
+      data-step-id={step.id}
+      data-plan-step
+    >
       <span className={overview.phaseMark} aria-hidden="true" />
       <div className={overview.phaseBody}>
         {renaming ? (

@@ -28,6 +28,40 @@ const openSection = async (user: ReturnType<typeof userEvent.setup>, name: strin
   user.click(await findTab(name));
 
 describe('SettingsView', () => {
+  it('keeps Claude configuration folders in Agents and out of General', async () => {
+    const { user, saveConfig } = setup();
+    await findTab('General');
+    const folders = { name: 'Claude configuration folders' };
+    expect(screen.queryByRole('group', folders)).not.toBeInTheDocument();
+    await openSection(user, 'Agents');
+    const claude = within(screen.getByRole('group', folders));
+    await user.type(claude.getByRole('textbox', { name: 'New folder' }), '~/work-claude{Enter}');
+    expect(savedConfig(saveConfig).claudeConfigDirs).toEqual(['~/.claude', '~/work-claude']);
+  });
+
+  it('keeps Agents usable when an older daemon omits Codex folders', async () => {
+    const older = config();
+    Reflect.deleteProperty(older, 'codexConfigDirs');
+    const { user } = setup(older);
+    await openSection(user, 'Agents');
+    expect(screen.getByRole('group', { name: 'Claude configuration folders' })).toBeVisible();
+    expect(screen.queryByRole('group', { name: 'Extra Codex configuration folders' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Codex' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Claude Code' })).toBeVisible();
+  });
+
+  it('adds and removes extra Codex folders independently of Claude folders', async () => {
+    const { user, saveConfig } = setup();
+    await openSection(user, 'Agents');
+    expect(screen.getByRole('link', { name: 'Codex' })).toHaveAttribute('href', '#settings-codex');
+    const codex = within(screen.getByRole('group', { name: 'Extra Codex configuration folders' }));
+    await user.type(codex.getByRole('textbox', { name: 'New folder' }), '~/.codex-work{Enter}');
+    expect(savedConfig(saveConfig).codexConfigDirs).toEqual(['~/.codex-work']);
+    expect(savedConfig(saveConfig).claudeConfigDirs).toEqual(['~/.claude']);
+    await user.click(await codex.findByRole('button', { name: 'Remove ~/.codex-work' }));
+    expect(savedConfig(saveConfig).codexConfigDirs).toEqual([]);
+  });
+
   it('puts the focus on its heading when it opens', async () => {
     setup();
     expect(await screen.findByRole('heading', { name: 'Settings' })).toHaveFocus();

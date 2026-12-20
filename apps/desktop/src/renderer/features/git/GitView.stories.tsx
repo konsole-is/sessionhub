@@ -188,6 +188,7 @@ const mixedItem = prItem(221, {
       author: reviewer,
       at: 1_150,
       question: QUESTION,
+      discussion: true,
     },
   ],
   autoFixed: [{ id: 'C1', threadId: 'T1', at: 1_100 }],

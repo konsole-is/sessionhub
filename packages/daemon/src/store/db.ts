@@ -350,6 +350,29 @@ const migrations: string[] = [
     at INTEGER NOT NULL
   );`,
   `ALTER TABLE sessions ADD COLUMN uses_codex INTEGER;`,
+  `ALTER TABLE messages ADD COLUMN quote_id INTEGER;
+  ALTER TABLE messages ADD COLUMN private_reply_pending INTEGER;
+  CREATE TABLE host_discussions (
+    key TEXT NOT NULL,
+    ref TEXT NOT NULL,
+    opened_at INTEGER NOT NULL,
+    PRIMARY KEY (key, ref)
+  );
+  -- An older client closed a question by marking the entry read. On a review
+  -- thread the mark belongs to the last comment.
+  INSERT INTO host_discussions (key, ref, opened_at)
+    SELECT q.key, q.ref, q.asked_at FROM host_questions q
+    LEFT JOIN host_items i ON i.key = q.key
+    WHERE NOT EXISTS (
+      SELECT 1 FROM host_item_marks m
+      WHERE m.key = q.key AND m.read_at >= q.asked_at
+        AND m.entry_id = COALESCE((
+          SELECT json_extract(t.value, '$.comments[#-1].id')
+          FROM json_each(i.detail, '$.threads') t
+          WHERE json_extract(t.value, '$.id') = q.ref
+        ), q.ref)
+    );
+  DELETE FROM host_questions WHERE (key, ref) NOT IN (SELECT key, ref FROM host_discussions);`,
 ];
 
 export type Database = DatabaseSync;

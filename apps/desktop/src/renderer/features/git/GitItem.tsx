@@ -3,6 +3,7 @@ import type { HostItem, HostItemLink, Thread } from '@sessionhub/protocol';
 import { bridge, request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
+import { afterDialogs } from '../../components/Dialog.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { when } from '../../components/format.ts';
 import { Icon } from '../../components/Icon.tsx';
@@ -12,7 +13,7 @@ import { AutoFixNote, SessionChat, askedThread } from './SessionChat.tsx';
 import { Conversation } from './Conversation.tsx';
 import { CountBadge } from './CountBadge.tsx';
 import { conversationEntryId, type GitTarget } from './target.ts';
-import type { ConversationFilter } from './conversation.ts';
+import { conversation, type ConversationFilter } from './conversation.ts';
 import {
   actionRows,
   banner,
@@ -38,8 +39,16 @@ export function GitItem({
   onShowSession,
   threads,
   target,
+  chosen,
+  conversationFilter,
+  onTab,
+  onFilter,
 }: {
   agent: string | undefined;
+  chosen: ItemTab;
+  conversationFilter: ConversationFilter;
+  onTab: (tab: ItemTab, filter?: ConversationFilter) => void;
+  onFilter: (filter: ConversationFilter) => void;
   item: HostItem;
   /** The session that the item comes from, when it is not the session of the tab. */
   source?: { id: string; title: string } | null;
@@ -58,33 +67,48 @@ export function GitItem({
 }) {
   const prefix = useId();
   const tabs = itemTabs(item);
-  const [chosen, setChosen] = useState<ItemTab>('summary');
-  const [conversationFilter, setConversationFilter] = useState<ConversationFilter>('all');
-  // A new target opens its tab once; the owner can move away after that.
-  const [opened, setOpened] = useState<number | null>(null);
-  if (target && target.nonce !== opened) {
-    setOpened(target.nonce);
-    if (target.entry) {
-      setConversationFilter('all');
-      setChosen(target.entry.kind === 'conflict' ? 'conflicts' : 'conversation');
-    }
-  }
+  const tab = tabs.includes(chosen) ? chosen : 'summary';
+  const targetEntry = target?.entry;
+  const missing =
+    targetEntry &&
+    (targetEntry.kind === 'conflict'
+      ? chosen === 'conflicts' && !tabs.includes('conflicts')
+      : chosen === 'conversation' &&
+        !conversation(item).some(
+          (e) =>
+            e.id === conversationEntryId(targetEntry) &&
+            (e.kind !== 'thread' || e.thread.comments.some((c) => c.id === targetEntry.id)),
+        ));
   const root = useRef<HTMLElement>(null);
+  const unavailable = useRef<HTMLParagraphElement>(null);
+  const handled = useRef<GitTarget | null>(null);
   useEffect(() => {
     const shown = target?.entry;
-    if (!shown || shown.kind === 'conflict') return;
-    const id = conversationEntryId(shown);
-    const entry = [...(root.current?.querySelectorAll<HTMLElement>('[data-entry]') ?? [])].find(
-      (element) => element.dataset.entry === id,
-    );
-    entry?.scrollIntoView?.({ block: 'center' });
-    entry?.focus();
-  }, [target]);
-  const openTab = (next: ItemTab, filter?: ConversationFilter) => {
-    if (filter) setConversationFilter(filter);
-    setChosen(next);
-  };
-  const tab = tabs.includes(chosen) ? chosen : 'summary';
+    if (!shown || handled.current === target) return;
+    return afterDialogs(() => {
+      handled.current = target;
+      if (missing) {
+        unavailable.current?.focus();
+        return;
+      }
+      if (tab !== (shown.kind === 'conflict' ? 'conflicts' : 'conversation')) return;
+      const id = conversationEntryId(shown);
+      const entry = [...(root.current?.querySelectorAll<HTMLElement>('[data-entry]') ?? [])].find(
+        (element) => element.dataset.entry === id,
+      );
+      if (!entry) return;
+      const destination =
+        shown.kind === 'thread'
+          ? [...entry.querySelectorAll<HTMLElement>('[data-reply]')].find(
+              (reply) => reply.dataset.reply === shown.id,
+            )
+          : entry;
+      if (!destination) return;
+      destination.scrollIntoView?.({ block: 'center' });
+      destination.focus();
+      target.onOpened?.();
+    });
+  }, [target, tab, missing]);
   const notice = banner(item);
   const state = itemState(item);
   const links = item.pullRequest?.issues ?? [];
@@ -100,12 +124,17 @@ export function GitItem({
     const next = step(event, index, tabs.length, 'ArrowLeft', 'ArrowRight');
     if (next === null) return;
     event.preventDefault();
-    setChosen(tabs[next]!);
+    onTab(tabs[next]!);
     document.getElementById(`${prefix}-${tabs[next]}`)?.focus();
   };
 
   return (
     <article ref={root} className={styles.item}>
+      {missing && (
+        <p ref={unavailable} tabIndex={-1} role="status" className={styles.banner}>
+          This entry is no longer available.
+        </p>
+      )}
       {notice && (
         <p className={styles.banner} data-tone={notice.tone} role="status">
           {notice.text}
@@ -178,7 +207,7 @@ export function GitItem({
             aria-selected={tab === id}
             aria-controls={`${prefix}-panel`}
             tabIndex={tab === id ? 0 : -1}
-            onClick={() => setChosen(id)}
+            onClick={() => onTab(id)}
             onKeyDown={(event) => onTabKey(event, index)}
           >
             {itemTabLabels[id]}
@@ -189,10 +218,12 @@ export function GitItem({
       <section
         id={`${prefix}-panel`}
         role="tabpanel"
+        data-entry={tab === 'conflicts' ? 'conflict' : undefined}
+        tabIndex={tab === 'conflicts' ? -1 : undefined}
         aria-labelledby={`${prefix}-${tab}`}
         data-part
       >
-        {tab === 'summary' && <Summary item={item} onTab={openTab} />}
+        {tab === 'summary' && <Summary item={item} onTab={onTab} />}
         {tab === 'conversation' && (
           <Conversation
             agent={agent}
@@ -201,7 +232,7 @@ export function GitItem({
             filter={conversationFilter}
             sessionId={sessionId}
             threads={threads}
-            onFilter={setConversationFilter}
+            onFilter={onFilter}
             {...(onOpenInChanges ? { onOpenInChanges } : {})}
           />
         )}
@@ -334,12 +365,14 @@ function Conflicts({
   return (
     <div className={styles.panel}>
       <AutoFixNote thread={thread} />
-      <p>
-        {item.pullRequest?.headRefName} conflicts with {item.pullRequest?.baseRefName}.{' '}
-        {files
-          ? 'These files have conflicts:'
-          : `${item.hostName} does not say which files have conflicts. Merge ${item.pullRequest?.baseRefName} into the branch to see them.`}
-      </p>
+      {item.pullRequest?.mergeable === 'conflicting' && (
+        <p>
+          {item.pullRequest?.headRefName} conflicts with {item.pullRequest?.baseRefName}.{' '}
+          {files
+            ? 'These files have conflicts:'
+            : `${item.hostName} does not say which files have conflicts. Merge ${item.pullRequest?.baseRefName} into the branch to see them.`}
+        </p>
+      )}
       {files && (
         <ul className={styles.files}>
           {files.map((file) => (
@@ -352,6 +385,7 @@ function Conflicts({
         sessionId={sessionId}
         entry={entry}
         thread={thread}
+        discussion={waiting?.discussion ?? false}
         question={waiting?.question ?? null}
         waitingId={waiting?.id ?? null}
       />

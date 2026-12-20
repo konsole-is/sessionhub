@@ -28,6 +28,7 @@ const actionLabels: Record<ActionId, string> = {
   phases: 'Show the next tab beside the agent terminal',
   nextShellTab: 'Next shell tab in a row',
   prevShellTab: 'Previous shell tab in a row',
+  back: 'Back',
   prevSession: 'Previous session',
   nextSession: 'Next session',
   editor: 'Open the session in the editor',
@@ -206,7 +207,8 @@ export function ShortcutsSection({
       )}
       <table className={styles.table}>
         <caption>
-          Shortcuts. The terminal does not get these keys, also when it has the focus.
+          Shortcuts. The terminal does not get these keys, except Back. Back also leaves text fields
+          alone.
         </caption>
         <tbody>{(Object.keys(actionLabels) as ActionId[]).map(row)}</tbody>
       </table>

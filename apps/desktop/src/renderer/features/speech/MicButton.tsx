@@ -1,7 +1,6 @@
 import { IconButton } from '../../components/Button.tsx';
 import { Icon } from '../../components/Icon.tsx';
-import { useShortcuts } from '../../keys/useShortcuts.ts';
-import { useSpeech, type SpeechView } from './useSpeech.tsx';
+import { type SpeechTarget, useSpeech, type SpeechView } from './useSpeech.tsx';
 import styles from './Speech.module.css';
 
 type ButtonState = 'idle' | 'downloading' | 'listening' | 'transcribing';
@@ -19,36 +18,26 @@ function buttonState(view: SpeechView): ButtonState {
   }
 }
 
-/**
- * The microphone button for one draft or terminal. A click starts
- * listening, and the next click stops it. It shows the state of a run of that draft or terminal only.
- */
-export function MicButton({
-  sessionId,
-  onTranscript,
-}: {
-  sessionId: string;
-  onTranscript?: (text: string) => void;
-}) {
+export function MicButton({ target, shortcut }: { target: SpeechTarget; shortcut?: string }) {
   const speech = useSpeech();
-  const shortcut = useShortcuts().label('pushToTalk');
   if (!speech) return null;
-  const state = speech.sessionId === sessionId ? buttonState(speech.view) : 'idle';
+  const state = speech.target === target ? buttonState(speech.view) : 'idle';
   const open = state === 'listening' || state === 'downloading';
+  const busy = speech.view.phase !== 'idle' && speech.view.phase !== 'error';
+  const otherDraft =
+    speech.target !== target &&
+    (typeof target === 'function' || typeof speech.target === 'function');
   const label = open ? 'Stop listening' : 'Start listening';
   return (
     <IconButton
       label={label}
-      title={shortcut && !onTranscript ? `${label} (${shortcut})` : label}
+      disabled={busy && (otherDraft || state === 'transcribing')}
+      title={shortcut ? `${label} (${shortcut})` : label}
       aria-pressed={open}
       data-state={state}
       className={styles.mic}
-      // Keep focus in the terminal or draft so Enter still sends the prompt.
       onMouseDown={(event) => event.preventDefault()}
-      onClick={() => {
-        if (onTranscript) speech.talk({ kind: 'click' }, sessionId, onTranscript);
-        else speech.talk({ kind: 'click' }, sessionId);
-      }}
+      onClick={() => void speech.talk({ kind: 'click' }, target)}
     >
       <Icon name="mic" size={14} />
     </IconButton>

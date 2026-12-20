@@ -91,6 +91,7 @@
   border-color: var(--accent);
 }
 .field textarea {
+  min-width: 0;
   flex: 1;
   field-sizing: content;
   min-width: 0;

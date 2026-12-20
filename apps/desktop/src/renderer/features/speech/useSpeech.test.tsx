@@ -1,17 +1,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultConfig, type Session, type Terminal } from '@sessionhub/protocol';
 import { keys } from '../../api/queries.ts';
 import { installBridge } from '../../test/bridge.ts';
 import { session } from '../../test/fixtures.ts';
-import { renderWithQueries } from '../../test/render.tsx';
-import { DraftSpeech } from './DraftSpeech.tsx';
 import { NOT_SENT_MESSAGE, NO_AGENT_MESSAGE } from './errors.ts';
-import { MicButton } from './MicButton.tsx';
 import { openRecorder } from './recorder.ts';
-import { SpeechContext, useSpeechController, WAVE_BARS } from './useSpeech.tsx';
+import { useSpeechController, WAVE_BARS } from './useSpeech.tsx';
 
 vi.mock('./recorder.ts', () => ({ openRecorder: vi.fn() }));
 
@@ -171,6 +168,25 @@ describe('useSpeechController', () => {
     expect(s.hook.result.current.view).toEqual({ phase: 'transcribing', levels: [0, 0.7] });
   });
 
+  it('closes a late draft recorder without cancelling the next recording', async () => {
+    const s = setup();
+    const draft = vi.fn();
+    const closed = vi.fn();
+    const opening = Promise.withResolvers<{ close: () => void }>();
+    vi.mocked(openRecorder).mockReturnValueOnce(opening.promise);
+    act(() => void s.hook.result.current.talk({ kind: 'click' }, draft));
+    await waitFor(() => expect(s.speech.speech.start).toHaveBeenCalled());
+    await act(async () => s.speech.ready());
+    act(() => s.hook.result.current.cancelDraft(draft));
+    s.speech.speech.start.mockClear();
+    await listen(s);
+    s.speech.speech.cancel.mockClear();
+    await act(async () => opening.resolve({ close: closed }));
+    expect(closed).toHaveBeenCalled();
+    expect(s.speech.speech.cancel).not.toHaveBeenCalled();
+    expect(s.hook.result.current.view.phase).toBe('listening');
+  });
+
   it('cancels and types nothing on a stop before the first audio', async () => {
     const s = setup();
     await openMicrophone(s);
@@ -189,7 +205,7 @@ describe('useSpeechController', () => {
     await waitFor(() => expect(recorder).not.toBeNull());
     block();
     expect(s.hook.result.current.view.phase).toBe('listening');
-    expect(s.hook.result.current.sessionId).toBe('s1');
+    expect(s.hook.result.current.target).toBe('s1');
     // The owner shows s2 and clicks its button, which stops the run.
     act(() => void s.hook.result.current.talk({ kind: 'click' }, 's2'));
     expect(s.speech.speech.stop).toHaveBeenCalled();
@@ -238,7 +254,7 @@ describe('useSpeechController', () => {
       phase: 'error',
       message: 'Speech to text stopped. Try again.',
     });
-    expect(s.hook.result.current.sessionId).toBe('s1');
+    expect(s.hook.result.current.target).toBe('s1');
   });
 
   it('starts again after an error', async () => {
@@ -403,80 +419,5 @@ describe('useSpeechController', () => {
     s.hook.unmount();
     expect(recorder!.close).toHaveBeenCalled();
     expect(s.speech.speech.cancel).toHaveBeenCalled();
-  });
-});
-
-describe('draft dictation', () => {
-  const startDraft = async () => {
-    const bridge = installBridge({ 'config.get': () => defaultConfig() });
-    const transcript = vi.fn();
-    const busy = vi.fn();
-    function WindowWithDraft({ draft }: { draft: string }) {
-      const speech = useSpeechController();
-      return (
-        <SpeechContext value={speech}>
-          <div data-composer="">
-            <textarea aria-label="Draft" />
-            <DraftSpeech key={draft} onTranscript={transcript} onBusy={busy} />
-          </div>
-          <MicButton sessionId="s1" />
-        </SpeechContext>
-      );
-    }
-    const { rerender } = renderWithQueries(<WindowWithDraft draft="private" />);
-    const composer = screen.getByRole('textbox').closest<HTMLElement>('[data-composer]')!;
-    fireEvent.click(within(composer).getByRole('button', { name: 'Start listening' }));
-    await waitFor(() => expect(bridge.speech.speech.start).toHaveBeenCalled());
-    await act(async () => bridge.speech.ready());
-    block(0.5);
-    const stop = () => fireEvent.click(screen.getByRole('button', { name: 'Stop listening' }));
-    const switchDraft = () => rerender(<WindowWithDraft draft="public" />);
-    return { ...bridge, transcript, busy, stop, switchDraft };
-  };
-
-  it('delivers the cleaned text once without opening or writing a terminal', async () => {
-    const s = await startDraft();
-    expect(screen.getByRole('meter')).toHaveAttribute('aria-valuenow', '50');
-    expect(s.busy).toHaveBeenLastCalledWith(true);
-    s.stop();
-    expect(s.busy).toHaveBeenLastCalledWith(true);
-    act(() => {
-      s.speech.emit({ type: 'final', text: 'Um, looks good\n' });
-      s.speech.emit({ type: 'final', text: 'duplicate' });
-    });
-    expect(s.transcript.mock.calls).toEqual([['looks good']]);
-    expect(s.request.mock.calls.some(([method]) => method.startsWith('terminals.'))).toBe(false);
-    expect(s.busy).toHaveBeenLastCalledWith(false);
-  });
-
-  it('discards late text when the draft closes', async () => {
-    const s = await startDraft();
-    s.stop();
-    s.switchDraft();
-    act(() => s.speech.emit({ type: 'final', text: 'late' }));
-    expect(s.transcript).not.toHaveBeenCalled();
-    expect(s.speech.speech.cancel).toHaveBeenCalled();
-    expect(s.busy).toHaveBeenLastCalledWith(false);
-  });
-
-  it('keeps listening when another microphone is clicked', async () => {
-    await startDraft();
-    fireEvent.click(screen.getByRole('button', { name: 'Start listening' }));
-    expect(screen.getByRole('status')).toHaveTextContent('Listening');
-  });
-
-  it('cancels dictation when Escape is pressed inside the draft', async () => {
-    const s = await startDraft();
-    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' });
-    expect(recorder!.close).toHaveBeenCalled();
-    expect(s.busy).toHaveBeenLastCalledWith(false);
-  });
-
-  it('closes the microphone when cancelled from the draft', async () => {
-    const s = await startDraft();
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel dictation' }));
-    expect(recorder!.close).toHaveBeenCalled();
-    expect(s.busy).toHaveBeenLastCalledWith(false);
-    expect(s.transcript).not.toHaveBeenCalled();
   });
 });

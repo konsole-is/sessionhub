@@ -1,9 +1,10 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import type { ChangesService } from '../changes/changes-service.ts';
 import { gitRecords, uncommittedFilesOrFail } from '../git/git.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { isBelow, realPath } from '../fs/folders.ts';
-import type { PullRequestState } from '../hosts/code-host.ts';
+import type { PullRequestHead } from '../hosts/code-host.ts';
 
 /**
  * How long git may take for one folder. The MCP client gives up on a call after 120
@@ -16,7 +17,8 @@ const UNTITLED = '(untitled)';
 
 /** Open work that keeps a session from saying with end_turn that its work is done. */
 export interface DoneBlocker {
-  /** The text that a left_out item gives as refers_to to account for this work. */
+  requiredAction?: string;
+  /** The key for this work. Items with a required action cannot be left out. */
   key: string;
   /** What is open, in one sentence. */
   why: string;
@@ -25,19 +27,20 @@ export interface DoneBlocker {
 /**
  * The open work of a session: each phase and step of its last status report that is not
  * done; each git folder of its own, and each initialized submodule in it at any depth, with
- * uncommitted files or with a git status that sessionhub could not read;
- * each folder in the list `missing`; and each of its pull requests that is open, a draft, or
- * of a state that sessionhub did not read yet. `gitRoots` gives the git folders of the
+ * uncommitted files or with a git status that sessionhub could not read. A session's
+ * own checkouts also count when committed changes have yet to land, except in reviews;
+ * each folder in the list `missing`; and each of its pull requests without a confirmed merge. `gitRoots` gives the git folders of the
  * session, without those of its children, and the list `missing` gives the folders of the
  * session that do not exist. The promise `states` gives the states that the code hosts report
  * now, by URL, and must not reject. A pull request without an entry counts with its stored state.
  */
 export async function findDoneBlockers(
   store: Store,
+  changes: ChangesService,
   session: SessionRecord,
   gitRoots: string[],
   missing: string[] = [],
-  states: Promise<ReadonlyMap<string, PullRequestState>> = Promise.resolve(new Map()),
+  states: Promise<ReadonlyMap<string, PullRequestHead>> = Promise.resolve(new Map()),
 ): Promise<DoneBlocker[]> {
   // A submodule can also be a folder of the session: each folder is checked once. The walk
   // goes into the submodules of submodules too.
@@ -50,26 +53,50 @@ export async function findDoneBlockers(
     for (const path of level) seen.add(path);
   }
   const folders = [...seen];
-  const results = await inBatches(folders, (root) =>
-    uncommittedFilesOrFail(root, GIT_TIMEOUT_MS).catch((): string[] | null => null),
-  );
+  const roots = new Set(gitRoots);
+  const results = await inBatches(folders, async (root) => {
+    try {
+      const files = await uncommittedFilesOrFail(root, GIT_TIMEOUT_MS);
+      const committed =
+        roots.has(root) &&
+        !session.review &&
+        (await changes.committedWork(session.id, root, await states, files.length > 0));
+      return { files, committed };
+    } catch {
+      return null;
+    }
+  });
   const items: Item[] = missing.map((dir) => ({
     key: dir,
     why: `The folder ${dir} of the session does not exist anymore.`,
     open: true,
   }));
   folders.forEach((root, index) => {
-    const files = results[index];
-    if (files === null || files === undefined || unreadable.has(root))
+    const result = results[index];
+    if (!result || unreadable.has(root))
       items.push({
         key: root,
         why: `sessionhub could not read the git status of ${root}.`,
         open: true,
       });
-    else if (files.length > 0)
+    else if (result.committed === 'unknown-base')
       items.push({
         key: root,
-        why: `${root} has ${files.length === 1 ? '1 uncommitted file' : `${files.length} uncommitted files`}.`,
+        why: `sessionhub could not identify a base branch for ${root} to check its commits.`,
+        requiredAction:
+          'Fetch the base branch and its history or configure origin/HEAD, then retry.',
+        open: true,
+      });
+    else if (result.committed === 'outstanding')
+      items.push({
+        key: root,
+        why: `${root} has committed changes that have not landed.`,
+        open: true,
+      });
+    else if (result.files.length > 0)
+      items.push({
+        key: root,
+        why: `${root} has ${result.files.length === 1 ? '1 uncommitted file' : `${result.files.length} uncommitted files`}.`,
         open: true,
       });
   });
@@ -81,22 +108,22 @@ export async function findDoneBlockers(
     if (pr.sessionId !== session.id) continue;
     const stored = pr.pr?.state;
     // A poll can store a merge after the code host gave the states.
-    const ended = stored === 'merged' || stored === 'closed';
-    const state = ended ? stored : (current.get(pr.url) ?? stored);
-    if (!state)
+    const state = stored === 'merged' ? stored : (current.get(pr.url)?.state ?? stored);
+    if (state !== 'merged')
       items.push({
         key: pr.url,
-        why: `sessionhub did not read the state of the pull request ${pr.url} yet.`,
+        why: state
+          ? `The pull request ${pr.url} is ${state}.`
+          : `sessionhub did not read the state of the pull request ${pr.url} yet.`,
+        requiredAction: 'It must merge before the session can be done.',
         open: true,
       });
-    else if (state === 'open' || state === 'draft')
-      items.push({ key: pr.url, why: `The pull request ${pr.url} is ${state}.`, open: true });
   }
   // Numbered with the finished items, so that a key does not pass to another item when one
   // of two items with one title finishes.
   return numbered(items)
     .filter((item) => item.open)
-    .map(({ key, why }) => ({ key, why }));
+    .map(({ key, why, requiredAction }) => ({ key, why, requiredAction }));
 }
 
 type Item = DoneBlocker & { open: boolean };
@@ -191,43 +218,23 @@ function numbered<T extends DoneBlocker>(blockers: T[]): T[] {
   });
 }
 
-/**
- * Whether a pull request that the session got after its done report ends the done state:
- * true when the owner did not clear the report and its left_out names no such URL.
- */
-export function pullRequestEndsDone(session: SessionRecord, url: string): boolean {
-  const done = session.done;
-  // A report that the owner cleared stays as the record of the session.
-  if (!done || done.clearedAt !== null || session.state === 'archived') return false;
-  return (
-    unexcused(
-      [{ key: url, why: '' }],
-      done.leftOut.flatMap((item) => item.refersTo ?? []),
-    ).length > 0
-  );
-}
-
-/**
- * Clears the done report of the session, and its done choice with `dropDone`, when
- * `pullRequestEndsDone` says that the pull request at `url` ends it. Returns whether it
- * cleared the report: the caller tells the app.
- */
+/** A newly tracked pull request ends Done unless the owner already cleared or archived it. */
 export function endDoneForPullRequest(
   store: Store,
   sessionId: string,
-  url: string,
   dropDone: (sessionId: string) => void,
 ): boolean {
   const session = store.getSession(sessionId);
-  if (!session || !pullRequestEndsDone(session, url)) return false;
+  if (!session?.done || session.done.clearedAt !== null || session.state === 'archived')
+    return false;
   store.updateSession(sessionId, { done: null });
   dropDone(sessionId);
   return true;
 }
 
-/** The blockers that no `refersTo` names, compared without case and outer spaces. */
+/** Required actions always block Done. Other keys ignore case and outer spaces. */
 export function unexcused(blockers: DoneBlocker[], refersTo: string[]): DoneBlocker[] {
   const plain = (text: string) => text.trim().toLowerCase();
   const named = new Set(refersTo.map(plain));
-  return blockers.filter((blocker) => !named.has(plain(blocker.key)));
+  return blockers.filter((blocker) => blocker.requiredAction || !named.has(plain(blocker.key)));
 }

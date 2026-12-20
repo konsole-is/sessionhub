@@ -54,8 +54,8 @@ export function Conversation({
   threads,
 }: {
   item: HostItem;
-  agent: string | undefined;
-  target: GitTarget | null;
+  agent?: string | undefined;
+  target?: GitTarget | null;
   sessionId: string;
   threads: Thread[];
   filter: ConversationFilter;
@@ -69,14 +69,16 @@ export function Conversation({
   const [messaged, setMessaged] = useState<ReadonlySet<string>>(new Set());
   const all = conversation(item);
   const matching = new Set(filterConversation(all, filter));
-  const shown = new Set(all.filter((entry) => matching.has(entry) || messaged.has(entry.id)));
+  const shown = new Set(
+    all.filter((entry) => matching.has(entry) || (entry.discussion && messaged.has(entry.id))),
+  );
   const targetId = target?.entry ? conversationEntryId(target.entry) : null;
   const [selected, setSelected] = useState<string | null>(
-    () => targetId ?? all.find((entry) => entry.question)?.id ?? null,
+    () => targetId ?? all.find((entry) => entry.question || entry.discussion)?.id ?? null,
   );
   const [seen, setSeen] = useState(target?.nonce);
-  if (seen !== target?.nonce) {
-    setSeen(target?.nonce);
+  if (target && seen !== target.nonce) {
+    setSeen(target.nonce);
     if (targetId) setSelected(targetId);
   }
 
@@ -315,51 +317,53 @@ function Row({
           )}
           <Icon name={expanded ? 'up' : 'chevron'} size={14} />
         </button>
-        {expanded && !reopen && (auto || thread || (waiting && !entry.question)) && (
-          <div className={styles.decisions}>
-            {auto && (
-              <>
+        {expanded &&
+          !reopen &&
+          (auto || thread || (waiting && !entry.discussion && !entry.question)) && (
+            <div className={styles.decisions}>
+              {auto && (
+                <>
+                  <Button
+                    disabled={requestAction.busy}
+                    size="sm"
+                    variant="primary"
+                    onClick={() => void decide('accept')}
+                  >
+                    <Icon name="check" size={13} />
+                    Accept fix
+                  </Button>
+                  <Button
+                    disabled={requestAction.busy}
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setReopen(true)}
+                  >
+                    Reopen…
+                  </Button>
+                </>
+              )}
+              {thread && (!auto || !thread.resolved) && (
                 <Button
                   disabled={requestAction.busy}
                   size="sm"
-                  variant="primary"
-                  onClick={() => void decide('accept')}
+                  variant={thread.resolved ? 'ghost' : 'primary'}
+                  onClick={() => void decide('resolve')}
                 >
-                  <Icon name="check" size={13} />
-                  Accept fix
+                  {thread.resolved ? 'Unresolve' : 'Resolve'} on {item.hostName}
                 </Button>
+              )}
+              {waiting && !entry.discussion && !entry.question && (
                 <Button
                   disabled={requestAction.busy}
                   size="sm"
                   variant="ghost"
-                  onClick={() => setReopen(true)}
+                  onClick={() => void decide('read')}
                 >
-                  Reopen…
+                  Mark read in Sessionhub
                 </Button>
-              </>
-            )}
-            {thread && (!auto || !thread.resolved) && (
-              <Button
-                disabled={requestAction.busy}
-                size="sm"
-                variant={thread.resolved ? 'ghost' : 'primary'}
-                onClick={() => void decide('resolve')}
-              >
-                {thread.resolved ? 'Unresolve' : 'Resolve'} on {item.hostName}
-              </Button>
-            )}
-            {waiting && !entry.question && (
-              <Button
-                disabled={requestAction.busy}
-                size="sm"
-                variant="ghost"
-                onClick={() => void decide('read')}
-              >
-                Mark read in Sessionhub
-              </Button>
-            )}
-          </div>
-        )}
+              )}
+            </div>
+          )}
       </div>
       {(expanded || visited) && (
         <div className={styles.detail} hidden={!expanded}>
@@ -431,7 +435,7 @@ function Row({
           )}
           {thread &&
             messages.map((m) => (
-              <section className={styles.discussion} key={m.id}>
+              <section data-reply={m.id} tabIndex={-1} className={styles.discussion} key={m.id}>
                 <b title={m.author.login}>{m.agentLabel ?? m.author.login}</b>{' '}
                 <small>
                   {m.author.bot && 'Bot · '}
@@ -485,6 +489,7 @@ function Row({
                 sessionId={sessionId}
                 entry={{ kind: entry.kind, id: entry.id }}
                 thread={history}
+                discussion={entry.discussion}
                 question={entry.question}
                 waitingId={entry.waitingId}
                 onMessage={onMessage}
