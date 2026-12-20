@@ -80,9 +80,14 @@ export function GitItem({
             (e.kind !== 'thread' || e.thread.comments.some((c) => c.id === targetEntry.id)),
         ));
   const root = useRef<HTMLElement>(null);
+  const unavailable = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     const shown = target?.entry;
-    if (!shown || missing) return;
+    if (!shown) return;
+    if (missing) {
+      unavailable.current?.focus();
+      return;
+    }
     if (shown.kind === 'conflict') {
       if (tab === 'conflicts') target.onOpened?.();
       return;
@@ -130,7 +135,7 @@ export function GitItem({
   return (
     <article ref={root} className={styles.item}>
       {missing && (
-        <p role="status" className={styles.banner}>
+        <p ref={unavailable} tabIndex={-1} role="status" className={styles.banner}>
           This entry is no longer available.
         </p>
       )}

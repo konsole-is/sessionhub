@@ -88,7 +88,7 @@ function closeShell(zones: ZoneRegistry) {
 
 export function App() {
   const connection = useConnection();
-  const { data: sessions = noSessions, isPending: loadingSessions } = useSessions();
+  const { data: sessions = noSessions, isFetching: loadingSessions } = useSessions();
   const projects = useProjects();
   const grouped = useMemo(() => groupSessions(sessions, projects), [sessions, projects]);
   // A daemon without projects leaves projectId out of each session.

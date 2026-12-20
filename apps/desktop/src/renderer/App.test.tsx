@@ -2055,6 +2055,27 @@ describe('App review alerts', () => {
     expect(alerts.mark).toHaveBeenCalledWith(['early'], true);
   });
 
+  it('waits for a refreshed session list before rejecting a new session', async () => {
+    const first = session({ id: 's1' });
+    const refresh = Promise.withResolvers<Session[]>();
+    let initial = true;
+    const { alerts, client } = setup([first], {
+      'sessions.list': () => (initial ? [first] : refresh.promise),
+      'git.get': () => ({ items: [withReply], hosts: [], threads: [] }),
+    });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    initial = false;
+    const loading = client.invalidateQueries({ queryKey: keys.sessions });
+    await waitFor(() => expect(client.isFetching({ queryKey: keys.sessions })).toBe(1));
+    act(() => alerts.open({ ...source, sessionId: 's2' }, 'refresh'));
+    await act(async () => {
+      refresh.resolve([first, session({ id: 's2', title: 'New work' })]);
+      await loading;
+    });
+    expect(await screen.findByText(reply.body)).toBeVisible();
+    expect(alerts.mark).toHaveBeenCalledWith(['refresh'], true);
+  });
+
   it('keeps a removed comment unread while a stale Git view refreshes', async () => {
     const { alerts, client } = setup(
       [session({ id: 's1' }), session({ id: 's2', title: 'Review' })],
@@ -2101,49 +2122,52 @@ describe('App review alerts', () => {
   it.each([
     { kind: 'comment', id: 'missing', threadId: null },
     { kind: 'thread', id: 'missing', threadId: 'thread-1' },
-  ] as const)('leaves a notification unread if the $kind comment is gone', async (entry) => {
-    const item = prItem(5, {
-      pullRequest: pullRequestDetail({
-        threads: [
+  ] as const)(
+    'leaves a notification unread if the requested entry is gone ($kind)',
+    async (entry) => {
+      const item = prItem(5, {
+        pullRequest: pullRequestDetail({
+          threads: [
+            {
+              id: 'thread-1',
+              path: 'app.ts',
+              line: 4,
+              startLine: null,
+              resolved: false,
+              outdated: false,
+              reviewId: null,
+              comments: [
+                {
+                  id: 'other',
+                  body: 'Original comment',
+                  author: { login: 'sam', bot: false },
+                  createdAt: 1,
+                  editedAt: null,
+                },
+              ],
+            },
+          ],
+        }),
+      });
+      const { alerts } = setup([session({ id: 's1' })], {
+        'git.get': () => ({ items: [item], hosts: [], threads: [] }),
+      });
+      await screen.findByRole('heading', { name: 'Add retries' });
+      act(() =>
+        alerts.open(
           {
-            id: 'thread-1',
-            path: 'app.ts',
-            line: 4,
-            startLine: null,
-            resolved: false,
-            outdated: false,
-            reviewId: null,
-            comments: [
-              {
-                id: 'other',
-                body: 'Original comment',
-                author: { login: 'sam', bot: false },
-                createdAt: 1,
-                editedAt: null,
-              },
-            ],
+            kind: 'git',
+            sessionId: 's1',
+            key: item.key,
+            entry,
           },
-        ],
-      }),
-    });
-    const { alerts } = setup([session({ id: 's1' })], {
-      'git.get': () => ({ items: [item], hosts: [], threads: [] }),
-    });
-    await screen.findByRole('heading', { name: 'Add retries' });
-    act(() =>
-      alerts.open(
-        {
-          kind: 'git',
-          sessionId: 's1',
-          key: item.key,
-          entry,
-        },
-        'notice-1',
-      ),
-    );
-    expect(await screen.findByText('This entry is no longer available.')).toBeVisible();
-    expect(alerts.mark).not.toHaveBeenCalled();
-  });
+          'notice-1',
+        ),
+      );
+      expect(await screen.findByText('This entry is no longer available.')).toHaveFocus();
+      expect(alerts.mark).not.toHaveBeenCalled();
+    },
+  );
 
   it('opens the entry of a clicked notification in the Git tab of its session', async () => {
     Element.prototype.scrollIntoView = vi.fn();
