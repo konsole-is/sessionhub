@@ -129,6 +129,7 @@ export class Daemon {
   /** The reopen of the sessions that the last stop cut off. */
   private resuming: Promise<void> = Promise.resolve();
   private spoolTimer: NodeJS.Timeout | null = null;
+  private drainingSpool = false;
   /** Looks once a minute for waits on outside work that ran out. */
   private waitTimer: NodeJS.Timeout | null = null;
   private readonly pendingStops = new Map<string, HookEventParams>();
@@ -153,6 +154,8 @@ export class Daemon {
     const gitHooksDir = join(this.paths.stateDir, 'git-hooks');
     installGitHooks(gitHooksDir);
     this.sessions = new SessionService({
+      recordPermissionAnswer: (session, allow) =>
+        this.claude.recordPermissionAnswer(session, allow),
       store: this.store,
       host: this.host,
       notifier: this.notifier,
@@ -338,15 +341,14 @@ export class Daemon {
     // database, so nothing may write to it before this point.
     await this.server.listen(this.paths);
     this.startedAt = Date.now();
-    // Spooled events are older than this start, so recovery has the last word.
-    this.drainSpool();
-    this.sessions.recoverAfterStart();
+    await this.drainSpool(true);
+    const interrupted = this.sessions.recoverAfterStart();
     for (const session of this.store.listSessions()) {
       if (this.sessions.isCodexSession(session) && session.needsReopen)
         collectTranscriptReplies(this.store, session, null, 'codex');
     }
-    this.resuming = this.sessions.resumeAfterStart();
-    this.spoolTimer = setInterval(() => this.drainSpool(), this.spoolDrainMs);
+    this.resuming = this.sessions.resumeAfterStart(interrupted);
+    this.spoolTimer = setInterval(() => void this.drainSpool(), this.spoolDrainMs);
     this.spoolTimer.unref();
     // While sessionhub watches CI for the session, a long CI run is no reason to ask the owner.
     this.waitTimer = setInterval(
@@ -429,11 +431,17 @@ export class Daemon {
   }
 
   /** Hook events that a hook spools while the daemon cannot answer it, such as during a restart. */
-  private drainSpool(): void {
+  private async drainSpool(recovering = false): Promise<void> {
+    if (this.drainingSpool) return;
+    this.drainingSpool = true;
     try {
-      drainSpool(this.paths.spool, (event) => this.handleHook(event, true));
+      if (!recovering && existsSync(this.paths.spool)) await this.sessions.refreshAgents();
+      if (this.stopping) return;
+      drainSpool(this.paths.spool, (event) => this.handleHook(event, true, recovering));
     } catch (error) {
       process.stderr.write(`could not read the spool: ${(error as Error).message}\n`);
+    } finally {
+      this.drainingSpool = false;
     }
   }
 
@@ -444,8 +452,7 @@ export class Daemon {
    */
   private async answerHook(params: unknown): Promise<HookAnswer | null> {
     const event = params as HookEventParams;
-    if (event?.agent === 'codex' && event.event === 'SessionStart')
-      await this.sessions.refreshAgents();
+    if (event?.event === 'SessionStart') await this.sessions.refreshAgents();
     const session = this.handleHook(params);
     // A done check of the turn before must not store its report in the new turn.
     if (session && ['UserPromptSubmit', 'Interrupt', 'SessionEnd'].includes(event.event)) {
@@ -527,6 +534,7 @@ export class Daemon {
       if (now !== undefined && now !== 'ended' && now !== 'archived') {
         if (this.turns.dropDone(session.id))
           redo = `sessionhub: When you are done, call end_turn again: ${END_TURN_CHOICES}`;
+        this.claude.recordBlockedStop(session.id, event.at);
         this.store.updateSession(session.id, { state: 'working', attention: null, done: null });
         this.notifier.changed('sessions');
         overviewChanged(this.notifier, this.store, session.id);
@@ -542,7 +550,7 @@ export class Daemon {
   }
 
   /** Applies a hook event, and returns the session that it applied to, or null. */
-  private handleHook(params: unknown, spooled = false): SessionRecord | null {
+  private handleHook(params: unknown, spooled = false, recovering = false): SessionRecord | null {
     const parsed = hookEventSchema.safeParse(params);
     if (!parsed.success)
       throw new RpcError('the hook event does not have the expected form', 'invalid');
@@ -560,7 +568,16 @@ export class Daemon {
       if (this.handledHooks.size > HANDLED_HOOKS_KEPT)
         this.handledHooks.delete(this.handledHooks.values().next().value!);
     }
-    return this.claude.handle(event, spooled);
+    const session = this.claude.handle(event, spooled, recovering);
+    if (session && spooled && event.event === 'SessionStart') {
+      const shell = this.sessions.agentShellPid(session.id);
+      if (recovering || shell === null || !event.ancestors.includes(shell)) return session;
+    }
+    if (session && (!spooled || event.at >= this.startedAt))
+      void this.sessions.continueAfterRestart(session, event).catch((error: Error) => {
+        process.stderr.write(`could not continue session ${session.id}: ${error.message}\n`);
+      });
+    return session;
   }
 
   private async openInEditor(

@@ -60,17 +60,119 @@
   min-height: 0;
 }
 
-/* Fills the bar, so the tabs start at its left edge. */
-.sideTabs {
-  flex: 1;
+.sideBar {
+  --more-width: 38px;
+  position: relative;
+  flex: none;
+  height: 44px;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: 500;
 }
 
+.sideBar button {
+  background: none;
+  border: 0;
+  border-radius: var(--radius);
+  height: 34px;
+  padding: 0 9px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sideBar button:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.sideTabs {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  position: relative;
+}
+
+.sideTabs button {
+  position: relative;
+  flex: none;
+}
+
+.sideTabs button[aria-selected='true'] {
+  color: var(--text);
+}
+
+/* A saved split can shrink below the drag minimum when the window narrows. */
+.sideTabs:has([hidden]) button[aria-selected='true'] {
+  max-width: calc(100% - var(--more-width));
+}
+
+.tabLabel {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sideTabs button::after {
+  content: '';
+  position: absolute;
+  inset: auto 8px -5px;
+  background: var(--accent);
+  height: 2px;
+  transform: scaleX(0);
+  transition: transform 130ms;
+}
+
+.sideTabs button[aria-selected='true']::after {
+  transform: scaleX(1);
+}
+
+/* Keep the natural widths measurable as counts and fonts change. */
+.sideTabs button[hidden],
+.more[hidden] {
+  display: block;
+  visibility: hidden;
+  position: absolute;
+  right: 0;
+}
+
+.more {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+}
+.more > button {
+  width: var(--more-width);
+  letter-spacing: 1px;
+  padding: 0;
+}
+.sideMenu {
+  position: absolute;
+  right: 0;
+  top: 100%;
+  z-index: 2;
+  background: var(--surface);
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px #0008;
+}
+.sideMenu button {
+  display: block;
+  width: 100%;
+  min-width: 132px;
+  text-align: left;
+}
+.sideMenu .count {
+  float: right;
+}
 .count {
   margin-left: var(--space-1);
   padding: 0 6px;
   border-radius: 999px;
   background: var(--surface-raised);
-  color: var(--text-dim);
+  color: var(--text-soft);
   font-size: var(--text-xs);
 }
 

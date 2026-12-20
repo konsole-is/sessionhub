@@ -20,8 +20,7 @@ import { codexLaunchPrompt } from './codex-events.ts';
 import { ClaudeAdapter, collectTranscriptReplies } from './claude-adapter.ts';
 import { TurnReports } from './turn-reports.ts';
 
-function setup() {
-  const store = memoryStore();
+function setup(store = memoryStore()) {
   const agent = { running: true };
   const adapter = new ClaudeAdapter({
     store,
@@ -330,13 +329,102 @@ describe('ClaudeAdapter', () => {
     expect(store.getSession('hosted')!.state).toBe('working');
   });
 
+  it.each([
+    ['PermissionRequest', { tool_use_id: 'old' }],
+    ['PermissionRequest', {}],
+    ['PreToolUse', { tool_name: 'AskUserQuestion', tool_use_id: 'old' }],
+    ['PostToolUse', { tool_use_id: 'current' }],
+    ['Interrupt', {}],
+  ] as const)('preserves the current permission across a stale %s %j', (event, payload) => {
+    const { store, adapter } = setup();
+    const env = { sessionEnv: 'hosted' };
+    const current = { tool_use_id: 'current' };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    adapter.handle(hook('PermissionRequest', current, { ...env, at: 2000 }));
+    adapter.handle(hook(event, payload, { ...env, at: 1000 }), true);
+    adapter.handle(hook('PostToolUse', { tool_use_id: 'old' }, { ...env, at: 3000 }));
+    expect(store.getSession('hosted')).toMatchObject({
+      state: 'needs_you',
+      attentionKind: 'permission',
+    });
+    adapter.handle(hook('PostToolUse', current, { ...env, at: 4000 }));
+    expect(store.getSession('hosted')).toMatchObject({ state: 'working', attentionKind: null });
+  });
+
+  it('keeps an earlier live permission pending while another tool starts and finishes', () => {
+    const { store, adapter } = setup();
+    const env = { sessionEnv: 'hosted' };
+    const first = { tool_use_id: 'first' };
+    const second = { tool_use_id: 'second' };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    adapter.handle(hook('PermissionRequest', first, env));
+    adapter.handle(hook('PreToolUse', second, env));
+    adapter.handle(hook('PermissionRequest', second, env));
+    adapter.handle(hook('PostToolUse', second, env));
+    expect(store.getSession('hosted')!.state).toBe('needs_you');
+    adapter.handle(hook('PostToolUse', first, env));
+    expect(store.getSession('hosted')!.state).toBe('working');
+  });
+
+  it.each([false, true])(
+    'restores a pending decision after answering the other (question first: %s)',
+    (questionFirst) => {
+      const { store, adapter } = setup();
+      const env = { sessionEnv: 'hosted' };
+      store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+      const permission = { tool_name: 'Bash', tool_use_id: 'p' };
+      const question = { tool_name: 'AskUserQuestion', tool_use_id: 'q' };
+      const first = questionFirst ? question : permission;
+      const second = questionFirst ? permission : question;
+      adapter.handle(hook(questionFirst ? 'PreToolUse' : 'PermissionRequest', first, env));
+      const original = store.getSession('hosted')!;
+      adapter.handle(hook(questionFirst ? 'PermissionRequest' : 'PreToolUse', second, env));
+      adapter.handle(hook('PostToolUse', second, env));
+      expect(store.getSession('hosted')).toMatchObject({
+        state: 'needs_you',
+        attention: original.attention,
+        attentionKind: original.attentionKind,
+      });
+      adapter.handle(hook('PostToolUse', first, env));
+      expect(store.getSession('hosted')!.state).toBe('working');
+    },
+  );
+
+  it('keeps an anonymous permission pending after a separate question is answered', () => {
+    const { store, adapter } = setup();
+    const env = { sessionEnv: 'hosted' };
+    const question = { tool_name: 'AskUserQuestion', tool_use_id: 'q' };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    adapter.handle(hook('PermissionRequest', { tool_name: 'Bash' }, env));
+    adapter.handle(hook('PreToolUse', question, env));
+    adapter.handle(hook('PostToolUse', question, env));
+    expect(store.getSession('hosted')).toMatchObject({
+      state: 'needs_you',
+      attentionKind: 'permission',
+    });
+    adapter.handle(hook('PostToolUse', { tool_name: 'Bash' }, env));
+    expect(store.getSession('hosted')!.state).toBe('working');
+  });
+
+  it('keeps an anonymous permission notice pending when another tool finishes', () => {
+    const { store, adapter } = setup();
+    const env = { sessionEnv: 'hosted' };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    adapter.handle(hook('Notification', { notification_type: 'permission_prompt' }, env));
+    adapter.handle(hook('PostToolUse', { tool_use_id: 'other' }, env));
+    expect(store.getSession('hosted')).toMatchObject({
+      state: 'needs_you',
+      attentionKind: 'permission',
+    });
+  });
+
   it('forgets the tool of a permission prompt once the prompt is answered', () => {
     const { store, adapter } = setup();
     const env = { sessionEnv: 'hosted' };
     store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
     adapter.handle(hook('PermissionRequest', { tool_name: 'Bash', tool_use_id: 't1' }, env));
     store.updateSession('hosted', { state: 'working', attention: null });
-    adapter.handle(hook('Notification', { notification_type: 'permission_prompt' }, env));
+    adapter.handle(hook('PermissionRequest', { tool_use_id: 't2' }, env));
     adapter.handle(hook('PostToolUse', { tool_use_id: 't2' }, env));
     expect(store.getSession('hosted')).toMatchObject({ state: 'working', attentionKind: null });
   });
@@ -390,6 +478,25 @@ describe('ClaudeAdapter', () => {
     expect(store.getSession('hosted')!.attentionKind ?? null).toBeNull();
   });
 
+  it('keeps a separate owner dialog open when an earlier permission finishes', () => {
+    const { store, adapter } = setup();
+    const env = { sessionEnv: 'hosted' };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    adapter.handle(hook('PermissionRequest', { tool_use_id: 'edit' }, env));
+    adapter.handle(
+      hook(
+        'Notification',
+        { notification_type: 'elicitation_dialog', message: 'Choose setup' },
+        env,
+      ),
+    );
+    adapter.handle(hook('PostToolUse', { tool_use_id: 'edit' }, env));
+    expect(store.getSession('hosted')).toMatchObject({
+      state: 'needs_you',
+      attention: 'Choose setup',
+    });
+  });
+
   it('shows any other notification of the agent as waiting for the owner', () => {
     const { store, adapter } = setup();
     const env = { sessionEnv: 'hosted' };
@@ -428,6 +535,168 @@ describe('ClaudeAdapter', () => {
       state: 'idle',
       outside: false,
     });
+  });
+
+  it.each([
+    [50, 'needs_you'],
+    [200, 'working'],
+  ] as const)(
+    'checks a replayed approval result at %i after an unrelated live result reveals clock rollback',
+    (at, state) => {
+      const { store, adapter } = setup();
+      store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+      const env = { sessionEnv: 'hosted' };
+      const tool = { tool_use_id: 'pending', tool_name: 'Bash' };
+      adapter.handle(hook('PermissionRequest', tool, { ...env, at: 500 }));
+      adapter.handle(hook('PostToolUse', { tool_use_id: 'other' }, { ...env, at: 100 }));
+      expect(store.getSession('hosted')!.state).toBe('needs_you');
+      setup(store).adapter.handle(hook('PostToolUse', tool, { ...env, at }), true, true);
+      expect(store.getSession('hosted')!.state).toBe(state);
+    },
+  );
+
+  it.each(['live', 'replayed'])(
+    'keeps a replayed Stop closed when a %s result clears the final approval',
+    (source) => {
+      const { store, adapter } = setup();
+      store.insertSession(sessionRecord({ id: 'hosted', state: 'idle' }));
+      const env = { sessionEnv: 'hosted' };
+      const tool = { tool_use_id: 'edit', tool_name: 'Edit' };
+      adapter.handle(hook('UserPromptSubmit', {}, { ...env, at: 100 }));
+      adapter.handle(hook('PermissionRequest', tool, { ...env, at: 300 }));
+      const restarted = setup(store).adapter;
+      restarted.handle(hook('Stop', {}, { ...env, at: 200 }), true, true);
+      expect(store.getSession('hosted')!.state).toBe('needs_you');
+      const replay = source === 'replayed';
+      restarted.handle(hook('PostToolUse', tool, { ...env, at: 400 }), replay, replay);
+      expect(store.getSession('hosted')).toMatchObject({ state: 'idle', attention: null });
+    },
+  );
+
+  it.each(['Stop', 'Interrupt'])(
+    'remembers a delayed %s across a pending permission and rollback',
+    (event) => {
+      const { store, adapter } = setup();
+      store.insertSession(sessionRecord({ id: 'hosted', state: 'idle' }));
+      const env = { sessionEnv: 'hosted' };
+      const tool = { tool_use_id: 'edit', tool_name: 'Edit' };
+      const ending = hook(event, {}, { ...env, at: 200 });
+      adapter.handle(hook('UserPromptSubmit', {}, { ...env, at: 100 }));
+      adapter.handle(hook('PermissionRequest', tool, { ...env, at: 300 }));
+      const restarted = setup(store).adapter;
+      restarted.handle(ending, true, true);
+      restarted.handle(hook('PostToolUse', tool, { ...env, at: 400 }), true, true);
+      expect(store.getSession('hosted')!.state).toBe('idle');
+      restarted.handle(hook('SessionStart', {}, { ...env, at: 500 }));
+      restarted.handle(hook('UserPromptSubmit', {}, { ...env, at: 150 }));
+      setup(store).adapter.handle(ending, true, true);
+      expect(store.getSession('hosted')!.state).toBe('working');
+    },
+  );
+
+  it('keeps an unnamed permission resolved after an unnamed tool start and restart', () => {
+    const { store, adapter } = setup();
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    const env = { sessionEnv: 'hosted' };
+    const request = hook('PermissionRequest', {}, { ...env, at: 100 });
+    adapter.handle(request);
+    expect(store.getSession('hosted')!.state).toBe('needs_you');
+    adapter.handle(hook('PreToolUse', {}, { ...env, at: 150 }));
+    expect(store.getSession('hosted')!.state).toBe('working');
+    adapter.handle(hook('PostToolUse', {}, { ...env, at: 200 }));
+    setup(store).adapter.handle(request, true, true);
+    expect(store.getSession('hosted')!.state).toBe('working');
+  });
+
+  it('ignores a completed permission after two stops, clock rollback and restart', () => {
+    const { store, adapter } = setup();
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    const env = { sessionEnv: 'hosted' };
+    const tool = { tool_use_id: 'edit' };
+    const request = hook('PermissionRequest', tool, { ...env, at: 400 });
+    adapter.handle(request);
+    adapter.handle(hook('PostToolUse', tool, { ...env, at: 500 }));
+    adapter.handle(hook('Stop', {}, { ...env, at: 600 }));
+    adapter.handle(hook('UserPromptSubmit', {}, { ...env, at: 700 }));
+    adapter.handle(hook('Stop', {}, { ...env, at: 800 }));
+    expect(store.getSession('hosted')!.state).toBe('idle');
+    adapter.handle(hook('UserPromptSubmit', {}, { ...env, at: 100 }));
+    const restarted = setup(store).adapter;
+    restarted.handle(request, true, true);
+    expect(store.getSession('hosted')!.state).toBe('working');
+    restarted.handle(hook('PermissionRequest', tool, { ...env, at: 450 }), true, true);
+    expect(store.getSession('hosted')!.state).toBe('needs_you');
+  });
+
+  it.each(['edit', undefined])(
+    'remembers resolved permission %s after hook eviction and clock rollback',
+    (tool_use_id) => {
+      const { store, adapter } = setup();
+      store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+      const env = { sessionEnv: 'hosted' };
+      const tool = { tool_use_id, tool_name: 'Edit' };
+      const request = hook('PermissionRequest', tool, { ...env, at: 400 });
+      adapter.handle(request);
+      adapter.handle(hook('PostToolUse', tool, { ...env, at: 500 }));
+      for (let at = 600; at < 900; at++)
+        adapter.handle(hook('PostToolUse', { tool_use_id: String(at) }, { ...env, at }));
+      adapter.handle(hook('UserPromptSubmit', {}, { ...env, at: 100 }));
+      const restarted = setup(store).adapter;
+      restarted.handle(request, true, true);
+      expect(store.getSession('hosted')!.state).toBe('working');
+      restarted.handle(hook('PermissionRequest', tool, { ...env, at: 450 }), true, true);
+      expect(store.getSession('hosted')!.state).toBe('needs_you');
+    },
+  );
+
+  it('ignores a resolved permission replayed after hundreds of other tool results', () => {
+    const { store, adapter } = setup();
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    const env = { sessionEnv: 'hosted' };
+    const tool = { tool_use_id: 'approved', tool_name: 'Bash' };
+    const request = hook('PermissionRequest', tool, { ...env, at: 10 });
+    adapter.handle(request);
+    adapter.handle(hook('PostToolUse', tool, { ...env, at: 20 }));
+    for (let at = 30; at < 330; at++)
+      adapter.handle(hook('PostToolUse', { tool_use_id: String(at) }, { ...env, at }));
+    const restarted = setup(store).adapter;
+    restarted.handle(request, true, true);
+    expect(store.getSession('hosted')!.state).toBe('working');
+    restarted.handle(
+      hook('PermissionRequest', { tool_use_id: 'unseen' }, { ...env, at: 15 }),
+      true,
+      true,
+    );
+    expect(store.getSession('hosted')!.state).toBe('needs_you');
+  });
+
+  it('bounds saved tool history while retaining pending approvals and recent results', () => {
+    const { store, adapter } = setup();
+    store.insertSession(sessionRecord({ id: 'hosted' }));
+    const env = { sessionEnv: 'hosted', at: 1000 };
+    adapter.handle(hook('UserPromptSubmit', {}, env));
+    const batch = (start: number) => {
+      for (let at = start; at < start + 300; at++)
+        adapter.handle(hook('PostToolUse', { tool_use_id: String(at) }, { ...env, at }));
+      return store.value('turnAt:hosted')!.length;
+    };
+    const size = batch(1100);
+    expect(batch(1400)).toBeLessThanOrEqual(size);
+    adapter.handle(hook('PermissionRequest', { tool_use_id: 'pending' }, { ...env, at: 1700 }));
+    batch(1800);
+    const restarted = setup(store).adapter;
+    restarted.handle(
+      hook('PermissionRequest', { tool_use_id: '2099' }, { ...env, at: 2098 }),
+      true,
+      true,
+    );
+    expect(store.getSession('hosted')!.state).toBe('needs_you');
+    restarted.handle(
+      hook('PostToolUse', { tool_use_id: 'pending' }, { ...env, at: 2100 }),
+      true,
+      true,
+    );
+    expect(store.getSession('hosted')!.state).toBe('working');
   });
 
   it('moves through working, needs you and idle as the turn goes on', () => {
@@ -474,6 +743,30 @@ describe('ClaudeAdapter', () => {
     },
   );
 
+  it.each([-100, 100])(
+    'records a delayed owner prompt once at offset %i from an artifact request',
+    (offset) => {
+      const { store, adapter } = setup();
+      const env = { sessionEnv: 'hosted' };
+      store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+      store.setArtifactRequest('hosted', [1], null);
+      const asked = store.artifactRequest('hosted')!;
+      adapter.handle(hook('Stop', {}, { ...env, at: asked.at + 200 }));
+      const prompt = hook(
+        'UserPromptSubmit',
+        { prompt: 'Looks good' },
+        { ...env, at: asked.at + offset },
+      );
+      adapter.handle(prompt, true, true);
+      adapter.handle(prompt, true, true);
+      expect(store.getSession('hosted')!.state).toBe('idle');
+      expect(store.artifactRequest('hosted')).toEqual(asked);
+      expect(store.activityShown('hosted', [], 0)).toMatchObject([
+        { text: 'Looks good', at: prompt.at },
+      ]);
+    },
+  );
+
   it('records the prompts of the owner as messages, and no other prompt', () => {
     const { store, adapter } = setup();
     store.insertSession(sessionRecord({ id: 'hosted' }));
@@ -489,6 +782,277 @@ describe('ClaudeAdapter', () => {
     expect(store.activityOf(['hosted'])).toMatchObject([
       { kind: 'message', text: 'Fix the restore' },
     ]);
+  });
+
+  it.each([
+    [undefined, undefined, 15],
+    [undefined, 'answer', 15],
+    ['question', undefined, 15],
+    ['question', undefined, 25],
+  ] as const)(
+    'matches a replayed question request %s with answer %s at %i',
+    (request, answer, at) => {
+      const { store, adapter } = setup();
+      const env = { sessionEnv: 'hosted' };
+      const question = { tool_name: 'AskUserQuestion' };
+      store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+      adapter.handle(hook('PreToolUse', { ...question, tool_use_id: request }, { ...env, at: 10 }));
+      adapter.handle(hook('PermissionRequest', { tool_use_id: 'p' }, { ...env, at: 20 }));
+      adapter.handle(
+        hook('PostToolUse', { ...question, tool_use_id: answer }, { ...env, at }),
+        true,
+        true,
+      );
+      expect(store.getSession('hosted')!.attentionKind).toBe('permission');
+      adapter.handle(hook('PostToolUse', { tool_use_id: 'p' }, { ...env, at: 30 }), true, true);
+      expect(store.getSession('hosted')!.state).toBe('working');
+    },
+  );
+
+  it.each([1500, 2500])(
+    'orders a startup prompt at %i against Done without undoing a later Stop',
+    (at) => {
+      const { store, adapter } = setup();
+      const env = { sessionEnv: 'hosted' };
+      const done = { delivered: [], leftOut: [], summary: 'Complete', at: 2000, clearedAt: null };
+      store.insertSession(sessionRecord({ id: 'hosted', state: 'idle', done }));
+      adapter.handle(hook('Stop', {}, { ...env, at: 3000 }));
+      adapter.handle(hook('UserPromptSubmit', {}, { ...env, at }), true, true);
+      expect(store.getSession('hosted')).toMatchObject({
+        state: 'idle',
+        done: at > done.at ? null : done,
+      });
+    },
+  );
+
+  it.each(['AskUserQuestion', 'request_user_input'])(
+    'keeps distinct anonymous %s requests until both answers arrive',
+    (tool_name) => {
+      const { store, adapter } = setup();
+      const env = {
+        sessionEnv: 'hosted',
+        agent: tool_name === 'AskUserQuestion' ? 'claude' : 'codex',
+      };
+      store.insertSession(
+        sessionRecord({
+          id: 'hosted',
+          state: 'working',
+          agent: env.agent,
+          agentSessionId: 'claude-1',
+        }),
+      );
+      const ask = (question: string) => ({ tool_name, tool_input: { questions: [{ question }] } });
+      const first = ask('First?');
+      const second = ask('Second?');
+      adapter.handle(hook('PreToolUse', first, { ...env, at: 10 }), true, true);
+      adapter.handle(hook('PreToolUse', second, { ...env, at: 20 }), true, true);
+      adapter.handle(hook('PostToolUse', second, { ...env, at: 30 }), true, true);
+      adapter.handle(hook('PostToolUse', second, { ...env, at: 31 }), true, true);
+      expect(store.getSession('hosted')).toMatchObject({
+        state: 'needs_you',
+        attention: 'Asks: First?',
+      });
+      adapter.handle(hook('PostToolUse', first, { ...env, at: 40 }), true, true);
+      expect(store.getSession('hosted')!.state).toBe('working');
+    },
+  );
+
+  it('matches an ID-less result against the saved question text even when the request had an ID', () => {
+    const { store, adapter } = setup();
+    const env = { sessionEnv: 'hosted' };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    const ask = (question: string) => ({
+      tool_name: 'AskUserQuestion',
+      tool_input: { questions: [{ question }] },
+    });
+    adapter.handle(hook('PreToolUse', { ...ask('First?'), tool_use_id: 'q' }, env));
+    const restarted = setup(store).adapter;
+    restarted.handle(hook('PostToolUse', ask('Other?'), { ...env, at: 1100 }), true, true);
+    expect(store.getSession('hosted')!.state).toBe('needs_you');
+    restarted.handle(hook('PostToolUse', ask('First?'), { ...env, at: 1200 }), true, true);
+    expect(store.getSession('hosted')!.state).toBe('working');
+  });
+
+  it.each(['request', 'result'])('matches a single question when the %s lacks text', (missing) => {
+    const { store, adapter } = setup();
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    const env = { sessionEnv: 'hosted' };
+    const question = { tool_name: 'AskUserQuestion' };
+    const input = { questions: [{ question: 'Deploy?' }] };
+    const request = {
+      ...question,
+      tool_use_id: 'q',
+      tool_input: missing === 'request' ? undefined : input,
+    };
+    const result = { ...question, tool_input: missing === 'result' ? undefined : input };
+    adapter.handle(hook('PreToolUse', request, env));
+    setup(store).adapter.handle(hook('PostToolUse', result, { ...env, at: 1100 }), true, true);
+    expect(store.getSession('hosted')!.state).toBe('working');
+  });
+
+  it.each(['PreToolUse', 'PermissionRequest'])(
+    'joins question hooks when only %s has a call ID',
+    (identified) => {
+      const { store, adapter } = setup();
+      const env = { sessionEnv: 'hosted' };
+      store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+      const question = {
+        tool_name: 'AskUserQuestion',
+        tool_input: { questions: [{ question: 'Deploy?' }] },
+      };
+      for (const event of ['PreToolUse', 'PermissionRequest'])
+        adapter.handle(
+          hook(event, { ...question, tool_use_id: identified === event ? 'q' : undefined }, env),
+        );
+      setup(store).adapter.handle(
+        hook('PostToolUse', { ...question, tool_use_id: 'q' }, { ...env, at: 1100 }),
+        true,
+        true,
+      );
+      expect(store.getSession('hosted')!.state).toBe('working');
+    },
+  );
+
+  it('keeps distinct call IDs separate even when the question text matches', () => {
+    const { store, adapter } = setup();
+    const env = { sessionEnv: 'hosted' };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    const question = {
+      tool_name: 'AskUserQuestion',
+      tool_input: { questions: [{ question: 'Deploy?' }] },
+    };
+    adapter.handle(hook('PreToolUse', { ...question, tool_use_id: 'a' }, env));
+    adapter.handle(hook('PermissionRequest', { ...question, tool_use_id: 'b' }, env));
+    setup(store).adapter.handle(
+      hook('PostToolUse', { ...question, tool_use_id: 'b' }, { ...env, at: 1100 }),
+      true,
+      true,
+    );
+    expect(store.getSession('hosted')!.state).toBe('needs_you');
+  });
+
+  it('treats a question and its permission hook as one anonymous call', () => {
+    const { store, adapter } = setup();
+    const env = { sessionEnv: 'hosted' };
+    const question = { tool_name: 'AskUserQuestion' };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    adapter.handle(hook('PreToolUse', question, { ...env, at: 10 }), true, true);
+    adapter.handle(hook('PermissionRequest', question, { ...env, at: 20 }), true, true);
+    adapter.handle(hook('PostToolUse', question, { ...env, at: 30 }), true, true);
+    expect(store.getSession('hosted')!.state).toBe('working');
+  });
+
+  it('keeps indistinguishable question calls pending after a single replayed answer', () => {
+    const { store, adapter } = setup();
+    const env = { sessionEnv: 'hosted' };
+    const question = { tool_name: 'AskUserQuestion' };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    adapter.handle(hook('PreToolUse', question, { ...env, at: 10 }), true, true);
+    adapter.handle(hook('PreToolUse', question, { ...env, at: 20 }), true, true);
+    adapter.handle(hook('PostToolUse', question, { ...env, at: 30 }), true, true);
+    expect(store.getSession('hosted')!.state).toBe('needs_you');
+  });
+
+  it('does not guess which of two pending questions an anonymous result answered', () => {
+    const { store, adapter } = setup();
+    const env = { sessionEnv: 'hosted' };
+    const question = { tool_name: 'AskUserQuestion' };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    for (const id of ['one', 'two'])
+      adapter.handle(hook('PreToolUse', { ...question, tool_use_id: id }, env));
+    adapter.handle(hook('PostToolUse', question, { ...env, at: 1100 }), true, true);
+    adapter.handle(
+      hook('PostToolUse', { ...question, tool_use_id: 'two' }, { ...env, at: 1200 }),
+      true,
+      true,
+    );
+    expect(store.getSession('hosted')!.state).toBe('needs_you');
+  });
+
+  it('links a delayed PR while resolving only its own pending tool', () => {
+    const { store, adapter } = setup();
+    const env = { sessionEnv: 'hosted' };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    adapter.handle(hook('PermissionRequest', { tool_use_id: 'pr' }, { ...env, at: 10 }));
+    adapter.handle(hook('PermissionRequest', { tool_use_id: 'other' }, { ...env, at: 30 }));
+    adapter.handle(
+      hook(
+        'PostToolUse',
+        {
+          tool_name: 'Bash',
+          tool_use_id: 'pr',
+          tool_input: { command: 'gh pr create --fill' },
+          tool_response: { stdout: 'https://github.com/acme/app/pull/7' },
+        },
+        { ...env, at: 20 },
+      ),
+      true,
+      true,
+    );
+    expect(store.artifactsOf(['hosted'])).toMatchObject([{ kind: 'pr', title: 'app #7' }]);
+    expect(store.getSession('hosted')!.state).toBe('needs_you');
+    adapter.handle(hook('PostToolUse', { tool_use_id: 'other' }, { ...env, at: 40 }), true, true);
+    expect(store.getSession('hosted')!.state).toBe('working');
+  });
+
+  it('keeps an ended session’s newer completion report when startup discovers an old PR', () => {
+    const { store, adapter, agent } = setup();
+    agent.running = false;
+    const done = { delivered: [], leftOut: [], summary: 'Complete', at: 30, clearedAt: null };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'ended', endedAt: 40, done }));
+    adapter.handle(
+      hook(
+        'PostToolUse',
+        {
+          tool_name: 'Bash',
+          tool_input: { command: 'gh pr create --fill' },
+          tool_response: { stdout: 'https://github.com/acme/app/pull/7' },
+        },
+        { sessionEnv: 'hosted', at: 20 },
+      ),
+      true,
+      true,
+    );
+    expect(store.artifactsOf(['hosted'])).toMatchObject([{ kind: 'pr', title: 'app #7' }]);
+    expect(store.getSession('hosted')).toMatchObject({ state: 'ended', done });
+  });
+
+  it('keeps delayed PR links and documents without reopening a completed turn', () => {
+    const { store, adapter } = setup();
+    const env = { sessionEnv: 'hosted' };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    adapter.handle(hook('Stop', {}, { ...env, at: 30 }));
+    const done = { delivered: [], leftOut: [], summary: 'Complete', at: 31, clearedAt: null };
+    store.updateSession('hosted', { done });
+    const file = join(mkdtempSync(join(tmpdir(), 'notes-')), 'plan.md');
+    writeFileSync(file, '# Plan');
+    const pr = hook(
+      'PostToolUse',
+      {
+        tool_name: 'Bash',
+        tool_input: { command: 'gh pr create --fill' },
+        tool_response: { stdout: 'https://github.com/acme/app/pull/7' },
+      },
+      { ...env, at: 10 },
+    );
+    adapter.handle(pr, true, true);
+    adapter.handle(pr, true, true);
+    adapter.handle(
+      hook(
+        'PostToolUse',
+        { tool_name: 'Write', tool_input: { file_path: file } },
+        { ...env, at: 20 },
+      ),
+      true,
+      true,
+    );
+    expect(
+      store
+        .artifactsOf(['hosted'])
+        .map((a) => a.title)
+        .sort(),
+    ).toEqual(['app #7', 'plan.md']);
+    expect(store.getSession('hosted')).toMatchObject({ state: 'idle', done });
   });
 
   it('links pull requests that gh pr create opened, issues and Claude artifacts, once each', () => {
@@ -1604,6 +2168,34 @@ describe('Codex hooks', () => {
       transcriptPath: '/rollout.jsonl',
     });
   });
+
+  it.each([
+    ['a', 'working'],
+    ['b', 'idle'],
+  ] as const)(
+    'checks a replayed Codex interrupt for turn %s against the saved turn',
+    (turn_id, state) => {
+      const { send, store } = managed();
+      send('SessionStart');
+      send('UserPromptSubmit', { turn_id: 'a' });
+      send('UserPromptSubmit', { turn_id: 'b' });
+      send('PostToolUse', { turn_id: 'b', tool_use_id: 'tool' });
+      setup(store).adapter.handle(
+        hook(
+          'Interrupt',
+          { session_id: 'main', turn_id },
+          {
+            agent: 'codex',
+            sessionEnv: 'hosted',
+            at: 1100,
+          },
+        ),
+        true,
+        true,
+      );
+      expect(store.getSession('hosted')!.state).toBe(state);
+    },
+  );
 
   it('ignores a nested process and a late interrupt after a new turn starts', () => {
     const { send, store } = managed();
