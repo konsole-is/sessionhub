@@ -3,6 +3,7 @@ import type { HostItem, HostItemLink, Thread } from '@sessionhub/protocol';
 import { bridge, request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
+import { afterDialogs } from '../../components/Dialog.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { when } from '../../components/format.ts';
 import { Icon } from '../../components/Icon.tsx';
@@ -85,31 +86,33 @@ export function GitItem({
   useEffect(() => {
     const shown = target?.entry;
     if (!shown || handled.current === target) return;
-    handled.current = target;
-    if (missing) {
-      unavailable.current?.focus();
-      return;
-    }
-    if (shown.kind === 'conflict') {
-      if (tab === 'conflicts') target.onOpened?.();
-      return;
-    }
-    if (tab !== 'conversation') return;
-    const id = conversationEntryId(shown);
-    const entry = [...(root.current?.querySelectorAll<HTMLElement>('[data-entry]') ?? [])].find(
-      (element) => element.dataset.entry === id,
-    );
-    if (!entry) return;
-    const destination =
-      shown.kind === 'thread'
-        ? [...entry.querySelectorAll<HTMLElement>('[data-reply]')].find(
-            (reply) => reply.dataset.reply === shown.id,
-          )
-        : entry;
-    if (!destination) return;
-    destination.scrollIntoView?.({ block: 'center' });
-    destination.focus();
-    target.onOpened?.();
+    return afterDialogs(() => {
+      handled.current = target;
+      if (missing) {
+        unavailable.current?.focus();
+        return;
+      }
+      if (shown.kind === 'conflict') {
+        if (tab === 'conflicts') target.onOpened?.();
+        return;
+      }
+      if (tab !== 'conversation') return;
+      const id = conversationEntryId(shown);
+      const entry = [...(root.current?.querySelectorAll<HTMLElement>('[data-entry]') ?? [])].find(
+        (element) => element.dataset.entry === id,
+      );
+      if (!entry) return;
+      const destination =
+        shown.kind === 'thread'
+          ? [...entry.querySelectorAll<HTMLElement>('[data-reply]')].find(
+              (reply) => reply.dataset.reply === shown.id,
+            )
+          : entry;
+      if (!destination) return;
+      destination.scrollIntoView?.({ block: 'center' });
+      destination.focus();
+      target.onOpened?.();
+    });
   }, [target, tab, missing]);
   const openTab = (next: ItemTab, filter?: ConversationFilter) => {
     if (filter) setConversationFilter(filter);

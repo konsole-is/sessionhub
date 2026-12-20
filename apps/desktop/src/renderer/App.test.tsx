@@ -2182,6 +2182,24 @@ describe('App review alerts', () => {
     await waitFor(() => expect(alerts.mark).toHaveBeenCalledWith(['popup'], true));
   });
 
+  it('keeps focus in the launcher if Git finishes loading behind it', async () => {
+    const git = Promise.withResolvers<GitView>();
+    const { alerts, client } = setup([session({ id: 's1' })], {
+      'git.get': () => git.promise,
+    });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    act(() => alerts.open(source, 'loading'));
+    await waitFor(() => expect(client.isFetching({ queryKey: keys.git('s1') })).toBe(1));
+    fireEvent.keyDown(window, { key: ' ', code: 'Space', ctrlKey: true });
+    const launcher = await screen.findByRole('dialog');
+    await act(async () => git.resolve({ items: [withReply], hosts: [], threads: [] }));
+    await screen.findByText(reply.body);
+    expect(alerts.mark).not.toHaveBeenCalled();
+    expect(launcher.contains(document.activeElement)).toBe(true);
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(alerts.mark).toHaveBeenCalledWith(['loading'], true));
+  });
+
   it('does not replay a failed notification after leaving Settings', async () => {
     const { alerts } = setup([session({ id: 's1' })], {
       'git.get': () => ({ items: [prItem(5), prItem(7)], hosts: [], threads: [] }),
