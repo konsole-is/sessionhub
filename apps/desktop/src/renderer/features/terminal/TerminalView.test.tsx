@@ -628,6 +628,26 @@ describe('TerminalView side column', () => {
     expect(await sideTab(/Artifacts/)).toHaveFocus();
   });
 
+  it.each(['More tabs', 'an overflow item'])(
+    'moves focus from %s to the tab chosen by the side shortcut',
+    async (from) => {
+      fitSideTabs(1);
+      const { sideActions } = setupArtifacts(twoPhases);
+      await userEvent.click(await sideTab(/Phases/));
+      const more = screen.getByRole('button', { name: 'More tabs' });
+      if (from === 'More tabs') {
+        act(() => more.focus());
+        expect(more).toHaveFocus();
+      } else {
+        await userEvent.click(more);
+        expect(screen.getByRole('button', { name: /Artifacts/ })).toHaveFocus();
+      }
+      act(() => sideActions.current!.showNext());
+      expect(await sideTab(/Artifacts/)).toHaveFocus();
+      expect(more).toHaveAttribute('aria-expanded', 'false');
+    },
+  );
+
   it('returns focus to the selected tab when the only overflow shell closes', async () => {
     fitSideTabs(3);
     const { openShells } = setupArtifacts([], [1]);

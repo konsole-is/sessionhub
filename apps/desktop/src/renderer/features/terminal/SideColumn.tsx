@@ -153,6 +153,7 @@ function SideTabs({
   const more = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const focusTab = useRef(false);
+  const previousSide = useRef(side);
   const [open, setOpen] = useState(false);
   const [overflow, setOverflow] = useState<Side[]>([]);
   useArrowList(menu, { items: 'button' });
@@ -194,8 +195,17 @@ function SideTabs({
   const askedInMenu = asked && hidden.includes('artifacts');
   const expanded = open && hidden.length > 0;
   useLayoutEffect(() => {
-    if (list.current?.contains(document.activeElement)) focusTab.current = true;
-  }, [side]);
+    if (previousSide.current === side) return;
+    previousSide.current = side;
+    if (
+      open ||
+      more.current === document.activeElement ||
+      list.current?.contains(document.activeElement)
+    ) {
+      focusTab.current = true;
+      setOpen(false);
+    }
+  }, [side, open]);
   useLayoutEffect(() => {
     if (focusTab.current) {
       list.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
