@@ -524,6 +524,24 @@ describe('ClaudeAdapter', () => {
     },
   );
 
+  it.each(['live', 'replayed'])(
+    'keeps a replayed Stop closed when a %s result clears the final approval',
+    (source) => {
+      const { store, adapter } = setup();
+      store.insertSession(sessionRecord({ id: 'hosted', state: 'idle' }));
+      const env = { sessionEnv: 'hosted' };
+      const tool = { tool_use_id: 'edit', tool_name: 'Edit' };
+      adapter.handle(hook('UserPromptSubmit', {}, { ...env, at: 100 }));
+      adapter.handle(hook('PermissionRequest', tool, { ...env, at: 300 }));
+      const restarted = setup(store).adapter;
+      restarted.handle(hook('Stop', {}, { ...env, at: 200 }), true, true);
+      expect(store.getSession('hosted')!.state).toBe('needs_you');
+      const replay = source === 'replayed';
+      restarted.handle(hook('PostToolUse', tool, { ...env, at: 400 }), replay, replay);
+      expect(store.getSession('hosted')).toMatchObject({ state: 'idle', attention: null });
+    },
+  );
+
   it('keeps an unnamed permission resolved after an unnamed tool start and restart', () => {
     const { store, adapter } = setup();
     store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));

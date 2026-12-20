@@ -474,6 +474,8 @@ export class ClaudeAdapter {
       if (event.at <= (saved.boundaryAt ?? -Infinity)) return null;
       saved.pending = saved.pending?.filter(([, tool]) => tool.at >= event.at);
       if (saved.pending?.length || (saved.noticeAt ?? -Infinity) >= event.at) {
+        if (saved.pending?.length) this.pendingTools.set(session.id, new Map(saved.pending));
+        else this.pendingTools.delete(session.id);
         this.saveHooks(
           session.id,
           { ...saved, boundaryAt: event.at, closed },
