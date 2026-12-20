@@ -2772,9 +2772,12 @@ describe('daemon over its socket', () => {
       const { hook, messages } = await recover(
         'working',
         'claude',
-        [{ event, at: 100, toolId: 'first' }],
+        [{ event, at: 200, toolId: 'second' }],
         { tool_name },
-        [{ event: 'PostToolUse', at: 200, toolId: 'second' }],
+        [
+          { event: 'PermissionRequest', at: 100, toolId: 'first' },
+          { event: 'PostToolUse', at: 300, toolId: 'first' },
+        ],
       );
       await hook('SessionStart', 'original');
       expect(await messages()).toHaveLength(0);
