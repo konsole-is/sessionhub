@@ -220,7 +220,7 @@ export function App() {
   useEffect(() => bridge().alerts.setShownSession(shownId), [shownId]);
   // A clicked notification opens its entry once: the owner who leaves the Git tab or the
   // session and comes back sees the tab as they left it.
-  if (gitTarget && (tab !== 'git' || openId !== gitTarget.sessionId)) setGitTarget(null);
+  if (gitTarget && (tab !== 'git' || shownId !== gitTarget.sessionId)) setGitTarget(null);
   const switchTarget = useSessionSwitcher({
     active: order,
     // The project view shows no session, so Ctrl+Tab can open the one that was open before.
@@ -235,16 +235,33 @@ export function App() {
   const [pendingNotice, setPendingNotice] = useState<{
     source: NoticeSource;
     noticeId: string;
+    fromSession: string | null;
+    fromView: typeof view;
+    fromTab: Tab;
     nonce: number;
   } | null>(null);
   useEffect(
     () =>
       bridge().alerts.onOpen((source, noticeId) =>
-        setPendingNotice({ source, noticeId, nonce: Date.now() }),
+        setPendingNotice({
+          source,
+          noticeId,
+          nonce: Date.now(),
+          fromSession: selectedId,
+          fromView: view,
+          fromTab: tab,
+        }),
       ),
-    [],
+    [selectedId, view, tab],
   );
-  if (pendingNotice && !loadingSessions) {
+  if (
+    pendingNotice &&
+    (pendingNotice.fromSession !== selectedId ||
+      pendingNotice.fromView !== view ||
+      pendingNotice.fromTab !== tab)
+  ) {
+    setPendingNotice(null);
+  } else if (pendingNotice && !loadingSessions) {
     const { source, noticeId } = pendingNotice;
     setPendingNotice(null);
     const available = sessions.some((s) => s.id === source.sessionId && s.state !== 'archived');

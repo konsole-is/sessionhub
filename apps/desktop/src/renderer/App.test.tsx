@@ -2077,6 +2077,42 @@ describe('App review alerts', () => {
     expect(alerts.mark).toHaveBeenCalledWith(['refresh'], true);
   });
 
+  it('respects manual navigation while a notification waits for session data', async () => {
+    const sessions = [session({ id: 's1' }), session({ id: 's2', title: 'Other work' })];
+    const refresh = Promise.withResolvers<Session[]>();
+    let initial = true;
+    const { alerts, client } = setup(sessions, {
+      'sessions.list': () => (initial ? sessions : refresh.promise),
+      'git.get': () => ({ items: [withReply], hosts: [], threads: [] }),
+    });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    initial = false;
+    const loading = client.invalidateQueries({ queryKey: keys.sessions });
+    act(() => alerts.open(source, 'pending'));
+    await userEvent.click(screen.getByRole('button', { name: /Other work/ }));
+    await act(async () => {
+      refresh.resolve(sessions);
+      await loading;
+    });
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(screen.getByRole('heading', { name: 'Other work' })).toBeVisible();
+    expect(alerts.mark).not.toHaveBeenCalled();
+  });
+
+  it('does not replay a failed notification after leaving Settings', async () => {
+    const { alerts } = setup([session({ id: 's1' })], {
+      'git.get': () => ({ items: [prItem(5), prItem(7)], hosts: [], threads: [] }),
+    });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    act(() => alerts.open(source, 'removed'));
+    await screen.findByText('This entry is no longer available.');
+    await userEvent.click(screen.getByRole('button', { name: /#7.*Add widget export/ }));
+    press({ code: 'Comma', key: ',', ctrlKey: true });
+    await userEvent.click(screen.getByRole('button', { name: 'Back to the session' }));
+    expect(screen.queryByText('This entry is no longer available.')).not.toBeInTheDocument();
+    expect(alerts.mark).not.toHaveBeenCalled();
+  });
+
   it('cancels the previous target when the next session is unavailable', async () => {
     const git = Promise.withResolvers<GitView>();
     const { alerts } = setup([session({ id: 's1' })], { 'git.get': () => git.promise });
