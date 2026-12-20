@@ -362,6 +362,17 @@ export class ClaudeAdapter {
       delete payload.session_id;
     const session = this.resolveSession(event, payload);
     if (!session) return null;
+    if (
+      spooled &&
+      !recovering &&
+      !session.outside &&
+      event.event === 'SessionStart' &&
+      session.state === 'starting'
+    ) {
+      const shell = this.agentShellPid(session.id);
+      if (shell === null ? event.at >= this.startedAt() : !event.ancestors.includes(shell))
+        return null;
+    }
     // The spool can hold events older than ones that came over the socket. A clock that
     // steps back must drop no live event.
     const turnKey = `turnAt:${session.id}`;
@@ -481,6 +492,9 @@ export class ClaudeAdapter {
         if (!recorded) this.store.addOwnerMessage(session.id, text, event.at);
       }
     }
+    const boundary = turnBoundary || endsTurn;
+    const boundaries = saved?.boundaries ?? [];
+    if (boundary) boundaries.push([event.at, hookId]);
     if (delayed && (event.event === 'UserPromptSubmit' || endsTurn)) {
       if (event.at <= (saved.boundaryAt ?? -Infinity)) return null;
       saved.pending = saved.pending?.filter(([, tool]) => tool.at >= event.at);
@@ -494,6 +508,7 @@ export class ClaudeAdapter {
           session.id,
           {
             ...saved,
+            boundaries: boundaries.slice(-TURN_BOUNDARIES_KEPT),
             boundaryAt: event.at,
             closed,
             codexTurnId: endsTurn ? saved.codexTurnId : promptTurn,
@@ -720,9 +735,6 @@ export class ClaudeAdapter {
       const at = delayed ? saved.at : event.at;
       const ids = saved?.at === at ? saved.ids : [];
       if (!delayed && !ids.includes(hookId)) ids.push(hookId);
-      const boundary = turnBoundary || endsTurn;
-      const boundaries = saved?.boundaries ?? [];
-      if (boundary) boundaries.push([event.at, hookId]);
       const tools = current?.state === 'needs_you' && this.pendingTools.get(session.id);
       const beforeRollback =
         saved?.beforeRollback?.filter(([time]) => !boundary || time >= event.at) ?? [];

@@ -573,6 +573,27 @@ describe('ClaudeAdapter', () => {
     },
   );
 
+  it.each(['Stop', 'Interrupt'])(
+    'remembers a delayed %s across a pending permission and rollback',
+    (event) => {
+      const { store, adapter } = setup();
+      store.insertSession(sessionRecord({ id: 'hosted', state: 'idle' }));
+      const env = { sessionEnv: 'hosted' };
+      const tool = { tool_use_id: 'edit', tool_name: 'Edit' };
+      const ending = hook(event, {}, { ...env, at: 200 });
+      adapter.handle(hook('UserPromptSubmit', {}, { ...env, at: 100 }));
+      adapter.handle(hook('PermissionRequest', tool, { ...env, at: 300 }));
+      const restarted = setup(store).adapter;
+      restarted.handle(ending, true, true);
+      restarted.handle(hook('PostToolUse', tool, { ...env, at: 400 }), true, true);
+      expect(store.getSession('hosted')!.state).toBe('idle');
+      restarted.handle(hook('SessionStart', {}, { ...env, at: 500 }));
+      restarted.handle(hook('UserPromptSubmit', {}, { ...env, at: 150 }));
+      setup(store).adapter.handle(ending, true, true);
+      expect(store.getSession('hosted')!.state).toBe('working');
+    },
+  );
+
   it('keeps an unnamed permission resolved after an unnamed tool start and restart', () => {
     const { store, adapter } = setup();
     store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));

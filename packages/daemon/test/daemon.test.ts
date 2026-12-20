@@ -2506,6 +2506,29 @@ describe('daemon over its socket', () => {
       },
     );
 
+    it('rejects a foreign spooled start before it changes the resumed conversation', async () => {
+      const { session, messages } = await recover('working');
+      const env = { sessionEnv: session.id };
+      const other = hookEvent(
+        'SessionStart',
+        { session_id: 'other' },
+        {
+          ...env,
+          ancestors: [900, 12345678, 12345679],
+          ancestorNames: ['sh', 'claude', 'bash'],
+        },
+      );
+      writeFileSync(paths.spool, JSON.stringify(other) + '\n');
+      await waitFor(() => !existsSync(paths.spool));
+      expect(daemon.sessions.get(session.id).agentSessionId).toBe('original');
+      const chain = agentChain(session.id);
+      await client.request(
+        'hooks.event',
+        hookEvent('SessionStart', { session_id: 'original' }, { ...env, ...chain }),
+      );
+      expect(await messages()).toHaveLength(1);
+    });
+
     it('ignores a spooled interrupt older than the live start', async () => {
       const { hook, write, session, output } = await recover('working');
       await write('my draft');
@@ -2596,21 +2619,33 @@ describe('daemon over its socket', () => {
       expect(await messages()).toHaveLength(1);
     });
 
-    it('refreshes a stale foreground group before accepting a Claude start', async () => {
-      const { hook, messages, session } = await recover('working');
-      const job = vi.spyOn(daemon.host, 'runsJob').mockReturnValue(false);
-      const refresh = vi.spyOn(daemon.host, 'refreshForeground').mockImplementation(async () => {
-        job.mockReturnValue(true);
-      });
-      try {
-        await hook('SessionStart', 'original');
-        expect(daemon.sessions.get(session.id).state).toBe('idle');
-        expect(await messages()).toHaveLength(1);
-      } finally {
-        refresh.mockRestore();
-        job.mockRestore();
-      }
-    });
+    it.each([false, true])(
+      'refreshes a stale foreground group before accepting a Claude start (spooled: %s)',
+      async (spooled) => {
+        const { hook, messages, session } = await recover('working');
+        const chain = agentChain(session.id);
+        const job = vi.spyOn(daemon.host, 'runsJob').mockReturnValue(false);
+        const refresh = vi.spyOn(daemon.host, 'refreshForeground').mockImplementation(async () => {
+          job.mockReturnValue(true);
+        });
+        try {
+          if (spooled) {
+            const event = hookEvent(
+              'SessionStart',
+              { session_id: 'original' },
+              { sessionEnv: session.id, ...chain },
+            );
+            writeFileSync(paths.spool, JSON.stringify(event) + '\n');
+            await waitFor(() => !existsSync(paths.spool));
+          } else await hook('SessionStart', 'original');
+          expect(daemon.sessions.get(session.id).state).toBe('idle');
+          expect(await messages()).toHaveLength(1);
+        } finally {
+          refresh.mockRestore();
+          job.mockRestore();
+        }
+      },
+    );
 
     it('recovers a saved idle session when startup replays a new prompt', async () => {
       const { hook, messages } = await recover('idle', 'claude', ['UserPromptSubmit']);

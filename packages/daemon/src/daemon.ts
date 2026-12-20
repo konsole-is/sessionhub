@@ -129,6 +129,7 @@ export class Daemon {
   /** The reopen of the sessions that the last stop cut off. */
   private resuming: Promise<void> = Promise.resolve();
   private spoolTimer: NodeJS.Timeout | null = null;
+  private drainingSpool = false;
   /** Looks once a minute for waits on outside work that ran out. */
   private waitTimer: NodeJS.Timeout | null = null;
   private readonly pendingStops = new Map<string, HookEventParams>();
@@ -340,14 +341,14 @@ export class Daemon {
     // database, so nothing may write to it before this point.
     await this.server.listen(this.paths);
     this.startedAt = Date.now();
-    this.drainSpool(true);
+    await this.drainSpool(true);
     const interrupted = this.sessions.recoverAfterStart();
     for (const session of this.store.listSessions()) {
       if (this.sessions.isCodexSession(session) && session.needsReopen)
         collectTranscriptReplies(this.store, session, null, 'codex');
     }
     this.resuming = this.sessions.resumeAfterStart(interrupted);
-    this.spoolTimer = setInterval(() => this.drainSpool(), this.spoolDrainMs);
+    this.spoolTimer = setInterval(() => void this.drainSpool(), this.spoolDrainMs);
     this.spoolTimer.unref();
     // While sessionhub watches CI for the session, a long CI run is no reason to ask the owner.
     this.waitTimer = setInterval(
@@ -430,11 +431,17 @@ export class Daemon {
   }
 
   /** Hook events that a hook spools while the daemon cannot answer it, such as during a restart. */
-  private drainSpool(recovering = false): void {
+  private async drainSpool(recovering = false): Promise<void> {
+    if (this.drainingSpool) return;
+    this.drainingSpool = true;
     try {
+      if (!recovering && existsSync(this.paths.spool)) await this.sessions.refreshAgents();
+      if (this.stopping) return;
       drainSpool(this.paths.spool, (event) => this.handleHook(event, true, recovering));
     } catch (error) {
       process.stderr.write(`could not read the spool: ${(error as Error).message}\n`);
+    } finally {
+      this.drainingSpool = false;
     }
   }
 
