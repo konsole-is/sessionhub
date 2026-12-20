@@ -64,6 +64,18 @@ test('notification history and read state survive closing the desktop app', asyn
     const smallBell = floating.getByRole('button', { name: 'Notifications, 2 unread' });
     await expect(smallBell).toBeVisible();
     await page.screenshot({ path: test.info().outputPath('main.png') });
+    await button(/^Open a repo/).click();
+    const launcher = page.getByRole('dialog', { name: 'Open a repo' });
+    await expect(launcher).toBeVisible();
+    await smallBell.click();
+    await page.waitForFunction(() => document.hasFocus(), undefined, { timeout: 2500 });
+    await page.keyboard.press('Tab');
+    await expect(panel).toBeHidden({ timeout: 1000 });
+    await page.keyboard.press('Escape');
+    await expect(launcher).toBeHidden();
+    await expect(panel).toBeVisible({ timeout: 2000 });
+    await page.keyboard.press('Escape');
+    await expect(panel).toBeHidden();
     await button(/^Minimize$/).click();
     await floating.screenshot({ path: test.info().outputPath('floating.png') });
     await smallBell.click();

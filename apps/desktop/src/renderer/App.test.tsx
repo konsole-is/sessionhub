@@ -2099,6 +2099,29 @@ describe('App review alerts', () => {
     expect(alerts.mark).not.toHaveBeenCalled();
   });
 
+  it('respects a later PR selection in the same session while the session list refreshes', async () => {
+    const sessions = [session({ id: 's1' })];
+    const refresh = Promise.withResolvers<Session[]>();
+    let initial = true;
+    const { alerts, client } = setup(sessions, {
+      'sessions.list': () => (initial ? sessions : refresh.promise),
+      'git.get': () => ({ items: [withReply, prItem(7)], hosts: [], threads: [] }),
+    });
+    await userEvent.click(await screen.findByRole('tab', { name: 'Git' }));
+    const other = await screen.findByRole('button', { name: /#7.*Add widget export/ });
+    initial = false;
+    const loading = client.invalidateQueries({ queryKey: keys.sessions });
+    act(() => alerts.open(source, 'pending'));
+    await userEvent.click(other);
+    await act(async () => {
+      refresh.resolve(sessions);
+      await loading;
+    });
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(other).toHaveAttribute('aria-current', 'true');
+    expect(alerts.mark).not.toHaveBeenCalled();
+  });
+
   it('does not replay a failed notification after leaving Settings', async () => {
     const { alerts } = setup([session({ id: 's1' })], {
       'git.get': () => ({ items: [prItem(5), prItem(7)], hosts: [], threads: [] }),

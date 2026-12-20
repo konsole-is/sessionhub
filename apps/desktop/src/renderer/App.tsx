@@ -537,7 +537,11 @@ export function App() {
                 : 'The daemon stopped. Reconnecting'}
             </div>
           )}
-          <div className={styles.body}>
+          <div
+            className={styles.body}
+            onClickCapture={pendingNotice ? () => setPendingNotice(null) : undefined}
+            onKeyDownCapture={pendingNotice ? () => setPendingNotice(null) : undefined}
+          >
             <Sidebar
               grouped={grouped}
               starts={shownStarts}
