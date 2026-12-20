@@ -543,10 +543,15 @@ export class ClaudeAdapter {
         // AskUserQuestion waits for the owner's answer, so the session does not work.
         if (question) {
           this.requestTool(session, toolId, event, requestKey, question, null, { questionId });
-        } else if (
-          saved?.closed !== 'interrupted' &&
-          this.canResumeOnToolStart(session.id, toolId, payload.tool_name)
-        ) {
+        } else if (!this.recovering && saved?.closed !== 'interrupted') {
+          const pending = this.pendingTools.get(session.id);
+          if (pending) {
+            const request = pending.get(null);
+            if (toolId || payload.tool_name || pending.size !== 1 || !request || request.ambiguous)
+              break;
+            recordResolution(results, request, null, Math.max(event.at, request.at));
+            this.pendingTools.delete(session.id);
+          }
           this.setState(session, 'working');
         }
         break;
@@ -810,18 +815,6 @@ export class ClaudeAdapter {
     });
     this.pendingTools.set(session.id, pending);
     this.needsYou(session, attention, event.at, attentionKind);
-  }
-
-  private canResumeOnToolStart(
-    sessionId: string,
-    toolId: string | null,
-    toolName: string | undefined,
-  ): boolean {
-    if (this.recovering) return false;
-    const pending = this.pendingTools.get(sessionId);
-    if (!pending) return true;
-    const request = pending.get(null);
-    return !toolId && !toolName && pending.size === 1 && !!request && !request.ambiguous;
   }
 
   private finishTool(

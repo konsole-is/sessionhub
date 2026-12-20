@@ -2759,6 +2759,17 @@ describe('daemon over its socket', () => {
       },
     );
 
+    it('remembers an anonymous approval when an unnamed tool start resumes work', async () => {
+      const request = { event: 'PermissionRequest', at: 100, toolName: 'Bash' };
+      const { hook, messages } = await recover('working', 'claude', [request], {}, [
+        request,
+        { event: 'PreToolUse', at: 200 },
+        { event: 'PostToolUse', at: 300, toolName: 'Bash' },
+      ]);
+      await hook('SessionStart', 'original');
+      expect(await messages()).toHaveLength(1);
+    });
+
     it('recognizes a completed permission across intervening turns and clock rollback', async () => {
       const request = { event: 'PermissionRequest', at: 400, toolId: 'original' };
       const { hook, messages } = await recover('working', 'claude', [request], {}, [
