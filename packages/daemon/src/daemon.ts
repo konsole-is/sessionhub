@@ -561,7 +561,11 @@ export class Daemon {
         this.handledHooks.delete(this.handledHooks.values().next().value!);
     }
     const session = this.claude.handle(event, spooled, recovering);
-    if (session && (!spooled || (event.at >= this.startedAt && event.event !== 'SessionStart')))
+    if (session && spooled && event.event === 'SessionStart') {
+      const shell = this.sessions.agentShellPid(session.id);
+      if (recovering || shell === null || !event.ancestors.includes(shell)) return session;
+    }
+    if (session && (!spooled || event.at >= this.startedAt))
       void this.sessions.continueAfterRestart(session, event).catch((error: Error) => {
         process.stderr.write(`could not continue session ${session.id}: ${error.message}\n`);
       });

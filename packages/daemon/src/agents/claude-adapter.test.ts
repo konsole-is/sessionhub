@@ -478,6 +478,25 @@ describe('ClaudeAdapter', () => {
     expect(store.getSession('hosted')!.attentionKind ?? null).toBeNull();
   });
 
+  it('keeps a separate owner dialog open when an earlier permission finishes', () => {
+    const { store, adapter } = setup();
+    const env = { sessionEnv: 'hosted' };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    adapter.handle(hook('PermissionRequest', { tool_use_id: 'edit' }, env));
+    adapter.handle(
+      hook(
+        'Notification',
+        { notification_type: 'elicitation_dialog', message: 'Choose setup' },
+        env,
+      ),
+    );
+    adapter.handle(hook('PostToolUse', { tool_use_id: 'edit' }, env));
+    expect(store.getSession('hosted')).toMatchObject({
+      state: 'needs_you',
+      attention: 'Choose setup',
+    });
+  });
+
   it('shows any other notification of the agent as waiting for the owner', () => {
     const { store, adapter } = setup();
     const env = { sessionEnv: 'hosted' };

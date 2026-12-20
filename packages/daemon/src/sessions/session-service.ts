@@ -69,7 +69,10 @@ import { removeUnusedWorktree } from '../worktrees/remove-unused.ts';
 import { isWithin, realPath, realPathOrSame } from '../fs/folders.ts';
 
 export interface SessionServiceOptions {
-  recordPermissionAnswer?: (session: SessionRecord, allow: boolean) => boolean;
+  recordPermissionAnswer?: (
+    session: SessionRecord,
+    allow: boolean,
+  ) => 'needs_you' | 'working' | 'idle';
   store: Store;
   host: TerminalHost;
   notifier: Notifier;
@@ -232,7 +235,9 @@ export class SessionService {
   /** How to move through the history of the agent in each agent terminal, by terminal id. */
   private readonly histories = new Map<string, TerminalHistory>();
   private readonly repositories: RepositoryNames;
-  private readonly recordPermissionAnswer: (session: SessionRecord, allow: boolean) => boolean;
+  private readonly recordPermissionAnswer: NonNullable<
+    SessionServiceOptions['recordPermissionAnswer']
+  >;
   private readonly store: Store;
   private readonly host: TerminalHost;
   private readonly notifier: Notifier;
@@ -275,7 +280,8 @@ export class SessionService {
   private readonly stopSignal = new AbortController();
 
   constructor(options: SessionServiceOptions) {
-    this.recordPermissionAnswer = options.recordPermissionAnswer ?? (() => false);
+    this.recordPermissionAnswer =
+      options.recordPermissionAnswer ?? ((_, allow) => (allow ? 'working' : 'idle'));
     this.store = options.store;
     this.host = options.host;
     this.notifier = options.notifier;
@@ -1602,7 +1608,7 @@ export class SessionService {
    * Answers a pending permission only while recent output shows its prompt. Otherwise
    * the keystrokes could land in the input box. Returns false for a known session
    * when it typed nothing, including a second answer. Other requests keep the session
-   * in needs_you. With none left, Allow means working and Deny means idle.
+   * in needs_you. Allow resumes an open turn. Deny leaves the session idle.
    */
   async answerPermission(sessionId: string, allow: boolean): Promise<boolean> {
     await this.refreshAgents();
@@ -1619,11 +1625,7 @@ export class SessionService {
     this.host.write(terminal.id, allow ? '1' : '\x1b');
     // The erased dialog stays in the scrollback, so the screen check alone would
     // answer it again.
-    const state = this.recordPermissionAnswer(session, allow)
-      ? 'needs_you'
-      : allow
-        ? 'working'
-        : 'idle';
+    const state = this.recordPermissionAnswer(session, allow);
     this.store.updateSession(sessionId, { state, attention: null });
     this.notifier.changed('sessions');
     return true;

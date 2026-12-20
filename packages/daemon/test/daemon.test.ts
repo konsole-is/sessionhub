@@ -2478,6 +2478,22 @@ describe('daemon over its socket', () => {
       expect(await messages()).toHaveLength(1);
     });
 
+    it.each([true, false])(
+      'checks a spooled start against the resumed terminal (current: %s)',
+      async (current) => {
+        const { session, messages } = await recover('working');
+        const chain = current ? agentChain(session.id) : { ancestors: [12345678] };
+        const event = hookEvent(
+          'SessionStart',
+          { session_id: 'original' },
+          { sessionEnv: session.id, ...chain },
+        );
+        writeFileSync(paths.spool, JSON.stringify(event) + '\n');
+        await waitFor(() => !existsSync(paths.spool));
+        expect(await messages()).toHaveLength(current ? 1 : 0);
+      },
+    );
+
     it('ignores a spooled interrupt older than the live start', async () => {
       const { hook, write, session, output } = await recover('working');
       await write('my draft');
@@ -3202,6 +3218,29 @@ describe('daemon over its socket', () => {
       });
       await waitFor(() => daemon.host.buffer(terminalId).includes('got: 1. Yes'));
     };
+
+    it.each(['Stop', 'Interrupt'])(
+      'keeps a turn closed after desktop Allow following %s',
+      async (event) => {
+        const { hook, messages } = await recover(
+          'working',
+          'claude',
+          [],
+          {},
+          [
+            { event: 'UserPromptSubmit', at: 100 },
+            { event, at: 200 },
+            { event: 'PermissionRequest', at: 300, toolId: 'late' },
+          ],
+          async (sessionId, terminalId) => {
+            await showPermission(terminalId);
+            expect(await client.request('sessions.answer', { sessionId, allow: true })).toBe(true);
+          },
+        );
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(0);
+      },
+    );
 
     it.each([
       ['Edit', 150, 1],

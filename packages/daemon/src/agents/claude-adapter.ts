@@ -643,7 +643,16 @@ export class ClaudeAdapter {
             this.setState(session, 'idle');
         } else if (payload.notification_type !== 'auth_success' && payload.message) {
           // Any other notice, such as a dialog of a Claude Code command, waits for the owner.
-          this.needsYou(session, truncate(payload.message, 160), event.at, null);
+          if (this.live(session))
+            this.requestTool(
+              session,
+              'dialog',
+              event,
+              requestKey,
+              truncate(payload.message, 160),
+              null,
+              {},
+            );
         }
         break;
       case 'Stop': {
@@ -756,29 +765,30 @@ export class ClaudeAdapter {
     });
   }
 
-  recordPermissionAnswer(session: SessionRecord, allow: boolean): boolean {
+  recordPermissionAnswer(session: SessionRecord, allow: boolean): 'needs_you' | 'working' | 'idle' {
+    const turnKey = `turnAt:${session.id}`;
+    const saved = savedHooks(this.store.value(turnKey));
+    const next = allow && !saved?.closed ? 'working' : 'idle';
     const pending = this.pendingTools.get(session.id);
-    if (!pending) return false;
+    if (!pending) return next;
     for (const tool of pending.values())
       if (tool.attentionKind === 'permission') tool.needsFreshDialog = true;
     const displayed = [...pending].find(([, tool]) => tool.displayed);
-    if (!displayed) return pending.size > 0;
+    if (!displayed) return pending.size ? 'needs_you' : next;
     const [id, request] = displayed;
-    if (request.ambiguous || request.attentionKind !== 'permission') return true;
+    if (request.ambiguous || request.attentionKind !== 'permission') return 'needs_you';
     if (allow) {
       request.answered = true;
       request.displayed = false;
     } else pending.delete(id);
     if (![...pending.values()].some((tool) => !tool.answered)) pending.clear();
     if (!pending.size) this.pendingTools.delete(session.id);
-    const turnKey = `turnAt:${session.id}`;
-    const saved = savedHooks(this.store.value(turnKey));
     if (saved) {
       const results = new Map(saved.results);
       recordResolution(results, request, id, Math.max(request.at, Date.now()));
       this.saveHooks(session.id, { ...saved, pending: [...pending], results: [...results] });
     }
-    return pending.size > 0;
+    return pending.size ? 'needs_you' : next;
   }
 
   private requestTool(
@@ -848,7 +858,7 @@ export class ClaudeAdapter {
       if (questionId !== 'question' && pending.has(questionId)) toolId = questionId;
       else {
         const questions = [...pending].filter(
-          ([id, tool]) => id === 'question' || tool.attentionKind === null,
+          ([id, tool]) => id === 'question' || (id !== 'dialog' && tool.attentionKind === null),
         );
         if (questions.length !== 1) return;
         const [id, candidate] = questions[0]!;
