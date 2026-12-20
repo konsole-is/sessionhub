@@ -20,8 +20,13 @@ const IGNORED =
   // eslint-disable-next-line no-control-regex
   /^\x1b(?:$|\[M|\[<|\[[IO]$|\[\??[\d;]*[cnR]$|\[\?[\d;]*u$|\[\?[\d;]*\$y$|[\]P_^])/;
 
+const CURSOR_SHORTCUTS = new Set(['\x01', '\x02', '\x05', '\x06', '\x1bb', '\x1bf']);
+
 function movesCursor(key: string): boolean {
-  return key.startsWith('\x1b') && /^(?:O[CDFH]|\[[\d;]*[CDFH]|\[[1478]~)$/.test(key.slice(1));
+  return (
+    CURSOR_SHORTCUTS.has(key) ||
+    (key.startsWith('\x1b') && /^(?:O[CDFH]|\[[\d;]*[CDFH]|\[[1478](?:;\d+)?~)$/.test(key.slice(1)))
+  );
 }
 
 interface Draft {

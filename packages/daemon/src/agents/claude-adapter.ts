@@ -754,11 +754,28 @@ export class ClaudeAdapter {
     { toolName, questionId }: { toolName?: string; questionId?: string | null },
   ): void {
     const pending = this.pendingTools.get(session.id) ?? new Map<string | null, PendingTool>();
-    const previous = pending.get(toolId);
+    let previousId = toolId;
+    if (
+      event.event === 'PermissionRequest' &&
+      questionId?.startsWith('question:') &&
+      !pending.has(toolId)
+    ) {
+      const matches = [...pending].filter(
+        ([id, tool]) =>
+          tool.hook === 'PreToolUse' &&
+          tool.questionId === questionId &&
+          (id === questionId || toolId === questionId),
+      );
+      if (matches.length === 1) {
+        previousId = matches[0]![0];
+        if (toolId === questionId) toolId = previousId;
+      }
+    }
+    const previous = pending.get(previousId);
     const sameCall = previous?.hook === 'PreToolUse' && event.event === 'PermissionRequest';
     const ambiguous =
       previous?.ambiguous || (!!previous && !toolId?.startsWith('tool:') && !sameCall);
-    pending.delete(toolId);
+    pending.delete(previousId);
     for (const tool of pending.values()) tool.displayed = false;
     pending.set(toolId, {
       at: event.at,

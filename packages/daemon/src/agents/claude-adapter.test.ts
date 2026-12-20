@@ -757,6 +757,47 @@ describe('ClaudeAdapter', () => {
     expect(store.getSession('hosted')!.state).toBe('working');
   });
 
+  it.each(['PreToolUse', 'PermissionRequest'])(
+    'joins question hooks when only %s has a call ID',
+    (identified) => {
+      const { store, adapter } = setup();
+      const env = { sessionEnv: 'hosted' };
+      store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+      const question = {
+        tool_name: 'AskUserQuestion',
+        tool_input: { questions: [{ question: 'Deploy?' }] },
+      };
+      for (const event of ['PreToolUse', 'PermissionRequest'])
+        adapter.handle(
+          hook(event, { ...question, tool_use_id: identified === event ? 'q' : undefined }, env),
+        );
+      setup(store).adapter.handle(
+        hook('PostToolUse', { ...question, tool_use_id: 'q' }, { ...env, at: 1100 }),
+        true,
+        true,
+      );
+      expect(store.getSession('hosted')!.state).toBe('working');
+    },
+  );
+
+  it('keeps distinct call IDs separate even when the question text matches', () => {
+    const { store, adapter } = setup();
+    const env = { sessionEnv: 'hosted' };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    const question = {
+      tool_name: 'AskUserQuestion',
+      tool_input: { questions: [{ question: 'Deploy?' }] },
+    };
+    adapter.handle(hook('PreToolUse', { ...question, tool_use_id: 'a' }, env));
+    adapter.handle(hook('PermissionRequest', { ...question, tool_use_id: 'b' }, env));
+    setup(store).adapter.handle(
+      hook('PostToolUse', { ...question, tool_use_id: 'b' }, { ...env, at: 1100 }),
+      true,
+      true,
+    );
+    expect(store.getSession('hosted')!.state).toBe('needs_you');
+  });
+
   it('treats a question and its permission hook as one anonymous call', () => {
     const { store, adapter } = setup();
     const env = { sessionEnv: 'hosted' };
