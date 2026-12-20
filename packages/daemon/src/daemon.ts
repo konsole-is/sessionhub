@@ -460,14 +460,17 @@ export class Daemon {
     if (event.agent === 'claude' && event.sessionEnv && event.ancestorNames?.at(-1) === '') {
       const shell = this.sessions.agentShellPid(event.sessionEnv);
       if (shell !== null && event.ancestors.length && !event.ancestors.includes(shell)) {
-        const parents = new Map((await readProcesses()).map(({ pid, ppid }) => [pid, ppid]));
+        const processes = new Map((await readProcesses()).map((row) => [row.pid, row]));
         while (event.ancestors.at(-1) !== shell) {
-          const parent = parents.get(event.ancestors.at(-1)!);
+          const parent = processes.get(event.ancestors.at(-1)!)?.ppid;
           if (!parent || parent <= 1 || event.ancestors.includes(parent)) return null;
           event.ancestors.push(parent);
         }
         if (this.sessions.agentShellPid(event.sessionEnv) !== shell) return null;
-        delete event.ancestorNames;
+        const names = event.ancestorNames;
+        event.ancestorNames = event.ancestors.map(
+          (pid, index) => names[index] || processes.get(pid)?.name || '',
+        );
       }
     }
     const session = this.handleHook(event);

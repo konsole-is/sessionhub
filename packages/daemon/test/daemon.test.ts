@@ -2425,6 +2425,35 @@ describe('daemon over its socket', () => {
       expect(await messages()).toHaveLength(0);
     });
 
+    it('keeps the Claude identity when a resumed conversation changes ID with partial ancestry', async () => {
+      const { session } = await recover('idle');
+      const chain = agentChain(session.id);
+      const start = (id: string, source: string, ancestry: typeof chain) =>
+        client.request(
+          'hooks.event',
+          hookEvent(
+            'SessionStart',
+            { session_id: id, source },
+            { sessionEnv: session.id, ...ancestry },
+          ),
+        );
+      await start('resumed', 'resume', {
+        ancestors: chain.ancestors.slice(0, 2),
+        ancestorNames: ['sh', ''],
+      });
+      expect(daemon.sessions.get(session.id)).toMatchObject({
+        agentSessionId: 'resumed',
+        hooksSeen: true,
+      });
+      await start('nested', 'clear', {
+        ancestors: [901, 902, ...chain.ancestors],
+        ancestorNames: ['sh', 'claude', ...chain.ancestorNames],
+      });
+      expect(daemon.sessions.get(session.id).agentSessionId).toBe('resumed');
+      await start('cleared', 'clear', chain);
+      expect(daemon.sessions.get(session.id).agentSessionId).toBe('cleared');
+    });
+
     it('skips a fresh launch without a resume command', async () => {
       const { hook, messages } = await recover('working', null);
       await hook('SessionStart', 'original');
