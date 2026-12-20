@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ReactNode, type FormEvent, type KeyboardEvent } from 'react';
+import { useRef, useState, type ReactNode, type FormEvent, type KeyboardEvent } from 'react';
 import type {
   DesignPhase,
   PhaseLink,
@@ -12,9 +12,9 @@ import { useOverview } from '../../api/queries.ts';
 import { Button, IconButton } from '../../components/Button.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { useArrowList } from '../../keys/useArrowList.ts';
-import { LinkLabel, type PhaseLinkContext } from '../overview/Phases.tsx';
+import { LinkLabel, PhaseRow, StateMark, type PhaseLinkContext } from '../overview/Phases.tsx';
 import overview from '../overview/Overview.module.css';
-import { number, stepCount } from './ProjectLinks.tsx';
+import { number } from './ProjectLinks.tsx';
 import styles from './ProjectPlan.module.css';
 
 const stateLabel: Record<PhaseState, string> = {
@@ -23,6 +23,13 @@ const stateLabel: Record<PhaseState, string> = {
   waiting: 'Waits for you',
   next: 'Next',
 };
+
+function phaseState(steps: ProjectStep[]): PhaseState {
+  if (steps.some((step) => step.state === 'waiting')) return 'waiting';
+  if (steps.every((step) => step.state === 'done')) return 'done';
+  if (steps.every((step) => step.state === 'next')) return 'next';
+  return 'doing';
+}
 
 interface ProjectPlanProps {
   /** The steps in plan order. */
@@ -58,8 +65,7 @@ export function ProjectPlan({
 }: ProjectPlanProps) {
   const [title, setTitle] = useState('');
   // Down and Up move between the steps, and Tab goes into the step with the focus.
-  const list = useRef<HTMLDivElement>(null);
-  const listId = useId();
+  const list = useRef<HTMLOListElement>(null);
   const local = useState(new Map<string, boolean>());
   const [chosen, setChosen] = phaseChoices ?? local;
   const byStep = new Map(
@@ -69,7 +75,10 @@ export function ProjectPlan({
     steps.map((step, index) => ({ step, index })),
     ({ step }) => byStep.get(step.id),
   );
-  useArrowList(list, { items: '[data-plan-step], [data-plan-phase]', rows: true });
+  useArrowList(list, {
+    items: '[data-plan-step], [data-phase-control][aria-expanded]',
+    rows: true,
+  });
   const add = (event: FormEvent) => {
     event.preventDefault();
     const text = title.trim();
@@ -85,65 +94,45 @@ export function ProjectPlan({
       {steps.length === 0 ? (
         <p className={overview.empty}>The plan has no steps yet.</p>
       ) : (
-        <div ref={list}>
-          {[...groups].map(([phase, rows], i) => {
-            const id = listId + '-' + i;
-            const done = rows.filter(({ step }) => step.state === 'done').length;
-            const active = rows.some(
-              ({ step }) => step.state === 'doing' || step.state === 'waiting',
-            );
-            const open = !phase || (chosen.get(phase.id) ?? (active || groups.size === 1));
-            const toggle = () => {
-              if (phase) setChosen(new Map(chosen).set(phase.id, !open));
-            };
+        <ol ref={list} className={overview.phases} data-compact={phases.length > 0 || undefined}>
+          {[...groups].map(([phase, rows]) => {
+            const children = rows.map(({ step, index }, position) => (
+              <StepRow
+                key={step.id}
+                git={git}
+                position={phase ? position + 1 : undefined}
+                links={renderLinks?.(step)}
+                step={step}
+                // A step moves up behind the one two rows above it, and to the top from the second row.
+                above={index === 0 ? undefined : (steps[index - 2]?.id ?? null)}
+                below={steps[index + 1]?.id}
+                sessions={sessions}
+                onChange={onChange}
+                busy={busy}
+                onOpenSession={onOpenSession}
+              />
+            ));
+            if (!phase) return children;
+            const items = rows.map(({ step }) => step);
+            const state = phaseState(items);
+            const open =
+              chosen.get(phase.id) ??
+              (state === 'doing' || state === 'waiting' || groups.size === 1);
             return (
-              <div key={phase?.id ?? ''}>
-                {phase && (
-                  <h3 className={styles.phaseHeading}>
-                    <button
-                      className={overview.phaseToggle}
-                      type="button"
-                      data-plan-phase
-                      aria-expanded={open}
-                      aria-controls={id}
-                      onClick={toggle}
-                      onKeyDown={(event) => {
-                        if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey)
-                          return;
-                        if (event.key !== (open ? 'ArrowLeft' : 'ArrowRight')) return;
-                        event.preventDefault();
-                        toggle();
-                      }}
-                    >
-                      {phase.title}{' '}
-                      <span>
-                        · {done} of {stepCount(rows.length)} done
-                      </span>
-                    </button>
-                  </h3>
-                )}
-                <ol id={id} hidden={!open} className={overview.phases} aria-label={phase?.title}>
-                  {rows.map(({ step, index }, position) => (
-                    <StepRow
-                      key={step.id}
-                      git={git}
-                      position={phase ? position + 1 : undefined}
-                      links={renderLinks?.(step)}
-                      step={step}
-                      // A step moves up behind the one two rows above it, and to the top from the second row.
-                      above={index === 0 ? undefined : (steps[index - 2]?.id ?? null)}
-                      below={steps[index + 1]?.id}
-                      sessions={sessions}
-                      onChange={onChange}
-                      busy={busy}
-                      onOpenSession={onOpenSession}
-                    />
-                  ))}
-                </ol>
-              </div>
+              <PhaseRow
+                key={phase.id}
+                phaseKey={phase.id}
+                phase={{ title: phase.title, state, items }}
+                links={{}}
+                compact
+                open={open}
+                onToggle={() => setChosen(new Map(chosen).set(phase.id, !open))}
+              >
+                {children}
+              </PhaseRow>
             );
           })}
-        </div>
+        </ol>
       )}
       <form className={styles.add} onSubmit={add}>
         <input
@@ -187,20 +176,24 @@ function StepRow({
   onOpenSession: (sessionId: string) => void;
 }) {
   const [renaming, setRenaming] = useState(false);
+  const [editing, setEditing] = useState(false);
   const holder = step.sessionId
     ? sessions.find((session) => session.id === step.sessionId)
     : undefined;
   const name = `"${step.title}"`;
   return (
     <li
-      className={`${overview.phase} ${styles.step}`}
+      className={`${position ? overview.phaseItem : overview.phase} ${styles.step}`}
       data-state={step.state}
       data-step-id={step.id}
       data-plan-step
     >
-      <span className={overview.phaseMark} aria-hidden="true" />
-      <div className={overview.phaseBody}>
-        {position !== undefined && <div className={styles.position}>Step {number(position)}</div>}
+      {position ? (
+        <StateMark state={step.state} />
+      ) : (
+        <span className={overview.phaseMark} aria-hidden="true" />
+      )}
+      <div className={position ? styles.itemBody : overview.phaseBody}>
         {renaming ? (
           <RenameField
             step={step}
@@ -212,8 +205,16 @@ function StepRow({
             }}
           />
         ) : (
-          <div className={overview.phaseTitle}>
-            {step.title} <span className={overview.muted}>· {stateLabel[step.state]}</span>
+          <div className={position ? undefined : overview.phaseTitle}>
+            {position && (
+              <>
+                <span className={styles.position}>Step {number(position)}</span>{' '}
+              </>
+            )}
+            {step.title}
+            {(!position || step.state === 'waiting') && (
+              <span className={overview.muted}> · {stateLabel[step.state]}</span>
+            )}
             {holder && (
               <>
                 <span className={overview.muted}> · </span>
@@ -236,61 +237,76 @@ function StepRow({
         )}
         {links}
       </div>
-      <div className={styles.actions}>
-        <select
-          aria-label={`Session of ${name}`}
-          value={holder?.id ?? ''}
-          disabled={busy}
-          onChange={(event) =>
-            void onChange([
-              { kind: 'assign', stepId: step.id, sessionId: event.target.value || null },
-            ])
-          }
-        >
-          <option value="">Nobody</option>
-          {sessions.map((session) => (
-            <option key={session.id} value={session.id}>
-              {session.title}
-            </option>
-          ))}
-        </select>
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-label={`Rename ${name}`}
-          disabled={busy}
-          onClick={() => setRenaming(true)}
-        >
-          Rename
-        </Button>
+      {position && (
         <IconButton
-          label={`Move ${name} up`}
-          disabled={busy || above === undefined}
-          onClick={() =>
-            above !== undefined && void onChange([{ kind: 'move', stepId: step.id, after: above }])
-          }
+          className={styles.more}
+          label={`Step actions for ${name}`}
+          aria-expanded={editing}
+          onClick={() => setEditing(!editing)}
         >
-          <Icon name="up" size={14} />
+          <Icon name="more" size={14} />
         </IconButton>
-        <IconButton
-          label={`Move ${name} down`}
-          disabled={busy || below === undefined}
-          onClick={() =>
-            below !== undefined && void onChange([{ kind: 'move', stepId: step.id, after: below }])
-          }
-        >
-          <Icon name="down" size={14} />
-        </IconButton>
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-label={`Remove ${name}`}
-          disabled={busy}
-          onClick={() => void onChange([{ kind: 'remove', stepId: step.id }])}
-        >
-          Remove
-        </Button>
-      </div>
+      )}
+      {(!position || editing) && (
+        <div className={styles.actions}>
+          {position && <span>Assign to</span>}
+          <select
+            aria-label={`Session of ${name}`}
+            value={holder?.id ?? ''}
+            disabled={busy}
+            onChange={(event) =>
+              void onChange([
+                { kind: 'assign', stepId: step.id, sessionId: event.target.value || null },
+              ])
+            }
+          >
+            <option value="">Nobody</option>
+            {sessions.map((session) => (
+              <option key={session.id} value={session.id}>
+                {session.title}
+              </option>
+            ))}
+          </select>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={`Rename ${name}`}
+            disabled={busy}
+            onClick={() => setRenaming(true)}
+          >
+            Rename
+          </Button>
+          <IconButton
+            label={`Move ${name} up`}
+            disabled={busy || above === undefined}
+            onClick={() =>
+              above !== undefined &&
+              void onChange([{ kind: 'move', stepId: step.id, after: above }])
+            }
+          >
+            <Icon name="up" size={14} />
+          </IconButton>
+          <IconButton
+            label={`Move ${name} down`}
+            disabled={busy || below === undefined}
+            onClick={() =>
+              below !== undefined &&
+              void onChange([{ kind: 'move', stepId: step.id, after: below }])
+            }
+          >
+            <Icon name="down" size={14} />
+          </IconButton>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={`Remove ${name}`}
+            disabled={busy}
+            onClick={() => void onChange([{ kind: 'remove', stepId: step.id }])}
+          >
+            Remove
+          </Button>
+        </div>
+      )}
     </li>
   );
 }

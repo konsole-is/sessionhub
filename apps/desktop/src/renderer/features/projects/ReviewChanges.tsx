@@ -1,4 +1,5 @@
-import { useMemo } from 'react';
+import { memo, useState } from 'react';
+import { DesignMarkdown } from './DesignMarkdown.tsx';
 import type {
   DecisionRevision,
   DesignPhase,
@@ -10,19 +11,28 @@ import { number, stepCount, type ProjectContext } from './ProjectLinks.tsx';
 import { align, diffLines } from './reviewDiff.ts';
 import styles from './ProjectReview.module.css';
 
-function Diff({ before, after }: { before: string; after: string }) {
-  const lines = useMemo(() => diffLines(before, after), [before, after]);
+const Diff = memo(function Diff({ before, after }: { before: string; after: string }) {
+  const [source, setSource] = useState(false);
   return (
-    <pre className={styles.code}>
-      {lines.map((text, i) => (
-        <span key={i} data-sign={text[0]}>
-          {text}
-          {'\n'}
-        </span>
-      ))}
-    </pre>
+    <div className={styles.diff}>
+      <button className={styles.link} type="button" onClick={() => setSource(!source)}>
+        {source ? 'Show rendered changes' : 'Show source diff'}
+      </button>
+      {source ? (
+        <pre className={styles.code}>
+          {diffLines(before, after).map((text, i) => (
+            <span key={i} data-sign={text[0]}>
+              {text}
+              {'\n'}
+            </span>
+          ))}
+        </pre>
+      ) : (
+        <DesignMarkdown text={after} before={before} />
+      )}
+    </div>
   );
-}
+});
 
 function phases(snapshot: ReviewSnapshot): DesignPhase[] {
   const included = new Set(snapshot.phases.flatMap((p) => p.stepIds));

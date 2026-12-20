@@ -37,7 +37,7 @@ const show = (shown: ProjectStep[] = steps, { busy = false, ok = true } = {}) =>
 const row = (title: string) => screen.getByText(title).closest('li')!;
 
 describe('ProjectPlan', () => {
-  it('gives each phase its own heading and numbers steps independently of their state', async () => {
+  it('shows the session phase markers and progress and restarts numbering for each phase', async () => {
     const links = { sectionIds: [], decisionIds: [], files: [] };
     render(
       <ProjectPlan
@@ -51,9 +51,12 @@ describe('ProjectPlan', () => {
         onOpenSession={vi.fn()}
       />,
     );
-    expect(screen.getByRole('heading', { name: /Build the API/ })).toHaveTextContent('2 steps');
-    expect(screen.getByRole('heading', { name: /Ship the UI/ })).toBeVisible();
-    const rows = screen.getAllByRole('listitem');
+    const build = screen.getByRole('button', { name: /Build the API/ });
+    expect(within(build).getByRole('img', { name: 'Doing' })).toBeVisible();
+    expect(within(build).getByRole('img', { name: '2 steps, 1 done' })).toHaveTextContent('1/2');
+    expect(screen.getByRole('button', { name: /Ship the UI.*Waits for you/ })).toBeVisible();
+    const rows = screen.getAllByRole('listitem').filter((row) => row.hasAttribute('data-step-id'));
+    expect(within(rows[0]!).getByRole('img', { name: 'Done' })).toBeVisible();
     for (const [i, item] of rows.entries()) {
       expect(within(item).queryByRole('heading')).toBeNull();
       expect(within(item).getByText(i % 2 ? 'Step 02' : 'Step 01')).toBeVisible();
@@ -83,7 +86,8 @@ describe('ProjectPlan', () => {
     );
     const api = screen.getByRole('button', { name: /Define API/ });
     expect(api).toHaveAttribute('aria-expanded', 'false');
-    expect(api).toHaveTextContent('1 of 1 step done');
+    expect(within(api).getByRole('img', { name: 'Done' })).toBeVisible();
+    expect(api).toHaveTextContent('1/1');
     expect(screen.getByRole('button', { name: /Publish/ })).toHaveAttribute(
       'aria-expanded',
       'false',
@@ -98,6 +102,34 @@ describe('ProjectPlan', () => {
     expect(screen.getByText('Agree on the format')).toBeVisible();
     await user.keyboard('{ArrowRight}');
     expect(screen.getByText('Export command')).toBeVisible();
+  });
+
+  it('keeps editing controls out of the phase text until the owner opens step actions', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn(async () => true);
+    render(
+      <ProjectPlan
+        phases={[
+          {
+            id: 'api',
+            title: 'Build',
+            stepIds: ['b'],
+            links: { sectionIds: [], decisionIds: [], files: [] },
+          },
+        ]}
+        steps={[steps[1]!]}
+        sessions={sessions}
+        onChange={onChange}
+        onOpenSession={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole('combobox')).toBeNull();
+    const actions = screen.getByRole('button', { name: /Step actions.*Export command/ });
+    await user.click(actions);
+    await user.selectOptions(screen.getByRole('combobox'), 's1');
+    expect(onChange).toHaveBeenCalledWith([{ kind: 'assign', stepId: 'b', sessionId: 's1' }]);
+    await user.click(actions);
+    expect(screen.queryByRole('combobox')).toBeNull();
   });
 
   it('shows each step in plan order, with the mark and the label of its state', () => {

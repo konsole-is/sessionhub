@@ -170,14 +170,50 @@ describe('Project review', () => {
   it('shows the reviewed edits, unchanged context, link reasons and affected sessions', async () => {
     const { user, onOpenSession } = await open();
     const panel = screen.getByRole('tabpanel', { name: 'Decisions' });
-    expect(panel).toHaveTextContent('| count | 1 |');
-    expect(panel).toHaveTextContent('| count | 2 |');
-    expect(panel).toHaveTextContent('| lang | en |');
+    expect(within(panel).getByRole('heading', { name: 'Fields' })).toBeVisible();
+    const table = within(within(panel).getByRole('table'));
+    expect(table.getByRole('cell', { name: '1' }).closest('tr')).toHaveAttribute('data-sign', '-');
+    expect(table.getByRole('cell', { name: '2' }).closest('tr')).toHaveAttribute('data-sign', '+');
+    expect(table.getByRole('cell', { name: 'en' }).closest('tr')).not.toHaveAttribute('data-sign');
+    expect(panel).not.toHaveTextContent('| count |');
+    await user.click(button('Show source diff'));
+    expect(panel).toHaveTextContent('- | count | 1 |');
+    expect(panel).toHaveTextContent('+ | count | 2 |');
+    await user.click(button('Show rendered changes'));
     expect(panel).toHaveTextContent('Document both items');
     expect(panel).toHaveTextContent('Document the new default');
     const impact = within(screen.getByRole('region', { name: 'Affected sessions' }));
     await user.click(impact.getByRole('button', { name: 'Guide writer' }));
     expect(onOpenSession).toHaveBeenCalledWith('writer');
+  });
+
+  it('renders lists, code samples and discussion as sanitized Markdown', async () => {
+    const body =
+      '### Examples\n\n1. Keep `name`\n2. **Replace**\n\n- old\n- stable\n\n~~~yaml\ncount: 1\n~~~';
+    await open(
+      {},
+      {
+        ...pending,
+        before: { ...pending.before, sections: [{ ...section, body }] },
+        after: {
+          ...pending.after,
+          sections: [
+            { ...next, body: body.replace('Replace', 'Update').replace('- old', '- new') },
+          ],
+        },
+        comments: [
+          { ...pending.comments[0]!, text: '**Question** about `count`<script>unsafe()</script>' },
+        ],
+      },
+    );
+    const panel = screen.getByRole('tabpanel', { name: 'Decisions' });
+    expect(within(panel).getByText('Replace').closest('li')).toHaveAttribute('data-sign', '-');
+    expect(within(panel).getByText('Update').closest('li')).toHaveAttribute('data-sign', '+');
+    expect(within(panel).getByText('stable').closest('li')).not.toHaveAttribute('data-sign');
+    expect(within(panel).getByText('name').tagName).toBe('CODE');
+    expect(panel.querySelector('pre code')).toHaveTextContent('count: 1');
+    expect(within(panel).getByText('Question').tagName).toBe('STRONG');
+    expect(panel).not.toHaveTextContent('unsafe()');
   });
 
   it('sends an explicit question only when posted and does not apply the proposal', async () => {
@@ -402,7 +438,7 @@ describe('Project review', () => {
         name: /Export two items/,
       }),
     );
-    expect(screen.getByRole('tabpanel', { name: 'Decisions' })).toHaveTextContent('| count | 2 |');
+    expect(screen.getByRole('cell', { name: '2' }).closest('tr')).toHaveAttribute('data-sign', '+');
     expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
   });
 

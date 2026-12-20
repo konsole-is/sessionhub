@@ -9,6 +9,7 @@ import { ErrorText } from '../../components/ErrorText.tsx';
 import view from './ProjectView.module.css';
 import type { ProjectContext } from './ProjectLinks.tsx';
 import styles from './ProjectReview.module.css';
+import { DesignMarkdown } from './DesignMarkdown.tsx';
 
 export type Draft = { text: string; editId: string };
 
@@ -59,7 +60,7 @@ export function Discussion({
               {comment.revision !== decision.revision && ' (earlier revision)'}
               {comment.editId && ' · ' + (targets.get(comment.editId) ?? comment.editId)}
             </div>
-            <p className={styles.comment}>{comment.text}</p>
+            <DesignMarkdown text={comment.text} />
             {comment.agentStatus === 'pending' && <p role="status">Your agent is answering…</p>}
             {comment.agentStatus === 'failed' && (
               <Button

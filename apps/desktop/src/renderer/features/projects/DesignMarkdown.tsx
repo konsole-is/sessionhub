@@ -2,6 +2,7 @@ import { Fragment, isValidElement, useEffect, useState, type ReactNode } from 'r
 import { useTokens } from '../changes/highlight.ts';
 import { Markdown } from '../overview/Markdown.tsx';
 import styles from './DesignWalkthrough.module.css';
+import { markdownDiff } from './markdownDiff.ts';
 
 const extensions = new Map([
   ['typescript', 'ts'],
@@ -72,6 +73,13 @@ function DesignPre({ children }: { children?: ReactNode }) {
   return <CodeBlock source={children.props.children.replace(/\n$/, '')} language={language} />;
 }
 
-export function DesignMarkdown({ text }: { text: string }) {
-  return <Markdown className={styles.document} text={text} pre={DesignPre} />;
+export function DesignMarkdown({ text, before }: { text: string; before?: string }) {
+  return (
+    <Markdown
+      className={styles.document}
+      text={text}
+      pre={DesignPre}
+      comparison={before === undefined ? undefined : { before, merge: markdownDiff }}
+    />
+  );
 }

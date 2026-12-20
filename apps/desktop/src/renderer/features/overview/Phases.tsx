@@ -121,7 +121,7 @@ export function phaseKeys(phases: Phase[]): string[] {
   });
 }
 
-function StateMark({ state }: { state: Phase['state'] }) {
+export function StateMark({ state }: { state: Phase['state'] }) {
   return (
     <svg
       className={styles.stateMark}
@@ -149,9 +149,10 @@ function StateMark({ state }: { state: Phase['state'] }) {
   );
 }
 
-function PhaseRow({
+export function PhaseRow({
   compact,
   phaseKey,
+  children,
   phase,
   links,
   stepTitles,
@@ -160,9 +161,10 @@ function PhaseRow({
 }: {
   compact: boolean;
   phaseKey: string;
+  children?: ReactNode;
   phase: Phase;
   links: PhaseLinkContext;
-  stepTitles: ReadonlyMap<string, string> | undefined;
+  stepTitles?: ReadonlyMap<string, string> | undefined;
   open: boolean;
   onToggle: () => void;
 }) {
@@ -235,16 +237,17 @@ function PhaseRow({
         )}
         {phase.note && <div className={styles.muted}>{phase.note}</div>}
         {items.length > 0 && open && (
-          <ol id={listId} className={styles.phaseItems}>
-            {items.map((item, index) => (
-              <PhaseItemRow
-                key={`${index}:${item.title}`}
-                compact={compact}
-                item={item}
-                links={links}
-                stepTitles={stepTitles}
-              />
-            ))}
+          <ol id={listId} className={styles.phaseItems} aria-label={phase.title}>
+            {children ??
+              items.map((item, index) => (
+                <PhaseItemRow
+                  key={`${index}:${item.title}`}
+                  compact={compact}
+                  item={item}
+                  links={links}
+                  stepTitles={stepTitles}
+                />
+              ))}
           </ol>
         )}
       </div>
