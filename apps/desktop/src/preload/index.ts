@@ -92,6 +92,7 @@ const bridge: Bridge = {
   showSession: (sessionId) => ipcRenderer.invoke(channels.requestShowSession, sessionId),
   onShowSession: (listener) => subscribe(channels.showSession, listener),
   alerts: {
+    showInbox: () => ipcRenderer.send(channels.showInbox),
     onInbox: (listener) => {
       const off = subscribe(channels.inbox, listener);
       ipcRenderer.send(channels.inbox);

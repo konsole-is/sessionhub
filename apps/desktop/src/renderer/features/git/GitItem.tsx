@@ -67,21 +67,6 @@ export function GitItem({
       setChosen(target.entry.kind === 'conflict' ? 'conflicts' : 'conversation');
     }
   }
-  const root = useRef<HTMLElement>(null);
-  useEffect(() => {
-    const shown = target?.entry;
-    if (!shown || shown.kind === 'conflict') return;
-    const id = conversationEntryId(shown);
-    const entry = [...(root.current?.querySelectorAll<HTMLElement>('[data-entry]') ?? [])].find(
-      (element) => element.dataset.entry === id,
-    );
-    entry?.scrollIntoView?.({ block: 'center' });
-    entry?.focus();
-  }, [target]);
-  const openTab = (next: ItemTab, filter?: ConversationFilter) => {
-    if (filter) setConversationFilter(filter);
-    setChosen(next);
-  };
   const tab = tabs.includes(chosen) ? chosen : 'summary';
   const targetEntry = target?.entry;
   const missing =
@@ -89,7 +74,33 @@ export function GitItem({
     (targetEntry.kind === 'conflict'
       ? chosen === 'conflicts' && !tabs.includes('conflicts')
       : chosen === 'conversation' &&
-        !conversation(item).some((e) => e.id === conversationEntryId(targetEntry)));
+        !conversation(item).some(
+          (e) =>
+            e.id === conversationEntryId(targetEntry) &&
+            (e.kind !== 'thread' || e.thread.comments.some((c) => c.id === targetEntry.id)),
+        ));
+  const root = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const shown = target?.entry;
+    if (!shown || missing) return;
+    if (shown.kind === 'conflict') {
+      if (tab === 'conflicts') target.onOpened?.();
+      return;
+    }
+    if (tab !== 'conversation') return;
+    const id = conversationEntryId(shown);
+    const entry = [...(root.current?.querySelectorAll<HTMLElement>('[data-entry]') ?? [])].find(
+      (element) => element.dataset.entry === id,
+    );
+    if (!entry) return;
+    entry.scrollIntoView?.({ block: 'center' });
+    entry.focus();
+    target.onOpened?.();
+  }, [target, tab, missing]);
+  const openTab = (next: ItemTab, filter?: ConversationFilter) => {
+    if (filter) setConversationFilter(filter);
+    setChosen(next);
+  };
   const notice = banner(item);
   const state = itemState(item);
   const links = item.pullRequest?.issues ?? [];

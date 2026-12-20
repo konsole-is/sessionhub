@@ -208,8 +208,7 @@ async function showAlert(
       if (window && !window.isDestroyed()) window.webContents.send(channels.alertPlaySound, sound);
     },
     open: (shown) => {
-      inbox.mark([id], true);
-      showMain().webContents.send(channels.alertOpen, shown);
+      showMain().webContents.send(channels.alertOpen, { ...shown, kind: 'git' }, id);
     },
   });
 }
@@ -357,12 +356,22 @@ function registerIpc(connection: DaemonConnection, inbox: Inbox): void {
     if (!inboxWindow(event.sender)) return;
     const notice = inbox.list().find((n) => n.id === id);
     if (!notice) return;
-    inbox.mark([notice.id], true);
-    const { source, title, body } = notice;
-    showMain().webContents.send(channels.alertOpen, { ...source, title, body });
+    showMain().webContents.send(channels.alertOpen, notice.source, notice.id);
+  });
+  let inboxReady: Electron.WebContents | undefined;
+  let pendingInbox: Electron.WebContents | undefined;
+  ipcMain.on(channels.showInbox, (event) => {
+    if (event.sender !== panelWindow?.webContents || !inboxWindow(event.sender)) return;
+    const target = showMain().webContents;
+    if (target === inboxReady) target.send(channels.inbox, inbox.list(), true);
+    else pendingInbox = target;
   });
   ipcMain.on(channels.inbox, (event) => {
-    if (inboxWindow(event.sender)) event.reply(channels.inbox, inbox.list());
+    if (!inboxWindow(event.sender)) return;
+    if (event.sender === mainWindow?.webContents) inboxReady = event.sender;
+    const open = pendingInbox === event.sender;
+    if (open) pendingInbox = undefined;
+    event.reply(channels.inbox, inbox.list(), open);
   });
   ipcMain.on(channels.mark, (event, ids, read) => {
     if (inboxWindow(event.sender) && Array.isArray(ids) && typeof read === 'boolean')

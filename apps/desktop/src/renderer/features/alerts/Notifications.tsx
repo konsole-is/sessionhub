@@ -24,31 +24,46 @@ function Bell() {
   );
 }
 
-export function Notifications() {
+export function Notifications({ floating = false }: { floating?: boolean }) {
   const [items, setItems] = useState<Notice[]>([]);
   const [unreadOnly, filter] = useState(false);
   const [open, setOpen] = useState(false);
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
-  useEffect(() => bridge().alerts.onInbox(setItems), []);
+  useEffect(
+    () =>
+      bridge().alerts.onInbox((items, show) => {
+        setItems(items);
+        if (show && panel.current && !panel.current.matches(':popover-open')) {
+          trigger.current?.focus();
+          panel.current.showPopover();
+        }
+      }),
+    [],
+  );
   const unread = items.filter((n) => !n.read);
   const visible = unreadOnly ? unread : items;
   const today = new Date().setHours(0, 0, 0, 0);
   const setRead = (id: string, read: boolean) => bridge().alerts.mark([id], read);
+  const bell = (
+    <button
+      ref={trigger}
+      popoverTarget={floating ? undefined : id}
+      onClick={floating ? () => bridge().alerts.showInbox() : undefined}
+      className={styles.bell}
+      aria-label={'Notifications, ' + unread.length + ' unread'}
+      title="Notifications"
+      aria-haspopup="dialog"
+    >
+      <Bell />
+      {unread.length > 0 && <span>{unread.length}</span>}
+    </button>
+  );
+  if (floating) return bell;
   return (
     <>
-      <button
-        ref={trigger}
-        popoverTarget={id}
-        className={styles.bell}
-        aria-label={'Notifications, ' + unread.length + ' unread'}
-        title="Notifications"
-        aria-haspopup="dialog"
-      >
-        <Bell />
-        {unread.length > 0 && <span>{unread.length}</span>}
-      </button>
+      {bell}
       <div
         ref={panel}
         id={id}

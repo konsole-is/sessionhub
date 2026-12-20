@@ -229,7 +229,7 @@ export function App() {
   useEffect(() => bridge().alerts.onPlaySound(playAlertSound), []);
   const [missing, setMissing] = useState(false);
   const visit = useCallback(
-    (source: NoticeSource) => {
+    (source: NoticeSource, noticeId: string) => {
       const available = sessions.some((s) => s.id === source.sessionId && s.state !== 'archived');
       setMissing(!available);
       if (!available) return;
@@ -240,12 +240,16 @@ export function App() {
         sessionId: source.sessionId,
         key: source.key,
         entry: source.entry,
+        onOpened: () => {
+          bridge().alerts.mark([noticeId], true);
+          setGitTarget(null);
+        },
         nonce: Date.now(),
       });
     },
     [sessions],
   );
-  useEffect(() => bridge().alerts.onOpen((alert) => visit({ ...alert, kind: 'git' })), [visit]);
+  useEffect(() => bridge().alerts.onOpen(visit), [visit]);
 
   const zones = useZoneRegistry();
   // A terminal zone in a hidden tab gets the focus once its tab shows.

@@ -2027,6 +2027,53 @@ describe('App review alerts', () => {
     await waitFor(() => expect(alerts.setShownSession).toHaveBeenLastCalledWith('s1'));
   });
 
+  it.each([
+    { kind: 'comment', id: 'missing', threadId: null },
+    { kind: 'thread', id: 'missing', threadId: 'thread-1' },
+  ] as const)('leaves a notification unread if the $kind comment is gone', async (entry) => {
+    const item = prItem(5, {
+      pullRequest: pullRequestDetail({
+        threads: [
+          {
+            id: 'thread-1',
+            path: 'app.ts',
+            line: 4,
+            startLine: null,
+            resolved: false,
+            outdated: false,
+            reviewId: null,
+            comments: [
+              {
+                id: 'other',
+                body: 'Original comment',
+                author: { login: 'sam', bot: false },
+                createdAt: 1,
+                editedAt: null,
+              },
+            ],
+          },
+        ],
+      }),
+    });
+    const { alerts } = setup([session({ id: 's1' })], {
+      'git.get': () => ({ items: [item], hosts: [], threads: [] }),
+    });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    act(() =>
+      alerts.open(
+        {
+          kind: 'git',
+          sessionId: 's1',
+          key: item.key,
+          entry,
+        },
+        'notice-1',
+      ),
+    );
+    expect(await screen.findByText('This entry is no longer available.')).toBeVisible();
+    expect(alerts.mark).not.toHaveBeenCalled();
+  });
+
   it('opens the entry of a clicked notification in the Git tab of its session', async () => {
     Element.prototype.scrollIntoView = vi.fn();
     const item = prItem(5, {
@@ -2050,17 +2097,20 @@ describe('App review alerts', () => {
     });
     await screen.findByRole('heading', { name: 'Add retries' });
     act(() =>
-      alerts.open({
-        sessionId: 's2',
-        key: item.key,
-        entry: { kind: 'comment', id: 'IC_1', threadId: null },
-        title: 'acme/widgets #5: erin commented',
-        body: 'Rename it.',
-      }),
+      alerts.open(
+        {
+          kind: 'git',
+          sessionId: 's2',
+          key: item.key,
+          entry: { kind: 'comment', id: 'IC_1', threadId: null },
+        },
+        'notice-1',
+      ),
     );
     expect(await screen.findByRole('heading', { name: 'Fix login' })).toBeInTheDocument();
     const entry = await screen.findByRole('article', { name: 'erin commented' });
     await waitFor(() => expect(entry).toHaveFocus());
+    expect(alerts.mark).toHaveBeenCalledWith(['notice-1'], true);
     expect(screen.getByRole('tab', { name: 'Conversation' })).toHaveAttribute(
       'aria-selected',
       'true',

@@ -39,7 +39,7 @@ export function Panel() {
         <span className={styles.count}>
           {waiting > 0 ? `${waiting} need you` : 'nothing needs you'}
         </span>
-        <Notifications />
+        <Notifications floating />
         <span className={styles.buttons}>
           <button
             type="button"
