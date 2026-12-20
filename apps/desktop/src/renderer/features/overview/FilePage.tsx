@@ -1,4 +1,5 @@
 import {
+  Component,
   createContext,
   Fragment,
   isValidElement,
@@ -85,6 +86,20 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   );
 }
 
+class MarkdownPreview extends Component<{ text: string }, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override render() {
+    return this.state.failed ? (
+      <pre>{this.props.text}</pre>
+    ) : (
+      <Markdown text={this.props.text} pre={CodeBlock} />
+    );
+  }
+}
+
 export function FilePage({
   file,
   sessionId,
@@ -139,7 +154,7 @@ export function FilePage({
             ) : !data ? (
               'This file is empty.'
             ) : /\.(md|markdown|mdx)$/i.test(name) ? (
-              <Markdown text={data} pre={CodeBlock} />
+              <MarkdownPreview text={data} />
             ) : (
               <Source text={data} path={path} />
             )}

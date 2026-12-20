@@ -2674,6 +2674,29 @@ describe('App requests of the agent', () => {
     expect(screen.getByRole('button', { name: 'Open externally' })).toBeVisible();
   });
 
+  it('keeps the session accessible when Markdown nesting exceeds the parser limit', async () => {
+    const file: Artifact = {
+      ...pr,
+      kind: 'file',
+      path: '/work/widgets-api/deep.md',
+      title: 'Deep notes',
+      pr: null,
+      url: null,
+    };
+    const content = '<div>'.repeat(5000) + 'Notes' + '</div>'.repeat(5000);
+    setup([session()], {
+      'overview.get': () => overviewOf({ artifacts: [file] }),
+      'files.locate': () => [{ root: '/work/widgets-api', path: 'deep.md' }],
+      'files.read': () => ({ content }),
+    });
+    const user = userEvent.setup();
+    const link = await screen.findByRole('link', { name: 'Deep notes' });
+    await user.click(link);
+    await screen.findByText(/Notes/, { selector: 'pre' });
+    await user.click(screen.getByRole('button', { name: /Close file/ }));
+    await waitFor(() => expect(link).toHaveFocus());
+  });
+
   it('reads an unchanged artifact from a child worktree', async () => {
     localStorage.setItem('sessionhub.lastSession', 's1');
     const file: Artifact = {
