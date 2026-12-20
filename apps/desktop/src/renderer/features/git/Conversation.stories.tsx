@@ -7,7 +7,7 @@ import type {
   HostComment,
   HostReviewThread,
 } from '@sessionhub/protocol';
-import { defaultConfig } from '@sessionhub/protocol';
+import { defaultConfig, isAutoFixNote } from '@sessionhub/protocol';
 import { SpeechControls } from '../speech/SpeechControls.tsx';
 import { SpeechContext, WAVE_BARS, type SpeechView } from '../speech/useSpeech.tsx';
 import { Button } from '../../components/Button.tsx';
@@ -16,6 +16,7 @@ import { when } from '../../components/format.ts';
 import { keys } from '../../api/queries.ts';
 import { session } from '../../stories/fixtures.ts';
 import { prItem, issueItem, pullRequestDetail } from '../../test/git.ts';
+import { askedThread, AutoFixNote } from './SessionChat.tsx';
 import { GitView } from './GitView.tsx';
 import type { Conversation } from './Conversation.tsx';
 import {
@@ -55,7 +56,7 @@ const threads: HostReviewThread[] = [
         'c1',
         bot,
         10,
-        'After a PR is squash-merged, a later revert restoring the original merge-base tree produces no files here, allowing Done even though the revert has not landed. Conversely, an empty commit after a merged PR can block Done when the local base is stale despite adding no work. Compare subsequent work against the tracked PR head and use that baseline for landing detection, with regressions for both cases.',
+        'After a PR is squash-merged, a later revert restoring the original merge-base tree produces no files here, allowing Done even though the revert has not landed.\nConversely, an empty commit after a merged PR can block Done when the local base is stale despite adding no work. Compare subsequent work against the tracked PR head and use that baseline for landing detection, with regressions for both cases.',
       ),
       comment('c2', 'sourcehawk', 18, fix),
     ],
@@ -198,12 +199,8 @@ const item = prItem(221, {
     { threadId: 'tests', id: 't1', at: at(17) },
   ],
 });
-const topics: Record<string, string> = {
-  changes: 'Detect reverts after a squash merge',
-  queue: 'Recheck the session before moving it to Done',
-  clear: 'Should Clear skip sessions that are still working?',
-  tests: 'Cover empty commits after a merge',
-};
+const owner = session({ id: 's1', title: 'Session completion', agent: 'codex' });
+const agent = owner.agent === 'codex' ? 'Codex' : owner.agent;
 const filters = Object.keys(conversationFilterLabels) as ConversationFilter[];
 function groupByReview(entries: ConversationEntry[]) {
   const groups = new Map<string, ConversationEntry[]>();
@@ -220,7 +217,13 @@ function groupByReview(entries: ConversationEntry[]) {
   return roots.map((entry) => ({ entry, threads: groups.get(entry.id) ?? [] }));
 }
 
-function GroupedPanel({ item, filter, onFilter, sessionId }: ComponentProps<typeof Conversation>) {
+function GroupedPanel({
+  item,
+  filter,
+  onFilter,
+  sessionId,
+  threads: chats,
+}: ComponentProps<typeof Conversation>) {
   const [open, setOpen] = useState<string | null>(null);
   const chooseFilter = (id: ConversationFilter) => {
     onFilter(id);
@@ -279,6 +282,7 @@ function GroupedPanel({ item, filter, onFilter, sessionId }: ComponentProps<type
           <Row
             key={current.id}
             entry={current}
+            chats={chats}
             item={item}
             update={update}
             threadCount={current === entry ? count : 0}
@@ -307,6 +311,7 @@ function GroupedPanel({ item, filter, onFilter, sessionId }: ComponentProps<type
 }
 
 function Row({
+  chats,
   threadCount,
   visible,
   expanded,
@@ -315,6 +320,7 @@ function Row({
   item,
   update,
 }: {
+  chats: ComponentProps<typeof Conversation>['threads'];
   threadCount: number;
   visible: boolean;
   expanded: boolean;
@@ -335,8 +341,9 @@ function Row({
   const [channel, setChannel] = useState<'chat' | 'reply'>('chat');
   const privateChat = channel === 'chat';
   const prefix = useId();
-  const [original] = useState(entry);
-  const note = original?.question ?? (original?.autoFixed ? last?.body : null);
+  const history = askedThread(chats, item, entry);
+  const privateMessages =
+    history?.messages.filter((m) => m.author !== 'host' && !isAutoFixNote(m)) ?? [];
   const decide = (action: 'accept' | 'reopen' | 'read' | 'resolve') => {
     const next = { ...item };
     if (action === 'accept' || action === 'reopen')
@@ -369,11 +376,14 @@ function Row({
   const path = thread?.path ?? '';
   const review = entry.kind === 'review' ? entry.review : null;
   const first = review ?? messages[0];
+  const body = first?.body.trim() || entryHeading(entry);
+  const [opening, more] = body.split(/\r\n|[\r\n]/, 2);
+  const preview = more === undefined ? opening : opening + '…';
   const waiting = !!entry.waitingId;
   const action = auto
     ? 'Review fix'
     : entry.question
-      ? 'Answer Codex'
+      ? `Answer ${agent}`
       : waiting
         ? 'Review thread'
         : '';
@@ -400,10 +410,13 @@ function Row({
           {review ? 'Review' : thread ? 'Code thread' : 'Comment'}
         </span>
         <span className={styles.subject}>
-          <span>{topics[entry.id] ?? first?.body}</span>
+          <span className={expanded && !thread ? styles.body : styles.excerpt}>
+            {expanded && !thread ? body : preview}
+          </span>
           <small>
-            {thread ? path.split('/').at(-1) : review ? entryHeading(entry) : first?.author.login} ·{' '}
-            {when(entry.at)}
+            {thread ? path.split('/').at(-1) : review ? entryHeading(entry) : first?.author.login}
+            {first && ' · '}
+            {first && when(entry.at)}
             {threadCount > 0 &&
               ' · ' + threadCount + (threadCount === 1 ? ' code thread' : ' code threads')}
             {thread && ' · ' + count + (count === 1 ? ' message' : ' messages')}
@@ -448,7 +461,7 @@ function Row({
                   {m.author.bot && 'Bot · '}
                   {when(m.createdAt)}
                 </small>
-                <p>{m.body}</p>
+                <p className={styles.body}>{m.body}</p>
               </section>
             ))}
           {replies.map((reply, i) => (
@@ -458,7 +471,7 @@ function Row({
             </section>
           ))}
           {auto && (
-            <p className={styles.prompt}>Codex marked this fixed. Does the change look right?</p>
+            <p className={styles.prompt}>Marked as auto-fixed. Does the change look right?</p>
           )}
           {panel !== 'reopen' && (auto || thread || waiting) && (
             <footer>
@@ -529,7 +542,7 @@ function Row({
                 }}
               >
                 <Icon name={id === 'chat' ? 'comment' : 'github'} size={14} />
-                {id === 'chat' ? 'Codex · Private' : 'GitHub · Public'}
+                {id === 'chat' ? `${agent} · Private` : 'GitHub · Public'}
               </button>
             ))}
           </div>
@@ -541,14 +554,20 @@ function Row({
           >
             {privateChat && (
               <>
-                {original.autoFixed && (
-                  <small>Auto-fix sent this to Codex · {when(entry.at + 60000)}</small>
-                )}
-                {note && (
-                  <p>
-                    <b>Codex</b> · {note}
+                <AutoFixNote thread={history} />
+                {privateMessages.map((message) => (
+                  <p key={message.id}>
+                    <b>{message.authorName}</b> · {message.body}
                   </p>
-                )}
+                ))}
+                {entry.question &&
+                  !privateMessages.some(
+                    (m) => m.author === 'agent' && m.body === entry.question,
+                  ) && (
+                    <p>
+                      <b>{agent}</b> · {entry.question}
+                    </p>
+                  )}
                 {chat.map((text, i) => (
                   <p className={styles.outgoing} key={i}>
                     {text}
@@ -648,8 +667,8 @@ function ChatBox({
         <textarea
           ref={input}
           rows={1}
-          aria-label={privateChat ? 'Private message to Codex' : 'Public GitHub reply'}
-          placeholder={privateChat ? 'Message Codex privately…' : 'Reply publicly on GitHub…'}
+          aria-label={privateChat ? `Private message to ${agent}` : 'Public GitHub reply'}
+          placeholder={privateChat ? `Message ${agent} privately…` : 'Reply publicly on GitHub…'}
           readOnly={busy}
           value={text}
           onChange={(event) => onChange(event.target.value)}
@@ -672,8 +691,8 @@ function ChatBox({
               <Icon name="close" />
             </button>
           )}
-          <SpeechContext value={{ sessionId: 's1', view, talk, dismiss: cancel }}>
-            <SpeechControls sessionId="s1" />
+          <SpeechContext value={{ sessionId: owner.id, view, talk, dismiss: cancel }}>
+            <SpeechControls sessionId={owner.id} />
           </SpeechContext>
           <button
             type="submit"
@@ -690,7 +709,7 @@ function ChatBox({
         {busy
           ? 'Voice preview · Sample audio and transcript'
           : privateChat
-            ? 'Only you and Codex can see this.'
+            ? `Only you and ${agent} can see this.`
             : 'Everyone on the pull request can see this.'}
       </small>
     </>
@@ -701,7 +720,7 @@ const meta = {
   title: 'Git/Conversation',
   component: GitView,
   args: {
-    sessionId: 's1',
+    sessionId: owner.id,
     target: { key: item.key, entry: { kind: 'review', threadId: null, id: 'landing' }, nonce: 1 },
   },
   render: (args) => <GitView {...args} conversationPanel={GroupedPanel} />,
@@ -716,7 +735,7 @@ const meta = {
     bridge: {
       handlers: {
         'config.get': () => defaultConfig(),
-        'sessions.list': () => [session({ id: 's1', title: 'Session completion' })],
+        'sessions.list': () => [owner],
         'git.get': (): View => ({
           items: [
             item,

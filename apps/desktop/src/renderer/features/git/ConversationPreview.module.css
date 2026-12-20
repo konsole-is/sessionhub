@@ -81,6 +81,8 @@
 }
 .subject {
   display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   color: var(--text-soft);
 }
@@ -319,4 +321,12 @@
     left: -13px;
     width: 10px;
   }
+}
+.excerpt {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.body {
+  white-space: pre-wrap;
 }
