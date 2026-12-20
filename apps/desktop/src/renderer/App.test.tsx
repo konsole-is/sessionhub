@@ -2903,6 +2903,28 @@ describe('App requests of the agent', () => {
     },
   );
 
+  it('keeps the repository filter when revisiting a pending review request', async () => {
+    localStorage.setItem('sessionhub.lastSession', 's1');
+    setup([session()], {
+      'overview.get': () =>
+        overviewOf({
+          artifactRequest: {
+            id: 4,
+            sessionId: 's1',
+            artifactIds: [pr.id],
+            note: 'Please review',
+            at: 10,
+          },
+        }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Pull requests' }));
+    await user.click(screen.getByRole('tab', { name: 'Activity' }));
+    await user.click(screen.getByRole('tab', { name: /Repositories/ }));
+    expect(screen.getByRole('button', { name: 'Pull requests', pressed: true })).toBeVisible();
+    expect(screen.getByText('Please review')).toBeVisible();
+  });
+
   it('opens requested repositories in Overview once, also after a switch to another tab', async () => {
     localStorage.setItem('sessionhub.lastSession', 's1');
     const artifactRequest = { id: 1, sessionId: 's1', artifactIds: [pr.id], note: 'Look.', at: 1 };
@@ -2958,6 +2980,26 @@ describe('App phase links', () => {
       );
     },
   );
+
+  it('restores the filtered issue after visiting Repositories from a phase PR', async () => {
+    setup([session()], {
+      'overview.get': () => withLinks([{ kind: 'artifact', artifactId: pr.id }]),
+      'git.get': () => ({
+        items: [prItem(7, { url: prUrl, repo: 'acme/widgets-api' }), issueItem(8)],
+        hosts: [],
+        threads: [],
+      }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Overview' }));
+    await user.click(await screen.findByRole('link', { name: pr.title }));
+    await user.click(await screen.findByRole('button', { name: 'Issues' }));
+    await user.click(screen.getByRole('button', { name: /Issue #8/ }));
+    await screen.findByRole('heading', { name: /#8/ });
+    press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+    await waitFor(() => expect(screen.getByRole('button', { name: /Issue #8/ })).toHaveFocus());
+    expect(screen.getByRole('button', { name: 'Issues', pressed: true })).toBeVisible();
+  });
 
   it('returns from a linked artifact to the Phases side tab', async () => {
     setup([session()], {

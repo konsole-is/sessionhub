@@ -29,6 +29,7 @@ import styles from './Repositories.module.css';
 export interface RepositorySelection {
   filter: 'all' | 'pr' | 'issue';
   expanded: string[];
+  request?: number;
 }
 export const RepositoryChoices = createContext<
   [RepositorySelection, (next: RepositorySelection) => void] | null
@@ -141,13 +142,23 @@ export function Repositories({
   const rows = repositoryItems(items, artifacts, sessionId);
   const multiple = rows.some((row) => row.source !== sessionId);
   const { opened, markOpened } = useOpenedArtifacts(asked);
-  const handled = useRef<number | null>(null);
   useLayoutEffect(() => {
-    if (focus || (asked && handled.current !== asked.id)) {
-      handled.current = asked?.id ?? null;
-      if (filter !== 'all') choose({ ...selection, filter: 'all' });
-    }
-  }, [asked, focus, filter, selection, choose]);
+    const newRequest = asked && asked.id !== selection.request;
+    if (!focus && !newRequest) return;
+    const hidden =
+      filter !== 'all' &&
+      artifacts.some(
+        (a) =>
+          a.kind !== filter &&
+          (focus?.id === a.id || (newRequest && asked.artifactIds.includes(a.id))),
+      );
+    if (hidden || newRequest)
+      choose({
+        ...selection,
+        filter: hidden ? 'all' : filter,
+        ...(newRequest ? { request: asked.id } : {}),
+      });
+  }, [asked, artifacts, focus, filter, selection, choose]);
   const requested = asked?.artifactIds[0];
   const scrolled = useRef<number | null>(null);
   useEffect(() => {

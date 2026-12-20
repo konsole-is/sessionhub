@@ -345,7 +345,7 @@ export function TerminalView({
           phases: [...choices[0]],
           minimized,
           side: sideShown,
-          artifactId: sideShown === 'artifacts' || sideShown === 'repositories' ? artifactId : null,
+          artifactId: sideShown === 'artifacts' ? artifactId : null,
         }
       : null,
     (saved) => {
