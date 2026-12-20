@@ -13,7 +13,7 @@ import { ACTIVITY_KEPT, Store } from './store.ts';
 function toVersion3(db: Database): void {
   dropProjectTables(db);
   db.exec(`
-    ALTER TABLE sessions DROP COLUMN uses_codex;
+    DROP TABLE turn_results; ALTER TABLE sessions DROP COLUMN uses_codex;
     DROP TABLE artifact_requests;
     ALTER TABLE activity DROP COLUMN kind;
     ALTER TABLE sessions DROP COLUMN model;
@@ -52,6 +52,24 @@ function dropProjectTables(db: Database): void {
 }
 
 describe('Store', () => {
+  it('keeps the newest result per session and clears results at turn boundaries', () => {
+    const store = new Store(openDatabase(':memory:'));
+    for (const id of ['a', 'b']) {
+      store.insertSession(sessionRecord({ id }));
+      store.saveTurnResult(id, 'tool', 300);
+      store.saveTurnResult(id, 'tool', 100);
+    }
+    store.saveTurnResult('a', 'old', 150);
+    store.clearTurnResults('a', 200);
+    expect(store.hasTurnResult('a', 'old', 100)).toBe(false);
+    expect(store.hasTurnResult('a', 'tool', 300)).toBe(true);
+    expect(store.hasTurnResult('a', 'tool', 301)).toBe(false);
+    store.clearTurnResults('a');
+    expect(store.hasTurnResult('a', 'tool', 100)).toBe(false);
+    expect(store.hasTurnResult('b', 'tool', 300)).toBe(true);
+    store.db.close();
+  });
+
   it('moves review threads and comments from GitHub columns to neutral ones', () => {
     const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'db.sqlite');
     const fresh = new Store(openDatabase(file));
@@ -307,8 +325,8 @@ describe('Store', () => {
     const version = (old.db.prepare('PRAGMA user_version').get() as { user_version: number })
       .user_version;
     old.db
-      .exec(`ALTER TABLE sessions DROP COLUMN uses_codex; DROP TABLE artifact_requests; ALTER TABLE activity DROP COLUMN kind;
-       PRAGMA user_version = ${version - 3};`);
+      .exec(`DROP TABLE turn_results; ALTER TABLE sessions DROP COLUMN uses_codex; DROP TABLE artifact_requests; ALTER TABLE activity DROP COLUMN kind;
+       PRAGMA user_version = ${version - 4};`);
     old.db.close();
     const store = new Store(openDatabase(file));
     const entries = store.activityOf(['a']).reverse();
@@ -738,8 +756,8 @@ describe('Store projects', () => {
     fresh.insertSession(sessionRecord({ id: 'a' }));
     dropProjectTables(fresh.db);
     fresh.db
-      .exec(`ALTER TABLE sessions DROP COLUMN uses_codex; DROP TABLE artifact_requests; ALTER TABLE activity DROP COLUMN kind;
-       PRAGMA user_version = ${version - 4}`);
+      .exec(`DROP TABLE turn_results; ALTER TABLE sessions DROP COLUMN uses_codex; DROP TABLE artifact_requests; ALTER TABLE activity DROP COLUMN kind;
+       PRAGMA user_version = ${version - 5}`);
     fresh.db.close();
     const store = new Store(openDatabase(file));
     expect(store.getSession('a')).not.toBeNull();

@@ -75,7 +75,6 @@ function encodeHooks(saved: SavedHooks): string {
     ...saved,
     ids: saved.ids.slice(-TOOL_HISTORY_KEPT),
     toolHooks: saved.toolHooks?.slice(-TOOL_HISTORY_KEPT),
-    results: saved.results?.slice(-TOOL_HISTORY_KEPT),
     beforeRollback: saved.beforeRollback?.slice(-TOOL_HISTORY_KEPT),
   });
 }
@@ -411,7 +410,12 @@ export class ClaudeAdapter {
           return null;
       }
     }
-    if (this.recovering && request && (results.get(requestKey) ?? -Infinity) >= event.at)
+    if (
+      this.recovering &&
+      request &&
+      ((results.get(requestKey) ?? -Infinity) >= event.at ||
+        this.store.hasTurnResult(session.id, requestKey, event.at))
+    )
       return null;
     if (
       this.recovering &&
@@ -472,10 +476,7 @@ export class ClaudeAdapter {
         if (event.at <= (saved.boundaryAt ?? -Infinity)) return null;
         saved.pending = saved.pending?.filter(([, tool]) => tool.at >= event.at);
         if (saved.pending?.length || (saved.noticeAt ?? -Infinity) >= event.at) {
-          this.store.setValue(
-            turnKey,
-            encodeHooks({ ...saved, boundaryAt: event.at, closed: false }),
-          );
+          this.saveHooks(session.id, { ...saved, boundaryAt: event.at, closed: false }, event.at);
           return null;
         }
       }
@@ -489,7 +490,7 @@ export class ClaudeAdapter {
         this.finishTool(session, toolId, payload.tool_name, event.at, questionId, results);
         saved.pending = [...pending];
       }
-      this.store.setValue(turnKey, encodeHooks({ ...saved, results: [...results] }));
+      this.saveHooks(session.id, { ...saved, results: [...results] });
       this.collectArtifacts(session, payload, event.at);
       return this.store.getSession(session.id);
     }
@@ -678,9 +679,9 @@ export class ClaudeAdapter {
       }
       if (turnBoundary) toolHooks = delayed ? toolHooks.filter(([time]) => time >= event.at) : [];
       if (request || event.event === 'PostToolUse') toolHooks.push([event.at, hookId]);
-      this.store.setValue(
-        turnKey,
-        encodeHooks({
+      this.saveHooks(
+        session.id,
+        {
           at,
           ids,
           boundaries: boundaries.slice(-TURN_BOUNDARIES_KEPT),
@@ -693,20 +694,29 @@ export class ClaudeAdapter {
             : event.event === 'Notification'
               ? event.at
               : saved?.noticeAt,
-          results: boundary
-            ? delayed
-              ? [...results].filter(([, time]) => time >= event.at)
-              : undefined
-            : [...results],
+          results: [...results],
           pending: tools ? [...tools] : undefined,
-        }),
+        },
+        boundary ? (delayed ? event.at : null) : undefined,
       );
     } else if (saved && !this.stale && event.event === 'PostToolUse' && toolId) {
-      this.store.setValue(turnKey, encodeHooks({ ...saved, results: [...results] }));
+      this.saveHooks(session.id, { ...saved, results: [...results] });
     }
     this.notifier.changed('sessions');
     overviewChanged(this.notifier, this.store, session.id);
     return this.stale ? null : current;
+  }
+
+  private saveHooks(
+    sessionId: string,
+    { results, ...saved }: SavedHooks,
+    boundary?: number | null,
+  ): void {
+    this.store.transaction(() => {
+      for (const [key, at] of results ?? []) this.store.saveTurnResult(sessionId, key, at);
+      if (boundary !== undefined) this.store.clearTurnResults(sessionId, boundary ?? undefined);
+      this.store.setValue(`turnAt:${sessionId}`, encodeHooks(saved));
+    });
   }
 
   recordPermissionAnswer(session: SessionRecord, allow: boolean): boolean {
@@ -729,10 +739,7 @@ export class ClaudeAdapter {
     if (saved) {
       const results = new Map(saved.results);
       recordResolution(results, request, id, Math.max(request.at, Date.now()));
-      this.store.setValue(
-        turnKey,
-        encodeHooks({ ...saved, pending: [...pending], results: [...results] }),
-      );
+      this.saveHooks(session.id, { ...saved, pending: [...pending], results: [...results] });
     }
     return pending.size > 0;
   }

@@ -506,6 +506,27 @@ describe('ClaudeAdapter', () => {
     });
   });
 
+  it('ignores a resolved permission replayed after hundreds of other tool results', () => {
+    const { store, adapter } = setup();
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    const env = { sessionEnv: 'hosted' };
+    const tool = { tool_use_id: 'approved', tool_name: 'Bash' };
+    const request = hook('PermissionRequest', tool, { ...env, at: 10 });
+    adapter.handle(request);
+    adapter.handle(hook('PostToolUse', tool, { ...env, at: 20 }));
+    for (let at = 30; at < 330; at++)
+      adapter.handle(hook('PostToolUse', { tool_use_id: String(at) }, { ...env, at }));
+    const restarted = setup(store).adapter;
+    restarted.handle(request, true, true);
+    expect(store.getSession('hosted')!.state).toBe('working');
+    restarted.handle(
+      hook('PermissionRequest', { tool_use_id: 'unseen' }, { ...env, at: 15 }),
+      true,
+      true,
+    );
+    expect(store.getSession('hosted')!.state).toBe('needs_you');
+  });
+
   it('bounds saved tool history while retaining pending approvals and recent results', () => {
     const { store, adapter } = setup();
     store.insertSession(sessionRecord({ id: 'hosted' }));

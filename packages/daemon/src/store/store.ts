@@ -1113,6 +1113,30 @@ export class Store {
     return this.value(name)!;
   }
 
+  hasTurnResult(sessionId: string, key: string, at: number): boolean {
+    return !!this.db
+      .prepare('SELECT 1 FROM turn_results WHERE session_id = ? AND request_key = ? AND at >= ?')
+      .get(sessionId, key, at);
+  }
+
+  saveTurnResult(sessionId: string, key: string, at: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO turn_results (session_id, request_key, at) VALUES (?, ?, ?)
+       ON CONFLICT (session_id, request_key) DO UPDATE SET at = max(at, excluded.at)`,
+      )
+      .run(sessionId, key, at);
+  }
+
+  clearTurnResults(sessionId: string, before?: number): void {
+    if (before === undefined)
+      this.db.prepare('DELETE FROM turn_results WHERE session_id = ?').run(sessionId);
+    else
+      this.db
+        .prepare('DELETE FROM turn_results WHERE session_id = ? AND at < ?')
+        .run(sessionId, before);
+  }
+
   /** A value that the daemon keeps for itself, or null. */
   value(name: string): string | null {
     const row = this.db.prepare('SELECT value FROM daemon_values WHERE name = ?').get(name) as
