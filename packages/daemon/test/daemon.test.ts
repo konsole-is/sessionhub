@@ -2759,6 +2759,67 @@ describe('daemon over its socket', () => {
       },
     );
 
+    it('recognizes a completed permission across intervening turns and clock rollback', async () => {
+      const request = { event: 'PermissionRequest', at: 400, toolId: 'original' };
+      const { hook, messages } = await recover('working', 'claude', [request], {}, [
+        request,
+        { event: 'PostToolUse', at: 500, toolId: 'original' },
+        { event: 'UserPromptSubmit', at: 600 },
+        { event: 'UserPromptSubmit', at: 100 },
+      ]);
+      await hook('SessionStart', 'original');
+      expect(await messages()).toHaveLength(1);
+    });
+
+    it.each([true, false])(
+      'keeps an interrupted turn closed after a late permission finishes (live interrupt: %s)',
+      async (live) => {
+        const interrupt = { event: 'Interrupt', at: 200 };
+        const { hook, messages } = await recover(
+          'working',
+          'claude',
+          [...(live ? [] : [interrupt]), { event: 'PostToolUse', at: 400, toolId: 'background' }],
+          {},
+          [
+            { event: 'UserPromptSubmit', at: 100 },
+            ...(live ? [interrupt] : []),
+            { event: 'PermissionRequest', at: 300, toolId: 'background' },
+          ],
+        );
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(0);
+      },
+    );
+
+    it('allows a new prompt between a replayed interrupt and a pending permission', async () => {
+      const { hook, messages } = await recover(
+        'working',
+        'claude',
+        [
+          { event: 'Interrupt', at: 200 },
+          { event: 'UserPromptSubmit', at: 250 },
+          { event: 'PostToolUse', at: 400, toolId: 'foreground' },
+        ],
+        {},
+        [
+          { event: 'UserPromptSubmit', at: 100 },
+          { event: 'PermissionRequest', at: 300, toolId: 'foreground' },
+        ],
+      );
+      await hook('SessionStart', 'original');
+      expect(await messages()).toHaveLength(1);
+    });
+
+    it('does not resume an owner-interrupted turn after a late tool starts', async () => {
+      const { hook, messages } = await recover('working', 'claude', [], {}, [
+        { event: 'UserPromptSubmit', at: 100 },
+        { event: 'Interrupt', at: 200 },
+        { event: 'PreToolUse', at: 300, toolId: 'late' },
+      ]);
+      await hook('SessionStart', 'original');
+      expect(await messages()).toHaveLength(0);
+    });
+
     it.each(['Stop', 'Interrupt'])(
       'keeps a live %s closed after a background result and restart',
       async (event) => {

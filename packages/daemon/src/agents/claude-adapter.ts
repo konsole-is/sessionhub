@@ -60,7 +60,7 @@ const TOOL_HISTORY_KEPT = 256;
 
 interface SavedHooks {
   at: number;
-  closed?: boolean;
+  closed?: boolean | 'interrupted';
   ids: string[];
   boundaries?: [number, string][];
   beforeRollback?: [number, string[]][];
@@ -398,17 +398,13 @@ export class ClaudeAdapter {
       (event.event === 'PreToolUse' && question);
     const results = new Map(saved?.results);
     const endsTurn = event.event === 'Stop' || event.event === 'Interrupt';
+    const closed = event.event === 'Interrupt' ? 'interrupted' : endsTurn;
     if (delayed && event.event !== 'PostToolUse' && event.event !== 'UserPromptSubmit') {
       if ((!request && !endsTurn) || event.at <= (saved.boundaryAt ?? -Infinity)) return null;
-      if (
-        ((decisionNotice && !callId) || (endsTurn && session.state === 'needs_you')) &&
-        event.at <= (saved.noticeAt ?? -Infinity)
-      )
-        return null;
+      if (decisionNotice && !callId && event.at <= (saved.noticeAt ?? -Infinity)) return null;
       for (const [id, tool] of saved.pending ?? []) {
         if (tool.at < event.at) continue;
-        if (endsTurn || (callId && id === callId) || tool.requestKeys?.includes(requestKey))
-          return null;
+        if ((callId && id === callId) || tool.requestKeys?.includes(requestKey)) return null;
       }
     }
     if (
@@ -473,13 +469,13 @@ export class ClaudeAdapter {
         if (asked && (!spooled || event.at >= asked.at))
           this.store.endArtifactRequest(session.id, asked.id);
       }
-      if (delayed) {
-        if (event.at <= (saved.boundaryAt ?? -Infinity)) return null;
-        saved.pending = saved.pending?.filter(([, tool]) => tool.at >= event.at);
-        if (saved.pending?.length || (saved.noticeAt ?? -Infinity) >= event.at) {
-          this.saveHooks(session.id, { ...saved, boundaryAt: event.at, closed: false }, event.at);
-          return null;
-        }
+    }
+    if (delayed && (event.event === 'UserPromptSubmit' || endsTurn)) {
+      if (event.at <= (saved.boundaryAt ?? -Infinity)) return null;
+      saved.pending = saved.pending?.filter(([, tool]) => tool.at >= event.at);
+      if (saved.pending?.length || (saved.noticeAt ?? -Infinity) >= event.at) {
+        this.saveHooks(session.id, { ...saved, boundaryAt: event.at, closed }, event.at);
+        return null;
       }
     }
     if (event.event === 'PostToolUse' && callId && !this.stale)
@@ -488,7 +484,15 @@ export class ClaudeAdapter {
       if (session.state === 'needs_you' && saved.pending?.length) {
         const pending = new Map(saved.pending);
         this.pendingTools.set(session.id, pending);
-        this.finishTool(session, toolId, payload.tool_name, event.at, questionId, results);
+        this.finishTool(
+          session,
+          toolId,
+          payload.tool_name,
+          event.at,
+          questionId,
+          results,
+          saved.closed === 'interrupted',
+        );
         saved.pending = [...pending];
       }
       this.saveHooks(session.id, { ...saved, results: [...results] });
@@ -539,7 +543,10 @@ export class ClaudeAdapter {
         // AskUserQuestion waits for the owner's answer, so the session does not work.
         if (question) {
           this.requestTool(session, toolId, event, requestKey, question, null, { questionId });
-        } else if (this.canResumeOnToolStart(session.id, toolId, payload.tool_name)) {
+        } else if (
+          saved?.closed !== 'interrupted' &&
+          this.canResumeOnToolStart(session.id, toolId, payload.tool_name)
+        ) {
           this.setState(session, 'working');
         }
         break;
@@ -551,7 +558,15 @@ export class ClaudeAdapter {
           !this.stale &&
           (!saved?.closed || session.state === 'working' || this.pendingTools.has(session.id))
         )
-          this.finishTool(session, toolId, payload.tool_name, event.at, questionId, results);
+          this.finishTool(
+            session,
+            toolId,
+            payload.tool_name,
+            event.at,
+            questionId,
+            results,
+            saved?.closed === 'interrupted',
+          );
         this.collectArtifacts(session, payload, spooled ? event.at : undefined);
         break;
       }
@@ -682,7 +697,6 @@ export class ClaudeAdapter {
         if (saved.noticeAt !== undefined) saved.noticeAt = Math.min(saved.noticeAt, at);
         if (tools) for (const tool of tools.values()) tool.at = Math.min(tool.at, at);
       }
-      if (turnBoundary) toolHooks = delayed ? toolHooks.filter(([time]) => time >= event.at) : [];
       if (request || event.event === 'PostToolUse') toolHooks.push([event.at, hookId]);
       this.saveHooks(
         session.id,
@@ -690,7 +704,7 @@ export class ClaudeAdapter {
           at,
           ids,
           boundaries: boundaries.slice(-TURN_BOUNDARIES_KEPT),
-          closed: boundary ? endsTurn : saved?.closed,
+          closed: boundary ? closed : saved?.closed,
           beforeRollback: beforeRollback.length ? beforeRollback : undefined,
           toolHooks: toolHooks.length ? toolHooks : undefined,
           boundaryAt: boundary ? event.at : saved?.boundaryAt,
@@ -817,6 +831,7 @@ export class ClaudeAdapter {
     at: number,
     questionId: string | null,
     results: Map<string, number>,
+    interrupted: boolean,
   ): void {
     const pending = this.pendingTools.get(session.id);
     if (!pending) {
@@ -848,7 +863,7 @@ export class ClaudeAdapter {
     if (!tools.length) {
       pending.clear();
       this.pendingTools.delete(session.id);
-      this.setState(session, 'working');
+      this.setState(session, interrupted ? 'idle' : 'working');
       return;
     }
     const remaining = tools.find((tool) => tool.displayed) ?? tools.at(-1);
