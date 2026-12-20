@@ -2725,6 +2725,33 @@ describe('daemon over its socket', () => {
     );
 
     it.each([
+      ['edit', 400, 1],
+      [undefined, 400, 1],
+      ['edit', 200, 0],
+      [undefined, 200, 0],
+    ] as const)(
+      'checks permission %s at %i against completed requests after clock rollback',
+      async (toolId, at, count) => {
+        const request = { event: 'PermissionRequest', at: 400, toolId, toolName: 'Edit' };
+        const result = { event: 'PostToolUse', at: 500, toolId, toolName: 'Edit' };
+        const { hook, messages } = await recover(
+          'working',
+          'claude',
+          [{ ...request, at }, result],
+          {},
+          [
+            request,
+            result,
+            ...(toolId ? [{ event: 'PostToolUse', at: 600, toolId: 'background' }] : []),
+            { event: 'UserPromptSubmit', at: 100 },
+          ],
+        );
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(count);
+      },
+    );
+
+    it.each([
       [50, 1],
       [200, 0],
       [500, 1],

@@ -55,6 +55,7 @@ interface SavedHooks {
   at: number;
   ids: string[];
   beforeRollback?: [number, string[]][];
+  toolHooks?: [number, string][];
   boundaryAt?: number;
   noticeAt?: number;
   results?: [string, number][];
@@ -623,18 +624,26 @@ export class ClaudeAdapter {
       const boundary = turnBoundary || endsTurn;
       const tools = current?.state === 'needs_you' && this.pendingTools.get(session.id);
       const beforeRollback = saved?.beforeRollback?.filter(([time]) => time >= at) ?? [];
+      let toolHooks = saved?.toolHooks ?? [];
       if (saved && at < saved.at) {
         beforeRollback.push([saved.at, saved.ids]);
+        for (const [time, id] of toolHooks) {
+          if (time >= at && time !== saved.at) beforeRollback.push([time, [id]]);
+        }
+        toolHooks = [];
         if (saved.boundaryAt !== undefined) saved.boundaryAt = Math.min(saved.boundaryAt, at);
         if (saved.noticeAt !== undefined) saved.noticeAt = Math.min(saved.noticeAt, at);
         if (tools) for (const tool of tools.values()) tool.at = Math.min(tool.at, at);
       }
+      if (boundary) toolHooks = delayed ? toolHooks.filter(([time]) => time >= event.at) : [];
+      if (request || event.event === 'PostToolUse') toolHooks.push([event.at, hookId]);
       this.store.setValue(
         turnKey,
         JSON.stringify({
           at,
           ids,
           beforeRollback: beforeRollback.length ? beforeRollback : undefined,
+          toolHooks: toolHooks.length ? toolHooks : undefined,
           boundaryAt: boundary ? event.at : saved?.boundaryAt,
           noticeAt: boundary
             ? undefined
