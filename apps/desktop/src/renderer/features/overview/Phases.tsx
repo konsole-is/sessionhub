@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import {
-  pathBelow,
+  sessionPathKey,
   type ArtifactRequest,
   phaseLinks,
   type Artifact,
@@ -414,13 +414,11 @@ export function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLi
       const onOpen = context.onOpenFile;
       inApp = onOpen ? () => onOpen(path) : undefined;
       title = path;
+      const { cwd } = context;
+      const target = cwd ? sessionPathKey(cwd, path) : path;
       const shared = context.artifacts?.find(
         (a) =>
-          a.kind === 'file' &&
-          (a.path === path ||
-            (a.path &&
-              context.cwd &&
-              pathBelow(context.cwd, a.path) === path.replace(/^\.\//, '').replaceAll('\\', '/'))),
+          a.kind === 'file' && a.path && (cwd ? sessionPathKey(cwd, a.path) : a.path) === target,
       );
       if (shared && reader) {
         inApp = () => openShared(shared);

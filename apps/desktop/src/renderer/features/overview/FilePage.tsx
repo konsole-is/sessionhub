@@ -100,6 +100,51 @@ class MarkdownPreview extends Component<{ text: string }, { failed: boolean }> {
   }
 }
 
+function goToSection(target: HTMLElement) {
+  for (
+    let section = target.closest('details');
+    section;
+    section = section.parentElement?.closest('details') ?? null
+  )
+    section.open = true;
+  target.tabIndex = -1;
+  target.focus({ preventScroll: true });
+  target.scrollIntoView?.({ block: 'start' });
+}
+
+function followFragment(article: HTMLElement, hash: string) {
+  let fragment: string;
+  try {
+    fragment = decodeURIComponent(hash.slice(1));
+  } catch {
+    return;
+  }
+  if (!fragment) {
+    article.closest('[role="region"]')?.scrollTo?.(0, 0);
+    return;
+  }
+  const explicit = Array.from(article.querySelectorAll<HTMLElement>('[id],[name]')).find(
+    (el) =>
+      el.id === 'user-content-' + fragment ||
+      el.getAttribute('name') === 'user-content-' + fragment,
+  );
+  if (explicit) return goToSection(explicit);
+  const used = new Map<string, number>();
+  for (const heading of article.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6')) {
+    const base = (heading.textContent ?? '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^\p{L}\p{M}\p{N}_ -]/gu, '')
+      .replaceAll(' ', '-');
+    let slug = base;
+    let suffix = used.get(base) ?? 0;
+    while (used.has(slug)) slug = base + '-' + ++suffix;
+    if (slug === fragment) return goToSection(heading);
+    used.set(base, suffix);
+    used.set(slug, 0);
+  }
+}
+
 export function FilePage({
   file,
   sessionId,
@@ -146,7 +191,17 @@ export function FilePage({
       </header>
       <div className={styles.scroll} ref={scroll} tabIndex={-1} role="region" aria-label={name}>
         <div className={styles.layout}>
-          <article ref={article}>
+          <article
+            ref={article}
+            onClickCapture={(event) => {
+              if (!(event.target instanceof Element)) return;
+              const href = event.target.closest('a')?.getAttribute('href');
+              if (!href?.startsWith('#')) return;
+              event.preventDefault();
+              event.stopPropagation();
+              followFragment(event.currentTarget, href);
+            }}
+          >
             {error ? (
               <p role="alert">{error.message}</p>
             ) : data === undefined ? (
@@ -163,20 +218,7 @@ export function FilePage({
             <nav aria-label="On this page">
               <strong>On this page</strong>
               {sections.map((heading, i) => (
-                <button
-                  key={i}
-                  onClick={() => {
-                    for (
-                      let section = heading.closest('details');
-                      section;
-                      section = section.parentElement?.closest('details') ?? null
-                    )
-                      section.open = true;
-                    heading.tabIndex = -1;
-                    heading.focus({ preventScroll: true });
-                    heading.scrollIntoView?.({ block: 'start' });
-                  }}
-                >
+                <button key={i} onClick={() => goToSection(heading)}>
                   {heading.textContent}
                 </button>
               ))}

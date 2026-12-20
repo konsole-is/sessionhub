@@ -2794,6 +2794,78 @@ describe('App phase links', () => {
     },
   );
 
+  it.each([
+    ['/work/widgets-api', 'docs//draft/.././design.md', '/work/widgets-api/docs/design.md'],
+    ['C:\\work\\widgets', 'c:/WORK/widgets/DOCS/./Design.md', 'C:\\work\\widgets\\docs\\design.md'],
+    ['C:\\work\\widgets', '.\\docs\\draft\\..\\Design.md', 'C:\\work\\widgets\\docs\\design.md'],
+  ])(
+    'reads an equivalent shared path in %s from %s and records Opened',
+    async (cwd, path, stored) => {
+      const file: Artifact = {
+        ...pr,
+        kind: 'file',
+        path: stored,
+        title: 'Design',
+        pr: null,
+        url: null,
+      };
+      const owner = session({ cwd });
+      setup([owner], {
+        'overview.get': () => ({
+          ...withLinks([{ kind: 'file', path }]),
+          session: owner,
+          artifacts: [file],
+          artifactRequest: {
+            id: 123,
+            sessionId: 's1',
+            artifactIds: [file.id],
+            note: 'Read.',
+            at: 1,
+          },
+        }),
+        'files.locate': () => [{ root: cwd, path: 'docs/design.md' }],
+        'files.read': () => ({ content: '# Design notes' }),
+      });
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('tab', { name: /Phases/ }));
+      await user.click(await screen.findByRole('link', { name: /design\.md/i }));
+      await screen.findByRole('heading', { name: 'Design notes' });
+      await user.keyboard('{Escape}');
+      await user.click(screen.getByRole('tab', { name: /Artifacts/ }));
+      expect(screen.getByText('Opened')).toBeVisible();
+    },
+  );
+
+  it('follows local fragments within the shared document', async () => {
+    const file: Artifact = {
+      ...pr,
+      kind: 'file',
+      path: '/work/widgets-api/docs/design.md',
+      title: 'Design',
+      pr: null,
+      url: null,
+    };
+    setup([session()], {
+      'overview.get': () => overviewOf({ artifacts: [file] }),
+      'files.locate': () => [{ root: '/work/widgets-api', path: 'docs/design.md' }],
+      'files.read': () => ({
+        content:
+          '[Jump](#caf%C3%A9-notes-1) [Details](#inside) [Missing](#missing) [Web](https://example.com/#test)\n\n## Café notes\n\n## Café notes\n\n<details><summary>More</summary><h2 id="inside">Details here</h2></details>',
+      }),
+    });
+    const open = vi.spyOn(window.sessionhub!, 'openUrl');
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('link', { name: 'Design' }));
+    await user.click(await screen.findByRole('link', { name: 'Jump' }));
+    expect(screen.getAllByRole('heading', { name: 'Café notes' })[1]).toHaveFocus();
+    await user.click(screen.getByRole('link', { name: 'Details' }));
+    expect(screen.getByRole('heading', { name: 'Details here' })).toHaveFocus();
+    await user.click(screen.getByRole('link', { name: 'Missing' }));
+    expect(open).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('link', { name: 'Web' }));
+    expect(open).toHaveBeenCalledWith('https://example.com/#test');
+  });
+
   it('returns to the step when its phase finishes while reading', async () => {
     const file: Artifact = {
       ...pr,

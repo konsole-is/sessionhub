@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { folderName, isWindowsPath, pathBelow, splitPath } from './path-names.ts';
+import { sessionPathKey, folderName, isWindowsPath, pathBelow, splitPath } from './path-names.ts';
 
 describe('path names', () => {
   it.each([
@@ -32,6 +32,17 @@ describe('path names', () => {
     ['\\\\files\\team\\repo', '//files/team/repo/a.ts', 'a.ts'],
   ])('finds the path below %s of %s', (root, path, below) => {
     expect(pathBelow(root, path)).toBe(below);
+  });
+
+  it.each([
+    ['/work/repo', './docs//sub/../plan.md', '/work/repo/docs/plan.md'],
+    ['/work/repo', '../reports/plan.md', '/work/reports/plan.md'],
+    ['/work/repo', 'Docs\\Plan.md', '/work/repo/Docs\\Plan.md'],
+    ['C:\\Repo', '\\Docs\\Plan.md', 'c:/docs/plan.md'],
+    ['C:\\Repo', 'D:/Docs/../Plan.md', 'd:/plan.md'],
+    ['\\\\files\\team\\repo', '..\\..\\Plan.md', '//files/team/plan.md'],
+  ])('matches session paths from %s for %s', (cwd, path, expected) => {
+    expect(sessionPathKey(cwd, path)).toBe(expected);
   });
 
   it('takes only absolute paths for Windows paths', () => {
