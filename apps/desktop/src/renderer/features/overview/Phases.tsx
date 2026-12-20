@@ -151,7 +151,7 @@ function PhaseRow({
       <span>
         {phase.title}
         {phase.state === 'waiting' && (
-          <span className={styles.waiting}> · {phaseLabel[phase.state]}</span>
+          <span className={styles.phaseWaiting}> · {phaseLabel[phase.state]}</span>
         )}
       </span>
     </>
@@ -166,7 +166,7 @@ function PhaseRow({
       <div className={styles.phaseBody}>
         {items.length === 0 ? (
           <div className={styles.phaseTitle}>
-            {compact ? <div className={styles.summary}>{title}</div> : title}
+            {compact ? <div className={styles.phaseSummary}>{title}</div> : title}
             <LinkLabels step={phase} context={links} />
             <StepLabel stepId={phase.stepId} stepTitles={stepTitles} outside />
           </div>

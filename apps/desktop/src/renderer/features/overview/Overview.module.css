@@ -486,7 +486,7 @@
     width: 100%;
     padding: 0 9px 0 53px;
   }
-  .summary,
+  .phaseSummary,
   .phaseToggle {
     display: flex;
     align-items: center;
@@ -498,7 +498,7 @@
     width: calc(100% + 62px);
     border-radius: var(--radius);
   }
-  .summary {
+  .phaseSummary {
     padding-left: 29px;
   }
   .phaseToggle:hover {
@@ -573,6 +573,6 @@
   color: var(--accent);
 }
 .stateMark[data-state='waiting'],
-.waiting {
+.phaseWaiting {
   color: var(--attention);
 }
