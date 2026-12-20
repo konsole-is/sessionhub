@@ -98,9 +98,9 @@ A **new session** calls `read_step` with its stable step ID. It gets the full cu
 
 A **running session** gets only a pointer. In the example, the guide step's stable ID is `12`. Its position in the updated phase is 06. Reordering steps must never redirect a message.
 
-> Decision 017 affects step 06. Call `read_change({change_id: "42"})` before continuing.
+> Decision 017 affects your work. Call `read_change({change_id: "42"})` before continuing.
 
-The daemon uses the calling session to select the relevant part of change 42. For example, the guide session's response includes the following information.
+The daemon uses the calling session to select the relevant part of change 42. The guide session gets the stable step ID and the linked section before and after the edit. The following excerpt omits attribution, unchanged fields and empty lists.
 
 ```json
 {
@@ -108,16 +108,22 @@ The daemon uses the calling session to select the relevant part of change 42. Fo
   "decision_id": "017",
   "amends": "003",
   "reason": "Avoid unexpected restarts during peak traffic.",
-  "step_id": "12",
-  "links": [{ "rel": "implements", "section_id": "api" }],
-  "edits": [
+  "step_ids": ["12"],
+  "links": [
     {
-      "section_id": "api",
-      "from_revision": 4,
-      "to_revision": 5,
-      "field": "spec.updatePolicy",
-      "before": "Default to Rolling when omitted.",
-      "after": "Default to Manual when omitted. Preserve explicit values."
+      "step_id": "12",
+      "reason": "Document the policy default.",
+      "links": { "section_ids": ["api"] }
+    }
+  ],
+  "sections": [
+    {
+      "before": { "id": "api", "revision": 4, "body": "Default to Rolling when omitted." },
+      "after": {
+        "id": "api",
+        "revision": 5,
+        "body": "Default to Manual when omitted. Preserve explicit values."
+      }
     }
   ]
 }
