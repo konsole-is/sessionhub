@@ -253,7 +253,7 @@ function StepRow({
       </div>
       {(linked.length > 0 || items.length > 0) && (
         <div className={styles.own}>
-          {linked.length > 0 && <Phases phases={linked} links={links} />}
+          {linked.length > 0 && <Phases scope={`step:${step.id}`} phases={linked} links={links} />}
           {items.length > 0 && <LinkedItems items={items} links={links} />}
         </div>
       )}
@@ -322,7 +322,7 @@ function OutsideThePlan({
       <ol className={styles.outsideList}>
         {phases.map((phase, index) => (
           <li key={keys[index]} className={styles.outsideRow}>
-            <Phases phases={[phase]} links={links} />
+            <Phases scope={`outside:${keys[index]}`} phases={[phase]} links={links} />
             <button
               type="button"
               className={styles.propose}

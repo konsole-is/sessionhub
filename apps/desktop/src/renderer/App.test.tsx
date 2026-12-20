@@ -3812,3 +3812,43 @@ describe('Back from a phase or review', () => {
     },
   );
 });
+
+describe('Back in filtered views', () => {
+  beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+  it('restores a Settings search after opening the already selected section', async () => {
+    setup([session()], { 'config.get': () => defaultConfig() });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Settings' }));
+    await user.type(await screen.findByRole('searchbox'), 'font');
+    await user.click(await findTab('General'));
+    expect(screen.getByRole('searchbox')).toHaveValue('');
+    press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+    expect(screen.getByRole('searchbox')).toHaveValue('font');
+  });
+  it('keeps expansion independent for same-named phases on different project steps', async () => {
+    localStorage.setItem('phases.side.s1', 'project');
+    const steps = ['a', 'b'].map((id) => projectStep({ id, sessionId: 's1' }));
+    setup([session({ projectId: 'p1' })], {
+      'projects.list': () => [projectView().project],
+      'projects.get': () => projectView({ sessionIds: ['s1'], steps }),
+      'overview.get': () =>
+        overviewOf({
+          status: {
+            summary: 'Working',
+            diagram: null,
+            at: 1,
+            phases: steps.map((step) => ({
+              title: 'Build',
+              state: 'done' as const,
+              stepId: step.id,
+              items: [{ title: step.id, state: 'done' as const }],
+            })),
+          },
+        }),
+    });
+    const toggles = await screen.findAllByRole('button', { name: /Build/ });
+    await userEvent.setup().click(toggles[0]!);
+    expect(toggles[0]).toHaveAttribute('aria-expanded', 'true');
+    expect(toggles[1]).toHaveAttribute('aria-expanded', 'false');
+  });
+});

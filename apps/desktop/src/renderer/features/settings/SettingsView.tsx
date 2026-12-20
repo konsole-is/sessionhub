@@ -175,7 +175,7 @@ export function SettingsView({
     setQuery(saved.query);
   });
   const openTab = (id: SectionId) => {
-    if (section !== id) remember?.();
+    if (searching || section !== id) remember?.();
     setQuery('');
     setSection(id);
     if (panel.current) panel.current.scrollTop = 0;

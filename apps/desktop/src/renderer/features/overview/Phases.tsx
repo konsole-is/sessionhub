@@ -45,11 +45,13 @@ const phaseLabel: Record<Phase['state'], string> = {
  * between them. Right on a closed toggle opens its phase, and Left on an open one closes it.
  */
 export function Phases({
+  scope = 'session',
   phases,
   links = {},
   stepTitles,
 }: {
   phases: Phase[];
+  scope?: string;
   links?: PhaseLinkContext;
   stepTitles?: ReadonlyMap<string, string> | undefined;
 }) {
@@ -61,7 +63,7 @@ export function Phases({
   return (
     <ol ref={list} className={styles.phases}>
       {phases.map((phase, index) => {
-        const key = keys[index]!;
+        const key = JSON.stringify([scope, keys[index]!]);
         const open = chosen.get(key) ?? (phase.state === 'doing' || phase.state === 'waiting');
         return (
           <PhaseRow
