@@ -25,6 +25,21 @@ export function askedThread(
   return threads.find((thread) => thread.host?.prUrl === item.url && thread.host.threadId === id);
 }
 
+export function chatAttention(
+  messages: Message[],
+  waitingId: string | null | undefined,
+  question: string | null | undefined,
+  discussion: boolean,
+) {
+  const replyId = discussion
+    ? messages.reduce(
+        (latest, message) => (message.author === 'agent' ? Math.max(latest, message.id) : latest),
+        0,
+      )
+    : null;
+  return JSON.stringify([waitingId, question, discussion, replyId]);
+}
+
 /**
  * The note that auto-fix sent the entry to the session, with its time, or nothing. It shows
  * beside the entry, because the chat leaves the note out: the owner did not write it.
@@ -63,8 +78,8 @@ export function SessionChat({
   discussion?: boolean;
   /** The id that marks the entry as read, while it waits for the owner. */
   waitingId?: string | null;
-  /** Called when a message to the session starts to send. */
   embedded?: { agent: string; active: boolean };
+  /** Called when a message to the session starts to send. */
   onMessage?: () => void;
 }) {
   const action = useAction();
@@ -100,13 +115,7 @@ export function SessionChat({
     discussion || Boolean(question) || Boolean(waitingId) || entry.kind === 'conflict';
   // What the owner is asked now. A choice to open or close the chat holds only while it
   // stays the same: an edit of a comment that waits again keeps its waiting id.
-  const replyId = discussion
-    ? messages.reduce(
-        (latest, message) => (message.author === 'agent' ? Math.max(latest, message.id) : latest),
-        0,
-      )
-    : null;
-  const attention = needsYou ? JSON.stringify([waitingId, question, discussion, replyId]) : null;
+  const attention = needsYou ? chatAttention(messages, waitingId, question, discussion) : null;
   const [chosen, setChosen] = useState<{
     open: boolean;
     attention: string | null;

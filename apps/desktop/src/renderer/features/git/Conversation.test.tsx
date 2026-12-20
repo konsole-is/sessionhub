@@ -754,6 +754,54 @@ describe('The private chat with the session', () => {
     expect(screen.getByRole('textbox', { name: 'Message Claude' })).toBeInTheDocument();
   });
 
+  it('reopens the collapsed row only for new replies, questions or waiting entries', async () => {
+    const user = userEvent.setup();
+    const view = (question: string | null, id: string, chat: Thread): GitViewData => ({
+      items: [
+        item({
+          waiting: [
+            {
+              kind: 'thread',
+              threadId: 'T1',
+              id,
+              at: 30,
+              author: erin,
+              discussion: true,
+              ...(question ? { question } : {}),
+            },
+          ],
+        }),
+      ],
+      hosts: [],
+      threads: [chat],
+    });
+    const initial = asked('T1');
+    installBridge({ 'git.get': () => view(null, 'C2', initial) });
+    const { client } = renderWithQueries(<GitView sessionId="s1" />);
+    await openConversation();
+    const box = within(entry('src/export.ts lines 10-12'));
+    const collapse = () => user.click(box.getByRole('button', { expanded: true }));
+    const refresh = (data: GitViewData) =>
+      act(async () => {
+        client.setQueryData(keys.git('s1'), data);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    await collapse();
+    await refresh(view(null, 'C2', { ...initial, resolved: true }));
+    expect(box.queryByRole('textbox')).toBeNull();
+    const reply = asked('T1', {
+      messages: [...initial.messages, { ...initial.messages[2]!, id: 99, body: 'Next answer' }],
+    });
+    await refresh(view(null, 'C2', reply));
+    expect(box.getByText('Next answer')).toBeVisible();
+    await collapse();
+    await refresh(view('Proceed?', 'C2', reply));
+    expect(box.getByText('Proceed?')).toBeVisible();
+    await collapse();
+    await refresh(view('Proceed?', 'C3', reply));
+    expect(box.getByRole('textbox')).toBeVisible();
+  });
+
   it('reopens a collapsed discussion when a reply arrives', async () => {
     installBridge();
     const chat = (thread: Thread) => (

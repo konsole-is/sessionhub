@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type KeyboardEvent } from 'react';
 import type { HostItem, Thread } from '@sessionhub/protocol';
-import { AutoFixNote, SessionChat, askedThread } from './SessionChat.tsx';
+import { AutoFixNote, SessionChat, askedThread, chatAttention } from './SessionChat.tsx';
 import { request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Icon } from '../../components/Icon.tsx';
@@ -76,10 +76,26 @@ export function Conversation({
   const [selected, setSelected] = useState<string | null>(
     () => targetId ?? all.find((entry) => entry.question || entry.discussion)?.id ?? null,
   );
+  const attention = new Map<string, string>();
+  for (const entry of all) {
+    if (entry.question || entry.discussion || entry.waitingId) {
+      const messages = askedThread(threads, item, entry)?.messages ?? [];
+      attention.set(
+        entry.id,
+        chatAttention(messages, entry.waitingId, entry.question, entry.discussion),
+      );
+    }
+  }
+  const [previous, setPrevious] = useState(attention);
   const [seen, setSeen] = useState(target?.nonce);
+  const changed = all.filter((entry) => attention.get(entry.id) !== previous.get(entry.id));
+  if (changed.length || attention.size !== previous.size) setPrevious(attention);
   if (target && seen !== target.nonce) {
     setSeen(target.nonce);
     if (targetId) setSelected(targetId);
+  } else {
+    const next = changed.find((entry) => shown.has(entry) && attention.has(entry.id));
+    if (next) setSelected(next.id);
   }
 
   const choose = (next: ConversationFilter) => {
