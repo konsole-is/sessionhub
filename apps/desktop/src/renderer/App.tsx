@@ -197,14 +197,22 @@ export function App() {
     : 0;
   const runningBelow = selected ? liveBelow(sessions, selected.id) : 0;
 
-  const { reader, closeFile, navigation, remember, captureOrigin, back, leaveSettings } =
-    useNavigation({
-      view,
-      sessionId: selected?.id ?? null,
-      projectId: view === 'project' ? projectId : null,
-      tab,
-      visibleTab: shownTabOf(tab, Boolean(selected?.review)),
-    });
+  const {
+    reader,
+    closeFile,
+    dismissFile,
+    navigation,
+    remember,
+    captureOrigin,
+    back,
+    leaveSettings,
+  } = useNavigation({
+    view,
+    sessionId: selected?.id ?? null,
+    projectId: view === 'project' ? projectId : null,
+    tab,
+    visibleTab: shownTabOf(tab, Boolean(selected?.review)),
+  });
   const select = useCallback(
     (sessionId: string) => {
       remember(sessionId);
@@ -290,6 +298,7 @@ export function App() {
     setMissing(!available);
     if (!available) setGitTarget(null);
     else {
+      if (reader.file) dismissFile();
       setView('session');
       setSelectedId(source.sessionId);
       setTab('git');

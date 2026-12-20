@@ -17,7 +17,7 @@ import {
 import { ClaudeAdapter, collectTranscriptReplies } from './agents/claude-adapter.ts';
 import { inboxOf } from './agents/inbox-of.ts';
 import { McpTools } from './agents/mcp-tools.ts';
-import { resolveDriveLinks } from './agents/phase-links.ts';
+import { resolveOverviewLinks } from './agents/phase-links.ts';
 import { END_TURN_CHOICES, TurnReports } from './agents/turn-reports.ts';
 import { lastAssistantMessage } from './agents/transcript.ts';
 import { ChangesService } from './changes/changes-service.ts';
@@ -413,7 +413,15 @@ export class Daemon {
     const children = this.store.childrenOf(sessionId);
     const below = this.store.descendantsOf(sessionId).map((child) => child.id);
     const status = this.store.getStatus(sessionId);
-    if (status) resolveDriveLinks(session.cwd, status.phases);
+    const artifacts = this.store.artifactsOf([sessionId, ...below]);
+    const artifactRequest = this.store.artifactRequest(sessionId);
+    resolveOverviewLinks(
+      session.cwd,
+      status?.phases ?? [],
+      session.done?.delivered ?? [],
+      artifacts,
+      artifactRequest?.artifactIds ?? [],
+    );
     return {
       session: this.reviews.asShown([publicSession(session)])[0]!,
       canAnswerPermission: !session.outside && !this.sessions.isCodexSession(session),
@@ -426,8 +434,8 @@ export class Daemon {
             )?.text ?? null)
           : null,
       children: this.reviews.asShown(children.map(publicSession)),
-      artifacts: this.store.artifactsOf([sessionId, ...below]),
-      artifactRequest: this.store.artifactRequest(sessionId),
+      artifacts,
+      artifactRequest,
       activity: this.store.activityShown(sessionId, below),
     };
   }

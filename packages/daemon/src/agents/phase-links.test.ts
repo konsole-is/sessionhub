@@ -1,7 +1,7 @@
 import { win32 } from 'node:path';
 import type { Phase } from '@sessionhub/protocol';
 import { expect, it } from 'vitest';
-import { resolveDriveLinks } from './phase-links.ts';
+import { resolveOverviewLinks } from './phase-links.ts';
 
 it('resolves drive-relative phase and step links in the daemon', () => {
   const cwd = 'C:/work/repo';
@@ -12,7 +12,9 @@ it('resolves drive-relative phase and step links in the daemon', () => {
     links: [file('c:docs/../plan.md'), file('docs/plan.md')],
     items: [{ title: 'Report', state: 'next', links: [file('D:report.md'), file('D:/plan.md')] }],
   };
-  resolveDriveLinks(cwd, [phase]);
+  const delivery = { item: 'Notes', delivered: 'Ready', links: [file('C:notes.md')] };
+  resolveOverviewLinks(cwd, [phase], [delivery], [], []);
+  expect(delivery.links).toEqual([file(win32.resolve(cwd, 'C:notes.md'))]);
   expect(phase.links).toEqual([file('c:\\work\\repo\\plan.md'), file('docs/plan.md')]);
   expect(phase.items?.[0]?.links).toEqual([
     file(win32.resolve(cwd, 'D:report.md')),
@@ -22,6 +24,12 @@ it('resolves drive-relative phase and step links in the daemon', () => {
 
 it('preserves a Unix filename with a drive-like prefix', () => {
   const link = { kind: 'file' as const, path: 'C:plan.md' };
-  resolveDriveLinks('/work/repo', [{ title: 'Plan', state: 'doing', links: [link] }]);
+  resolveOverviewLinks(
+    '/work/repo',
+    [{ title: 'Plan', state: 'doing', links: [link] }],
+    [],
+    [],
+    [],
+  );
   expect(link.path).toBe('C:plan.md');
 });

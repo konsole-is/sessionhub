@@ -2100,6 +2100,49 @@ describe('App review alerts', () => {
   } as const;
   const withReply = prItem(5, { pullRequest: pullRequestDetail({ comments: [reply] }) });
 
+  it('reveals a clicked notification while reading a delivered saved copy', async () => {
+    const file: Artifact = {
+      ...pr,
+      title: 'Plan.md',
+      path: '/saved/Plan.md',
+      savedCopy: true,
+      kind: 'file',
+      url: null,
+      pr: null,
+    };
+    const owner = session({
+      id: 's1',
+      done: {
+        delivered: [
+          { item: 'Plan', delivered: 'Ready', links: [{ kind: 'artifact', artifactId: file.id }] },
+        ],
+        leftOut: [],
+        summary: 'Complete',
+        at: 1,
+        clearedAt: null,
+      },
+    });
+    const { alerts } = setup([owner], {
+      'overview.get': () => overviewOf({ session: owner, artifacts: [file] }),
+      'artifacts.readCopy': () => ({ content: '# Saved plan' }),
+      'git.get': () => ({ items: [withReply], hosts: [], threads: [] }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Overview' }));
+    await user.click(
+      within(await screen.findByRole('region', { name: 'Done' })).getByRole('link', {
+        name: 'Plan.md',
+      }),
+    );
+    await screen.findByRole('heading', { name: 'Saved plan' });
+    act(() => alerts.open(source, 'reading'));
+    await waitFor(() => expect(screen.getByText(reply.body)).toBeVisible());
+    expect(screen.queryByRole('main', { name: 'File reader' })).toBeNull();
+    expect(alerts.mark).toHaveBeenCalledWith(['reading'], true);
+    press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+    expect(await screen.findByRole('region', { name: 'Done' })).toBeVisible();
+  });
+
   it('opens a notification clicked before the session list arrives', async () => {
     const sessions = Promise.withResolvers<Session[]>();
     const { alerts } = setup([], {

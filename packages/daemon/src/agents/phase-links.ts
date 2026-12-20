@@ -1,15 +1,51 @@
-import { win32 } from 'node:path';
-import { isWindowsPath, type Artifact, type Phase, type PhaseLink } from '@sessionhub/protocol';
+import { createHash } from 'node:crypto';
+import { basename, resolve, win32 } from 'node:path';
+import {
+  isWindowsPath,
+  sessionPathKey,
+  type Artifact,
+  type DoneItem,
+  type Phase,
+  type PhaseLink,
+} from '@sessionhub/protocol';
 import { parseItemLink } from '../hosts/links.ts';
 
-export function resolveDriveLinks(cwd: string, phases: Phase[]): void {
-  if (!isWindowsPath(cwd)) return;
-  for (const phase of phases) {
-    for (const step of [phase, ...(phase.items ?? [])]) {
-      for (const link of step.links ?? []) {
-        if (link.kind === 'file' && /^[a-z]:(?![\\/])/i.test(link.path))
-          link.path = win32.resolve(cwd, link.path);
-      }
+export function savedCopySuffix(path: string): string {
+  const source = createHash('sha256').update(path).digest('hex').slice(0, 12);
+  return `${source}-${basename(path)}`;
+}
+
+export function resolveOverviewLinks(
+  cwd: string,
+  phases: Phase[],
+  delivered: DoneItem[],
+  artifacts: Artifact[],
+  requested: number[],
+): void {
+  const windows = isWindowsPath(cwd);
+  const hasCopies = artifacts.some((a) => a.savedCopy && a.path);
+  if (!windows && !hasCopies) return;
+  const steps = phases.flatMap((phase) => [phase, ...(phase.items ?? [])]);
+  for (const step of [...steps, ...delivered]) {
+    const links = step.links;
+    if (!links) continue;
+    for (const [index, link] of links.entries()) {
+      if (link.kind !== 'file') continue;
+      if (windows && /^[a-z]:(?![\\/])/i.test(link.path)) link.path = win32.resolve(cwd, link.path);
+      if (!hasCopies) continue;
+      const path = resolve(cwd, link.path);
+      const suffix = savedCopySuffix(path);
+      const target = sessionPathKey(cwd, path);
+      const matches = artifacts.filter(
+        (a) =>
+          a.kind === 'file' &&
+          a.path &&
+          (a.savedCopy
+            ? basename(a.path) === `${a.sessionId}-${suffix}`
+            : sessionPathKey(cwd, a.path) === target),
+      );
+      const shared = matches.find((a) => requested.includes(a.id)) ?? matches[0];
+      if (shared?.savedCopy) links[index] = { kind: 'artifact', artifactId: shared.id };
     }
   }
 }

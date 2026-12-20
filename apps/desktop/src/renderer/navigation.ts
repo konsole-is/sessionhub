@@ -264,20 +264,23 @@ export function useNavigation(route: Route) {
   useLayoutEffect(() => {
     current.current = route;
   });
-  const captureOrigin = useCallback((nextSessionId?: string) => {
-    setPosition(null);
-    const route = current.current;
-    const selection = detail.current;
-    const position = capturePosition();
-    return () => {
-      if (route.view === 'session' && (!route.sessionId || route.sessionId === nextSessionId))
-        return;
-      const previous = stack.current.at(-1);
-      if (previous && samePlace(previous, route, selection)) stack.current.pop();
-      stack.current.push({ route, detail: selection, position });
-      if (stack.current.length > 100) stack.current.shift();
-    };
-  }, []);
+  const captureOrigin = useCallback(
+    (nextSessionId?: string) => {
+      setPosition(null);
+      const route = current.current;
+      const selection = detail.current;
+      const position = reading?.origin ?? capturePosition();
+      return () => {
+        if (route.view === 'session' && (!route.sessionId || route.sessionId === nextSessionId))
+          return;
+        const previous = stack.current.at(-1);
+        if (previous && samePlace(previous, route, selection)) stack.current.pop();
+        stack.current.push({ route, detail: selection, position });
+        if (stack.current.length > 100) stack.current.shift();
+      };
+    },
+    [reading],
+  );
   const remember = useCallback(
     (nextSessionId?: string) => captureOrigin(nextSessionId)(),
     [captureOrigin],
@@ -330,5 +333,14 @@ export function useNavigation(route: Route) {
     return stop;
   }, [position]);
   const navigation = useMemo(() => ({ remember, register }), [remember, register]);
-  return { reader, closeFile, navigation, remember, captureOrigin, back, leaveSettings };
+  return {
+    reader,
+    closeFile,
+    dismissFile: () => setReading(null),
+    navigation,
+    remember,
+    captureOrigin,
+    back,
+    leaveSettings,
+  };
 }

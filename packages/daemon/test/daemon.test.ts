@@ -256,6 +256,19 @@ describe('daemon over its socket', () => {
     );
     const { artifacts } = await client.request('overview.get', { sessionId });
     const { id } = artifacts.find((a) => a.savedCopy)!;
+    await client.request('mcp.call', {
+      caller: { sessionEnv: sessionId, parentPid: 0 },
+      tool: 'report_status',
+      args: {
+        summary: 'Ready',
+        phases: [{ title: 'Proposal', state: 'done', links: [file, join(repo, 'proposal.md')] }],
+      },
+    });
+    const overview = await client.request('overview.get', { sessionId });
+    expect(overview.status?.phases[0]?.links).toEqual([
+      { kind: 'artifact', artifactId: id },
+      { kind: 'file', path: join(repo, 'proposal.md') },
+    ]);
     writeFileSync(file, 'changed');
     expect(await client.request('artifacts.readCopy', { sessionId, id })).toEqual({
       content: '# Proposal',
