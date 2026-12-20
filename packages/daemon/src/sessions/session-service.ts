@@ -69,7 +69,7 @@ import { removeUnusedWorktree } from '../worktrees/remove-unused.ts';
 import { isWithin, realPath, realPathOrSame } from '../fs/folders.ts';
 
 export interface SessionServiceOptions {
-  hasMultiplePendingTools?: (sessionId: string) => boolean;
+  recordPermissionAnswer?: (session: SessionRecord, allow: boolean) => boolean;
   store: Store;
   host: TerminalHost;
   notifier: Notifier;
@@ -232,7 +232,7 @@ export class SessionService {
   /** How to move through the history of the agent in each agent terminal, by terminal id. */
   private readonly histories = new Map<string, TerminalHistory>();
   private readonly repositories: RepositoryNames;
-  private readonly hasMultiplePendingTools: (sessionId: string) => boolean;
+  private readonly recordPermissionAnswer: (session: SessionRecord, allow: boolean) => boolean;
   private readonly store: Store;
   private readonly host: TerminalHost;
   private readonly notifier: Notifier;
@@ -275,7 +275,7 @@ export class SessionService {
   private readonly stopSignal = new AbortController();
 
   constructor(options: SessionServiceOptions) {
-    this.hasMultiplePendingTools = options.hasMultiplePendingTools ?? (() => false);
+    this.recordPermissionAnswer = options.recordPermissionAnswer ?? (() => false);
     this.store = options.store;
     this.host = options.host;
     this.notifier = options.notifier;
@@ -1619,7 +1619,7 @@ export class SessionService {
     this.host.write(terminal.id, allow ? '1' : '\x1b');
     // The erased dialog stays in the scrollback, so the screen check alone would
     // answer it again.
-    const state = this.hasMultiplePendingTools(sessionId)
+    const state = this.recordPermissionAnswer(session, allow)
       ? 'needs_you'
       : allow
         ? 'working'

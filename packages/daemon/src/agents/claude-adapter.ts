@@ -59,6 +59,16 @@ interface SavedHooks {
   pending?: [string | null, PendingTool][];
 }
 
+function recordResolution(
+  results: Map<string, number>,
+  request: PendingTool,
+  id: string | null,
+  at: number,
+): void {
+  for (const key of request.requestKeys ?? (id ? [id] : []))
+    results.set(key, Math.max(at, results.get(key) ?? -Infinity));
+}
+
 function savedHooks(value: string | null): SavedHooks | null {
   if (!value) return null;
   const saved = JSON.parse(value);
@@ -366,8 +376,11 @@ export class ClaudeAdapter {
         event.at <= (saved.noticeAt ?? -Infinity)
       )
         return null;
-      if (saved.pending?.some(([id, tool]) => (endsTurn || id === toolId) && tool.at >= event.at))
-        return null;
+      for (const [id, tool] of saved.pending ?? []) {
+        if (tool.at < event.at) continue;
+        if (endsTurn || (callId && id === callId) || tool.requestKeys?.includes(requestKey))
+          return null;
+      }
     }
     if (this.recovering && request && (results.get(requestKey) ?? -Infinity) >= event.at)
       return null;
@@ -595,7 +608,34 @@ export class ClaudeAdapter {
     return this.stale ? null : current;
   }
 
-  hasMultiplePendingTools(sessionId: string): boolean {
+  recordPermissionAnswer(session: SessionRecord, allow: boolean): boolean {
+    const pending = this.pendingTools.get(session.id);
+    if (!pending || allow) return this.hasMultiplePendingTools(session.id);
+    const displayed = [...pending].at(-1);
+    if (!displayed) return false;
+    const [id, request] = displayed;
+    if (
+      request.ambiguous ||
+      request.attentionKind !== 'permission' ||
+      request.attention !== session.attention
+    )
+      return true;
+    pending.delete(id);
+    if (!pending.size) this.pendingTools.delete(session.id);
+    const turnKey = `turnAt:${session.id}`;
+    const saved = savedHooks(this.store.value(turnKey));
+    if (saved) {
+      const results = new Map(saved.results);
+      recordResolution(results, request, id, request.at);
+      this.store.setValue(
+        turnKey,
+        JSON.stringify({ ...saved, pending: [...pending], results: [...results] }),
+      );
+    }
+    return pending.size > 0;
+  }
+
+  private hasMultiplePendingTools(sessionId: string): boolean {
     const pending = this.pendingTools.get(sessionId);
     return !!pending && (pending.size > 1 || [...pending.values()].some((tool) => tool.ambiguous));
   }
@@ -614,6 +654,7 @@ export class ClaudeAdapter {
     const sameCall = previous?.hook === 'PreToolUse' && event.event === 'PermissionRequest';
     const ambiguous =
       previous?.ambiguous || (!!previous && !toolId?.startsWith('tool:') && !sameCall);
+    pending.delete(toolId);
     pending.set(toolId, {
       at: event.at,
       requestKeys:
@@ -667,8 +708,7 @@ export class ClaudeAdapter {
     if (!request || request.ambiguous || (this.recovering && at < request.at)) return;
     if (toolId === null && pending.size !== 1) return;
     if (toolId === null && request.toolName !== toolName && (this.recovering || toolName)) return;
-    for (const key of request.requestKeys ?? (toolId ? [toolId] : []))
-      results.set(key, Math.max(at, results.get(key) ?? -Infinity));
+    recordResolution(results, request, toolId, at);
     this.turnUpdated = true;
     pending.delete(toolId);
     if (!pending.size) {

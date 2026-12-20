@@ -2274,7 +2274,7 @@ describe('daemon over its socket', () => {
     const recover = async (
       state: 'idle' | 'working' | 'waiting' | 'needs_you',
       agent: 'claude' | 'codex' | null = 'claude',
-      spooled: (string | { event: string; toolId?: string; at?: number })[] = [],
+      spooled: (string | { event: string; toolId?: string; toolName?: string; at?: number })[] = [],
       payload = {},
       live: {
         event: string;
@@ -2283,6 +2283,7 @@ describe('daemon over its socket', () => {
         toolName?: string;
         notice?: string;
       }[] = [],
+      beforeRestart?: (sessionId: string, terminalId: string) => Promise<void>,
     ) => {
       const command = agent === 'codex' ? `${fakeCodex(home)} ${fakeAgent}` : fakeAgentCommand;
       if (agent)
@@ -2291,7 +2292,7 @@ describe('daemon over its socket', () => {
             fake: { command, resume: `${command} --resume {id}` },
           },
         });
-      const { session } = await startSession();
+      const { session, terminal: original } = await startSession();
       daemon.store.updateSession(session.id, { state, agentSessionId: 'original' });
       for (const { event, at, toolId, toolName, notice } of live)
         await client.request(
@@ -2307,15 +2308,17 @@ describe('daemon over its socket', () => {
             { sessionEnv: session.id, at },
           ),
         );
+      await beforeRestart?.(session.id, original.id);
       await restartDaemon(
         () => {
           if (!spooled.length) return;
           const events = spooled.map((entry) => {
-            const { event, toolId, at } = typeof entry === 'string' ? { event: entry } : entry;
+            const { event, toolId, toolName, at } =
+              typeof entry === 'string' ? { event: entry } : entry;
             return JSON.stringify(
               hookEvent(
                 event,
-                { session_id: 'original', tool_use_id: toolId, ...payload },
+                { session_id: 'original', tool_use_id: toolId, tool_name: toolName, ...payload },
                 { sessionEnv: session.id, agent: agent ?? 'claude', at: at ?? Date.now() },
               ),
             );
@@ -2835,9 +2838,59 @@ describe('daemon over its socket', () => {
       },
     );
 
-    it.each([true, false])(
-      'keeps the other approval pending after a desktop answer (anonymous: %s)',
-      async (anonymous) => {
+    it.each([
+      ['Bash', 200, 0],
+      ['Read', 300, 1],
+    ] as const)(
+      'checks a replayed anonymous %s at %i against a saved Read request',
+      async (toolName, at, count) => {
+        const { hook, messages } = await recover(
+          'working',
+          'claude',
+          [
+            { event: 'PermissionRequest', at, toolName },
+            { event: 'PostToolUse', at: 400, toolName: 'Read' },
+          ],
+          {},
+          [{ event: 'PermissionRequest', at: 300, toolName: 'Read' }],
+        );
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(count);
+      },
+    );
+
+    const showPermission = async (terminalId: string) => {
+      await client.request('terminals.write', {
+        terminalId,
+        data: 'Do you want to make this edit?\r1. Yes\r',
+      });
+      await waitFor(() => daemon.host.buffer(terminalId).includes('got: 1. Yes'));
+    };
+
+    it('keeps a denied request closed when restart replays it and the other result', async () => {
+      const denied = { event: 'PermissionRequest', at: 200, toolId: 'Edit', toolName: 'Edit' };
+      const { hook, messages } = await recover(
+        'working',
+        'claude',
+        [denied, { event: 'PostToolUse', at: 300, toolId: 'Read' }],
+        {},
+        [{ event: 'PermissionRequest', at: 100, toolId: 'Read', toolName: 'Read' }, denied],
+        async (sessionId, terminalId) => {
+          await showPermission(terminalId);
+          expect(await client.request('sessions.answer', { sessionId, allow: false })).toBe(true);
+        },
+      );
+      await hook('SessionStart', 'original');
+      expect(await messages()).toHaveLength(1);
+    });
+
+    it.each([
+      [true, true],
+      [false, true],
+      [false, false],
+    ] as const)(
+      'keeps the other approval pending after a desktop answer (anonymous: %s, allow: %s)',
+      async (anonymous, allow) => {
         const { session, terminal } = await startSession();
         const send = (event: string, tool_use_id: string) =>
           client.request(
@@ -2852,18 +2905,18 @@ describe('daemon over its socket', () => {
               { sessionEnv: session.id },
             ),
           );
-        await client.request('terminals.write', {
-          terminalId: terminal.id,
-          data: 'Do you want to make this edit?\r1. Yes\r',
-        });
-        await waitFor(() => daemon.host.buffer(terminal.id).includes('got: 1. Yes'));
+        await showPermission(terminal.id);
         await send('PermissionRequest', 'Read');
         await send('PermissionRequest', 'Edit');
-        const answer = () =>
-          client.request('sessions.answer', { sessionId: session.id, allow: true });
+        const answer = () => client.request('sessions.answer', { sessionId: session.id, allow });
         expect(await answer()).toBe(true);
         expect(await answer()).toBe(false);
         expect(daemon.sessions.get(session.id).state).toBe('needs_you');
+        if (!allow) {
+          await send('PostToolUse', 'Read');
+          expect(daemon.sessions.get(session.id).state).toBe('working');
+          return;
+        }
         await send('PostToolUse', 'Edit');
         if (anonymous) {
           expect(daemon.sessions.get(session.id).state).toBe('needs_you');
