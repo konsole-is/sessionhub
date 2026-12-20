@@ -79,18 +79,7 @@
   color: var(--accent);
 }
 .item span:first-child {
-  color: var(--text-muted);
   flex: none;
-}
-.item [data-state='open']:first-child {
-  color: var(--done);
-}
-.item [data-state='merged']:first-child,
-.item [data-state='completed']:first-child {
-  color: var(--accent);
-}
-.item [data-state='closed']:first-child {
-  color: var(--danger);
 }
 .item small {
   max-width: 38%;

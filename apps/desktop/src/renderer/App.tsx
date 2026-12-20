@@ -649,6 +649,11 @@ export function App() {
                 sessions={sessions}
                 onOpenSession={select}
                 onDeleteProject={setDeleting}
+                onOpenGitItem={(sessionId, url) => {
+                  select(sessionId);
+                  setTab('git');
+                  setGitTarget({ sessionId, url, nonce: Date.now() });
+                }}
               />
             ) : selectedStart ? (
               <StartingView

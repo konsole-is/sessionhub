@@ -281,6 +281,7 @@ test('accept a decision once and read the changed requirement from the guide ses
     });
     app = await launchApp(daemon);
     const view = await openProject(app.window, project.name);
+    await view.getByRole('tab', { name: /Artifacts/ }).click();
     await view.getByRole('button', { name: /sketch.md · v1/ }).click();
     await expect(app.window.getByText('Original cache sketch')).toBeVisible();
     await app.window.getByRole('button', { name: 'Close file' }).click();
@@ -291,6 +292,17 @@ test('accept a decision once and read the changed requirement from the guide ses
     await expect(view.getByText('Keep both modes')).toBeVisible();
     await view.getByRole('tab', { name: 'Design' }).click();
     await expect(view.getByText('Default to Manual').first()).toBeVisible();
+    const sections = view.getByRole('navigation', { name: 'Design sections' });
+    await expect(sections.getByRole('button', { name: /CacheCluster API/ })).toHaveAttribute(
+      'aria-current',
+      'true',
+    );
+    await app.window.keyboard.press('Shift+Backspace');
+    const decisions = view.getByRole('navigation', { name: 'Decisions' });
+    await expect(
+      decisions.getByRole('button', { name: /Make rolling updates opt-in/ }),
+    ).toHaveAttribute('aria-current', 'true');
+    await expect(view.getByText('Keep both modes')).toBeVisible();
     const { unread_changes } = await read();
     expect(unread_changes).toHaveLength(1);
     const change = JSON.parse(await guide.call('read_change', { change_id: unread_changes[0] }));

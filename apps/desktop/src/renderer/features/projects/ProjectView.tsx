@@ -5,6 +5,11 @@ import {
   type Project,
   type Session,
 } from '@sessionhub/protocol';
+import { useNavigationDetail } from '../../navigation.ts';
+import { ProjectIndex } from './ProjectIndex.tsx';
+import { ProjectSidebar, ProjectRepos, useProjectItems } from './ProjectSidebar.tsx';
+import { PaneResizer } from '../terminal/PaneResizer.tsx';
+import { moveHandle, useSavedSizes } from '../terminal/sizes.ts';
 import { useProject } from '../../api/queries.ts';
 import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
@@ -18,11 +23,11 @@ import { pageZone } from '../../keys/focus-map.ts';
 import { useFocusZone } from '../../keys/FocusZones.tsx';
 import { focusFirstPart, useParts } from '../../keys/useParts.ts';
 import { useArrowList } from '../../keys/useArrowList.ts';
-import { ProjectArtifacts, SharedFile } from './ProjectArtifacts.tsx';
+import { SharedFile } from './ProjectArtifacts.tsx';
 import { useDetailPage } from './ProjectFilePage.tsx';
-import { DesignSections } from './DesignSections.tsx';
+import { DesignSectionView, DesignReferences } from './DesignSections.tsx';
 import { type ProjectContext, StepReferences, linksForStep, PlanPhase } from './ProjectLinks.tsx';
-import { DecisionList, Decisions } from './Decisions.tsx';
+import { DecisionList, Decisions, DecisionImpact } from './Decisions.tsx';
 import ui from './ProjectReview.module.css';
 import styles from './ProjectView.module.css';
 
@@ -35,6 +40,7 @@ interface ProjectViewProps {
   sessions: Session[];
   onDeleteProject?: (project: Project) => void;
   onOpenSession: (sessionId: string) => void;
+  onOpenGitItem?: (sessionId: string, url: string) => void;
 }
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -47,6 +53,7 @@ export function ProjectView({
   projectId,
   sessions,
   onOpenSession,
+  onOpenGitItem,
   onDeleteProject,
 }: ProjectViewProps) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -62,11 +69,29 @@ export function ProjectView({
   const [step, setStep] = useState<string | null>(null);
   const [review, setReview] = useState<{ id: string; revision: number } | null>(null);
   const { detail: file, show: openFile, close } = useDetailPage<ProjectFile>();
+  const git = useProjectItems(view?.sessionIds ?? [], onOpenGitItem);
+  const layout = useRef<HTMLDivElement>(null);
+  const defaults = [0.7, 0.3];
+  const [widths, setWidths] = useSavedSizes('sessionhub.projectWidths', 2, defaults);
+  const [side, setSide] = useState<'artifacts' | 'activity' | null>(null);
+  const primary = tab === 'Overview' ? 'repositories' : tab === 'Design' ? 'references' : 'impact';
+  const remember = useNavigationDetail({ kind: 'project', tab, section, review, side }, (saved) => {
+    setTab(saved.tab);
+    setSection(saved.section);
+    setReview(saved.review);
+    setSide(saved.side);
+  });
+  const switchTab = (next: Tab) => {
+    if (next === tab) return;
+    remember?.();
+    setTab(next);
+    setSide(null);
+  };
   const bar = useRef<HTMLDivElement>(null);
   useArrowList(bar, {
     items: '[role="tab"]',
     orientation: 'horizontal',
-    onStep: (el) => setTab(el.textContent as Tab),
+    onStep: (el) => switchTab(el.textContent as Tab),
   });
   useLayoutEffect(() => {
     if (tab === 'Overview' && step) {
@@ -85,6 +110,23 @@ export function ProjectView({
   );
 
   const design = view.design ?? emptyProjectDesign();
+  const current =
+    design.sections.find((s) => s.id === section) ??
+    design.sections.find((s) => s.global) ??
+    design.sections[0];
+  const decisions = design.decisions;
+  const decision = decisions.find((d) => d.id === review?.id);
+  if (tab === 'Decisions' && !decision && decisions.length) {
+    const first =
+      decisions.findLast((d) => d.status === 'pending') ??
+      decisions.findLast((d) => d.status === 'accepted') ??
+      decisions.at(-1)!;
+    setReview({ id: first.id, revision: first.revision });
+  }
+  const revision =
+    decision?.revision === review?.revision
+      ? decision
+      : decision?.history.find((r) => r.revision === review?.revision);
   const sessionName = (id: string) => members.find((s) => s.id === id)?.title ?? id;
   const context: ProjectContext = {
     projectId,
@@ -96,14 +138,20 @@ export function ProjectView({
       return sessionId ? who + ' · ' + sessionName(sessionId) : who;
     },
     openSection: (id) => {
+      if (tab !== 'Design' || section !== id) remember?.();
+      setSide(null);
       setSection(id);
       setTab('Design');
     },
     openDecision: ({ id, revision }) => {
+      if (tab !== 'Decisions' || review?.id !== id || review.revision !== revision) remember?.();
+      setSide(null);
       setReview({ id, revision });
       setTab('Decisions');
     },
     openStep: (id) => {
+      remember?.();
+      setSide(null);
       setStep(id);
       setTab('Overview');
     },
@@ -154,7 +202,7 @@ export function ProjectView({
               role="tab"
               aria-selected={tab === name}
               aria-controls={tabId + 'panel'}
-              onClick={() => setTab(name)}
+              onClick={() => switchTab(name)}
             >
               {name}
             </button>
@@ -166,81 +214,135 @@ export function ProjectView({
           role="tabpanel"
           aria-labelledby={tabId + tab}
         >
-          <div hidden={tab !== 'Overview'} className={styles.grid + ' ' + ui.panel}>
-            <div
-              className={overview.sessionMain}
-              tabIndex={-1}
-              data-main-scroller={tab === 'Overview' || undefined}
-              data-part-column
-            >
-              {waiting.length > 0 && (
-                <section data-part aria-label="Pending reviews" className={ui.pending}>
-                  <h2 className={overview.heading}>Waiting for review</h2>
-                  <DecisionList decisions={waiting} context={context} />
-                </section>
-              )}
-              <PendingChanges
-                pending={pending}
-                steps={steps}
-                sessions={sessions}
-                busy={flow.answering.busy}
-                error={flow.stop ? null : flow.answering.error}
-                onConfirm={flow.review}
-                onDrop={flow.drop}
-                part
-              />
-              <section aria-label="Summary" data-part>
-                <Summary projectId={projectId} text={project.summary} reserve={planRef} />
-              </section>
-              <section ref={planRef} className={ui.plan} aria-label="Plan" data-part>
-                <h2 className={overview.heading}>Plan</h2>
-                <ProjectPlan
-                  steps={steps}
-                  renderPhase={(step) => <PlanPhase step={step} design={design} />}
-                  renderLinks={(step) => (
-                    <StepReferences context={context} links={linksForStep(step.id, design)} />
+          <div ref={layout} className={styles.grid}>
+            <div className={styles.reader} style={{ flexGrow: widths[0] }}>
+              <div className={styles.workspace}>
+                {tab !== 'Overview' && (
+                  <ProjectIndex
+                    key={tab}
+                    tab={tab}
+                    context={context}
+                    selected={tab === 'Design' ? current?.id : decision?.id}
+                  />
+                )}
+                <div hidden={tab !== 'Overview'} className={ui.panel}>
+                  <div
+                    className={overview.sessionMain}
+                    tabIndex={-1}
+                    data-main-scroller={tab === 'Overview' || undefined}
+                    data-part-column
+                  >
+                    {waiting.length > 0 && (
+                      <section data-part aria-label="Pending reviews" className={ui.pending}>
+                        <h2 className={overview.heading}>Waiting for review</h2>
+                        <DecisionList decisions={waiting} context={context} />
+                      </section>
+                    )}
+                    <PendingChanges
+                      pending={pending}
+                      steps={steps}
+                      sessions={sessions}
+                      busy={flow.answering.busy}
+                      error={flow.stop ? null : flow.answering.error}
+                      onConfirm={flow.review}
+                      onDrop={flow.drop}
+                      part
+                    />
+                    <section aria-label="Summary" data-part>
+                      <Summary projectId={projectId} text={project.summary} reserve={planRef} />
+                    </section>
+                    <section ref={planRef} className={ui.plan} aria-label="Plan" data-part>
+                      <h2 className={overview.heading}>Plan</h2>
+                      <ProjectPlan
+                        git={git.links}
+                        steps={steps}
+                        renderPhase={(step) => <PlanPhase step={step} design={design} />}
+                        renderLinks={(step) => (
+                          <StepReferences context={context} links={linksForStep(step.id, design)} />
+                        )}
+                        sessions={members}
+                        onChange={flow.change}
+                        busy={flow.editing.busy}
+                        onOpenSession={onOpenSession}
+                      />
+                      <ErrorText error={flow.editing.error} />
+                    </section>
+                  </div>
+                </div>
+                {tab === 'Design' && (
+                  <div
+                    key={current?.id}
+                    className={overview.sessionMain + ' ' + ui.panel}
+                    data-main-scroller
+                    data-part-column
+                    tabIndex={-1}
+                  >
+                    {current ? (
+                      <DesignSectionView context={context} section={current} />
+                    ) : (
+                      <p className={overview.empty}>No design has been published yet.</p>
+                    )}
+                  </div>
+                )}
+                <div hidden={tab !== 'Decisions'} className={ui.panel}>
+                  {decision && revision ? (
+                    <Decisions
+                      context={context}
+                      decision={decision}
+                      revision={revision}
+                      onRevision={(n) => setReview({ id: decision.id, revision: n })}
+                    />
+                  ) : decision ? (
+                    <button onClick={() => context.openDecision(decision)}>
+                      Revision unavailable. Open revision {decision.revision}
+                    </button>
+                  ) : (
+                    <p className={overview.empty}>No changes proposed yet.</p>
                   )}
+                </div>
+              </div>
+            </div>
+            <PaneResizer
+              orientation="vertical"
+              label="Project content width"
+              handle="side"
+              sizes={widths}
+              value={widths[0]! * 100}
+              onMove={(start, delta) => {
+                const total = layout.current?.clientWidth;
+                if (total) setWidths(moveHandle(start, 0, delta, total, 200));
+              }}
+              onReset={() => setWidths(defaults)}
+            />
+            <ProjectSidebar
+              width={widths[1]!}
+              context={context}
+              side={side ?? primary}
+              primary={primary}
+              onSide={(s) => setSide(s === 'activity' || s === 'artifacts' ? s : null)}
+            >
+              {tab === 'Overview' ? (
+                <ProjectRepos
+                  repositories={repositories}
                   sessions={members}
-                  onChange={flow.change}
-                  busy={flow.editing.busy}
+                  git={git}
                   onOpenSession={onOpenSession}
                 />
-                <ErrorText error={flow.editing.error} />
-              </section>
-            </div>
-            <aside className={styles.side} data-part-column>
-              <section aria-label="Repositories" data-part tabIndex={-1}>
-                <h2 className={overview.heading}>Repositories</h2>
-                {repositories.length === 0 ? (
-                  <p className={overview.empty}>
-                    A repository shows here when a session of the project works in it.
-                  </p>
-                ) : (
-                  <ul className={styles.repositories}>
-                    {repositories.map((repository) => (
-                      <li key={repository.path} title={repository.path}>
-                        <span className={styles.repository}>{repository.name}</span>
-                        <span className={overview.muted}>{repository.path}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
-              <ProjectArtifacts context={context} />
-            </aside>
-          </div>
-          {tab === 'Design' && (
-            <div className={styles.grid + ' ' + ui.panel}>
-              <DesignSections context={context} steps={steps} selected={section} />
-            </div>
-          )}
-          <div hidden={tab !== 'Decisions'} className={styles.grid + ' ' + ui.panel}>
-            <Decisions
-              context={context}
-              selected={review}
-              onBack={() => setReview(null)}
-              onOpenSession={onOpenSession}
-            />
+              ) : tab === 'Design' ? (
+                current && <DesignReferences context={context} section={current} steps={steps} />
+              ) : (
+                decision &&
+                revision && (
+                  <DecisionImpact
+                    key={decision.id}
+                    context={context}
+                    decision={decision}
+                    revision={revision}
+                    onOpenSession={onOpenSession}
+                  />
+                )
+              )}
+            </ProjectSidebar>
           </div>
         </div>
       </div>

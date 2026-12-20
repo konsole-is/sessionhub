@@ -28,6 +28,13 @@ type Route = {
 };
 type Detail =
   | {
+      kind: 'project';
+      tab: 'Overview' | 'Design' | 'Decisions';
+      section: string | null;
+      review: { id: string; revision: number } | null;
+      side: 'artifacts' | 'activity' | null;
+    }
+  | {
       kind: 'workspace';
       repositories: RepositorySelection;
       phases: [string, boolean][];

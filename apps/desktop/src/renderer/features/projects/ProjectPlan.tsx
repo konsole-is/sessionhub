@@ -21,6 +21,7 @@ interface ProjectPlanProps {
   steps: ProjectStep[];
   /** The sessions of the project: the titles of the holders, and the choices of the assign menu. */
   sessions: Session[];
+  git?: PhaseLinkContext;
   renderLinks?: (step: ProjectStep) => ReactNode;
   renderPhase?: (step: ProjectStep) => ReactNode;
   /** Gets each edit as the one plan change that makes it, and resolves false when it failed. */
@@ -39,6 +40,7 @@ export function ProjectPlan({
   steps,
   sessions,
   onChange,
+  git,
   renderLinks,
   renderPhase,
   busy = false,
@@ -67,6 +69,7 @@ export function ProjectPlan({
           {steps.map((step, index) => (
             <StepRow
               key={step.id}
+              git={git}
               phase={renderPhase?.(step)}
               links={renderLinks?.(step)}
               step={step}
@@ -98,6 +101,7 @@ export function ProjectPlan({
 }
 
 function StepRow({
+  git,
   phase,
   links,
   step,
@@ -108,6 +112,7 @@ function StepRow({
   busy,
   onOpenSession,
 }: {
+  git: PhaseLinkContext | undefined;
   phase: ReactNode;
   links: ReactNode;
   step: ProjectStep;
@@ -161,6 +166,7 @@ function StepRow({
               </>
             )}
             <StepLinks
+              git={git}
               links={phaseLinks(step)}
               holderId={holder?.id ?? null}
               onOpenSession={onOpenSession}
@@ -233,11 +239,13 @@ function StepRow({
  * step, so a click on one opens that session. Without a holder, they do not show.
  */
 function StepLinks({
+  git = {},
   links,
   holderId,
   onOpenSession,
 }: {
   links: PhaseLink[];
+  git: PhaseLinkContext | undefined;
   holderId: string | null;
   onOpenSession: (sessionId: string) => void;
 }) {
@@ -245,22 +253,24 @@ function StepLinks({
     return (
       <LinkLabels
         links={links.filter((link) => link.kind !== 'file' && link.kind !== 'artifact')}
-        context={{}}
+        context={git}
       />
     );
   const open = () => onOpenSession(holderId);
   if (links.some((link) => link.kind === 'artifact'))
-    return <HolderArtifactLinks links={links} holderId={holderId} open={open} />;
-  return <LinkLabels links={links} context={{ onOpenFile: open }} />;
+    return <HolderArtifactLinks git={git} links={links} holderId={holderId} open={open} />;
+  return <LinkLabels links={links} context={{ ...git, onOpenFile: open }} />;
 }
 
 /** The links of a step with the artifacts of its holder, which name each artifact link. */
 function HolderArtifactLinks({
+  git,
   links,
   holderId,
   open,
 }: {
   links: PhaseLink[];
+  git: PhaseLinkContext;
   holderId: string;
   open: () => void;
 }) {
@@ -268,7 +278,7 @@ function HolderArtifactLinks({
   return (
     <LinkLabels
       links={links}
-      context={{ artifacts: data?.artifacts ?? [], onOpenFile: open, onShowArtifact: open }}
+      context={{ ...git, artifacts: data?.artifacts ?? [], onOpenFile: open, onShowArtifact: open }}
     />
   );
 }

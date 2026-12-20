@@ -57,20 +57,69 @@
   color: var(--text);
 }
 
-.grid {
-  display: grid;
-  flex: 1;
-  grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);
+.grid,
+.reader,
+.workspace {
+  display: flex;
+  flex: 1 1 0;
   min-height: 0;
-}
-
-.side {
   min-width: 0;
-  min-height: 0;
-  padding: var(--space-4);
-  overflow: auto;
-  border-left: 1px solid var(--border);
-  background: var(--surface);
+}
+.reader {
+  container-type: inline-size;
+}
+.grid > [data-session-side] {
+  min-width: 200px;
+  max-width: 50%;
+}
+.index {
+  flex: none;
+  max-width: 40%;
+}
+.index input {
+  min-width: 0;
+  padding: 6px 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: var(--radius);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+.indexTitle {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+@container (max-width:700px) {
+  .grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(128px, 31%);
+  }
+  .grid > [role='separator'] {
+    display: none;
+  }
+  .grid > [data-session-side] {
+    min-width: 0;
+    max-width: 100%;
+    border-top: 1px solid var(--border);
+  }
+}
+@container (max-width:480px) {
+  .workspace {
+    flex-direction: column;
+  }
+  .index {
+    max-width: 100%;
+    width: 100% !important;
+    max-height: 32%;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+  .index + [role='separator'] {
+    display: none;
+  }
 }
 
 .repositories {

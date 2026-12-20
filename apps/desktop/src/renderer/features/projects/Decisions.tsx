@@ -2,7 +2,6 @@ import { useRef, useState, type ReactNode } from 'react';
 import type { DecisionRevision, ProjectDecision } from '@sessionhub/protocol';
 import { Button } from '../../components/Button.tsx';
 import overview from '../overview/Overview.module.css';
-import view from './ProjectView.module.css';
 import { ancestors, linksForStep, type ProjectContext } from './ProjectLinks.tsx';
 import { Discussion, type Draft } from './ReviewDiscussion.tsx';
 import { ReviewChanges } from './ReviewChanges.tsx';
@@ -87,88 +86,23 @@ function Related({
   return <Group title="Related decisions" items={items} />;
 }
 
-interface Props {
+interface ReviewProps {
   context: ProjectContext;
-  selected: { id: string; revision: number } | null;
-  onBack: () => void;
-  onOpenSession: (id: string) => void;
+  decision: ProjectDecision;
+  revision: DecisionRevision;
 }
 
-export function Decisions({ selected, context, onBack, onOpenSession }: Props) {
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
-  const { design } = context;
-  const decision = design.decisions.find((d) => d.id === selected?.id);
-  if (!decision || !selected)
-    return (
-      <>
-        <div className={overview.sessionMain} data-main-scroller data-part-column tabIndex={-1}>
-          <section data-part>
-            <h2 className={overview.heading}>Decisions and corrections</h2>
-            {!design.decisions.length && <p className={overview.empty}>No changes proposed yet.</p>}
-            <DecisionList context={context} decisions={design.decisions.toReversed()} />
-          </section>
-        </div>
-        <aside className={view.side}>
-          <p className={overview.muted}>
-            Choose a proposal to review its changes, affected sessions and discussion.
-          </p>
-        </aside>
-      </>
-    );
-  const draftKey = (revision: number) => decision.id + ':' + revision;
-  return (
-    <Review
-      key={decision.id + ':' + selected.revision}
-      draftFor={(n) => drafts[draftKey(n)] ?? { text: '', editId: '' }}
-      saveDraft={(n, draft) => setDrafts((all) => ({ ...all, [draftKey(n)]: draft }))}
-      context={context}
-      decision={decision}
-      initial={selected.revision}
-      onBack={onBack}
-      onOpenSession={onOpenSession}
-    />
-  );
-}
-
-function Review({
+export function DecisionImpact({
   decision,
   context,
-  initial,
-  onBack,
+  revision,
   onOpenSession,
-  draftFor,
-  saveDraft,
-}: Omit<Props, 'selected'> & {
-  decision: ProjectDecision;
-  initial: number;
-  draftFor: (n: number) => Draft;
-  saveDraft: (n: number, draft: Draft) => void;
-}) {
-  const [shown, setShown] = useState(initial);
-
-  const diff = useRef<HTMLHeadingElement>(null);
-  const discussion = useRef<HTMLHeadingElement>(null);
-  function jump(node: HTMLElement | null) {
-    node?.focus({ preventScroll: true });
-    node?.scrollIntoView?.({ block: 'start' });
-  }
-  const revision =
-    decision.revision === shown ? decision : decision.history.find((r) => r.revision === shown);
-  if (!revision)
-    return (
-      <p role="alert">
-        That revision is unavailable.{' '}
-        <button onClick={() => setShown(decision.revision)}>
-          Review revision {decision.revision}
-        </button>
-      </p>
-    );
+}: ReviewProps & { onOpenSession: (id: string) => void }) {
   const { proposal, affected } = revision;
-  const count = decision.comments.length;
   const prior = ancestors(proposal, context.design.decisions);
   function broadDependency(sessionId: string) {
     if (!prior.size) return;
-    for (const snapshot of [revision!.before, revision!.after]) {
+    for (const snapshot of [revision.before, revision.after]) {
       for (const step of snapshot.steps) {
         if (step.sessionId !== sessionId) continue;
         const links = linksForStep(step.id, snapshot);
@@ -180,110 +114,128 @@ function Review({
   }
   return (
     <>
-      <div
-        key={shown}
-        className={overview.sessionMain}
-        data-main-scroller
-        data-part-column
-        tabIndex={-1}
-      >
-        <section className={styles.block} data-part>
-          <div className={styles.between}>
-            <Button size="sm" variant="ghost" onClick={onBack}>
-              All decisions
-            </Button>
-            <button type="button" className={styles.link} onClick={() => jump(discussion.current)}>
-              {count} {count === 1 ? 'comment' : 'comments'}
+      <Group
+        title="Affected sessions"
+        items={affected.map((id) => (
+          <div key={id} className={styles.item}>
+            <button type="button" className={styles.link} onClick={() => onOpenSession(id)}>
+              {context.sessionName(id)}
             </button>
+            {broadDependency(id)}
           </div>
-          <h2 ref={diff} tabIndex={-1}>
-            {decision.kind === 'correction' ? 'Correction' : 'Decision'} {decision.id} ·{' '}
-            {proposal.title}
-          </h2>
-          <div className={styles.row}>
-            {decision.revision === shown ? decision.status : 'Superseded revision'} ·{' '}
-            {context.author(decision)} · {new Date(revision.at).toLocaleString()}
-            {decision.history.length > 0 ? (
-              <select
-                className={styles.select}
-                aria-label="Proposal revision"
-                value={shown}
-                onChange={(e) => setShown(Number(e.target.value))}
-              >
-                {[...decision.history, decision].map((r) => (
-                  <option key={r.revision} value={r.revision}>
-                    Revision {r.revision}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              ' · Revision ' + shown
-            )}
-          </div>
-          {shown === decision.revision && decision.outcome && (
-            <p>
-              {decision.status} by {context.author({ ...decision.outcome, sessionId: null })} ·{' '}
-              {new Date(decision.outcome.at).toLocaleString()}
-            </p>
-          )}
-          {shown !== decision.revision && (
-            <div className={overview.attention} role="status">
-              {decision.status === 'pending'
-                ? 'This is an earlier proposal.'
-                : 'Revision ' + decision.revision + ' was ' + decision.status + '.'}{' '}
-              <Button size="sm" onClick={() => setShown(decision.revision)}>
-                Review revision {decision.revision}
-              </Button>
-            </div>
-          )}
-          <DesignMarkdown text={proposal.reason} />
-          {proposal.alternatives && (
-            <>
-              <h3>Alternatives</h3>
-              <DesignMarkdown text={proposal.alternatives} />
-            </>
-          )}
-          {proposal.consequences && (
-            <>
-              <h3>Consequences</h3>
-              <DesignMarkdown text={proposal.consequences} />
-            </>
-          )}
-          {proposal.global && <p>Applies project-wide</p>}
-          <ReviewChanges revision={revision} context={context} />
-        </section>
-        <section className={styles.block} aria-label="Decision discussion" data-part>
-          <div className={styles.between}>
-            <h2 ref={discussion} tabIndex={-1}>
-              Discussion
-            </h2>
-            <button type="button" className={styles.link} onClick={() => jump(diff.current)}>
-              Back to diff
-            </button>
-          </div>
-          <Discussion
-            decision={decision}
-            context={context}
-            revision={revision}
-            draft={draftFor(shown)}
-            setDraft={(value) => saveDraft(shown, value)}
-          />
-        </section>
-      </div>
-      <aside className={view.side} data-part-column>
-        <Group
-          title="Affected sessions"
-          items={affected.map((id) => (
-            <div key={id} className={styles.item}>
-              <button type="button" className={styles.link} onClick={() => onOpenSession(id)}>
-                {context.sessionName(id)}
-              </button>
-              {broadDependency(id)}
-            </div>
-          ))}
-        />
-        <Related decision={decision} revision={revision} context={context} />
-      </aside>
+        ))}
+      />
+      <Related decision={decision} revision={revision} context={context} />
     </>
+  );
+}
+
+export function Decisions({
+  decision,
+  context,
+  revision,
+  onRevision,
+}: ReviewProps & { onRevision: (revision: number) => void }) {
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const shown = revision.revision;
+  const draftKey = decision.id + ':' + shown;
+  const { proposal } = revision;
+  const count = decision.comments.length;
+  const diff = useRef<HTMLHeadingElement>(null);
+  const discussion = useRef<HTMLHeadingElement>(null);
+  function jump(node: HTMLElement | null) {
+    node?.focus({ preventScroll: true });
+    node?.scrollIntoView?.({ block: 'start' });
+  }
+  return (
+    <div
+      key={draftKey}
+      className={overview.sessionMain}
+      data-main-scroller
+      data-part-column
+      tabIndex={-1}
+    >
+      <section className={styles.block} data-part>
+        <div className={styles.between}>
+          <span className={styles.label}>
+            {decision.kind === 'correction' ? 'Correction' : 'Decision'} {decision.id}
+          </span>
+          <button type="button" className={styles.link} onClick={() => jump(discussion.current)}>
+            {count} {count === 1 ? 'comment' : 'comments'}
+          </button>
+        </div>
+        <h2 ref={diff} tabIndex={-1}>
+          {proposal.title}
+        </h2>
+        <div className={styles.row}>
+          {decision.revision === shown ? decision.status : 'Superseded revision'} ·{' '}
+          {context.author(decision)} · {new Date(revision.at).toLocaleString()}
+          {decision.history.length > 0 ? (
+            <select
+              className={styles.select}
+              aria-label="Proposal revision"
+              value={shown}
+              onChange={(e) => onRevision(Number(e.target.value))}
+            >
+              {[...decision.history, decision].map((r) => (
+                <option key={r.revision} value={r.revision}>
+                  Revision {r.revision}
+                </option>
+              ))}
+            </select>
+          ) : (
+            ' · Revision ' + shown
+          )}
+        </div>
+        {shown === decision.revision && decision.outcome && (
+          <p>
+            {decision.status} by {context.author({ ...decision.outcome, sessionId: null })} ·{' '}
+            {new Date(decision.outcome.at).toLocaleString()}
+          </p>
+        )}
+        {shown !== decision.revision && (
+          <div className={overview.attention} role="status">
+            {decision.status === 'pending'
+              ? 'This is an earlier proposal.'
+              : 'Revision ' + decision.revision + ' was ' + decision.status + '.'}{' '}
+            <Button size="sm" onClick={() => onRevision(decision.revision)}>
+              Review revision {decision.revision}
+            </Button>
+          </div>
+        )}
+        <DesignMarkdown text={proposal.reason} />
+        {proposal.alternatives && (
+          <>
+            <h3>Alternatives</h3>
+            <DesignMarkdown text={proposal.alternatives} />
+          </>
+        )}
+        {proposal.consequences && (
+          <>
+            <h3>Consequences</h3>
+            <DesignMarkdown text={proposal.consequences} />
+          </>
+        )}
+        {proposal.global && <p>Applies project-wide</p>}
+        <ReviewChanges revision={revision} context={context} />
+      </section>
+      <section className={styles.block} aria-label="Decision discussion" data-part>
+        <div className={styles.between}>
+          <h2 ref={discussion} tabIndex={-1}>
+            Discussion
+          </h2>
+          <button type="button" className={styles.link} onClick={() => jump(diff.current)}>
+            Back to diff
+          </button>
+        </div>
+        <Discussion
+          decision={decision}
+          context={context}
+          revision={revision}
+          draft={drafts[draftKey] ?? { text: '', editId: '' }}
+          setDraft={(value) => setDrafts((all) => ({ ...all, [draftKey]: value }))}
+        />
+      </section>
+    </div>
   );
 }

@@ -124,7 +124,11 @@
   color: var(--text);
 }
 
+.stateColor {
+  color: var(--text-dim);
+}
 .state {
+  composes: stateColor;
   flex: none;
   font-size: var(--text-xs);
   color: var(--text-dim);
@@ -168,20 +172,20 @@
   line-height: 1.5;
 }
 
-.state[data-state='open'] {
+.stateColor[data-state='open'] {
   color: var(--done);
 }
 
-.state[data-state='merged'],
-.state[data-state='completed'] {
+.stateColor[data-state='merged'],
+.stateColor[data-state='completed'] {
   color: var(--accent);
 }
 
-.state[data-state='not_planned'] {
+.stateColor[data-state='not_planned'] {
   color: var(--text-dim);
 }
 
-.state[data-state='closed'] {
+.stateColor[data-state='closed'] {
   color: var(--danger);
 }
 

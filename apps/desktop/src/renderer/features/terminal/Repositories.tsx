@@ -14,6 +14,7 @@ import { Chip, ChipRow } from '../../components/Chip.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { plural } from '../../components/format.ts';
 import { useArrowList } from '../../keys/useArrowList.ts';
+import git from '../git/Git.module.css';
 import { filterLabels, stateLabels } from '../git/git.ts';
 import {
   isGitItemUrl,
@@ -126,6 +127,7 @@ function Source({
 }
 
 export function Repositories({
+  children,
   items,
   artifacts,
   openArtifact,
@@ -142,7 +144,8 @@ export function Repositories({
   items: HostItem[];
   artifacts: Artifact[];
   openArtifact: (artifact: Artifact) => Promise<void>;
-  sessionId: string;
+  children?: ReactNode;
+  sessionId: string | null;
   open: ((url: string) => void) | undefined;
   showSession: ((id: string) => void) | undefined;
   onOpenThreads: (url: string) => void;
@@ -248,7 +251,7 @@ export function Repositories({
     const requested = records.find((record) => asked?.artifactIds.includes(record.id));
     const content = (
       <>
-        <span data-state={state}>
+        <span className={git.stateColor} data-state={state}>
           <Icon name={pr ? 'pullRequest' : 'issue'} size={13} />
           {pr ? 'PR' : 'Issue'}
           {item.number && ' #' + item.number}
@@ -332,7 +335,8 @@ export function Repositories({
           listFocus.current = null;
         }}
       >
-        {!shown && <p>Nothing here for this filter.</p>}
+        {filter === 'all' && children}
+        {!shown && (filter !== 'all' || !children) && <p>Nothing here for this filter.</p>}
         {Array.from(
           Map.groupBy(rows, (row) => row.repo),
           ([repo, all]) => {

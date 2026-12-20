@@ -1,3 +1,4 @@
+import { prItem, issueItem, issueDetail, pullRequestDetail } from '../../test/git.ts';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -295,4 +296,30 @@ describe('ProjectView', () => {
     });
     expect(await screen.findByText('unknown project')).toBeInTheDocument();
   });
+});
+
+it('tracks live Git states for project phase links even when another session owns the item', async () => {
+  const pr = prItem(71, { pullRequest: pullRequestDetail({ state: 'draft' }) });
+  const issue = issueItem(73, {
+    issue: issueDetail({ state: 'closed', stateReason: 'completed' }),
+  });
+  const links = [pr, issue].map(({ url, number, kind }) => ({ url, number, kind }));
+  const { client } = show({
+    'projects.get': () => heldPlan({ steps: [projectStep({ id: 'git', sessionId: 's2', links })] }),
+    'git.get': ({ sessionId }) => ({
+      items: sessionId === 's1' ? structuredClone([pr, issue]) : [],
+      hosts: [],
+      threads: [],
+    }),
+  });
+  const plan = within(await screen.findByRole('region', { name: 'Plan' }));
+  await waitFor(() =>
+    expect(plan.getByRole('link', { name: /#71/ })).toHaveAttribute('data-pr-state', 'draft'),
+  );
+  expect(plan.getByRole('link', { name: /#73/ })).toHaveAttribute('data-pr-state', 'completed');
+  pr.pullRequest = pullRequestDetail({ state: 'merged' });
+  act(() => invalidateTopic(client, 'git', 's1'));
+  await waitFor(() =>
+    expect(plan.getByRole('link', { name: /#71/ })).toHaveAttribute('data-pr-state', 'merged'),
+  );
 });

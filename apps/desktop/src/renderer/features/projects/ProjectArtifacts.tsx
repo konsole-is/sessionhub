@@ -35,7 +35,7 @@ export function ProjectArtifacts({ context }: { context: ProjectContext }) {
     });
   }
   return (
-    <section aria-label="Artifacts" data-part className={styles.block}>
+    <section className={styles.block}>
       <div className={styles.between}>
         <h2 className={overview.heading}>Artifacts</h2>
         <Button size="sm" onClick={() => share()} disabled={action.busy}>

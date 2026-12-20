@@ -24,6 +24,10 @@ Run the Electron test named “accept a decision once” in `apps/desktop/e2e/pr
 
 ## Integration notes
 
-The walkthrough uses scripted agents and an isolated profile. On-demand discussion tests use a controlled session service. The daemon keeps snapshots outside repositories and repairs the read-only export. Processes with the same OS identity can still change file permissions. The desktop currently uses project-specific file and link components. When integrating the regular-session changes from #333 and #335, check the file reader, grouped links and repository panel together. Keep the shared opened-artifact state in one place.
+The walkthrough uses scripted agents and an isolated profile. On-demand discussion tests use a controlled session service. The daemon keeps snapshots outside repositories and repairs the read-only export. Processes with the same OS identity can still change file permissions.
+
+Local merge `659d5b08` includes the session repository work from #335 through `b8da3af9`. Check for subsequent changes before integrating with main. Projects use the session sidebar and repository list. Phase links and repository entries use Git state colors. The Project Navigation stories exercise the real Overview, Design and Decisions views with sample data. Try searching the lists, switching items with the arrow keys and returning with Shift+Backspace in Electron.
+
+The desktop still uses project-specific file and link components. When integrating #333, check the file reader, grouped links and repository panel together. Keep the shared opened-artifact state in one place.
 
 review base: 1e613b6599c81a6986c44839d2c8f9a34c232b40

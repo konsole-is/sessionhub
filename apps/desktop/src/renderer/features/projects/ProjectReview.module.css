@@ -153,20 +153,10 @@
 .plan [data-plan-step] {
   overflow-wrap: anywhere;
 }
-@container (max-width:950px) {
-  .content > .panel {
-    grid-template-columns: minmax(0, 1fr) 250px;
-  }
-}
-@container (max-width:700px) {
-  .content > .panel {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) minmax(110px, 29%);
-  }
-  .content > .panel > aside {
-    border-top: 1px solid var(--border);
-    border-left: none;
-  }
+.panel {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
 }
 @container (max-width:610px) {
   .plan [data-plan-step] {

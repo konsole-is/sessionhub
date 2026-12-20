@@ -19,7 +19,8 @@ import {
 import { bridge } from '../../api/bridge.ts';
 import { Icon, type IconName } from '../../components/Icon.tsx';
 import { useArrowList } from '../../keys/useArrowList.ts';
-import { itemState } from '../git/git.ts';
+import { itemState, stateLabels } from '../git/git.ts';
+import git from '../git/Git.module.css';
 import styles from './Overview.module.css';
 import { basename } from '../../components/format.ts';
 
@@ -443,7 +444,7 @@ export function LinkLabel({
       icon = 'document';
       text = fullTitle ? artifact.title : short(artifact.title);
       href = artifact.url ?? undefined;
-      state = artifact.pr?.state;
+      state = (artifact.url && context.states?.get(artifact.url)) || artifact.pr?.state;
       const onShow = context.onShowArtifact;
       inApp = onShow ? () => onShow(artifact.id) : undefined;
       outside = artifact.url || artifact.path ? () => openArtifact(artifact) : undefined;
@@ -469,17 +470,20 @@ export function LinkLabel({
       break;
     }
   }
+  if (state && Object.hasOwn(stateLabels, state))
+    title += ' · ' + stateLabels[state as keyof typeof stateLabels];
   const open = inApp ?? outside;
   return (
     <>
       {' '}
       <a
-        className={styles.phaseLink}
+        className={styles.phaseLink + ' ' + git.stateColor}
         data-phase-control
         href={href ?? '#'}
         title={inApp && outside ? `${title}\nShift and a click open it outside the app.` : title}
         data-kind={link.kind}
         data-pr-state={state}
+        data-state={state}
         onClick={(event) => {
           event.preventDefault();
           event.stopPropagation();

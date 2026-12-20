@@ -248,7 +248,8 @@ describe('Project review', () => {
       .fn()
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce('/folder/draft.md');
-    await user.click(await screen.findByRole('button', { name: 'Share file' }));
+    await user.click(await screen.findByRole('tab', { name: /Artifacts/ }));
+    await user.click(button('Share file'));
     expect(request).not.toHaveBeenCalledWith('projects.share', expect.anything());
     await user.click(button('Share new version of draft.md'));
     expect(request).toHaveBeenCalledWith('projects.share', {
@@ -265,6 +266,7 @@ describe('Project review', () => {
         throw new Error('Snapshot unavailable');
       },
     });
+    await user.click(await screen.findByRole('tab', { name: /Artifacts/ }));
     const fileButton = within(await screen.findByRole('region', { name: 'Artifacts' })).getByRole(
       'button',
       { name: /draft.md · v2/ },
@@ -333,8 +335,12 @@ describe('Project review', () => {
     await user.type(field(), 'More context please');
     await user.click(related.getByRole('button', { name: /Define the format/ }));
     expect(field()).toHaveValue('');
-    await user.click(button('All decisions'));
-    await user.click(button(/Export two items/));
+    const list = within(screen.getByRole('navigation', { name: 'Decisions' }));
+    expect(list.getByRole('button', { name: /Define the format/ })).toHaveAttribute(
+      'aria-current',
+      'true',
+    );
+    await user.click(list.getByRole('button', { name: /Export two items/ }));
     expect(field()).toHaveValue('More context please');
   });
 
@@ -380,7 +386,11 @@ describe('Project review', () => {
     expect(screen.getByText('Count is now three')).toBeVisible();
     await user.click(screen.getByText('Revision history'));
     await user.click(screen.getByText(/v2 · Output format/));
-    await user.click(button(/Export two items/));
+    await user.click(
+      within(screen.getByRole('region', { name: 'Output format' })).getByRole('button', {
+        name: /Export two items/,
+      }),
+    );
     expect(screen.getByRole('tabpanel', { name: 'Decisions' })).toHaveTextContent('| count | 2 |');
     expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
   });
@@ -481,4 +491,67 @@ describe('Project review', () => {
       }),
     ).toBeVisible();
   });
+});
+
+it('keeps design navigation in view and opens a section from the keyboard', async () => {
+  const { user, client, view } = show();
+  await screen.findByRole('region', { name: 'Plan' });
+  view.design!.sections.push({
+    ...section,
+    id: 'policy',
+    title: 'Upgrade policy',
+    body: 'Preserve existing data',
+  });
+  act(() => invalidateTopic(client, 'projects'));
+  await user.click(screen.getByRole('tab', { name: 'Design' }));
+  const nav = within(screen.getByRole('navigation', { name: 'Design sections' }));
+  const first = nav.getByRole('button', { name: /Output format/ });
+  expect(first).toHaveAttribute('aria-current', 'true');
+  first.focus();
+  await user.keyboard('{ArrowDown}');
+  expect(nav.getByRole('button', { name: /Upgrade policy/ })).toHaveAttribute(
+    'aria-current',
+    'true',
+  );
+  expect(screen.getByText('Preserve existing data')).toBeVisible();
+  expect(screen.queryByRole('cell', { name: '1' })).toBeNull();
+  await user.type(nav.getByRole('searchbox'), 'Output');
+  expect(nav.queryByRole('button', { name: /Upgrade policy/ })).toBeNull();
+  await user.click(nav.getByRole('button', { name: /Output format/ }));
+  expect(screen.getByRole('cell', { name: '1' })).toBeVisible();
+});
+
+it('opens pending decisions first and keeps accepted decisions accessible beside the review', async () => {
+  const { user, client, view } = show();
+  await screen.findByRole('region', { name: 'Plan' });
+  view.design!.decisions.push({
+    ...pending,
+    id: '004',
+    status: 'accepted',
+    proposal: { ...pending.proposal, title: 'Keep existing exports' },
+  });
+  act(() => invalidateTopic(client, 'projects'));
+  await user.click(screen.getByRole('tab', { name: 'Decisions' }));
+  const nav = within(screen.getByRole('navigation', { name: 'Decisions' }));
+  expect(nav.getByRole('button', { name: /Export two items/ })).toHaveAttribute(
+    'aria-current',
+    'true',
+  );
+  await user.click(nav.getByRole('button', { name: /Keep existing exports/ }));
+  expect(screen.getByRole('heading', { name: /Keep existing exports/ })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
+  expect(screen.getByRole('tab', { name: 'Impact' })).toHaveAttribute('aria-selected', 'true');
+});
+
+it('uses the session side tabs for repositories, versioned artifacts and project activity', async () => {
+  const { user } = show();
+  const tabs = within(await screen.findByRole('tablist', { name: 'Side column' }));
+  expect(tabs.getByRole('tab', { name: 'Repositories' })).toHaveAttribute('aria-selected', 'true');
+  await user.click(tabs.getByRole('tab', { name: 'Artifacts 1' }));
+  expect(screen.getByRole('button', { name: /draft.md · v2/ })).toBeVisible();
+  await user.keyboard('{ArrowRight}');
+  expect(tabs.getByRole('tab', { name: 'Activity' })).toHaveFocus();
+  const activity = within(screen.getByRole('region', { name: 'Activity' }));
+  await user.click(activity.getByRole('button', { name: /Is this reversible/ }));
+  expect(screen.getByRole('heading', { name: /Export two items/ })).toBeVisible();
 });
