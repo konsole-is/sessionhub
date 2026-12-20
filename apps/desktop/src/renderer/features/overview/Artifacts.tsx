@@ -50,9 +50,11 @@ export function useOpenedArtifacts(asked: ArtifactRequest | null) {
     const [requestId, ...ids] = (localStorage.getItem(openedKey) ?? '').split(',').map(Number);
     setOpened(requestId === asked.id ? ids : []);
   }
-  function markOpened(id: number) {
-    if (!asked?.artifactIds.includes(id) || opened.includes(id)) return;
-    const next = [...opened, id];
+  function markOpened(...ids: number[]) {
+    if (!asked) return;
+    const added = ids.filter((id) => asked.artifactIds.includes(id) && !opened.includes(id));
+    if (!added.length) return;
+    const next = [...opened, ...added];
     setOpened(next);
     localStorage.setItem(openedKey, [asked.id, ...next].join(','));
   }
@@ -101,17 +103,19 @@ export function ReviewBadges({
 /** The note of the agent with its request, and the button that ends the request. */
 export function RequestNote({
   asked,
+  targetCount = asked.artifactIds.length,
   onDismiss,
   other,
 }: {
   asked: ArtifactRequest;
+  targetCount?: number;
   other?: OtherRequested | undefined;
   /** Runs at once, while the button can still hold the focus. */
   onDismiss: () => void;
 }) {
   // By request, because the note stays mounted when a new request takes the place of this one.
   const action = useKeyedAction();
-  const count = asked.artifactIds.length + (other?.count ?? 0);
+  const count = targetCount + (other?.count ?? 0);
   const { sessionId, id: requestId } = asked;
   const key = String(requestId);
   const { busy, error } = action.get(key);

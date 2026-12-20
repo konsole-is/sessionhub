@@ -26,6 +26,14 @@ function linkKey(url: string) {
     : url;
 }
 
+function artifactKey(a: Artifact) {
+  return a.url ? linkKey(a.url) : String(a.id);
+}
+
+export function repositoryRequestCount(artifacts: Artifact[], ids: number[]) {
+  return new Set(artifacts.filter((a) => ids.includes(a.id)).map(artifactKey)).size;
+}
+
 function location(url: string) {
   const parsed = URL.parse(url);
   const match = parsed?.pathname.match(
@@ -40,7 +48,7 @@ function location(url: string) {
 
 /** Keep artifact links usable before git.get returns and after a failed read. */
 export function repositoryItems(items: HostItem[], artifacts: Artifact[], sessionId: string) {
-  const byUrl = Map.groupBy(artifacts, (a) => (a.url ? linkKey(a.url) : String(a.id)));
+  const byUrl = Map.groupBy(artifacts, artifactKey);
 
   const localLinks = new Map<string, string>();
   for (const [key, records] of byUrl) {

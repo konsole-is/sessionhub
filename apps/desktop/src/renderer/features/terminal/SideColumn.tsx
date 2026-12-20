@@ -9,6 +9,7 @@ import { useArtifactOpener, Artifacts, type ArtifactFocus } from '../overview/Ar
 import type { PhaseLinkContext } from '../overview/Phases.tsx';
 import { SessionPhases } from '../projects/ProjectPhases.tsx';
 import type { Side } from './side.ts';
+import { repositoryRequestCount } from './repositoryItems.ts';
 import { Repositories } from './Repositories.tsx';
 import styles from './Terminal.module.css';
 
@@ -209,7 +210,7 @@ export function SideColumn({
                 gitRequest && artifactRequest
                   ? {
                       label: 'Repositories',
-                      count: gitRequest.artifactIds.length,
+                      count: repositoryRequestCount(gitArtifacts, gitRequest.artifactIds),
                       open: () => switchRequestTab('repositories'),
                     }
                   : undefined

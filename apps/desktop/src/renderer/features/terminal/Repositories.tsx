@@ -15,7 +15,7 @@ import { Icon } from '../../components/Icon.tsx';
 import { plural } from '../../components/format.ts';
 import { useArrowList } from '../../keys/useArrowList.ts';
 import { filterLabels, stateLabels } from '../git/git.ts';
-import { repositoryItems, type RepositoryItem } from './repositoryItems.ts';
+import { repositoryRequestCount, repositoryItems, type RepositoryItem } from './repositoryItems.ts';
 import { bridge } from '../../api/bridge.ts';
 import { Badge } from '../../components/Badge.tsx';
 import {
@@ -254,7 +254,7 @@ export function Repositories({
     );
     const title = item.title + ' · ' + stateLabels[state];
     const mark = () => {
-      if (requested) markOpened(requested.id);
+      if (requested) markOpened(...records.map((record) => record.id));
     };
     return (
       <div
@@ -310,7 +310,14 @@ export function Repositories({
           </Chip>
         ))}
       </ChipRow>
-      {asked && <RequestNote asked={asked} other={other} onDismiss={() => focusResult()} />}
+      {asked && (
+        <RequestNote
+          targetCount={repositoryRequestCount(artifacts, asked.artifactIds)}
+          asked={asked}
+          other={other}
+          onDismiss={() => focusResult()}
+        />
+      )}
       <div
         ref={list}
         data-list-scroller

@@ -2609,40 +2609,47 @@ describe('session repositories', () => {
     await waitFor(() => expect(external).toHaveBeenCalledWith(path));
   });
 
-  it('links a shared PR once and keeps the requested child record marked', async () => {
-    const child = {
-      ...pr,
-      id: 32,
-      sessionId: 'c',
-      url: 'https://github.com/Acme/widgets-api/pull/7',
-    };
-    setup([session()], {
-      'overview.get': () =>
-        overviewOf({
-          artifacts: [pr, child],
-          artifactRequest: {
-            id: 21,
-            sessionId: 's1',
-            artifactIds: [32],
-            note: 'Check this',
-            at: 10,
-          },
+  it.each([[false], [true]])(
+    'links a shared PR once and marks requested records (both %s)',
+    async (both) => {
+      const child = {
+        ...pr,
+        id: 32,
+        sessionId: 'c',
+        url: 'https://github.com/Acme/widgets-api/pull/7',
+      };
+      setup([session()], {
+        'overview.get': () =>
+          overviewOf({
+            artifacts: [pr, child],
+            artifactRequest: {
+              id: both ? 22 : 21,
+              sessionId: 's1',
+              artifactIds: both ? [pr.id, 32] : [32],
+              note: 'Check this',
+              at: 10,
+            },
+          }),
+        'git.get': () => ({
+          items: [prItem(7, { url: prUrl, repo: 'acme/widgets-api' })],
+          hosts: [],
+          threads: [],
         }),
-      'git.get': () => ({
-        items: [prItem(7, { url: prUrl, repo: 'acme/widgets-api' })],
-        hosts: [],
-        threads: [],
-      }),
-    });
-    const user = userEvent.setup();
-    const row = await screen.findByRole('link', { name: /PR #7/ });
-    await screen.findByText('Check this');
-    expect(screen.getAllByRole('link', { name: /PR #7/ })).toHaveLength(1);
-    await user.click(row);
-    await screen.findByRole('heading', { name: /#7/ });
-    await user.click(screen.getByRole('tab', { name: 'Overview' }));
-    expect(await screen.findByText('Opened')).toBeVisible();
-  });
+      });
+      const user = userEvent.setup();
+      const row = await screen.findByRole('link', { name: /PR #7/ });
+      await screen.findByText('Check this');
+      expect(screen.getAllByRole('link', { name: /PR #7/ })).toHaveLength(1);
+      expect(screen.getByText('The agent asks you to look at this artifact')).toBeVisible();
+      await user.click(row);
+      await screen.findByRole('heading', { name: /#7/ });
+      await user.click(screen.getByRole('tab', { name: 'Overview' }));
+      expect(await screen.findByText('Opened')).toBeVisible();
+      expect(localStorage.getItem('sessionhub.openedArtifacts.s1')).toBe(
+        both ? '22,1,32' : '21,32',
+      );
+    },
+  );
 
   it('keeps the focused local comment when Git later matches the plain issue', async () => {
     const pending = Promise.withResolvers<GitView>();
