@@ -2648,6 +2648,22 @@ describe('session repositories', () => {
     expect(await screen.findByText(/Read this issue/)).toBeVisible();
     expect(screen.getByRole('link', { name: pr.title })).toHaveAttribute('href', item.url);
   });
+
+  it('keeps a tracked PR with failed checks available in Artifacts', async () => {
+    const item = prItem(7);
+    const status = {
+      ...pr.pr!,
+      unresolvedThreads: 0,
+      checks: { ...pr.pr!.checks, failed: 1, total: 1, failing: ['Desktop'] },
+    };
+    setup([session()], {
+      'overview.get': () => overviewOf({ artifacts: [{ ...pr, url: item.url, pr: status }] }),
+      'git.get': () => ({ items: [item], hosts: [], threads: [] }),
+    });
+    await screen.findByRole('tab', { name: 'Repositories' });
+    await userEvent.click(screen.getByRole('tab', { name: /Artifacts/ }));
+    expect(screen.getByText('Desktop failed')).toBeVisible();
+  });
 });
 
 describe('shared session panel', () => {

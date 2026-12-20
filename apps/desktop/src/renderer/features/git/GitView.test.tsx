@@ -254,6 +254,21 @@ describe('GitView', () => {
     expect(rowOf(/#3/)).toHaveFocus();
   });
 
+  it('keeps focus when refresh introduces a second repository', async () => {
+    const items = [prItem(1), from(prItem(2), 'c1')];
+    installBridge({ 'git.get': () => view(items) });
+    const { client } = renderWithQueries(<GitView sessionId="s1" />);
+    const row = await screen.findByRole('button', { name: /#1/ });
+    row.focus();
+    act(() =>
+      client.setQueryData(keys.git('s1'), view([...items, issueItem(3, { repo: 'acme/docs' })])),
+    );
+    await screen.findByRole('button', { name: /#3/ });
+    expect(rowOf(/#1/)).toHaveFocus();
+    await userEvent.keyboard('{ArrowDown}');
+    expect(rowOf(/#3/)).toHaveFocus();
+  });
+
   it('names the session of an item from another session and opens that session on a click', async () => {
     const user = userEvent.setup();
     const shown: string[] = [];

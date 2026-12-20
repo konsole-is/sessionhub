@@ -20,6 +20,7 @@ import { Icon } from '../../components/Icon.tsx';
 import { useFocusZone, useZones } from '../../keys/FocusZones.tsx';
 import { useParts } from '../../keys/useParts.ts';
 import { Overview } from '../overview/Overview.tsx';
+import { prBadges } from '../overview/artifacts.ts';
 import type { ArtifactFocus } from '../overview/Artifacts.tsx';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { isTextField, shellTabStep } from '../../shortcuts.ts';
@@ -263,8 +264,8 @@ export function TerminalView({
   visible?: boolean;
   minimized?: boolean;
   onRestore?: () => void;
-  /** When set, Overview takes the place of the agent terminal. */
   onShowSession?: (id: string) => void;
+  /** When set, Overview takes the place of the agent terminal. */
   overviewPanel?: { onShowSession: (id: string) => void; onShowTerminal: () => void };
   /** Whether the prompt bar under the agent terminal is open. */
   promptsOpen?: boolean;
@@ -320,7 +321,8 @@ export function TerminalView({
         !(a.kind === 'pr' || a.kind === 'issue') ||
         !a.url ||
         !tracked.has(a.url) ||
-        a.pr?.unresolvedThreads ||
+        (a.pr &&
+          prBadges(a.pr).some((badge) => badge.tone === 'attention' || badge.tone === 'danger')) ||
         overview.data?.artifactRequest?.artifactIds.includes(a.id),
     ) ?? [];
   const sides = sidesOf({

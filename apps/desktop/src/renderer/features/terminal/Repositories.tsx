@@ -91,7 +91,7 @@ export function Repositories({
   const titles = new Map(sessions?.map((s) => [s.id, s.title]));
   const [filter, setFilter] = useState<'all' | 'pr' | 'issue'>('all');
   const list = useRef<HTMLDivElement>(null);
-  useArrowList(list, { items: 'button' });
+  useArrowList(list, { items: 'button', rows: true });
   const names = repositoryNames(items);
   const repos = Map.groupBy(items, repositoryId);
   const multiple = sessionGroups(items, sessionId, titles).some(

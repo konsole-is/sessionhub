@@ -126,12 +126,13 @@ export function GitView({
     }));
   const owners = (rows: HostItem[]) =>
     sessionGroups(rows, sessionId, titles).map((group) => ({ ...group, id: group.sessionId }));
-  const outerRepo = showRepos && (!showSessions || repoFirst);
-  const outer = outerRepo ? repositories : owners;
-  const inner = outerRepo ? owners : repositories;
+  const showOuter = repoFirst ? showRepos : showSessions;
+  const showInner = repoFirst ? showSessions : showRepos;
+  const outer = repoFirst ? repositories : owners;
+  const inner = repoFirst ? owners : repositories;
   const groups = outer(repoScope.filter(byRepo)).map((group) => ({
     ...group,
-    sections: showRepos && showSessions ? inner(group.items) : [group],
+    sections: inner(group.items),
   }));
   const shown = groups.flatMap((group) => group.sections.flatMap((section) => section.items));
   const indexOf = new Map(shown.map((item, index) => [item.key, index]));
@@ -292,13 +293,10 @@ export function GitView({
         ) : (
           <div ref={rows} className={styles.groups} data-part data-part-start>
             {groups.map((group) => (
-              <section
-                key={group.id}
-                aria-label={showRepos || showSessions ? group.title : undefined}
-              >
-                {(showRepos || showSessions) && (
+              <section key={group.id} aria-label={showOuter ? group.title : undefined}>
+                {showOuter && (
                   <div className={styles.groupHead}>
-                    {!outerRepo && states.has(group.id) && (
+                    {!repoFirst && states.has(group.id) && (
                       <StateDot state={states.get(group.id)!} />
                     )}
                     <h3 className={styles.groupTitle}>{group.title}</h3>
@@ -308,10 +306,13 @@ export function GitView({
                   </div>
                 )}
                 {group.sections.map((section) => (
-                  <div key={section.id}>
-                    {showRepos && showSessions && (
-                      <h4 className={styles.subhead}>{section.title}</h4>
-                    )}
+                  <section key={section.id} aria-label={showInner ? section.title : undefined}>
+                    {showInner &&
+                      (showOuter ? (
+                        <h4 className={styles.subhead}>{section.title}</h4>
+                      ) : (
+                        <h3 className={styles.subhead}>{section.title}</h3>
+                      ))}
                     <ul className={styles.rows}>
                       {section.items.map((item) => {
                         const index = indexOf.get(item.key)!;
@@ -328,7 +329,7 @@ export function GitView({
                         );
                       })}
                     </ul>
-                  </div>
+                  </section>
                 ))}
               </section>
             ))}
