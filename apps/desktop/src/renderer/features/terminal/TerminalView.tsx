@@ -236,7 +236,7 @@ export function TerminalView({
   onOpenFile,
   visible = true,
   minimized = false,
-  onRestore,
+  onMinimized,
   overviewPanel,
   promptsOpen = false,
   onPrompts,
@@ -262,7 +262,7 @@ export function TerminalView({
   /** False while another tab of the session hides the view. */
   visible?: boolean;
   minimized?: boolean;
-  onRestore?: () => void;
+  onMinimized?: (value: boolean) => void;
   /** When set, Overview takes the place of the agent terminal. */
   overviewPanel?: { onShowSession: (id: string) => void; onShowTerminal: () => void };
   /** Whether the prompt bar under the agent terminal is open. */
@@ -326,11 +326,13 @@ export function TerminalView({
     visible
       ? {
           kind: 'workspace',
+          minimized,
           side: sideShown,
           artifactId: sideShown === 'artifacts' ? artifactId : null,
         }
       : null,
     (saved) => {
+      if (saved.minimized !== minimized) onMinimized?.(saved.minimized);
       if (saved.side) choose(saved.side);
       setArtifactId(saved.artifactId);
       setArtifactFocus(
@@ -347,17 +349,17 @@ export function TerminalView({
   };
   const showArtifact = useCallback(
     (id: number) => {
-      onRestore?.();
-      if (sideShown !== 'artifacts' || artifactId !== id) remember?.();
+      onMinimized?.(false);
+      if (minimized || sideShown !== 'artifacts' || artifactId !== id) remember?.();
       setArtifactId(id);
       choose('artifacts');
       setArtifactFocus({ id, nonce: Date.now() });
     },
-    [choose, onRestore, remember, sideShown, artifactId],
+    [choose, onMinimized, remember, sideShown, artifactId, minimized],
   );
   useImperativeHandle(sideActions, () => ({
     showNext: () => {
-      onRestore?.();
+      onMinimized?.(false);
       if (sideShown) switchSide(nextSide(sideShown, sides));
     },
   }));

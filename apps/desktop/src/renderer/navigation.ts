@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { dialogOpen } from './components/Dialog.tsx';
+import { dialogOrInboxOpen } from './components/Dialog.tsx';
 import type { Side } from './features/terminal/side.ts';
 import type { Tab } from './features/session/SessionView.tsx';
 import type { SectionId } from './features/settings/SettingsView.tsx';
@@ -25,7 +25,7 @@ type Route = {
   tab: Tab;
 };
 type Detail =
-  | { kind: 'workspace'; side: Side | null; artifactId: number | null }
+  | { kind: 'workspace'; minimized: boolean; side: Side | null; artifactId: number | null }
   | {
       kind: 'git';
       entryId: string | null;
@@ -52,7 +52,9 @@ type Detail =
       thread: number | null;
     };
 
-const controls = 'button,a,[role="link"],[data-file-key],[data-entry]';
+const controls = 'button,a,[role="link"],[data-file-key],[data-entry],[data-reply]';
+const sideScroller = () =>
+  document.querySelector<HTMLElement>('[data-session-side] > section:not([hidden] *)');
 const scroller = () => document.querySelector<HTMLElement>('[data-main-scroller]:not([hidden] *)');
 function capturePosition() {
   const focused = document.activeElement;
@@ -70,19 +72,28 @@ function capturePosition() {
           nav: active.closest('nav')?.getAttribute('aria-label'),
           session: active.dataset.sessionId,
           file: active.dataset.fileKey,
+          reply: active.dataset.reply,
           entry: active.closest('[data-entry]')?.getAttribute('data-entry'),
           artifact: active.closest('[data-artifact]')?.getAttribute('data-artifact'),
           side: !!active.closest('[data-session-side]'),
         }
       : null;
   const panel = scroller();
-  return { control, top: panel?.scrollTop, left: panel?.scrollLeft };
+  return {
+    control,
+    sideTop: sideScroller()?.scrollTop,
+    top: panel?.scrollTop,
+    left: panel?.scrollLeft,
+  };
 }
 
 type Entry = { route: Route; detail: Detail | null; position: ReturnType<typeof capturePosition> };
 
-function restorePosition({ control, top, left }: Entry['position'], fallbackAllowed: boolean) {
-  if (dialogOpen()) return true;
+function restorePosition(
+  { control, top, left, sideTop }: Entry['position'],
+  fallbackAllowed: boolean,
+) {
+  if (dialogOrInboxOpen()) return true;
   const panel = scroller();
   const target =
     control &&
@@ -91,6 +102,7 @@ function restorePosition({ control, top, left }: Entry['position'], fallbackAllo
         !el.closest('[hidden]') &&
         el.tagName === control.tag &&
         el.dataset.sessionId === control.session &&
+        el.dataset.reply === control.reply &&
         el.dataset.fileKey === control.file &&
         el.closest('[data-entry]')?.getAttribute('data-entry') === control.entry &&
         el.closest('[data-artifact]')?.getAttribute('data-artifact') === control.artifact &&
@@ -99,18 +111,22 @@ function restorePosition({ control, top, left }: Entry['position'], fallbackAllo
         el.closest('nav')?.getAttribute('aria-label') === control.nav &&
         (control.session ||
           control.file ||
+          control.reply ||
           (control.entry && el.matches('[data-entry]')) ||
           el.textContent?.slice(0, 200) === control.text),
     );
   const fallback =
     panel ?? document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
   if (target || fallbackAllowed) (target || fallback)?.focus({ preventScroll: true });
+  const side = sideScroller();
+  if (side && sideTop !== undefined) side.scrollTop = sideTop;
   if (panel && top !== undefined && left !== undefined) {
     panel.scrollTop = top;
     panel.scrollLeft = left;
   }
   return (
     (!control || target) &&
+    (sideTop === undefined || side?.scrollTop === sideTop) &&
     (top === undefined || (panel?.scrollTop === top && panel.scrollLeft === left))
   );
 }

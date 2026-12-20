@@ -8,7 +8,7 @@ import { FilterMenu, type FilterOption } from '../../components/FilterMenu.tsx';
 import { WidthResizer, useStoredWidth, type WidthBounds } from '../../components/WidthResizer.tsx';
 import { GitItem } from './GitItem.tsx';
 import type { ConversationFilter } from './conversation.ts';
-import { conversationEntryId, type GitTarget } from './target.ts';
+import type { GitTarget } from './target.ts';
 import { useParts } from '../../keys/useParts.ts';
 import {
   filterItems,
@@ -51,11 +51,20 @@ export function GitView({
   /** Shows a review thread on code in the Changes tab. */
   onOpenInChanges?: (prUrl: string, hostThreadId: string) => void;
 }) {
-  const { data: view, error } = useGit(sessionId);
+  const { data: view, error, isFetching } = useGit(sessionId);
   const { data: sessions } = useSessions();
   const [filter, setFilter] = useState<GitFilter>('all');
   const [sessionFilter, setSessionFilter] = useState<string | null>(null);
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [selection, setSelection] = useState<{ key: string | null; target?: GitTarget } | null>(
+    null,
+  );
+  const setSelectedKey = (key: string) => setSelection({ key });
+  const selectedKey = selection?.key;
+  const activeTarget = selection?.target === target ? target : null;
+  const cancelPendingTarget =
+    activeTarget?.entry && selectedKey && (isFetching || error)
+      ? () => setSelectedKey(selectedKey)
+      : undefined;
   // The item that is open although the owner chose none. It stays open when it leaves the filter.
   const [openedKey, setOpenedKey] = useState<string | null>(null);
   const [itemView, setItemView] = useState<{
@@ -72,11 +81,11 @@ export function GitView({
     setTargeted(target.nonce);
     setFilter('all');
     setSessionFilter(null);
-    setSelectedKey(targetKey);
+    setSelection({ key: targetKey, target });
     if (target.entry)
       setItemView({
         key: targetKey,
-        entryId: conversationEntryId(target.entry),
+        entryId: target.entry.id,
         tab: target.entry.kind === 'conflict' ? 'conflicts' : 'conversation',
         conversationFilter: 'all',
       });
@@ -119,9 +128,12 @@ export function GitView({
   const indexOf = new Map(shown.map((item, index) => [item.key, index]));
   const selected =
     items.find((item) => item.key === selectedKey) ??
-    items.find((item) => item.key === openedKey) ??
-    shown[0] ??
-    null;
+    (activeTarget?.entry
+      ? null
+      : (items.find((item) => item.key === openedKey) ?? shown[0] ?? null));
+  if (view && !isFetching && activeTarget?.entry && !selected && selectedKey !== null) {
+    setSelection({ key: null, target: activeTarget });
+  }
   if (selected && selected.key !== openedKey) setOpenedKey(selected.key);
   if (itemView && selected && itemView.key !== selected.key) setItemView(null);
   const tab = itemView?.tab ?? 'summary';
@@ -137,7 +149,7 @@ export function GitView({
       conversationFilter,
     },
     (saved) => {
-      setSelectedKey(saved.key);
+      setSelection({ key: saved.key });
       setItemView(
         saved.key
           ? {
@@ -196,6 +208,8 @@ export function GitView({
   return (
     <div
       ref={layout}
+      onClickCapture={cancelPendingTarget}
+      onKeyDownCapture={cancelPendingTarget}
       className={styles.layout}
       style={{ gridTemplateColumns: `${width}px auto minmax(0, 1fr)` }}
     >
@@ -289,7 +303,11 @@ export function GitView({
         data-part
         data-part-self
       >
-        {selected ? (
+        {activeTarget?.entry && selectedKey === null ? (
+          <p role="status" className={styles.empty}>
+            This pull request or issue is unavailable.
+          </p>
+        ) : selected ? (
           <GitItem
             key={selected.key}
             item={selected}
@@ -308,7 +326,13 @@ export function GitView({
             onFilter={(filter) =>
               setItemView({ key: selected.key, tab, conversationFilter: filter })
             }
-            target={target && targetKey === selected.key ? target : null}
+            target={
+              activeTarget &&
+              targetKey === selected.key &&
+              (!activeTarget.entry || (!isFetching && !error))
+                ? activeTarget
+                : null
+            }
             {...(onOpenInChanges ? { onOpenInChanges } : {})}
           />
         ) : (

@@ -32,7 +32,7 @@ The daemon (`packages/daemon`) is a Node.js process, separate from the app. From
 - A SQLite database (`node:sqlite`) with sessions, status reports, activity, artifacts, explanations, test links, coverage reports, comment threads and review marks.
 - A poller that reads linked pull requests through `gh`, with GraphQL queries of up to 20 pull requests each. It reads the pull requests of running sessions more often than the others.
 
-Clients talk to the daemon over a Unix socket with newline-delimited JSON-RPC. `packages/protocol/src/methods.ts` lists every method with its parameters and result, and the daemon and every client type-check against that one list. The daemon pushes three notifications: `changed` (a topic and a session id, so clients read the data again), `terminal.data` and `terminal.exit` (only to clients that attached to that terminal).
+Clients talk to the daemon over a Unix socket with newline-delimited JSON-RPC. `packages/protocol/src/methods.ts` lists every method with its parameters and result, and the daemon and every client type-check against that one list. The daemon pushes four notifications: `git.alert` (review feedback), `changed` (a topic and a session id, so clients read the data again), `terminal.data` and `terminal.exit` (only to clients that attached to that terminal).
 Each `terminal.data` carries `start`, the position of its output in all the output of the terminal. `terminals.attach` returns `end`, the position where its buffer ends. Both count UTF-16 code units, so a client can drop output that the buffer already holds.
 
 When the daemon stops, it kills the terminals that it hosts. The agents that it kills do not end their sessions: while the daemon stops, an agent terminal that exits changes no session, and the daemon answers each hook event with an error, so the hook spools it. When the daemon starts, it marks sessions that ran before as "needs reopen", because their processes did not survive. Then it reopens them one at a time with the agent's resume command. A session that does not reopen keeps the mark, and the daemon logs the error. The owner can then reopen it with the Reopen button.
@@ -130,7 +130,11 @@ The override is not stored. The CI sender, auto-fix, the one-hour limit of a wai
 
 The daemon decides which review feedback notifies the owner, and sends each such alert once to the connected apps as a `git.alert` event. With auto-fix off, each new entry that waits for the owner alerts. With auto-fix on, only a question that a session asked with `ask_owner` does. Several new entries of one item make one alert. What waits when notifications are turned on alerts nothing, and an alert that no app hears is not sent again, so no notification shows for feedback that came while the app was closed. The entries still wait.
 
-The main process of the app shows the alert as a desktop notification, without the sound of the system. It skips the alert when the focused main window shows the alert's session and "Not while I look at this session" is on. The main window plays the chosen sound, which ships with the app. A click on the notification opens the entry in the Git tab of its session.
+The main process of the app shows the alert as a desktop notification, without the sound of the system. It skips the popup and sound when the focused main window shows the alert's session and "Not while I look at this session" is on. The main window plays the chosen sound, which ships with the app. A click on the notification opens the entry in the Git tab of its session.
+
+The bell at the top of the sidebar and in the floating panel shows the same unread count. Both bells open the same inbox in the main window. The floating panel’s bell brings that window forward. Choose **All** or **Unread** to filter alerts. Opening the inbox leaves the count alone. Use the dot beside an alert to mark it read or unread, or choose **Mark all as read**. An alert stays unread until you mark it read or click it and its Git entry opens. If the source is unavailable, the alert stays unread. Reading an alert leaves the review queue alone.
+
+The main process keeps the latest 500 alerts and their read states in `notifications.json` in the Electron profile, including alerts whose popup it skipped while the session had focus. The history survives an app restart.
 
 ## The reminder at the end of a turn
 

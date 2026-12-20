@@ -1,0 +1,150 @@
+import { mkdtempSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test } from '@playwright/test';
+import { gitRepo, startScriptSession, startTestDaemon } from '../../../test/e2e/harness.ts';
+import { Inbox } from '../src/main/inbox.ts';
+import { launchApp, type TestApp } from './app.ts';
+
+test('notification history and read state survive closing the desktop app', async () => {
+  const daemon = await startTestDaemon();
+  let app: TestApp | undefined;
+  try {
+    const session = await startScriptSession(daemon, {
+      cwd: gitRepo(daemon, 'widgets'),
+      title: 'Improve search',
+    });
+    const profile = mkdtempSync(join(daemon.home, 'inbox-'));
+    const inbox = new Inbox(join(profile, 'notifications.json'), () => {});
+    const source = {
+      sessionId: session.id,
+      key: 'widgets',
+      entry: { kind: 'comment' as const, id: 'one', threadId: null },
+    };
+    const earlier = inbox.receive({
+      ...source,
+      title: 'acme/widgets #12: sam reviewed',
+      body: 'The new filters look good.',
+    });
+    inbox.mark([earlier], true);
+    inbox.receive({
+      ...source,
+      sessionId: 'gone',
+      title: 'acme/widgets #17: erin commented',
+      body: 'Could we keep the last search when switching tabs?',
+    });
+    inbox.receive({
+      ...source,
+      title: 'acme/widgets #23: the session asks you',
+      body: 'Should the search include archived sessions?',
+    });
+    app = await launchApp(daemon, profile);
+    const page = app.window;
+    const button = (name: RegExp) => page.getByRole('button', { name });
+    await page.getByText('Improve search', { exact: true }).first().waitFor();
+    const sidebar = page.getByRole('navigation', { name: 'Sessions' });
+    const bell = sidebar.getByRole('button', { name: 'Notifications, 2 unread' });
+    await expect(bell).toBeVisible();
+    await page.screenshot({
+      path: test.info().outputPath('sidebar.png'),
+      clip: { x: 0, y: 32, width: 280, height: 88 },
+    });
+    await button(/^Notifications, 2/).click();
+    const panel = page.getByRole('dialog', { name: 'Notifications' });
+    const all = panel.getByRole('button', { name: 'All', exact: true });
+    await expect(panel).toBeVisible();
+    await expect(button(/^Notifications, 2/)).toBeVisible();
+    await page.screenshot({ path: test.info().outputPath('all.png') });
+    await button(/^Unread/).click();
+    await expect(panel.getByText(/sam reviewed/)).toHaveCount(0);
+    await page.screenshot({ path: test.info().outputPath('unread.png') });
+    await all.click();
+    await button(/^Close notifications$/).click();
+    await button(/^Settings$/).click();
+    await bell.click();
+    await all.focus();
+    await page.keyboard.press('Control+f');
+    await expect(all).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(panel).toBeHidden();
+    await button(/^Back to the session$/).click({ timeout: 2000 });
+    const opened = page.context().waitForEvent('page', { timeout: 5000 });
+    await button(/^Open the floating panel$/).click();
+    const floating = await opened;
+    const smallBell = floating.getByRole('button', { name: 'Notifications, 2 unread' });
+    await expect(smallBell).toBeVisible();
+    let clickedDuringReload = false;
+    await page.route(
+      '**/assets/index-*.js',
+      async (route) => {
+        await smallBell.click();
+        clickedDuringReload = true;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    await page.reload();
+    expect(clickedDuringReload).toBe(true);
+    await expect(panel).toBeVisible({ timeout: 2000 });
+    await expect(page.getByRole('textbox', { name: 'Terminal input' }).first()).toBeAttached();
+    await expect(bell).toBeFocused({ timeout: 2000 });
+    await page.keyboard.press('Escape');
+    await expect(panel).toBeHidden();
+    await page.screenshot({ path: test.info().outputPath('main.png') });
+    await button(/^Open a repo/).click();
+    const launcher = page.getByRole('dialog', { name: 'Open a repo' });
+    await expect(launcher).toBeVisible();
+    await smallBell.click();
+    await page.waitForFunction(() => document.hasFocus(), undefined, { timeout: 2500 });
+    await page.keyboard.press('Tab');
+    await expect(panel).toBeHidden({ timeout: 1000 });
+    await page.keyboard.press('Escape');
+    await expect(launcher).toBeHidden();
+    await expect(panel).toBeVisible({ timeout: 2000 });
+    await page.keyboard.press('Escape');
+    await expect(panel).toBeHidden();
+    await button(/^Minimize$/).click();
+    await floating.screenshot({ path: test.info().outputPath('floating.png') });
+    await smallBell.click();
+    await expect(panel).toBeVisible();
+    await expect(floating.getByRole('dialog', { name: 'Notifications' })).toHaveCount(0);
+    await expect(bell).toBeVisible();
+    await expect(panel.getByText(/erin commented/)).toBeVisible();
+    await page.screenshot({ path: test.info().outputPath('from-panel.png') });
+    await button(/^Mark as read .*erin/).click();
+    await expect(floating.getByRole('button', { name: 'Notifications, 1 unread' })).toBeVisible();
+    await button(/^acme.*session asks/).click();
+    await expect(page.getByText('This pull request or issue is unavailable.')).toBeVisible();
+    await button(/^Notifications, 1/).click();
+    await page.keyboard.press('Escape');
+    await expect(panel).toBeHidden({ timeout: 2000 });
+    await expect(page.getByText('This pull request or issue is unavailable.')).toBeVisible();
+    await button(/^Notifications, 1/).click();
+    await button(/^Mark as unread .*erin/).click();
+    await expect(smallBell).toBeVisible();
+    await button(/^acme.*erin/).click();
+    await expect(page.getByText(/This session is unavailable/)).toBeVisible();
+    await bell.click();
+    await button(/^Unread/).click();
+    await button(/^Mark as read .*session asks/).press('Enter');
+    await expect(button(/^Mark as read .*erin/)).toBeFocused({ timeout: 2000 });
+    await page.keyboard.press('Enter');
+    await expect(button(/^Unread/)).toBeFocused({ timeout: 2000 });
+    await button(/^View all$/).press('Enter');
+    await expect(all).toBeFocused({ timeout: 2000 });
+    await button(/^Mark as unread .*sam/).click();
+    await expect(button(/^Notifications, 1/)).toBeVisible();
+    await app.close();
+    app = undefined;
+    app = await launchApp(daemon, profile);
+    const next = app.window;
+    await next.getByRole('button', { name: /^Notifications, 1/ }).click();
+    await expect(next.getByText(/erin commented/)).toBeVisible();
+    await next.getByRole('button', { name: /^Unread/ }).click();
+    await next.getByRole('button', { name: 'Mark all as read' }).press('Enter');
+    await expect(next.getByRole('button', { name: /^Unread/ })).toBeFocused({ timeout: 2000 });
+    await expect(next.getByText(/caught up/)).toBeVisible();
+  } finally {
+    await app?.close();
+    await daemon.stop();
+  }
+});

@@ -219,7 +219,7 @@ export function SessionView({
             sideActions={sideActions}
             visible={workspace}
             minimized={minimized}
-            onRestore={() => onMinimized?.(false)}
+            onMinimized={onMinimized}
             {...(tab === 'overview'
               ? { overviewPanel: { onShowSession, onShowTerminal: () => onTab('terminal') } }
               : {})}

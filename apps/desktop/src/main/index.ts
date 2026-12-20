@@ -16,7 +16,8 @@ import {
   type IpcMainInvokeEvent,
 } from 'electron';
 import { RpcError, speechModelIds, type GitAlert, type SpeechModelId } from '@sessionhub/protocol';
-import { presentAlert } from './alerts.ts';
+import { Inbox } from './inbox.ts';
+import { AlertNavigation, presentAlert } from './alerts.ts';
 import { resolvePaths, type CliCommand } from '@sessionhub/protocol/node';
 import { channels } from '../shared/bridge.ts';
 import { DaemonConnection, workspaceCli } from './daemon-connection.ts';
@@ -172,11 +173,18 @@ const minimizeToPanel = new MinimizeToPanel(
 
 /** The session that the main window shows, as its page last said. */
 let shownSession: string | null = null;
+const alertNavigation = new AlertNavigation();
+const inboxNavigation = new AlertNavigation();
 /** Shown notifications, kept so that a click still reaches its handler. */
 const notifications = new Set<Notification>();
 
 /** Shows a review alert of the daemon as a desktop notification, as the settings say. */
-async function showAlert(connection: DaemonConnection, alert: GitAlert): Promise<void> {
+async function showAlert(
+  connection: DaemonConnection,
+  alert: GitAlert,
+  inbox: Inbox,
+): Promise<void> {
+  const id = inbox.receive(alert);
   await presentAlert(alert, {
     settings: async () => {
       const config = await connection.request('config.get', {}, 0).catch(() => null);
@@ -201,7 +209,12 @@ async function showAlert(connection: DaemonConnection, alert: GitAlert): Promise
       const window = mainWindow ?? panelWindow;
       if (window && !window.isDestroyed()) window.webContents.send(channels.alertPlaySound, sound);
     },
-    open: (shown) => showMain().webContents.send(channels.alertOpen, shown),
+    open: (shown) => {
+      const target = showMain().webContents;
+      alertNavigation.open(target.id, () => {
+        target.send(channels.alertOpen, { ...shown, kind: 'git' }, id);
+      });
+    },
   });
 }
 
@@ -256,7 +269,7 @@ function registerSpeech(speech: SpeechService): void {
   );
 }
 
-function registerIpc(connection: DaemonConnection, pathReady: Promise<void>): void {
+function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inbox: Inbox): void {
   handle(channels.request, async (event, method: unknown, params: unknown) => {
     try {
       checkRendererMethod(method);
@@ -348,6 +361,27 @@ function registerIpc(connection: DaemonConnection, pathReady: Promise<void>): vo
     channels.windowIsMaximized,
     (event) => BrowserWindow.fromWebContents(event.sender)?.isMaximized() ?? false,
   );
+  const inboxWindow = (sender: Electron.WebContents) =>
+    (sender === mainWindow?.webContents || sender === panelWindow?.webContents) &&
+    isAppPage(sender.getURL());
+  ipcMain.on(channels.showInbox, (event) => {
+    if (event.sender !== panelWindow?.webContents || !inboxWindow(event.sender)) return;
+    const target = showMain().webContents;
+    inboxNavigation.open(target.id, () => target.send(channels.inbox, inbox.list(), true));
+  });
+  ipcMain.on(channels.inbox, (event) => {
+    if (!inboxWindow(event.sender)) return;
+    event.reply(channels.inbox, inbox.list());
+    if (event.sender === mainWindow?.webContents) inboxNavigation.ready(event.sender.id);
+  });
+  ipcMain.on(channels.mark, (event, ids, read) => {
+    if (inboxWindow(event.sender) && Array.isArray(ids) && typeof read === 'boolean')
+      inbox.mark(ids, read);
+  });
+  ipcMain.on(channels.alertOpen, (event) => {
+    if (event.sender === mainWindow?.webContents && inboxWindow(event.sender))
+      alertNavigation.ready(event.sender.id);
+  });
   ipcMain.on(channels.alertShownSession, (event, sessionId: string | null) => {
     if (isAppPage(event.sender.getURL()) && mainWindow && event.sender === mainWindow.webContents)
       shownSession = sessionId;
@@ -388,7 +422,13 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
   });
   app.on('web-contents-created', (_event, contents) => {
     const id = contents.id;
+    contents.once('destroyed', () => {
+      alertNavigation.closed(id);
+      inboxNavigation.closed(id);
+    });
     onPageEnd(contents, () => {
+      alertNavigation.reset(id);
+      inboxNavigation.reset(id);
       connection.forgetWindow(id);
       speech.forgetSender(id);
     });
@@ -403,12 +443,16 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
     );
     session.defaultSession.setDevicePermissionHandler(() => false);
     installMenu();
-    registerIpc(connection, pathReady);
+    const inbox = new Inbox(join(app.getPath('userData'), 'notifications.json'), (items) => {
+      mainWindow?.webContents.send(channels.inbox, items);
+      panelWindow?.webContents.send(channels.inbox, items);
+    });
+    registerIpc(connection, pathReady, inbox);
     registerSpeech(speech);
     connection.on('state', (state) => broadcast(channels.connection, state));
     connection.on('notification', (name, params) => {
       broadcast(channels.notification, name, params);
-      if (name === 'git.alert') void showAlert(connection, params as GitAlert);
+      if (name === 'git.alert') void showAlert(connection, params as GitAlert, inbox);
     });
     connection.connect();
     showMain();

@@ -40,7 +40,7 @@ export function NotificationsSection({ config, save, errors }: SectionProps) {
         />
         <CheckSetting
           label="Not while I look at this session"
-          hint="No notification about the session that the focused window shows."
+          hint="Skip popups for the session in the focused window. The bell still lists its alerts."
           checked={settings.notWhileLooking}
           error={errors['reviews.notifications.notWhileLooking']}
           faded={!settings.enabled}

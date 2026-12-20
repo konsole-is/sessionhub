@@ -31,6 +31,7 @@
 }
 
 .count {
+  margin-right: auto;
   overflow: hidden;
   color: var(--text-dim);
   font-size: var(--text-sm);
@@ -42,7 +43,6 @@
   display: flex;
   flex: none;
   gap: 2px;
-  margin-left: auto;
   -webkit-app-region: no-drag;
 }
 
@@ -109,4 +109,14 @@
   font-size: var(--text-sm);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+@media (max-width: 350px) {
+  .header[data-waiting='true'] .name,
+  .header[data-waiting='false'] .count {
+    display: none;
+  }
+  .name {
+    margin-right: auto;
+  }
 }
