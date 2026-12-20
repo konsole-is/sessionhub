@@ -600,6 +600,169 @@ describe('TerminalView side column', () => {
       .getAllByRole('tab')
       .map((tab) => tab.textContent);
 
+  function fitSideTabs(count: number) {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return new DOMRect(0, 0, this.getAttribute('role') === 'tab' ? 1000 / count : 0, 34);
+    });
+  }
+
+  it('moves focus off an overflowing tab and restores all tabs when the sidebar widens', async () => {
+    const observers = new Map<Element, () => void>();
+    globalThis.ResizeObserver = class {
+      private readonly notify: () => void;
+      constructor(callback: ResizeObserverCallback) {
+        this.notify = () => callback([], this);
+      }
+      observe(target: Element) {
+        observers.set(target, this.notify);
+      }
+      unobserve(target: Element) {
+        observers.delete(target);
+      }
+      disconnect() {
+        for (const [target, notify] of observers) {
+          if (notify === this.notify) observers.delete(target);
+        }
+      }
+    };
+    fitSideTabs(10);
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.getAttribute('aria-label') === 'More tabs' ? 38 : 0;
+    });
+    setupArtifacts(twoPhases);
+    const phases = await sideTab(/Phases/);
+    await userEvent.click(phases);
+    const row = screen.getByRole('tablist', { name: 'Side column' });
+    const resize = (width: number) => {
+      Object.defineProperty(row, 'clientWidth', { configurable: true, value: width });
+      act(() => observers.get(row)!());
+    };
+    const activity = await sideTab(/Activity/);
+    act(() => activity.focus());
+    expect(activity).toHaveFocus();
+    resize(320);
+    expect(sideTabNames()).toEqual(['Phases', 'Artifacts 1']);
+    expect(phases).toHaveFocus();
+    const more = screen.getByRole('button', { name: 'More tabs' });
+    act(() => more.focus());
+    expect(more).toHaveFocus();
+    resize(400);
+    expect(sideTabNames()).toEqual(['Phases', 'Artifacts 1', 'Activity', 'Worktrees']);
+    expect(screen.queryByRole('button', { name: 'More tabs' })).toBeNull();
+    expect(phases).toHaveFocus();
+  });
+
+  it('leaves focus on an unselected tab when the session updates', async () => {
+    const { client } = setupArtifacts();
+    const activity = await sideTab(/Activity/);
+    await userEvent.click(await sideTab(/Artifacts/));
+    act(() => activity.focus());
+    act(() =>
+      client.setQueryData(['overview', 's1'], withPhases(twoPhases, [plan])['overview.get']()),
+    );
+    await sideTab(/Phases/);
+    expect(activity).toHaveFocus();
+  });
+
+  it('moves focus with the side shortcut when only one tab fits', async () => {
+    fitSideTabs(1);
+    const { sideActions } = setupArtifacts(twoPhases);
+    await userEvent.click(await sideTab(/Phases/));
+    act(() => sideActions.current!.showNext());
+    expect(await sideTab(/Artifacts/)).toHaveFocus();
+  });
+
+  it.each(['More tabs', 'an overflow item'])(
+    'moves focus from %s to the tab chosen by the side shortcut',
+    async (from) => {
+      fitSideTabs(1);
+      const { sideActions } = setupArtifacts(twoPhases);
+      await userEvent.click(await sideTab(/Phases/));
+      const more = screen.getByRole('button', { name: 'More tabs' });
+      if (from === 'More tabs') {
+        act(() => more.focus());
+        expect(more).toHaveFocus();
+      } else {
+        await userEvent.click(more);
+        expect(screen.getByRole('button', { name: /Artifacts/ })).toHaveFocus();
+      }
+      act(() => sideActions.current!.showNext());
+      expect(await sideTab(/Artifacts/)).toHaveFocus();
+      expect(more).toHaveAttribute('aria-expanded', 'false');
+    },
+  );
+
+  it('returns focus to the selected tab when the only overflow shell closes', async () => {
+    fitSideTabs(3);
+    const { openShells } = setupArtifacts([], [1]);
+    await userEvent.click(await sideTab(/Artifacts/));
+    await userEvent.click(screen.getByRole('button', { name: 'More tabs' }));
+    expect(screen.getByRole('button', { name: /Shells/ })).toHaveFocus();
+    await openShells([]);
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'More tabs' })).toBeNull());
+    expect(await sideTab(/Artifacts/)).toHaveFocus();
+    await openShells([1]);
+    expect(await screen.findByRole('button', { name: 'More tabs' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+  });
+
+  it('keeps focus on the same overflow item when a new tab appears', async () => {
+    fitSideTabs(2);
+    const { client } = setupArtifacts([], [1]);
+    await userEvent.click(await sideTab(/Artifacts/));
+    await userEvent.click(screen.getByRole('button', { name: 'More tabs' }));
+    await userEvent.keyboard('{End}');
+    const shells = screen.getByRole('button', { name: /Shells/ });
+    expect(shells).toHaveFocus();
+    act(() =>
+      client.setQueryData(['overview', 's1'], withPhases(twoPhases, [plan])['overview.get']()),
+    );
+    await screen.findByRole('button', { name: 'Activity' });
+    expect(shells).toHaveFocus();
+  });
+
+  it('keeps the selected side visible as the owner picks tabs from overflow or uses arrows', async () => {
+    fitSideTabs(3);
+    setupArtifacts(twoPhases, [1]);
+    const more = await screen.findByRole('button', { name: 'More tabs' });
+    await userEvent.click(more);
+    await userEvent.keyboard('{Escape}');
+    expect(more).toHaveFocus();
+    await userEvent.click(more);
+    await userEvent.click(screen.getByRole('button', { name: /Worktrees/ }));
+    expect(await sideTab(/Worktrees/)).toHaveFocus();
+    await userEvent.keyboard('{ArrowRight}');
+    expect(await sideTab(/Shells/)).toHaveFocus();
+    expect(screen.getByRole('tab', { selected: true, name: /Shells/ })).toBeVisible();
+  });
+
+  it('shows step progress and keeps an owner request visible when the phase opens', async () => {
+    setupArtifacts([
+      {
+        title: 'Build',
+        state: 'doing',
+        items: [
+          { title: 'Layout', state: 'done' },
+          { title: 'Review', state: 'waiting' },
+        ],
+      },
+    ]);
+    await userEvent.click(await sideTab(/^Phases$/));
+    const region = within(await phasesRegion());
+    const toggle = region.getByRole('button', { name: /Build/ });
+    expect(toggle).toHaveTextContent('1/2');
+    expect(region.getByText(/Waits for you/)).toBeVisible();
+    await userEvent.click(toggle);
+    expect(region.queryByText(/Review/)).toBeNull();
+    expect(toggle).toHaveTextContent('1/2');
+  });
+
   it('shows the artifacts, with the activity beside them, when the session has nothing else', async () => {
     setupArtifacts();
     const region = await screen.findByRole('region', { name: 'Artifacts' });
@@ -797,6 +960,18 @@ describe('TerminalView side column', () => {
         }),
       );
     const agentAsks = { name: 'The agent asks you to look' };
+
+    it('announces a request on More tabs when Artifacts does not fit', async () => {
+      fitSideTabs(1);
+      const { client } = setupArtifacts(twoPhases);
+      await userEvent.click(await sideTab(/^Phases$/));
+      arrives(client, asks(1));
+      expect(
+        await screen.findByRole('button', { name: /More tabs.*review artifacts/ }),
+      ).toBeVisible();
+      arrives(client, null);
+      expect(await screen.findByRole('button', { name: 'More tabs' })).toBeVisible();
+    });
 
     it('opens the artifacts once, and keeps the focus in the agent terminal', async () => {
       const { client } = setupArtifacts(twoPhases);

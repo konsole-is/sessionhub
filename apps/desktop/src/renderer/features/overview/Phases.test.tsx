@@ -24,6 +24,17 @@ const frames: Phase = {
 };
 
 describe('Phases', () => {
+  it('reveals and focuses a linked step inside a collapsed project phase', () => {
+    const phase: Phase = {
+      ...tests,
+      items: [{ title: 'Hook timing', state: 'done', stepId: 'hook' }],
+    };
+    const { rerender } = render(<Phases scope="operator" phases={[phase]} compact />);
+    expect(screen.queryByText('Hook timing')).not.toBeInTheDocument();
+    rerender(<Phases scope="operator" phases={[phase]} compact revealStep={{ id: 'hook' }} />);
+    expect(screen.getByText('Hook timing').closest('li')).toHaveFocus();
+  });
+
   it('shows a phase with steps as one line with their count, closed when it is done', () => {
     render(<Phases phases={[tests]} />);
     const toggle = screen.getByRole('button', { name: /Fix the flaky tests/ });

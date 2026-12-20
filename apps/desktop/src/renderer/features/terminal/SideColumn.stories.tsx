@@ -12,10 +12,20 @@ const phases: Phase[] = [
 ];
 
 /** The column in the place and width that it has beside the agent terminal. */
-function Beside(args: ComponentProps<typeof SideColumn>) {
+function Beside({ width = 460, ...args }: ComponentProps<typeof SideColumn> & { width?: number }) {
   const [side, setSide] = useState(args.side);
   return (
-    <div style={{ display: 'flex', width: 460, height: '100vh', background: 'var(--bg)' }}>
+    <div
+      style={{
+        display: 'flex',
+        width,
+        maxWidth: '100%',
+        resize: 'horizontal',
+        overflow: 'auto',
+        height: '100vh',
+        background: 'var(--bg)',
+      }}
+    >
       <SideColumn {...args} side={side} onSide={setSide}>
         {side === 'shells' && <p style={{ padding: 12 }}>The shells show here.</p>}
       </SideColumn>
@@ -48,6 +58,53 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const PhasesTab: Story = {};
+
+const progress: Phase[] = [
+  {
+    title: 'Project prototype',
+    done: 5,
+    steps: [
+      'Map the workflow',
+      'Sketch the layout',
+      'Choose icons',
+      'Check the spacing',
+      'Review the prototype',
+    ],
+  },
+  {
+    title: 'Implement sidebar',
+    done: 3,
+    steps: [
+      'Create layout',
+      'Add navigation',
+      'Connect session data',
+      'Handle tab overflow',
+      'Add keyboard shortcuts',
+      'Check narrow widths',
+      'Review the sidebar',
+    ],
+  },
+  {
+    title: 'Integration tests',
+    done: 0,
+    steps: ['Switch tabs', 'Expand phases', 'Resize sidebar', 'Restore selection'],
+  },
+].map(({ title, done, steps }) => ({
+  title,
+  state: done === steps.length ? 'done' : done ? 'doing' : 'next',
+  items: steps.map((title, i) => ({
+    title,
+    state: i < done ? 'done' : i === done && done > 0 ? 'doing' : 'next',
+  })),
+}));
+
+export const Compact: Story = {
+  render: (args) => <Beside {...args} width={308} />,
+  args: {
+    overview: { ...meta.args.overview, status: { ...meta.args.overview.status, phases: progress } },
+  },
+};
+export const Wide: Story = { ...Compact, render: Beside };
 
 export const ArtifactsTab: Story = { args: { side: 'artifacts' } };
 

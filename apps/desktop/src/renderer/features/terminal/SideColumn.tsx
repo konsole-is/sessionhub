@@ -1,5 +1,6 @@
-import { useRef, type CSSProperties, type ReactNode } from 'react';
+import { useRef, useState, useLayoutEffect, type CSSProperties, type ReactNode } from 'react';
 import type { Overview, Session } from '@sessionhub/protocol';
+import { useArrowList } from '../../keys/useArrowList.ts';
 import { AskedDot } from '../../components/AskedDot.tsx';
 import { focusFirstInOrder, useFocusZone } from '../../keys/FocusZones.tsx';
 import { Activity, type MessageJump } from '../overview/Activity.tsx';
@@ -87,46 +88,8 @@ export function SideColumn({
       className={styles.side}
       style={style}
     >
-      <header ref={bar} className={styles.bar}>
-        <div
-          className={`${styles.shellTabs} ${styles.sideTabs}`}
-          data-part
-          role="tablist"
-          aria-label="Side column"
-        >
-          {sides.map((item) => (
-            <button
-              key={item}
-              type="button"
-              role="tab"
-              aria-selected={side === item}
-              tabIndex={side === item ? 0 : -1}
-              onKeyDown={(event) => {
-                if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
-                const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
-                const next = step && sides[sides.indexOf(item) + step];
-                if (!next) return;
-                event.preventDefault();
-                onSide(next);
-                const sibling =
-                  step === 1
-                    ? event.currentTarget.nextElementSibling
-                    : event.currentTarget.previousElementSibling;
-                if (sibling instanceof HTMLElement) sibling.focus();
-              }}
-              onClick={() => onSide(item)}
-            >
-              {labels[item]}
-              {counts[item] !== undefined && (
-                <>
-                  {' '}
-                  <span className={styles.count}>{counts[item]}</span>
-                </>
-              )}
-              {item === 'artifacts' && asked && side !== 'artifacts' && <AskedDot />}
-            </button>
-          ))}
-        </div>
+      <header ref={bar} className={styles.sideBar} data-part>
+        <SideTabs sides={sides} side={side} counts={counts} asked={!!asked} onSide={onSide} />
       </header>
       {side !== 'shells' && (
         <section
@@ -170,5 +133,171 @@ export function SideColumn({
       )}
       {children}
     </div>
+  );
+}
+
+function SideTabs({
+  sides,
+  side,
+  counts,
+  asked,
+  onSide,
+}: {
+  sides: readonly Side[];
+  side: Side;
+  counts: Partial<Record<Side, number>>;
+  asked: boolean;
+  onSide: (side: Side) => void;
+}) {
+  const list = useRef<HTMLDivElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const focusTab = useRef(false);
+  const previousSide = useRef(side);
+  const [open, setOpen] = useState(false);
+  const [overflow, setOverflow] = useState<Side[]>([]);
+  useArrowList(menu, { items: 'button' });
+
+  useLayoutEffect(() => {
+    const row = list.current!;
+    const tabs = [...row.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    const measure = () => {
+      if (!row.clientWidth) return;
+      const widths = tabs.map((tab) => tab.getBoundingClientRect().width);
+      let total = widths.reduce((a, b) => a + b, 0);
+      const hidden: Side[] = [];
+      if (total > row.clientWidth) {
+        total += more.current!.offsetWidth;
+        for (let i = sides.length - 1; i >= 0 && total > row.clientWidth; i--) {
+          if (sides[i] === side) continue;
+          total -= widths[i]!;
+          hidden.unshift(sides[i]!);
+        }
+      }
+      if (tabs.some((tab, i) => tab === document.activeElement && hidden.includes(sides[i]!))) {
+        focusTab.current = true;
+      }
+      if (!hidden.length && (open || more.current === document.activeElement)) {
+        focusTab.current = true;
+        setOpen(false);
+      }
+      setOverflow((prev) => (prev.join() === hidden.join() ? prev : hidden));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(row);
+    tabs.forEach((tab) => observer.observe(tab));
+    return () => observer.disconnect();
+  }, [sides, side, open]);
+
+  const hidden = overflow.filter((item) => item !== side && sides.includes(item));
+  const askedInMenu = asked && hidden.includes('artifacts');
+  const expanded = open && hidden.length > 0;
+  useLayoutEffect(() => {
+    if (previousSide.current === side) return;
+    previousSide.current = side;
+    if (
+      open ||
+      more.current === document.activeElement ||
+      list.current?.contains(document.activeElement)
+    ) {
+      focusTab.current = true;
+      setOpen(false);
+    }
+  }, [side, open]);
+  useLayoutEffect(() => {
+    if (focusTab.current) {
+      list.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+      focusTab.current = false;
+    }
+  });
+  useLayoutEffect(() => {
+    if (!expanded || menu.current?.contains(document.activeElement)) return;
+    menu.current?.querySelector('button')?.focus();
+  }, [expanded, overflow]);
+
+  function select(item: Side) {
+    focusTab.current = true;
+    setOpen(false);
+    onSide(item);
+  }
+  function label(item: Side) {
+    return (
+      <>
+        {labels[item]}
+        {counts[item] !== undefined && (
+          <>
+            {' '}
+            <span className={styles.count}>{counts[item]}</span>
+          </>
+        )}
+        {item === 'artifacts' && asked && side !== 'artifacts' && <AskedDot />}
+      </>
+    );
+  }
+  return (
+    <>
+      <div ref={list} role="tablist" aria-label="Side column" className={styles.sideTabs}>
+        {sides.map((item) => (
+          <button
+            type="button"
+            key={item}
+            role="tab"
+            hidden={hidden.includes(item)}
+            aria-selected={side === item}
+            tabIndex={side === item ? 0 : -1}
+            onKeyDown={(event) => {
+              if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+              const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+              const next = step && sides[sides.indexOf(item) + step];
+              if (!next) return;
+              event.preventDefault();
+              select(next);
+            }}
+            onClick={() => onSide(item)}
+          >
+            <span className={styles.tabLabel}>{label(item)}</span>
+          </button>
+        ))}
+      </div>
+      <div
+        className={styles.more}
+        hidden={!hidden.length}
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && expanded) {
+            e.preventDefault();
+            e.stopPropagation();
+            setOpen(false);
+            more.current?.focus();
+          }
+        }}
+      >
+        <button
+          ref={more}
+          type="button"
+          aria-label={
+            askedInMenu ? 'More tabs, the agent asks you to review artifacts' : 'More tabs'
+          }
+          aria-expanded={expanded}
+          onClick={() => setOpen(!expanded)}
+        >
+          •••
+          {askedInMenu && <AskedDot />}
+        </button>
+        {expanded && (
+          <div ref={menu} className={styles.sideMenu}>
+            {hidden.map((item) => (
+              <button type="button" key={item} onClick={() => select(item)}>
+                {label(item)}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </>
   );
 }

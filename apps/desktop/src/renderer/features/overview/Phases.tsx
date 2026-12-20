@@ -46,6 +46,7 @@ const phaseLabel: Record<Phase['state'], string> = {
  * between them. Right on a closed toggle opens its phase, and Left on an open one closes it.
  */
 export function Phases({
+  compact = false,
   scope = 'session',
   phases,
   links = {},
@@ -54,41 +55,45 @@ export function Phases({
 }: {
   phases: Phase[];
   revealStep?: { id: string } | undefined;
+  compact?: boolean;
   scope?: string;
   links?: PhaseLinkContext;
   stepTitles?: ReadonlyMap<string, string> | undefined;
 }) {
   const local = useState<Map<string, boolean>>(new Map());
   const [chosen, setChosen] = useContext(PhaseChoices) ?? local;
-  const keys = phaseKeys(phases);
+  const keys = phaseKeys(phases).map((key) => JSON.stringify([scope, key]));
   const list = useRef<HTMLOListElement>(null);
   useArrowList(list, { items: '[data-phase-control]' });
-  const [revealed, setRevealed] = useState<typeof revealStep>();
-  if (revealStep && revealStep !== revealed) {
-    setRevealed(revealStep);
+  const revealed = useRef<typeof revealStep>(undefined);
+  useEffect(() => {
+    if (!revealStep || revealStep === revealed.current) return;
     const index = phases.findIndex((phase) =>
       phase.items?.some((item) => item.stepId === revealStep.id),
     );
-    if (index >= 0) setChosen(new Map(chosen).set(keys[index]!, true));
-  }
-  useEffect(() => {
-    if (!revealStep) return;
+    const key = keys[index];
+    if (!key) return;
     const target = Array.from(
       list.current?.querySelectorAll<HTMLElement>('[data-step-id]') ?? [],
     ).find((row) => row.dataset.stepId === revealStep.id);
-    if (!target) return;
+    if (!target) {
+      if (!chosen.get(key)) setChosen(new Map(chosen).set(key, true));
+      return;
+    }
+    revealed.current = revealStep;
     target.tabIndex = -1;
     target.focus({ preventScroll: true });
-    target.scrollIntoView({ block: 'center' });
-  }, [revealStep]);
+    target.scrollIntoView?.({ block: 'center' });
+  });
   return (
-    <ol ref={list} className={styles.phases}>
+    <ol ref={list} className={styles.phases} data-compact={compact || undefined}>
       {phases.map((phase, index) => {
-        const key = JSON.stringify([scope, keys[index]!]);
+        const key = keys[index]!;
         const open = chosen.get(key) ?? (phase.state === 'doing' || phase.state === 'waiting');
         return (
           <PhaseRow
             key={key}
+            compact={compact}
             phaseKey={key}
             phase={phase}
             links={links}
@@ -115,7 +120,36 @@ export function phaseKeys(phases: Phase[]): string[] {
   });
 }
 
+function StateMark({ state }: { state: Phase['state'] }) {
+  return (
+    <svg
+      className={styles.stateMark}
+      data-state={state}
+      aria-hidden={state === 'waiting' || undefined}
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      role="img"
+      aria-label={phaseLabel[state]}
+    >
+      <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.4" />
+      {state === 'done' && (
+        <path
+          d="M5 8l2 2 4-4"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          fill="none"
+        />
+      )}
+      {state === 'doing' && <circle cx="8" cy="8" r="3" fill="currentColor" />}
+    </svg>
+  );
+}
+
 function PhaseRow({
+  compact,
   phaseKey,
   phase,
   links,
@@ -123,6 +157,7 @@ function PhaseRow({
   open,
   onToggle,
 }: {
+  compact: boolean;
   phaseKey: string;
   phase: Phase;
   links: PhaseLinkContext;
@@ -132,18 +167,29 @@ function PhaseRow({
 }) {
   const items = phase.items ?? [];
   const listId = useId();
-  const title = (
+  const done = items.filter((item) => item.state === 'done').length;
+  const title = compact ? (
+    <>
+      <StateMark state={phase.state} />
+      <span>
+        {phase.title}
+        {phase.state === 'waiting' && (
+          <span className={styles.phaseWaiting}> · {phaseLabel[phase.state]}</span>
+        )}
+      </span>
+    </>
+  ) : (
     <>
       {phase.title} <span className={styles.muted}>· {phaseLabel[phase.state]}</span>
     </>
   );
   return (
     <li className={styles.phase} data-phase-key={phaseKey} data-state={phase.state}>
-      <span className={styles.phaseMark} aria-hidden="true" />
+      {!compact && <span className={styles.phaseMark} aria-hidden="true" />}
       <div className={styles.phaseBody}>
         {items.length === 0 ? (
           <div className={styles.phaseTitle}>
-            {title}
+            {compact ? <div className={styles.phaseSummary}>{title}</div> : title}
             <LinkLabels step={phase} context={links} />
             <StepLabel stepId={phase.stepId} stepTitles={stepTitles} outside />
           </div>
@@ -163,9 +209,25 @@ function PhaseRow({
                 onToggle();
               }}
             >
-              <span className={styles.phaseTitle}>{title}</span>{' '}
-              <span className={styles.muted}>· {itemCount(items)}</span>
+              {compact ? (
+                <>
+                  {title}
+                  <span className={styles.fraction} role="img" aria-label={itemCount(items)}>
+                    {done}/{items.length}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className={styles.phaseTitle}>{title}</span>{' '}
+                  <span className={styles.muted}>· {itemCount(items)}</span>
+                </>
+              )}
             </button>
+            {compact && phase.state === 'doing' && (
+              <div className={styles.track}>
+                <div style={{ width: (done / items.length) * 100 + '%' }} />
+              </div>
+            )}
             <LinkLabels step={phase} context={links} />
             <StepLabel stepId={phase.stepId} stepTitles={stepTitles} outside />
           </>
@@ -176,6 +238,7 @@ function PhaseRow({
             {items.map((item, index) => (
               <PhaseItemRow
                 key={`${index}:${item.title}`}
+                compact={compact}
                 item={item}
                 links={links}
                 stepTitles={stepTitles}
@@ -190,6 +253,7 @@ function PhaseRow({
 
 /** One step of a phase, as a row of a list of steps. `label` shows after its links. */
 export function PhaseItemRow({
+  compact = false,
   item,
   links,
   stepTitles,
@@ -198,14 +262,19 @@ export function PhaseItemRow({
   item: PhaseItem;
   links: PhaseLinkContext;
   stepTitles?: ReadonlyMap<string, string> | undefined;
+  compact?: boolean;
   label?: ReactNode;
 }) {
   return (
     <li className={styles.phaseItem} data-state={item.state} data-step-id={item.stepId}>
-      <span className={styles.phaseItemMark} aria-hidden="true" />
+      {compact ? (
+        <StateMark state={item.state} />
+      ) : (
+        <span className={styles.phaseItemMark} aria-hidden="true" />
+      )}
       <div>
         {item.title}
-        {item.state !== 'done' && item.state !== 'next' && (
+        {(item.state === 'waiting' || (!compact && item.state === 'doing')) && (
           <span className={styles.muted}> · {phaseLabel[item.state]}</span>
         )}
         <LinkLabels step={item} context={links} />
