@@ -13,6 +13,7 @@ import {
 import { windowsLacks } from '../../../../test/platform.ts';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
 import { ChangesService } from '../changes/changes-service.ts';
+import * as gitModule from '../git/git.ts';
 import { GithubHost } from '../hosts/github/github-host.ts';
 import { HostRegistry } from '../hosts/registry.ts';
 import { ReviewService } from '../review/review-service.ts';
@@ -1392,6 +1393,42 @@ describe('end_turn done', () => {
       `could not check committed changes in ${dir}`,
     );
     expect(store.getSession('a')!.done).toBeNull();
+  });
+
+  it('rechecks the first checkout after a commit during the second workspace check', async () => {
+    const { store, tools } = setup();
+    const { dir, git } = testRepo();
+    const other = testRepo().dir;
+    git(dir, 'checkout', '-qb', 'feat/a');
+    writeFileSync(join(dir, 'base.txt'), 'changed\n');
+    git(dir, 'add', 'base.txt');
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir, workspaces: [other] }));
+    const checked = Promise.withResolvers<void>();
+    const readStatus = gitModule.uncommittedFilesOrFail;
+    const status = vi
+      .spyOn(gitModule, 'uncommittedFilesOrFail')
+      .mockImplementation(async (root) => {
+        if (root === other) {
+          await checked.promise;
+          git(dir, 'commit', '-qm', 'change');
+        }
+        const files = await readStatus(root);
+        if (root === dir) setImmediate(checked.resolve);
+        return files;
+      });
+    const head = vi
+      .spyOn(gitModule, 'headCommit')
+      .mockImplementation(async (root) => git(root, 'rev-parse', 'HEAD'));
+    try {
+      const left_out = [{ item: 'Publish', reason: 'Local work only', refers_to: dir }];
+      await expect(tools.call(caller, 'end_turn', { ...report, left_out })).rejects.toThrow(
+        `could not check committed changes in ${dir}`,
+      );
+      expect(store.getSession('a')!.done).toBeNull();
+    } finally {
+      head.mockRestore();
+      status.mockRestore();
+    }
   });
 
   it('refuses done for committed changes until they land on the base branch', async () => {
