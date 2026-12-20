@@ -5,7 +5,7 @@
 .bar,
 .row,
 .meta,
-.preview footer {
+.decisions {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -65,8 +65,53 @@
   background: var(--surface-hover);
 }
 .preview article:has(> .detail) {
+  margin-block: 4px;
+  border-bottom: 1px solid var(--border-strong);
   background: var(--surface);
   box-shadow: inset 2px 0 var(--tone);
+}
+.threadHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 10px 16px;
+  gap: 8px;
+  background: color-mix(in srgb, var(--tone) 6%, transparent);
+}
+.threadHeader .row[aria-expanded='true'] {
+  display: flex;
+  width: auto;
+  flex: 1 1 auto;
+  padding: 0;
+  background: none;
+}
+.threadHeader .kind {
+  color: var(--text);
+  font-size: var(--text-md);
+}
+.threadStatus {
+  color: var(--tone);
+  font-size: var(--text-sm);
+}
+.threadHeader .row:hover .kind {
+  color: var(--accent);
+}
+.decisions {
+  margin-left: auto;
+}
+.replyBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  margin-top: 18px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-strong);
+}
+.replyLabel {
+  font-size: var(--text-sm);
+  color: var(--text-soft);
+  font-weight: 500;
 }
 .row[aria-expanded='true'] {
   background: color-mix(in srgb, var(--tone) 6%, transparent);
@@ -122,7 +167,7 @@
   padding-block: 4px 14px;
 }
 .meta,
-.preview footer {
+.decisions {
   flex-wrap: wrap;
   gap: 8px;
 }
@@ -147,11 +192,6 @@
   margin: 4px 0;
   color: var(--text-soft);
   line-height: 1.6;
-}
-.preview .prompt {
-  color: var(--text);
-  margin: 18px 0 8px;
-  font-weight: 500;
 }
 .preview aside {
   margin-top: 12px;
@@ -259,18 +299,17 @@
   flex-wrap: wrap;
 }
 .tabs {
-  margin: 12px 0;
-  border-bottom: 1px solid var(--border);
+  gap: 2px;
 }
 .tabs button {
-  padding: 8px 10px;
+  padding: 4px 8px;
   color: var(--text-muted);
   font-size: var(--text-sm);
-  border-bottom: 2px solid transparent;
+  border-radius: var(--radius);
 }
 .tabs button[aria-selected='true'] {
   color: var(--text);
-  border-color: var(--accent);
+  background: var(--border-strong);
 }
 .composer p {
   max-width: 96ch;
@@ -295,6 +334,7 @@
     grid-column: 3;
     grid-row: 1;
   }
+  .threadHeader,
   .row[aria-expanded='true'],
   .detail {
     padding-inline: 10px;

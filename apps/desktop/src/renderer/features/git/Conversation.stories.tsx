@@ -395,47 +395,115 @@ function Row({
       data-entry={entry.id}
       data-tone={auto ? 'fix' : waiting ? 'wait' : 'plain'}
     >
-      <button
-        className={styles.row}
-        data-part
-        aria-expanded={expanded}
-        onClick={() => {
-          setPanel('');
-          setChannel('chat');
-          onOpen();
-        }}
-      >
-        <span className={styles.kind}>
-          <Icon name={review ? 'pullRequest' : thread ? 'file' : 'comment'} size={15} />
-          {review ? 'Review' : thread ? 'Code thread' : 'Comment'}
-        </span>
-        <span className={styles.subject}>
-          <span className={expanded && !thread ? styles.body : styles.excerpt}>
-            {expanded && !thread ? body : preview}
+      <div className={expanded && thread ? styles.threadHeader : undefined}>
+        <button
+          className={styles.row}
+          data-part
+          aria-label={expanded && thread ? `Collapse ${entryHeading(entry)}` : undefined}
+          aria-expanded={expanded}
+          onClick={() => {
+            setPanel('');
+            setChannel('chat');
+            onOpen();
+          }}
+        >
+          <span className={styles.kind}>
+            <Icon name={review ? 'pullRequest' : thread ? 'file' : 'comment'} size={15} />
+            {review ? 'Review' : thread ? 'Code thread' : 'Comment'}
           </span>
-          <small>
-            {thread ? path.split('/').at(-1) : review ? entryHeading(entry) : first?.author.login}
-            {first && ' · '}
-            {first && when(entry.at)}
-            {threadCount > 0 &&
-              ' · ' + threadCount + (threadCount === 1 ? ' code thread' : ' code threads')}
-            {thread && ' · ' + count + (count === 1 ? ' message' : ' messages')}
-            {!thread &&
-              replies.length > 0 &&
-              ' · ' + replies.length + (replies.length === 1 ? ' reply' : ' replies')}
-          </small>
-        </span>
-        <span className={styles.action}>
-          {auto && <b>Auto-fixed</b>}
-          {waiting && <b>Needs you</b>}
-          {expanded
-            ? 'Collapse'
-            : action || (thread ? (thread.resolved ? 'Resolved' : 'Open') : '')}
-        </span>
-        <Icon name={expanded ? 'up' : 'chevron'} size={14} />
-      </button>
+          {expanded && thread ? (
+            <span className={styles.threadStatus}>
+              {auto
+                ? 'Auto-fixed'
+                : waiting
+                  ? 'Needs you'
+                  : count + (count === 1 ? ' message' : ' messages')}
+            </span>
+          ) : (
+            <>
+              <span className={styles.subject}>
+                <span className={expanded && !thread ? styles.body : styles.excerpt}>
+                  {expanded && !thread ? body : preview}
+                </span>
+                <small>
+                  {thread
+                    ? path.split('/').at(-1)
+                    : review
+                      ? entryHeading(entry)
+                      : first?.author.login}
+                  {first && ' · '}
+                  {first && when(entry.at)}
+                  {threadCount > 0 &&
+                    ' · ' + threadCount + (threadCount === 1 ? ' code thread' : ' code threads')}
+                  {thread && ' · ' + count + (count === 1 ? ' message' : ' messages')}
+                  {!thread &&
+                    replies.length > 0 &&
+                    ' · ' + replies.length + (replies.length === 1 ? ' reply' : ' replies')}
+                </small>
+              </span>
+              <span className={styles.action}>
+                {auto && <b>Auto-fixed</b>}
+                {waiting && <b>Needs you</b>}
+                {expanded
+                  ? 'Collapse'
+                  : action || (thread ? (thread.resolved ? 'Resolved' : 'Open') : '')}
+              </span>
+            </>
+          )}
+          <Icon name={expanded ? 'up' : 'chevron'} size={14} />
+        </button>
+        {expanded && panel !== 'reopen' && (auto || thread || (waiting && !entry.question)) && (
+          <div className={styles.decisions}>
+            {auto && (
+              <>
+                <Button size="sm" variant="primary" onClick={() => decide('accept')}>
+                  <Icon name="check" size={13} />
+                  Accept fix
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => toggle('reopen')}>
+                  Reopen…
+                </Button>
+              </>
+            )}
+            {thread && (!auto || !thread.resolved) && (
+              <Button
+                size="sm"
+                variant={thread.resolved ? 'ghost' : 'primary'}
+                onClick={() => decide('resolve')}
+              >
+                {thread.resolved ? 'Unresolve' : 'Resolve'} on GitHub
+              </Button>
+            )}
+            {waiting && !entry.question && (
+              <Button size="sm" variant="ghost" onClick={() => decide('read')}>
+                Mark read in Sessionhub
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
       {expanded && (
         <div className={styles.detail}>
+          {panel === 'reopen' && (
+            <aside>
+              <p>
+                {thread?.resolved
+                  ? 'Reopen this thread on GitHub and move it to Needs you?'
+                  : 'Move this discussion from Auto-fixed to Needs you?'}
+              </p>
+              <Button size="sm" variant="primary" onClick={() => decide('reopen')}>
+                {thread?.resolved ? 'Reopen and move' : 'Move to Needs you'}
+              </Button>
+              {thread?.resolved && (
+                <Button size="sm" variant="ghost" onClick={() => decide('resolve')}>
+                  Unresolve on GitHub only
+                </Button>
+              )}
+              <Button size="sm" variant="ghost" onClick={() => setPanel('')}>
+                Cancel
+              </Button>
+            </aside>
+          )}
           {thread && (
             <div className={styles.meta}>
               <code>
@@ -470,81 +538,45 @@ function Row({
               <p>{reply}</p>
             </section>
           ))}
-          {auto && (
-            <p className={styles.prompt}>Marked as auto-fixed. Does the change look right?</p>
-          )}
-          {panel !== 'reopen' && (auto || thread || waiting) && (
-            <footer>
-              {auto && (
-                <>
-                  <Button variant="primary" onClick={() => decide('accept')}>
-                    Accept fix
-                  </Button>
-                  <Button variant="ghost" onClick={() => toggle('reopen')}>
-                    Reopen…
-                  </Button>
-                </>
-              )}
-              {thread && (
-                <Button
-                  variant={thread.resolved ? 'ghost' : 'primary'}
-                  onClick={() => decide('resolve')}
-                >
-                  {thread.resolved ? 'Unresolve' : 'Resolve'} on GitHub
-                </Button>
-              )}
-              {waiting && !entry.question && (
-                <Button variant="ghost" onClick={() => decide('read')}>
-                  Mark read in Sessionhub
-                </Button>
-              )}
-            </footer>
-          )}
-          {panel === 'reopen' && (
-            <aside>
-              <p>
-                {thread?.resolved
-                  ? 'Reopen this thread on GitHub and move it to Needs you?'
-                  : 'Move this open thread from Auto-fixed to Needs you?'}
-              </p>
-              <Button onClick={() => decide('reopen')}>
-                {thread?.resolved ? 'Reopen and move' : 'Move to Needs you'}
-              </Button>
-              <Button variant="ghost" onClick={() => setPanel('')}>
-                Cancel
-              </Button>
-            </aside>
-          )}
-          <div className={styles.tabs} role="tablist" aria-label="Reply destination">
-            {(['chat', 'reply'] as const).map((id) => (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                id={prefix + id}
-                aria-selected={channel === id}
-                aria-controls={prefix + '-composer'}
-                tabIndex={channel === id ? 0 : -1}
-                onClick={() => setChannel(id)}
-                onKeyDown={(event) => {
-                  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-                  event.preventDefault();
-                  const next =
-                    event.key === 'Home'
-                      ? 'chat'
-                      : event.key === 'End'
-                        ? 'reply'
-                        : privateChat
+          <div className={styles.replyBar}>
+            <span className={styles.replyLabel}>
+              {thread
+                ? 'Reply to this thread'
+                : review
+                  ? 'Reply to this review'
+                  : 'Reply to this comment'}
+            </span>
+            <div className={styles.tabs} role="tablist" aria-label="Reply destination">
+              {(['chat', 'reply'] as const).map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  id={prefix + id}
+                  aria-selected={channel === id}
+                  aria-controls={prefix + '-composer'}
+                  tabIndex={channel === id ? 0 : -1}
+                  onClick={() => setChannel(id)}
+                  onKeyDown={(event) => {
+                    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+                    event.preventDefault();
+                    const next =
+                      event.key === 'Home'
+                        ? 'chat'
+                        : event.key === 'End'
                           ? 'reply'
-                          : 'chat';
-                  setChannel(next);
-                  document.getElementById(prefix + next)?.focus();
-                }}
-              >
-                <Icon name={id === 'chat' ? 'comment' : 'github'} size={14} />
-                {id === 'chat' ? `${agent} · Private` : 'GitHub · Public'}
-              </button>
-            ))}
+                          : privateChat
+                            ? 'reply'
+                            : 'chat';
+                    setChannel(next);
+                    document.getElementById(prefix + next)?.focus();
+                  }}
+                >
+                  <Icon name={id === 'chat' ? 'comment' : 'github'} size={14} />
+                  {id === 'chat' ? `${agent} · Private` : 'GitHub · Public'}
+                </button>
+              ))}
+            </div>
           </div>
           <div
             role="tabpanel"
