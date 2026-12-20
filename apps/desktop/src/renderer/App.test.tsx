@@ -2861,35 +2861,42 @@ describe('session repositories', () => {
     expect(screen.getByRole('button', { name: '1 unresolved thread' })).toHaveFocus();
   });
 
-  it('reveals a requested PR that was registered as an issue', async () => {
-    const artifacts: Artifact[] = [{ ...pr, kind: 'issue', pr: null }];
-    const { client } = setup([session()], {
-      'overview.get': () => overviewOf({ artifacts }),
-      'git.get': () => ({
+  it.each([true, false])(
+    'reveals a requested PR registered as an issue (Git first %s)',
+    async (gitFirst) => {
+      const git = Promise.withResolvers<GitView>();
+      const data = {
         items: [prItem(7, { url: prUrl, repo: 'acme/widgets-api' }), issueItem(8)],
         hosts: [],
         threads: [],
-      }),
-    });
-    await userEvent.click(await screen.findByRole('button', { name: 'Issues' }));
-    act(() =>
-      client.setQueryData(
-        ['overview', 's1'],
-        overviewOf({
-          artifacts,
-          artifactRequest: {
-            id: 99,
-            artifactIds: [pr.id],
-            sessionId: 's1',
-            note: 'Review PR',
-            at: 10,
-          },
-        }),
-      ),
-    );
-    await screen.findByText('Review PR');
-    expect(screen.getByRole('link', { name: /PR #7/ })).toBeVisible();
-  });
+      };
+      if (gitFirst) git.resolve(data);
+      const artifacts: Artifact[] = [{ ...pr, kind: 'issue', pr: null }];
+      const { client } = setup([session()], {
+        'overview.get': () => overviewOf({ artifacts }),
+        'git.get': () => git.promise,
+      });
+      await userEvent.click(await screen.findByRole('button', { name: 'Issues' }));
+      act(() =>
+        client.setQueryData(
+          ['overview', 's1'],
+          overviewOf({
+            artifacts,
+            artifactRequest: {
+              id: 99,
+              artifactIds: [pr.id],
+              sessionId: 's1',
+              note: 'Review PR',
+              at: 10,
+            },
+          }),
+        ),
+      );
+      await screen.findByText('Review PR');
+      if (!gitFirst) await act(async () => git.resolve(data));
+      expect(await screen.findByRole('link', { name: /PR #7/ })).toBeVisible();
+    },
+  );
 
   it('keeps keyboard focus when a PR request resets the Issues filter', async () => {
     const { client } = setup([session()], {

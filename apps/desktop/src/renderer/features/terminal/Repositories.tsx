@@ -30,7 +30,7 @@ import styles from './Repositories.module.css';
 export interface RepositorySelection {
   filter: 'all' | 'pr' | 'issue';
   expanded: string[];
-  request?: number;
+  filteredRequest?: number | null;
 }
 export const RepositoryChoices = createContext<
   [RepositorySelection, (next: RepositorySelection) => void] | null
@@ -151,7 +151,8 @@ export function Repositories({
   const titles = new Map(sessions?.map((s) => [s.id, s.title]));
   const [selection, choose] = useRepositoryChoices();
   const { filter } = selection;
-  const setFilter = (filter: RepositorySelection['filter']) => choose({ ...selection, filter });
+  const setFilter = (filter: RepositorySelection['filter']) =>
+    choose({ ...selection, filter, filteredRequest: asked?.id ?? null });
   const list = useRef<HTMLDivElement>(null);
   useArrowList(list, { items: 'button, a', rows: true });
   const rows = repositoryItems(items, artifacts, sessionId);
@@ -186,23 +187,18 @@ export function Repositories({
   const multiple = rows.some((row) => row.source !== sessionId);
   const { opened, markOpened } = useOpenedArtifacts(asked);
   useLayoutEffect(() => {
-    const newRequest = asked && asked.id !== selection.request;
-    if (!focus && !newRequest) return;
+    const revealRequest = asked && asked.id !== selection.filteredRequest;
+    if (!focus && !revealRequest) return;
     const hidden =
       filter !== 'all' &&
       rows.some(
         (row) =>
           row.kind !== filter &&
           row.artifacts.some(
-            (a) => focus?.id === a.id || (newRequest && asked.artifactIds.includes(a.id)),
+            (a) => focus?.id === a.id || (revealRequest && asked.artifactIds.includes(a.id)),
           ),
       );
-    if (hidden || newRequest)
-      choose({
-        ...selection,
-        filter: hidden ? 'all' : filter,
-        ...(newRequest ? { request: asked.id } : {}),
-      });
+    if (hidden) choose({ ...selection, filter: 'all' });
   }, [asked, rows, focus, filter, selection, choose]);
   const requested = asked?.artifactIds[0];
   const scrolled = useRef<number | null>(null);
