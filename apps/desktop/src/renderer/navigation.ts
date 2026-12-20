@@ -9,6 +9,7 @@ import {
   useState,
 } from 'react';
 import { dialogOrInboxOpen } from './components/Dialog.tsx';
+import type { RepositorySelection } from './features/terminal/Repositories.tsx';
 import type { Side } from './features/terminal/side.ts';
 import type { Tab } from './features/session/SessionView.tsx';
 import type { SectionId } from './features/settings/SettingsView.tsx';
@@ -28,6 +29,7 @@ type Route = {
 type Detail =
   | {
       kind: 'workspace';
+      repositories: RepositorySelection;
       phases: [string, boolean][];
       minimized: boolean;
       side: Side | null;
@@ -42,6 +44,8 @@ type Detail =
       key: string | null;
       filter: GitFilter;
       sessionFilter: string | null;
+      repoFilter: string | null;
+      repoFirst: boolean;
     }
   | {
       kind: 'review';
@@ -69,6 +73,7 @@ const scroller = () => document.querySelector<HTMLElement>('[data-main-scroller]
 function controlKey(el: HTMLElement) {
   return {
     tag: el.tagName,
+    repositoryItem: el.closest<HTMLElement>('[data-repository-item]')?.dataset.repositoryItem,
     title: el.getAttribute('title'),
     href: el.getAttribute('href'),
     label: el.getAttribute('aria-label'),
@@ -87,7 +92,20 @@ function controlKey(el: HTMLElement) {
   };
 }
 
+export function repositoryControl(row: HTMLElement, tag: string) {
+  return (tag === 'BUTTON' ? row.querySelector('button') : null) ?? row.querySelector('a');
+}
+
 function matchingControls(key: ReturnType<typeof controlKey>) {
+  if (key.repositoryItem)
+    return Array.from(document.querySelectorAll<HTMLElement>('[data-repository-item]'))
+      .filter(
+        (row) =>
+          (row.dataset.repositoryItem === key.repositoryItem ||
+            row.dataset.gitKey === key.repositoryItem) &&
+          !row.closest('[hidden]'),
+      )
+      .flatMap((row) => repositoryControl(row, key.tag) ?? []);
   const expected = JSON.stringify(key);
   return Array.from(document.querySelectorAll<HTMLElement>(controls)).filter(
     (el) =>
@@ -143,10 +161,12 @@ function restorePosition(
     panel.scrollTop = top;
     panel.scrollLeft = left;
   }
+  const repositoryLink = target && control?.repositoryItem;
+  if (repositoryLink) target.scrollIntoView?.({ block: 'nearest' });
   return (
     (!control || target) &&
-    (listTop === undefined || list?.scrollTop === listTop) &&
-    (sideTop === undefined || side?.scrollTop === sideTop) &&
+    (repositoryLink || listTop === undefined || list?.scrollTop === listTop) &&
+    (repositoryLink || sideTop === undefined || side?.scrollTop === sideTop) &&
     (top === undefined || (panel?.scrollTop === top && panel.scrollLeft === left))
   );
 }
@@ -179,6 +199,7 @@ function samePlace(entry: Entry, route: Route, detail: Detail | null) {
 }
 
 interface Navigation {
+  restoringRepositoryItem: string | undefined;
   remember: () => void;
   register: (detail: Detail | null) => Detail | null;
 }
@@ -268,7 +289,11 @@ export function useNavigation(route: Route) {
     pending.current = null;
     if (!position) return;
     const controller = new AbortController();
-    const stop = () => controller.abort();
+    const stop = () => {
+      controller.abort();
+      if (position.control?.repositoryItem)
+        setPosition((current) => (current === position ? null : current));
+    };
     const observer = new MutationObserver(() => {
       if (restorePosition(position, false)) stop();
     });
@@ -285,8 +310,12 @@ export function useNavigation(route: Route) {
       observer.disconnect();
       window.clearTimeout(timer);
     });
-    return stop;
+    return () => controller.abort();
   }, [position]);
-  const navigation = useMemo(() => ({ remember, register }), [remember, register]);
+  const restoringRepositoryItem = position?.control?.repositoryItem;
+  const navigation = useMemo(
+    () => ({ remember, register, restoringRepositoryItem }),
+    [remember, register, restoringRepositoryItem],
+  );
   return { navigation, remember, captureOrigin, back, leaveSettings };
 }

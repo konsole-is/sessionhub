@@ -1,5 +1,5 @@
 import { useNavigationDetail } from '../../navigation.ts';
-import { useRef, useState, type KeyboardEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { HostItem } from '@sessionhub/protocol';
 import { useGit, useSessions } from '../../api/queries.ts';
 import { ErrorText } from '../../components/ErrorText.tsx';
@@ -25,6 +25,7 @@ import {
   type ItemTab,
 } from './git.ts';
 import { CountBadge } from './CountBadge.tsx';
+import { repositoryId, repositoryNames } from './repositories.ts';
 import styles from './Git.module.css';
 
 const LIST_WIDTH: WidthBounds = { min: 260, max: 560, default: 320 };
@@ -34,9 +35,8 @@ const LIST_WIDTH_KEY = 'sessionhub.gitListWidth';
 
 /**
  * The pull requests and issues of a session and its child sessions: a list with filters on
- * the left, and the selected item on the right. While an item belongs to another session,
- * the list is grouped by session, a Session menu narrows it to one session, and the selected
- * item names its session.
+ * the left and the selected item on the right. Grouping changes the order of the rows
+ * without changing the open item.
  */
 export function GitView({
   sessionId,
@@ -55,6 +55,8 @@ export function GitView({
   const { data: view, error, isFetching } = useGit(sessionId);
   const { data: sessions } = useSessions();
   const [filter, setFilter] = useState<GitFilter>('all');
+  const [repoFilter, setRepoFilter] = useState<string | null>(null);
+  const [repoFirst, setRepoFirst] = useState(false);
   const [sessionFilter, setSessionFilter] = useState<string | null>(null);
   const [selection, setSelection] = useState<{ key: string | null; target?: GitTarget } | null>(
     null,
@@ -82,6 +84,7 @@ export function GitView({
     setTargeted(target.nonce);
     setFilter('all');
     setSessionFilter(null);
+    setRepoFilter(null);
     setSelection({ key: targetKey, target });
     if (target.entry)
       setItemView({
@@ -102,30 +105,72 @@ export function GitView({
   const titles = new Map((sessions ?? []).map((session) => [session.id, session.title]));
   const states = new Map((sessions ?? []).map((session) => [session.id, session.state]));
   const sources = sessionGroups(items, sessionId, titles);
-  const grouped = sources.some((group) => group.sessionId !== sessionId);
-  // A chosen session that lost its last item filters nothing.
+  const names = repositoryNames(items);
+  const multipleRepos = names.size > 1;
+  const multipleSessions = sources.length > 1;
   const chosenSession =
-    grouped && sources.some((group) => group.sessionId === sessionFilter) ? sessionFilter : null;
+    multipleSessions && sources.some((group) => group.sessionId === sessionFilter)
+      ? sessionFilter
+      : null;
+  const repo = multipleRepos && repoFilter && names.has(repoFilter) ? repoFilter : null;
+  const bySession = (item: HostItem) =>
+    !chosenSession || sourceSession(item, sessionId) === chosenSession;
+  const byRepo = (item: HostItem) => !repo || repositoryId(item) === repo;
+  const filtered = filterItems(items, filter);
+  const repoScope = filtered.filter(bySession);
+  const sessionScope = filtered.filter(byRepo);
+  const repoCounts = Map.groupBy(repoScope, repositoryId);
+  const sessionCounts = Map.groupBy(sessionScope, (item) => sourceSession(item, sessionId));
   const sessionOptions: FilterOption[] = [
-    { id: null, label: 'All sessions', count: items.length },
-    ...sources.map((group) => ({
-      id: group.sessionId,
-      label: group.title,
-      count: group.items.length,
+    { id: null, label: 'All sessions', count: sessionScope.length },
+    ...sources.map(({ sessionId: id, title }) => ({
+      id,
+      label: title,
+      count: sessionCounts.get(id)?.length ?? 0,
     })),
   ];
-  const groups = sessionGroups(
-    filterItems(
-      chosenSession
-        ? items.filter((item) => sourceSession(item, sessionId) === chosenSession)
-        : items,
-      filter,
-    ),
-    sessionId,
-    titles,
-  );
-  // The rows in the order on the screen, which the arrow keys follow.
-  const shown = groups.flatMap((group) => group.items);
+  const repoOptions: FilterOption[] = [
+    { id: null, label: 'All repositories', count: repoScope.length },
+    ...Array.from(names, ([id, label]) => ({ id, label, count: repoCounts.get(id)?.length ?? 0 })),
+  ];
+  const showRepos = multipleRepos && !repo;
+  const showSessions = !chosenSession && sources.some((group) => group.sessionId !== sessionId);
+  const repositories = (rows: HostItem[]) =>
+    Array.from(Map.groupBy(rows, repositoryId), ([id, items]) => ({
+      id,
+      title: names.get(id)!,
+      items,
+    }));
+  const owners = (rows: HostItem[]) =>
+    sessionGroups(rows, sessionId, titles).map((group) => ({ ...group, id: group.sessionId }));
+  const showOuter = repoFirst ? showRepos : showSessions;
+  const showInner = repoFirst ? showSessions : showRepos;
+  const outer = repoFirst ? repositories : owners;
+  const inner = repoFirst ? owners : repositories;
+  const groups = outer(repoScope.filter(byRepo)).map((group) => ({
+    ...group,
+    sections: inner(group.items),
+  }));
+  function heading(
+    group: { id: string; title: string; items: HostItem[] },
+    session: boolean,
+    nested: boolean,
+  ) {
+    const state = session ? states.get(group.id) : undefined;
+    const Heading = nested ? 'h4' : 'h3';
+    return (
+      <div className={nested ? styles.subhead : styles.groupHead}>
+        {state && <StateDot state={state} />}
+        <Heading className={styles.groupTitle} title={group.title}>
+          {group.title}
+        </Heading>
+        <span className={styles.groupCount} aria-hidden="true">
+          {group.items.length}
+        </span>
+      </div>
+    );
+  }
+  const shown = groups.flatMap((group) => group.sections.flatMap((section) => section.items));
   const indexOf = new Map(shown.map((item, index) => [item.key, index]));
   const selected =
     items.find((item) => item.key === selectedKey) ??
@@ -148,6 +193,8 @@ export function GitView({
       key: selected?.key ?? null,
       filter,
       sessionFilter,
+      repoFilter,
+      repoFirst,
       tab: visibleTab,
       conversationFilter,
     },
@@ -166,12 +213,27 @@ export function GitView({
       );
       setFilter(saved.filter);
       setSessionFilter(saved.sessionFilter);
+      setRepoFilter(saved.repoFilter);
+      setRepoFirst(saved.repoFirst);
     },
   );
-  const chooseFilter = (next: GitFilter) => {
+  useLayoutEffect(() => {
+    rows.current?.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: 'nearest' });
+  }, [selected?.key, repoFirst, repo, chosenSession, filter]);
+  const chooseFilters = (next: GitFilter, repository: string | null, owner: string | null) => {
     setFilter(next);
-    setOpenedKey(null);
+    setRepoFilter(repository);
+    setSessionFilter(owner);
+    if (
+      !selected ||
+      (repository && repositoryId(selected) !== repository) ||
+      (owner && sourceSession(selected, sessionId) !== owner) ||
+      !filterItems([selected], next).length
+    ) {
+      setOpenedKey(null);
+    }
   };
+  const chooseFilter = (next: GitFilter) => chooseFilters(next, repo, chosenSession);
   // The row that Tab reaches: the selected one, else the first, when a filter hides it.
   const focusIndex = Math.max(
     0,
@@ -185,6 +247,11 @@ export function GitView({
       : null;
   };
 
+  useLayoutEffect(() => {
+    if (activeTarget?.url && !activeTarget.entry && selected?.key === targetKey) {
+      rows.current?.querySelector<HTMLButtonElement>('[aria-current="true"]')?.focus();
+    }
+  }, [activeTarget, selected?.key, targetKey]);
   const focusRow = (index: number) =>
     rows.current?.querySelectorAll<HTMLButtonElement>('button')[index]?.focus();
   const onRowKey = (event: KeyboardEvent, index: number) => {
@@ -206,6 +273,7 @@ export function GitView({
     if (key !== selected?.key) remember?.();
     setFilter('all');
     setSessionFilter(null);
+    setRepoFilter(null);
     setSelectedKey(key);
   };
 
@@ -217,12 +285,7 @@ export function GitView({
       className={styles.layout}
       style={{ gridTemplateColumns: `${width}px auto minmax(0, 1fr)` }}
     >
-      <nav
-        data-list-scroller
-        className={styles.list}
-        aria-label="Pull requests and issues"
-        data-part-column
-      >
+      <nav className={styles.list} aria-label="Pull requests and issues" data-part-column>
         <div
           ref={filterRow}
           className={styles.filters}
@@ -244,17 +307,53 @@ export function GitView({
             </button>
           ))}
         </div>
-        {grouped && (
-          <FilterMenu
-            label="Session"
-            title="Filter by session"
-            options={sessionOptions}
-            value={chosenSession}
-            onChange={(id) => {
-              setSessionFilter(id);
-              setOpenedKey(null);
-            }}
-          />
+        <div className={styles.menus}>
+          {multipleRepos && (
+            <FilterMenu
+              label="Repository"
+              title="Filter by repository"
+              options={repoOptions}
+              value={repo}
+              onChange={(id) => chooseFilters(filter, id, chosenSession)}
+            />
+          )}
+          {multipleSessions && (
+            <FilterMenu
+              label="Session"
+              title="Filter by session"
+              options={sessionOptions}
+              value={chosenSession}
+              onChange={(id) => chooseFilters(filter, repo, id)}
+            />
+          )}
+        </div>
+        {showRepos && showSessions && (
+          <div role="group" data-part aria-label="Group by" className={styles.grouping}>
+            Group by
+            <button aria-pressed={!repoFirst} onClick={() => setRepoFirst(false)}>
+              Session
+            </button>
+            <button aria-pressed={repoFirst} onClick={() => setRepoFirst(true)}>
+              Repository
+            </button>
+          </div>
+        )}
+        {(multipleRepos || multipleSessions || filter !== 'all') && (
+          <div className={styles.total}>
+            {shown.length} {shown.length === 1 ? 'item' : 'items'}
+            {(filter !== 'all' || repo || chosenSession) && (
+              <button
+                onClick={() => {
+                  setFilter('all');
+                  setRepoFilter(null);
+                  setSessionFilter(null);
+                  filterRow.current?.querySelector('button')?.focus();
+                }}
+              >
+                Clear filters
+              </button>
+            )}
+          </div>
         )}
         {problem && <p className={styles.problem}>{problem}</p>}
         <ErrorText error={error?.message ?? null} />
@@ -265,39 +364,34 @@ export function GitView({
               : 'Nothing here for this filter.'}
           </p>
         ) : (
-          <div ref={rows} className={styles.groups} data-part data-part-start>
+          <div ref={rows} data-list-scroller className={styles.groups} data-part data-part-start>
             {groups.map((group) => (
-              <section key={group.sessionId} aria-label={grouped ? group.title : undefined}>
-                {grouped && (
-                  <div className={styles.groupHead}>
-                    {states.has(group.sessionId) && (
-                      <StateDot state={states.get(group.sessionId)!} />
-                    )}
-                    <h3 className={styles.groupTitle}>{group.title}</h3>
-                    <span className={styles.groupCount} aria-hidden="true">
-                      {group.items.length}
-                    </span>
-                  </div>
-                )}
-                <ul className={styles.rows}>
-                  {group.items.map((item) => {
-                    const index = indexOf.get(item.key)!;
-                    return (
-                      <li key={item.key}>
-                        <ItemRow
-                          item={item}
-                          current={item.key === selected?.key}
-                          focusable={index === focusIndex}
-                          onSelect={() => {
-                            if (item.key !== selected?.key) remember?.();
-                            setSelectedKey(item.key);
-                          }}
-                          onKeyDown={(event) => onRowKey(event, index)}
-                        />
-                      </li>
-                    );
-                  })}
-                </ul>
+              <section key={group.id} aria-label={showOuter ? group.title : undefined}>
+                {showOuter && heading(group, !repoFirst, false)}
+                {group.sections.map((section) => (
+                  <section key={section.id} aria-label={showInner ? section.title : undefined}>
+                    {showInner && heading(section, repoFirst, showOuter)}
+                    <ul className={styles.rows}>
+                      {section.items.map((item) => {
+                        const index = indexOf.get(item.key)!;
+                        return (
+                          <li key={item.key}>
+                            <ItemRow
+                              item={item}
+                              current={item.key === selected?.key}
+                              focusable={index === focusIndex}
+                              onSelect={() => {
+                                if (item.key !== selected?.key) remember?.();
+                                setSelectedKey(item.key);
+                              }}
+                              onKeyDown={(event) => onRowKey(event, index)}
+                            />
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </section>
+                ))}
               </section>
             ))}
           </div>
@@ -306,6 +400,9 @@ export function GitView({
       <WidthResizer label="Item list width" width={width} bounds={LIST_WIDTH} onWidth={setWidth} />
       <div
         className={styles.main}
+        onChangeCapture={() => {
+          if (selected && !selectedKey) setSelectedKey(selected.key);
+        }}
         tabIndex={-1}
         data-main-scroller
         data-part-column
@@ -328,7 +425,9 @@ export function GitView({
             }
             sessionId={sessionId}
             source={sourceOf(selected)}
-            {...(onShowSession ? { onShowSession } : {})}
+            {...(onShowSession && titles.has(sourceSession(selected, sessionId))
+              ? { onShowSession }
+              : {})}
             threads={view?.threads ?? []}
             onOpenItem={openItem}
             initialEntryId={itemView?.entryId ?? null}
