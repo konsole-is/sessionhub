@@ -19,6 +19,7 @@ import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { sessionPlace } from './place.ts';
 import { ClearEndedDialog } from './ClearEndedDialog.tsx';
 import { StartReview } from '../reviews/StartReview.tsx';
+import { Notifications } from '../alerts/Notifications.tsx';
 import logoUrl from '../../assets/logo.svg';
 import styles from './Sidebar.module.css';
 
@@ -410,7 +411,8 @@ export function Sidebar({
     <nav ref={nav} className={styles.sidebar} style={{ width }} aria-label="Sessions">
       <div className={styles.brand}>
         <img className={styles.logo} src={logoUrl} alt="" />
-        sessionhub
+        <span className={styles.name}>sessionhub</span>
+        <Notifications />
         <button
           type="button"
           className={styles.panelButton}

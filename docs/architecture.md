@@ -132,7 +132,7 @@ The daemon decides which review feedback notifies the owner, and sends each such
 
 The main process of the app shows the alert as a desktop notification, without the sound of the system. It skips the popup and sound when the focused main window shows the alert's session and "Not while I look at this session" is on. The main window plays the chosen sound, which ships with the app. A click on the notification opens the entry in the Git tab of its session.
 
-The bell in the title bar shows the unread count. Open it to see all alerts or only unread ones. Opening the panel leaves the count alone. Use the dot beside an alert to mark it read or unread, or choose **Mark all as read**. Opening an alert from the bell or a popup marks that alert read and opens its Git entry. Reading an alert leaves the review queue alone.
+The bell at the top of the sidebar and in the floating panel shows the same unread count. Open an alert in the panel to bring the main window forward. Open it to see all alerts or only unread ones. Opening the panel leaves the count alone. Use the dot beside an alert to mark it read or unread, or choose **Mark all as read**. Opening an alert from the bell or a popup marks that alert read and opens its Git entry. Reading an alert leaves the review queue alone.
 
 The main process keeps the latest 500 alerts and their read states in `notifications.json` in the Electron profile, including alerts whose popup it skipped while the session had focus. The history survives an app restart.
 

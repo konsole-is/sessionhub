@@ -350,17 +350,22 @@ function registerIpc(connection: DaemonConnection, inbox: Inbox): void {
     channels.windowIsMaximized,
     (event) => BrowserWindow.fromWebContents(event.sender)?.isMaximized() ?? false,
   );
+  const inboxWindow = (sender: Electron.WebContents) =>
+    (sender === mainWindow?.webContents || sender === panelWindow?.webContents) &&
+    isAppPage(sender.getURL());
+  ipcMain.on(channels.openNotice, (event, id) => {
+    if (!inboxWindow(event.sender)) return;
+    const notice = inbox.list().find((n) => n.id === id);
+    if (!notice) return;
+    inbox.mark([notice.id], true);
+    const { source, title, body } = notice;
+    showMain().webContents.send(channels.alertOpen, { ...source, title, body });
+  });
   ipcMain.on(channels.inbox, (event) => {
-    if (event.sender === mainWindow?.webContents && isAppPage(event.sender.getURL()))
-      event.reply(channels.inbox, inbox.list());
+    if (inboxWindow(event.sender)) event.reply(channels.inbox, inbox.list());
   });
   ipcMain.on(channels.mark, (event, ids, read) => {
-    if (
-      event.sender === mainWindow?.webContents &&
-      isAppPage(event.sender.getURL()) &&
-      Array.isArray(ids) &&
-      typeof read === 'boolean'
-    )
+    if (inboxWindow(event.sender) && Array.isArray(ids) && typeof read === 'boolean')
       inbox.mark(ids, read);
   });
   ipcMain.on(channels.alertShownSession, (event, sessionId: string | null) => {
@@ -419,9 +424,10 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
     );
     session.defaultSession.setDevicePermissionHandler(() => false);
     installMenu();
-    const inbox = new Inbox(join(app.getPath('userData'), 'notifications.json'), (items) =>
-      mainWindow?.webContents.send(channels.inbox, items),
-    );
+    const inbox = new Inbox(join(app.getPath('userData'), 'notifications.json'), (items) => {
+      mainWindow?.webContents.send(channels.inbox, items);
+      panelWindow?.webContents.send(channels.inbox, items);
+    });
     registerIpc(connection, inbox);
     registerSpeech(speech);
     connection.on('state', (state) => broadcast(channels.connection, state));

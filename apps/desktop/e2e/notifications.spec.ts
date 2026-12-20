@@ -41,6 +41,13 @@ test('notification history and read state survive closing the desktop app', asyn
     const page = app.window;
     const button = (name: RegExp) => page.getByRole('button', { name });
     await page.getByText('Improve search', { exact: true }).first().waitFor();
+    const sidebar = page.getByRole('navigation', { name: 'Sessions' });
+    const bell = sidebar.getByRole('button', { name: 'Notifications, 2 unread' });
+    await expect(bell).toBeVisible();
+    await page.screenshot({
+      path: test.info().outputPath('sidebar.png'),
+      clip: { x: 0, y: 32, width: 280, height: 88 },
+    });
     await button(/^Notifications, 2/).click();
     const panel = page.getByRole('dialog', { name: 'Notifications' });
     await expect(panel).toBeVisible();
@@ -49,10 +56,27 @@ test('notification history and read state survive closing the desktop app', asyn
     await button(/^Unread/).click();
     await expect(panel.getByText(/sam reviewed/)).toHaveCount(0);
     await page.screenshot({ path: test.info().outputPath('unread.png') });
-    await button(/^Mark as read .*erin/).click();
-    await expect(button(/^Notifications, 1/)).toBeVisible();
     await button(/^All$/).click();
+    await button(/^Close notifications$/).click();
+    const opened = page.context().waitForEvent('page', { timeout: 5000 });
+    await button(/^Open the floating panel$/).click();
+    const floating = await opened;
+    const smallBell = floating.getByRole('button', { name: 'Notifications, 2 unread' });
+    await expect(smallBell).toBeVisible();
+    await page.screenshot({ path: test.info().outputPath('main.png') });
+    await button(/^Minimize$/).click();
+    await floating.screenshot({ path: test.info().outputPath('floating.png') });
+    await smallBell.click();
+    await expect(floating.getByText(/erin commented/)).toBeVisible();
+    await floating.screenshot({ path: test.info().outputPath('compact.png') });
+    await floating.getByRole('button', { name: /^Mark as read .*erin/ }).click();
+    await expect(button(/^Notifications, 1/)).toBeVisible();
+    await floating.getByRole('button', { name: /^acme.*session asks/ }).click();
+    await expect(page.getByText('This pull request or issue is unavailable.')).toBeVisible();
+    await button(/^Notifications, 0/).click();
     await button(/^Mark as unread .*erin/).click();
+    await button(/^Mark as unread .*session asks/).click();
+    await expect(smallBell).toBeVisible();
     await button(/^acme.*erin/).click();
     await expect(page.getByText(/This session is unavailable/)).toBeVisible();
     await button(/^Notifications, 1/).click();

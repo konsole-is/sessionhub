@@ -728,6 +728,8 @@ describe('App focus zones', () => {
     const user = userEvent.setup();
     await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
     await user.keyboard('{ArrowUp}{ArrowUp}{ArrowUp}{ArrowUp}{ArrowUp}');
+    expect(screen.getByRole('button', { name: 'Notifications, 0 unread' })).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
     expect(screen.getByRole('button', { name: 'Open the floating panel' })).toHaveFocus();
     await user.keyboard('{ArrowDown}');
     expect(screen.getByRole('button', { name: /Open a repo/ })).toHaveFocus();

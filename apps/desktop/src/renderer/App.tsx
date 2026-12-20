@@ -42,7 +42,6 @@ import { useShortcuts } from './keys/useShortcuts.ts';
 import { platform } from './platform.ts';
 import { appShortcut, focusKey, isTerminal, isTextField, stepSession } from './shortcuts.ts';
 import styles from './App.module.css';
-import { Notifications } from './features/alerts/Notifications.tsx';
 import { playAlertSound } from './features/alerts/sounds.ts';
 import type { GitTarget } from './features/git/target.ts';
 import { dialogOpen } from './components/Dialog.tsx';
@@ -485,9 +484,7 @@ export function App() {
     <FocusZonesProvider value={zones}>
       <SpeechContext value={speech}>
         <div className={styles.app}>
-          <TitleBar>
-            <Notifications visit={visit} />
-          </TitleBar>
+          <TitleBar />
           {missing && (
             <div role="status" className={styles.connection}>
               This session is unavailable.{' '}

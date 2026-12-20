@@ -10,8 +10,8 @@
   -webkit-app-region: no-drag;
 }
 .bell {
-  margin-right: 12px;
-  width: 34px;
+  flex: none;
+  width: 28px;
   height: 28px;
   display: grid;
   place-items: center;
@@ -25,8 +25,8 @@
 }
 .bell span {
   position: absolute;
-  right: -7px;
-  top: -1px;
+  right: -6px;
+  top: -4px;
   border: 2px solid var(--bg);
   border-radius: 12px;
   background: var(--accent);
@@ -37,7 +37,8 @@
 }
 .panel {
   position: fixed;
-  inset: var(--top, 66px) clamp(16px, 2.4vw, 36px) auto auto;
+  inset: var(--top, 66px) auto auto 12px;
+  font-weight: 400;
   margin: 0;
   padding: 0;
   width: min(430px, 100vw - 32px);
@@ -201,5 +202,65 @@
   }
   .panel .item {
     padding-left: 12px;
+  }
+}
+
+@media (max-width: 440px) {
+  .panel {
+    left: 4px;
+    width: calc(100vw - 8px);
+    max-height: calc(100dvh - var(--top, 50px) - 4px);
+    overflow: auto;
+  }
+  .head,
+  .filters,
+  .list {
+    flex-shrink: 0;
+  }
+  .head {
+    padding: 6px 6px 0 10px;
+  }
+  .filters {
+    padding: 0 10px;
+  }
+  .avatar {
+    display: none;
+  }
+  .panel .item {
+    padding: 8px 0 8px 10px;
+  }
+  .date {
+    padding: 8px 10px 4px;
+  }
+  .item {
+    gap: 4px;
+  }
+  .dot {
+    width: 27px;
+  }
+}
+
+@media (max-width: 440px) and (max-height: 280px) {
+  .panel {
+    top: 4px;
+    max-height: calc(100dvh - 8px);
+  }
+  .date {
+    display: none;
+  }
+  .filters button {
+    padding: 5px 0;
+  }
+}
+@media (max-width: 300px) {
+  .head {
+    gap: 4px;
+    padding: 4px 2px 0 10px;
+  }
+  .head strong {
+    font-size: 13px;
+  }
+  .head .mark {
+    font-size: 11px;
   }
 }

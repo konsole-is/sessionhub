@@ -131,6 +131,7 @@ export interface Bridge {
   speech: SpeechBridge;
   alerts: {
     onInbox(listener: (items: Notice[]) => void): () => void;
+    openNotice(id: string): void;
     mark(ids: string[], read: boolean): void;
     /** Tells the main process which session the main window shows, or null. */
     setShownSession(sessionId: string | null): void;
@@ -182,6 +183,7 @@ export const channels = {
   /** The main window tells the main process which session it shows. */
   alertShownSession: 'sessionhub:alert-shown-session',
   inbox: 'sessionhub:inbox',
+  openNotice: 'sessionhub:open-notice',
   mark: 'sessionhub:mark',
   /** The main process tells the main window to show the entry of a clicked notification. */
   alertOpen: 'sessionhub:alert-open',

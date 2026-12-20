@@ -97,6 +97,7 @@ const bridge: Bridge = {
       ipcRenderer.send(channels.inbox);
       return off;
     },
+    openNotice: (id) => ipcRenderer.send(channels.openNotice, id),
     mark: (ids, read) => ipcRenderer.send(channels.mark, ids, read),
     setShownSession: (sessionId) => ipcRenderer.send(channels.alertShownSession, sessionId),
     onOpen: (listener) => subscribe(channels.alertOpen, listener),
