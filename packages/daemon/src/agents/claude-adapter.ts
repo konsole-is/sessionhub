@@ -51,9 +51,12 @@ interface PendingTool {
   attentionKind?: 'permission' | null;
 }
 
+const TURN_BOUNDARIES_KEPT = 1000;
+
 interface SavedHooks {
   at: number;
   ids: string[];
+  boundaries?: [number, string][];
   beforeRollback?: [number, string[]][];
   toolHooks?: [number, string][];
   boundaryAt?: number;
@@ -354,9 +357,10 @@ export class ClaudeAdapter {
     const delayed = this.recovering && saved && event.at < saved.at;
     if (
       spooled &&
-      saved?.beforeRollback?.some(
-        ([at, ids]) => at === event.at && (ids.includes(hookId) || ids.includes(event.event)),
-      )
+      (saved?.boundaries?.some(([at, id]) => at === event.at && id === hookId) ||
+        saved?.beforeRollback?.some(
+          ([at, ids]) => at === event.at && (ids.includes(hookId) || ids.includes(event.event)),
+        ))
     )
       return null;
     const question = askedQuestion(payload.tool_name, payload.tool_input);
@@ -622,6 +626,8 @@ export class ClaudeAdapter {
       const ids = saved?.at === at ? saved.ids : [];
       if (!delayed && !ids.includes(hookId)) ids.push(hookId);
       const boundary = turnBoundary || endsTurn;
+      const boundaries = saved?.boundaries ?? [];
+      if (boundary) boundaries.push([event.at, hookId]);
       const tools = current?.state === 'needs_you' && this.pendingTools.get(session.id);
       const beforeRollback =
         saved?.beforeRollback?.filter(([time]) => !boundary || time >= event.at) ?? [];
@@ -638,12 +644,13 @@ export class ClaudeAdapter {
         if (tools) for (const tool of tools.values()) tool.at = Math.min(tool.at, at);
       }
       if (turnBoundary) toolHooks = delayed ? toolHooks.filter(([time]) => time >= event.at) : [];
-      if (endsTurn || request || event.event === 'PostToolUse') toolHooks.push([event.at, hookId]);
+      if (request || event.event === 'PostToolUse') toolHooks.push([event.at, hookId]);
       this.store.setValue(
         turnKey,
         JSON.stringify({
           at,
           ids,
+          boundaries: boundaries.slice(-TURN_BOUNDARIES_KEPT),
           beforeRollback: beforeRollback.length ? beforeRollback : undefined,
           toolHooks: toolHooks.length ? toolHooks : undefined,
           boundaryAt: boundary ? event.at : saved?.boundaryAt,
@@ -682,7 +689,7 @@ export class ClaudeAdapter {
     const saved = savedHooks(this.store.value(turnKey));
     if (saved) {
       const results = new Map(saved.results);
-      recordResolution(results, request, id, request.at);
+      recordResolution(results, request, id, Math.max(request.at, Date.now()));
       this.store.setValue(
         turnKey,
         JSON.stringify({ ...saved, pending: [...pending], results: [...results] }),

@@ -2725,6 +2725,24 @@ describe('daemon over its socket', () => {
     );
 
     it.each([
+      [300, 1],
+      [350, 0],
+    ] as const)(
+      'checks a Stop at %i from an earlier turn after clock rollback',
+      async (at, count) => {
+        const { hook, messages } = await recover('idle', 'claude', [{ event: 'Stop', at }], {}, [
+          { event: 'UserPromptSubmit', at: 200 },
+          { event: 'Stop', at: 300 },
+          { event: 'UserPromptSubmit', at: 400 },
+          { event: 'Stop', at: 500 },
+          { event: 'UserPromptSubmit', at: 100 },
+        ]);
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(count);
+      },
+    );
+
+    it.each([
       ['Stop', 500, false, 1],
       ['Stop', 500, true, 1],
       ['Stop', 450, true, 0],
@@ -3001,6 +3019,38 @@ describe('daemon over its socket', () => {
       });
       await waitFor(() => daemon.host.buffer(terminalId).includes('got: 1. Yes'));
     };
+
+    it.each([
+      ['Edit', -1000, 1],
+      ['Edit', 60000, 0],
+      ['other', -1000, 0],
+    ] as const)(
+      'orders a permission notice for %s at offset %i against desktop Deny',
+      async (toolId, offset, count) => {
+        const now = Date.now();
+        const { hook, messages } = await recover(
+          'working',
+          'claude',
+          [{ event: 'Notification', at: now + offset, toolId }],
+          { notification_type: 'permission_prompt' },
+          [{ event: 'PermissionRequest', at: now - 2000, toolId: 'Edit', toolName: 'Edit' }],
+          async (sessionId, terminalId) => {
+            await showPermission(terminalId);
+            expect(await client.request('sessions.answer', { sessionId, allow: false })).toBe(true);
+            await client.request(
+              'hooks.event',
+              hookEvent(
+                'PostToolUse',
+                { session_id: 'original', tool_use_id: 'background' },
+                { sessionEnv: sessionId },
+              ),
+            );
+          },
+        );
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(count);
+      },
+    );
 
     it.each([
       [100, 1],
