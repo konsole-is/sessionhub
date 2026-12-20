@@ -50,16 +50,15 @@ export function repositoryItems(items: HostItem[], artifacts: Artifact[], sessio
   const rows: RepositoryItem[] = items.map((item) => {
     const host = URL.parse(item.url)?.host;
     const repo = host ? host + '/' + item.repo.toLowerCase() : repositoryId(item);
+    const identity = repo + '#' + item.number;
     const original = linkKey(item.url);
-    const key = byUrl.has(original)
-      ? original
-      : (localLinks.get(repo + '#' + item.number) ?? original);
+    const key = byUrl.has(original) ? original : (localLinks.get(identity) ?? original);
     const records = byUrl.get(key) ?? [];
     const artifact = records[0];
     byUrl.delete(key);
 
     return {
-      key,
+      key: !artifact || localLinks.get(identity) === key ? identity : key,
       url: artifact?.url ?? item.url,
       title: (key !== original && artifact?.title) || item.title || artifact?.title || item.url,
       kind: item.kind,
@@ -78,8 +77,9 @@ export function repositoryItems(items: HostItem[], artifacts: Artifact[], sessio
     const url = artifact.url ?? '';
     const info = location(url);
     const repo = info.host + '/' + info.repo.toLowerCase();
+    const identity = repo + '#' + info.number;
     rows.push({
-      key,
+      key: localLinks.get(identity) === key ? identity : key,
       url,
       title: artifact.title || url,
       kind: artifact.kind === 'pr' ? 'pr' : 'issue',
