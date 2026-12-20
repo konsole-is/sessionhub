@@ -68,6 +68,7 @@ export function Notifications({ floating = false }: { floating?: boolean }) {
         ref={panel}
         id={id}
         popover="auto"
+        data-inbox-open={open || undefined}
         role="dialog"
         aria-label="Notifications"
         className={styles.panel}

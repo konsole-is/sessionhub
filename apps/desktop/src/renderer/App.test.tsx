@@ -13,6 +13,7 @@ import {
   defaultConfig,
   RpcError,
   type Artifact,
+  type GitView,
   type Overview,
   type Session,
   type Terminal,
@@ -2074,6 +2075,18 @@ describe('App review alerts', () => {
     });
     expect(await screen.findByText(reply.body)).toBeVisible();
     expect(alerts.mark).toHaveBeenCalledWith(['refresh'], true);
+  });
+
+  it('cancels the previous target when the next session is unavailable', async () => {
+    const git = Promise.withResolvers<GitView>();
+    const { alerts } = setup([session({ id: 's1' })], { 'git.get': () => git.promise });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    act(() => alerts.open(source, 'pending'));
+    act(() => alerts.open({ ...source, sessionId: 'gone' }, 'missing'));
+    await screen.findByText(/This session is unavailable/);
+    await act(async () => git.resolve({ items: [withReply], hosts: [], threads: [] }));
+    await screen.findByRole('button', { name: /#5.*Add widget export/ });
+    expect(alerts.mark).not.toHaveBeenCalled();
   });
 
   it('keeps a removed comment unread while a stale Git view refreshes', async () => {

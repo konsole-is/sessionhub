@@ -86,6 +86,10 @@ function closeShell(zones: ZoneRegistry) {
   if (zone) zones.elementOf(zone)?.querySelector<HTMLButtonElement>('[data-close-shell]')?.click();
 }
 
+function shortcutsBlocked() {
+  return dialogOpen() || Boolean(document.querySelector('[data-inbox-open]'));
+}
+
 export function App() {
   const connection = useConnection();
   const { data: sessions = noSessions, isFetching: loadingSessions } = useSessions();
@@ -221,7 +225,7 @@ export function App() {
     active: order,
     // The project view shows no session, so Ctrl+Tab can open the one that was open before.
     current: view === 'project' ? null : openId,
-    enabled: () => !dialogOpen(),
+    enabled: () => !shortcutsBlocked(),
     onOpen: select,
   });
 
@@ -245,7 +249,8 @@ export function App() {
     setPendingNotice(null);
     const available = sessions.some((s) => s.id === source.sessionId && s.state !== 'archived');
     setMissing(!available);
-    if (available) {
+    if (!available) setGitTarget(null);
+    else {
       setView('session');
       setSelectedId(source.sessionId);
       setTab('git');
@@ -324,7 +329,7 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       // A dialog takes the keyboard while it is open, and so does a shortcut being recorded.
-      if (dialogOpen()) return;
+      if (shortcutsBlocked()) return;
       if (event.target instanceof Element && event.target.closest('[data-key-recorder]')) return;
       const input = {
         key: event.key,
@@ -430,7 +435,7 @@ export function App() {
     // that used it can prevent it.
     const onEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
-      if (dialogOpen() || isTerminal(event.target)) return;
+      if (shortcutsBlocked() || isTerminal(event.target)) return;
       if (isTextField(event.target)) {
         if (view === 'session' && event.target === document.activeElement) {
           (event.target as HTMLElement).blur();

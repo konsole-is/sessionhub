@@ -77,6 +77,10 @@ test('notification history and read state survive closing the desktop app', asyn
     await button(/^acme.*session asks/).click();
     await expect(page.getByText('This pull request or issue is unavailable.')).toBeVisible();
     await button(/^Notifications, 1/).click();
+    await page.keyboard.press('Escape');
+    await expect(panel).toBeHidden({ timeout: 2000 });
+    await expect(page.getByText('This pull request or issue is unavailable.')).toBeVisible();
+    await button(/^Notifications, 1/).click();
     await button(/^Mark as unread .*erin/).click();
     await expect(smallBell).toBeVisible();
     await button(/^acme.*erin/).click();
