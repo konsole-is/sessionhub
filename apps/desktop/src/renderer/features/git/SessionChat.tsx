@@ -58,6 +58,7 @@ export function SessionChat({
   question,
   waitingId,
   onMessage,
+  embedded,
 }: {
   item: HostItem;
   sessionId: string;
@@ -68,6 +69,7 @@ export function SessionChat({
   /** The id that marks the entry as read, while it waits for the owner. */
   waitingId?: string | null;
   /** Called when a message to the session starts to send. */
+  embedded?: { agent: string; active: boolean };
   onMessage?: () => void;
 }) {
   const action = useAction();
@@ -89,7 +91,8 @@ export function SessionChat({
   // The note of auto-fix shows on the entry, since the owner did not write it.
   const chat = messages.filter((message) => !isAutoFixNote(message));
   const run = (perform: () => Promise<unknown>) => void action.run(perform);
-  const name = agent ?? 'the session';
+  const [dictating, setDictating] = useState(false);
+  const name = embedded?.agent ?? agent ?? 'the session';
   const canPost = (message: Message) =>
     entry.kind !== 'conflict' && !fixing && message.author === 'agent';
 
@@ -107,7 +110,7 @@ export function SessionChat({
   } | null>(null);
   if (chosen && chosen.attention !== attention)
     setChosen(chosen.sent ? { ...chosen, attention } : null);
-  const open = chosen && chosen.attention === attention ? chosen.open : needsYou;
+  const open = !!embedded || (chosen && chosen.attention === attention ? chosen.open : needsYou);
   const send = (body: string, fix: boolean) => {
     onMessage?.();
     setChosen({ open: true, attention, sent: true });
@@ -125,23 +128,25 @@ export function SessionChat({
 
   return (
     <section
-      className={styles.chat}
+      className={embedded ? undefined : styles.chat}
       data-needs-you={needsYou || undefined}
       aria-label={`With ${name}, only you see this`}
     >
-      <div className={styles.chatHead}>
-        <span className={styles.chatTitle}>With {name}</span>
-        <span className={styles.chatStatus}>{status}</span>
-        <Button
-          size="sm"
-          variant="ghost"
-          className={styles.chatToggle}
-          aria-expanded={open}
-          onClick={() => setChosen({ open: !open, attention })}
-        >
-          {open ? 'Close chat' : chat.length > 0 ? `Open chat (${chat.length})` : 'Open chat'}
-        </Button>
-      </div>
+      {!embedded && (
+        <div className={styles.chatHead}>
+          <span className={styles.chatTitle}>With {name}</span>
+          <span className={styles.chatStatus}>{status}</span>
+          <Button
+            size="sm"
+            variant="ghost"
+            className={styles.chatToggle}
+            aria-expanded={open}
+            onClick={() => setChosen({ open: !open, attention })}
+          >
+            {open ? 'Close chat' : chat.length > 0 ? `Open chat (${chat.length})` : 'Open chat'}
+          </Button>
+        </div>
+      )}
       {!open && last && (
         <p className={styles.chatPreview}>
           <span className={styles.muted}>{last.authorName}:</span> {last.body}
@@ -149,7 +154,10 @@ export function SessionChat({
       )}
       {/* Hidden, not unmounted, while closed: a request that still runs keeps its state. */}
       <div className={styles.chatBody} hidden={!open}>
-        <p className={styles.muted}>A private chat, only you see this.</p>
+        {!embedded && <p className={styles.muted}>A private chat, only you see this.</p>}
+        {embedded && ((question && asked) || (fixing && !waiting)) && (
+          <span className={styles.chatStatus}>{status}</span>
+        )}
         {question && !asked && (
           <p className={styles.chatQuestion}>
             <span className={styles.muted}>{name} asks you</span> {question}
@@ -171,33 +179,37 @@ export function SessionChat({
               : `Waiting for ${name} to answer.`}
           </p>
         )}
-        <div className={styles.entryActions}>
-          {question ? (
-            <>
+        {question && (
+          <div className={styles.entryActions}>
+            <Button
+              size="sm"
+              disabled={action.busy || dictating}
+              onClick={() => run(() => send(GO_AHEAD, true))}
+            >
+              Go ahead
+            </Button>
+            {waitingId && (
               <Button
                 size="sm"
-                disabled={action.busy}
-                onClick={() => run(() => send(GO_AHEAD, true))}
+                disabled={action.busy || dictating}
+                onClick={() =>
+                  run(() => request('git.markRead', { key: item.key, ids: [waitingId] }))
+                }
               >
-                Go ahead
+                Close without answering
               </Button>
-              {waitingId && (
-                <Button
-                  size="sm"
-                  disabled={action.busy}
-                  onClick={() =>
-                    run(() => request('git.markRead', { key: item.key, ids: [waitingId] }))
-                  }
-                >
-                  Close without answering
-                </Button>
-              )}
-            </>
-          ) : (
+            )}
+          </div>
+        )}
+        <Composer
+          secondaryAction={
+            !question &&
             !fixing && (
               <Button
                 size="sm"
-                disabled={action.busy}
+                variant="ghost"
+                title={`Ask ${name} to fix this and post the result on ${item.hostName}`}
+                disabled={action.busy || dictating}
                 onClick={() =>
                   run(async () => {
                     const sent = draft;
@@ -209,17 +221,28 @@ export function SessionChat({
                 Send to fix
               </Button>
             )
-          )}
-        </div>
-        <Composer
+          }
+          active={embedded?.active ?? open}
+          onDictating={setDictating}
+          {...(embedded
+            ? {
+                hint:
+                  question || fixing
+                    ? `Your message is private. The fix reply will be posted on ${item.hostName}.`
+                    : `Only you and ${name} can see this.`,
+                label: question ? `Answer ${name}` : fixing ? 'Add to the fix' : `Message ${name}`,
+              }
+            : {})}
           placeholder={
-            question
-              ? `Answer ${name}`
-              : fixing
-                ? `Add to the fix`
-                : entry.kind === 'conflict'
-                  ? `Message ${name} about the conflicts`
-                  : `Message ${name}`
+            embedded && !question && !fixing
+              ? `Talk to ${name} about this ${entry.kind}…`
+              : question
+                ? `Answer ${name}`
+                : fixing
+                  ? `Add to the fix`
+                  : entry.kind === 'conflict'
+                    ? `Message ${name} about the conflicts`
+                    : `Message ${name}`
           }
           value={draft}
           onChange={changeDraft}

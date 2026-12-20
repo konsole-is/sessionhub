@@ -13,7 +13,7 @@ import { bridge, request } from '../../api/bridge.ts';
 import { configQuery, keys } from '../../api/queries.ts';
 import { isLive } from '../../components/sessionState.ts';
 import { platform } from '../../platform.ts';
-import { dictationInput } from './clean-text.ts';
+import { cleanDictation, dictationInput } from './clean-text.ts';
 import { NOT_SENT_MESSAGE, NO_AGENT_MESSAGE, speechErrorMessage } from './errors.ts';
 import { nextTalk, type Holding, type TalkInput } from './push-to-talk.ts';
 import { openRecorder, type Recorder } from './recorder.ts';
@@ -38,14 +38,17 @@ export type SpeechView =
 
 export interface SpeechController {
   view: SpeechView;
-  /** The session of the run, or of the error shown. Null when idle. */
+  /** The session or draft that owns the run or error. Null when idle. */
   sessionId: string | null;
   /**
-   * Starts or stops listening. A start goes to the session called sessionId, and does nothing
+   * With onTranscript, sessionId identifies a draft that receives the cleaned text. Otherwise
+   * the text goes to the agent terminal of that session. A start does nothing
    * without one or while another run is open. Returns whether the input started or stopped a
    * run, so a keyup that did is kept from the terminal.
    */
-  talk(input: TalkInput, sessionId: string | null): boolean;
+  talk(input: TalkInput, sessionId: string | null, onTranscript?: (text: string) => void): boolean;
+  /** Discards a draft recording, including a pending transcript, if this draft owns it. */
+  cancel?(draftId: string): void;
   /** Clears an error. An error also clears by itself after 5 seconds. */
   dismiss(): void;
 }
@@ -54,6 +57,7 @@ const ERROR_MS = 5000;
 const idle: SpeechView = { phase: 'idle' };
 
 interface Run {
+  onTranscript?: (text: string) => void;
   sessionId: string;
   /** The agent terminal that the final text goes to, found when the run starts. */
   terminalId: string | null;
@@ -75,7 +79,7 @@ async function agentTerminal(sessionId: string): Promise<string | null> {
 }
 
 /**
- * Runs speech to text for the window: one run at a time. A run records the microphone, shows
+ * Runs one dictation at a time for the window. A terminal run records the microphone, shows
  * its loudness, and types the cleaned final text, without Enter, into the agent terminal of
  * the session where it started. That session gets the text also when the owner moved to
  * another one. When its agent no longer runs, nothing is typed, and the view says so.
@@ -125,9 +129,11 @@ export function useSpeechController(): SpeechController {
     async (run: Run) => {
       const speech = bridge().speech;
       try {
-        run.terminalId = await agentTerminal(run.sessionId);
-        if (run.ended) return;
-        if (!run.terminalId) return end(run, { phase: 'error', message: NO_AGENT_MESSAGE });
+        if (!run.onTranscript) {
+          run.terminalId = await agentTerminal(run.sessionId);
+          if (run.ended) return;
+          if (!run.terminalId) return end(run, { phase: 'error', message: NO_AGENT_MESSAGE });
+        }
         if (!(await speech.requestMicrophone()))
           throw new DOMException('The system refused the microphone.', 'NotAllowedError');
         if (run.ended) return;
@@ -162,8 +168,14 @@ export function useSpeechController(): SpeechController {
     [client, end, fail, showListening],
   );
 
-  const type = useCallback(
+  const deliver = useCallback(
     async (run: Run, text: string) => {
+      if (run.onTranscript) {
+        const cleaned = cleanDictation(text);
+        end(run, idle);
+        if (cleaned) run.onTranscript(cleaned);
+        return;
+      }
       run.stage = 'typing';
       const data = dictationInput(text);
       if (!data || !run.terminalId) return end(run, idle);
@@ -183,8 +195,9 @@ export function useSpeechController(): SpeechController {
   );
 
   const start = useCallback(
-    (sessionId: string) => {
+    (sessionId: string, onTranscript?: (text: string) => void) => {
       const run: Run = {
+        onTranscript,
         sessionId,
         terminalId: null,
         stage: 'starting',
@@ -217,12 +230,24 @@ export function useSpeechController(): SpeechController {
     }
   }, [end, fail, show]);
 
+  const cancel = useCallback(
+    (draftId: string) => {
+      const run = current.current;
+      if (!run?.onTranscript || run.sessionId !== draftId) return;
+      end(run, idle);
+      void bridge().speech.cancel().catch(ignore);
+    },
+    [end],
+  );
+
   const talk = useCallback(
-    (input: TalkInput, sessionId: string | null) => {
+    (input: TalkInput, sessionId: string | null, onTranscript?: (text: string) => void) => {
+      const run = current.current;
+      if (run && (run.onTranscript || onTranscript) && run.sessionId !== sessionId) return false;
       const next = nextTalk(holding.current, input);
       if (next.command === 'start' && (!sessionId || current.current)) return false;
       holding.current = next.holding;
-      if (next.command === 'start') start(sessionId!);
+      if (next.command === 'start') start(sessionId!, onTranscript);
       else if (next.command === 'stop') stop();
       return next.command !== null;
     },
@@ -237,10 +262,10 @@ export function useSpeechController(): SpeechController {
         if (event.type === 'downloading') {
           if (run.stage === 'starting') show(run, { phase: 'downloading', ...pick(event) });
         } else if (event.type === 'final') {
-          if (run.stage === 'transcribing') void type(run, event.text);
+          if (run.stage === 'transcribing') void deliver(run, event.text);
         } else fail(run, event);
       }),
-    [fail, show, type],
+    [deliver, fail, show],
   );
 
   // A window that closes leaves no microphone open and no run in the engine.
@@ -270,8 +295,8 @@ export function useSpeechController(): SpeechController {
   );
 
   return useMemo(
-    () => ({ view: state.view, sessionId: state.sessionId, talk, dismiss }),
-    [state, talk, dismiss],
+    () => ({ view: state.view, sessionId: state.sessionId, talk, cancel, dismiss }),
+    [state, talk, cancel, dismiss],
   );
 }
 

@@ -10,7 +10,7 @@ import type {
   Thread,
   WaitingEntry,
 } from '@sessionhub/protocol';
-import { RpcError } from '@sessionhub/protocol';
+import { isAutoFixNote, RpcError } from '@sessionhub/protocol';
 import { remoteUrl, repoRoot, type FetchResult } from '../git/git.ts';
 import {
   HostUnavailableError,
@@ -483,6 +483,15 @@ export class ReviewService {
         error: enabled ? reach.error : `Reading ${hostName} is turned off in Settings.`,
       };
     });
+    const comments = items.flatMap((item) => [
+      ...(item.issue?.comments ?? item.pullRequest?.comments ?? []),
+      ...(item.pullRequest?.threads.flatMap((thread) => thread.comments) ?? []),
+    ]);
+    const replies = this.store.postedAgentReplies(comments.map((comment) => comment.id));
+    for (const comment of comments) {
+      const reply = replies.get(comment.id);
+      if (reply) comment.agentLabel = agentLabel(reply.agent, reply.requestedBy);
+    }
     return { items, hosts, threads: this.askedThreads(tree, sessionId, items) };
   }
 
@@ -1275,27 +1284,22 @@ export class ReviewService {
     this.posting.add(messageId);
     const firstStart = this.uncertain.get(messageId);
     try {
+      const body = publicReply(thread, message);
       let posted: string;
       if (thread.host.entry) {
-        // A comment or a review text cannot hold replies, so the answer is a new comment
-        // that quotes it.
-        const answered = lastHostText(thread.messages, messageId);
         const ref = this.hosts.parseItemUrl(thread.host.prUrl)!;
-        posted = await host.addComment(
-          ref,
-          answered ? quoteStart(answered.authorName, answered.body, message.body) : message.body,
-        );
+        posted = await host.addComment(ref, body);
       } else {
         const earlier =
           firstStart === undefined
             ? null
             : await host.findOwnReply(
                 thread.host.threadId,
-                message.body,
+                body,
                 firstStart,
                 this.store.postedHostIds(thread.host.threadId),
               );
-        posted = earlier ?? (await host.reply(thread.host.threadId, message.body));
+        posted = earlier ?? (await host.reply(thread.host.threadId, body));
       }
       this.store.markPosted(messageId, posted);
       this.uncertain.delete(messageId);
@@ -1316,6 +1320,25 @@ export class ReviewService {
     if (!thread?.host || thread.host.entry || !host) return;
     await host.setResolved(thread.host.threadId, resolved);
   }
+}
+
+function publicReply(thread: Thread, message: Message): string {
+  // A top-level comment or review cannot hold replies, so the answer quotes it.
+  const answered = thread.host?.entry && lastHostText(thread.messages, message.id);
+  const body = answered
+    ? quoteStart(answered.authorName, answered.body, message.body)
+    : message.body;
+  if (message.author !== 'agent') return body;
+  const request = thread.messages.findLast((m) => m.id < message.id && m.author === 'you');
+  const label = agentLabel(message.authorName, request?.authorName);
+  return `[${label}]${answered ? '\n\n' : ' '}${body}`;
+}
+
+function agentLabel(agent: string, requestedBy: string | null | undefined): string {
+  const name = agent.charAt(0).toUpperCase() + agent.slice(1);
+  return requestedBy && isAutoFixNote({ author: 'you', authorName: requestedBy })
+    ? `${name} Autofix`
+    : name;
 }
 
 /** The activity line for new entries on the item `name`, which auto-fix sends when `forAgent` is true. */

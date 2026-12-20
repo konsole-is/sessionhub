@@ -20,10 +20,16 @@ function buttonState(view: SpeechView): ButtonState {
 }
 
 /**
- * The microphone button of the agent terminal of the session called sessionId. A click starts
- * listening, and the next click stops it. It shows the state of a run of that session only.
+ * The microphone button for one draft or terminal. A click starts
+ * listening, and the next click stops it. It shows the state of a run of that draft or terminal only.
  */
-export function MicButton({ sessionId }: { sessionId: string }) {
+export function MicButton({
+  sessionId,
+  onTranscript,
+}: {
+  sessionId: string;
+  onTranscript?: (text: string) => void;
+}) {
   const speech = useSpeech();
   const shortcut = useShortcuts().label('pushToTalk');
   if (!speech) return null;
@@ -33,13 +39,16 @@ export function MicButton({ sessionId }: { sessionId: string }) {
   return (
     <IconButton
       label={label}
-      title={shortcut ? `${label} (${shortcut})` : label}
+      title={shortcut && !onTranscript ? `${label} (${shortcut})` : label}
       aria-pressed={open}
       data-state={state}
       className={styles.mic}
-      // The focus stays in the terminal, so Enter sends the prompt and does not click again.
+      // Keep focus in the terminal or draft so Enter still sends the prompt.
       onMouseDown={(event) => event.preventDefault()}
-      onClick={() => void speech.talk({ kind: 'click' }, sessionId)}
+      onClick={() => {
+        if (onTranscript) speech.talk({ kind: 'click' }, sessionId, onTranscript);
+        else speech.talk({ kind: 'click' }, sessionId);
+      }}
     >
       <Icon name="mic" size={14} />
     </IconButton>

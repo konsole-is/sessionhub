@@ -1,8 +1,25 @@
-import { useRef, useState, type KeyboardEvent } from 'react';
+import {
+  useCallback,
+  createContext,
+  useContext,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import { Icon } from '../Icon.tsx';
+import { DraftSpeech } from '../../features/speech/DraftSpeech.tsx';
 import styles from './Chat.module.css';
 
+export const ComposerActiveContext = createContext(true);
+
 interface ComposerProps {
+  active?: boolean;
+  label?: string;
+  sendLabel?: string;
+  hint?: string;
+  secondaryAction?: ReactNode;
+  onDictating?: (busy: boolean) => void;
   placeholder: string;
   /**
    * Resolves when the message is sent. The text stays when it rejects. An error without a
@@ -26,6 +43,12 @@ interface ComposerProps {
 /** A message field that grows with its text. Enter sends, Shift+Enter adds a new line. */
 export function Composer({
   placeholder,
+  active = true,
+  label = placeholder,
+  sendLabel = 'Send',
+  secondaryAction,
+  hint = 'Enter to send, Shift + Enter for newline',
+  onDictating,
   onSend,
   allowEmpty = false,
   autoFocus = false,
@@ -43,7 +66,16 @@ export function Composer({
   };
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const canSend = !sending && (allowEmpty || text.trim().length > 0);
+  const visible = useContext(ComposerActiveContext);
+  const [dictating, setDictating] = useState(false);
+  const busyChanged = useCallback(
+    (busy: boolean) => {
+      setDictating(busy);
+      onDictating?.(busy);
+    },
+    [onDictating],
+  );
+  const canSend = !dictating && !sending && (allowEmpty || text.trim().length > 0);
 
   const send = async () => {
     if (!canSend) return;
@@ -71,44 +103,59 @@ export function Composer({
   };
 
   return (
-    <div className={styles.composer}>
+    <div data-composer className={styles.composer}>
       <div className={styles.field}>
         <textarea
           rows={1}
           value={text}
           placeholder={placeholder}
-          aria-label={placeholder}
+          aria-label={label}
           autoFocus={autoFocus}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={onKeyDown}
         />
-        <button
-          type="button"
-          className={styles.send}
-          aria-label="Send"
-          aria-disabled={!canSend}
-          onClick={() => void send()}
-        >
-          <Icon name="send" size={14} />
-        </button>
-        {onCancel && (
+        <div className={styles.tools}>
+          {active && visible && (
+            <DraftSpeech
+              cancelClassName={styles.cancel!}
+              onBusy={busyChanged}
+              onTranscript={(words) =>
+                setText(text + (text && !/\s$/.test(text) ? ' ' : '') + words)
+              }
+            />
+          )}
           <button
             type="button"
-            className={styles.close}
-            aria-label="Close"
-            title="Close (Esc)"
-            onClick={onCancel}
+            className={styles.send}
+            aria-label={sendLabel}
+            title={sendLabel}
+            aria-disabled={!canSend}
+            onClick={() => void send()}
           >
-            <Icon name="close" size={14} />
+            <Icon name="send" size={13} />
           </button>
-        )}
+          {onCancel && (
+            <button
+              type="button"
+              className={styles.close}
+              aria-label="Close"
+              title="Close (Esc)"
+              onClick={onCancel}
+            >
+              <Icon name="close" size={14} />
+            </button>
+          )}
+        </div>
       </div>
       <div className={styles.hint}>
         {error ? (
-          <span className={styles.error}>{error}</span>
+          <span role="alert" className={styles.error}>
+            {error}
+          </span>
         ) : (
-          'Enter to send, Shift + Enter for newline'
+          <span>{hint}</span>
         )}
+        {secondaryAction}
       </div>
     </div>
   );

@@ -1425,6 +1425,32 @@ export class Store {
     return new Set(rows.map((row) => row.host_id as string));
   }
 
+  /** Agent replies across sessions, with the owner request that preceded each reply in its copy. */
+  postedAgentReplies(
+    hostIds: string[],
+  ): Map<string, { agent: string; requestedBy: string | null }> {
+    if (!hostIds.length) return new Map();
+    const rows = this.db
+      .prepare(
+        `SELECT m.host_id, m.author_name,
+        (SELECT q.author_name FROM messages q
+         WHERE q.thread_id = m.thread_id AND q.author = 'you' AND q.id < m.id
+         ORDER BY q.at DESC, q.id DESC LIMIT 1) AS requested_by
+       FROM messages m WHERE m.author = 'agent' AND m.posted = 1
+       AND m.host_id IN (SELECT value FROM json_each(?))`,
+      )
+      .all(JSON.stringify(hostIds)) as Row[];
+    return new Map(
+      rows.map((row) => [
+        row.host_id as string,
+        {
+          agent: row.author_name as string,
+          requestedBy: str(row.requested_by),
+        },
+      ]),
+    );
+  }
+
   /** Every copy of one review thread on a code host, in every session, oldest first. */
   hostThreadCopies(hostThreadId: string): Thread[] {
     return (

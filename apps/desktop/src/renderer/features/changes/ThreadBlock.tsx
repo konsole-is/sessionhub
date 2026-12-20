@@ -6,6 +6,7 @@ import { Badge } from '../../components/Badge.tsx';
 import { Button } from '../../components/Button.tsx';
 import { Composer } from '../../components/chat/Composer.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
+import { Icon } from '../../components/Icon.tsx';
 import { MessageList } from '../../components/chat/MessageList.tsx';
 import styles from './Changes.module.css';
 import { ThreadLookContext, ViewerContext } from './threads.ts';
@@ -52,10 +53,15 @@ export function ThreadBlock({ thread, focused = false }: { thread: Thread; focus
       ? 'Reopen'
       : 'Resolve';
 
+  const kind = host ? `${host.hostName} review` : (look?.label ?? 'Comment');
+  const range = rangeLabel(thread);
   const label = (
     <>
-      <span>{host ? `${host.hostName} review` : (look?.label ?? 'Comment')}</span>
-      <span className={styles.muted}>· {rangeLabel(thread)}</span>
+      <span className={styles.threadKind}>
+        <Icon name={host ? 'file' : 'comment'} size={15} />
+        {kind}
+      </span>
+      <span>· {range}</span>
       {host?.outdated && <Badge>outdated</Badge>}
       {thread.resolved && <Badge tone="done">resolved</Badge>}
       {collapsed && <span className={styles.threadExcerpt}>{thread.messages[0]?.body}</span>}
@@ -64,15 +70,16 @@ export function ThreadBlock({ thread, focused = false }: { thread: Thread; focus
 
   return (
     // In a view with parts, a thread is a part that takes the focus itself; Tab then goes into it.
-    <div
+    <section
       id={`thread-${thread.id}`}
+      aria-label={`${kind} · ${range}`}
       className={`${styles.thread} ${focused ? styles.focused : ''}`}
-      data-resolved={thread.resolved}
+      data-collapsed={collapsed}
       data-part
       data-part-self
       tabIndex={-1}
     >
-      <div className={`${styles.threadHeader} ${collapsed ? styles.collapsedHeader : ''}`}>
+      <div className={styles.threadHeader}>
         {thread.resolved ? (
           <button
             type="button"
@@ -80,15 +87,15 @@ export function ThreadBlock({ thread, focused = false }: { thread: Thread; focus
             aria-expanded={expanded}
             onClick={() => setExpanded(!expanded)}
           >
-            <span aria-hidden="true">{expanded ? '▾' : '▸'}</span>
             {label}
+            <Icon name={expanded ? 'up' : 'chevron'} size={14} />
           </button>
         ) : (
           label
         )}
         <Button
           size="sm"
-          variant="ghost"
+          variant={thread.resolved ? 'ghost' : 'primary'}
           aria-disabled={resolve.busy}
           onClick={() =>
             void resolve.run(() =>
@@ -101,7 +108,7 @@ export function ThreadBlock({ thread, focused = false }: { thread: Thread; focus
       </div>
       <ErrorText error={resolve.error} />
       {!collapsed && (
-        <>
+        <div className={styles.threadDetail}>
           <MessageList
             messages={thread.messages}
             {...(host
@@ -134,8 +141,8 @@ export function ThreadBlock({ thread, focused = false }: { thread: Thread; focus
               request('threads.reply', { threadId: thread.id, body, sessionId: viewer })
             }
           />
-        </>
+        </div>
       )}
-    </div>
+    </section>
   );
 }

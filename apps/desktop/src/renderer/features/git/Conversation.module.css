@@ -1,4 +1,4 @@
-.preview {
+.conversation {
   container-type: inline-size;
   overflow-wrap: anywhere;
 }
@@ -33,14 +33,14 @@
 .bar button:hover {
   color: var(--text);
 }
-.preview article {
+.conversation article {
   --tone: var(--text-muted);
   border-top: 1px solid var(--border);
 }
-.preview article[data-tone='fix'] {
+.conversation article[data-tone='fix'] {
   --tone: var(--accent);
 }
-.preview article[data-tone='wait'] {
+.conversation article[data-tone='wait'] {
   --tone: var(--attention);
 }
 .row,
@@ -64,7 +64,7 @@
 .tabs button:hover {
   background: var(--surface-hover);
 }
-.preview article:has(> .detail) {
+.conversation article:has(> .detail:not([hidden])) {
   margin-block: 4px;
   border-bottom: 1px solid var(--border-strong);
   background: var(--surface);
@@ -124,14 +124,14 @@
   gap: 4px;
   color: var(--text-soft);
 }
-.preview article:not([data-tone='plain']) .subject > span {
+.conversation article:not([data-tone='plain']) .subject > span {
   color: var(--text);
   font-weight: 600;
   font-size: 14px;
 }
-.preview small,
+.conversation small,
 .meta,
-.preview aside {
+.conversation aside {
   font-size: var(--text-sm);
   color: var(--text-muted);
 }
@@ -167,111 +167,20 @@
 .meta code {
   font-size: var(--text-xs);
 }
-.preview section {
+.discussion {
   max-width: 96ch;
   margin: 14px 0;
 }
-.preview b {
+.conversation b {
   font-weight: 600;
 }
-.preview p {
+.discussion p {
   margin: 4px 0;
   color: var(--text-soft);
   line-height: 1.6;
 }
-.preview aside {
+.conversation aside {
   margin-top: 12px;
-}
-.chatBox {
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
-  padding: 5px 6px 5px 14px;
-  margin-top: 12px;
-  background: var(--bg);
-  border: 1px solid var(--border-strong);
-  border-radius: 22px;
-}
-.chatBox:focus-within {
-  border-color: var(--accent);
-}
-.chatBox textarea {
-  flex: 1;
-  field-sizing: content;
-  min-width: 0;
-  min-height: 32px;
-  max-height: 160px;
-  line-height: 20px;
-  padding: 6px 0;
-  resize: none;
-  background: transparent;
-  border: none;
-  outline: none;
-}
-.chatBox textarea::placeholder {
-  color: var(--text-muted);
-}
-.tools {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  min-width: 0;
-  max-width: 100%;
-}
-.tools button {
-  border-radius: 50%;
-}
-.tools button[aria-label='Start listening'] {
-  color: var(--text-soft);
-}
-.cancel,
-.send {
-  display: grid;
-  place-items: center;
-  padding: 0;
-  width: 32px;
-  height: 32px;
-  flex: none;
-  cursor: pointer;
-  border: 0;
-  background: var(--accent) content-box;
-  color: var(--bg);
-}
-.send {
-  padding: 5px;
-}
-.cancel,
-.send:disabled {
-  background-color: var(--border-strong);
-  color: var(--text-muted);
-}
-.send:disabled {
-  cursor: default;
-}
-.send:enabled:hover {
-  background-color: var(--accent-hover);
-}
-.hint {
-  display: block;
-  margin: 5px 16px;
-}
-.preview .outgoing {
-  width: fit-content;
-  max-width: 80%;
-  margin: 8px 0 8px auto;
-  padding: 8px 14px;
-  background: var(--accent-tint);
-  border-radius: 16px 16px 4px 16px;
-  white-space: pre-wrap;
-}
-@container (max-width:640px) {
-  .chatBox:has(.cancel) {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .tools {
-    justify-content: flex-end;
-  }
 }
 .resolution {
   margin-left: auto;
@@ -369,4 +278,10 @@
 }
 .body {
   white-space: pre-wrap;
+}
+
+.list {
+  padding: 0;
+  margin: 0;
+  list-style: none;
 }

@@ -1,36 +1,34 @@
-import { useEffect, useRef, useId, useState, type ComponentProps } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { Meta, StoryObj } from '@storybook/react-vite';
-import type {
-  GitView as View,
-  HostItem,
-  HostComment,
-  HostReviewThread,
-} from '@sessionhub/protocol';
-import { defaultConfig, isAutoFixNote } from '@sessionhub/protocol';
-import { SpeechControls } from '../speech/SpeechControls.tsx';
-import { SpeechContext, WAVE_BARS, type SpeechView } from '../speech/useSpeech.tsx';
-import { Button } from '../../components/Button.tsx';
-import { Icon } from '../../components/Icon.tsx';
-import { when } from '../../components/format.ts';
 import { keys } from '../../api/queries.ts';
+import { installStoryBridge } from '../../stories/storyBridge.ts';
+import { thread, changesView, fileContent } from '../../test/changes.ts';
+import { ChangesView } from '../changes/ChangesView.tsx';
+import {
+  type ComponentProps,
+  useEffect,
+  useRef,
+  useState,
+  useCallback,
+  type ReactNode,
+} from 'react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
+import {
+  defaultConfig,
+  type GitView as View,
+  type HostItem,
+  type Thread,
+  type HostComment,
+  type HostReviewThread,
+} from '@sessionhub/protocol';
+import {
+  SpeechContext,
+  WAVE_BARS,
+  type SpeechView,
+  type SpeechController,
+} from '../speech/useSpeech.tsx';
 import { session } from '../../stories/fixtures.ts';
 import { prItem, issueItem, pullRequestDetail } from '../../test/git.ts';
-import { askedThread, AutoFixNote } from './SessionChat.tsx';
 import { GitView } from './GitView.tsx';
-import type { Conversation } from './Conversation.tsx';
-import {
-  conversation,
-  conversationFilterLabels,
-  entryHeading,
-  filterConversation,
-  type ConversationEntry,
-  type ConversationFilter,
-} from './conversation.ts';
-import { step } from './git.ts';
-import gitStyles from './Git.module.css';
-import styles from './ConversationPreview.module.css';
-
 const at = (minute: number) => new Date().setHours(17, minute, 0, 0);
 const bot = 'copilot-pull-request-reviewer';
 const comment = (id: string, login: string, minute: number, body: string): HostComment => ({
@@ -58,7 +56,7 @@ const threads: HostReviewThread[] = [
         10,
         'After a PR is squash-merged, a later revert restoring the original merge-base tree produces no files here, allowing Done even though the revert has not landed.\nConversely, an empty commit after a merged PR can block Done when the local base is stale despite adding no work. Compare subsequent work against the tracked PR head and use that baseline for landing detection, with regressions for both cases.',
       ),
-      comment('c2', 'sourcehawk', 18, fix),
+      { ...comment('c2', 'sourcehawk', 18, '[Codex Autofix] ' + fix), agentLabel: 'Codex Autofix' },
     ],
   },
   {
@@ -112,12 +110,15 @@ const threads: HostReviewThread[] = [
         9,
         'Add a regression test for an empty commit after the pull request merges.',
       ),
-      comment(
-        't2',
-        'sourcehawk',
-        17,
-        'Added the stale base case in 01045c79. The empty commit leaves the session eligible for Done.',
-      ),
+      {
+        ...comment(
+          't2',
+          'sourcehawk',
+          17,
+          '[Codex Autofix] Added the stale base case in 01045c79. The empty commit leaves the session eligible for Done.',
+        ),
+        agentLabel: 'Codex Autofix',
+      },
     ],
   },
 ];
@@ -200,445 +201,11 @@ const item = prItem(221, {
   ],
 });
 const owner = session({ id: 's1', title: 'Session completion', agent: 'codex' });
-const agent = owner.agent === 'codex' ? 'Codex' : owner.agent;
-const filters = Object.keys(conversationFilterLabels) as ConversationFilter[];
-function groupByReview(entries: ConversationEntry[]) {
-  const groups = new Map<string, ConversationEntry[]>();
-  for (const entry of entries) {
-    if (entry.kind === 'review') groups.set(entry.id, []);
-  }
-  const roots = entries.filter((entry) => {
-    if (entry.kind !== 'thread' || !entry.thread.reviewId) return true;
-    const children = groups.get(entry.thread.reviewId);
-    if (!children) return true;
-    children.push(entry);
-    return false;
-  });
-  return roots.map((entry) => ({ entry, threads: groups.get(entry.id) ?? [] }));
-}
 
-function GroupedPanel({
-  item,
-  filter,
-  onFilter,
-  sessionId,
-  threads: chats,
-}: ComponentProps<typeof Conversation>) {
-  const [open, setOpen] = useState<string | null>(null);
-  const chooseFilter = (id: ConversationFilter) => {
-    onFilter(id);
-    setOpen(null);
-  };
-  const client = useQueryClient();
-  const [previous, setPrevious] = useState<HostItem | null>(null);
-  const entries = conversation(item);
-  const shown = new Set(filterConversation(entries, filter));
-  const update = (next: HostItem) => {
-    setPrevious(next === previous ? null : item);
-    client.setQueryData<View>(
-      keys.git(sessionId),
-      (data) =>
-        data && { ...data, items: data.items.map((row) => (row.key === next.key ? next : row)) },
-    );
-  };
-  return (
-    <div className={styles.preview}>
-      <div className={styles.bar} data-part>
-        <div className={gitStyles.filters} role="radiogroup" aria-label="Show entries">
-          {filters.map((id, index) => (
-            <button
-              type="button"
-              key={id}
-              role="radio"
-              aria-checked={filter === id}
-              tabIndex={filter === id ? 0 : -1}
-              onClick={() => chooseFilter(id)}
-              onKeyDown={(event) => {
-                const next = step(event, index, filters.length, 'ArrowLeft', 'ArrowRight');
-                if (next === null) return;
-                event.preventDefault();
-                chooseFilter(filters[next]!);
-                event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus();
-              }}
-            >
-              {id === 'waiting' ? 'Needs you' : conversationFilterLabels[id]}{' '}
-              <span className={styles.count} data-filter={id}>
-                {filterConversation(entries, id).length}
-              </span>
-            </button>
-          ))}
-        </div>
-        {previous && (
-          <Button variant="ghost" onClick={() => update(previous)}>
-            Undo
-          </Button>
-        )}
-        <span>Newest first</span>
-      </div>
-      {shown.size === 0 && <p>No entries in this view.</p>}
-      {groupByReview(entries).map(({ entry, threads }) => {
-        const count = threads.filter((child) => shown.has(child)).length;
-        const row = (current: ConversationEntry) => (
-          <Row
-            key={current.id}
-            entry={current}
-            chats={chats}
-            item={item}
-            update={update}
-            threadCount={current === entry ? count : 0}
-            visible={shown.has(current) || (current === entry && count > 0)}
-            expanded={open === current.id}
-            onOpen={() => setOpen(open === current.id ? null : current.id)}
-          />
-        );
-        if (!threads.length) return row(entry);
-        return (
-          <div
-            key={entry.id}
-            role="group"
-            aria-label={entryHeading(entry)}
-            hidden={!shown.has(entry) && count === 0}
-          >
-            {row(entry)}
-            <div className={styles.threads} hidden={count === 0}>
-              {threads.map(row)}
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-function Row({
-  chats,
-  threadCount,
-  visible,
-  expanded,
-  onOpen,
-  entry,
-  item,
-  update,
-}: {
-  chats: ComponentProps<typeof Conversation>['threads'];
-  threadCount: number;
-  visible: boolean;
-  expanded: boolean;
-  onOpen: () => void;
-  entry: ConversationEntry;
-  item: HostItem;
-  update: (next: HostItem) => void;
-}) {
-  const [panel, setPanel] = useState('');
-  const [draft, setDraft] = useState({ chat: '', reply: '' });
-  const [chat, setChat] = useState<string[]>([]);
-  const [replies, setReplies] = useState<string[]>([]);
-  const toggle = (name: string) => setPanel(panel === name ? '' : name);
-  const thread = entry.kind === 'thread' ? entry.thread : null;
-  const messages = thread?.comments ?? (entry.kind === 'comment' ? [entry.comment] : []);
-  const last = messages.at(-1);
-  const auto = entry.autoFixed;
-  const [channel, setChannel] = useState<'chat' | 'reply'>('chat');
-  const privateChat = channel === 'chat';
-  const prefix = useId();
-  const history = askedThread(chats, item, entry);
-  const privateMessages =
-    history?.messages.filter((m) => m.author !== 'host' && !isAutoFixNote(m)) ?? [];
-  const decide = (action: 'accept' | 'reopen' | 'read' | 'resolve') => {
-    const next = { ...item };
-    if (action === 'accept' || action === 'reopen')
-      next.autoFixed = item.autoFixed.filter((f) => f !== auto);
-    if (action === 'read' || (action === 'resolve' && !thread?.resolved && !entry.question))
-      next.waiting = item.waiting.filter((w) => w.id !== entry.waitingId);
-    if (action === 'reopen' && thread && last)
-      next.waiting = [
-        ...item.waiting,
-        {
-          kind: 'thread',
-          id: last.id,
-          threadId: thread.id,
-          at: last.createdAt,
-          author: last.author,
-        },
-      ];
-    if ((action === 'resolve' || action === 'reopen') && thread && item.pullRequest) {
-      next.pullRequest = {
-        ...item.pullRequest,
-        threads: item.pullRequest.threads.map((t) =>
-          t.id === thread.id ? { ...t, resolved: action === 'resolve' && !t.resolved } : t,
-        ),
-      };
-    }
-    update(next);
-    if (action !== 'resolve') onOpen();
-    setPanel('');
-  };
-  const path = thread?.path ?? '';
-  const review = entry.kind === 'review' ? entry.review : null;
-  const first = review ?? messages[0];
-  const body = first?.body.trim() || entryHeading(entry);
-  const [opening, more] = body.split(/\r\n|[\r\n]/, 2);
-  const preview = more === undefined ? opening : opening + '…';
-  const waiting = !!entry.waitingId;
-  const action = auto
-    ? 'Review fix'
-    : entry.question
-      ? `Answer ${agent}`
-      : waiting
-        ? 'Review thread'
-        : '';
-
-  const count = messages.length + replies.length;
-  return (
-    <article
-      hidden={!visible}
-      data-entry={entry.id}
-      data-tone={auto ? 'fix' : waiting ? 'wait' : 'plain'}
-    >
-      <div className={expanded && thread ? styles.threadHeader : undefined}>
-        <button
-          className={styles.row}
-          data-part
-          aria-label={expanded && thread ? `Collapse ${entryHeading(entry)}` : undefined}
-          aria-expanded={expanded}
-          onClick={() => {
-            setPanel('');
-            setChannel('chat');
-            onOpen();
-          }}
-        >
-          <span className={styles.kind}>
-            <Icon name={review ? 'pullRequest' : thread ? 'file' : 'comment'} size={15} />
-            {review ? 'Review' : thread ? 'Code thread' : 'Comment'}
-          </span>
-          {expanded && thread ? (
-            <span className={styles.threadStatus}>
-              {auto
-                ? 'Auto-fixed'
-                : waiting
-                  ? 'Needs you'
-                  : count + (count === 1 ? ' message' : ' messages')}
-            </span>
-          ) : (
-            <>
-              <span className={styles.subject}>
-                <span className={expanded && !thread ? styles.body : styles.excerpt}>
-                  {expanded && !thread ? body : preview}
-                </span>
-                <small>
-                  {thread
-                    ? path.split('/').at(-1)
-                    : review
-                      ? entryHeading(entry)
-                      : first?.author.login}
-                  {first && ' · '}
-                  {first && when(entry.at)}
-                  {threadCount > 0 &&
-                    ' · ' + threadCount + (threadCount === 1 ? ' code thread' : ' code threads')}
-                  {thread && ' · ' + count + (count === 1 ? ' message' : ' messages')}
-                  {!thread &&
-                    replies.length > 0 &&
-                    ' · ' + replies.length + (replies.length === 1 ? ' reply' : ' replies')}
-                </small>
-              </span>
-              <span className={styles.action}>
-                {auto && <b>Auto-fixed</b>}
-                {waiting && <b>Needs you</b>}
-                {expanded
-                  ? 'Collapse'
-                  : action || (thread ? (thread.resolved ? 'Resolved' : 'Open') : '')}
-              </span>
-            </>
-          )}
-          <Icon name={expanded ? 'up' : 'chevron'} size={14} />
-        </button>
-        {expanded && panel !== 'reopen' && (auto || thread || (waiting && !entry.question)) && (
-          <div className={styles.decisions}>
-            {auto && (
-              <>
-                <Button size="sm" variant="primary" onClick={() => decide('accept')}>
-                  <Icon name="check" size={13} />
-                  Accept fix
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => toggle('reopen')}>
-                  Reopen…
-                </Button>
-              </>
-            )}
-            {thread && (!auto || !thread.resolved) && (
-              <Button
-                size="sm"
-                variant={thread.resolved ? 'ghost' : 'primary'}
-                onClick={() => decide('resolve')}
-              >
-                {thread.resolved ? 'Unresolve' : 'Resolve'} on GitHub
-              </Button>
-            )}
-            {waiting && !entry.question && (
-              <Button size="sm" variant="ghost" onClick={() => decide('read')}>
-                Mark read in Sessionhub
-              </Button>
-            )}
-          </div>
-        )}
-      </div>
-      {expanded && (
-        <div className={styles.detail}>
-          {panel === 'reopen' && (
-            <aside>
-              <p>
-                {thread?.resolved
-                  ? 'Reopen this thread on GitHub and move it to Needs you?'
-                  : 'Move this discussion from Auto-fixed to Needs you?'}
-              </p>
-              <Button size="sm" variant="primary" onClick={() => decide('reopen')}>
-                {thread?.resolved ? 'Reopen and move' : 'Move to Needs you'}
-              </Button>
-              {thread?.resolved && (
-                <Button size="sm" variant="ghost" onClick={() => decide('resolve')}>
-                  Unresolve on GitHub only
-                </Button>
-              )}
-              <Button size="sm" variant="ghost" onClick={() => setPanel('')}>
-                Cancel
-              </Button>
-            </aside>
-          )}
-          {thread && (
-            <div className={styles.meta}>
-              <code>
-                {path}
-                {thread.line &&
-                  ' · ' + (thread.startLine ? thread.startLine + '–' : '') + thread.line}
-              </code>
-              <button onClick={() => toggle('changes')}>Open in Changes ↗</button>
-              <span className={styles.resolution}>
-                {thread.outdated && 'Outdated · '}
-                {thread.resolved ? 'Resolved' : 'Unresolved'} on GitHub
-              </span>
-            </div>
-          )}
-          {panel === 'changes' && (
-            <aside>Preview only · Opens the selected thread in Changes.</aside>
-          )}
-          {thread &&
-            messages.map((m) => (
-              <section key={m.id}>
-                <b>{m.author.login}</b>{' '}
-                <small>
-                  {m.author.bot && 'Bot · '}
-                  {when(m.createdAt)}
-                </small>
-                <p className={styles.body}>{m.body}</p>
-              </section>
-            ))}
-          {replies.map((reply, i) => (
-            <section key={i}>
-              <b>You</b> <small>Public reply · Preview</small>
-              <p>{reply}</p>
-            </section>
-          ))}
-          <div className={styles.tabs} role="tablist" aria-label="Reply destination">
-            {(['chat', 'reply'] as const).map((id) => (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                id={prefix + id}
-                aria-selected={channel === id}
-                aria-controls={prefix + '-composer'}
-                tabIndex={channel === id ? 0 : -1}
-                onClick={() => setChannel(id)}
-                onKeyDown={(event) => {
-                  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-                  event.preventDefault();
-                  const next =
-                    event.key === 'Home'
-                      ? 'chat'
-                      : event.key === 'End'
-                        ? 'reply'
-                        : privateChat
-                          ? 'reply'
-                          : 'chat';
-                  setChannel(next);
-                  document.getElementById(prefix + next)?.focus();
-                }}
-              >
-                <Icon name={id === 'chat' ? 'comment' : 'github'} size={14} />
-                {id === 'chat' ? `${agent} · Private` : 'GitHub · Public'}
-              </button>
-            ))}
-          </div>
-          <div
-            role="tabpanel"
-            id={prefix + '-composer'}
-            aria-labelledby={prefix + channel}
-            className={styles.composer}
-          >
-            {privateChat && (
-              <>
-                <AutoFixNote thread={history} />
-                {privateMessages.map((message) => (
-                  <p key={message.id}>
-                    <b>{message.authorName}</b> · {message.body}
-                  </p>
-                ))}
-                {entry.question &&
-                  !privateMessages.some(
-                    (m) => m.author === 'agent' && m.body === entry.question,
-                  ) && (
-                    <p>
-                      <b>{agent}</b> · {entry.question}
-                    </p>
-                  )}
-                {chat.map((text, i) => (
-                  <p className={styles.outgoing} key={i}>
-                    {text}
-                  </p>
-                ))}
-              </>
-            )}
-            <ChatBox
-              key={channel}
-              kind={entry.kind}
-              privateChat={privateChat}
-              text={draft[channel]}
-              onChange={(text) => setDraft((current) => ({ ...current, [channel]: text }))}
-              onSend={(text) => {
-                if (privateChat) {
-                  setChat([...chat, text]);
-                  if (entry.question) decide('read');
-                } else {
-                  setReplies([...replies, text]);
-                  setPanel('');
-                }
-              }}
-            />
-          </div>
-        </div>
-      )}
-    </article>
-  );
-}
-function ChatBox({
-  kind,
-  privateChat,
-  text,
-  onChange,
-  onSend,
-}: {
-  kind: ConversationEntry['kind'];
-  privateChat: boolean;
-  text: string;
-  onChange: (text: string) => void;
-  onSend: (text: string) => void;
-}) {
-  const input = useRef<HTMLTextAreaElement>(null);
+function SampleSpeech({ children }: { children: ReactNode }) {
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const transcript = useRef<((words: string) => void) | undefined>(undefined);
   const [view, setView] = useState<SpeechView>({ phase: 'idle' });
-  const busy = view.phase !== 'idle';
-  const canSend = !busy && !!text.trim();
-  const label = privateChat ? 'Send privately' : 'Reply on GitHub';
-
   useEffect(() => {
     if (view.phase !== 'listening') return;
     const start = performance.now();
@@ -661,111 +228,196 @@ function ChatBox({
   useEffect(() => {
     if (view.phase !== 'transcribing') return;
     const timer = window.setTimeout(() => {
-      const sample = privateChat
-        ? 'Please check this change and run the tests.'
-        : 'Thanks for the review. I’ll check this today.';
-      onChange(text.trimEnd() ? text.trimEnd() + ' ' + sample : sample);
+      transcript.current?.('Please check this change and run the tests.');
       setView({ phase: 'idle' });
-      input.current?.focus();
     }, 850);
     return () => window.clearTimeout(timer);
-  }, [view.phase, privateChat, text, onChange]);
-
-  const talk = () => {
-    if (view.phase === 'listening') setView({ phase: 'transcribing', levels: view.levels });
-    else if (view.phase === 'idle') setView({ phase: 'listening', levels: [], seconds: 0 });
-    else return false;
+  }, [view.phase]);
+  const talk: SpeechController['talk'] = (_, id, receive) => {
+    if (view.phase === 'listening' && id === sessionId)
+      setView({ phase: 'transcribing', levels: view.levels });
+    else if (view.phase === 'idle') {
+      setSessionId(id);
+      transcript.current = receive;
+      setView({ phase: 'listening', levels: [], seconds: 0 });
+    } else return false;
     return true;
   };
-  const cancel = () => setView({ phase: 'idle' });
+  const cancel = useCallback(
+    (id: string) => {
+      if (id === sessionId) {
+        transcript.current = undefined;
+        setView({ phase: 'idle' });
+      }
+    },
+    [sessionId],
+  );
   return (
-    <>
-      <form
-        className={styles.chatBox}
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!canSend) return;
-          onSend(text.trim());
-          onChange('');
-          input.current?.focus();
-        }}
-      >
-        <textarea
-          ref={input}
-          rows={1}
-          aria-label={privateChat ? `Private message to ${agent}` : 'Public GitHub reply'}
-          placeholder={
-            privateChat
-              ? `Talk to ${agent} about this ${kind}…`
-              : `Reply to this ${kind} on GitHub…`
-          }
-          readOnly={busy}
-          value={text}
-          onChange={(event) => onChange(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-              event.preventDefault();
-              event.currentTarget.form?.requestSubmit();
-            }
-            if (event.key === 'Escape') cancel();
-          }}
-        />
-        <div className={styles.tools}>
-          {busy && (
-            <button
-              type="button"
-              className={styles.cancel}
-              aria-label="Cancel dictation"
-              onClick={cancel}
-            >
-              <Icon name="close" />
-            </button>
-          )}
-          <SpeechContext value={{ sessionId: owner.id, view, talk, dismiss: cancel }}>
-            <SpeechControls sessionId={owner.id} />
-          </SpeechContext>
-          <button
-            type="submit"
-            className={styles.send}
-            disabled={!canSend}
-            aria-label={label}
-            title={label}
-          >
-            <Icon name="send" size={13} />
-          </button>
-        </div>
-      </form>
-      <small className={styles.hint}>
-        {busy
-          ? 'Voice preview · Sample audio and transcript'
-          : privateChat
-            ? `Only you and ${agent} can see this.`
-            : 'Everyone on the pull request can see this.'}
-      </small>
-    </>
+    <SpeechContext.Provider
+      value={{ view, sessionId, talk, cancel, dismiss: () => setView({ phase: 'idle' }) }}
+    >
+      {children}
+    </SpeechContext.Provider>
   );
 }
 
-const meta = {
-  title: 'Git/Conversation',
-  component: GitView,
-  args: {
-    sessionId: owner.id,
-    target: { key: item.key, entry: { kind: 'review', threadId: null, id: 'landing' }, nonce: 1 },
-  },
-  render: (args) => <GitView {...args} conversationPanel={GroupedPanel} />,
-  decorators: [
-    (Story) => (
-      <div style={{ height: '100vh' }}>
-        <Story />
-      </div>
-    ),
-  ],
-  parameters: {
-    bridge: {
+function Preview({
+  changes = false,
+  ...args
+}: ComponentProps<typeof GitView> & { changes?: boolean }) {
+  const client = useQueryClient();
+  const [notice, setNotice] = useState('');
+  useState(() => {
+    const git = keys.git(owner.id);
+    const update = (change: (row: HostItem) => HostItem) =>
+      client.setQueryData<View>(
+        git,
+        (view) =>
+          view && {
+            ...view,
+            items: view.items.map((row) => (row.key === item.key ? change(row) : row)),
+          },
+      );
+    const edit = (
+      row: HostItem,
+      id: string,
+      change: (t: HostReviewThread) => HostReviewThread,
+    ) => ({
+      ...row,
+      pullRequest: {
+        ...row.pullRequest!,
+        threads: row.pullRequest!.threads.map((t) => (t.id === id ? change(t) : t)),
+      },
+    });
+    let sequence = 10;
+    const addMessage = (chat: Thread, body: string) => ({
+      ...chat,
+      messages: [
+        ...chat.messages,
+        {
+          id: ++sequence,
+          threadId: chat.id,
+          author: 'you' as const,
+          authorName: 'You',
+          at: Date.now(),
+          body,
+          postedToHost: false,
+          fromTranscript: false,
+        },
+      ],
+    });
+    let discussion = thread({
+      messages: [
+        {
+          id: 1,
+          threadId: 1,
+          author: 'agent',
+          authorName: 'Codex',
+          body: 'The retry now skips completed restores.',
+          at: at(10),
+          postedToHost: false,
+          fromTranscript: false,
+        },
+      ],
+    });
+    const changeDiscussion = (next: Thread) => {
+      discussion = next;
+      client.setQueryData(keys.changes(owner.id), changesView({ threads: [discussion] }));
+      return next;
+    };
+    installStoryBridge({
       handlers: {
         'config.get': () => defaultConfig(),
         'sessions.list': () => [owner],
+        'changes.get': () => changesView({ threads: [discussion] }),
+        'files.read': () => ({ content: fileContent }),
+        'threads.resolve': ({ resolved }) => changeDiscussion({ ...discussion, resolved }),
+        'threads.reply': ({ body }) => changeDiscussion(addMessage(discussion, body)),
+        'git.markRead': ({ ids }) => {
+          update((row) => ({ ...row, waiting: row.waiting.filter((w) => !ids.includes(w.id)) }));
+          return null;
+        },
+        'git.resolve': ({ threadId, resolved }) => {
+          update((row) =>
+            edit(
+              {
+                ...row,
+                waiting: row.waiting.filter(
+                  (w) => !resolved || w.threadId !== threadId || w.question,
+                ),
+              },
+              threadId,
+              (t) => ({ ...t, resolved }),
+            ),
+          );
+          return null;
+        },
+        'git.reviewFix': ({ id, reopen }) => {
+          update((row) => {
+            const next = { ...row, autoFixed: row.autoFixed.filter((f) => f.id !== id) };
+            const source = threads.find((t) => t.comments[0]?.id === id);
+            const last = source?.comments.at(-1);
+            if (!reopen || !source || !last) return next;
+            next.waiting = [
+              ...row.waiting,
+              {
+                kind: 'thread',
+                threadId: source.id,
+                id: last.id,
+                author: last.author,
+                at: last.createdAt,
+              },
+            ];
+            return edit(next, source.id, (t) => ({ ...t, resolved: false }));
+          });
+          return null;
+        },
+        'git.reply': ({ target, body }) => {
+          const reply = {
+            ...comment(String(++sequence), 'sourcehawk', 19, body),
+            createdAt: Date.now(),
+          };
+          update((row) =>
+            target.kind === 'thread'
+              ? edit(row, target.threadId, (t) => ({ ...t, comments: [...t.comments, reply] }))
+              : {
+                  ...row,
+                  pullRequest: {
+                    ...row.pullRequest!,
+                    comments: [...row.pullRequest!.comments, reply],
+                  },
+                },
+          );
+          return null;
+        },
+        'git.ask': ({ entry, body, fix }) => {
+          const view = client.getQueryData<View>(git)!;
+          const previous = view.threads.find((t) => t.host?.threadId === entry.id);
+          const next = addMessage(
+            previous ??
+              thread({
+                id: ++sequence,
+                fix,
+                host: {
+                  host: 'github',
+                  hostName: 'GitHub',
+                  prUrl: item.url,
+                  threadId: entry.id,
+                  outdated: false,
+                },
+              }),
+            body,
+          );
+          client.setQueryData(git, {
+            ...view,
+            threads: [...view.threads.filter((t) => t !== previous), next],
+          });
+          update((row) => ({
+            ...row,
+            waiting: row.waiting.filter((w) => (w.threadId ?? w.id) !== entry.id),
+          }));
+          return next;
+        },
         'git.get': (): View => ({
           items: [
             item,
@@ -785,8 +437,51 @@ const meta = {
           ],
         }),
       },
-    },
+    });
+    return true;
+  });
+  return (
+    <SampleSpeech>
+      {changes ? (
+        <ChangesView sessionId={owner.id} focus={{ threadId: 1, nonce: 1 }} />
+      ) : (
+        <>
+          <GitView
+            {...args}
+            onOpenInChanges={() =>
+              setNotice('Preview only · Opens the selected thread in Changes.')
+            }
+          />
+          {notice && (
+            <button
+              style={{ position: 'fixed', bottom: 10, right: 10 }}
+              onClick={() => setNotice('')}
+            >
+              {notice} ×
+            </button>
+          )}
+        </>
+      )}
+    </SampleSpeech>
+  );
+}
+const meta = {
+  title: 'Git/Conversation',
+  component: GitView,
+  args: {
+    sessionId: owner.id,
+    target: { key: item.key, entry: { kind: 'review', threadId: null, id: 'landing' }, nonce: 1 },
   },
+  render: (args) => <Preview {...args} />,
+  decorators: [
+    (Story) => (
+      <div style={{ height: '100vh' }}>
+        <Story />
+      </div>
+    ),
+  ],
 } satisfies Meta<typeof GitView>;
 export default meta;
 export const FlatList: StoryObj<typeof meta> = {};
+
+export const Changes: StoryObj<typeof meta> = { render: (args) => <Preview {...args} changes /> };

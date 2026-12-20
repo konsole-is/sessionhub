@@ -25,7 +25,7 @@ export type ConversationFilter = 'all' | 'waiting' | 'autoFixed';
 
 export const conversationFilterLabels: Record<ConversationFilter, string> = {
   all: 'All',
-  waiting: 'Waits for me',
+  waiting: 'Needs you',
   autoFixed: 'Auto-fixed',
 };
 
@@ -97,10 +97,18 @@ const reviewStates: Record<HostReview['state'], string> = {
 export function entryHeading(entry: ConversationEntry): string {
   if (entry.kind === 'review')
     return `${entry.review.author.login} ${reviewStates[entry.review.state]}`;
-  if (entry.kind === 'comment') return `${entry.comment.author.login} commented`;
+  if (entry.kind === 'comment')
+    return `${entry.comment.agentLabel ?? entry.comment.author.login} commented`;
   const { path, startLine, line } = entry.thread;
   if (line === null) return path;
   return startLine !== null && startLine !== line
     ? `${path} lines ${startLine}-${line}`
     : `${path} line ${line}`;
+}
+
+export function commentBody(comment: HostComment) {
+  const prefix = '[' + comment.agentLabel + ']';
+  return comment.agentLabel && comment.body.startsWith(prefix)
+    ? comment.body.slice(prefix.length).trimStart()
+    : comment.body;
 }

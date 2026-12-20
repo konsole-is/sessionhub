@@ -1,3 +1,4 @@
+import { ComposerActiveContext } from '../../components/chat/Composer.tsx';
 import { useId, useRef, useState, type Ref } from 'react';
 import type { Session } from '@sessionhub/protocol';
 import { useGit } from '../../api/queries.ts';
@@ -227,27 +228,31 @@ export function SessionView({
         {isReview ? (
           // The review stays mounted, as Changes does, so drafts in progress survive.
           <div {...panel('review')} ref={tab === 'review' ? openPanel : undefined}>
-            {reviewOpened && (
-              <ReviewView
-                sessionId={session.id}
-                visible={tab === 'review'}
-                focus={focus}
-                onFocusHandled={onFocusHandled}
-              />
-            )}
+            <ComposerActiveContext.Provider value={tab === 'review'}>
+              {reviewOpened && (
+                <ReviewView
+                  sessionId={session.id}
+                  visible={tab === 'review'}
+                  focus={focus}
+                  onFocusHandled={onFocusHandled}
+                />
+              )}
+            </ComposerActiveContext.Provider>
           </div>
         ) : (
           <>
             {/* Changes stays mounted too, so comment drafts, the selected file and the scroll position survive. */}
             <div {...panel('changes')} ref={tab === 'changes' ? openPanel : undefined}>
-              {changesOpened && (
-                <ChangesView
-                  sessionId={session.id}
-                  focus={focus}
-                  onFocusHandled={onFocusHandled}
-                  visible={tab === 'changes'}
-                />
-              )}
+              <ComposerActiveContext.Provider value={tab === 'changes'}>
+                {changesOpened && (
+                  <ChangesView
+                    sessionId={session.id}
+                    focus={focus}
+                    onFocusHandled={onFocusHandled}
+                    visible={tab === 'changes'}
+                  />
+                )}
+              </ComposerActiveContext.Provider>
             </div>
             <div {...panel('git')} ref={tab === 'git' ? openPanel : undefined}>
               {tab === 'git' && (
