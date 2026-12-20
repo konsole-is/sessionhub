@@ -66,6 +66,7 @@ export function Phases({
         return (
           <PhaseRow
             key={key}
+            phaseKey={key}
             phase={phase}
             links={links}
             stepTitles={stepTitles}
@@ -92,12 +93,14 @@ export function phaseKeys(phases: Phase[]): string[] {
 }
 
 function PhaseRow({
+  phaseKey,
   phase,
   links,
   stepTitles,
   open,
   onToggle,
 }: {
+  phaseKey: string;
   phase: Phase;
   links: PhaseLinkContext;
   stepTitles: ReadonlyMap<string, string> | undefined;
@@ -112,7 +115,7 @@ function PhaseRow({
     </>
   );
   return (
-    <li className={styles.phase} data-state={phase.state}>
+    <li className={styles.phase} data-phase-key={phaseKey} data-state={phase.state}>
       <span className={styles.phaseMark} aria-hidden="true" />
       <div className={styles.phaseBody}>
         {items.length === 0 ? (

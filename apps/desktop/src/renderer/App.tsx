@@ -200,7 +200,8 @@ export function App() {
     view,
     sessionId: selected?.id ?? null,
     projectId: view === 'project' ? projectId : null,
-    tab: shownTabOf(tab, Boolean(selected?.review)),
+    tab,
+    visibleTab: shownTabOf(tab, Boolean(selected?.review)),
   });
   const select = useCallback(
     (sessionId: string) => {

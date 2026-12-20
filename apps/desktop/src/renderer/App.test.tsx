@@ -3753,29 +3753,62 @@ describe('Back from a phase or review', () => {
     press(back);
     await waitFor(() => expect(screen.getByRole('link', { name: pr.title })).toHaveFocus());
   });
-  it('keeps the requested Changes shortcut when the Review tab stays visible', async () => {
-    setup(
-      [
-        session(),
-        session({
-          id: 's2',
-          title: 'Review app',
-          review: { slug: 'acme/api', number: 7, title: 'Renew', author: 'sam' },
+  it('returns to the originating phase when the same file appears twice', async () => {
+    setup([session()], {
+      'overview.get': () =>
+        overviewOf({
+          status: {
+            summary: 'Working',
+            diagram: null,
+            at: 1,
+            phases: ['First', 'Second'].map((title) => ({
+              title,
+              state: 'doing' as const,
+              links: [{ kind: 'file' as const, path: 'index.ts' }],
+            })),
+          },
         }),
-      ],
-      {
-        'reviews.get': () => reviewView(),
-        'reviews.readFile': () => ({ content: fileContent }),
-        'git.get': () => ({ items: [], hosts: [], threads: [] }),
-      },
-    );
+      'changes.get': () => changesView(),
+      'files.read': () => ({ content: fileContent }),
+    });
     const user = userEvent.setup();
-    await user.click(await screen.findByRole('tab', { name: 'Git' }));
-    const list = within(screen.getByRole('navigation', { name: 'Sessions' }));
-    await user.click(list.getByRole('button', { name: /Renew/ }));
-    await screen.findByRole('tab', { name: 'Review', selected: true });
-    press({ code: 'Digit3', key: '3', ctrlKey: true });
-    await user.click(list.getByRole('button', { name: /Add retries/ }));
-    expect(screen.getByRole('tab', { name: 'Changes', selected: true })).toBeInTheDocument();
+    const links = () => screen.getAllByRole('link', { name: 'index.ts' });
+    await screen.findAllByRole('link', { name: 'index.ts' });
+    await user.click(links()[1]!);
+    (await screen.findByRole('tab', { name: 'Changes', selected: true })).focus();
+    press(back);
+    await waitFor(() => expect(links()[1]).toHaveFocus());
   });
+
+  it.each(['Git', 'Changes'])(
+    'keeps the requested %s tab through a Review round trip',
+    async (requested) => {
+      setup(
+        [
+          session(),
+          session({
+            id: 's2',
+            title: 'Review app',
+            review: { slug: 'acme/api', number: 7, title: 'Renew', author: 'sam' },
+          }),
+        ],
+        {
+          'reviews.get': () => reviewView(),
+          'reviews.readFile': () => ({ content: fileContent }),
+          'git.get': () => ({ items: [], hosts: [], threads: [] }),
+        },
+      );
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('tab', { name: 'Git' }));
+      const list = within(screen.getByRole('navigation', { name: 'Sessions' }));
+      await user.click(list.getByRole('button', { name: /Renew/ }));
+      await screen.findByRole('tab', { name: 'Review', selected: true });
+      if (requested === 'Changes') press({ code: 'Digit3', key: '3', ctrlKey: true });
+      await user.click(screen.getByRole('tab', { name: 'Overview' }));
+      press(back);
+      expect(screen.getByRole('tab', { name: 'Review', selected: true })).toBeInTheDocument();
+      await user.click(list.getByRole('button', { name: /Add retries/ }));
+      expect(screen.getByRole('tab', { name: requested, selected: true })).toBeInTheDocument();
+    },
+  );
 });

@@ -23,6 +23,7 @@ type Route = {
   sessionId: string | null;
   projectId: string | null;
   tab: Tab;
+  visibleTab: Tab;
 };
 type Detail =
   | {
@@ -64,6 +65,41 @@ const listScroller = () =>
 const sideScroller = () =>
   document.querySelector<HTMLElement>('[data-session-side] > section:not([hidden] *)');
 const scroller = () => document.querySelector<HTMLElement>('[data-main-scroller]:not([hidden] *)');
+function controlKey(el: HTMLElement) {
+  return {
+    tag: el.tagName,
+    title: el.getAttribute('title'),
+    href: el.getAttribute('href'),
+    label: el.getAttribute('aria-label'),
+    text: el.matches('[data-entry],[data-reply],[data-session-id],[data-file-key]')
+      ? undefined
+      : el.textContent?.slice(0, 200),
+    nav: el.closest('nav')?.getAttribute('aria-label'),
+    session: el.dataset.sessionId,
+    file: el.dataset.fileKey,
+    reply: el.dataset.reply,
+    step: el.closest('[data-step-id]')?.getAttribute('data-step-id'),
+    entry: el.closest('[data-entry]')?.getAttribute('data-entry'),
+    artifact: el.closest('[data-artifact]')?.getAttribute('data-artifact'),
+    side: !!el.closest('[data-session-side]'),
+    phase: el.closest('[data-phase-key]')?.getAttribute('data-phase-key'),
+  };
+}
+
+function matchingControls(key: ReturnType<typeof controlKey>) {
+  const expected = JSON.stringify(key);
+  return Array.from(document.querySelectorAll<HTMLElement>(controls)).filter(
+    (el) =>
+      el.tagName === key.tag &&
+      el.dataset.sessionId === key.session &&
+      el.dataset.fileKey === key.file &&
+      el.getAttribute('title') === key.title &&
+      el.getAttribute('aria-label') === key.label &&
+      !el.closest('[hidden]') &&
+      JSON.stringify(controlKey(el)) === expected,
+  );
+}
+
 function capturePosition() {
   const focused = document.activeElement;
   // Clicks focus the destination before its handler runs. Keep the row or tab we are leaving.
@@ -72,26 +108,12 @@ function capturePosition() {
     list?.querySelector('[aria-selected="true"],[aria-current="true"],[aria-current="page"]') ??
     focused;
   const control =
-    active instanceof HTMLElement && active.matches(controls)
-      ? {
-          tag: active.tagName,
-          title: active.getAttribute('title'),
-          href: active.getAttribute('href'),
-          label: active.getAttribute('aria-label'),
-          text: active.textContent?.slice(0, 200),
-          nav: active.closest('nav')?.getAttribute('aria-label'),
-          session: active.dataset.sessionId,
-          file: active.dataset.fileKey,
-          reply: active.dataset.reply,
-          step: active.closest('[data-step-id]')?.getAttribute('data-step-id'),
-          entry: active.closest('[data-entry]')?.getAttribute('data-entry'),
-          artifact: active.closest('[data-artifact]')?.getAttribute('data-artifact'),
-          side: !!active.closest('[data-session-side]'),
-        }
-      : null;
+    active instanceof HTMLElement && active.matches(controls) ? controlKey(active) : null;
+  const occurrence = control ? matchingControls(control).findIndex((el) => el === active) : 0;
   const panel = scroller();
   return {
     control,
+    occurrence,
     listTop: listScroller()?.scrollTop,
     sideTop: sideScroller()?.scrollTop,
     top: panel?.scrollTop,
@@ -102,34 +124,12 @@ function capturePosition() {
 type Entry = { route: Route; detail: Detail | null; position: ReturnType<typeof capturePosition> };
 
 function restorePosition(
-  { control, top, left, sideTop, listTop }: Entry['position'],
+  { control, occurrence, top, left, sideTop, listTop }: Entry['position'],
   fallbackAllowed: boolean,
 ) {
   if (dialogOrInboxOpen()) return true;
   const panel = scroller();
-  const target =
-    control &&
-    Array.from(document.querySelectorAll<HTMLElement>(controls)).find(
-      (el) =>
-        !el.closest('[hidden]') &&
-        el.tagName === control.tag &&
-        el.closest('[data-step-id]')?.getAttribute('data-step-id') === control.step &&
-        el.dataset.sessionId === control.session &&
-        el.dataset.reply === control.reply &&
-        el.dataset.fileKey === control.file &&
-        el.closest('[data-entry]')?.getAttribute('data-entry') === control.entry &&
-        el.closest('[data-artifact]')?.getAttribute('data-artifact') === control.artifact &&
-        !!el.closest('[data-session-side]') === control.side &&
-        el.getAttribute('title') === control.title &&
-        el.getAttribute('href') === control.href &&
-        el.getAttribute('aria-label') === control.label &&
-        el.closest('nav')?.getAttribute('aria-label') === control.nav &&
-        (control.session ||
-          control.file ||
-          control.reply ||
-          (control.entry && el.matches('[data-entry]')) ||
-          el.textContent?.slice(0, 200) === control.text),
-    );
+  const target = control ? matchingControls(control)[occurrence] : undefined;
   const fallback =
     panel ?? document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
   if (target || fallbackAllowed) (target || fallback)?.focus({ preventScroll: true });
@@ -155,7 +155,7 @@ function samePlace(entry: Entry, route: Route, detail: Detail | null) {
     entry.route.view === route.view &&
     entry.route.sessionId === route.sessionId &&
     entry.route.projectId === route.projectId &&
-    entry.route.tab === route.tab &&
+    entry.route.visibleTab === route.visibleTab &&
     JSON.stringify(entry.detail) === JSON.stringify(detail)
   );
 }
