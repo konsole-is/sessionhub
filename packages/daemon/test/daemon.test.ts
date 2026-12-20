@@ -2974,6 +2974,37 @@ describe('daemon over its socket', () => {
     };
 
     it.each([
+      [100, 1],
+      [150, 0],
+    ] as const)(
+      'checks a replayed anonymous request at %i after desktop Allow and tool completion',
+      async (at, count) => {
+        const request = { event: 'PermissionRequest', at: 100, toolName: 'Edit' };
+        const { hook, messages } = await recover(
+          'working',
+          'claude',
+          [{ ...request, at }],
+          {},
+          [request],
+          async (sessionId, terminalId) => {
+            await showPermission(terminalId);
+            expect(await client.request('sessions.answer', { sessionId, allow: true })).toBe(true);
+            await client.request(
+              'hooks.event',
+              hookEvent(
+                'PostToolUse',
+                { session_id: 'original', tool_name: 'Edit' },
+                { sessionEnv: sessionId, at: 200 },
+              ),
+            );
+          },
+        );
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(count);
+      },
+    );
+
+    it.each([
       [undefined, 'idle'],
       ['Edit', 'idle'],
       ['other', 'needs_you'],

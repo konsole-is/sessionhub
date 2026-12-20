@@ -668,7 +668,8 @@ export class ClaudeAdapter {
 
   recordPermissionAnswer(session: SessionRecord, allow: boolean): boolean {
     const pending = this.pendingTools.get(session.id);
-    if (!pending || allow) return this.hasMultiplePendingTools(session.id);
+    if (!pending) return false;
+    if (allow && this.hasMultiplePendingTools(session.id)) return true;
     const displayed = [...pending].find(([, tool]) => tool.displayed);
     if (!displayed) return pending.size > 0;
     const [id, request] = displayed;
