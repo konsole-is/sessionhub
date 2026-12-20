@@ -364,6 +364,13 @@ export class ClaudeAdapter {
     const session = this.resolveSession(event, payload);
     if (!session) return null;
     if (
+      !session.outside &&
+      !session.hooksSeen &&
+      event.event === 'Notification' &&
+      payload.notification_type === 'auth_success'
+    )
+      return null;
+    if (
       spooled &&
       !recovering &&
       !session.outside &&

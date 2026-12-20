@@ -10,6 +10,7 @@ import {
 } from '@sessionhub/protocol';
 import { FakeCodeHost, prRead } from '../../test/fake-code-host.ts';
 import { memoryStore, quietNotifier, reviewRecord, sessionRecord } from '../../test/helpers.ts';
+import { ClaudeAdapter } from '../agents/claude-adapter.ts';
 import { HostRegistry } from '../hosts/registry.ts';
 import { SessionService } from '../sessions/session-service.ts';
 import { ThreadService } from '../sessions/thread-service.ts';
@@ -178,6 +179,45 @@ describe('AutoFix', () => {
     await autoFix.run();
     expect(typed()).toBe('');
     store.updateSession('A', { needsReopen: false });
+    await autoFix.run();
+    await autoFix.run();
+    expect(typed().match(/Rename it\./g)).toHaveLength(1);
+  });
+
+  it('holds feedback through authentication until Claude resumes the conversation', async () => {
+    const { autoFix, settings, add, typed, store, notifier } = await setup();
+    settings.reviews.autoFix = true;
+    settings.reviews.sendWhen = 'now';
+    await autoFix.run();
+    store.updateSession('A', { hooksSeen: false, agentSessionId: 'original' });
+    const adapter = new ClaudeAdapter({
+      store,
+      notifier,
+      savedCopiesDir: '/nowhere',
+      agentProcessRunning: () => true,
+      agentShellPid: () => 123,
+    });
+    const hook = {
+      agent: 'claude',
+      sessionEnv: 'A',
+      configDir: null,
+      ancestors: [456, 123],
+      ancestorNames: ['claude', 'bash'],
+      at: Date.now(),
+    };
+    await add(comment('IC_new', 'erin', 'Rename it.'));
+    adapter.handle({
+      ...hook,
+      event: 'Notification',
+      payload: { session_id: 'original', notification_type: 'auth_success' },
+    });
+    await autoFix.run();
+    expect(typed()).toBe('');
+    adapter.handle({
+      ...hook,
+      event: 'SessionStart',
+      payload: { session_id: 'resumed', source: 'resume' },
+    });
     await autoFix.run();
     await autoFix.run();
     expect(typed().match(/Rename it\./g)).toHaveLength(1);

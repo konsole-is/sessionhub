@@ -3840,6 +3840,17 @@ describe('daemon over its socket', () => {
       expect(daemon.sessions.get(session.id)).toMatchObject({ state, ...wait });
       await client.request(
         'hooks.event',
+        hookEvent(
+          'Notification',
+          { session_id: 'original', notification_type: 'auth_success' },
+          { sessionEnv: session.id },
+        ),
+      );
+      const signingIn = daemon.sessions.get(session.id);
+      expect(ciDelivery(signingIn, 'failed', 'now')).toBe('keep');
+      expect(ciDelivery(signingIn, 'passed', 'idle')).toBe('keep');
+      await client.request(
+        'hooks.event',
         hookEvent('SessionStart', { session_id: 'original' }, { sessionEnv: session.id }),
       );
       expect(daemon.sessions.get(session.id)).toMatchObject({ state, ...wait, hooksSeen: true });
