@@ -1165,6 +1165,34 @@ describe('collectTranscriptReplies', () => {
     expect(collectTranscriptReplies(store, codex)).toBe(0);
   });
 
+  it.each(['private', 'fix'])(
+    'collects both terminal answers once when the %s answer arrives first',
+    (first) => {
+      const { store, session, threads, write, last } = setupThreads(1);
+      const id = threads[0]!;
+      store.updateThread(id, { fix: true });
+      const privateId = store.addMessage({
+        threadId: id,
+        author: 'you',
+        authorName: 'You',
+        body: 'Why?',
+        privateReplyPending: true,
+        at: Date.parse('2026-12-13T10:00:40Z'),
+      });
+      for (const comment of first === 'private' ? [-privateId, id] : [id, -privateId]) {
+        const body = comment < 0 ? 'Private answer' : 'Fix report';
+        write([
+          user('10:01:00', `[sessionhub comment ${comment} · f0.go line 1]\nQuestion`),
+          agent('10:02:00', body),
+        ]);
+        expect(collectTranscriptReplies(store, session)).toBe(1);
+        expect(last(id).body).toBe(body);
+        expect(collectTranscriptReplies(store, session)).toBe(0);
+      }
+      expect(store.requestsAwaitingAgent(session.id)).toEqual([]);
+    },
+  );
+
   it('matches a private prompt to the original thread in the transcript', () => {
     const { store, session, threads, write, last } = setupThreads(1);
     const id = threads[0]!;

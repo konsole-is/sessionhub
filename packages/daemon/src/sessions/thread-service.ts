@@ -110,7 +110,10 @@ export class ThreadService {
   private readonly notifier: Notifier;
 
   // A new fix can supersede an answer while it posts. Private messages never do.
-  private readonly posting = new Map<number, { pending: number; owner: number | null }>();
+  private readonly posting = new Map<
+    number,
+    { pending: number; posted: number; attempts: number; resolving: boolean }
+  >();
 
   constructor(options: ThreadServiceOptions) {
     this.store = options.store;
@@ -151,24 +154,20 @@ export class ThreadService {
    * code host thread the reply goes to a copy of the thread in the session with the id
    * viewerId or in one of its descendant sessions, and the result is that copy. Without
    * viewerId, the session of the thread is the viewer. The thread must be in the session
-   * with the id viewerId or in one of its descendants. A resolved code host thread is
-   * first reopened on its host, and when the host refuses, nothing reaches the session.
+   * with the id viewerId or in one of its descendants. Replies on code host threads stay private.
    */
   async reply(threadId: number, body: string, viewerId?: string): Promise<Thread> {
     await this.sessions.refreshAgents();
     const target = this.replyTarget(threadId, viewerId);
     const thread = this.get(target);
     this.checkReply(thread, body);
-    // The next poll copies the resolved mark from the code host, which would close it here again.
-    if (thread.host && this.copiesOf(thread).some((copy) => copy.resolved))
-      await this.reviews.setResolved(target, false);
     const host = thread.host;
     const key = host && this.reviews.keyOf(host.prUrl);
     return this.store.transaction(() => {
-      if (!host || !key) return this.addAndSend(target, body);
-      this.store.openDiscussion(key, host.threadId, Date.now());
-      const reply = this.addAndSend(target, body, PRIVATE_DISCUSSION, 'reopen');
-      this.reviews.touch(key);
+      if (!host) return this.addAndSend(target, body);
+      if (key) this.store.openDiscussion(key, host.threadId, Date.now());
+      const reply = this.addAndSend(target, body, PRIVATE_DISCUSSION, 'private');
+      if (key) this.reviews.touch(key);
       return reply;
     });
   }
@@ -403,7 +402,9 @@ export class ThreadService {
     if (commentId < 0 && message?.author !== 'you')
       throw new RpcError(`no private message ${commentId}`, 'not_found');
     const thread = this.get(message?.threadId ?? commentId);
-    const request = thread.messages.findLast((m) => m.author === 'you' && m.quoteId === undefined);
+    const request = thread.messages.findLast(
+      (m) => m.author === 'you' && m.privateReplyPending === undefined,
+    );
     const quote = message
       ? thread.messages.find((m) => m.id === message.quoteId)
       : lastHostText(thread.messages, request?.id);
@@ -503,7 +504,7 @@ export class ThreadService {
     threadId: number,
     body: string,
     instruction?: string,
-    mode: 'private' | 'reopen' | 'fix' | 'local' = 'local',
+    mode: 'private' | 'fix' | 'local' = 'local',
   ): Thread {
     const thread = this.get(threadId);
     const edits = thread.host?.entry === 'comment' || thread.host?.entry === 'review';
@@ -513,13 +514,13 @@ export class ThreadService {
         ? lastHostText(thread.messages)
         : thread.messages.findLast((message) => message.author === 'host');
     this.checkReply(thread, body);
-    const privateReply = mode === 'private' || mode === 'reopen';
+    const privateReply = mode === 'private';
     const messageId = this.store.addMessage({
       threadId,
       author: 'you',
       authorName: 'You',
       body: body.trim() || 'Look at this review comment.',
-      privateReplyPending: privateReply,
+      ...(privateReply ? { privateReplyPending: true } : {}),
       quoteId: privateReply ? reviewer?.id : undefined,
     });
     const text = formatComment(
@@ -590,35 +591,53 @@ export class ThreadService {
     }
     if (thread.fix && host) {
       // A request that the owner sends while the answer posts starts a fix of its own.
-      const posting = this.posting.get(threadId) ?? { pending: 0, owner: null };
+      const posting = this.posting.get(threadId) ?? {
+        pending: 0,
+        posted: 0,
+        attempts: 0,
+        resolving: false,
+      };
       if (resolve) {
         posting.pending++;
         this.posting.set(threadId, posting);
       }
-      const newer = () => this.posting.get(threadId) !== posting;
+      const current = () => this.posting.get(threadId) === posting;
+      let completed = false;
       try {
         if (entry !== 'conflict') await this.reviews.postReply(replyId);
-        if (resolve && !newer() && posting.owner === null) posting.owner = replyId;
-        if (posting.owner === replyId && !entry) {
-          await this.resolve(threadId, true);
-          // A request that came while the thread resolved found it open, so it opens again.
-          if (newer()) await this.resolve(threadId, false);
-        }
+        if (resolve && current()) posting.posted++;
       } catch (error) {
         answer = `Reply recorded, but ${host.hostName} refused it: ${(error as Error).message}. The owner can post it from sessionhub.`;
       }
+      if (resolve && current() && !posting.resolving && posting.attempts < posting.posted) {
+        posting.resolving = true;
+        while (current() && posting.attempts < posting.posted) {
+          posting.attempts++;
+          try {
+            if (!entry) await this.resolve(threadId, true);
+            completed = true;
+            break;
+          } catch (error) {
+            if (posting.attempts === posting.posted)
+              answer = `Reply posted, but ${host.hostName} could not resolve the thread: ${(error as Error).message}.`;
+          }
+        }
+        posting.resolving = false;
+        // A request that came while the thread resolved found it open, so it opens again.
+        if (completed && !entry && !current()) await this.resolve(threadId, false);
+      }
       if (resolve) posting.pending--;
-      if (resolve && !newer() && (posting.owner === replyId || posting.pending === 0)) {
+      if (resolve && current() && (completed || posting.pending === 0)) {
         this.posting.delete(threadId);
-        if (key) {
+        if (completed && key) {
           this.reviews.recordFix(
             key,
             entry === 'conflict' ? 'conflict' : host.threadId,
             entry ? null : host.threadId,
             entry === 'comment' ? quote?.at : undefined,
           );
-          this.store.updateThread(threadId, { fix: false });
         }
+        if (completed || posting.posted === 0) this.store.updateThread(threadId, { fix: false });
       }
     }
     this.changed(sessionId);

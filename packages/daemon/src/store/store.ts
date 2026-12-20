@@ -1430,7 +1430,7 @@ export class Store {
         input.fromTranscript ? 1 : 0,
         input.hostId ?? null,
         input.quoteId ?? null,
-        input.privateReplyPending ? 1 : null,
+        input.privateReplyPending === undefined ? null : Number(input.privateReplyPending),
       );
     return Number(result?.id ?? 0);
   }
@@ -1446,7 +1446,11 @@ export class Store {
             'UPDATE messages SET private_reply_pending = 0 WHERE thread_id = ? AND id = ? AND private_reply_pending = 1',
           )
           .run(reply.threadId, -commentId);
-      return this.addMessage({ ...reply, author: 'agent' });
+      return this.addMessage({
+        ...reply,
+        author: 'agent',
+        ...(commentId < 0 ? { privateReplyPending: false } : {}),
+      });
     });
   }
 
@@ -1531,13 +1535,14 @@ export class Store {
   }
 
   requestsAwaitingAgent(sessionId: string): Message[] {
-    return this.threadsOf(sessionId).flatMap(({ messages, resolved }) =>
-      messages.filter(
-        (message, index) =>
-          message.privateReplyPending ??
-          (!resolved && index === messages.length - 1 && message.author === 'you'),
-      ),
-    );
+    return this.threadsOf(sessionId).flatMap(({ messages, resolved }) => {
+      const publicMessage = messages.findLast(
+        (m) => m.author !== 'host' && m.privateReplyPending === undefined,
+      );
+      return messages.filter(
+        (m) => m.privateReplyPending || (!resolved && m === publicMessage && m.author === 'you'),
+      );
+    });
   }
 
   private toThread(row: Row): Thread {

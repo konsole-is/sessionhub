@@ -116,7 +116,9 @@ function setup(sessions: Array<{ id: string; parentId?: string }>, copies: strin
         if (query.includes('addComment'))
           return { addComment: { commentEdge: { node: { id: 'IC_posted' } } } };
         if (query.includes('addPullRequestReviewThreadReply'))
-          return { addPullRequestReviewThreadReply: { comment: { id: 'C_posted' } } };
+          return {
+            addPullRequestReviewThreadReply: { comment: { id: `C_posted_${queries.length}` } },
+          };
         return {};
       }),
     ]),
@@ -710,41 +712,22 @@ describe('ThreadService.reply on a GitHub review thread', () => {
     );
   });
 
-  it('opens every copy of a resolved thread again, so the view shows it open', async () => {
-    const { store, threads, copyOf, reopen, view } = setup(
+  it('sends a private clarification from Changes without reopening any resolved copy', async () => {
+    const { store, threads, copyOf, reopen, queries, github, authorsIn, host } = setup(
       [{ id: 'A' }, { id: 'B', parentId: 'A' }],
       ['A', 'B'],
     );
     for (const id of ['A', 'B']) store.updateThread(copyOf[id]!, { resolved: true });
     reopen('B');
-    await threads.reply(copyOf['A']!, 'Look again', 'A');
-    for (const id of ['A', 'B']) expect(store.getThread(copyOf[id]!)!.resolved).toBe(false);
-    expect((await view('A')).map((thread) => thread.resolved)).toEqual([false]);
-  });
-
-  it('reopens a resolved thread on GitHub too, so the next poll keeps it open', async () => {
-    const { store, threads, copyOf, reopen, queries, mutations } = setup([{ id: 'A' }], ['A']);
-    store.updateThread(copyOf['A']!, { resolved: true });
-    reopen('A');
-    await threads.reply(copyOf['A']!, 'Look again', 'A');
-    expect(queries.map((query) => query.match(/(\w+)\(input/)?.[1])).toEqual([
-      'unresolveReviewThread',
-    ]);
-    expect(mutations).toEqual([{ thread: 'T1' }]);
-  });
-
-  it('sends nothing when GitHub refuses to reopen the thread', async () => {
-    const { store, threads, copyOf, reopen, authorsIn, host, github } = setup([{ id: 'A' }], ['A']);
-    store.updateThread(copyOf['A']!, { resolved: true });
-    reopen('A');
     github.refuse = true;
-    await expect(threads.reply(copyOf['A']!, 'Look again', 'A')).rejects.toThrow('GitHub refused');
-    expect(authorsIn('A')).toEqual(['host']);
-    expect(host.written).toEqual([]);
-    expect(store.getThread(copyOf['A']!)!.resolved).toBe(true);
+    await threads.reply(copyOf['A']!, 'Why this change?', 'A');
+    expect(queries).toEqual([]);
+    expect(authorsIn('B')).toEqual(['host', 'you']);
+    expect(host.written[0]![1]).toContain('sessionhub comment -');
+    for (const id of ['A', 'B']) expect(store.getThread(copyOf[id]!)!.resolved).toBe(true);
   });
 
-  it('refuses an empty reply before it reopens the thread on GitHub', async () => {
+  it('rejects an empty follow-up without touching GitHub', async () => {
     const { store, threads, copyOf, reopen, queries } = setup([{ id: 'A' }], ['A']);
     store.addMessage({ threadId: copyOf['A']!, author: 'you', authorName: 'You', body: 'Why?' });
     store.updateThread(copyOf['A']!, { resolved: true });
@@ -1129,6 +1112,41 @@ describe('ThreadService.ask from the Git tab', () => {
     },
   );
 
+  it.each(['before', 'after'])(
+    'retries a failed resolution when another completion posts %s the failure',
+    async (order) => {
+      const { threads, reopen, store, reviews, operations } = withItem([{ id: 'A' }], ['A']);
+      reopen('A');
+      const thread = await threads.ask({
+        key: KEY,
+        sessionId: 'A',
+        entry: { kind: 'thread', id: 'T1' },
+        body: '',
+        fix: true,
+      });
+      const gate = Promise.withResolvers<void>();
+      const resolve = vi.spyOn(reviews, 'setResolved').mockReturnValueOnce(gate.promise);
+      const first = threads.agentReply('A', thread.id, 'Renamed.', true);
+      await vi.waitFor(() => expect(resolve).toHaveBeenCalledTimes(1));
+      const finish = async () => {
+        expect(await threads.agentReply('A', thread.id, 'Also verified.', true)).toBe(
+          'Reply recorded.',
+        );
+      };
+      if (order === 'before') await finish();
+      gate.reject(new Error('Resolution failed'));
+      const result = await first;
+      if (order === 'after') {
+        expect(result).toContain('Resolution failed');
+        expect(store.getThread(thread.id)?.fix).toBe(true);
+        await finish();
+      }
+      expect(resolve).toHaveBeenCalledTimes(2);
+      expect(operations().filter((op) => op === 'resolveReviewThread')).toHaveLength(1);
+      expect(store.getThread(thread.id)).toMatchObject({ fix: false, resolved: true });
+    },
+  );
+
   it('keeps the host resolved when two completion reports overlap', async () => {
     const { threads, reopen, github, store, queries } = withItem([{ id: 'A' }], ['A']);
     reopen('A');
@@ -1185,21 +1203,25 @@ describe('ThreadService.ask from the Git tab', () => {
     expect(queries.at(-1)).toContain('unresolveReviewThread');
   });
 
-  it('tells the session when the code host refuses the reply, and keeps it to post later', async () => {
-    const { threads, reopen, github, store } = withItem([{ id: 'A' }], ['A']);
-    reopen('A');
-    const thread = await threads.ask({
-      key: KEY,
-      sessionId: 'A',
-      entry: { kind: 'thread', id: 'T1' },
-      body: 'Fix it',
-      fix: true,
-    });
-    github.refuse = true;
-    expect(await threads.agentReply('A', thread.id, 'Renamed it.', false)).toMatch(
-      /GitHub refused it: GitHub refused\. The owner can post it from sessionhub\./,
-    );
-    const reply = store.getThread(thread.id)!.messages.at(-1)!;
-    expect(reply).toMatchObject({ author: 'agent', postedToHost: false });
-  });
+  it.each([true, false])(
+    'keeps a refused reply for manual posting (resolved %s)',
+    async (resolved) => {
+      const { threads, reopen, github, store } = withItem([{ id: 'A' }], ['A']);
+      reopen('A');
+      const thread = await threads.ask({
+        key: KEY,
+        sessionId: 'A',
+        entry: { kind: 'thread', id: 'T1' },
+        body: 'Fix it',
+        fix: true,
+      });
+      github.refuse = true;
+      expect(await threads.agentReply('A', thread.id, 'Renamed it.', resolved)).toMatch(
+        /GitHub refused it: GitHub refused\. The owner can post it from sessionhub\./,
+      );
+      expect(store.getThread(thread.id)?.fix).toBe(!resolved);
+      const reply = store.getThread(thread.id)!.messages.at(-1)!;
+      expect(reply).toMatchObject({ author: 'agent', postedToHost: false });
+    },
+  );
 });
