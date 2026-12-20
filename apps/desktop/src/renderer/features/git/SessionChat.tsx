@@ -80,7 +80,9 @@ export function SessionChat({
     latestDraft.current = next;
     setDraft(next);
   };
-  const waiting = messages.at(-1)?.author === 'you' && (discussion || !thread?.resolved);
+  const waiting =
+    messages.some((m) => m.privateReplyPending) ||
+    (messages.at(-1)?.author === 'you' && (discussion || !thread?.resolved));
   const canFix = entry.kind !== 'conflict' || item.pullRequest?.mergeable === 'conflicting';
   // The note of auto-fix shows on the entry, since the owner did not write it.
   const chat = messages.filter((message) => !isAutoFixNote(message));

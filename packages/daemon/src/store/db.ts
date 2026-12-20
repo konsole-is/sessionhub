@@ -351,6 +351,7 @@ const migrations: string[] = [
   );`,
   `ALTER TABLE sessions ADD COLUMN uses_codex INTEGER;`,
   `ALTER TABLE messages ADD COLUMN quote_id INTEGER;
+  ALTER TABLE messages ADD COLUMN private_reply_pending INTEGER;
   CREATE TABLE host_discussions (
     key TEXT NOT NULL,
     ref TEXT NOT NULL,

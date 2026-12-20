@@ -803,6 +803,16 @@ describe('The private chat with the session', () => {
       expect(within(chat).getByRole('textbox', { name: 'Message Claude' })).toBeInTheDocument();
     });
 
+    it('keeps waiting for the private answer after a public fix report', async () => {
+      const thread = askedThread();
+      const messages = thread.messages.map((m) =>
+        m.author === 'you' ? { ...m, privateReplyPending: true } : m,
+      );
+      show(waits(), {}, vi.fn(), [{ ...thread, resolved: true, fix: false, messages }]);
+      await openConversation();
+      expect(screen.getByText('Waiting for Claude to answer.')).toBeInTheDocument();
+    });
+
     it('marks the question in the chat as waiting, and offers no Mark as read', async () => {
       show(waits(), {}, vi.fn(), [askedThread()]);
       await openConversation();

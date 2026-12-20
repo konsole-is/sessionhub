@@ -110,7 +110,7 @@ export class ThreadService {
   private readonly notifier: Notifier;
 
   // A new fix can supersede an answer while it posts. Private messages never do.
-  private readonly posting = new Map<number, number>();
+  private readonly posting = new Map<number, { pending: number; owner: number | null }>();
 
   constructor(options: ThreadServiceOptions) {
     this.store = options.store;
@@ -429,9 +429,8 @@ export class ThreadService {
     const session = this.sessions.get(sessionId);
     const name = agentName(session.agent);
     this.store.transaction(() => {
-      this.store.addMessage({
+      this.store.addAgentReply(commentId, {
         threadId,
-        author: 'agent',
         authorName: name,
         body: question,
         quoteId: quote?.id,
@@ -520,6 +519,7 @@ export class ThreadService {
       author: 'you',
       authorName: 'You',
       body: body.trim() || 'Look at this review comment.',
+      privateReplyPending: privateReply,
       quoteId: privateReply ? reviewer?.id : undefined,
     });
     const text = formatComment(
@@ -563,9 +563,8 @@ export class ThreadService {
       throw new RpcError(`comment ${threadId} belongs to another session`, 'invalid');
     const session = this.sessions.get(sessionId);
     const name = agentName(session.agent);
-    const replyId = this.store.addMessage({
+    const replyId = this.store.addAgentReply(commentId, {
       threadId,
-      author: 'agent',
       authorName: name,
       body: text,
       quoteId: quote?.id,
@@ -591,11 +590,16 @@ export class ThreadService {
     }
     if (thread.fix && host) {
       // A request that the owner sends while the answer posts starts a fix of its own.
-      if (resolve && !this.posting.has(threadId)) this.posting.set(threadId, replyId);
-      const newer = () => this.posting.get(threadId) !== replyId;
+      const posting = this.posting.get(threadId) ?? { pending: 0, owner: null };
+      if (resolve) {
+        posting.pending++;
+        this.posting.set(threadId, posting);
+      }
+      const newer = () => this.posting.get(threadId) !== posting;
       try {
         if (entry !== 'conflict') await this.reviews.postReply(replyId);
-        if (resolve && !entry && !newer()) {
+        if (resolve && !newer() && posting.owner === null) posting.owner = replyId;
+        if (posting.owner === replyId && !entry) {
           await this.resolve(threadId, true);
           // A request that came while the thread resolved found it open, so it opens again.
           if (newer()) await this.resolve(threadId, false);
@@ -603,7 +607,8 @@ export class ThreadService {
       } catch (error) {
         answer = `Reply recorded, but ${host.hostName} refused it: ${(error as Error).message}. The owner can post it from sessionhub.`;
       }
-      if (resolve && !newer()) {
+      if (resolve) posting.pending--;
+      if (resolve && !newer() && (posting.owner === replyId || posting.pending === 0)) {
         this.posting.delete(threadId);
         if (key) {
           this.reviews.recordFix(

@@ -806,6 +806,7 @@ export interface Message {
   postedToHost: boolean;
   /** The host revision that a private question or an agent reply refers to. */
   quoteId?: number;
+  privateReplyPending?: boolean;
   /** The reply came from the agent's transcript, not from reply_to_comment. */
   fromTranscript: boolean;
 }

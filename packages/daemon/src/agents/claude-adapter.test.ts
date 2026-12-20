@@ -1168,13 +1168,38 @@ describe('collectTranscriptReplies', () => {
   it('matches a private prompt to the original thread in the transcript', () => {
     const { store, session, threads, write, last } = setupThreads(1);
     const id = threads[0]!;
+    const request = store.addMessage({
+      threadId: id,
+      author: 'you',
+      authorName: 'You',
+      body: 'Why?',
+      privateReplyPending: true,
+      at: Date.parse('2026-12-13T10:00:40Z'),
+    });
+    const other = store.addMessage({
+      threadId: id,
+      author: 'you',
+      authorName: 'You',
+      body: 'How?',
+      privateReplyPending: true,
+      at: Date.parse('2026-12-13T10:01:10Z'),
+    });
+    store.addMessage({
+      threadId: id,
+      author: 'agent',
+      authorName: 'Claude',
+      body: 'Fixed.',
+      at: Date.parse('2026-12-13T10:01:30Z'),
+    });
     store.updateThread(id, { resolved: true });
     write([
-      user('10:01:00', `[sessionhub comment -${id} · f0.go line 1]\nWhy?`),
+      user('10:01:00', `[sessionhub comment -${request} · f0.go line 1]\nWhy?`),
       agent('10:02:00', 'An explanation.'),
     ]);
     expect(collectTranscriptReplies(store, session)).toBe(1);
     expect(last(id)).toMatchObject({ body: 'An explanation.', fromTranscript: true });
+    expect(store.requestsAwaitingAgent(session.id).map((m) => m.id)).toEqual([other]);
+    expect(collectTranscriptReplies(store, session)).toBe(0);
   });
 
   it('adds the agent answer to the comment that the turn answered, marked as from the transcript', () => {
@@ -1247,6 +1272,8 @@ describe('collectTranscriptReplies', () => {
     adapter.handle(hook('Stop', {}, { sessionEnv: 'hosted' }));
     expect(changed).toHaveBeenCalledWith('changes', 'hosted');
     expect(changed).toHaveBeenCalledWith('changes', 'parent');
+    expect(changed).toHaveBeenCalledWith('git', 'hosted');
+    expect(changed).toHaveBeenCalledWith('git', 'parent');
   });
 
   it('skips text that Claude Code adds itself when it looks for the last prompt', () => {

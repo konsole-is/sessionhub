@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { isFromOwner, type HookEventParams } from '@sessionhub/protocol';
 import { readRegularFile } from '../fs/regular-file.ts';
 import { isBarePullRequestUrl, parsePullRequestUrl, pullRequestUrlsIn } from '../hosts/links.ts';
-import { changesChanged, overviewChanged, type Notifier } from '../notifier.ts';
+import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../notifier.ts';
 import { makePrivateDir } from '../private-dir.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { findArtifactLinks, flattenToText } from './artifact-links.ts';
@@ -427,8 +427,10 @@ export class ClaudeAdapter {
         const current = this.store.getSession(session.id)!;
         const turn = this.turnComments.get(session.id) ?? null;
         this.turnComments.delete(session.id);
-        if (collectTranscriptReplies(this.store, current, turn, event.agent) > 0)
+        if (collectTranscriptReplies(this.store, current, turn, event.agent) > 0) {
           changesChanged(this.notifier, this.store, session.id);
+          gitChanged(this.notifier, this.store, session.id);
+        }
         break;
       }
       case 'Interrupt':
@@ -726,7 +728,7 @@ export function collectTranscriptReplies(
   agent = session.usesCodex ? 'codex' : session.agent,
 ): number {
   if (!session.transcriptPath) return 0;
-  const waiting = store.threadsAwaitingAgent(session.id);
+  const waiting = store.requestsAwaitingAgent(session.id);
   if (waiting.length === 0) return 0;
   const entries = transcriptEntries(session.transcriptPath, undefined, agent);
   const last = entries.findLastIndex((entry) => entry.role === 'user');
@@ -738,12 +740,10 @@ export function collectTranscriptReplies(
   });
   if (turn) reached.set(turn.commentId, { at: turn.at, from: 0, during: false });
   let answers = 0;
-  for (const thread of waiting) {
-    const lastMessage = thread.messages.at(-1)!;
-    const commentId = reached.has(-lastMessage.id) ? -lastMessage.id : thread.id;
-    if (thread.resolved && commentId > 0) continue;
+  for (const request of waiting) {
+    const commentId = request.privateReplyPending ? -request.id : request.threadId;
     const comment = reached.get(commentId);
-    const asked = lastMessage.at;
+    const asked = request.at;
     // The agent did not see a later message of the thread that still waits.
     if (!comment || comment.at < asked) continue;
     // The text after a comment that came during the turn can be about the prompt of the turn.
@@ -757,14 +757,13 @@ export function collectTranscriptReplies(
           (!comment.during || names.test(entry.text)),
       );
     if (!answer) continue;
-    store.addMessage({
-      threadId: thread.id,
-      author: 'agent',
+    store.addAgentReply(commentId, {
+      threadId: request.threadId,
       authorName: agent === 'codex' ? 'Codex' : 'Claude',
       body: answer.text,
       at: answer.at,
       fromTranscript: true,
-      quoteId: lastMessage.quoteId,
+      quoteId: request.quoteId,
     });
     answers += 1;
   }

@@ -391,6 +391,9 @@ function toMessage(row: Row): Message {
     body: row.body as string,
     at: row.at as number,
     postedToHost: row.posted === 1,
+    ...(typeof row.private_reply_pending === 'number'
+      ? { privateReplyPending: row.private_reply_pending === 1 }
+      : {}),
     ...(typeof row.quote_id === 'number' ? { quoteId: row.quote_id } : {}),
     fromTranscript: row.from_transcript === 1,
   };
@@ -1405,11 +1408,12 @@ export class Store {
     fromTranscript?: boolean;
     hostId?: string | null;
     quoteId?: number | undefined;
+    privateReplyPending?: boolean;
   }): number {
     const result = this.db
       .prepare(
-        `INSERT INTO messages (thread_id, author, author_name, body, at, posted, from_transcript, host_id, quote_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO messages (thread_id, author, author_name, body, at, posted, from_transcript, host_id, quote_id, private_reply_pending)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (thread_id, host_id) DO UPDATE
            SET body = excluded.body, author_name = excluded.author_name
            WHERE messages.author = 'host' AND excluded.author = 'host'
@@ -1426,8 +1430,24 @@ export class Store {
         input.fromTranscript ? 1 : 0,
         input.hostId ?? null,
         input.quoteId ?? null,
+        input.privateReplyPending ? 1 : null,
       );
     return Number(result?.id ?? 0);
+  }
+
+  addAgentReply(
+    commentId: number,
+    reply: Omit<Parameters<Store['addMessage']>[0], 'author'>,
+  ): number {
+    return this.transaction(() => {
+      if (commentId < 0)
+        this.db
+          .prepare(
+            'UPDATE messages SET private_reply_pending = 0 WHERE thread_id = ? AND id = ? AND private_reply_pending = 1',
+          )
+          .run(reply.threadId, -commentId);
+      return this.addMessage({ ...reply, author: 'agent' });
+    });
   }
 
   /**
@@ -1510,12 +1530,14 @@ export class Store {
     return new Map(rows.map((row) => [row.id as number, row.written_at as string]));
   }
 
-  /** Threads whose last message is from the owner and still waits for the agent. */
-  threadsAwaitingAgent(sessionId: string): Thread[] {
-    return this.threadsOf(sessionId).filter((thread) => {
-      const last = thread.messages.at(-1);
-      return last?.author === 'you';
-    });
+  requestsAwaitingAgent(sessionId: string): Message[] {
+    return this.threadsOf(sessionId).flatMap(({ messages, resolved }) =>
+      messages.filter(
+        (message, index) =>
+          message.privateReplyPending ??
+          (!resolved && index === messages.length - 1 && message.author === 'you'),
+      ),
+    );
   }
 
   private toThread(row: Row): Thread {

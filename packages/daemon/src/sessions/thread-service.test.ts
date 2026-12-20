@@ -921,8 +921,10 @@ describe('ThreadService.ask from the Git tab', () => {
         await finish();
       } else {
         await finish();
+        expect(store.getMessage(-ids[1]!)?.privateReplyPending).toBe(true);
         await answer();
       }
+      expect(store.getMessage(-ids[1]!)?.privateReplyPending).toBe(false);
       const replies = store.getThread(thread.id)!.messages.filter((m) => m.author === 'agent');
       expect(replies.filter((m) => m.postedToHost).map((m) => m.body)).toEqual(['Fixed.']);
       expect(reviews.gitView('A').items[0]!.waiting).toContainEqual(
@@ -1091,6 +1093,41 @@ describe('ThreadService.ask from the Git tab', () => {
     await answered;
     expect(store.getThread(thread.id)).toMatchObject({ fix: true, resolved: false });
   });
+
+  it.each(['before', 'after'])(
+    'resolves once when the first post fails %s the second succeeds',
+    async (order) => {
+      const { threads, reopen, github, store, operations } = withItem([{ id: 'A' }], ['A']);
+      reopen('A');
+      const thread = await threads.ask({
+        key: KEY,
+        sessionId: 'A',
+        entry: { kind: 'thread', id: 'T1' },
+        body: '',
+        fix: true,
+      });
+      const gate = Promise.withResolvers<void>();
+      github.hold = gate.promise;
+      const first = threads.agentReply('A', thread.id, 'Renamed.', true);
+      const success = Promise.withResolvers<void>();
+      github.hold = success.promise;
+      const second = threads.agentReply('A', thread.id, 'Also verified.', true);
+      github.hold = null;
+      if (order === 'after') {
+        success.resolve();
+        await second;
+      }
+      gate.reject(new Error('Post failed'));
+      expect(await first).toContain('Post failed');
+      if (order === 'before') {
+        expect(store.getThread(thread.id)?.fix).toBe(true);
+        success.resolve();
+        await second;
+      }
+      expect(operations().filter((op) => op === 'resolveReviewThread')).toHaveLength(1);
+      expect(store.getThread(thread.id)).toMatchObject({ fix: false, resolved: true });
+    },
+  );
 
   it('keeps the host resolved when two completion reports overlap', async () => {
     const { threads, reopen, github, store, queries } = withItem([{ id: 'A' }], ['A']);
