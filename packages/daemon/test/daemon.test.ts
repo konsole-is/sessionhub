@@ -256,12 +256,14 @@ describe('daemon over its socket', () => {
     );
     const { artifacts } = await client.request('overview.get', { sessionId });
     const { id } = artifacts.find((a) => a.savedCopy)!;
+    rmSync(file);
+    const linked = process.platform === 'win32' ? file.toUpperCase().replaceAll('\\', '/') : file;
     await client.request('mcp.call', {
       caller: { sessionEnv: sessionId, parentPid: 0 },
       tool: 'report_status',
       args: {
         summary: 'Ready',
-        phases: [{ title: 'Proposal', state: 'done', links: [file, join(repo, 'proposal.md')] }],
+        phases: [{ title: 'Proposal', state: 'done', links: [linked, join(repo, 'proposal.md')] }],
       },
     });
     const overview = await client.request('overview.get', { sessionId });
@@ -269,7 +271,6 @@ describe('daemon over its socket', () => {
       { kind: 'artifact', artifactId: id },
       { kind: 'file', path: join(repo, 'proposal.md') },
     ]);
-    writeFileSync(file, 'changed');
     expect(await client.request('artifacts.readCopy', { sessionId, id })).toEqual({
       content: '# Proposal',
     });
