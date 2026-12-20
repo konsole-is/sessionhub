@@ -1361,6 +1361,27 @@ describe('end_turn done', () => {
     expect(store.getSession('a')!.done).toBeNull();
   });
 
+  it('refuses Done if a commit moves staged changes into history during the check', async () => {
+    const { store, tools } = setup();
+    const { dir, git } = testRepo();
+    git(dir, 'checkout', '-qb', 'feat/a');
+    writeFileSync(join(dir, 'base.txt'), 'changed\n');
+    git(dir, 'add', 'base.txt');
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    const changes = tools['changes'];
+    const compare = changes.committedWork.bind(changes);
+    vi.spyOn(changes, 'committedWork').mockImplementationOnce(async (...args) => {
+      const result = await compare(...args);
+      git(dir, 'commit', '-qm', 'change');
+      return result;
+    });
+    const left_out = [{ item: 'Publish', reason: 'Local work only', refers_to: dir }];
+    await expect(tools.call(caller, 'end_turn', { ...report, left_out })).rejects.toThrow(
+      'committed changes',
+    );
+    expect(store.getSession('a')!.done).toBeNull();
+  });
+
   it('refuses done for committed changes until they land on the base branch', async () => {
     const { store, tools } = setup();
     const { dir, git } = committedWork();

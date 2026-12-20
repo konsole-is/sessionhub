@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ChangesService } from '../changes/changes-service.ts';
-import { gitRecords, uncommittedFilesOrFail } from '../git/git.ts';
+import { gitRecords, headCommit, uncommittedFilesOrFail } from '../git/git.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { isBelow, realPath } from '../fs/folders.ts';
 import type { PullRequestHead } from '../hosts/code-host.ts';
@@ -55,14 +55,16 @@ export async function findDoneBlockers(
   const folders = [...seen];
   const roots = new Set(gitRoots);
   const results = await inBatches(folders, async (root) => {
-    const committed =
-      roots.has(root) && !session.review
-        ? await changes
-            .committedWork(session.id, root, await states)
-            .catch(() => 'unverified' as const)
-        : 'clear';
+    const checkCommits = roots.has(root) && !session.review;
+    const before = checkCommits ? await headCommit(root) : null;
+    const committed = checkCommits
+      ? await changes
+          .committedWork(session.id, root, await states)
+          .catch(() => 'unverified' as const)
+      : 'clear';
     if (committed !== 'clear' && committed !== 'no-head') return { committed };
     const files = await uncommittedFilesOrFail(root, GIT_TIMEOUT_MS).catch(() => null);
+    if (checkCommits && before !== (await headCommit(root))) return { committed: 'unverified' };
     return { files, committed };
   });
   const items: Item[] = missing.map((dir) => ({
@@ -76,7 +78,8 @@ export async function findDoneBlockers(
       items.push({
         key: root,
         why: `sessionhub could not check committed changes in ${root}.`,
-        requiredAction: 'Fix the Git error and retry, or use waiting_for "nothing" for Idle.',
+        requiredAction:
+          'Retry when Git can verify the commits, or use waiting_for "nothing" for Idle.',
         open: true,
       });
     else if (result?.committed === 'unknown-base')
