@@ -469,10 +469,6 @@ export class ClaudeAdapter {
             .activityShown(session.id, [], 0)
             .some((message) => message.at === event.at && message.text === text);
         if (!recorded) this.store.addOwnerMessage(session.id, text, event.at);
-        // A replayed message from before the request does not end it.
-        const asked = this.store.artifactRequest(session.id);
-        if (asked && (!spooled || event.at >= asked.at))
-          this.store.endArtifactRequest(session.id, asked.id);
       }
     }
     if (delayed && (event.event === 'UserPromptSubmit' || endsTurn)) {

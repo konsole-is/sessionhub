@@ -704,33 +704,23 @@ describe('ClaudeAdapter', () => {
     expect(store.getSession('hosted')!.state).toBe('idle');
   });
 
-  it('ends the request to look at artifacts on a message that the owner sent after it', () => {
-    const { store, adapter } = setup();
-    store.insertSession(sessionRecord({ id: 'hosted' }));
-    store.setArtifactRequest('hosted', [1], null);
-    const prompt = (text: string, at: number, spooled: boolean) =>
+  it.each([false, true])(
+    'keeps the artifact request after an owner message (spooled=%s)',
+    (spooled) => {
+      const { store, adapter } = setup();
+      store.insertSession(sessionRecord({ id: 'hosted' }));
+      store.setArtifactRequest('hosted', [1], 'Check this.');
+      const asked = store.artifactRequest('hosted')!;
       adapter.handle(
-        { ...hook('UserPromptSubmit', { prompt: text }, { sessionEnv: 'hosted' }), at },
+        {
+          ...hook('UserPromptSubmit', { prompt: 'Looks good' }, { sessionEnv: 'hosted' }),
+          at: asked.at + 1,
+        },
         spooled,
       );
-    const now = Date.now();
-    prompt('<task-notification>', now + 1, false);
-    prompt('Sent before the request', now - 60_000, true);
-    expect(store.artifactRequest('hosted')).not.toBeNull();
-    prompt('Looks good', now + 2, true);
-    expect(store.artifactRequest('hosted')).toBeNull();
-  });
-
-  it('ends the request on a live message, also when the clock moved back since the request', () => {
-    const { store, adapter } = setup();
-    store.insertSession(sessionRecord({ id: 'hosted' }));
-    store.setArtifactRequest('hosted', [1], null);
-    adapter.handle({
-      ...hook('UserPromptSubmit', { prompt: 'Looks good' }, { sessionEnv: 'hosted' }),
-      at: Date.now() - 60_000,
-    });
-    expect(store.artifactRequest('hosted')).toBeNull();
-  });
+      expect(store.artifactRequest('hosted')).toEqual(asked);
+    },
+  );
 
   it.each([-100, 100])(
     'records a delayed owner prompt once at offset %i from an artifact request',
@@ -749,7 +739,7 @@ describe('ClaudeAdapter', () => {
       adapter.handle(prompt, true, true);
       adapter.handle(prompt, true, true);
       expect(store.getSession('hosted')!.state).toBe('idle');
-      expect(store.artifactRequest('hosted')).toEqual(offset > 0 ? null : asked);
+      expect(store.artifactRequest('hosted')).toEqual(asked);
       expect(store.activityShown('hosted', [], 0)).toMatchObject([
         { text: 'Looks good', at: prompt.at },
       ]);

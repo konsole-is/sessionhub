@@ -429,7 +429,7 @@ export const toolDescriptions: Record<ToolName, string> = {
   add_artifact:
     'List a pull request, issue, document, preview or other result in the overview. Register each missing preview URL or file you invite the owner to try. To request review now, follow with show_artifacts.',
   show_artifacts:
-    'Open the artifact list and highlight the items you ask the owner to review now, including previews to try or compare. Register any missing URLs or files with add_artifact first. Before ending the turn, call show_artifacts once for the whole set, starting point first, with a short note on what to check. For more than ten items, show ten at a time and wait for a reply between groups. Skip incidental links and work that can wait. A new call replaces the request before it, and the next message of the owner ends it.',
+    'Open the artifact list and highlight the items you ask the owner to review now, including previews to try or compare. Register any missing URLs or files with add_artifact first. Before ending the turn, call show_artifacts once for the whole set, starting point first, with a short note on what to check. For more than ten items, show ten at a time and wait for a reply between groups. Skip incidental links and work that can wait. The request stays visible until the owner marks it as read or a new call replaces it.',
   reply_to_comment: 'Answer a comment that starts with [sessionhub comment N ...].',
   propose_review_comments:
     'Only in a review session: propose review comments on lines of the pull request. The owner accepts, edits or rejects each one before it goes out. The lines of a comment must be in one hunk of the diff of the pull request, on the new side.',
