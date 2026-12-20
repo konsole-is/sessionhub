@@ -71,6 +71,28 @@ describe('ProjectView', () => {
     ).toEqual([expect.stringContaining('sessionhub'), expect.stringContaining('sessionhub-site')]);
   });
 
+  it.each([
+    ['Pull requests', 71, 'Export API', 's1'],
+    ['Issues', 73, 'Export (Sam)', 's2'],
+  ] as const)('opens the linked session from the %s filter', async (filter, number, title, id) => {
+    const { user, onOpenSession } = show({
+      'projects.get': () => heldPlan(),
+      'sessions.list': () => sessions,
+      'git.get': ({ sessionId }) => ({
+        items: sessionId === 's1' ? [prItem(71)] : [issueItem(73, { ownerSessionId: 's2' })],
+        hosts: [],
+        threads: [],
+      }),
+    });
+    const panel = within(await screen.findByRole('region', { name: 'Repositories' }));
+    await user.click(await panel.findByRole('button', { name: filter }));
+    expect(await panel.findByRole('link', { name: new RegExp('#' + number) })).toBeVisible();
+    const session = await panel.findByRole('button', { name: 'Open session ' + title });
+    expect(panel.getByText('Session ·')).toBeVisible();
+    await user.click(session);
+    expect(onOpenSession).toHaveBeenCalledWith(id);
+  });
+
   it('offers only the sessions of the project in the assign menu', async () => {
     show({ 'projects.get': () => heldPlan() });
     const menu = await screen.findByRole('combobox', { name: 'Session of "Export command"' });

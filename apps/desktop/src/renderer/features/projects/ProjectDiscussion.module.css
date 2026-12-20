@@ -624,7 +624,6 @@ button.chip {
   padding: 4px 0;
 }
 .filteredItem > small {
-  display: block;
   margin: 4px 0 0 18px;
   font-size: 11px;
 }

@@ -372,6 +372,12 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 export const Overview: Story = {};
+export const PullRequests: Story = {
+  play: async ({ canvasElement }) => {
+    const panel = await within(canvasElement).findByRole('region', { name: 'Repositories' });
+    await userEvent.click(await within(panel).findByRole('button', { name: 'Pull requests' }));
+  },
+};
 export const Design: Story = {
   play: async ({ canvasElement }) => {
     const page = within(canvasElement);

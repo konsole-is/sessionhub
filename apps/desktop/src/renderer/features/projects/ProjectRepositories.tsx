@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import type { HostItem, Session } from '@sessionhub/protocol';
 import { Icon } from '../../components/Icon.tsx';
 import { itemState, stateLabels } from '../git/git.ts';
+import { RepositorySession } from '../terminal/RepositorySession.tsx';
 import styles from './ProjectDiscussion.module.css';
 
 type Repository = {
@@ -214,7 +215,12 @@ export function RepositoryRows({
                 return (
                   <div key={item.key} className={styles.filteredItem}>
                     <ItemLink item={item} git={git} />
-                    {!singleSession && <small>{source?.title ?? 'No linked session'}</small>}
+                    {!singleSession && (
+                      <RepositorySession
+                        title={source?.title}
+                        onOpen={source && (() => onSelect(source.id))}
+                      />
+                    )}
                   </div>
                 );
               })

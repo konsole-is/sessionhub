@@ -68,9 +68,32 @@
 .compact .item {
   width: auto;
 }
+.session {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  margin-bottom: var(--space-1);
+}
+.session > span:first-child {
+  flex: none;
+}
+.session button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+.session button:hover {
+  text-decoration: underline;
+}
 .title {
-  min-width: 0;
   flex: 1;
+}
+.title,
+.session button {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

@@ -16,6 +16,7 @@ import { plural } from '../../components/format.ts';
 import { useArrowList } from '../../keys/useArrowList.ts';
 import git from '../git/Git.module.css';
 import { filterLabels, stateLabels } from '../git/git.ts';
+import { RepositorySession } from './RepositorySession.tsx';
 import {
   isGitItemUrl,
   repositoryRequestCount,
@@ -366,8 +367,8 @@ export function Repositories({
                   </small>
                 )}
                 {ids.map((id) => {
-                  const title =
-                    titles.get(id) ?? (id === sessionId ? 'This session' : 'No linked session');
+                  const title = titles.get(id) ?? (id === sessionId ? 'This session' : undefined);
+                  const openSession = id !== sessionId && titles.has(id) ? showSession : undefined;
                   const group = groups.get(id)!;
                   if (filter === 'all') {
                     const reveal = group.some((row) =>
@@ -379,7 +380,7 @@ export function Repositories({
                       <Source
                         key={id}
                         id={id}
-                        title={title}
+                        title={title ?? 'No linked session'}
                         grouped={multiple}
                         repo={repo}
                         reveal={
@@ -393,14 +394,19 @@ export function Repositories({
                         }
                         items={group}
                         renderItem={renderItem}
-                        showSession={id !== sessionId && titles.has(id) ? showSession : undefined}
+                        showSession={openSession}
                       />
                     );
                   }
                   return group.map((item) => (
                     <div key={item.key}>
                       {renderItem(item)}
-                      {multiple && <small>{title}</small>}
+                      {multiple && (
+                        <RepositorySession
+                          title={title}
+                          onOpen={openSession && (() => openSession(id))}
+                        />
+                      )}
                     </div>
                   ));
                 })}
