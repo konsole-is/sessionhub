@@ -155,6 +155,7 @@ export function Repositories({
     key: string;
     source: string;
     filter: typeof filter;
+    control: HTMLElement;
   } | null>(null);
   const moved =
     focused &&
@@ -163,12 +164,22 @@ export function Repositories({
         row.key === focused.key && (row.source !== focused.source || filter !== focused.filter),
     );
   useLayoutEffect(() => {
-    if (!moved || !visible || document.activeElement !== document.body) return;
+    if (
+      !focused ||
+      focused.control.isConnected ||
+      !visible ||
+      document.activeElement !== document.body
+    )
+      return;
     const links = list.current?.querySelectorAll<HTMLAnchorElement>('a[data-repository-item]');
-    Array.from(links ?? [])
-      .find((link) => link.dataset.repositoryItem === moved.key)
-      ?.focus();
-  }, [moved, visible]);
+    const link = Array.from(links ?? []).find(
+      (link) => link.dataset.repositoryItem === focused.key,
+    );
+    const button = focused.control.matches('button')
+      ? link?.parentElement?.querySelector('button')
+      : null;
+    (button ?? link)?.focus();
+  });
   const multiple = rows.some((row) => row.source !== sessionId);
   const { opened, markOpened } = useOpenedArtifacts(asked);
   useLayoutEffect(() => {
@@ -227,14 +238,16 @@ export function Repositories({
     return (
       <div
         key={item.key}
+        onFocus={(event) =>
+          setFocused({ key: item.key, source: item.source, filter, control: event.target })
+        }
+        onBlur={() => setFocused(null)}
         data-artifact={records.length ? records.map((record) => record.id).join(' ') : undefined}
         data-asked={requested && true}
         className={compact ? styles.compact : styles.full}
       >
         <a
           data-repository-item={item.key}
-          onFocus={() => setFocused({ key: item.key, source: item.source, filter })}
-          onBlur={() => setFocused(null)}
           className={styles.item}
           href={artifact?.url || url || '#'}
           title={title}

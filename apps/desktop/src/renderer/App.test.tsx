@@ -2720,6 +2720,40 @@ describe('session repositories', () => {
     expect(link).toHaveFocus();
   });
 
+  it('keeps focus on unresolved threads when a request reveals issues', async () => {
+    const issue: Artifact = {
+      ...pr,
+      id: 8,
+      kind: 'issue',
+      url: 'https://github.com/acme/widgets/issues/8',
+      pr: null,
+    };
+    const artifacts = [pr, issue];
+    const { client } = setup([session()], {
+      'overview.get': () => overviewOf({ artifacts }),
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'Pull requests' }));
+    const button = await screen.findByRole('button', { name: '1 unresolved thread' });
+    act(() => button.focus());
+    act(() =>
+      client.setQueryData(
+        ['overview', 's1'],
+        overviewOf({
+          artifacts,
+          artifactRequest: {
+            id: 99,
+            artifactIds: [issue.id],
+            sessionId: 's1',
+            note: 'Review issue',
+            at: 10,
+          },
+        }),
+      ),
+    );
+    await screen.findByRole('link', { name: /Issue #8/ });
+    expect(screen.getByRole('button', { name: '1 unresolved thread' })).toHaveFocus();
+  });
+
   it('keeps keyboard focus when a PR request resets the Issues filter', async () => {
     const { client } = setup([session()], {
       'overview.get': () => overviewOf(),
