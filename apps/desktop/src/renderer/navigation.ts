@@ -150,13 +150,19 @@ function restorePosition(
   );
 }
 
+function destination(detail: Detail | null) {
+  if (detail?.kind === 'changes' || detail?.kind === 'review')
+    return JSON.stringify({ ...detail, mode: undefined });
+  return JSON.stringify(detail);
+}
+
 function samePlace(entry: Entry, route: Route, detail: Detail | null) {
   return (
     entry.route.view === route.view &&
     entry.route.sessionId === route.sessionId &&
     entry.route.projectId === route.projectId &&
     entry.route.visibleTab === route.visibleTab &&
-    JSON.stringify(entry.detail) === JSON.stringify(detail)
+    destination(entry.detail) === destination(detail)
   );
 }
 

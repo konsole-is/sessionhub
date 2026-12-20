@@ -3896,3 +3896,28 @@ describe('Back after closing Settings', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: /generated.go/ })).toHaveFocus());
   });
 });
+
+it('skips display changes after returning from a linked test', async () => {
+  localStorage.setItem('sessionhub.lastSession', 's1');
+  const file = changeFile({
+    tests: [{ testPath: 'retry_test.go', notes: [], check: 'unchecked', checkedAt: null }],
+  });
+  setup([session()], {
+    'changes.get': () =>
+      changesView({
+        workspaces: [
+          workspace({
+            changes: [change([file, changeFile({ path: 'retry_test.go', role: 'test' })])],
+          }),
+        ],
+      }),
+    'files.read': () => ({ content: fileContent }),
+  });
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+  await user.click(await screen.findByRole('button', { name: /retry_test\.go/ }));
+  await user.click(await screen.findByRole('button', { name: /Back to retry\.go/ }));
+  await user.click(await screen.findByRole('button', { name: 'Whole file' }));
+  press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+  expect(screen.getByRole('tab', { name: 'Terminal', selected: true })).toBeInTheDocument();
+});
