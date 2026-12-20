@@ -2724,6 +2724,41 @@ describe('daemon over its socket', () => {
       },
     );
 
+    it.each([
+      [50, 1],
+      [200, 0],
+      [500, 1],
+    ] as const)('orders a spooled Stop at %i after a live clock rollback', async (at, count) => {
+      const { hook, messages } = await recover('idle', 'claude', [{ event: 'Stop', at }], {}, [
+        { event: 'Stop', at: 500 },
+        { event: 'UserPromptSubmit', at: 100 },
+      ]);
+      await hook('SessionStart', 'original');
+      expect(await messages()).toHaveLength(count);
+    });
+
+    it.each([
+      [['first'], 600, 0],
+      [['second'], 200, 0],
+      [['first', 'second'], 200, 1],
+    ] as const)(
+      'restores approvals across a clock rollback when results arrive for %j at %i',
+      async (ids, at, count) => {
+        const { hook, messages } = await recover(
+          'working',
+          'claude',
+          ids.map((toolId, index) => ({ event: 'PostToolUse', at: at + index, toolId })),
+          {},
+          [
+            { event: 'PermissionRequest', at: 500, toolId: 'first' },
+            { event: 'PermissionRequest', at: 100, toolId: 'second' },
+          ],
+        );
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(count);
+      },
+    );
+
     it('honors an unseen Stop before a live authentication notice', async () => {
       const at = Date.now() - 1000;
       const { hook, messages } = await recover(

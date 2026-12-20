@@ -54,6 +54,7 @@ interface PendingTool {
 interface SavedHooks {
   at: number;
   ids: string[];
+  beforeRollback?: [number, string[]][];
   boundaryAt?: number;
   noticeAt?: number;
   results?: [string, number][];
@@ -350,6 +351,13 @@ export class ClaudeAdapter {
       event.id ??
       `${event.event}:${createHash('sha256').update(JSON.stringify(event.payload)).digest('hex')}`;
     const delayed = this.recovering && saved && event.at < saved.at;
+    if (
+      spooled &&
+      saved?.beforeRollback?.some(
+        ([at, ids]) => at === event.at && (ids.includes(hookId) || ids.includes(event.event)),
+      )
+    )
+      return null;
     const question = askedQuestion(payload.tool_name, payload.tool_input);
     const questionId = question ? questionKey(payload.tool_input) : null;
     const callId = payload.tool_use_id ? `tool:${payload.tool_use_id}` : null;
@@ -587,23 +595,31 @@ export class ClaudeAdapter {
         break;
     }
     const current = this.store.getSession(session.id);
-    if (!spooled && this.turnUpdated)
-      this.newestSocketAt.set(session.id, Math.max(newest, event.at));
+    if (!spooled && this.turnUpdated) this.newestSocketAt.set(session.id, event.at);
     if (
       this.turnUpdated &&
       !session.outside &&
       !this.stale &&
-      (!saved || event.at >= saved.at || delayed)
+      (!spooled || !saved || event.at >= saved.at || delayed)
     ) {
-      const ids = saved && saved.at >= event.at ? saved.ids : [];
+      const at = delayed ? saved.at : event.at;
+      const ids = saved?.at === at ? saved.ids : [];
       if (!delayed && !ids.includes(hookId)) ids.push(hookId);
       const boundary = turnBoundary || endsTurn;
       const tools = current?.state === 'needs_you' && this.pendingTools.get(session.id);
+      const beforeRollback = saved?.beforeRollback?.filter(([time]) => time >= at) ?? [];
+      if (saved && at < saved.at) {
+        beforeRollback.push([saved.at, saved.ids]);
+        if (saved.boundaryAt !== undefined) saved.boundaryAt = Math.min(saved.boundaryAt, at);
+        if (saved.noticeAt !== undefined) saved.noticeAt = Math.min(saved.noticeAt, at);
+        if (tools) for (const tool of tools.values()) tool.at = Math.min(tool.at, at);
+      }
       this.store.setValue(
         turnKey,
         JSON.stringify({
-          at: Math.max(saved?.at ?? event.at, event.at),
+          at,
           ids,
+          beforeRollback: beforeRollback.length ? beforeRollback : undefined,
           boundaryAt: boundary ? event.at : saved?.boundaryAt,
           noticeAt: boundary
             ? undefined
