@@ -1320,6 +1320,15 @@ describe('daemon over its socket', () => {
     expect(content).toContain('func restore()');
   });
 
+  it('distinguishes invalid UTF-8 from a literal replacement character for previews', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const params = { sessionId: session.id, root: repo, path: 'log.txt', requireUtf8: true };
+    writeFileSync(join(repo, params.path), Buffer.from([255]));
+    await expect(client.request('files.read', params)).rejects.toThrow('UTF-8');
+    writeFileSync(join(repo, params.path), '�');
+    expect(await client.request('files.read', params)).toEqual({ content: '�' });
+  });
+
   it('reads files only inside the folders of the session', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const { content } = await client.request('files.read', {

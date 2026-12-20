@@ -31,6 +31,12 @@ test('review a worktree artifact from the same panel in Terminal and Overview', 
     const agent = await agentScript(daemon, session.id);
     try {
       await agent.call('add_artifact', { kind: 'file', title: 'Export design', path: 'design.md' });
+      writeFileSync(join(repo, 'streaming.md'), '# Decoding �');
+      await agent.call('add_artifact', {
+        kind: 'file',
+        title: 'Streaming notes',
+        path: 'streaming.md',
+      });
       await agent.call('report_status', {
         summary:
           'The export design is ready for review. The next step is to verify recovery after interrupted writes.',
@@ -43,7 +49,7 @@ test('review a worktree artifact from the same panel in Terminal and Overview', 
               'src/export.ts',
               'src/checkpoints.ts',
               'tests/export-recovery.test.ts',
-              'docs/streaming.md',
+              'streaming.md',
               'https://github.com/acme/widgets/pull/42',
               'https://github.com/acme/catalog/pull/17',
               'https://github.com/acme/widgets/issues/35',
@@ -80,7 +86,14 @@ test('review a worktree artifact from the same panel in Terminal and Overview', 
       const overviewFiles = page.getByRole('group', { name: 'Files' }).first();
       await page.setViewportSize({ width: 2000, height: 900 });
       await expect(overviewFiles.getByRole('link', { name: 'streaming.md' })).toBeVisible();
+      const last = overviewFiles.getByRole('link', { name: 'streaming.md' });
+      await last.click();
+      await expect(page.getByRole('heading', { name: 'Decoding �' })).toBeVisible();
+      await expect(page.getByRole('region', { name: 'streaming.md' })).toBeVisible();
       await page.setViewportSize({ width: 1280, height: 800 });
+      await page.keyboard.press('Escape');
+      await expect(last).toBeFocused();
+      await overviewFiles.getByRole('button', { name: 'Show less' }).click();
       await expect(overviewFiles.getByRole('button', { name: /Show more/ })).toBeVisible();
       await link.click();
       await expect(page.getByRole('heading', { name: 'Export design' })).toBeVisible();

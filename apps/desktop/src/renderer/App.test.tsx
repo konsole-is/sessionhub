@@ -2688,11 +2688,11 @@ describe('App requests of the agent', () => {
     setup([session({ id: 's1' })], {
       'overview.get': () => overviewOf({ artifacts: [file] }),
       'files.locate': () => [{ root: '/work/child', path: 'README' }],
-      'files.read': ({ root, path }) => ({ content: root + '/' + path + ' contents' }),
+      'files.read': ({ root, path }) => ({ content: root + '/' + path + ' contents �' }),
     });
     const external = vi.spyOn(window.sessionhub!, 'openPath');
     await userEvent.click(await screen.findByRole('link', { name: 'Read me' }));
-    expect(await screen.findByText('/work/child/README contents')).toBeVisible();
+    expect(await screen.findByText('/work/child/README contents �')).toBeVisible();
     expect(external).not.toHaveBeenCalled();
   });
 

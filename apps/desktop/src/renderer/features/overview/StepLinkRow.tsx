@@ -1,13 +1,20 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { SharedFileContext } from './FilePage.tsx';
+import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import styles from './Overview.module.css';
 
 export function StepLinkRow({ label, children }: { label: string; children: ReactNode[] }) {
+  const source = useContext(SharedFileContext)?.source;
+  const returning = useRef<Element | null>(null);
   const row = useRef<HTMLSpanElement>(null);
   const [limit, setLimit] = useState<number>();
   const [expanded, setExpanded] = useState(false);
   useLayoutEffect(() => {
     const element = row.current;
     if (!element) return;
+    if (source) {
+      returning.current = element.contains(source) ? source : null;
+      return;
+    }
     const items = Array.from(element.querySelectorAll<HTMLElement>('[data-link-item]'));
     const heading = element.querySelector<HTMLElement>('[data-label]')!;
     const more = element.querySelector<HTMLElement>('[data-measure]')!;
@@ -23,14 +30,18 @@ export function StepLinkRow({ label, children }: { label: string; children: Reac
         total += item.getBoundingClientRect().width + gap;
         if (total + reserve <= available) fit++;
       }
-      setLimit(total <= available ? items.length : fit);
+      const count = total <= available ? items.length : fit;
+      const target = returning.current ?? document.activeElement;
+      if (target && items.slice(count).some((item) => item.contains(target))) setExpanded(true);
+      returning.current = null;
+      setLimit(count);
     }
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(measure);
     for (const target of [element, heading, more, ...items]) observer.observe(target);
     measure();
     return () => observer.disconnect();
-  }, [children.length]);
+  }, [children.length, source]);
   const hidden = Math.max(0, children.length - (limit ?? children.length));
   return (
     <span ref={row} className={styles.stepLinks} role="group" aria-label={label}>

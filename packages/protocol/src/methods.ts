@@ -243,7 +243,7 @@ export interface Methods {
     params: { key: string; body: string; expectedBody: string };
     result: null;
   };
-  'files.read': { params: ReadFileParams; result: { content: string } };
+  'files.read': { params: ReadFileParams & { requireUtf8?: boolean }; result: { content: string } };
   /**
    * Resolves up to 64 paths from a terminal or session folder. Each result names a regular
    * file inside the session's folders, or is null. Results follow the input order.

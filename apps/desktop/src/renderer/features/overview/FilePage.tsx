@@ -19,6 +19,7 @@ import styles from './FilePage.module.css';
 export const SharedFileContext = createContext<{
   open: (file: Artifact) => void;
   file: Artifact | null;
+  source: Element | null;
 } | null>(null);
 
 async function loadContent(sessionId: string, file: Artifact) {
@@ -28,14 +29,13 @@ async function loadContent(sessionId: string, file: Artifact) {
   const [location] = await request('files.locate', { sessionId, paths: [file.path!] });
   if (!location)
     throw new Error('File unavailable. It may have moved or be outside the session folders.');
-  const { content } = await request('files.read', { sessionId, ...location });
+  const { content } = await request('files.read', { sessionId, ...location, requireUtf8: true });
   return content;
 }
 async function readSharedFile(sessionId: string, file: Artifact) {
   const content = await loadContent(sessionId, file);
   if (content.length > 512000) throw new Error('This file is too large to preview.');
-  if (content.includes('\0') || content.includes('\uFFFD'))
-    throw new Error('Preview requires a UTF-8 text file.');
+  if (content.includes('\0')) throw new Error('Preview requires a UTF-8 text file.');
   return content;
 }
 

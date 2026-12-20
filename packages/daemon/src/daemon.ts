@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer';
 import { realPathOrSame } from './fs/folders.ts';
 import { installGitHooks } from './worktrees/hooks.ts';
 import { existsSync, unwatchFile, watchFile } from 'node:fs';
@@ -602,6 +603,8 @@ export class Daemon {
           throw new RpcError('No saved copy', 'not_found');
         const copy = await readRegularFileAsync(file.path, 512000);
         if (!copy || copy.truncated) throw new RpcError('Saved copy unavailable', 'not_found');
+        if (!isUtf8(copy.bytes))
+          throw new RpcError('Preview requires a UTF-8 text file.', 'invalid');
         return { content: copy.bytes.toString('utf8') };
       },
       'artifacts.dismissRequest': ({ sessionId, requestId }) => {
@@ -673,8 +676,8 @@ export class Daemon {
         this.reviews.markRead(key, ids);
         return null;
       },
-      'files.read': async ({ sessionId, root, path }) => ({
-        content: await this.changes.readFile(this.sessions.get(sessionId), root, path),
+      'files.read': async ({ sessionId, root, path, requireUtf8 }) => ({
+        content: await this.changes.readFile(this.sessions.get(sessionId), root, path, requireUtf8),
       }),
       'files.locate': async (params) => {
         if ('sessionId' in params) {

@@ -215,6 +215,7 @@ export function useNavigation(route: Route) {
   const [reading, setReading] = useState<{
     file: Artifact;
     origin: Entry['position'];
+    source: Element | null;
     sessionId: string | null;
   } | null>(null);
   const open = useCallback((file: Artifact) => {
@@ -224,14 +225,22 @@ export function useNavigation(route: Route) {
       return;
     }
     setPosition(null);
-    setReading({ file, origin: capturePosition(), sessionId: current.current.sessionId });
+    setReading({
+      file,
+      source: document.activeElement,
+      origin: capturePosition(),
+      sessionId: current.current.sessionId,
+    });
   }, []);
   const closeFile = useCallback(() => {
     if (!reading) return;
     setPosition(reading.origin);
     setReading(null);
   }, [reading]);
-  const reader = useMemo(() => ({ open, file: reading?.file ?? null }), [open, reading]);
+  const reader = useMemo(
+    () => ({ open, file: reading?.file ?? null, source: reading?.source ?? null }),
+    [open, reading],
+  );
   if (reading && (reading.sessionId !== route.sessionId || route.view !== 'session'))
     setReading(null);
   const register = useCallback((active: Detail | null) => {
