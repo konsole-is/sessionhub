@@ -1,4 +1,12 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type { Artifact, ArtifactRequest, HostItem } from '@sessionhub/protocol';
 import { useSessions } from '../../api/queries.ts';
 import { Chip, ChipRow } from '../../components/Chip.tsx';
@@ -18,6 +26,19 @@ import {
 } from '../overview/Artifacts.tsx';
 import styles from './Repositories.module.css';
 
+export interface RepositorySelection {
+  filter: 'all' | 'pr' | 'issue';
+  expanded: string[];
+}
+export const RepositoryChoices = createContext<
+  [RepositorySelection, (next: RepositorySelection) => void] | null
+>(null);
+
+function useRepositoryChoices() {
+  const local = useState<RepositorySelection>({ filter: 'all', expanded: [] });
+  return useContext(RepositoryChoices) ?? local;
+}
+
 function counts(items: RepositoryItem[]) {
   const prs = items.filter((item) => item.kind === 'pr').length;
   const issues = items.length - prs;
@@ -32,6 +53,7 @@ function Source({
   renderItem,
   grouped,
   reveal,
+  repo,
 }: {
   showSession: ((id: string) => void) | undefined;
   renderItem: (item: RepositoryItem, compact: boolean) => ReactNode;
@@ -40,8 +62,20 @@ function Source({
   id: string;
   grouped: boolean;
   reveal: boolean;
+  repo: string;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [selection, choose] = useRepositoryChoices();
+  const key = JSON.stringify([repo, id]);
+  const expanded = selection.expanded.includes(key);
+  function setExpanded(value: boolean) {
+    if (value !== expanded)
+      choose({
+        ...selection,
+        expanded: value
+          ? [...selection.expanded, key]
+          : selection.expanded.filter((k) => k !== key),
+      });
+  }
   const collapsible = grouped && items.length > 1 && !reveal;
   return (
     <div
@@ -99,22 +133,21 @@ export function Repositories({
 }) {
   const { data: sessions } = useSessions();
   const titles = new Map(sessions?.map((s) => [s.id, s.title]));
-  const [filter, setFilter] = useState<'all' | 'pr' | 'issue'>('all');
+  const [selection, choose] = useRepositoryChoices();
+  const { filter } = selection;
+  const setFilter = (filter: RepositorySelection['filter']) => choose({ ...selection, filter });
   const list = useRef<HTMLDivElement>(null);
   useArrowList(list, { items: 'button, a', rows: true });
   const rows = repositoryItems(items, artifacts, sessionId);
   const multiple = rows.some((row) => row.source !== sessionId);
   const { opened, markOpened } = useOpenedArtifacts(asked);
-  const [handled, setHandled] = useState<number | null>(null);
-  if (asked && handled !== asked.id) {
-    setHandled(asked.id);
-    setFilter('all');
-  }
-  const [focused, setFocused] = useState<number | null>(null);
-  if (focus && focus.nonce !== focused) {
-    setFocused(focus.nonce);
-    setFilter('all');
-  }
+  const handled = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (focus || (asked && handled.current !== asked.id)) {
+      handled.current = asked?.id ?? null;
+      if (filter !== 'all') choose({ ...selection, filter: 'all' });
+    }
+  }, [asked, focus, filter, selection, choose]);
   const requested = asked?.artifactIds[0];
   const scrolled = useRef<number | null>(null);
   useEffect(() => {
@@ -210,7 +243,7 @@ export function Repositories({
           onDismiss={() => list.current?.querySelector<HTMLElement>('button,a')?.focus()}
         />
       )}
-      <div ref={list} className={styles.results}>
+      <div ref={list} data-list-scroller className={styles.results}>
         {!shown && <p>Nothing here for this filter.</p>}
         {Array.from(
           Map.groupBy(rows, (row) => row.repo),
@@ -257,6 +290,7 @@ export function Repositories({
                         id={id}
                         title={title}
                         grouped={multiple}
+                        repo={repo}
                         reveal={reveal}
                         items={group}
                         renderItem={renderItem}
