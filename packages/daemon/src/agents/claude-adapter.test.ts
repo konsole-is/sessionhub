@@ -719,6 +719,23 @@ describe('ClaudeAdapter', () => {
     expect(store.getSession('hosted')!.state).toBe('working');
   });
 
+  it.each(['request', 'result'])('matches a single question when the %s lacks text', (missing) => {
+    const { store, adapter } = setup();
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    const env = { sessionEnv: 'hosted' };
+    const question = { tool_name: 'AskUserQuestion' };
+    const input = { questions: [{ question: 'Deploy?' }] };
+    const request = {
+      ...question,
+      tool_use_id: 'q',
+      tool_input: missing === 'request' ? undefined : input,
+    };
+    const result = { ...question, tool_input: missing === 'result' ? undefined : input };
+    adapter.handle(hook('PreToolUse', request, env));
+    setup(store).adapter.handle(hook('PostToolUse', result, { ...env, at: 1100 }), true, true);
+    expect(store.getSession('hosted')!.state).toBe('working');
+  });
+
   it('treats a question and its permission hook as one anonymous call', () => {
     const { store, adapter } = setup();
     const env = { sessionEnv: 'hosted' };

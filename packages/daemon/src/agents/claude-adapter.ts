@@ -803,7 +803,8 @@ export class ClaudeAdapter {
         if (questions.length !== 1) return;
         const [id, candidate] = questions[0]!;
         if (id?.startsWith('tool:') && toolId?.startsWith('tool:')) return;
-        if (questionId !== 'question' && (candidate.questionId ?? id) !== questionId) return;
+        const identity = candidate.questionId ?? (id?.startsWith('question:') ? id : undefined);
+        if (identity && questionId !== 'question' && identity !== questionId) return;
         toolId = id;
       }
     }
