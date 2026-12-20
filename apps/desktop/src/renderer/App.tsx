@@ -44,7 +44,7 @@ import { appShortcut, focusKey, isTerminal, isTextField, stepSession } from './s
 import styles from './App.module.css';
 import { playAlertSound } from './features/alerts/sounds.ts';
 import type { GitTarget } from './features/git/target.ts';
-import { dialogOpen } from './components/Dialog.tsx';
+import { afterDialogs, dialogOpen } from './components/Dialog.tsx';
 
 const LAST_SESSION = 'sessionhub.lastSession';
 const noSessions: Session[] = [];
@@ -240,9 +240,13 @@ export function App() {
     fromTab: Tab;
     nonce: number;
   } | null>(null);
-  useEffect(
-    () =>
-      bridge().alerts.onOpen((source, noticeId) =>
+  useEffect(() => {
+    let cancel: (() => void) | undefined;
+    const off = bridge().alerts.onOpen((source, noticeId) => {
+      cancel?.();
+      setGitTarget(null);
+      setPendingNotice(null);
+      cancel = afterDialogs(() => {
         setPendingNotice({
           source,
           noticeId,
@@ -250,10 +254,14 @@ export function App() {
           fromSession: selectedId,
           fromView: view,
           fromTab: tab,
-        }),
-      ),
-    [selectedId, view, tab],
-  );
+        });
+      });
+    });
+    return () => {
+      off();
+      cancel?.();
+    };
+  }, [selectedId, view, tab]);
   if (
     pendingNotice &&
     (pendingNotice.fromSession !== selectedId ||

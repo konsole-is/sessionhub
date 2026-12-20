@@ -22,6 +22,20 @@ const focusable =
 /** True while a modal dialog is open, which owns the keys that a page uses as shortcuts. */
 export const dialogOpen = () => !!document.querySelector('[role="dialog"][aria-modal="true"]');
 
+export function afterDialogs(action: () => void) {
+  if (!dialogOpen()) {
+    action();
+    return;
+  }
+  const observer = new MutationObserver(() => {
+    if (dialogOpen()) return;
+    observer.disconnect();
+    action();
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+  return () => observer.disconnect();
+}
+
 /**
  * A modal dialog with a Close button. The Close button and a click outside call onClose.
  * Tab and Shift+Tab stay inside it while it is open.

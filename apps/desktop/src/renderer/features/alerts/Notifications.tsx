@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { bridge } from '../../api/bridge.ts';
-import { dialogOpen } from '../../components/Dialog.tsx';
+import { afterDialogs } from '../../components/Dialog.tsx';
 import { IconButton } from '../../components/Button.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { clock, when } from '../../components/format.ts';
@@ -33,25 +33,22 @@ export function Notifications({ floating = false }: { floating?: boolean }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    let waiting: MutationObserver | undefined;
+    let cancel: (() => void) | undefined;
     const showInbox = () => {
-      if (dialogOpen()) {
-        waiting ??= new MutationObserver(showInbox);
-        waiting.observe(document.body, { childList: true, subtree: true });
-        return;
-      }
-      waiting?.disconnect();
       if (!panel.current || panel.current.matches(':popover-open')) return;
       trigger.current?.focus();
       panel.current.showPopover();
     };
     const off = bridge().alerts.onInbox((items, show) => {
       setItems(items);
-      if (show) showInbox();
+      if (show) {
+        cancel?.();
+        cancel = afterDialogs(showInbox);
+      }
     });
     return () => {
       off();
-      waiting?.disconnect();
+      cancel?.();
     };
   }, []);
   const unread = items.filter((n) => !n.read);

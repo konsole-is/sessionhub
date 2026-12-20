@@ -2144,6 +2144,44 @@ describe('App review alerts', () => {
     expect(alerts.mark).not.toHaveBeenCalled();
   });
 
+  it('cancels the first Git jump while the next alert waits for sessions', async () => {
+    const sessions = [session({ id: 's1' })];
+    const refresh = Promise.withResolvers<Session[]>();
+    const git = Promise.withResolvers<GitView>();
+    let initial = true;
+    const { alerts, client } = setup(sessions, {
+      'sessions.list': () => (initial ? sessions : refresh.promise),
+      'git.get': () => git.promise,
+    });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    act(() => alerts.open(source, 'first'));
+    await waitFor(() => expect(client.isFetching({ queryKey: keys.git('s1') })).toBe(1));
+    initial = false;
+    const loading = client.invalidateQueries({ queryKey: keys.sessions });
+    await waitFor(() => expect(client.isFetching({ queryKey: keys.sessions })).toBe(1));
+    act(() => alerts.open({ ...source, sessionId: 'gone' }, 'second'));
+    await act(async () => git.resolve({ items: [withReply], hosts: [], threads: [] }));
+    await waitFor(() => expect(client.isFetching({ queryKey: keys.git('s1') })).toBe(0));
+    await act(async () => {
+      refresh.resolve(sessions);
+      await loading;
+    });
+    expect(alerts.mark).not.toHaveBeenCalled();
+  });
+
+  it('waits for the launcher to close before opening a desktop alert', async () => {
+    const { alerts } = setup([session({ id: 's1' })], {
+      'git.get': () => ({ items: [withReply], hosts: [], threads: [] }),
+    });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    fireEvent.keyDown(window, { key: ' ', code: 'Space', ctrlKey: true });
+    await screen.findByRole('dialog');
+    act(() => alerts.open(source, 'popup'));
+    expect(screen.getByRole('tab', { name: 'Git' })).toHaveAttribute('aria-selected', 'false');
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(alerts.mark).toHaveBeenCalledWith(['popup'], true));
+  });
+
   it('does not replay a failed notification after leaving Settings', async () => {
     const { alerts } = setup([session({ id: 's1' })], {
       'git.get': () => ({ items: [prItem(5), prItem(7)], hosts: [], threads: [] }),
