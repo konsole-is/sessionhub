@@ -10,6 +10,7 @@ import {
 } from '@sessionhub/protocol';
 import { FakeCodeHost, prRead } from '../../test/fake-code-host.ts';
 import { memoryStore, quietNotifier, reviewRecord, sessionRecord } from '../../test/helpers.ts';
+import { ClaudeAdapter } from '../agents/claude-adapter.ts';
 import { HostRegistry } from '../hosts/registry.ts';
 import { SessionService } from '../sessions/session-service.ts';
 import { ThreadService } from '../sessions/thread-service.ts';
@@ -78,7 +79,7 @@ const comment = (id: string, login: string, body: string): HostComment => ({
  */
 async function setup({ read = true } = {}) {
   const store = memoryStore();
-  store.insertSession(sessionRecord({ id: 'A', cwd: '/nowhere', state: 'idle' }));
+  store.insertSession(sessionRecord({ id: 'A', cwd: '/nowhere', state: 'idle', hooksSeen: true }));
   store.insertTerminal({ id: 'term-A', sessionId: 'A', kind: 'agent', title: '', cwd: '/r' });
   store.addArtifact('A', { kind: 'pr', title: '#5', url: PR });
   const terminals = new FakeTerminals();
@@ -168,6 +169,77 @@ async function setup({ read = true } = {}) {
 }
 
 describe('AutoFix', () => {
+  it('sends feedback to a hookless agent once it reopens', async () => {
+    const { autoFix, settings, add, typed, store } = await setup();
+    settings.reviews.autoFix = true;
+    settings.reviews.sendWhen = 'now';
+    await autoFix.run();
+    store.updateSession('A', { agent: 'gemini', hooksSeen: false, needsReopen: true });
+    await add(comment('IC_new', 'erin', 'Rename it.'));
+    await autoFix.run();
+    expect(typed()).toBe('');
+    store.updateSession('A', { needsReopen: false });
+    await autoFix.run();
+    await autoFix.run();
+    expect(typed().match(/Rename it\./g)).toHaveLength(1);
+  });
+
+  it('holds feedback through authentication until Claude resumes the conversation', async () => {
+    const { autoFix, settings, add, typed, store, notifier } = await setup();
+    settings.reviews.autoFix = true;
+    settings.reviews.sendWhen = 'now';
+    await autoFix.run();
+    store.updateSession('A', { hooksSeen: false, agentSessionId: 'original' });
+    const adapter = new ClaudeAdapter({
+      store,
+      notifier,
+      savedCopiesDir: '/nowhere',
+      agentProcessRunning: () => true,
+      agentShellPid: () => 123,
+    });
+    const hook = {
+      agent: 'claude',
+      sessionEnv: 'A',
+      configDir: null,
+      ancestors: [456, 123],
+      ancestorNames: ['claude', 'bash'],
+      at: Date.now(),
+    };
+    await add(comment('IC_new', 'erin', 'Rename it.'));
+    adapter.handle({
+      ...hook,
+      event: 'Notification',
+      payload: { session_id: 'original', notification_type: 'auth_success' },
+    });
+    await autoFix.run();
+    expect(typed()).toBe('');
+    adapter.handle({
+      ...hook,
+      event: 'SessionStart',
+      payload: { session_id: 'resumed', source: 'resume' },
+    });
+    await autoFix.run();
+    await autoFix.run();
+    expect(typed().match(/Rename it\./g)).toHaveLength(1);
+  });
+
+  it('delivers feedback once when a restarting agent checks in', async () => {
+    const { autoFix, settings, add, typed, store } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    store.updateSession('A', { state: 'starting', agent: 'codex', agentSessionId: 'original' });
+    await add(comment('IC_new', 'erin', 'Rename it.'));
+    await autoFix.run();
+    expect(typed()).toBe('');
+    store.updateSession('A', { state: 'idle', hooksSeen: false });
+    await autoFix.run();
+    expect(typed()).toBe('');
+    store.updateSession('A', { hooksSeen: true });
+    await autoFix.run();
+    await autoFix.run();
+    expect(typed().match(/Rename it\./g)).toHaveLength(1);
+  });
+
   it('sends nothing while auto-fix is off', async () => {
     const { autoFix, add, typed, waiting } = await setup();
     await add(comment('IC_new', 'erin', 'Rename it.'));
@@ -334,6 +406,17 @@ describe('AutoFix', () => {
     await addReviews({ reviews: [review('R_bot', 'copilot', 'No open issues.')] });
     expect(store.getSession('A')).toMatchObject({ state: 'idle', attention: null });
     expect(store.activityOf(['A']).filter((entry) => entry.tone === 'attention')).toEqual([]);
+  });
+
+  it('keeps the wait reason when a review arrives before the session reopens', async () => {
+    const { code, store, reviews } = await setup();
+    code.answer = () => prRead({ reviewDecision: 'APPROVED' } as never);
+    await reviews.poll(true);
+    const wait = { state: 'waiting', attention: 'CI on #5', waitingSince: 1 } as const;
+    store.updateSession('A', { ...wait, needsReopen: true });
+    code.answer = () => prRead({ reviewDecision: 'CHANGES_REQUESTED' } as never);
+    await reviews.poll(true);
+    expect(store.getSession('A')).toMatchObject(wait);
   });
 
   it('asks the owner about requested changes only when auto-fix does not send the review', async () => {

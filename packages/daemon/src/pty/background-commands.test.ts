@@ -77,6 +77,21 @@ describe('readProcesses', () => {
   it('lists this process with its parent', async () => {
     const own = (await readProcesses()).find((entry) => entry.pid === process.pid);
     expect(own?.ppid).toBe(process.ppid);
+    expect(own?.name).toBeTruthy();
+  });
+
+  it.runIf(process.platform === 'linux')('also reads the program name through ps', async () => {
+    const platform = process.platform;
+    const child = spawn('sleep', ['30']);
+    try {
+      await new Promise((resolve) => child.once('spawn', resolve));
+      Object.defineProperty(process, 'platform', { value: 'darwin' });
+      const row = (await readProcesses()).find((entry) => entry.pid === child.pid);
+      expect(row).toMatchObject({ name: 'sleep', ppid: process.pid });
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+      child.kill();
+    }
   });
 
   /** Ends a process group, also one that ended already. */

@@ -7,7 +7,7 @@ import type { SessionService } from '../sessions/session-service.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { removeOldCiLogs, saveCiLogs } from './ci-logs.ts';
 import type { DueCiResult, EndedPullRequest, ReviewService } from './review-service.ts';
-import { takesInput, withOpenQuestion } from './takes-input.ts';
+import { awaitingAgent, expectsTurnHooks, takesInput, withOpenQuestion } from './takes-input.ts';
 
 /**
  * What to do now with a CI result `outcome` for `session`: send it, keep it due, or drop it.
@@ -22,6 +22,7 @@ export function ciDelivery(
 ): 'send' | 'keep' | 'drop' {
   const { state, attentionKind } = session;
   if (state === 'ended' || state === 'archived') return 'drop';
+  if (awaitingAgent(session)) return 'keep';
   if (outcome === 'failed') return takesInput(session, sendWhen) ? 'send' : 'keep';
   if (state === 'waiting') return 'send';
   if (state === 'idle') return 'drop';
@@ -168,11 +169,10 @@ export class CiSender {
         // A newer result makes the logs of older commits useless, whether it is sent or not.
         this.removeLogs(sessionId, entry.ref, entry.result.commit);
         const action =
-          session && !isReviewSession(store, sessionId)
+          session && expectsTurnHooks(sessions, session) && !isReviewSession(store, sessionId)
             ? ciDelivery(session, entry.result.outcome, settings.sendWhen)
             : 'drop';
-        if (action === 'drop' || (action === 'send' && !sessions.tracksTurns(sessionId)))
-          store.setCiResultStatus(entry.key, 'dropped', entry.record);
+        if (action === 'drop') store.setCiResultStatus(entry.key, 'dropped', entry.record);
         else if (viaHook) prepare.push(entry);
         else if (action === 'send' && !session!.outside && sessions.agentRunning(sessionId))
           send.push(entry);
@@ -199,7 +199,8 @@ export class CiSender {
     const deliveryOf = (sessionId: string) => {
       const session = store.getSession(sessionId);
       if (!session || session.outside || isReviewSession(store, sessionId)) return 'drop';
-      if (!sessions.tracksTurns(sessionId)) return 'drop';
+      if (session.state === 'ended' || session.state === 'archived') return 'drop';
+      if (!expectsTurnHooks(sessions, session)) return 'drop';
       // The state of a held session is not final yet.
       if (this.held.has(sessionId)) return 'keep';
       return ciDelivery(session, 'passed', config().reviews.sendWhen);
