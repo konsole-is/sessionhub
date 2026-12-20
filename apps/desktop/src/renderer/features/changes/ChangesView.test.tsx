@@ -180,6 +180,28 @@ describe('ChangesView', () => {
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ['/work/repo', '/work/repo/child/.././retry.go'],
+    ['/work/repo', '/work/other/../repo//retry.go'],
+    ['C:\\work\\repo', 'c:/work/REPO/child\\..\\.\\Retry.go'],
+    ['C:\\work\\repo', 'C:/../../work/repo/retry.go'],
+    ['\\\\files\\team\\repo', '//FILES/team/../../repo/./retry.go'],
+  ])('resolves dot segments for %s before choosing the workspace for %s', async (root, path) => {
+    const { request } = installBridge({
+      'changes.get': () =>
+        changesView({
+          workspaces: [
+            workspace({ root: root + '/child', sessionId: 'child' }),
+            workspace({ root }),
+          ],
+        }),
+      'files.read': () => ({ content: fileContent }),
+    });
+    renderWithQueries(<ChangesView sessionId="s1" focus={{ path, nonce: 1 }} />);
+    await screen.findByRole('button', { name: 'Diff' });
+    expect(request).toHaveBeenCalledWith('files.read', { sessionId: 's1', root, path: 'retry.go' });
+  });
+
   it('keeps the threads of an unchanged file in the deepest matching worktree', async () => {
     const root = '/work/widgets-api/child';
     const child = workspace({ root, sessionId: 'child', changes: [] });

@@ -39,6 +39,22 @@ function locate(view: View, ref: FileRef | null): Located | null {
   return null;
 }
 
+function normalizeAbsolutePath(path: string): string {
+  const windows = isWindowsPath(path);
+  const plain = windows ? path.replaceAll('\\', '/') : path;
+  const parts = plain.split('/').filter(Boolean);
+  let root = '';
+  if (windows) {
+    root = plain.startsWith('//') ? '//' + parts.splice(0, 2).join('/') : parts.shift()!;
+  }
+  const names: string[] = [];
+  for (const part of parts) {
+    if (part === '..') names.pop();
+    else if (part !== '.') names.push(part);
+  }
+  return root + '/' + names.join('/');
+}
+
 function relativePath(root: string, path: string): string {
   const plain = isWindowsPath(root) ? path.replaceAll('\\', '/') : path;
   return plain.replace(/^\.\//, '');
@@ -58,9 +74,10 @@ function changedPath(workspace: Workspace, path: string): string | null {
  */
 function fileAt(view: View, path: string): FileRef | null {
   if (path.startsWith('/') || isWindowsPath(path)) {
+    const absolute = normalizeAbsolutePath(path);
     let owner: FileRef | null = null;
     for (const workspace of view.workspaces) {
-      const relative = pathBelow(workspace.root, path);
+      const relative = pathBelow(workspace.root, absolute);
       if (relative === null || (owner && owner.root.length >= workspace.root.length)) continue;
       owner = { root: workspace.root, path: changedPath(workspace, relative) ?? relative };
     }
