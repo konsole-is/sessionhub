@@ -23,6 +23,8 @@ import {
   type ConversationEntry,
   type ConversationFilter,
 } from './conversation.ts';
+import { step } from './git.ts';
+import gitStyles from './Git.module.css';
 import styles from './ConversationPreview.module.css';
 
 const at = (minute: number) => new Date().setHours(17, minute, 0, 0);
@@ -217,6 +219,10 @@ function groupByReview(entries: ConversationEntry[]) {
 
 function GroupedPanel({ item, filter, onFilter, sessionId }: ComponentProps<typeof Conversation>) {
   const [open, setOpen] = useState<string | null>(null);
+  const chooseFilter = (id: ConversationFilter) => {
+    onFilter(id);
+    setOpen(null);
+  };
   const client = useQueryClient();
   const [previous, setPrevious] = useState<HostItem | null>(null);
   const entries = conversation(item);
@@ -232,23 +238,30 @@ function GroupedPanel({ item, filter, onFilter, sessionId }: ComponentProps<type
   return (
     <div className={styles.preview}>
       <div className={styles.bar} data-part>
-        <label>
-          Show{' '}
-          <select
-            value={filter}
-            onChange={(event) => {
-              onFilter(event.target.value as ConversationFilter);
-              setOpen(null);
-            }}
-          >
-            {filters.map((id) => (
-              <option key={id} value={id}>
-                {id === 'waiting' ? 'Needs you' : conversationFilterLabels[id]} (
-                {filterConversation(entries, id).length})
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className={gitStyles.filters} role="radiogroup" aria-label="Show entries">
+          {filters.map((id, index) => (
+            <button
+              type="button"
+              key={id}
+              role="radio"
+              aria-checked={filter === id}
+              tabIndex={filter === id ? 0 : -1}
+              onClick={() => chooseFilter(id)}
+              onKeyDown={(event) => {
+                const next = step(event, index, filters.length, 'ArrowLeft', 'ArrowRight');
+                if (next === null) return;
+                event.preventDefault();
+                chooseFilter(filters[next]!);
+                event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus();
+              }}
+            >
+              {id === 'waiting' ? 'Needs you' : conversationFilterLabels[id]}{' '}
+              <span className={styles.count} data-filter={id}>
+                {filterConversation(entries, id).length}
+              </span>
+            </button>
+          ))}
+        </div>
         {previous && (
           <Button variant="ghost" onClick={() => update(previous)}>
             Undo
