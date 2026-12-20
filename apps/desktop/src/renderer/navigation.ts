@@ -26,6 +26,7 @@ type Route = {
 type Detail =
   | {
       kind: 'git';
+      entryId: string | null;
       tab: ItemTab;
       conversationFilter: ConversationFilter;
       key: string | null;
@@ -49,7 +50,7 @@ type Detail =
       thread: number | null;
     };
 
-const controls = 'button,a,[role="link"],[data-file-key]';
+const controls = 'button,a,[role="link"],[data-file-key],[data-entry]';
 const scroller = () => document.querySelector<HTMLElement>('[data-main-scroller]:not([hidden] *)');
 function capturePosition() {
   const focused = document.activeElement;
@@ -67,6 +68,7 @@ function capturePosition() {
           nav: active.closest('nav')?.getAttribute('aria-label'),
           session: active.dataset.sessionId,
           file: active.dataset.fileKey,
+          entry: active.dataset.entry,
         }
       : null;
   const panel = scroller();
@@ -86,9 +88,13 @@ function restorePosition({ control, top, left }: Entry['position'], fallbackAllo
         el.tagName === control.tag &&
         el.dataset.sessionId === control.session &&
         el.dataset.fileKey === control.file &&
+        el.dataset.entry === control.entry &&
         el.getAttribute('aria-label') === control.label &&
         el.closest('nav')?.getAttribute('aria-label') === control.nav &&
-        (control.session || control.file || el.textContent?.slice(0, 200) === control.text),
+        (control.session ||
+          control.file ||
+          control.entry ||
+          el.textContent?.slice(0, 200) === control.text),
     );
   const fallback =
     panel ?? document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
@@ -153,10 +159,10 @@ export function useNavigation(route: Route) {
   useLayoutEffect(() => {
     current.current = route;
   });
-  const remember = useCallback(() => {
+  const remember = useCallback((nextSessionId?: string) => {
     setPosition(null);
     const route = current.current;
-    if (route.view === 'session' && !route.sessionId) return;
+    if (route.view === 'session' && (!route.sessionId || route.sessionId === nextSessionId)) return;
     const previous = stack.current.at(-1);
     if (previous && samePlace(previous, route, detail.current)) stack.current.pop();
     stack.current.push({ route, detail: detail.current, position: capturePosition() });

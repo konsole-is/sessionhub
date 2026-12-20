@@ -2911,6 +2911,61 @@ describe('App Back', () => {
   const back = { key: 'Backspace', code: 'Backspace', shiftKey: true };
   beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
 
+  it('does not save a session reselected before changing the file display', async () => {
+    setup([session()], {
+      'changes.get': () => changesView(),
+      'files.read': () => ({ content: fileContent }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+    await user.click(
+      within(screen.getByRole('navigation', { name: 'Sessions' })).getByRole('button', {
+        name: /Add retries/,
+      }),
+    );
+    await user.click(await screen.findByRole('button', { name: 'Whole file' }));
+    press(back);
+    expect(screen.getByRole('tab', { name: 'Terminal', selected: true })).toBeInTheDocument();
+  });
+
+  it('returns to the previous notification on the same pull request', async () => {
+    const item = prItem(5, {
+      pullRequest: pullRequestDetail({
+        comments: ['erin', 'dana'].map((login, index) => ({
+          id: login,
+          author: { login, bot: false },
+          body: login,
+          createdAt: 10 + index,
+          editedAt: null,
+        })),
+      }),
+    });
+    const { alerts } = setup([session()], {
+      'git.get': () => ({ items: [item], hosts: [], threads: [] }),
+    });
+    await screen.findByRole('tab', { name: 'Terminal' });
+    for (const id of ['erin', 'dana']) {
+      act(() =>
+        alerts.open({
+          sessionId: 's1',
+          key: item.key,
+          entry: { kind: 'comment', id, threadId: null },
+          title: id,
+          body: id,
+        }),
+      );
+      await waitFor(() =>
+        expect(screen.getByRole('article', { name: id + ' commented' })).toHaveFocus(),
+      );
+    }
+    press(back);
+    await waitFor(() =>
+      expect(screen.getByRole('article', { name: 'erin commented' })).toHaveFocus(),
+    );
+    press(back);
+    expect(screen.getByRole('tab', { name: 'Terminal', selected: true })).toBeInTheDocument();
+  });
+
   it('retraces a Git selection made with an arrow', async () => {
     setup([session()], {
       'git.get': () => ({

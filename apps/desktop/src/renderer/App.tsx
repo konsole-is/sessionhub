@@ -201,14 +201,14 @@ export function App() {
   });
   const select = useCallback(
     (sessionId: string) => {
-      remember();
+      remember(sessionId);
       setView('session');
       setSelectedId(sessionId);
     },
     [remember],
   );
   const openProject = (id: string) => {
-    remember();
+    if (view !== 'project' || projectId !== id) remember();
     setProjectId(id);
     setView('project');
   };
@@ -236,7 +236,9 @@ export function App() {
   useEffect(
     () =>
       bridge().alerts.onOpen((alert) => {
-        select(alert.sessionId);
+        remember();
+        setView('session');
+        setSelectedId(alert.sessionId);
         setTab('git');
         setGitTarget({
           sessionId: alert.sessionId,
@@ -245,7 +247,7 @@ export function App() {
           nonce: Date.now(),
         });
       }),
-    [select],
+    [remember],
   );
 
   const zones = useZoneRegistry();
@@ -420,7 +422,10 @@ export function App() {
         if (!goToZone(agentZone)) setTab('terminal');
       } else if (action === 'tab2' || action === 'tab3' || action === 'tab4') {
         const next = action === 'tab2' ? 'overview' : action === 'tab3' ? 'changes' : 'git';
-        if (next === tab) focusMainScrollerWhenReady(zones.elementOf(panelZone));
+        if (
+          shownTabOf(next, Boolean(selected?.review)) === shownTabOf(tab, Boolean(selected?.review))
+        )
+          focusMainScrollerWhenReady(zones.elementOf(panelZone));
         else {
           pendingZone.current = panelZone;
           remember();

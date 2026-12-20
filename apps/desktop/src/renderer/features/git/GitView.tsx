@@ -8,7 +8,7 @@ import { FilterMenu, type FilterOption } from '../../components/FilterMenu.tsx';
 import { WidthResizer, useStoredWidth, type WidthBounds } from '../../components/WidthResizer.tsx';
 import { GitItem } from './GitItem.tsx';
 import type { ConversationFilter } from './conversation.ts';
-import type { GitTarget } from './target.ts';
+import { conversationEntryId, type GitTarget } from './target.ts';
 import { useParts } from '../../keys/useParts.ts';
 import {
   filterItems,
@@ -61,6 +61,7 @@ export function GitView({
   const [itemView, setItemView] = useState<{
     key: string;
     tab: ItemTab;
+    entryId?: string | null;
     conversationFilter: ConversationFilter;
   } | null>(null);
   const [targeted, setTargeted] = useState<number | null>(null);
@@ -75,6 +76,7 @@ export function GitView({
     if (target.entry)
       setItemView({
         key: targetKey,
+        entryId: conversationEntryId(target.entry),
         tab: target.entry.kind === 'conflict' ? 'conflicts' : 'conversation',
         conversationFilter: 'all',
       });
@@ -125,12 +127,25 @@ export function GitView({
   const tab = itemView?.tab ?? 'summary';
   const conversationFilter = itemView?.conversationFilter ?? 'all';
   const remember = useNavigationDetail(
-    { kind: 'git', key: selected?.key ?? null, filter, sessionFilter, tab, conversationFilter },
+    {
+      kind: 'git',
+      entryId: itemView?.entryId ?? null,
+      key: selected?.key ?? null,
+      filter,
+      sessionFilter,
+      tab,
+      conversationFilter,
+    },
     (saved) => {
       setSelectedKey(saved.key);
       setItemView(
         saved.key
-          ? { key: saved.key, tab: saved.tab, conversationFilter: saved.conversationFilter }
+          ? {
+              key: saved.key,
+              entryId: saved.entryId,
+              tab: saved.tab,
+              conversationFilter: saved.conversationFilter,
+            }
           : null,
       );
       setFilter(saved.filter);
