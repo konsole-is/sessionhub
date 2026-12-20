@@ -155,6 +155,7 @@ export function Repositories({
     choose({ ...selection, filter, filteredRequest: asked?.id ?? null });
   const list = useRef<HTMLDivElement>(null);
   useArrowList(list, { items: 'button, a', rows: true });
+  const listFocus = useRef<{ control: HTMLElement; index: number } | null>(null);
   const rows = repositoryItems(items, artifacts, sessionId);
   const restoring = useContext(NavigationContext)?.restoringRepositoryItem;
   const [focused, setFocused] = useState<{
@@ -183,6 +184,18 @@ export function Repositories({
       (el) => el.dataset.repositoryItem === focused.key || el.dataset.gitKey === focused.key,
     );
     if (row) repositoryControl(row, focused.control.tagName)?.focus();
+  });
+  useLayoutEffect(() => {
+    const previous = listFocus.current;
+    if (
+      !previous ||
+      previous.control.isConnected ||
+      !visible ||
+      document.activeElement !== document.body
+    )
+      return;
+    const controls = list.current?.querySelectorAll<HTMLElement>('button,a');
+    if (controls?.length) controls[Math.min(previous.index, controls.length - 1)]?.focus();
   });
   const multiple = rows.some((row) => row.source !== sessionId);
   const { opened, markOpened } = useOpenedArtifacts(asked);
@@ -297,7 +310,21 @@ export function Repositories({
           onDismiss={() => list.current?.querySelector<HTMLElement>('button,a')?.focus()}
         />
       )}
-      <div ref={list} data-list-scroller className={styles.results}>
+      <div
+        ref={list}
+        data-list-scroller
+        className={styles.results}
+        onFocusCapture={(event) => {
+          const controls = event.currentTarget.querySelectorAll<HTMLElement>('button,a');
+          listFocus.current = {
+            control: event.target,
+            index: Array.from(controls).indexOf(event.target),
+          };
+        }}
+        onBlurCapture={() => {
+          listFocus.current = null;
+        }}
+      >
         {!shown && <p>Nothing here for this filter.</p>}
         {Array.from(
           Map.groupBy(rows, (row) => row.repo),

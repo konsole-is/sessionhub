@@ -2792,6 +2792,25 @@ describe('session repositories', () => {
     expect(group).toHaveAttribute('aria-expanded', 'true');
   });
 
+  it('keeps keyboard navigation on the remaining PR when a count becomes a link', async () => {
+    const child = { ownerSessionId: 'c', sessionIds: ['c'] };
+    const git = { items: [prItem(7), prItem(8), issueItem(9, child)], hosts: [], threads: [] };
+    const { client } = setup([session()], {
+      'overview.get': () => overviewOf({ artifacts: [] }),
+      'git.get': () => git,
+    });
+    const group = await screen.findByRole('button', { name: /2 PRs/ });
+    act(() => group.focus());
+    act(() =>
+      client.setQueryData(keys.git('s1'), {
+        ...git,
+        items: [prItem(7), prItem(8, child), issueItem(9, child)],
+      }),
+    );
+    const row = await screen.findByRole('link', { name: /PR #7/ });
+    expect(row).toHaveFocus();
+  });
+
   it('keeps the session count focused as a review opens its group', async () => {
     const { client } = setup([session()], {
       'overview.get': () => overviewOf(),
