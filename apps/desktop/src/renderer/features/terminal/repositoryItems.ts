@@ -56,9 +56,10 @@ export function repositoryItems(items: HostItem[], artifacts: Artifact[], sessio
     const records = byUrl.get(key) ?? [];
     const artifact = records[0];
     byUrl.delete(key);
+    localLinks.delete(identity);
 
     return {
-      key: !artifact || localLinks.get(identity) === key ? identity : key,
+      key: identity,
       url: artifact?.url ?? item.url,
       title: (key !== original && artifact?.title) || item.title || artifact?.title || item.url,
       kind: item.kind,
