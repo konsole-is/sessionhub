@@ -2880,7 +2880,13 @@ describe('daemon over its socket', () => {
           'claude',
           [denied],
           {},
-          [denied, { event: 'Notification', at: 200, notice: 'permission_prompt', toolId }],
+          [
+            denied,
+            ...(toolId === 'other'
+              ? [{ event: 'Notification', at: 150, notice: 'permission_prompt', toolId: 'Edit' }]
+              : []),
+            { event: 'Notification', at: 200, notice: 'permission_prompt', toolId },
+          ],
           async (sessionId, terminalId) => {
             expect(daemon.sessions.get(sessionId).attention).toBe('Asks for permission');
             await showPermission(terminalId);

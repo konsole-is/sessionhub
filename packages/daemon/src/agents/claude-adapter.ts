@@ -42,6 +42,7 @@ type Payload = z.infer<typeof payloadSchema>;
 
 interface PendingTool {
   at: number;
+  displayed?: boolean;
   requestKeys?: string[];
   hook?: string;
   toolName?: string;
@@ -529,11 +530,8 @@ export class ClaudeAdapter {
                   ? id === callId
                   : !payload.tool_name || tool.toolName === payload.tool_name),
             );
-            if (matches.length === 1) {
-              const [id, tool] = matches[0]!;
-              pending.delete(id);
-              pending.set(id, { ...tool, attention });
-            }
+            const displayed = matches.length === 1 ? matches[0]![1] : undefined;
+            for (const tool of pending.values()) tool.displayed = tool === displayed;
           }
           this.needsYou(session, attention, event.at);
         } else if (payload.notification_type === 'idle_prompt') {
@@ -627,15 +625,10 @@ export class ClaudeAdapter {
   recordPermissionAnswer(session: SessionRecord, allow: boolean): boolean {
     const pending = this.pendingTools.get(session.id);
     if (!pending || allow) return this.hasMultiplePendingTools(session.id);
-    const displayed = [...pending].at(-1);
-    if (!displayed) return false;
+    const displayed = [...pending].find(([, tool]) => tool.displayed);
+    if (!displayed) return pending.size > 0;
     const [id, request] = displayed;
-    if (
-      request.ambiguous ||
-      request.attentionKind !== 'permission' ||
-      request.attention !== session.attention
-    )
-      return true;
+    if (request.ambiguous || request.attentionKind !== 'permission') return true;
     pending.delete(id);
     if (!pending.size) this.pendingTools.delete(session.id);
     const turnKey = `turnAt:${session.id}`;
@@ -671,8 +664,10 @@ export class ClaudeAdapter {
     const ambiguous =
       previous?.ambiguous || (!!previous && !toolId?.startsWith('tool:') && !sameCall);
     pending.delete(toolId);
+    for (const tool of pending.values()) tool.displayed = false;
     pending.set(toolId, {
       at: event.at,
+      displayed: true,
       requestKeys:
         sameCall && previous.requestKeys ? [...previous.requestKeys, requestKey] : [requestKey],
       hook: event.event,
@@ -732,12 +727,15 @@ export class ClaudeAdapter {
       this.setState(session, 'working');
       return;
     }
-    const remaining = [...pending.values()].at(-1);
-    if (remaining?.attention && this.live(session))
+    const tools = [...pending.values()];
+    const remaining = tools.find((tool) => tool.displayed) ?? tools.at(-1);
+    if (remaining?.attention && this.live(session)) {
+      remaining.displayed = true;
       this.store.updateSession(session.id, {
         attention: remaining.attention,
         attentionKind: remaining.attentionKind ?? null,
       });
+    }
   }
 
   private codexAnswersItself(session: SessionRecord, payload: Payload): boolean {
