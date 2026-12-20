@@ -893,6 +893,18 @@ describe('TerminalView side column', () => {
       );
     const agentAsks = { name: 'The agent asks you to look' };
 
+    it('announces a request on More tabs when Artifacts does not fit', async () => {
+      fitSideTabs(1);
+      const { client } = setupArtifacts(twoPhases);
+      await userEvent.click(await sideTab(/^Phases$/));
+      arrives(client, asks(1));
+      expect(
+        await screen.findByRole('button', { name: /More tabs.*review artifacts/ }),
+      ).toBeVisible();
+      arrives(client, null);
+      expect(await screen.findByRole('button', { name: 'More tabs' })).toBeVisible();
+    });
+
     it('opens the artifacts once, and keeps the focus in the agent terminal', async () => {
       const { client } = setupArtifacts(twoPhases);
       const phasesTab = await sideTab(/^Phases$/);

@@ -191,6 +191,7 @@ function SideTabs({
   }, [sides, side, open]);
 
   const hidden = overflow.filter((item) => item !== side && sides.includes(item));
+  const askedInMenu = asked && hidden.includes('artifacts');
   const expanded = open && hidden.length > 0;
   useLayoutEffect(() => {
     if (list.current?.contains(document.activeElement)) focusTab.current = true;
@@ -268,12 +269,14 @@ function SideTabs({
         <button
           ref={more}
           type="button"
-          aria-label="More tabs"
+          aria-label={
+            askedInMenu ? 'More tabs, the agent asks you to review artifacts' : 'More tabs'
+          }
           aria-expanded={expanded}
           onClick={() => setOpen(!expanded)}
         >
           •••
-          {asked && hidden.includes('artifacts') && <AskedDot />}
+          {askedInMenu && <AskedDot />}
         </button>
         {expanded && (
           <div ref={menu} className={styles.sideMenu}>
