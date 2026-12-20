@@ -75,6 +75,7 @@ function capturePosition() {
           session: active.dataset.sessionId,
           file: active.dataset.fileKey,
           reply: active.dataset.reply,
+          step: active.closest('[data-step-id]')?.getAttribute('data-step-id'),
           entry: active.closest('[data-entry]')?.getAttribute('data-entry'),
           artifact: active.closest('[data-artifact]')?.getAttribute('data-artifact'),
           side: !!active.closest('[data-session-side]'),
@@ -104,6 +105,7 @@ function restorePosition(
       (el) =>
         !el.closest('[hidden]') &&
         el.tagName === control.tag &&
+        el.closest('[data-step-id]')?.getAttribute('data-step-id') === control.step &&
         el.dataset.sessionId === control.session &&
         el.dataset.reply === control.reply &&
         el.dataset.fileKey === control.file &&
@@ -121,6 +123,7 @@ function restorePosition(
   const fallback =
     panel ?? document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
   if (target || fallbackAllowed) (target || fallback)?.focus({ preventScroll: true });
+  if (target?.closest('nav[aria-label="Sessions"]')) target.scrollIntoView?.({ block: 'nearest' });
   const list = listScroller();
   if (list && listTop !== undefined) list.scrollTop = listTop;
   const side = sideScroller();

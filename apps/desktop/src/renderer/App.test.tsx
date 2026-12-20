@@ -3653,3 +3653,39 @@ describe('Back after an inbox or list action', () => {
     await waitFor(() => expect(list().scrollTop).toBe(322));
   });
 });
+
+describe('Back to a row', () => {
+  const back = { key: 'Backspace', code: 'Backspace', shiftKey: true };
+  beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+  it('restores the originating project step when two steps share a session', async () => {
+    setup([session({ title: 'Parser', projectId: 'p1' })], {
+      'projects.list': () => [projectView().project],
+      'projects.get': () =>
+        projectView({
+          sessionIds: ['s1'],
+          steps: ['A', 'B'].map((id) => projectStep({ id, sessionId: 's1' })),
+        }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /^Session export/ }));
+    const links = () =>
+      within(screen.getByRole('region', { name: 'Plan' })).getAllByRole('button', {
+        name: 'Parser',
+      });
+    await screen.findByRole('region', { name: 'Plan' });
+    await user.click(links()[1]!);
+    await screen.findByRole('heading', { name: 'Parser' });
+    press(back);
+    await waitFor(() => expect(links()[1]).toHaveFocus());
+  });
+  it('brings the original sidebar row into view on return', async () => {
+    setup([session(), session({ id: 's2', title: 'Other session' })]);
+    const user = userEvent.setup();
+    const row = await screen.findByRole('button', { name: /Add retries/, current: true });
+    row.scrollIntoView = vi.fn();
+    await user.click(screen.getByRole('button', { name: /Other session/ }));
+    press(back);
+    await waitFor(() => expect(row).toHaveFocus());
+    expect(row.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+  });
+});
