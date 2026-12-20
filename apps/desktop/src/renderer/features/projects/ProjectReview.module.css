@@ -103,10 +103,17 @@
   background: var(--bg);
   border-radius: var(--radius);
 }
-.code span {
+.code [data-sign] {
   display: block;
-  min-width: 100%;
-  width: max-content;
+  padding-inline-start: 2ch;
+  text-indent: -2ch;
+}
+.decision .block pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.decision table :is(th, td) {
+  white-space: normal;
 }
 .steps {
   margin: 0;

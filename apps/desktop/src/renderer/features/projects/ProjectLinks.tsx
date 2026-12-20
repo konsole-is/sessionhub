@@ -5,7 +5,6 @@ import type {
   ProjectDecision,
   ProjectDesign,
   ProjectFile,
-  ProjectStep,
   StepLinks,
 } from '@sessionhub/protocol';
 import styles from './ProjectReview.module.css';
@@ -45,22 +44,6 @@ export function ancestors(proposal: ReviewProposal, decisions: ProjectDecision[]
     id = parent?.amends ?? parent?.replaces;
   }
   return prior;
-}
-
-export function PlanPhase({ step, design }: { step: ProjectStep; design: ProjectDesign }) {
-  const phase = design.phases.find((item) => item.stepIds.includes(step.id));
-  if (!phase) return null;
-  const index = phase.stepIds.indexOf(step.id);
-  return (
-    <div className={styles.label}>
-      {index === 0 && (
-        <strong>
-          {phase.title} · {stepCount(phase.stepIds.length)} ·{' '}
-        </strong>
-      )}
-      Step {number(index + 1)}
-    </div>
-  );
 }
 
 export const number = (n: number) => String(n).padStart(2, '0');

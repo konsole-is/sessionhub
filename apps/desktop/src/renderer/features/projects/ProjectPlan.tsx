@@ -1,5 +1,12 @@
-import { useRef, useState, type ReactNode, type FormEvent, type KeyboardEvent } from 'react';
-import type { PhaseLink, PhaseState, PlanChange, ProjectStep, Session } from '@sessionhub/protocol';
+import { useId, useRef, useState, type ReactNode, type FormEvent, type KeyboardEvent } from 'react';
+import type {
+  DesignPhase,
+  PhaseLink,
+  PhaseState,
+  PlanChange,
+  ProjectStep,
+  Session,
+} from '@sessionhub/protocol';
 import { phaseLinks } from '@sessionhub/protocol';
 import { useOverview } from '../../api/queries.ts';
 import { Button, IconButton } from '../../components/Button.tsx';
@@ -7,6 +14,7 @@ import { Icon } from '../../components/Icon.tsx';
 import { useArrowList } from '../../keys/useArrowList.ts';
 import { LinkLabel, type PhaseLinkContext } from '../overview/Phases.tsx';
 import overview from '../overview/Overview.module.css';
+import { number, stepCount } from './ProjectLinks.tsx';
 import styles from './ProjectPlan.module.css';
 
 const stateLabel: Record<PhaseState, string> = {
@@ -23,7 +31,8 @@ interface ProjectPlanProps {
   sessions: Session[];
   git?: PhaseLinkContext;
   renderLinks?: (step: ProjectStep) => ReactNode;
-  renderPhase?: (step: ProjectStep) => ReactNode;
+  phases?: DesignPhase[];
+  phaseChoices?: [Map<string, boolean>, (choices: Map<string, boolean>) => void];
   /** Gets each edit as the one plan change that makes it, and resolves false when it failed. */
   onChange: (changes: PlanChange[]) => Promise<boolean>;
   /** True while a change runs: the plan takes no edit until it ends. */
@@ -42,14 +51,25 @@ export function ProjectPlan({
   onChange,
   git,
   renderLinks,
-  renderPhase,
+  phases = [],
+  phaseChoices,
   busy = false,
   onOpenSession,
 }: ProjectPlanProps) {
   const [title, setTitle] = useState('');
   // Down and Up move between the steps, and Tab goes into the step with the focus.
-  const list = useRef<HTMLOListElement>(null);
-  useArrowList(list, { items: '[data-plan-step]', rows: true });
+  const list = useRef<HTMLDivElement>(null);
+  const listId = useId();
+  const local = useState(new Map<string, boolean>());
+  const [chosen, setChosen] = phaseChoices ?? local;
+  const byStep = new Map(
+    phases.flatMap((phase) => phase.stepIds.map((id) => [id, phase] as const)),
+  );
+  const groups = Map.groupBy(
+    steps.map((step, index) => ({ step, index })),
+    ({ step }) => byStep.get(step.id),
+  );
+  useArrowList(list, { items: '[data-plan-step], [data-plan-phase]', rows: true });
   const add = (event: FormEvent) => {
     event.preventDefault();
     const text = title.trim();
@@ -65,24 +85,65 @@ export function ProjectPlan({
       {steps.length === 0 ? (
         <p className={overview.empty}>The plan has no steps yet.</p>
       ) : (
-        <ol ref={list} className={overview.phases}>
-          {steps.map((step, index) => (
-            <StepRow
-              key={step.id}
-              git={git}
-              phase={renderPhase?.(step)}
-              links={renderLinks?.(step)}
-              step={step}
-              // A step moves up behind the one two rows above it, and to the top from the second row.
-              above={index === 0 ? undefined : (steps[index - 2]?.id ?? null)}
-              below={steps[index + 1]?.id}
-              sessions={sessions}
-              onChange={onChange}
-              busy={busy}
-              onOpenSession={onOpenSession}
-            />
-          ))}
-        </ol>
+        <div ref={list}>
+          {[...groups].map(([phase, rows], i) => {
+            const id = listId + '-' + i;
+            const done = rows.filter(({ step }) => step.state === 'done').length;
+            const active = rows.some(
+              ({ step }) => step.state === 'doing' || step.state === 'waiting',
+            );
+            const open = !phase || (chosen.get(phase.id) ?? (active || groups.size === 1));
+            const toggle = () => {
+              if (phase) setChosen(new Map(chosen).set(phase.id, !open));
+            };
+            return (
+              <div key={phase?.id ?? ''}>
+                {phase && (
+                  <h3 className={styles.phaseHeading}>
+                    <button
+                      className={overview.phaseToggle}
+                      type="button"
+                      data-plan-phase
+                      aria-expanded={open}
+                      aria-controls={id}
+                      onClick={toggle}
+                      onKeyDown={(event) => {
+                        if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey)
+                          return;
+                        if (event.key !== (open ? 'ArrowLeft' : 'ArrowRight')) return;
+                        event.preventDefault();
+                        toggle();
+                      }}
+                    >
+                      {phase.title}{' '}
+                      <span>
+                        · {done} of {stepCount(rows.length)} done
+                      </span>
+                    </button>
+                  </h3>
+                )}
+                <ol id={id} hidden={!open} className={overview.phases} aria-label={phase?.title}>
+                  {rows.map(({ step, index }, position) => (
+                    <StepRow
+                      key={step.id}
+                      git={git}
+                      position={phase ? position + 1 : undefined}
+                      links={renderLinks?.(step)}
+                      step={step}
+                      // A step moves up behind the one two rows above it, and to the top from the second row.
+                      above={index === 0 ? undefined : (steps[index - 2]?.id ?? null)}
+                      below={steps[index + 1]?.id}
+                      sessions={sessions}
+                      onChange={onChange}
+                      busy={busy}
+                      onOpenSession={onOpenSession}
+                    />
+                  ))}
+                </ol>
+              </div>
+            );
+          })}
+        </div>
       )}
       <form className={styles.add} onSubmit={add}>
         <input
@@ -102,7 +163,7 @@ export function ProjectPlan({
 
 function StepRow({
   git,
-  phase,
+  position,
   links,
   step,
   above,
@@ -113,7 +174,7 @@ function StepRow({
   onOpenSession,
 }: {
   git: PhaseLinkContext | undefined;
-  phase: ReactNode;
+  position: number | undefined;
   links: ReactNode;
   step: ProjectStep;
   /** The `after` of a move up: undefined for the first step. */
@@ -139,7 +200,7 @@ function StepRow({
     >
       <span className={overview.phaseMark} aria-hidden="true" />
       <div className={overview.phaseBody}>
-        {phase}
+        {position !== undefined && <div className={styles.position}>Step {number(position)}</div>}
         {renaming ? (
           <RenameField
             step={step}

@@ -37,6 +37,69 @@ const show = (shown: ProjectStep[] = steps, { busy = false, ok = true } = {}) =>
 const row = (title: string) => screen.getByText(title).closest('li')!;
 
 describe('ProjectPlan', () => {
+  it('gives each phase its own heading and numbers steps independently of their state', async () => {
+    const links = { sectionIds: [], decisionIds: [], files: [] };
+    render(
+      <ProjectPlan
+        phases={[
+          { id: 'api', title: 'Build the API', stepIds: ['a', 'b'], links },
+          { id: 'ui', title: 'Ship the UI', stepIds: ['c', 'd'], links },
+        ]}
+        steps={steps}
+        sessions={sessions}
+        onChange={vi.fn()}
+        onOpenSession={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('heading', { name: /Build the API/ })).toHaveTextContent('2 steps');
+    expect(screen.getByRole('heading', { name: /Ship the UI/ })).toBeVisible();
+    const rows = screen.getAllByRole('listitem');
+    for (const [i, item] of rows.entries()) {
+      expect(within(item).queryByRole('heading')).toBeNull();
+      expect(within(item).getByText(i % 2 ? 'Step 02' : 'Step 01')).toBeVisible();
+    }
+    rows[1]!.focus();
+    await userEvent.keyboard('{ArrowDown}');
+    expect(screen.getByRole('button', { name: /Ship the UI/ })).toHaveFocus();
+    await userEvent.keyboard('{ArrowDown}');
+    expect(rows[2]).toHaveFocus();
+  });
+
+  it('folds phases independently and keeps the number of completed steps visible', async () => {
+    const links = { sectionIds: [], decisionIds: [], files: [] };
+    const user = userEvent.setup();
+    render(
+      <ProjectPlan
+        phases={[
+          { id: 'api', title: 'Define API', stepIds: ['a'], links },
+          { id: 'build', title: 'Implement', stepIds: ['b', 'c'], links },
+          { id: 'docs', title: 'Publish', stepIds: ['d'], links },
+        ]}
+        steps={steps}
+        sessions={sessions}
+        onChange={vi.fn()}
+        onOpenSession={vi.fn()}
+      />,
+    );
+    const api = screen.getByRole('button', { name: /Define API/ });
+    expect(api).toHaveAttribute('aria-expanded', 'false');
+    expect(api).toHaveTextContent('1 of 1 step done');
+    expect(screen.getByRole('button', { name: /Publish/ })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    const build = screen.getByRole('button', { name: /Implement/ });
+    expect(build).toHaveAttribute('aria-expanded', 'true');
+    await user.click(api);
+    expect(screen.getByText('Agree on the format')).toBeVisible();
+    build.focus();
+    await user.keyboard('{ArrowLeft}');
+    expect(screen.queryByRole('list', { name: 'Implement' })).toBeNull();
+    expect(screen.getByText('Agree on the format')).toBeVisible();
+    await user.keyboard('{ArrowRight}');
+    expect(screen.getByText('Export command')).toBeVisible();
+  });
+
   it('shows each step in plan order, with the mark and the label of its state', () => {
     show();
     const rows = screen.getAllByRole('listitem');

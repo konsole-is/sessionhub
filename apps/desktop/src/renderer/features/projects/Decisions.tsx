@@ -150,7 +150,7 @@ export function Decisions({
   return (
     <div
       key={draftKey}
-      className={overview.sessionMain}
+      className={overview.sessionMain + ' ' + styles.decision}
       data-main-scroller
       data-part-column
       tabIndex={-1}

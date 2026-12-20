@@ -1,3 +1,19 @@
+.phaseHeading {
+  margin: var(--space-3) 0 var(--space-1);
+  padding-left: 1em;
+  color: var(--text);
+  font-size: var(--text-md);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.phaseHeading span,
+.position {
+  color: var(--text-dim);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+
 .step {
   align-items: flex-start;
   border-radius: var(--radius);

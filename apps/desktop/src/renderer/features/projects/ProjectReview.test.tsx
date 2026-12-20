@@ -121,6 +121,17 @@ async function open(handlers: Parameters<typeof installBridge>[0] = {}, decision
 }
 
 describe('Project review', () => {
+  it('expands a collapsed phase when following a design reference to its step', async () => {
+    const { user } = show();
+    const toggle = await screen.findByRole('button', { name: /Release/ });
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await user.click(screen.getByRole('tab', { name: 'Design' }));
+    await user.click(button(/Write the docs/));
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('Write the docs').closest('li')).toHaveFocus();
+  });
+
   it('opens the current section from an inherited plan link and returns to the dependent step', async () => {
     const { user } = show();
     const plan = within(await screen.findByRole('region', { name: 'Plan' }));

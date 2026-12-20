@@ -1,12 +1,19 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { within, userEvent } from 'storybook/test';
+import { useState } from 'react';
 import type {
   ProjectDecision,
+  StepLinks,
   ProjectView as ProjectData,
   DesignSection,
 } from '@sessionhub/protocol';
 import { session, now } from '../../stories/fixtures.ts';
 import type { StoryHandlers } from '../../stories/storyBridge.ts';
+import { Overview as SessionOverview } from '../overview/Overview.tsx';
+import { groupSessions } from '../sidebar/grouping.ts';
+import { Sidebar } from '../sidebar/Sidebar.tsx';
+import { SidebarResizer, useSidebarWidth } from '../sidebar/SidebarResizer.tsx';
+import styles from './ProjectNavigation.module.css';
 import { ProjectView } from './ProjectView.tsx';
 import { operatorExample } from './designExamples.ts';
 import { gitExample } from './projectGitData.ts';
@@ -15,7 +22,13 @@ const names = ['Define the API', 'Build the controller', 'Test upgrades', 'Write
 const repo = 'cache-operator';
 const docs = repo + '-docs';
 const sessions = names.map((title, i) =>
-  session({ id: String(i), title, projectId: 'cache', cwd: '/work/' + (i === 3 ? docs : repo) }),
+  session({
+    id: String(i),
+    title,
+    projectId: 'cache',
+    state: i === 1 || i === 2 ? 'working' : 'idle',
+    cwd: '/work/' + (i === 3 ? docs : repo),
+  }),
 );
 const items = [
   gitExample({
@@ -88,34 +101,70 @@ const sections: DesignSection[] = Object.entries(operatorExample.baseline).map(
     decisionId: null,
   }),
 );
-const steps: ProjectData['steps'] = [
-  'Implement the CacheCluster API',
-  'Reconcile the StatefulSet',
-  'Verify existing caches after upgrades',
-  'Publish the API reference',
-].map((title, i) => ({
-  title,
-  id: String(i),
-  sessionId: String(i),
-  state: i === 0 ? 'done' : i === 3 ? 'next' : 'doing',
-  links: items
-    .filter((item) => item.ownerSessionId === String(i))
-    .map(({ kind, number, url }) => ({ kind, number, url })),
-}));
-const summary = operatorExample.summary;
-const links = steps.map(({ id }, i) => ({
-  stepId: id,
-  reason: 'Use the current contract',
-  links: { sectionIds: [[0, 1], [2], [3], [0]][i]!.map(String), decisionIds: [], files: [] },
-}));
-const phases = [
+const plan = [
+  {
+    id: 'api',
+    title: 'Agree on the API',
+    steps: [
+      ['fields', 'Define the CacheCluster fields and defaults', 'done', '0', [0]],
+      ['conditions', 'Specify how clients detect rollout failures', 'done', '0', [1]],
+    ],
+  },
   {
     id: 'build',
     title: operatorExample.build,
-    stepIds: steps.map((s) => s.id),
-    links: { sectionIds: [], decisionIds: [], files: [] },
+    steps: [
+      ['crd', 'Implement the CacheCluster API', 'done', '0', [0, 1], [82, 80]],
+      ['controller', 'Reconcile the StatefulSet', 'doing', '1', [2], [83, 76]],
+      ['upgrade', 'Verify existing caches after upgrades', 'doing', '2', [3], [79]],
+    ],
   },
-];
+  {
+    id: 'guide',
+    title: 'Document installation and upgrades',
+    steps: [
+      ['reference', 'Publish the API reference', 'next', '3', [0], [12]],
+      ['examples', 'Test the quickstart and migration examples', 'next', '3', [0, 3]],
+    ],
+  },
+  {
+    id: 'release',
+    title: 'Release v1alpha1',
+    steps: [
+      ['image', 'Sign the operator image and chart', 'next', null, []],
+      ['canary', 'Deploy to a staging cluster and test rollback', 'next', null, [2, 3]],
+      ['publish', 'Publish release notes and the upgrade guide', 'next', null, [3]],
+    ],
+  },
+] as const;
+const steps: ProjectData['steps'] = [];
+const links: StepLinks[] = [];
+const phases = plan.map((phase) => {
+  for (const [id, title, state, sessionId, sections, numbers = []] of phase.steps) {
+    const linked = new Set<number>(numbers);
+    steps.push({
+      id,
+      title,
+      sessionId,
+      state,
+      links: items
+        .filter((item) => linked.has(item.number))
+        .map(({ kind, number, url }) => ({ kind, number, url })),
+    });
+    links.push({
+      stepId: id,
+      reason: 'Use the current contract',
+      links: { sectionIds: sections.map(String), decisionIds: [], files: [] },
+    });
+  }
+  return {
+    id: phase.id,
+    title: phase.title,
+    stepIds: phase.steps.map(([id]) => id),
+    links: { sectionIds: [], decisionIds: [], files: [] },
+  };
+});
+const summary = operatorExample.summary;
 function decision(
   id: string,
   status: ProjectDecision['status'],
@@ -243,13 +292,72 @@ const project: ProjectData = {
     ],
   },
 };
+function ProjectNavigation() {
+  const [width, setWidth] = useSidebarWidth();
+  const [selected, select] = useState<string | null>(null);
+  const openProject = () => select(null);
+  return (
+    <div className={styles.workspace}>
+      <div className={styles.sidebar}>
+        <Sidebar
+          width={width}
+          grouped={groupSessions(sessions, [project.project])}
+          selectedId={selected}
+          selectedProjectId={selected ? null : project.project.id}
+          onSelect={select}
+          onOpenProject={openProject}
+          onOpenLauncher={() => {}}
+          onOpenRestart={() => {}}
+          onOpenSettings={() => {}}
+        />
+        <SidebarResizer width={width} onWidth={setWidth} />
+      </div>
+      <div hidden={!!selected} className={styles.page}>
+        <ProjectView projectId={project.project.id} sessions={sessions} onOpenSession={select} />
+      </div>
+      {selected && (
+        <div className={styles.page}>
+          <button type="button" className={styles.back} onClick={openProject}>
+            ← {project.project.name}
+          </button>
+          <SessionOverview sessionId={selected} onShowSession={select} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 const meta = {
   title: 'Projects/Project navigation',
-  render: () => <ProjectView projectId="cache" sessions={sessions} onOpenSession={() => {}} />,
+  render: () => <ProjectNavigation />,
   parameters: {
     bridge: {
       handlers: {
         'sessions.list': () => sessions,
+        'install.status': () => [],
+        'restart.status': () => ({
+          safe: true,
+          midTurn: [],
+          background: [],
+          live: [],
+          needsReopen: [],
+        }),
+        'overview.get': ({ sessionId }) => {
+          const assigned = steps.filter((s) => s.sessionId === sessionId);
+          return {
+            session: sessions.find((s) => s.id === sessionId)!,
+            status: {
+              at: now,
+              diagram: null,
+              summary: sessions.find((s) => s.id === sessionId)!.title,
+              phases: assigned.map(({ title, state, links }) => ({ title, state, links })),
+            },
+            children: [],
+            lastMessage: null,
+            artifacts: [],
+            activity: [],
+          };
+        },
         'projects.get': () => project,
         'git.get': ({ sessionId }) => ({
           items: items.filter((i) => i.ownerSessionId === sessionId),

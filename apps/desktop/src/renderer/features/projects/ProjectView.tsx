@@ -26,7 +26,7 @@ import { useArrowList } from '../../keys/useArrowList.ts';
 import { SharedFile } from './ProjectArtifacts.tsx';
 import { useDetailPage } from './ProjectFilePage.tsx';
 import { DesignSectionView, DesignReferences } from './DesignSections.tsx';
-import { type ProjectContext, StepReferences, linksForStep, PlanPhase } from './ProjectLinks.tsx';
+import { type ProjectContext, StepReferences, linksForStep } from './ProjectLinks.tsx';
 import { DecisionList, Decisions, DecisionImpact } from './Decisions.tsx';
 import ui from './ProjectReview.module.css';
 import styles from './ProjectView.module.css';
@@ -66,6 +66,7 @@ export function ProjectView({
   const tabId = useId();
   const [tab, setTab] = useState<Tab>('Overview');
   const [section, setSection] = useState<string | null>(null);
+  const [phaseChoices, setPhaseChoices] = useState(new Map<string, boolean>());
   const [step, setStep] = useState<string | null>(null);
   const [review, setReview] = useState<{ id: string; revision: number } | null>(null);
   const { detail: file, show: openFile, close } = useDetailPage<ProjectFile>();
@@ -152,6 +153,8 @@ export function ProjectView({
     openStep: (id) => {
       remember?.();
       setSide(null);
+      const phase = design.phases.find((p) => p.stepIds.includes(id));
+      if (phase) setPhaseChoices((prev) => new Map(prev).set(phase.id, true));
       setStep(id);
       setTab('Overview');
     },
@@ -256,7 +259,8 @@ export function ProjectView({
                       <ProjectPlan
                         git={git.links}
                         steps={steps}
-                        renderPhase={(step) => <PlanPhase step={step} design={design} />}
+                        phases={design.phases}
+                        phaseChoices={[phaseChoices, setPhaseChoices]}
                         renderLinks={(step) => (
                           <StepReferences context={context} links={linksForStep(step.id, design)} />
                         )}
