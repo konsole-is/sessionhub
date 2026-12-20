@@ -614,7 +614,11 @@ export class ThreadService {
         while (current() && posting.attempts < posting.posted) {
           posting.attempts++;
           try {
-            if (!entry) await this.resolve(threadId, true);
+            if (!entry) {
+              await this.reviews.setResolved(threadId, true);
+              if (current()) this.markResolved(thread, true);
+              else await this.restoreResolution(threadId);
+            }
             completed = true;
             break;
           } catch (error) {
@@ -623,8 +627,6 @@ export class ThreadService {
           }
         }
         posting.resolving = false;
-        // A request that came while the thread resolved found it open, so it opens again.
-        if (completed && !entry && !current()) await this.resolve(threadId, false);
       }
       if (resolve) posting.pending--;
       if (resolve && current() && (completed || posting.pending === 0)) {
@@ -644,16 +646,28 @@ export class ThreadService {
     return answer;
   }
 
+  private async restoreResolution(threadId: number): Promise<void> {
+    let hostResolved = true;
+    while (this.get(threadId).resolved !== hostResolved) {
+      hostResolved = !hostResolved;
+      await this.reviews.setResolved(threadId, hostResolved);
+    }
+  }
+
   /** On a code host thread it resolves the thread on the host and marks every copy of it. */
   async resolve(threadId: number, resolved: boolean): Promise<Thread> {
     const thread = this.get(threadId);
     if (thread.host) await this.reviews.setResolved(threadId, resolved);
+    this.markResolved(thread, resolved);
+    return this.get(threadId);
+  }
+
+  private markResolved(thread: Thread, resolved: boolean): void {
     const copies = this.copiesOf(thread);
     this.store.transaction(() => {
       for (const copy of copies) this.store.updateThread(copy.id, { resolved });
     });
     for (const copy of copies) this.changed(copy.sessionId);
-    return this.get(threadId);
   }
 
   async postToHost(messageId: number): Promise<Thread> {

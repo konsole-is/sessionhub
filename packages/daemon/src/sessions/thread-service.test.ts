@@ -1172,36 +1172,58 @@ describe('ThreadService.ask from the Git tab', () => {
     expect(store.getThread(thread.id)).toMatchObject({ fix: false, resolved: true });
   });
 
-  it('opens the thread again for a request that the owner sent while it resolved', async () => {
-    const { threads, reopen, github, store, queries } = withItem([{ id: 'A' }], ['A']);
-    reopen('A');
-    const thread = await threads.ask({
-      key: KEY,
-      sessionId: 'A',
-      entry: { kind: 'thread', id: 'T1' },
-      body: 'Rename it.',
-      fix: true,
-    });
-    let resolved = () => {};
-    github.holdOnly = '{ resolveReviewThread';
-    github.hold = new Promise((resolve) => (resolved = resolve));
-    const answered = threads.agentReply('A', thread.id, 'Renamed.', true);
-    await vi.waitFor(() =>
-      expect(store.getThread(thread.id)!.messages.at(-1)!.postedToHost).toBe(true),
-    );
-    await threads.ask({
-      key: KEY,
-      sessionId: 'A',
-      entry: { kind: 'thread', id: 'T1' },
-      body: 'Also rename the test.',
-      fix: true,
-    });
-    github.hold = null;
-    resolved();
-    await answered;
-    expect(store.getThread(thread.id)).toMatchObject({ fix: true, resolved: false });
-    expect(queries.at(-1)).toContain('unresolveReviewThread');
-  });
+  it.each(['pending', 'completed', 'during reopen'])(
+    'preserves the newer fix when an old resolution returns (%s)',
+    async (state) => {
+      const { threads, reopen, github, store, queries, reviews } = withItem([{ id: 'A' }], ['A']);
+      reopen('A');
+      const thread = await threads.ask({
+        key: KEY,
+        sessionId: 'A',
+        entry: { kind: 'thread', id: 'T1' },
+        body: 'Rename it.',
+        fix: true,
+      });
+      let resolved = () => {};
+      github.holdOnly = '{ resolveReviewThread';
+      github.hold = new Promise((resolve) => (resolved = resolve));
+      const answered = threads.agentReply('A', thread.id, 'Renamed.', true);
+      await vi.waitFor(() =>
+        expect(store.getThread(thread.id)!.messages.at(-1)!.postedToHost).toBe(true),
+      );
+      await threads.ask({
+        key: KEY,
+        sessionId: 'A',
+        entry: { kind: 'thread', id: 'T1' },
+        body: 'Also rename the test.',
+        fix: true,
+      });
+      github.hold = null;
+      const finish = () => threads.agentReply('A', thread.id, 'Test renamed.', true);
+      if (state === 'completed') await finish();
+      const gate = Promise.withResolvers<void>();
+      if (state === 'during reopen') {
+        const setResolved = reviews.setResolved.bind(reviews);
+        const host = vi.spyOn(reviews, 'setResolved').mockImplementationOnce(async (id, value) => {
+          await gate.promise;
+          await setResolved(id, value);
+        });
+        resolved();
+        await vi.waitFor(() => expect(host).toHaveBeenCalledWith(thread.id, false));
+        await finish();
+        gate.resolve();
+      } else resolved();
+      await answered;
+      if (state === 'pending') {
+        expect(store.getThread(thread.id)).toMatchObject({ fix: true, resolved: false });
+        expect(queries.at(-1)).toContain('unresolveReviewThread');
+      } else {
+        expect(store.getThread(thread.id)).toMatchObject({ fix: false, resolved: true });
+        expect(queries.at(-1)).toContain('{ resolveReviewThread');
+        if (state === 'completed') expect(queries.join(' ')).not.toContain('unresolveReviewThread');
+      }
+    },
+  );
 
   it.each([true, false])(
     'keeps a refused reply for manual posting (resolved %s)',
