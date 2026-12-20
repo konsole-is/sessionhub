@@ -9,7 +9,7 @@ status: review
 
 # Project design and shared files
 
-The owner approved local phase 1b. This branch includes main through `91f478ab`. The project runs on one daemon for one owner with multiple sessions. No publication or installation in the owner's profile was requested.
+The owner approved phase 1b for one owner with multiple sessions on one daemon. The owner requested local review, a PR, Copilot review until clean and merge after green checks. No installation in the owner's profile was requested.
 
 ## Implementation
 
@@ -30,4 +30,8 @@ Local merge `659d5b08` includes the session repository work from #335 through `b
 
 The desktop still uses project-specific file and link components. When integrating #333, check the file reader, grouped links and repository panel together. Keep the shared opened-artifact state in one place.
 
-review base: 1e613b6599c81a6986c44839d2c8f9a34c232b40
+## Pending snapshot
+
+The branch includes main through `a8c5e938` (#335), whose tree matches the integrated `b8da3af9`. The project views now render Markdown changes, reuse session phase controls and link filtered Git results to their sessions. #333 was open at the start of review.
+
+Run the full checks and independent local review against `a8c5e938d1755980ec4fd7b5da31378d56d034e9`. Open a single PR to main after a clean round. Use Sessionhub for CI and review delivery. Finish the Copilot loop on the final head and merge once review and checks are clean.
