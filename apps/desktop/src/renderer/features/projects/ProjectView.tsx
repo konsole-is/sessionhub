@@ -168,13 +168,13 @@ export function ProjectView({
         >
           <div hidden={tab !== 'Overview'} className={styles.grid + ' ' + ui.panel}>
             <div
-              className={overview.main}
+              className={overview.sessionMain}
               tabIndex={-1}
               data-main-scroller={tab === 'Overview' || undefined}
               data-part-column
             >
               {waiting.length > 0 && (
-                <section data-part aria-label="Pending reviews" className={overview.attention}>
+                <section data-part aria-label="Pending reviews" className={ui.pending}>
                   <h2 className={overview.heading}>Waiting for review</h2>
                   <DecisionList decisions={waiting} context={context} />
                 </section>
@@ -189,15 +189,10 @@ export function ProjectView({
                 onDrop={flow.drop}
                 part
               />
-              <section className={overview.card} aria-label="Summary" data-part>
+              <section aria-label="Summary" data-part>
                 <Summary projectId={projectId} text={project.summary} reserve={planRef} />
               </section>
-              <section
-                ref={planRef}
-                className={overview.card + ' ' + ui.plan}
-                aria-label="Plan"
-                data-part
-              >
+              <section ref={planRef} className={ui.plan} aria-label="Plan" data-part>
                 <h2 className={overview.heading}>Plan</h2>
                 <ProjectPlan
                   steps={steps}

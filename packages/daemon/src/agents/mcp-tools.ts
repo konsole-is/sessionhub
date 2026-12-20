@@ -645,7 +645,7 @@ export class McpTools {
       {
         project: { name: view.project.name, summary: view.project.summary },
         ...(wireKeys(new DesignReader(view).overview()) as object),
-        directory: this.projects.mirror?.directory(projectId),
+        directory: view.design ? this.projects.mirror?.directory(projectId) : undefined,
         unread_changes: this.projects.updates.unread(session.id),
         steps: view.steps.map((step) => ({
           id: step.id,
@@ -690,22 +690,25 @@ export class McpTools {
     return ['The plan changed.', ...result.skipped].join('\n');
   }
 
-  /** The `project` field of read_status, with the id and name, left out outside a project. */
-  private projectField(session: SessionRecord): { project?: { id: string; name: string } } {
-    const projectId =
+  private visibleProject(session: SessionRecord): string | null {
+    if (session.state === 'archived') return null;
+    return (
       this.projects.projectOf(session.id) ??
       this.projects.discussions.of(session.id)?.projectId ??
-      null;
+      null
+    );
+  }
+
+  /** The `project` field of read_status, with the id and name, left out outside a project. */
+  private projectField(session: SessionRecord): { project?: { id: string; name: string } } {
+    const projectId = this.visibleProject(session);
     const project = projectId === null ? null : this.store.project(projectId);
     return project ? { project: { id: project.id, name: project.name } } : {};
   }
 
   /** The project of the session. Fails for a session outside a project. */
   private projectIdOf(session: SessionRecord): string {
-    const projectId =
-      this.projects.projectOf(session.id) ??
-      this.projects.discussions.of(session.id)?.projectId ??
-      null;
+    const projectId = this.visibleProject(session);
     if (projectId === null) throw new RpcError('This session is not in a project.', 'invalid');
     return projectId;
   }

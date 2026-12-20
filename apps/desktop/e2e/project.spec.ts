@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import {
@@ -223,29 +223,45 @@ test('accept a decision once and read the changed requirement from the guide ses
   const repo = gitRepo(daemon, 'operator');
   const project = await daemon.client.request('projects.create', { name: 'Cache operator' });
   const session = await startScriptSession(daemon, {
-    cwd: repo,
+    cwd: gitRepo(daemon, 'operator-guide'),
     projectId: project.id,
     title: 'Guide',
   });
+  const author = await startScriptSession(daemon, {
+    cwd: repo,
+    projectId: project.id,
+    title: 'Define the API',
+  });
+  const planner = await agentScript(daemon, author.id);
   const guide = await agentScript(daemon, session.id);
   try {
-    const path = join(session.cwd, 'sketch.md');
+    const path = join(author.cwd, 'sketch.md');
     writeFileSync(path, '# Original cache sketch');
-    await guide.call('share_project_file', { path });
+    await planner.call('share_project_file', { path });
     writeFileSync(path, 'Overwritten after sharing');
-    await guide.call('publish_project', {
+    await planner.call('publish_project', {
       request_id: 'initial',
-      summary: 'Manage cache clusters',
+      summary:
+        'Let teams run a cache in their Kubernetes namespace by declaring one CacheCluster resource.',
+      phases: [{ id: 'build', title: 'Build the operator', step_ids: ['docs'] }],
       sections: [{ id: 'api', title: 'CacheCluster API', body: 'Default to Rolling' }],
       steps: [{ id: 'docs', title: 'Write the guide', session_id: session.id }],
       links: [{ step_id: 'docs', section_ids: ['api'], reason: 'Explain the default' }],
     });
     const read = async () => JSON.parse(await guide.call('read_project', {}));
-    const { steps, design, unread_changes: initial } = await read();
+    const { steps, design, directory, shared_files, unread_changes: initial } = await read();
+    expect(shared_files[0].session_id).toBe(author.id);
+    const index = join(directory, 'index.json');
+    await expect.poll(() => existsSync(index)).toBe(true);
+    const file = JSON.parse(readFileSync(index, 'utf8')).files[0];
+    expect(file.id).toBe(shared_files[0].id);
+    await expect.poll(() => existsSync(join(directory, file.path))).toBe(true);
+    expect(readFileSync(join(directory, file.path), 'utf8')).toBe('# Original cache sketch');
     for (const change_id of initial) await guide.call('read_change', { change_id });
-    await guide.call('propose_decision', {
-      title: 'Require opt in',
-      reason: 'Prevent surprise restarts',
+    await planner.call('propose_decision', {
+      title: 'Make rolling updates opt-in',
+      reason:
+        'An image change restarted a production cache during peak traffic. Require teams to opt in to rolling updates.',
       alternatives: 'Keep automatic updates',
       consequences: 'Teams must opt in',
       sections: [
@@ -257,15 +273,24 @@ test('accept a decision once and read the changed requirement from the guide ses
         },
       ],
     });
+    const pending = (await read()).decisions[0];
+    await guide.call('comment_on_decision', {
+      decision_id: pending.id,
+      revision: pending.revision,
+      text: 'Do existing caches keep their saved policy?',
+    });
     app = await launchApp(daemon);
     const view = await openProject(app.window, project.name);
     await view.getByRole('button', { name: /sketch.md · v1/ }).click();
     await expect(app.window.getByText('Original cache sketch')).toBeVisible();
     await app.window.getByRole('button', { name: 'Close file' }).click();
-    await view.getByRole('button', { name: /Require opt in/ }).click();
+    await view.getByRole('button', { name: /Make rolling updates opt-in/ }).click();
+    await expect(view.getByText('Do existing caches keep their saved policy?')).toBeVisible();
     await view.getByRole('textbox', { name: 'Discussion comment' }).fill('Keep both modes');
     await view.getByRole('button', { name: 'Accept with comment' }).click();
     await expect(view.getByText('Keep both modes')).toBeVisible();
+    await view.getByRole('tab', { name: 'Design' }).click();
+    await expect(view.getByText('Default to Manual').first()).toBeVisible();
     const { unread_changes } = await read();
     expect(unread_changes).toHaveLength(1);
     const change = JSON.parse(await guide.call('read_change', { change_id: unread_changes[0] }));
@@ -273,8 +298,9 @@ test('accept a decision once and read the changed requirement from the guide ses
     expect(change.sections[0].after.body).toBe('Default to Manual');
     const step = JSON.parse(await guide.call('read_step', { step_id: steps[0].id }));
     expect(step.sections[0].body).toBe('Default to Manual');
-    expect(step.decisions[0].title).toBe('Require opt in');
+    expect(step.decisions[0].title).toBe('Make rolling updates opt-in');
   } finally {
+    await planner.close();
     await guide.close();
     await daemon.client.request('projects.delete', { projectId: project.id });
   }

@@ -101,8 +101,8 @@ export function Decisions({ selected, context, onBack, onOpenSession }: Props) {
   if (!decision || !selected)
     return (
       <>
-        <div className={overview.main} data-main-scroller data-part-column tabIndex={-1}>
-          <section data-part className={overview.card}>
+        <div className={overview.sessionMain} data-main-scroller data-part-column tabIndex={-1}>
+          <section data-part>
             <h2 className={overview.heading}>Decisions and corrections</h2>
             {!design.decisions.length && <p className={overview.empty}>No changes proposed yet.</p>}
             <DecisionList context={context} decisions={design.decisions.toReversed()} />
@@ -180,8 +180,14 @@ function Review({
   }
   return (
     <>
-      <div key={shown} className={overview.main} data-main-scroller data-part-column tabIndex={-1}>
-        <section className={overview.card + ' ' + styles.block} data-part>
+      <div
+        key={shown}
+        className={overview.sessionMain}
+        data-main-scroller
+        data-part-column
+        tabIndex={-1}
+      >
+        <section className={styles.block} data-part>
           <div className={styles.between}>
             <Button size="sm" variant="ghost" onClick={onBack}>
               All decisions
@@ -246,11 +252,7 @@ function Review({
           {proposal.global && <p>Applies project-wide</p>}
           <ReviewChanges revision={revision} context={context} />
         </section>
-        <section
-          className={overview.card + ' ' + styles.block}
-          aria-label="Decision discussion"
-          data-part
-        >
+        <section className={styles.block} aria-label="Decision discussion" data-part>
           <div className={styles.between}>
             <h2 ref={discussion} tabIndex={-1}>
               Discussion

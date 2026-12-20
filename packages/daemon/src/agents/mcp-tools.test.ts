@@ -2471,6 +2471,19 @@ describe('project design across sessions', () => {
     steps: [{ id: 'guide', title: 'Guide', session_id: 'docs' }],
     links: [{ step_id: 'guide', section_ids: ['api'], reason: 'Document defaults' }],
   };
+  it('stops sharing project data with an archived discussion session', async () => {
+    const { call, store, id } = projectSetup();
+    await call('api', 'publish_project', first);
+    store.db
+      .prepare('INSERT INTO project_discussions(project_id,decision_id,session_id) VALUES(?,?,?)')
+      .run(id, '001', 'outside');
+    expect(JSON.parse(await call('outside', 'read_project')).project.name).toBe('Cache operator');
+    expect(await call('outside', 'read_status')).toContain('Cache operator');
+    store.updateSession('outside', { state: 'archived' });
+    await expect(call('outside', 'read_project')).rejects.toThrow('not in a project');
+    expect(await call('outside', 'read_status')).not.toContain('Cache operator');
+  });
+
   it('keeps accepted edits, targeted reads and a discussion across rebuilds', async () => {
     const { call, projects, id } = projectSetup();
     await expect(call('outside', 'publish_project', first)).rejects.toThrow();

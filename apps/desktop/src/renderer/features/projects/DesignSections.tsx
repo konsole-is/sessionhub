@@ -21,7 +21,7 @@ export function DesignSections({
     <>
       <div
         key={selected}
-        className={overview.main}
+        className={overview.sessionMain}
         data-main-scroller
         data-part-column
         tabIndex={-1}
@@ -88,7 +88,7 @@ function Section({
       tabIndex={-1}
       data-part
       ref={target}
-      className={overview.card + ' ' + styles.block}
+      className={styles.block}
     >
       <div className={styles.between}>
         <h2>{section.title}</h2>
