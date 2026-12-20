@@ -461,21 +461,17 @@ export class Daemon {
     }
     // A session outside sessionhub, such as a scripted `claude -p` run, gets no reminder.
     if (!session || session.outside) return null;
-    // Taken before the first wait: the end of the turn also wakes the sender, which would
-    // type the same result.
-    const ci =
-      event.event === 'PostToolUse'
-        ? joinNotes(
-            this.ciSender.take(session.id, 'tool', false),
-            // A late hook of an agent that stopped must not take a note that it never reads.
-            this.sessions.agentRunning(session.id)
-              ? this.projects.takeNote(session.id, Date.now())
-              : null,
-          )
-        : event.event === 'Stop'
-          ? this.ciSender.take(session.id, 'stop', endedWithWait(this.store.getSession(session.id)))
-          : null;
     if (event.event !== 'Stop') {
+      const note =
+        event.event === 'PostToolUse'
+          ? joinNotes(
+              this.ciSender.take(session.id, 'tool', false),
+              // A late hook of an agent that stopped must not take a note that it never reads.
+              this.sessions.agentRunning(session.id)
+                ? this.projects.takeNote(session.id, Date.now())
+                : null,
+            )
+          : null;
       // An edit that the agent makes before the first snapshot would not warn.
       await Promise.race([
         this.checkoutWatch.see(session),
@@ -494,11 +490,11 @@ export class Daemon {
             }
           : null;
       }
-      if (!ci) return null;
+      if (!note) return null;
       // The form that Claude Code reads from the output of a PostToolUse hook.
       return {
         stdout: JSON.stringify({
-          hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: ci },
+          hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: note },
         }),
       };
     }
@@ -521,6 +517,12 @@ export class Daemon {
       ]);
       // An interrupt, another turn or a replacement terminal makes this answer stale.
       if (this.pendingStops.get(session.id) !== event || agentRun() !== run) return null;
+      // Taking a result marks it sent, so a stale Stop must leave it for the next turn.
+      const ci = this.ciSender.take(
+        session.id,
+        'stop',
+        endedWithWait(this.store.getSession(session.id)),
+      );
       if (!reminder && !warning && !ci) {
         this.checkoutWatch.turnEnded(session.id);
         return null;
