@@ -701,7 +701,7 @@ function ChatBox({
             aria-label={label}
             title={label}
           >
-            <Icon name="send" size={16} />
+            <Icon name="send" size={13} />
           </button>
         </div>
       </form>
