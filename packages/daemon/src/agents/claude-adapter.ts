@@ -9,6 +9,7 @@ import { isFromOwner, type HookEventParams } from '@sessionhub/protocol';
 import { readRegularFile } from '../fs/regular-file.ts';
 import { isBarePullRequestUrl, parsePullRequestUrl, pullRequestUrlsIn } from '../hosts/links.ts';
 import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../notifier.ts';
+import { lastHostText } from '../review/review-service.ts';
 import { makePrivateDir } from '../private-dir.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { findArtifactLinks, flattenToText } from './artifact-links.ts';
@@ -763,7 +764,9 @@ export function collectTranscriptReplies(
       body: answer.text,
       at: answer.at,
       fromTranscript: true,
-      quoteId: request.quoteId,
+      quoteId:
+        request.quoteId ??
+        lastHostText(store.getThread(request.threadId)!.messages, request.id)?.id,
     });
     answers += 1;
   }

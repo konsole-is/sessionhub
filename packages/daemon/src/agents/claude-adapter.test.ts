@@ -1193,6 +1193,31 @@ describe('collectTranscriptReplies', () => {
     },
   );
 
+  it('recovers the host revision seen by a fix request even when a later edit predates the prompt', () => {
+    const { store, session, threads, write, last } = setupThreads(1);
+    const threadId = threads[0]!;
+    const host = { threadId, author: 'host' as const, authorName: 'Erin' };
+    const original = store.addMessage({
+      ...host,
+      body: 'Rename it.',
+      at: Date.parse('2026-12-13T10:00:31Z'),
+    });
+    store.addMessage({
+      threadId,
+      author: 'you',
+      authorName: 'You',
+      body: 'Fix it.',
+      at: Date.parse('2026-12-13T10:00:50Z'),
+    });
+    store.addMessage({ ...host, body: 'Delete it.', at: Date.parse('2026-12-13T10:00:40Z') });
+    write([
+      user('10:01:00', `[sessionhub comment ${threadId} · review]\nFix it.`),
+      agent('10:02:00', 'Renamed.'),
+    ]);
+    expect(collectTranscriptReplies(store, session)).toBe(1);
+    expect(last(threadId)).toMatchObject({ body: 'Renamed.', quoteId: original });
+  });
+
   it('matches a private prompt to the original thread in the transcript', () => {
     const { store, session, threads, write, last } = setupThreads(1);
     const id = threads[0]!;
