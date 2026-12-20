@@ -2372,6 +2372,30 @@ describe('daemon over its socket', () => {
     },
   );
 
+  it('keeps an overdue alert when a wait expires during reopen', async () => {
+    daemon.store.insertSession(
+      sessionRecord({
+        id: 'expired',
+        agent: 'fake',
+        cwd: repo,
+        state: 'waiting',
+        attention: 'CI on #5',
+        waitingSince: 1,
+        needsReopen: true,
+      }),
+    );
+    vi.spyOn(daemon.sessions, 'refreshAgents').mockImplementationOnce(async () => {
+      daemon.sessions.expireWaits(Date.now());
+    });
+    await daemon.sessions.resumeAfterStart();
+    expect(daemon.sessions.get('expired')).toMatchObject({
+      state: 'needs_you',
+      attentionKind: 'overdue',
+      waitingSince: null,
+      needsReopen: false,
+    });
+  });
+
   it('accepts a fresh conversation when the profile has no resume command', async () => {
     const { session } = await startSession();
     daemon.store.updateSession(session.id, {

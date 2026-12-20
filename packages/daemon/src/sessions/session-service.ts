@@ -1037,7 +1037,7 @@ export class SessionService {
         usesCodex: codex,
         hooksSeen: false,
         ...(!agentConfig?.resume ? { agentSessionId: null, transcriptPath: null } : {}),
-        state: session.needsReopen ? session.state : 'starting',
+        ...(session.needsReopen ? {} : { state: 'starting' as const }),
         endedAt: null,
       });
       await this.startAgentTerminal(
