@@ -1161,13 +1161,13 @@ export class Store {
       .run(sessionId, key, at);
   }
 
-  clearTurnResults(sessionId: string, before?: number): void {
-    if (before === undefined)
-      this.db.prepare('DELETE FROM turn_results WHERE session_id = ?').run(sessionId);
-    else
-      this.db
-        .prepare('DELETE FROM turn_results WHERE session_id = ? AND at < ?')
-        .run(sessionId, before);
+  clearTurnResults(sessionId: string, before: number, delayed: boolean): void {
+    this.db
+      .prepare(
+        `DELETE FROM turn_results WHERE session_id = ?
+         AND (at < ? OR (? = 0 AND request_key GLOB 'tool:*'))`,
+      )
+      .run(sessionId, before, Number(delayed));
   }
 
   /** A value that the daemon keeps for itself, or null. */

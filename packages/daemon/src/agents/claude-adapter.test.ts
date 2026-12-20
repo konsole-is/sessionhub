@@ -558,6 +558,27 @@ describe('ClaudeAdapter', () => {
     expect(store.getSession('hosted')!.state).toBe('needs_you');
   });
 
+  it.each(['edit', undefined])(
+    'remembers resolved permission %s after hook eviction and clock rollback',
+    (tool_use_id) => {
+      const { store, adapter } = setup();
+      store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+      const env = { sessionEnv: 'hosted' };
+      const tool = { tool_use_id, tool_name: 'Edit' };
+      const request = hook('PermissionRequest', tool, { ...env, at: 400 });
+      adapter.handle(request);
+      adapter.handle(hook('PostToolUse', tool, { ...env, at: 500 }));
+      for (let at = 600; at < 900; at++)
+        adapter.handle(hook('PostToolUse', { tool_use_id: String(at) }, { ...env, at }));
+      adapter.handle(hook('UserPromptSubmit', {}, { ...env, at: 100 }));
+      const restarted = setup(store).adapter;
+      restarted.handle(request, true, true);
+      expect(store.getSession('hosted')!.state).toBe('working');
+      restarted.handle(hook('PermissionRequest', tool, { ...env, at: 450 }), true, true);
+      expect(store.getSession('hosted')!.state).toBe('needs_you');
+    },
+  );
+
   it('ignores a resolved permission replayed after hundreds of other tool results', () => {
     const { store, adapter } = setup();
     store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));

@@ -86,7 +86,8 @@ function recordResolution(
   id: string | null,
   at: number,
 ): void {
-  for (const key of request.requestKeys ?? (id ? [id] : []))
+  if (id?.startsWith('tool:')) results.set(id, Math.max(at, results.get(id) ?? -Infinity));
+  for (const key of request.requestKeys ?? [])
     results.set(key, Math.max(at, results.get(key) ?? -Infinity));
 }
 
@@ -382,7 +383,7 @@ export class ClaudeAdapter {
     const questionId = question ? questionKey(payload.tool_input) : null;
     const callId = payload.tool_use_id ? `tool:${payload.tool_use_id}` : null;
     const toolId = callId ?? questionId;
-    const requestKey = callId ?? `hook:${event.at}:${hookId}`;
+    const requestKey = `hook:${event.at}:${hookId}`;
     const permissionNotice =
       payload.notification_type === 'permission_prompt' ||
       /permission/i.test(payload.message ?? '');
@@ -407,13 +408,12 @@ export class ClaudeAdapter {
         if ((callId && id === callId) || tool.requestKeys?.includes(requestKey)) return null;
       }
     }
-    if (
-      this.recovering &&
-      request &&
-      ((results.get(requestKey) ?? -Infinity) >= event.at ||
-        this.store.hasTurnResult(session.id, requestKey, event.at))
-    )
-      return null;
+    if (this.recovering && request) {
+      const resolved = (key: string) =>
+        (results.get(key) ?? -Infinity) >= event.at ||
+        this.store.hasTurnResult(session.id, key, event.at);
+      if (resolved(requestKey) || (callId && resolved(callId))) return null;
+    }
     if (
       this.recovering &&
       saved?.at === event.at &&
@@ -474,7 +474,11 @@ export class ClaudeAdapter {
       if (event.at <= (saved.boundaryAt ?? -Infinity)) return null;
       saved.pending = saved.pending?.filter(([, tool]) => tool.at >= event.at);
       if (saved.pending?.length || (saved.noticeAt ?? -Infinity) >= event.at) {
-        this.saveHooks(session.id, { ...saved, boundaryAt: event.at, closed }, event.at);
+        this.saveHooks(
+          session.id,
+          { ...saved, boundaryAt: event.at, closed },
+          { at: event.at, delayed: true },
+        );
         return null;
       }
     }
@@ -721,7 +725,7 @@ export class ClaudeAdapter {
           results: [...results],
           pending: tools ? [...tools] : undefined,
         },
-        boundary ? (delayed ? event.at : null) : undefined,
+        boundary ? { at: event.at, delayed: !!delayed } : undefined,
       );
     } else if (saved && !this.stale && event.event === 'PostToolUse' && toolId) {
       this.saveHooks(session.id, { ...saved, results: [...results] });
@@ -734,11 +738,11 @@ export class ClaudeAdapter {
   private saveHooks(
     sessionId: string,
     { results, ...saved }: SavedHooks,
-    boundary?: number | null,
+    boundary?: { at: number; delayed: boolean },
   ): void {
     this.store.transaction(() => {
       for (const [key, at] of results ?? []) this.store.saveTurnResult(sessionId, key, at);
-      if (boundary !== undefined) this.store.clearTurnResults(sessionId, boundary ?? undefined);
+      if (boundary) this.store.clearTurnResults(sessionId, boundary.at, boundary.delayed);
       this.store.setValue(`turnAt:${sessionId}`, encodeHooks(saved));
     });
   }

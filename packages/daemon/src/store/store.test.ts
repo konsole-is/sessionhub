@@ -60,11 +60,15 @@ describe('Store', () => {
       store.saveTurnResult(id, 'tool', 100);
     }
     store.saveTurnResult('a', 'old', 150);
-    store.clearTurnResults('a', 200);
+    store.clearTurnResults('a', 200, true);
     expect(store.hasTurnResult('a', 'old', 100)).toBe(false);
     expect(store.hasTurnResult('a', 'tool', 300)).toBe(true);
     expect(store.hasTurnResult('a', 'tool', 301)).toBe(false);
-    store.clearTurnResults('a');
+    store.saveTurnResult('a', 'tool:edit', 400);
+    store.saveTurnResult('a', 'hook:edit', 400);
+    store.clearTurnResults('a', 400, false);
+    expect(store.hasTurnResult('a', 'tool:edit', 400)).toBe(false);
+    expect(store.hasTurnResult('a', 'hook:edit', 400)).toBe(true);
     expect(store.hasTurnResult('a', 'tool', 100)).toBe(false);
     expect(store.hasTurnResult('b', 'tool', 300)).toBe(true);
     store.db.close();
