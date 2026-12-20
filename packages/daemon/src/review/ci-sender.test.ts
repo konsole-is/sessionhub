@@ -222,6 +222,43 @@ describe('CiSender', () => {
     expect(existsSync(join(cwd, '.sessionhub/ci-logs/acme/widgets/5-3f2a9c1'))).toBe(false);
   });
 
+  it.each(['idle', 'waiting'] as const)(
+    'keeps CI for a reopened %s Codex session until its hooks connect',
+    async (state) => {
+      const { store, sender, settle, typed } = await setup([5], {
+        state,
+        agent: 'codex',
+        agentSessionId: 'original',
+        hooksSeen: false,
+      });
+      await settle({ 5: ciRead(state === 'waiting' ? passing : failing) });
+      await sender.run();
+      expect(typed()).toBe('');
+      expect(store.ciResult(key(5))?.status).toBe('due');
+      store.updateSession('A', { hooksSeen: true });
+      await sender.run();
+      await sender.run();
+      expect(typed().match(/CI results:/g)).toHaveLength(1);
+      expect(store.ciResult(key(5))?.status).toBe('sent');
+    },
+  );
+
+  it('keeps a merge while Codex reconnects to a waiting session', async () => {
+    const { store, sender, settle, typed } = await setup([5], {
+      state: 'waiting',
+      agent: 'codex',
+      agentSessionId: 'original',
+      hooksSeen: false,
+    });
+    await settle({ 5: ciRead(passing) });
+    await settle({ 5: ciRead(passing, '3f2a9c1d0e', 'MERGED') });
+    await sender.run();
+    expect(typed()).toBe('');
+    store.updateSession('A', { hooksSeen: true });
+    await sender.run();
+    expect(typed()).toContain('acme/widgets #5 was merged.');
+  });
+
   it('drops a result for a session whose agent does not report its turns', async () => {
     const { store, sender, settle, typed } = await setup([5], { agent: 'codex' });
     await settle({ 5: ciRead(failing) });

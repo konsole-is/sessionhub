@@ -1035,9 +1035,8 @@ export class SessionService {
       this.store.updateSession(sessionId, {
         outside: false,
         usesCodex: codex,
-        ...(codex ? { hooksSeen: false } : {}),
-        state: 'starting',
-        needsReopen: false,
+        hooksSeen: false,
+        state: session.needsReopen ? session.state : 'starting',
         endedAt: null,
       });
       await this.startAgentTerminal(
@@ -1704,6 +1703,15 @@ export class SessionService {
   recoverAfterStart(): void {
     for (const session of this.store.listSessions()) {
       if (session.outside || session.state === 'ended' || session.state === 'archived') continue;
+      // A passing CI result only wakes a session that still waits for it.
+      if (
+        session.state === 'waiting' &&
+        session.agentSessionId &&
+        this.agentConfig(session.agent)?.resume
+      ) {
+        this.store.updateSession(session.id, { needsReopen: true });
+        continue;
+      }
       this.store.updateSession(session.id, { needsReopen: true, state: 'idle', attention: null });
     }
   }

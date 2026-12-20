@@ -5,7 +5,7 @@ import type { SessionService } from '../sessions/session-service.ts';
 import { AUTO_FIX_PURPOSE, type ThreadService } from '../sessions/thread-service.ts';
 import type { Store } from '../store/store.ts';
 import type { ReviewService } from './review-service.ts';
-import { takesInput, withOpenQuestion } from './takes-input.ts';
+import { awaitingAgent, takesInput, withOpenQuestion } from './takes-input.ts';
 
 /**
  * Whether auto-fix can reach the agent of the session `sessionId`, now or when its turn ends,
@@ -99,7 +99,7 @@ export class AutoFix {
     for (const [sessionId, groups] of due) {
       const session = store.getSession(sessionId);
       if (!session || !takesAutoFix(store, sessions, sessionId)) continue;
-      if (!takesInput(session, settings.sendWhen)) continue;
+      if (awaitingAgent(session) || !takesInput(session, settings.sendWhen)) continue;
       if (!sessions.takesMessage(sessionId, AUTO_FIX_PURPOSE)) continue;
       const items = reviews.gitView(sessionId).items;
       const withItems = groups.flatMap(({ key, entries }) => {

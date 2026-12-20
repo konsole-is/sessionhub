@@ -306,8 +306,7 @@ export class ClaudeAdapter {
         if (
           spooled &&
           event.at <= this.startedAt() &&
-          session.state === 'starting' &&
-          (shell !== null || event.event !== 'SessionStart')
+          (shell !== null || (session.state === 'starting' && event.event !== 'SessionStart'))
         )
           return null;
       }
@@ -488,7 +487,8 @@ export class ClaudeAdapter {
     )
       return false;
     const record = () => {
-      if (own) this.agentClaudes.set(session.id, own);
+      // A hook from before the restart can recover the conversation ID, but its process is gone.
+      if (own && (!spooled || event.at > this.startedAt())) this.agentClaudes.set(session.id, own);
     };
     if (!session.agentSessionId || !payload.session_id || session.state === 'starting') {
       if (!this.stale && (session.state === 'starting' || !recorded)) record();

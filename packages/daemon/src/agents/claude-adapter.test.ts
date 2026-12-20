@@ -1473,7 +1473,7 @@ describe('Codex hooks', () => {
       store,
       notifier: quietNotifier(),
       savedCopiesDir: tmpdir(),
-      agentProcessRunning: () => false,
+      agentProcessRunning: () => shell !== null,
       agentShellPid: () => shell,
       startedAt: () => 2000,
     });
@@ -1483,7 +1483,7 @@ describe('Codex hooks', () => {
         hook(
           'SessionStart',
           { session_id: id, transcript_path: '/rollout.jsonl' },
-          { agent: 'codex', sessionEnv: 'hosted' },
+          { agent: 'codex', sessionEnv: 'hosted', ancestors: [800], ancestorNames: ['codex'] },
         ),
         true,
       );
@@ -1496,6 +1496,36 @@ describe('Codex hooks', () => {
     shell = SHELL;
     expect(replay('old')).toBeNull();
     expect(store.getSession('hosted')?.agentSessionId).toBe('native');
+    store.updateSession('hosted', { state: 'working', hooksSeen: false });
+    expect(
+      adapter.handle(
+        hook(
+          'SessionStart',
+          { session_id: 'native' },
+          {
+            agent: 'codex',
+            sessionEnv: 'hosted',
+          },
+        ),
+        true,
+      ),
+    ).toBeNull();
+    expect(
+      adapter.handle(
+        hook(
+          'SessionStart',
+          { session_id: 'native' },
+          {
+            agent: 'codex',
+            sessionEnv: 'hosted',
+            ancestors: [801, SHELL],
+            ancestorNames: ['codex', 'bash'],
+            at: 3000,
+          },
+        ),
+      ),
+    ).not.toBeNull();
+    expect(store.getSession('hosted')?.hooksSeen).toBe(true);
   });
 
   it.each([

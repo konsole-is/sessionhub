@@ -2319,6 +2319,36 @@ describe('daemon over its socket', () => {
     expect(activity).not.toContain('Ended');
   });
 
+  it.each(['idle', 'waiting'] as const)(
+    'keeps a resumed %s session out of Starting before its first hook',
+    async (state) => {
+      await setConfig({
+        agents: {
+          fake: { command: fakeAgentCommand, resume: `${fakeAgentCommand} --resume {id}` },
+        },
+      });
+      const { session } = await startSession();
+      const wait = state === 'waiting' ? { attention: 'CI on #5', waitingSince: Date.now() } : {};
+      daemon.store.updateSession(session.id, {
+        state,
+        agentSessionId: 'original',
+        hooksSeen: true,
+        ...wait,
+      });
+      await restartDaemon();
+      await waitFor(() => !daemon.sessions.get(session.id).needsReopen);
+      const [agent] = await client.request('terminals.list', { sessionId: session.id });
+      await waitFor(() => daemon.host.buffer(agent!.id).includes('args: '));
+      expect(oneLine(daemon.host.buffer(agent!.id))).toContain('args: ["--resume","original"]');
+      expect(daemon.sessions.get(session.id)).toMatchObject({ state, ...wait });
+      await client.request(
+        'hooks.event',
+        hookEvent('SessionStart', { session_id: 'original' }, { sessionEnv: session.id }),
+      );
+      expect(daemon.sessions.get(session.id)).toMatchObject({ state, ...wait, hooksSeen: true });
+    },
+  );
+
   it('keeps a session that the owner stopped in Ended after a restart', async () => {
     const { session } = await startSession();
     await client.request('sessions.stop', { sessionId: session.id });

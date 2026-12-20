@@ -168,6 +168,23 @@ async function setup({ read = true } = {}) {
 }
 
 describe('AutoFix', () => {
+  it('delivers feedback once when a restarting agent checks in', async () => {
+    const { autoFix, settings, add, typed, store } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    store.updateSession('A', { state: 'starting', agent: 'codex', agentSessionId: 'original' });
+    await add(comment('IC_new', 'erin', 'Rename it.'));
+    await autoFix.run();
+    expect(typed()).toBe('');
+    store.updateSession('A', { state: 'idle', hooksSeen: false });
+    await autoFix.run();
+    expect(typed()).toBe('');
+    store.updateSession('A', { hooksSeen: true });
+    await autoFix.run();
+    await autoFix.run();
+    expect(typed().match(/Rename it\./g)).toHaveLength(1);
+  });
+
   it('sends nothing while auto-fix is off', async () => {
     const { autoFix, add, typed, waiting } = await setup();
     await add(comment('IC_new', 'erin', 'Rename it.'));

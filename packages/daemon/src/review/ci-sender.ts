@@ -7,7 +7,7 @@ import type { SessionService } from '../sessions/session-service.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { removeOldCiLogs, saveCiLogs } from './ci-logs.ts';
 import type { DueCiResult, EndedPullRequest, ReviewService } from './review-service.ts';
-import { takesInput, withOpenQuestion } from './takes-input.ts';
+import { awaitingAgent, takesInput, withOpenQuestion } from './takes-input.ts';
 
 /**
  * What to do now with a CI result `outcome` for `session`: send it, keep it due, or drop it.
@@ -22,6 +22,7 @@ export function ciDelivery(
 ): 'send' | 'keep' | 'drop' {
   const { state, attentionKind } = session;
   if (state === 'ended' || state === 'archived') return 'drop';
+  if (awaitingAgent(session)) return 'keep';
   if (outcome === 'failed') return takesInput(session, sendWhen) ? 'send' : 'keep';
   if (state === 'waiting') return 'send';
   if (state === 'idle') return 'drop';
@@ -199,6 +200,7 @@ export class CiSender {
     const deliveryOf = (sessionId: string) => {
       const session = store.getSession(sessionId);
       if (!session || session.outside || isReviewSession(store, sessionId)) return 'drop';
+      if (awaitingAgent(session)) return 'keep';
       if (!sessions.tracksTurns(sessionId)) return 'drop';
       // The state of a held session is not final yet.
       if (this.held.has(sessionId)) return 'keep';

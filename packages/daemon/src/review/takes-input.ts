@@ -1,5 +1,14 @@
 import type { SessionRecord } from '../store/store.ts';
 
+/** A reopened conversation can appear idle before the replacement agent checks in. */
+export function awaitingAgent(session: SessionRecord): boolean {
+  return (
+    session.needsReopen ||
+    session.state === 'starting' ||
+    (!!session.agentSessionId && !session.hooksSeen)
+  );
+}
+
 /**
  * Whether typed text reaches the agent of `session` as a message now. It does when the turn
  * of the agent ended, whatever the session then shows to the owner, also a question that
