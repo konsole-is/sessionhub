@@ -313,7 +313,7 @@ describe('ReviewService items', () => {
     expect(host.writes).toEqual(['resolve T1', 'unresolve T1']);
   });
 
-  it('keeps a discussion visible across read marks and fixes until local resolution', async () => {
+  it('keeps the discussion visible until resolution and leaves the fix for separate approval', async () => {
     const { store, reviews, host } = setup();
     store.addArtifact('child', { kind: 'pr', title: '#5', url: PR });
     await reviews.poll(false);
@@ -330,6 +330,8 @@ describe('ReviewService items', () => {
     expect(reviews.asShown([store.getSession('child')!])[0]!.state).toBe('needs_you');
     reviews.resolveDiscussion(key, 'T1');
     expect(view().waiting.map((entry) => entry.threadId)).not.toContain('T1');
+    expect(view().autoFixed).toMatchObject([{ id: 'C1', threadId: 'T1' }]);
+    await reviews.reviewFix(key, 'C1', false);
     expect(view().autoFixed).toEqual([]);
     expect(host.writes).toEqual([]);
   });

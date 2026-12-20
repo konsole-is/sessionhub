@@ -980,14 +980,6 @@ export class ReviewService {
           (detail && 'mergeable' in detail && detail.mergeable === 'conflicting'))
       )
         this.store.markHostItemRead(key, [entry.id], now);
-      for (const fix of this.store.hostFixes().get(key) ?? []) {
-        if (
-          (fix.threadId ?? fix.entryId) === ref &&
-          fix.reviewedAt === null &&
-          fix.reopenedAt === null
-        )
-          this.store.reviewHostFix(key, fix.entryId, now, false);
-      }
     });
     this.touch(key);
   }
