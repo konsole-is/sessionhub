@@ -58,6 +58,14 @@ test('notification history and read state survive closing the desktop app', asyn
     await page.screenshot({ path: test.info().outputPath('unread.png') });
     await button(/^All$/).click();
     await button(/^Close notifications$/).click();
+    await button(/^Settings$/).click();
+    await bell.click();
+    await button(/^All$/).focus();
+    await page.keyboard.press('Control+f');
+    await expect(button(/^All$/)).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(panel).toBeHidden();
+    await button(/^Back to the session$/).click({ timeout: 2000 });
     const opened = page.context().waitForEvent('page', { timeout: 5000 });
     await button(/^Open the floating panel$/).click();
     const floating = await opened;
