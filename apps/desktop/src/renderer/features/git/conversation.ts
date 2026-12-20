@@ -26,12 +26,12 @@ export type ConversationFilter = 'all' | 'waiting' | 'autoFixed';
 
 export const conversationFilterLabels: Record<ConversationFilter, string> = {
   all: 'All',
-  waiting: 'Waits for me',
+  waiting: 'Needs you',
   autoFixed: 'Auto-fixed',
 };
 
 /**
- * The review threads, comments and review texts of an item, oldest first, each with what
+ * The review threads, comments and review texts of an item, newest first, each with what
  * waits for the owner on it and whether the session fixed it on its own.
  */
 export function conversation(item: HostItem): ConversationEntry[] {
@@ -77,7 +77,7 @@ export function conversation(item: HostItem): ConversationEntry[] {
       ...waiting('thread', '', thread.id),
       autoFixed: fixed('', thread.id),
     });
-  return entries.sort((a, b) => a.at - b.at);
+  return entries.sort((a, b) => b.at - a.at);
 }
 
 /** The entries that a filter of the Conversation tab shows. */
@@ -102,10 +102,18 @@ const reviewStates: Record<HostReview['state'], string> = {
 export function entryHeading(entry: ConversationEntry): string {
   if (entry.kind === 'review')
     return `${entry.review.author.login} ${reviewStates[entry.review.state]}`;
-  if (entry.kind === 'comment') return `${entry.comment.author.login} commented`;
+  if (entry.kind === 'comment')
+    return `${entry.comment.agentLabel ?? entry.comment.author.login} commented`;
   const { path, startLine, line } = entry.thread;
   if (line === null) return path;
   return startLine !== null && startLine !== line
     ? `${path} lines ${startLine}-${line}`
     : `${path} line ${line}`;
+}
+
+export function commentBody(comment: HostComment) {
+  const prefix = '[' + comment.agentLabel + ']';
+  return comment.agentLabel && comment.body.startsWith(prefix)
+    ? comment.body.slice(prefix.length).replace(/^(?:\r?\n\r?\n| )/, '')
+    : comment.body;
 }

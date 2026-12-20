@@ -373,6 +373,12 @@ const migrations: string[] = [
         ), q.ref)
     );
   DELETE FROM host_questions WHERE (key, ref) NOT IN (SELECT key, ref FROM host_discussions);`,
+  `CREATE TABLE turn_results (
+    session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    request_key TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (session_id, request_key)
+  ) WITHOUT ROWID;`,
 ];
 
 export type Database = DatabaseSync;

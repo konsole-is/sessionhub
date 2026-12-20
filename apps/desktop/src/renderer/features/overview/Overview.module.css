@@ -528,3 +528,106 @@
 .stepLinks a:not([data-pr-state]) {
   color: var(--accent);
 }
+
+.phases[data-compact] {
+  margin: -2px -5px;
+  overflow-wrap: anywhere;
+
+  .phase {
+    padding: 0;
+    margin-bottom: 3px;
+  }
+  .phaseBody {
+    width: 100%;
+    padding: 0 9px 0 53px;
+  }
+  .phaseSummary,
+  .phaseToggle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 36px;
+    font-weight: 500;
+    padding: 6px 9px;
+    margin-left: -53px;
+    width: calc(100% + 62px);
+    border-radius: var(--radius);
+  }
+  .phaseSummary {
+    padding-left: 29px;
+  }
+  .phaseToggle:hover {
+    background: var(--surface-hover);
+  }
+  .phaseToggle::before {
+    content: '';
+    margin: 0 4px 0 1px;
+    width: 7px;
+    height: 7px;
+    flex: none;
+    border: solid var(--text-dim);
+    border-width: 0 1.5px 1.5px 0;
+    transform: rotate(-45deg);
+    transition: transform 140ms;
+  }
+  .phaseToggle[aria-expanded='true']::before {
+    transform: rotate(45deg);
+  }
+  .fraction {
+    margin-left: auto;
+    color: var(--text-muted);
+    font-size: var(--text-sm);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .track {
+    height: 3px;
+    background: var(--border);
+    border-radius: 4px;
+    margin-bottom: 9px;
+  }
+  .track div {
+    height: 100%;
+    background: var(--accent);
+    border-radius: inherit;
+  }
+  .phaseItems {
+    margin: 0 0 8px -17px;
+    padding-left: 16px;
+    border-left: 1px solid var(--border);
+  }
+  .phaseItem {
+    font-size: var(--text-sm);
+    padding: 5px 0;
+    gap: 9px;
+  }
+  .phaseItem[data-state='doing'] {
+    color: var(--accent-hover);
+    font-weight: 500;
+  }
+  .phaseItem[data-state='done'] {
+    color: var(--text-soft);
+  }
+  .phaseItem .stateMark {
+    width: 14px;
+    margin-top: 1px;
+  }
+  .phaseLink {
+    white-space: normal;
+  }
+}
+.stateMark {
+  flex: none;
+  color: var(--text-faint);
+}
+.stateMark[data-state='done'] {
+  color: var(--done);
+}
+.stateMark[data-state='doing'],
+.phase[data-state='doing'] .fraction {
+  color: var(--accent);
+}
+.stateMark[data-state='waiting'],
+.phaseWaiting {
+  color: var(--attention);
+}

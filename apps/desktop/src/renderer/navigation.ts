@@ -303,7 +303,11 @@ export function useNavigation(route: Route) {
       const entry = stack.current.pop()!;
       if (!valid(entry.route)) continue;
       if (samePlace(entry, current.current, detail.current)) continue;
-      pending.current = entry.detail;
+      const origin = entry.position.control?.entry;
+      pending.current =
+        entry.detail?.kind === 'git' && entry.detail.tab === 'conversation' && origin
+          ? { ...entry.detail, entryId: origin }
+          : entry.detail;
       setPosition(entry.position);
       return entry.route;
     }
