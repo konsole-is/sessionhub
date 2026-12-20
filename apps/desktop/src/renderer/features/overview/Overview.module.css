@@ -167,7 +167,9 @@
   font-family: var(--font-mono);
   font-size: 0.9em;
   text-decoration: none;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
 }
 
 .phaseLink:hover {
@@ -522,9 +524,6 @@
 .stepLinks a {
   font-size: inherit;
   vertical-align: middle;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  max-width: 100%;
 }
 .stepLinks a:not([data-pr-state]) {
   color: var(--accent);
