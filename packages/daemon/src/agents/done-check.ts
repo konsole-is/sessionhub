@@ -55,17 +55,15 @@ export async function findDoneBlockers(
   const folders = [...seen];
   const roots = new Set(gitRoots);
   const results = await inBatches(folders, async (root) => {
-    try {
-      const committed =
-        roots.has(root) &&
-        !session.review &&
-        (await changes.committedWork(session.id, root, await states));
-      if (committed === 'outstanding' || committed === 'unknown-base') return { committed };
-      const files = await uncommittedFilesOrFail(root, GIT_TIMEOUT_MS);
-      return { files, committed };
-    } catch {
-      return null;
-    }
+    const committed =
+      roots.has(root) && !session.review
+        ? await changes
+            .committedWork(session.id, root, await states)
+            .catch(() => 'unverified' as const)
+        : 'clear';
+    if (committed !== 'clear') return { committed };
+    const files = await uncommittedFilesOrFail(root, GIT_TIMEOUT_MS).catch(() => null);
+    return { files, committed };
   });
   const items: Item[] = missing.map((dir) => ({
     key: dir,
@@ -74,7 +72,14 @@ export async function findDoneBlockers(
   }));
   folders.forEach((root, index) => {
     const result = results[index];
-    if (result?.committed === 'unknown-base')
+    if (result?.committed === 'unverified')
+      items.push({
+        key: root,
+        why: `sessionhub could not check committed changes in ${root}.`,
+        requiredAction: 'Fix the Git error and retry, or use waiting_for "nothing" for Idle.',
+        open: true,
+      });
+    else if (result?.committed === 'unknown-base')
       items.push({
         key: root,
         why: `sessionhub could not identify a base branch for ${root} to check its commits.`,
