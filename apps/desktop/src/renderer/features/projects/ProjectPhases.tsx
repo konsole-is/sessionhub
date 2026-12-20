@@ -56,7 +56,7 @@ export function SessionPhases({
   links?: PhaseLinkContext;
 }) {
   // An older daemon leaves `projectId` out. That counts as no project, as null does.
-  if (!session.projectId) return <Phases phases={phases} links={links} />;
+  if (!session.projectId) return <Phases compact phases={phases} links={links} />;
   return (
     <SwitchedPhases
       key={session.id}
@@ -102,7 +102,7 @@ function SwitchedPhases({
       <SideSwitch side={side} onChoose={choose} />
       {side === 'session' ? (
         phases.length > 0 ? (
-          <Phases phases={phases} links={links} stepTitles={stepTitles} />
+          <Phases compact phases={phases} links={links} stepTitles={stepTitles} />
         ) : (
           <p className={overview.muted}>This session reported no phases yet.</p>
         )

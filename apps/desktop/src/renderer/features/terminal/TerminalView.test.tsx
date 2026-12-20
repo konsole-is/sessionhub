@@ -600,6 +600,46 @@ describe('TerminalView side column', () => {
       .getAllByRole('tab')
       .map((tab) => tab.textContent);
 
+  it('keeps the selected side visible as the owner picks tabs from overflow or uses arrows', async () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return new DOMRect(0, 0, this.getAttribute('role') === 'tab' ? 310 : 0, 34);
+    });
+    setupArtifacts(twoPhases, [1]);
+    const more = await screen.findByRole('button', { name: 'More tabs' });
+    await userEvent.click(more);
+    await userEvent.keyboard('{Escape}');
+    expect(more).toHaveFocus();
+    await userEvent.click(more);
+    await userEvent.click(screen.getByRole('button', { name: /Worktrees/ }));
+    expect(await sideTab(/Worktrees/)).toHaveFocus();
+    await userEvent.keyboard('{ArrowRight}');
+    expect(await sideTab(/Shells/)).toHaveFocus();
+    expect(screen.getByRole('tab', { selected: true, name: /Shells/ })).toBeVisible();
+  });
+
+  it('shows step progress and keeps an owner request visible when the phase opens', async () => {
+    setupArtifacts([
+      {
+        title: 'Build',
+        state: 'doing',
+        items: [
+          { title: 'Layout', state: 'done' },
+          { title: 'Review', state: 'waiting' },
+        ],
+      },
+    ]);
+    await userEvent.click(await sideTab(/^Phases$/));
+    const region = within(await phasesRegion());
+    const toggle = region.getByRole('button', { name: /Build/ });
+    expect(toggle).toHaveTextContent('1/2');
+    expect(region.getByText(/Waits for you/)).toBeVisible();
+    await userEvent.click(toggle);
+    expect(region.queryByText(/Review/)).toBeNull();
+    expect(toggle).toHaveTextContent('1/2');
+  });
+
   it('shows the artifacts, with the activity beside them, when the session has nothing else', async () => {
     setupArtifacts();
     const region = await screen.findByRole('region', { name: 'Artifacts' });
