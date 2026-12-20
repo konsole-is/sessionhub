@@ -75,7 +75,10 @@ export function Phases({
             key={key}
             phaseKey={key}
             phase={phase}
-            links={links}
+            links={{
+              ...links,
+              preservePhaseExpansion: () => setChosen(new Map(chosen).set(key, open)),
+            }}
             stepTitles={stepTitles}
             open={open}
             onToggle={() => setChosen(new Map(chosen).set(key, !open))}
@@ -235,6 +238,7 @@ export function itemCount(items: PhaseItem[]): string {
 
 /** What the labels of the links need from the session: states, artifacts and where to open them. */
 export interface PhaseLinkContext {
+  preservePhaseExpansion?: () => void;
   cwd?: string;
   asked?: ArtifactRequest | null;
   /** The state of each pull request and issue that the session tracks, by its URL. */
@@ -345,8 +349,10 @@ function repository(url: string) {
 
 export function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLinkContext }) {
   const reader = useContext(SharedFileContext);
-  function openShared(file: Artifact) {
+  function openShared(file: Artifact, external = false) {
     markArtifactOpened(context.asked, file.id);
+    if (external) return openArtifact(file);
+    context.preservePhaseExpansion?.();
     reader?.open(file);
   }
   let icon: IconName;
@@ -381,7 +387,10 @@ export function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLi
       inApp = onShow ? () => onShow(artifact.id) : undefined;
       outside = artifact.url || artifact.path ? () => openArtifact(artifact) : undefined;
       title = artifact.path ?? artifact.title;
-      if (reader && artifact.path && artifact.kind === 'file') inApp = () => openShared(artifact);
+      if (reader && artifact.path && artifact.kind === 'file') {
+        inApp = () => openShared(artifact);
+        outside = () => openShared(artifact, true);
+      }
       break;
     }
     case 'file': {
@@ -401,7 +410,7 @@ export function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLi
       );
       if (shared && reader) {
         inApp = () => openShared(shared);
-        outside = () => openArtifact(shared);
+        outside = () => openShared(shared, true);
       }
       break;
     }

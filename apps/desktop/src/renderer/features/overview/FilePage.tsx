@@ -151,6 +151,12 @@ export function FilePage({
                 <button
                   key={i}
                   onClick={() => {
+                    for (
+                      let section = heading.closest('details');
+                      section;
+                      section = section.parentElement?.closest('details') ?? null
+                    )
+                      section.open = true;
                     heading.tabIndex = -1;
                     heading.focus({ preventScroll: true });
                     heading.scrollIntoView?.({ block: 'start' });

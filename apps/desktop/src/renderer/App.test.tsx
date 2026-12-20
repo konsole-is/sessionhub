@@ -2631,7 +2631,10 @@ describe('App requests of the agent', () => {
       setup([session({ id: 's1' })], {
         'overview.get': () => overviewOf({ artifacts: [file] }),
         'files.locate': () => [{ root: '/work/widgets-api', path: 'design.md' }],
-        'files.read': () => ({ content: '# Shared design\n## Layout\n## Notes' }),
+        'files.read': () => ({
+          content:
+            '# Shared design\n## Layout\n<details><summary>More</summary><h2>Notes</h2></details>',
+        }),
       });
       const external = vi.spyOn(window.sessionhub!, 'openPath');
       const user = userEvent.setup();
@@ -2640,6 +2643,9 @@ describe('App requests of the agent', () => {
       expect(external).not.toHaveBeenCalled();
       expect(await screen.findByRole('heading', { name: 'Shared design' })).toBeVisible();
       await user.click(screen.getByRole('button', { name: 'Notes' }));
+      expect(screen.getByRole('heading', { name: 'Notes' }).closest('details')).toHaveAttribute(
+        'open',
+      );
       expect(screen.getByRole('heading', { name: 'Notes' })).toHaveFocus();
       await user.keyboard('{Escape}');
       await waitFor(() => expect(screen.getByRole('link', { name: 'Design' })).toHaveFocus());
@@ -2764,6 +2770,74 @@ describe('App phase links', () => {
       );
     },
   );
+
+  it('returns to the step when its phase finishes while reading', async () => {
+    const file: Artifact = {
+      ...pr,
+      kind: 'file',
+      path: '/work/widgets-api/design.md',
+      title: 'Design',
+      pr: null,
+      url: null,
+    };
+    const report = (state: 'doing' | 'done') =>
+      overviewOf({
+        artifacts: [file],
+        status: {
+          summary: 'Working.',
+          at: 1,
+          diagram: null,
+          phases: [
+            {
+              title: 'Publish',
+              state,
+              items: [{ title: 'Export', state, links: [{ kind: 'file', path: 'design.md' }] }],
+            },
+          ],
+        },
+      });
+    let overview = report('doing');
+    const { client } = setup([session()], {
+      'overview.get': () => overview,
+      'files.locate': () => [{ root: '/work/widgets-api', path: 'design.md' }],
+      'files.read': () => ({ content: '# Design notes' }),
+    });
+    const user = userEvent.setup();
+    const link = await screen.findByRole('link', { name: 'design.md' });
+    await user.click(link);
+    await screen.findByRole('heading', { name: 'Design notes' });
+    overview = report('done');
+    await act(() => client.invalidateQueries({ queryKey: keys.overview('s1') }));
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(link).toHaveFocus());
+  });
+
+  it('marks a requested file opened from a phase with Shift-click', async () => {
+    const file: Artifact = {
+      ...pr,
+      kind: 'file',
+      path: '/work/widgets-api/design.md',
+      title: 'Design',
+      pr: null,
+      url: null,
+    };
+    setup([session()], {
+      'overview.get': () => ({
+        ...withLinks([{ kind: 'artifact', artifactId: file.id }]),
+        artifacts: [file],
+        artifactRequest: { id: 99, sessionId: 's1', artifactIds: [file.id], note: 'Read.', at: 1 },
+      }),
+    });
+    const external = vi.spyOn(window.sessionhub!, 'openPath');
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: /Phases/ }));
+    await user.keyboard('{Shift>}');
+    await user.click(await screen.findByRole('link', { name: 'Design' }));
+    await user.keyboard('{/Shift}');
+    expect(external).toHaveBeenCalledWith(file.path);
+    await user.click(screen.getByRole('tab', { name: /Artifacts/ }));
+    expect(screen.getByText('Opened')).toBeVisible();
+  });
 
   it('keeps the Phases panel when a request arrives while reading', async () => {
     const file: Artifact = {
