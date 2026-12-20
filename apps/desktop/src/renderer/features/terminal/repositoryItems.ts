@@ -15,6 +15,7 @@ export interface RepositoryItem {
   base: string | null | undefined;
   artifacts: Artifact[];
   gitUrl: string | null;
+  gitKey?: string;
 }
 
 function linkKey(url: string) {
@@ -56,10 +57,10 @@ export function repositoryItems(items: HostItem[], artifacts: Artifact[], sessio
     const records = byUrl.get(key) ?? [];
     const artifact = records[0];
     byUrl.delete(key);
-    localLinks.delete(identity);
 
     return {
-      key: identity,
+      key,
+      gitKey: original,
       url: artifact?.url ?? item.url,
       title: (key !== original && artifact?.title) || item.title || artifact?.title || item.url,
       kind: item.kind,
@@ -78,9 +79,8 @@ export function repositoryItems(items: HostItem[], artifacts: Artifact[], sessio
     const url = artifact.url ?? '';
     const info = location(url);
     const repo = info.host + '/' + info.repo.toLowerCase();
-    const identity = repo + '#' + info.number;
     rows.push({
-      key: localLinks.get(identity) === key ? identity : key,
+      key,
       url,
       title: artifact.title || url,
       kind: artifact.kind === 'pr' ? 'pr' : 'issue',

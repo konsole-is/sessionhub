@@ -166,7 +166,8 @@ export function Repositories({
     focused &&
     rows.find(
       (row) =>
-        row.key === focused.key && (row.source !== focused.source || filter !== focused.filter),
+        (row.key === focused.key || row.gitKey === focused.key) &&
+        (row.source !== focused.source || filter !== focused.filter || row.key !== focused.key),
     );
   useLayoutEffect(() => {
     if (
@@ -177,7 +178,9 @@ export function Repositories({
     )
       return;
     const elements = list.current?.querySelectorAll<HTMLElement>('[data-repository-item]');
-    const row = Array.from(elements ?? []).find((el) => el.dataset.repositoryItem === focused.key);
+    const row = Array.from(elements ?? []).find(
+      (el) => el.dataset.repositoryItem === focused.key || el.dataset.gitKey === focused.key,
+    );
     if (row) repositoryControl(row, focused.control.tagName)?.focus();
   });
   const multiple = rows.some((row) => row.source !== sessionId);
@@ -239,6 +242,7 @@ export function Repositories({
       <div
         key={item.key}
         data-repository-item={item.key}
+        data-git-key={item.gitKey}
         onFocus={(event) =>
           setFocused({ key: item.key, source: item.source, filter, control: event.target })
         }
@@ -343,7 +347,13 @@ export function Repositories({
                         grouped={multiple}
                         repo={repo}
                         reveal={
-                          reveal || group.some((row) => row === moved || row.key === restoring)
+                          reveal ||
+                          group.some(
+                            (row) =>
+                              row === moved ||
+                              row.key === restoring ||
+                              (restoring && row.gitKey === restoring),
+                          )
                         }
                         items={group}
                         renderItem={renderItem}

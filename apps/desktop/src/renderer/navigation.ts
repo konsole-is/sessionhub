@@ -100,7 +100,10 @@ function matchingControls(key: ReturnType<typeof controlKey>) {
   if (key.repositoryItem)
     return Array.from(document.querySelectorAll<HTMLElement>('[data-repository-item]'))
       .filter(
-        (row) => row.dataset.repositoryItem === key.repositoryItem && !row.closest('[hidden]'),
+        (row) =>
+          (row.dataset.repositoryItem === key.repositoryItem ||
+            row.dataset.gitKey === key.repositoryItem) &&
+          !row.closest('[hidden]'),
       )
       .flatMap((row) => repositoryControl(row, key.tag) ?? []);
   const expected = JSON.stringify(key);

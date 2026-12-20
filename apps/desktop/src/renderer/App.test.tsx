@@ -2644,6 +2644,28 @@ describe('session repositories', () => {
     expect(await screen.findByText('Opened')).toBeVisible();
   });
 
+  it('keeps the focused local comment when Git later matches the plain issue', async () => {
+    const pending = Promise.withResolvers<GitView>();
+    const url = 'https://github.com/acme/widgets/issues/8';
+    const issue: Artifact = { ...pr, kind: 'issue', url, pr: null };
+    const comment = { ...issue, id: 9, url: url + '#issuecomment-1', title: 'Review comment' };
+    setup([session()], {
+      'overview.get': () => overviewOf({ artifacts: [issue, comment] }),
+      'git.get': () => pending.promise,
+    });
+    const row = await screen.findByRole('link', { name: /Review comment/ });
+    act(() => row.focus());
+    await act(async () =>
+      pending.resolve({
+        items: [issueItem(8, { url, title: 'Plain issue' })],
+        hosts: [],
+        threads: [],
+      }),
+    );
+    await screen.findByRole('link', { name: /Plain issue/ });
+    expect(document.activeElement).toHaveAttribute('href', comment.url);
+  });
+
   it('keeps a focused Git link separate from older local comments during loading', async () => {
     const pending = Promise.withResolvers<Overview>();
     const url = 'https://github.com/acme/widgets/issues/8';
