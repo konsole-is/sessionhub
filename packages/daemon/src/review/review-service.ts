@@ -392,7 +392,7 @@ export class ReviewService {
     this.store.saveHostItem(member.key, {
       kind: read.kind,
       title: read.title,
-      detail: read.detail,
+      detail: retainDiscussions(read.detail, previous?.detail, options.discussions),
       fetchedAt: Date.now(),
       final: isFinal(read.detail),
     });
@@ -1356,6 +1356,27 @@ export class ReviewService {
     if (!thread?.host || thread.host.entry || !host) return;
     await host.setResolved(thread.host.threadId, resolved);
   }
+}
+
+function retainDiscussions(
+  detail: PullRequestDetail | IssueDetail,
+  previous: PullRequestDetail | IssueDetail | null | undefined,
+  open: ReadonlyMap<string, number> | undefined,
+): PullRequestDetail | IssueDetail {
+  if (!previous || !open?.size) return detail;
+  const retain = <T extends { id: string }>(fresh: T[], old: T[], at: (entry: T) => number) => {
+    const ids = new Set(fresh.map((entry) => entry.id));
+    const missing = old.filter((entry) => open.has(entry.id) && !ids.has(entry.id));
+    return missing.length ? [...missing, ...fresh].sort((a, b) => at(a) - at(b)) : fresh;
+  };
+  const comments = retain(detail.comments, previous.comments, (comment) => comment.createdAt);
+  if ('reviews' in detail && 'reviews' in previous)
+    return {
+      ...detail,
+      comments,
+      reviews: retain(detail.reviews, previous.reviews, (review) => review.submittedAt),
+    };
+  return { ...detail, comments };
 }
 
 /** The activity line for new entries on the item `name`, which auto-fix sends when `forAgent` is true. */

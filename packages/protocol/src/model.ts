@@ -506,7 +506,7 @@ export interface PullRequestDetail {
   checks: HostCheck[];
   /** True when the host has more checks than `checks` holds. Missing in older stored data. */
   checksTruncated?: boolean;
-  /** Comments on the pull request as a whole, oldest first, at most the last 100. */
+  /** Pull request comments, oldest first, including older comments under discussion. */
   comments: HostComment[];
   commentCount: number;
   /** Reviews that have a summary text, oldest first. */
@@ -536,7 +536,7 @@ export interface IssueDetail {
   updatedAt: number;
   /** The description, as markdown source. */
   body: string;
-  /** Oldest first, at most the last 100. */
+  /** Issue comments, oldest first, including older comments under discussion. */
   comments: HostComment[];
   commentCount: number;
   /** The pull requests that close it, then those that mention it. */
