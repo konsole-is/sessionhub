@@ -68,6 +68,7 @@ function Source({
 }) {
   const [selection, choose] = useRepositoryChoices();
   const key = JSON.stringify([repo, id]);
+  const [temporary, setTemporary] = useState(false);
   const expanded = selection.expanded.includes(key);
   function setExpanded(value: boolean) {
     if (value !== expanded)
@@ -80,14 +81,15 @@ function Source({
   }
   const hasCount = grouped && items.length > 1;
   const collapsible = hasCount && !reveal;
+  const shown = expanded || reveal || temporary;
   return (
     <div
       className={grouped ? styles.line : undefined}
       onFocus={() => {
-        if (!collapsible) setExpanded(true);
+        if (!collapsible) setTemporary(true);
       }}
       onBlur={(event) => {
-        if (!collapsible && !event.currentTarget.contains(event.relatedTarget)) setExpanded(false);
+        if (!event.currentTarget.contains(event.relatedTarget)) setTemporary(false);
       }}
     >
       {grouped &&
@@ -100,16 +102,19 @@ function Source({
         ))}
       {hasCount && (
         <button
-          aria-expanded={expanded || reveal}
+          aria-expanded={shown}
           aria-disabled={reveal || undefined}
           onClick={() => {
-            if (!reveal) setExpanded(!expanded);
+            if (!reveal) {
+              setTemporary(false);
+              setExpanded(!shown);
+            }
           }}
         >
-          {counts(items)} {expanded || reveal ? '▾' : '▸'}
+          {counts(items)} {shown ? '▾' : '▸'}
         </button>
       )}
-      {(!collapsible || expanded) &&
+      {(!collapsible || shown) &&
         items.map((item) => renderItem(item, grouped && !collapsible && !reveal))}
     </div>
   );
@@ -250,12 +255,12 @@ export function Repositories({
             event.preventDefault();
             mark();
             if (
-              item.tracked &&
+              item.gitUrl &&
               open &&
               !event.shiftKey &&
               /\/(?:pull|issues|merge_requests)\/\d+\/?$/.test(url)
             )
-              open(url);
+              open(item.gitUrl);
             else if (artifact) void openArtifact(artifact);
             else if (url) void bridge().openUrl(url);
           }}

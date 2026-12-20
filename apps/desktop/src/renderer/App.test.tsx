@@ -2659,6 +2659,11 @@ describe('session repositories', () => {
       url: 'https://github.com/acme/widgets/issues/8#issuecomment-2',
     };
     setup([session()], {
+      'git.get': () => ({
+        items: [issueItem(8, { url: 'https://github.com/acme/widgets/issues/8#issuecomment-99' })],
+        hosts: [],
+        threads: [],
+      }),
       'overview.get': () =>
         overviewOf({
           artifacts: [other, issue],
@@ -2668,6 +2673,7 @@ describe('session repositories', () => {
     const external = vi.spyOn(window.sessionhub!, 'openUrl');
     const user = userEvent.setup();
     await user.click(await screen.findByRole('link', { name: /Review second/ }));
+    expect(screen.getAllByRole('link', { name: /Issue #8/ })).toHaveLength(2);
     expect(screen.queryByText('Opened')).toBeNull();
     await user.click(screen.getByRole('link', { name: /Review first/ }));
     expect(external).toHaveBeenLastCalledWith(issue.url);
@@ -2683,6 +2689,44 @@ describe('session repositories', () => {
     const external = vi.spyOn(window.sessionhub!, 'openUrl');
     await userEvent.click(await screen.findByRole('link', { name: /PR #7/ }));
     expect(external).toHaveBeenCalledWith(url);
+  });
+
+  it('keeps an explicit expansion after leaving a requested group', async () => {
+    const { client } = setup([session()], {
+      'overview.get': () => overviewOf(),
+      'git.get': () => ({
+        items: [
+          prItem(7, { url: prUrl, repo: 'acme/widgets-api' }),
+          prItem(8, { repo: 'acme/widgets-api' }),
+          issueItem(9, { ownerSessionId: 'c', sessionIds: ['c'] }),
+        ],
+        hosts: [],
+        threads: [],
+      }),
+    });
+    const group = await screen.findByRole('button', { name: /2 PRs/ });
+    await userEvent.click(group);
+    act(() =>
+      client.setQueryData(
+        ['overview', 's1'],
+        overviewOf({
+          artifactRequest: {
+            id: 99,
+            artifactIds: [pr.id],
+            sessionId: 's1',
+            note: 'Review PR',
+            at: 10,
+          },
+        }),
+      ),
+    );
+    const link = await screen.findByRole('link', { name: /PR #7/ });
+    await screen.findByText('Review PR');
+    act(() => link.focus());
+    act(() => screen.getByRole('button', { name: 'Issues' }).focus());
+    act(() => client.setQueryData(['overview', 's1'], overviewOf()));
+    await waitFor(() => expect(screen.queryByText('Review PR')).toBeNull());
+    expect(group).toHaveAttribute('aria-expanded', 'true');
   });
 
   it('keeps the session count focused as a review opens its group', async () => {

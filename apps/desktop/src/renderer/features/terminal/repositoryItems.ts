@@ -14,7 +14,7 @@ export interface RepositoryItem {
   name: string;
   base: string | null | undefined;
   artifacts: Artifact[];
-  tracked: boolean;
+  gitUrl: string | null;
 }
 
 function linkKey(url: string) {
@@ -41,18 +41,27 @@ function location(url: string) {
 export function repositoryItems(items: HostItem[], artifacts: Artifact[], sessionId: string) {
   const byUrl = Map.groupBy(artifacts, (a) => (a.url ? linkKey(a.url) : String(a.id)));
 
+  const localLinks = new Map<string, string>();
+  for (const [key, records] of byUrl) {
+    const info = location(records[0]!.url ?? '');
+    if (info.number)
+      localLinks.set(info.host + '/' + info.repo.toLowerCase() + '#' + info.number, key);
+  }
   const rows: RepositoryItem[] = items.map((item) => {
     const host = URL.parse(item.url)?.host;
     const repo = host ? host + '/' + item.repo.toLowerCase() : repositoryId(item);
-    const key = linkKey(item.url);
+    const original = linkKey(item.url);
+    const key = byUrl.has(original)
+      ? original
+      : (localLinks.get(repo + '#' + item.number) ?? original);
     const records = byUrl.get(key) ?? [];
     const artifact = records[0];
     byUrl.delete(key);
 
     return {
       key,
-      url: item.url,
-      title: item.title || artifact?.title || item.url,
+      url: artifact?.url ?? item.url,
+      title: (key !== original && artifact?.title) || item.title || artifact?.title || item.url,
       kind: item.kind,
       number: item.number,
       state: item.pullRequest || item.issue ? itemState(item) : (artifact?.pr?.state ?? 'unknown'),
@@ -61,7 +70,7 @@ export function repositoryItems(items: HostItem[], artifacts: Artifact[], sessio
       name: item.repo,
       base: item.pullRequest?.baseRefName ?? artifact?.pr?.baseRefName,
       artifacts: records,
-      tracked: true,
+      gitUrl: item.url,
     };
   });
   for (const [key, group] of byUrl) {
@@ -81,7 +90,7 @@ export function repositoryItems(items: HostItem[], artifacts: Artifact[], sessio
       name: info.repo,
       base: artifact.pr?.baseRefName,
       artifacts: group,
-      tracked: false,
+      gitUrl: null,
     });
   }
   const repos = Map.groupBy(rows, (row) => row.name.toLowerCase());
