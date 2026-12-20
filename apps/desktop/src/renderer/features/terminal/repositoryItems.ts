@@ -28,7 +28,7 @@ function linkKey(url: string) {
 function location(url: string) {
   const parsed = URL.parse(url);
   const match = parsed?.pathname.match(
-    /^\/(.+?)\/(?:-\/)?(?:pull|issues|merge_requests)\/(\d+)\/?$/,
+    /^\/(.+?)\/(?:-\/)?(?:pull|issues|merge_requests)\/(\d+)(?:\/|$)/,
   );
   return {
     repo: match?.[1] ?? parsed?.host ?? 'Other links',

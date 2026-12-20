@@ -142,6 +142,16 @@ export function Repositories({
   const list = useRef<HTMLDivElement>(null);
   useArrowList(list, { items: 'button, a', rows: true });
   const rows = repositoryItems(items, artifacts, sessionId);
+  const [focused, setFocused] = useState<{ key: string; source: string } | null>(null);
+  const moved =
+    focused && rows.find((row) => row.key === focused.key && row.source !== focused.source);
+  useLayoutEffect(() => {
+    if (!moved || !visible || document.activeElement !== document.body) return;
+    const links = list.current?.querySelectorAll<HTMLAnchorElement>('a[data-repository-item]');
+    Array.from(links ?? [])
+      .find((link) => link.dataset.repositoryItem === moved.key)
+      ?.focus();
+  }, [moved, visible]);
   const multiple = rows.some((row) => row.source !== sessionId);
   const { opened, markOpened } = useOpenedArtifacts(asked);
   useLayoutEffect(() => {
@@ -206,13 +216,21 @@ export function Repositories({
       >
         <a
           data-repository-item={item.key}
+          onFocus={() => setFocused({ key: item.key, source: item.source })}
+          onBlur={() => setFocused(null)}
           className={styles.item}
           href={artifact?.url || url || '#'}
           title={title}
           onClick={(event) => {
             event.preventDefault();
             mark();
-            if (item.tracked && open && !event.shiftKey && !/[?#]/.test(url)) open(url);
+            if (
+              item.tracked &&
+              open &&
+              !event.shiftKey &&
+              /\/(?:pull|issues|merge_requests)\/\d+\/?$/.test(url)
+            )
+              open(url);
             else if (artifact) void openArtifact(artifact);
             else if (url) void bridge().openUrl(url);
           }}
@@ -292,7 +310,7 @@ export function Repositories({
                         title={title}
                         grouped={multiple}
                         repo={repo}
-                        reveal={reveal}
+                        reveal={reveal || (!!moved && group.includes(moved))}
                         items={group}
                         renderItem={renderItem}
                         showSession={id !== sessionId && titles.has(id) ? showSession : undefined}

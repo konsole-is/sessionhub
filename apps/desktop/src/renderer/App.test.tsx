@@ -2674,6 +2674,33 @@ describe('session repositories', () => {
     expect(screen.getByText('Opened')).toBeVisible();
   });
 
+  it('opens the original files tab of a tracked PR', async () => {
+    const url = prUrl + '/files';
+    setup([session()], {
+      'overview.get': () => overviewOf({ artifacts: [{ ...pr, url }] }),
+      'git.get': () => ({ items: [prItem(7, { url })], hosts: [], threads: [] }),
+    });
+    const external = vi.spyOn(window.sessionhub!, 'openUrl');
+    await userEvent.click(await screen.findByRole('link', { name: /PR #7/ }));
+    expect(external).toHaveBeenCalledWith(url);
+  });
+
+  it('keeps focus when a child takes ownership of a tracked PR', async () => {
+    const child = { ownerSessionId: 'c', sessionIds: ['c'] };
+    const git = { items: [prItem(7), prItem(8, child)], hosts: [], threads: [] };
+    const { client } = setup([session(), session({ id: 'c', parentId: 's1' })], {
+      'overview.get': () => overviewOf({ artifacts: [] }),
+      'git.get': () => git,
+    });
+    const row = await screen.findByRole('link', { name: /PR #7/ });
+    act(() => row.focus());
+    act(() =>
+      client.setQueryData(keys.git('s1'), { ...git, items: [prItem(7, child), prItem(8, child)] }),
+    );
+    await waitFor(() => expect(row).not.toBeInTheDocument());
+    expect(screen.getByRole('link', { name: /PR #7/ })).toHaveFocus();
+  });
+
   it('restores focus to a repository link after its title and status load', async () => {
     let item = prItem(7, { title: '', pullRequest: null });
     const { client } = setup([session()], {
