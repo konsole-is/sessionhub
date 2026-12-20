@@ -1,6 +1,7 @@
-import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import {
   closeSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -26,8 +27,8 @@ import {
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const daemonBin = join(root, 'packages/daemon/bin/sessionhubd.js');
 const cliBin = join(root, 'packages/cli/bin/sessionhub.js');
-/** Plays the agent of a script session: it prints a line, then waits for input until "quit". */
-const scriptAgent = join(root, 'packages/daemon/test/fixtures/fake-agent.mjs');
+/** The hook must run under the session’s terminal shell to reach the hosted agent. */
+const scriptAgent = join(root, 'test/e2e/project-agent.mjs');
 /** Where a failed flow, or a daemon that did not start, leaves its daemon log for CI to upload. */
 export const FAILED_LOGS = join(root, 'test-results', 'e2e');
 
@@ -233,6 +234,7 @@ export async function agentScript(
   });
   const mcp = new McpClient({ name: 'sessionhub-e2e', version: '0' });
   await mcp.connect(transport);
+  let requestId = 0;
   return {
     async call(tool, args) {
       const result = await mcp.callTool({ name: tool, arguments: args as Record<string, unknown> });
@@ -241,22 +243,17 @@ export async function agentScript(
       if (result.isError) throw new Error(`${tool} failed: ${text}`);
       return text;
     },
-    toolUsed(tool) {
-      const payload = JSON.stringify({
-        hook_event_name: 'PostToolUse',
-        tool_name: tool,
-        tool_input: {},
-        cwd: daemon.home,
+    async toolUsed(tool) {
+      const terminals = await daemon.client.request('terminals.list', { sessionId });
+      const agent = terminals.find((terminal) => terminal.kind === 'agent')!;
+      const id = ++requestId;
+      const file = join(daemon.stateDir, `hook-${sessionId}-${id}`);
+      await daemon.client.request('terminals.write', {
+        terminalId: agent.id,
+        data: `tool ${id} ${tool}\r`,
       });
-      return new Promise((resolve, reject) => {
-        const hook = execFile(
-          process.execPath,
-          [cliBin, 'hook', 'claude', 'PostToolUse'],
-          { env, encoding: 'utf8' },
-          (error, stdout) => (error ? reject(error) : resolve(stdout)),
-        );
-        hook.stdin?.end(payload);
-      });
+      await waitFor(() => existsSync(file), 'the project agent did not return its hook answer');
+      return readFileSync(file, 'utf8');
     },
     close: () => mcp.close(),
   };
@@ -279,7 +276,7 @@ export async function startScriptSession(
     if (!agent) return false;
     const screen = await daemon.client.request('terminals.attach', { terminalId: agent.id });
     await daemon.client.request('terminals.detach', { terminalId: agent.id });
-    return screen.buffer.includes('fake agent ready');
+    return screen.buffer.includes('project agent ready');
   }, 'the script agent did not start');
   return session;
 }
