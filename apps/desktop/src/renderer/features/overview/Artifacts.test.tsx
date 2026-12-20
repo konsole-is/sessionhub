@@ -152,6 +152,25 @@ describe('Artifacts with a request of the agent', () => {
     expect(localStorage.getItem('sessionhub.artifactFilter')).toBe('file');
   });
 
+  it('remembers opened files and links only for the current request', async () => {
+    installBridge({});
+    const user = userEvent.setup();
+    const list = (id: number) => (
+      <Artifacts artifacts={artifacts} onOpenThreads={vi.fn()} asked={{ ...asked, id }} />
+    );
+    const first = render(list(4));
+    await user.click(screen.getByRole('link', { name: 'plan.md' }));
+    expect(screen.getByText('Opened').closest('li')).toHaveTextContent('plan.md');
+    first.unmount();
+    const { rerender } = render(list(4));
+    expect(screen.getByText('Opened')).toBeVisible();
+    await user.click(screen.getByRole('link', { name: 'app #3' }));
+    expect(screen.getAllByText('Opened')).toHaveLength(2);
+    expect(marked()).toEqual(['2', '3']);
+    rerender(list(5));
+    expect(screen.queryByText('Opened')).toBeNull();
+  });
+
   it('scrolls to the first artifact once the list shows, and not again for the same request', () => {
     const scrolled: Element[] = [];
     Element.prototype.scrollIntoView = function () {
@@ -168,7 +187,7 @@ describe('Artifacts with a request of the agent', () => {
     expect(scrolled).toEqual([document.querySelector('[data-artifact="2"]')]);
   });
 
-  it('keeps the focus on Dismiss when a new request replaces this one, without its error', async () => {
+  it('keeps the focus on Mark as read when a new request replaces this one, without its error', async () => {
     installBridge({
       'artifacts.dismissRequest': () => {
         throw new Error('The daemon is gone');
@@ -178,17 +197,17 @@ describe('Artifacts with a request of the agent', () => {
       <Artifacts artifacts={artifacts} onOpenThreads={vi.fn()} asked={request} />
     );
     const { rerender } = render(list(asked));
-    const dismiss = screen.getByRole('button', { name: 'Dismiss' });
+    const dismiss = screen.getByRole('button', { name: 'Mark as read' });
     await userEvent.setup().click(dismiss);
     expect(await screen.findByRole('alert')).toHaveTextContent('The daemon is gone');
     dismiss.focus();
     rerender(list({ ...asked, id: 5, note: 'Read this one.' }));
     expect(screen.getByRole('status')).toHaveTextContent('Read this one.');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Dismiss' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Mark as read' })).toHaveFocus();
   });
 
-  it('ends the request on Dismiss', async () => {
+  it('ends the request on Mark as read', async () => {
     const dismissed: unknown[] = [];
     installBridge({
       'artifacts.dismissRequest': (params) => {
@@ -197,7 +216,7 @@ describe('Artifacts with a request of the agent', () => {
       },
     });
     render(<Artifacts artifacts={artifacts} onOpenThreads={vi.fn()} asked={asked} />);
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Dismiss' }));
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Mark as read' }));
     expect(dismissed).toEqual([{ sessionId: 's', requestId: 4 }]);
     expect(screen.getAllByRole('link')[0]).toHaveFocus();
   });

@@ -4,10 +4,9 @@ import { usesDesktopViewer } from '../../../shared/viewer.ts';
 import { bridge, request } from '../../api/bridge.ts';
 import { useKeyedAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
-import { IconButton } from '../../components/Button.tsx';
+import { Button } from '../../components/Button.tsx';
 import { Chip, ChipRow } from '../../components/Chip.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
-import { Icon } from '../../components/Icon.tsx';
 import { useArrowList } from '../../keys/useArrowList.ts';
 import {
   availableFilters,
@@ -64,16 +63,16 @@ function RequestNote({
         {asked.note}
         <ErrorText error={error} />
       </div>
-      <IconButton
-        label="Dismiss"
+      <Button
+        size="sm"
         aria-disabled={busy}
         onClick={() => {
           onDismiss();
           void action.run(key, () => request('artifacts.dismissRequest', { sessionId, requestId }));
         }}
       >
-        <Icon name="close" size={14} />
-      </IconButton>
+        Mark as read
+      </Button>
     </div>
   );
 }
@@ -151,8 +150,12 @@ export function Artifacts({
     if (!shown.some((artifact) => artifact.id === focus.id)) setFilter('all');
   }
   const [handledRequest, setHandledRequest] = useState<number | null>(null);
+  const [opened, setOpened] = useState<number[]>([]);
+  const openedKey = `sessionhub.openedArtifacts.${asked?.sessionId}`;
   if (asked && asked.id !== handledRequest) {
     setHandledRequest(asked.id);
+    const [requestId, ...ids] = (localStorage.getItem(openedKey) ?? '').split(',').map(Number);
+    setOpened(requestId === asked.id ? ids : []);
     if (asked.artifactIds.some((id) => !shown.some((artifact) => artifact.id === id)))
       setFilter('all');
   }
@@ -216,10 +219,24 @@ export function Artifacts({
                     onClick={(event) => {
                       event.preventDefault();
                       void open(artifact);
+                      if (
+                        asked?.artifactIds.includes(artifact.id) &&
+                        !opened.includes(artifact.id)
+                      ) {
+                        const next = [...opened, artifact.id];
+                        setOpened(next);
+                        localStorage.setItem(openedKey, [asked.id, ...next].join(','));
+                      }
                     }}
                   >
                     {artifact.title}
                   </a>
+                  {asked && opened.includes(artifact.id) && (
+                    <>
+                      {' '}
+                      <Badge>Opened</Badge>
+                    </>
+                  )}
                   {artifact.savedCopy && <span className={styles.muted}> · saved copy</span>}
                   {artifact.pr && (
                     <div className={styles.badges}>
