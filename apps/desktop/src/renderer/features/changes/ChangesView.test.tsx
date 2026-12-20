@@ -1,3 +1,4 @@
+import { RpcError } from '@sessionhub/protocol';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { keys } from '../../api/queries.ts';
@@ -177,6 +178,58 @@ describe('ChangesView', () => {
     await frames();
     expect(document.getElementById('thread-8')).toBeInTheDocument();
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the threads of an unchanged file in the deepest matching worktree', async () => {
+    const root = '/work/widgets-api/child';
+    const child = workspace({ root, sessionId: 'child', changes: [] });
+    const { request } = installBridge({
+      'changes.get': () =>
+        changesView({
+          workspaces: [workspace(), child],
+          threads: [thread({ id: 7, root, sessionId: 'child', path: 'guide.txt' })],
+        }),
+      'files.read': () => ({ content: 'Guide contents' }),
+    });
+    renderWithQueries(
+      <ChangesView sessionId="s1" focus={{ path: root + '/guide.txt', nonce: 1 }} />,
+    );
+    await screen.findByText('Guide contents');
+    expect(document.getElementById('thread-7')).toBeInTheDocument();
+    expect(request).toHaveBeenCalledWith('files.read', {
+      sessionId: 'child',
+      root,
+      path: 'guide.txt',
+    });
+  });
+
+  it.each(['too_large', 'invalid'])(
+    'offers an external action for an oversized preview (%s)',
+    async (code) => {
+      installBridge({
+        'changes.get': () => changesView(),
+        'files.read': () => {
+          throw new RpcError('big.txt is too large to show', code);
+        },
+      });
+      const open = vi.spyOn(window.sessionhub!, 'openPath');
+      renderWithQueries(<ChangesView sessionId="s1" focus={{ path: 'big.txt', nonce: 1 }} />);
+      await screen.findByText('big.txt is too large to show');
+      await userEvent.click(screen.getByRole('button', { name: 'Open externally' }));
+      expect(open).toHaveBeenCalledWith('/work/widgets-api/big.txt');
+    },
+  );
+
+  it('keeps a rejected path out of the external file handler', async () => {
+    installBridge({
+      'changes.get': () => changesView(),
+      'files.read': () => {
+        throw new RpcError('the path leaves the folder', 'invalid');
+      },
+    });
+    renderWithQueries(<ChangesView sessionId="s1" focus={{ path: '../secret.txt', nonce: 1 }} />);
+    await screen.findByText('the path leaves the folder');
+    expect(screen.queryByRole('button', { name: 'Open externally' })).toBeNull();
   });
 
   describe('a file request with a line', () => {

@@ -21,7 +21,7 @@ import { findFocusedThread, type ThreadFocus } from './focus.ts';
 import { ThreadBlock } from './ThreadBlock.tsx';
 import { fileKey, noThreads, ViewerContext } from './threads.ts';
 import styles from './Changes.module.css';
-import { isWindowsPath, pathBelow } from '@sessionhub/protocol';
+import { isWindowsPath, pathBelow, RpcError } from '@sessionhub/protocol';
 
 interface Located {
   workspace: Workspace;
@@ -41,9 +41,7 @@ function locate(view: View, ref: FileRef | null): Located | null {
   return null;
 }
 
-/** `path` from the folder `root`, or null when it is absolute and not below `root`. */
-function pathFrom(root: string, path: string): string | null {
-  if (path.startsWith('/') || isWindowsPath(path)) return pathBelow(root, path);
+function relativePath(root: string, path: string): string {
   const plain = isWindowsPath(root) ? path.replaceAll('\\', '/') : path;
   return plain.replace(/^\.\//, '');
 }
@@ -57,20 +55,26 @@ function changedPath(workspace: Workspace, path: string): string | null {
 }
 
 /**
- * The file at `path`: a changed file of a workspace whose root holds it, or of any workspace
- * for a relative path. Else the path in the first workspace, which shows that it has no changes.
+ * Absolute links belong to the deepest containing workspace. A relative link prefers
+ * a changed file in any workspace, then a file in the first workspace.
  */
 function fileAt(view: View, path: string): FileRef | null {
+  if (path.startsWith('/') || isWindowsPath(path)) {
+    let owner: FileRef | null = null;
+    for (const workspace of view.workspaces) {
+      const relative = pathBelow(workspace.root, path);
+      if (relative === null || (owner && owner.root.length >= workspace.root.length)) continue;
+      owner = { root: workspace.root, path: changedPath(workspace, relative) ?? relative };
+    }
+    return owner;
+  }
   for (const workspace of view.workspaces) {
-    const relative = pathFrom(workspace.root, path);
-    const changed = relative === null ? null : changedPath(workspace, relative);
+    const relative = relativePath(workspace.root, path);
+    const changed = changedPath(workspace, relative);
     if (changed !== null) return { root: workspace.root, path: changed };
   }
-  const workspace =
-    view.workspaces.find((candidate) => pathBelow(candidate.root, path) !== null) ??
-    view.workspaces[0];
-  if (!workspace) return null;
-  return { root: workspace.root, path: pathFrom(workspace.root, path) ?? path };
+  const workspace = view.workspaces[0];
+  return workspace ? { root: workspace.root, path: relativePath(workspace.root, path) } : null;
 }
 
 function firstFile(view: View): FileRef | null {
@@ -147,18 +151,22 @@ function FilePreview({
   line: number | undefined;
 }) {
   const { data, error } = useFile(workspace.sessionId, workspace.root, path, visible);
-  if (error) return <ErrorText error={error.message} />;
-  if (data == null) return null;
-  if (data.includes('\0')) {
+  const tooLarge =
+    error instanceof RpcError &&
+    (error.code === 'too_large' ||
+      (error.code === 'invalid' && error.message === `${path} is too large to show`));
+  if (error && !tooLarge) return <ErrorText error={error.message} />;
+  if (tooLarge || data?.includes('\0')) {
     return (
       <div>
-        <p className={styles.muted}>This binary file has no text preview.</p>
+        <p className={styles.muted}>{error?.message ?? 'This binary file has no text preview.'}</p>
         <Button size="sm" onClick={() => void bridge().openPath(`${workspace.root}/${path}`)}>
           Open externally
         </Button>
       </div>
     );
   }
+  if (data == null) return null;
   return (
     <pre className={styles.preview}>
       <PreviewText text={data} line={line} />
