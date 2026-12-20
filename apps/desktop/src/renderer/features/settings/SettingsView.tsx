@@ -1,3 +1,4 @@
+import { useNavigationDetail } from '../../navigation.ts';
 import {
   useCallback,
   useEffect,
@@ -170,7 +171,12 @@ export function SettingsView({
     setCounts((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
   }, [query, searching, config.data]);
 
+  const remember = useNavigationDetail({ kind: 'settings', section, query }, (saved) => {
+    setSection(saved.section);
+    setQuery(saved.query);
+  });
   const openTab = (id: SectionId) => {
+    if (section !== id) remember?.();
     setQuery('');
     setSection(id);
     if (panel.current) panel.current.scrollTop = 0;
@@ -304,7 +310,7 @@ export function SettingsView({
             })}
           </ul>
         </nav>
-        <div ref={panel} className={styles.panel}>
+        <div ref={panel} data-main-scroller className={styles.panel}>
           <SearchContext.Provider value={{ query, whole: false }}>
             <div className={styles.tabHead}>
               <h2 className={styles.tabTitle}>{searching ? 'Search' : current.label}</h2>

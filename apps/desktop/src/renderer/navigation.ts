@@ -1,0 +1,170 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import type { Tab } from './features/session/SessionView.tsx';
+import type { SectionId } from './features/settings/SettingsView.tsx';
+import type { ConversationFilter } from './features/git/conversation.ts';
+import type { GitFilter, ItemTab } from './features/git/git.ts';
+import type { FileRef } from './features/changes/FileNav.tsx';
+import type { ThreadFocus } from './features/changes/focus.ts';
+import type { ViewMode } from './features/changes/FileView.tsx';
+
+type Route = {
+  view: 'session' | 'settings' | 'project';
+  sessionId: string | null;
+  projectId: string | null;
+  tab: Tab;
+};
+type Detail =
+  | {
+      kind: 'git';
+      tab: ItemTab;
+      conversationFilter: ConversationFilter;
+      key: string | null;
+      filter: GitFilter;
+      sessionFilter: string | null;
+    }
+  | { kind: 'settings'; section: SectionId; query: string }
+  | {
+      kind: 'changes';
+      file: (FileRef & { preview?: ThreadFocus }) | null;
+      mode: ViewMode;
+      testPath: string | null;
+      thread: number | null;
+    };
+
+const controls = 'button,a,[role="link"],[data-file-key]';
+const scroller = () => document.querySelector<HTMLElement>('[data-main-scroller]:not([hidden] *)');
+function capturePosition() {
+  const focused = document.activeElement;
+  // Clicks focus the destination before its handler runs. Keep the row or tab we are leaving.
+  const list = focused?.closest('nav,[role="tablist"]');
+  const active =
+    list?.querySelector('[aria-selected="true"],[aria-current="true"],[aria-current="page"]') ??
+    focused;
+  const control =
+    active instanceof HTMLElement && active.matches(controls)
+      ? {
+          tag: active.tagName,
+          label: active.getAttribute('aria-label'),
+          text: active.textContent?.slice(0, 200),
+          nav: active.closest('nav')?.getAttribute('aria-label'),
+          session: active.dataset.sessionId,
+          file: active.dataset.fileKey,
+        }
+      : null;
+  const panel = scroller();
+  return { control, top: panel?.scrollTop, left: panel?.scrollLeft };
+}
+
+type Entry = { route: Route; detail: Detail | null; position: ReturnType<typeof capturePosition> };
+
+function restorePosition({ control, top, left }: Entry['position']) {
+  const panel = scroller();
+  const target =
+    control &&
+    Array.from(document.querySelectorAll<HTMLElement>(controls)).find(
+      (el) =>
+        !el.closest('[hidden]') &&
+        el.tagName === control.tag &&
+        el.dataset.sessionId === control.session &&
+        el.dataset.fileKey === control.file &&
+        el.getAttribute('aria-label') === control.label &&
+        el.closest('nav')?.getAttribute('aria-label') === control.nav &&
+        (control.session || control.file || el.textContent?.slice(0, 200) === control.text),
+    );
+  const fallback =
+    panel ?? document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+  (target || fallback)?.focus({ preventScroll: true });
+  if (panel && top !== undefined && left !== undefined) {
+    panel.scrollTop = top;
+    panel.scrollLeft = left;
+  }
+}
+
+function samePlace(entry: Entry, route: Route, detail: Detail | null) {
+  return (
+    entry.route.view === route.view &&
+    entry.route.sessionId === route.sessionId &&
+    entry.route.projectId === route.projectId &&
+    entry.route.tab === route.tab &&
+    JSON.stringify(entry.detail) === JSON.stringify(detail)
+  );
+}
+
+interface Navigation {
+  remember: () => void;
+  register: (detail: Detail | null) => Detail | null;
+}
+export const NavigationContext = createContext<Navigation | null>(null);
+
+/** Only the visible panel registers its selection. Call the returned function before opening another item. */
+export function useNavigationDetail<T extends Detail>(
+  detail: T | null,
+  restore: (saved: T) => void,
+) {
+  const navigation = useContext(NavigationContext);
+  useLayoutEffect(() => {
+    if (!navigation || !detail) return;
+    const saved = navigation.register(detail);
+    if (saved?.kind === detail.kind) restore(saved as T);
+    return () => {
+      navigation.register(null);
+    };
+  });
+  return navigation?.remember;
+}
+
+/** Saves the current route on explicit navigation. Back consumes entries until it finds a different, valid destination. */
+export function useNavigation(route: Route) {
+  const current = useRef(route);
+  const detail = useRef<Detail | null>(null);
+  const stack = useRef<Entry[]>([]);
+  const pending = useRef<Detail | null>(null);
+  const [position, setPosition] = useState<Entry['position'] | null>(null);
+  const register = useCallback((active: Detail | null) => {
+    detail.current = active;
+    if (!active) return null;
+    const saved = pending.current;
+    pending.current = null;
+    return saved;
+  }, []);
+  useLayoutEffect(() => {
+    current.current = route;
+  });
+  const remember = useCallback(() => {
+    const route = current.current;
+    if (route.view === 'session' && !route.sessionId) return;
+    const previous = stack.current.at(-1);
+    if (previous && samePlace(previous, route, detail.current)) stack.current.pop();
+    stack.current.push({ route, detail: detail.current, position: capturePosition() });
+    if (stack.current.length > 100) stack.current.shift();
+  }, []);
+  const leaveSettings = useCallback(() => {
+    while (stack.current.at(-1)?.route.view === 'settings') stack.current.pop();
+  }, []);
+  const back = useCallback((valid: (route: Route) => boolean) => {
+    while (stack.current.length) {
+      const entry = stack.current.pop()!;
+      if (!valid(entry.route)) continue;
+      if (samePlace(entry, current.current, detail.current)) continue;
+      pending.current = entry.detail;
+      setPosition(entry.position);
+      return entry.route;
+    }
+    return null;
+  }, []);
+  useEffect(() => {
+    pending.current = null;
+    if (position) restorePosition(position);
+  }, [position]);
+  const navigation = useMemo(() => ({ remember, register }), [remember, register]);
+  return { navigation, remember, back, leaveSettings };
+}

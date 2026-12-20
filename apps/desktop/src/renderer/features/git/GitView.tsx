@@ -1,3 +1,4 @@
+import { useNavigationDetail } from '../../navigation.ts';
 import { useRef, useState, type KeyboardEvent } from 'react';
 import type { HostItem } from '@sessionhub/protocol';
 import { useGit, useSessions } from '../../api/queries.ts';
@@ -6,6 +7,7 @@ import { StateDot } from '../../components/StateDot.tsx';
 import { FilterMenu, type FilterOption } from '../../components/FilterMenu.tsx';
 import { WidthResizer, useStoredWidth, type WidthBounds } from '../../components/WidthResizer.tsx';
 import { GitItem } from './GitItem.tsx';
+import type { ConversationFilter } from './conversation.ts';
 import type { GitTarget } from './target.ts';
 import { useParts } from '../../keys/useParts.ts';
 import {
@@ -19,6 +21,7 @@ import {
   stateLabels,
   step,
   type GitFilter,
+  type ItemTab,
 } from './git.ts';
 import { CountBadge } from './CountBadge.tsx';
 import styles from './Git.module.css';
@@ -55,6 +58,11 @@ export function GitView({
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   // The item that is open although the owner chose none. It stays open when it leaves the filter.
   const [openedKey, setOpenedKey] = useState<string | null>(null);
+  const [itemView, setItemView] = useState<{
+    key: string;
+    tab: ItemTab;
+    conversationFilter: ConversationFilter;
+  } | null>(null);
   const [targeted, setTargeted] = useState<number | null>(null);
   const items = view?.items ?? [];
   // A target by URL waits for the items, which give its key.
@@ -64,6 +72,12 @@ export function GitView({
     setFilter('all');
     setSessionFilter(null);
     setSelectedKey(targetKey);
+    if (target.entry)
+      setItemView({
+        key: targetKey,
+        tab: target.entry.kind === 'conflict' ? 'conflicts' : 'conversation',
+        conversationFilter: 'all',
+      });
   }
   const [width, setWidth] = useStoredWidth(LIST_WIDTH_KEY, LIST_WIDTH);
   const rows = useRef<HTMLDivElement>(null);
@@ -107,6 +121,22 @@ export function GitView({
     shown[0] ??
     null;
   if (selected && selected.key !== openedKey) setOpenedKey(selected.key);
+  if (itemView && selected && itemView.key !== selected.key) setItemView(null);
+  const tab = itemView?.tab ?? 'summary';
+  const conversationFilter = itemView?.conversationFilter ?? 'all';
+  const remember = useNavigationDetail(
+    { kind: 'git', key: selected?.key ?? null, filter, sessionFilter, tab, conversationFilter },
+    (saved) => {
+      setSelectedKey(saved.key);
+      setItemView(
+        saved.key
+          ? { key: saved.key, tab: saved.tab, conversationFilter: saved.conversationFilter }
+          : null,
+      );
+      setFilter(saved.filter);
+      setSessionFilter(saved.sessionFilter);
+    },
+  );
   const chooseFilter = (next: GitFilter) => {
     setFilter(next);
     setOpenedKey(null);
@@ -141,6 +171,7 @@ export function GitView({
     filterRow.current?.querySelectorAll<HTMLButtonElement>('button')[next]?.focus();
   };
   const openItem = (key: string) => {
+    if (key !== selected?.key) remember?.();
     setFilter('all');
     setSessionFilter(null);
     setSelectedKey(key);
@@ -218,7 +249,10 @@ export function GitView({
                           item={item}
                           current={item.key === selected?.key}
                           focusable={index === focusIndex}
-                          onSelect={() => setSelectedKey(item.key)}
+                          onSelect={() => {
+                            if (item.key !== selected?.key) remember?.();
+                            setSelectedKey(item.key);
+                          }}
                           onKeyDown={(event) => onRowKey(event, index)}
                         />
                       </li>
@@ -249,6 +283,15 @@ export function GitView({
             {...(onShowSession ? { onShowSession } : {})}
             threads={view?.threads ?? []}
             onOpenItem={openItem}
+            chosen={tab}
+            conversationFilter={conversationFilter}
+            onTab={(next, filter = conversationFilter) => {
+              if (next !== tab) remember?.();
+              setItemView({ key: selected.key, tab: next, conversationFilter: filter });
+            }}
+            onFilter={(filter) =>
+              setItemView({ key: selected.key, tab, conversationFilter: filter })
+            }
             target={target && targetKey === selected.key ? target : null}
             {...(onOpenInChanges ? { onOpenInChanges } : {})}
           />

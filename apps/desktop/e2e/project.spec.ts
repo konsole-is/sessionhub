@@ -307,3 +307,32 @@ async function expectReadableSelection(window: Page) {
   });
   expect(selected.equals(withoutText)).toBe(false);
 }
+
+test('Shift+Backspace retraces a project step and the original session tab', async () => {
+  const repo = gitRepo(daemon, 'widgets');
+  const project = await daemon.client.request('projects.create', { name: 'Export' });
+  const holder = await startScriptSession(daemon, {
+    cwd: repo,
+    projectId: project.id,
+    title: 'Parser',
+  });
+  await daemon.client.request('projects.changePlan', {
+    projectId: project.id,
+    changes: [{ kind: 'add', title: 'Read input', after: null, sessionId: holder.id }],
+  });
+  const original = await startScriptSession(daemon, { cwd: repo, title: 'Original' });
+  app = await launchApp(daemon);
+  const { window } = app;
+  await window.locator(`[data-session-id="${original.id}"]`).click();
+  const overview = window.getByRole('tab', { name: 'Overview' });
+  await overview.click();
+  const view = await openProject(window, 'Export');
+  const link = view.getByRole('region', { name: 'Plan' }).getByRole('button', { name: 'Parser' });
+  await link.click();
+  await expect(window.getByRole('heading', { name: 'Parser' })).toBeVisible();
+  await window.keyboard.press('Shift+Backspace');
+  await expect(link).toBeFocused();
+  await window.keyboard.press('Shift+Backspace');
+  await expect(window.getByRole('heading', { name: 'Original' })).toBeVisible();
+  await expect(overview).toHaveAttribute('aria-selected', 'true');
+});

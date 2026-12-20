@@ -38,7 +38,7 @@ export const reviewTabs: Array<{ id: Tab; label: string; shortcut: ShortcutId }>
  * The tab that a session shows for `tab`. The shortcuts and the links of the app ask for
  * Changes or Git, which a review session shows as its review, and the reverse for another session.
  */
-const shownTabOf = (tab: Tab, review: boolean): Tab => {
+export const shownTabOf = (tab: Tab, review: boolean): Tab => {
   if (review) return tab === 'changes' || tab === 'git' ? 'review' : tab;
   return tab === 'review' ? 'changes' : tab;
 };

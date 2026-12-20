@@ -8,7 +8,7 @@ import {
 } from './keys/shortcuts-map.ts';
 
 /**
- * The actions that the app runs from any focus. The moves, the shell tab keys and the single
+ * The actions that the app handles before focus keys. The moves, the shell tab keys and the single
  * letters are not in it, so the terminal keeps those keys.
  */
 const appActions = new Set<ActionId>([
@@ -20,6 +20,7 @@ const appActions = new Set<ActionId>([
   'shell',
   'closeShell',
   'phases',
+  'back',
   'prevSession',
   'nextSession',
   'editor',
@@ -33,7 +34,7 @@ const appActions = new Set<ActionId>([
 ]);
 
 /**
- * The app's own shortcut that a key event is, or null. These win over the terminal. A key
+ * The app's own shortcut that a key event is, or null. Back leaves terminal and text input alone. A key
  * that an input method is composing is never a shortcut. A text field keeps the keys with
  * Alt and no Meta, such as Alt+Up and the macOS rename key Control+Option+R.
  */
@@ -42,12 +43,14 @@ export function appShortcut(
     isComposing?: boolean;
     /** True when the key goes to a text field of the app. The terminal does not count. */
     inTextField?: boolean;
+    inTerminal?: boolean;
   },
   map: ShortcutMap,
 ): ActionId | null {
   if (input.isComposing) return null;
   if (input.inTextField && input.altKey && !input.metaKey) return null;
   const id = matchShortcut(map, input);
+  if (id === 'back' && (input.inTextField || input.inTerminal)) return null;
   return id && appActions.has(id as ActionId) ? (id as ActionId) : null;
 }
 

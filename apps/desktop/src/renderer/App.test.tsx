@@ -2307,6 +2307,36 @@ describe('App phase links', () => {
     },
   );
 
+  it('retraces a linked item and restores the Overview link and scroll', async () => {
+    setup([session({ id: 's1' })], {
+      'overview.get': () => withLinks([{ kind: 'pr', url: prUrl, number: 7 }]),
+      'git.get': () => ({
+        items: [prItem(5), prItem(7, { url: prUrl, title: 'Retry restores' })],
+        hosts: [],
+        threads: [],
+      }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Overview' }));
+    const link = await screen.findByRole('link', { name: '#7' });
+    document.querySelector<HTMLElement>('[data-main-scroller]')!.scrollTop = 90;
+    await user.click(link);
+    await screen.findByRole('heading', { name: /Retry restores/ });
+    await user.click(screen.getByRole('tab', { name: 'Changes' }));
+    const back = { code: 'Backspace', key: 'Backspace', shiftKey: true };
+    press(back);
+    await screen.findByRole('heading', { name: /Retry restores/ });
+    fireEvent.keyDown(window, { ...back, repeat: true });
+    expect(screen.getByRole('tab', { name: 'Git' })).toHaveAttribute('aria-selected', 'true');
+    press(back);
+    const restored = await screen.findByRole('link', { name: '#7' });
+    await waitFor(() => expect(restored).toHaveFocus());
+    expect(document.querySelector('[data-main-scroller]')!.scrollTop).toBe(90);
+    press(back);
+    press(back);
+    expect(screen.getByRole('tab', { name: 'Terminal' })).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('opens a linked pull request in the Git tab', async () => {
     const item = prItem(7, { url: prUrl, title: 'Retry restores' });
     setup([session({ id: 's1' })], {
@@ -2858,4 +2888,104 @@ describe('session panel visibility and file links', () => {
       expect(screen.getByRole('tab', { name: 'Terminal', selected: true })).toBeVisible();
     },
   );
+});
+
+describe('App Back', () => {
+  const back = { key: 'Backspace', code: 'Backspace', shiftKey: true };
+  beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+
+  it('restores a Git item and its conversation, then retraces the item tab', async () => {
+    setup([session({ id: 's1' })], {
+      'git.get': () => ({
+        items: [prItem(1, { title: 'First fix' }), prItem(2, { title: 'Other fix' })],
+        hosts: [],
+        threads: [],
+      }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Git' }));
+    await user.click(await screen.findByRole('tab', { name: 'Conversation' }));
+    await user.click(screen.getByRole('button', { name: /Other fix/ }));
+    await screen.findByRole('heading', { name: /Other fix/ });
+    press(back);
+    expect(await screen.findByRole('heading', { name: /First fix/ })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Conversation' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    press(back);
+    expect(screen.getByRole('tab', { name: 'Summary' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('restores the original file after selecting another change', async () => {
+    setup([session({ id: 's1' })], {
+      'changes.get': () =>
+        changesView({
+          workspaces: [
+            workspace({
+              changes: [
+                change([changeFile({ path: 'first.go' }), changeFile({ path: 'second.go' })]),
+              ],
+            }),
+          ],
+        }),
+      'files.read': () => ({ content: fileContent }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+    const second = await screen.findByRole('button', { name: /second.go/ });
+    await user.click(second);
+    expect(second).toHaveAttribute('aria-current', 'true');
+    press(back);
+    expect(screen.getByRole('button', { name: /first.go/ })).toHaveAttribute(
+      'aria-current',
+      'true',
+    );
+  });
+
+  it('skips a removed session and ignores focus movement and repeated selection', async () => {
+    const first = session({ id: 's1', title: 'First' });
+    const last = session({ id: 's3', title: 'Last' });
+    const { client } = setup([first, session({ id: 's2', title: 'Middle' }), last]);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /Middle/ }));
+    await user.click(
+      within(screen.getByRole('navigation', { name: 'Sessions' })).getByRole('button', {
+        name: /Last/,
+      }),
+    );
+    await user.click(
+      within(screen.getByRole('navigation', { name: 'Sessions' })).getByRole('button', {
+        name: /Last/,
+      }),
+    );
+    act(() => {
+      client.setQueryData(['sessions'], [first, last]);
+    });
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Middle/ })).toBeNull());
+    act(() => screen.getByRole('tab', { name: 'Overview' }).focus());
+    press(back);
+    expect(screen.getByRole('heading', { name: 'First' })).toBeInTheDocument();
+    press(back);
+    expect(screen.getByRole('heading', { name: 'First' })).toBeInTheDocument();
+  });
+
+  it('returns through Settings sections and leaves a dialog in charge of its keys', async () => {
+    setup([session({ id: 's1' })], { 'config.get': () => defaultConfig() });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Settings' }));
+    await user.click(await findTab('Shortcuts'));
+    press(back);
+    expect(await findTab('General')).toHaveAttribute('aria-current', 'page');
+    press({ code: 'Space', key: ' ', ctrlKey: true });
+    await screen.findByRole('dialog', { name: 'Open a repo' });
+    fireEvent.keyDown(window, back);
+    expect(screen.getByRole('heading', { name: 'Settings', hidden: true })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    fireEvent.keyDown(window, back);
+    expect(await screen.findByRole('tab', { name: 'Terminal' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+  });
 });

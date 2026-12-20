@@ -1,3 +1,4 @@
+import { useNavigationDetail } from '../../navigation.ts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type {
@@ -279,13 +280,26 @@ export function ChangesView({
     return () => cancelAnimationFrame(frame);
   }, [scrollTarget, queryClient, mode, visible]);
 
+  const currentFile: typeof selected = selected ?? (view ? firstFile(view) : null);
+  const remember = useNavigationDetail(
+    visible ? { kind: 'changes', file: currentFile, mode, testPath, thread: focusedThread } : null,
+    (saved) => {
+      const missing = view && saved.file && !saved.file.preview && !locate(view, saved.file);
+      setSelected(missing ? null : saved.file);
+      setMode(saved.mode);
+      setTestPath(missing ? null : saved.testPath);
+      setFocusedThread(saved.thread);
+      setScrollTarget(null);
+    },
+  );
   if (!view) return error ? <p className={styles.empty}>{error.message}</p> : null;
 
-  const ref = selected ?? firstFile(view);
+  const ref = currentFile;
   const located = locate(view, ref);
   const threadsOf = (root: string, path: string) =>
     threadsByFile.get(fileKey(root, path)) ?? noThreads;
-  const select = (file: FileRef) => {
+  const select = (file: FileRef, record = true) => {
+    if (record && (file.path !== ref?.path || file.root !== ref?.root || testPath)) remember?.();
     setSelected(file);
     setTestPath(null);
     setFocusedThread(null);
@@ -299,7 +313,10 @@ export function ChangesView({
   const openTest = (path: string) => {
     if (located && locate(view, { root: located.workspace.root, path }))
       select({ root: located.workspace.root, path });
-    else setTestPath(path);
+    else {
+      remember?.();
+      setTestPath(path);
+    }
   };
 
   let main;
@@ -339,7 +356,7 @@ export function ChangesView({
               testOf: {
                 codePath: code.file.path,
                 notes: code.notes,
-                onBack: () => select({ root: located.workspace.root, path: code.file.path }),
+                onBack: () => select({ root: located.workspace.root, path: code.file.path }, false),
               },
             }
           : {})}

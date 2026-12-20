@@ -37,7 +37,15 @@ export function GitItem({
   onShowSession,
   threads,
   target,
+  chosen,
+  conversationFilter,
+  onTab,
+  onFilter,
 }: {
+  chosen: ItemTab;
+  conversationFilter: ConversationFilter;
+  onTab: (tab: ItemTab, filter?: ConversationFilter) => void;
+  onFilter: (filter: ConversationFilter) => void;
   item: HostItem;
   /** The session that the item comes from, when it is not the session of the tab. */
   source?: { id: string; title: string } | null;
@@ -56,17 +64,6 @@ export function GitItem({
 }) {
   const prefix = useId();
   const tabs = itemTabs(item);
-  const [chosen, setChosen] = useState<ItemTab>('summary');
-  const [conversationFilter, setConversationFilter] = useState<ConversationFilter>('all');
-  // A new target opens its tab once; the owner can move away after that.
-  const [opened, setOpened] = useState<number | null>(null);
-  if (target && target.nonce !== opened) {
-    setOpened(target.nonce);
-    if (target.entry) {
-      setConversationFilter('all');
-      setChosen(target.entry.kind === 'conflict' ? 'conflicts' : 'conversation');
-    }
-  }
   const root = useRef<HTMLElement>(null);
   useEffect(() => {
     const shown = target?.entry;
@@ -78,10 +75,6 @@ export function GitItem({
     entry?.scrollIntoView?.({ block: 'center' });
     entry?.focus();
   }, [target]);
-  const openTab = (next: ItemTab, filter?: ConversationFilter) => {
-    if (filter) setConversationFilter(filter);
-    setChosen(next);
-  };
   const tab = tabs.includes(chosen) ? chosen : 'summary';
   const notice = banner(item);
   const state = itemState(item);
@@ -98,7 +91,7 @@ export function GitItem({
     const next = step(event, index, tabs.length, 'ArrowLeft', 'ArrowRight');
     if (next === null) return;
     event.preventDefault();
-    setChosen(tabs[next]!);
+    onTab(tabs[next]!);
     document.getElementById(`${prefix}-${tabs[next]}`)?.focus();
   };
 
@@ -176,7 +169,7 @@ export function GitItem({
             aria-selected={tab === id}
             aria-controls={`${prefix}-panel`}
             tabIndex={tab === id ? 0 : -1}
-            onClick={() => setChosen(id)}
+            onClick={() => onTab(id)}
             onKeyDown={(event) => onTabKey(event, index)}
           >
             {itemTabLabels[id]}
@@ -190,14 +183,14 @@ export function GitItem({
         aria-labelledby={`${prefix}-${tab}`}
         data-part
       >
-        {tab === 'summary' && <Summary item={item} onTab={openTab} />}
+        {tab === 'summary' && <Summary item={item} onTab={onTab} />}
         {tab === 'conversation' && (
           <Conversation
             item={item}
             filter={conversationFilter}
             sessionId={sessionId}
             threads={threads}
-            onFilter={setConversationFilter}
+            onFilter={onFilter}
             {...(onOpenInChanges ? { onOpenInChanges } : {})}
           />
         )}
