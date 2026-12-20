@@ -1,10 +1,11 @@
 import { SharedFileContext } from './FilePage.tsx';
-import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useContext, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
 import styles from './Overview.module.css';
 
-export function StepLinkRow({ label, children }: { label: string; children: ReactNode[] }) {
+export function StepLinkRow({ label, children }: { label: string; children: ReactElement[] }) {
   const source = useContext(SharedFileContext)?.source;
   const returning = useRef<Element | null>(null);
+  const order = JSON.stringify(children.map((child) => child.key));
   const row = useRef<HTMLSpanElement>(null);
   const [limit, setLimit] = useState<number>();
   const [expanded, setExpanded] = useState(false);
@@ -41,14 +42,14 @@ export function StepLinkRow({ label, children }: { label: string; children: Reac
     for (const target of [element, heading, more, ...items]) observer.observe(target);
     measure();
     return () => observer.disconnect();
-  }, [children.length, source]);
+  }, [order, source]);
   const hidden = Math.max(0, children.length - (limit ?? children.length));
   return (
     <span ref={row} className={styles.stepLinks} role="group" aria-label={label}>
       <span data-label>{label} ·</span>
       {children.map((child, index) => (
         <span
-          key={index}
+          key={child.key}
           data-link-item
           hidden={!expanded && limit !== undefined && index >= limit}
         >

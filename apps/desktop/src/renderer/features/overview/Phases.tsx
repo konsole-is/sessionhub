@@ -94,11 +94,15 @@ export function Phases({
  * removed above it. Two phases with one title stay apart by how many came before.
  */
 export function phaseKeys(phases: Phase[]): string[] {
+  return occurrenceKeys(phases.map((phase) => phase.title));
+}
+
+function occurrenceKeys(names: string[]) {
   const seen = new Map<string, number>();
-  return phases.map((phase) => {
-    const count = seen.get(phase.title) ?? 0;
-    seen.set(phase.title, count + 1);
-    return `${count}:${phase.title}`;
+  return names.map((name) => {
+    const count = seen.get(name) ?? 0;
+    seen.set(name, count + 1);
+    return `${count}:${name}`;
   });
 }
 
@@ -118,6 +122,7 @@ function PhaseRow({
   onToggle: () => void;
 }) {
   const items = phase.items ?? [];
+  const itemKeys = occurrenceKeys(items.map((item) => item.title));
   const listId = useId();
   const title = (
     <>
@@ -161,7 +166,7 @@ function PhaseRow({
           <ol id={listId} className={styles.phaseItems}>
             {items.map((item, index) => (
               <PhaseItemRow
-                key={`${index}:${item.title}`}
+                key={itemKeys[index]}
                 item={item}
                 links={links}
                 stepTitles={stepTitles}
@@ -330,13 +335,22 @@ function LinkLabels({ step, context }: { step: PhaseItem; context: PhaseLinkCont
     row.push(link);
     rows.set(label, row);
   }
-  return Array.from(rows, ([label, links]) => (
-    <StepLinkRow label={label} key={label}>
-      {links.map((link, index) => (
-        <LinkLabel key={index} link={link} context={context} />
-      ))}
-    </StepLinkRow>
-  ));
+  return Array.from(rows, ([label, links]) => {
+    const keys = occurrenceKeys(
+      links.map((link) => {
+        const target =
+          link.kind === 'artifact' ? link.artifactId : link.kind === 'file' ? link.path : link.url;
+        return link.kind + ':' + target;
+      }),
+    );
+    return (
+      <StepLinkRow label={label} key={label}>
+        {links.map((link, index) => (
+          <LinkLabel key={keys[index]} link={link} context={context} />
+        ))}
+      </StepLinkRow>
+    );
+  });
 }
 
 function repository(url: string) {

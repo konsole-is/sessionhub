@@ -2814,7 +2814,15 @@ describe('App phase links', () => {
             {
               title: 'Publish',
               state,
-              items: [{ title: 'Export', state, links: [{ kind: 'file', path: 'design.md' }] }],
+              items: [
+                {
+                  title: 'Export',
+                  state,
+                  links: (state === 'done' ? ['summary.md', 'design.md'] : ['design.md']).map(
+                    (path) => ({ kind: 'file' as const, path }),
+                  ),
+                },
+              ],
             },
           ],
         },
