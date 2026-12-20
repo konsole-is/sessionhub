@@ -61,6 +61,8 @@
 }
 
 .groups {
+  overflow: auto;
+  min-height: 100px;
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
@@ -130,13 +132,6 @@
 
 .readTime {
   white-space: nowrap;
-}
-.origin {
-  display: block;
-  margin-top: var(--space-1);
-}
-.origin::first-letter {
-  text-transform: uppercase;
 }
 .stateToggle {
   display: block;
@@ -581,4 +576,77 @@
   border: 1px solid var(--danger-line);
   border-radius: var(--radius);
   background: var(--surface-raised);
+}
+.menus {
+  display: flex;
+  position: relative;
+  gap: var(--space-2);
+}
+.menus:empty {
+  display: none;
+}
+.menus > div {
+  flex: 1;
+  position: static;
+}
+.menus [role='menu'] {
+  max-height: min(45vh, 400px);
+  overflow: auto;
+}
+.menus > div:nth-child(2) [role='menu'] {
+  left: auto;
+  right: 0;
+}
+.grouping,
+.total {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+.total {
+  justify-content: space-between;
+}
+.grouping button,
+.total button {
+  background: none;
+  border: 0;
+  color: var(--accent);
+  cursor: pointer;
+  padding: var(--space-1);
+}
+.grouping button {
+  color: inherit;
+  border-bottom: 2px solid transparent;
+}
+.grouping button[aria-pressed='true'] {
+  color: var(--accent);
+  border-color: currentColor;
+}
+.subhead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) var(--space-2) var(--space-1);
+  font: var(--text-sm) monospace;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.meta,
+.sessionLink {
+  overflow-wrap: anywhere;
+}
+.origin {
+  display: block;
+  margin-top: var(--space-1);
+}
+
+.origin::first-letter {
+  text-transform: uppercase;
+}
+
+.subhead .groupTitle {
+  font: inherit;
+  color: inherit;
 }

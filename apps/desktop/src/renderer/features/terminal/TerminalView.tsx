@@ -32,6 +32,7 @@ import { looksSame, type JumpResult } from './history-jump.ts';
 import { PaneResizer } from './PaneResizer.tsx';
 import { useNavigationDetail } from '../../navigation.ts';
 import { nextSide, shownSide, sidesOf, type Side, type SideChoice } from './side.ts';
+import { RepositoryChoices, type RepositorySelection } from './Repositories.tsx';
 import { SideColumn } from './SideColumn.tsx';
 import { TerminalPane, type TerminalHandle, type TerminalPaneProps } from './TerminalPane.tsx';
 import { equalSizes, moveHandle, useSavedSizes } from './sizes.ts';
@@ -220,8 +221,8 @@ export interface SideActions {
  * its activity, worktrees or its shells, stacked in rows. The parent keeps the placement of the shells
  * and the side that the owner chose, so they stay when the session view closes. onPlacement
  * and onSide get each new one. A shell that opens shows the shells. A request of the agent to
- * look at artifacts shows the artifacts once. The side stays while the focus is in the column or
- * a dialog is open over it, and only the tab of the artifacts shows the request.
+ * look at artifacts opens the first requested item’s tab once. The side stays while the focus is in the column or
+ * a dialog is open over it, and each tab with requested items shows a dot.
  */
 export function TerminalView({
   session,
@@ -238,6 +239,7 @@ export function TerminalView({
   minimized = false,
   onMinimized,
   overviewPanel,
+  onShowSession,
   promptsOpen = false,
   onPrompts,
   onOpenPromptSettings,
@@ -263,6 +265,7 @@ export function TerminalView({
   visible?: boolean;
   minimized?: boolean;
   onMinimized?: (value: boolean) => void;
+  onShowSession?: (id: string) => void;
   /** When set, Overview takes the place of the agent terminal. */
   overviewPanel?: { onShowSession: (id: string) => void; onShowTerminal: () => void };
   /** Whether the prompt bar under the agent terminal is open. */
@@ -310,9 +313,19 @@ export function TerminalView({
   const phasesKnown = overview.isSuccess || overview.isError;
   // A project session can show its plan even before it reports phases.
   const hasPhases = phases.length > 0 || (Boolean(session.projectId) && phasesKnown);
+  const allArtifacts = overview.data?.artifacts ?? [];
+  const gitArtifacts = session.review
+    ? []
+    : allArtifacts.filter((a) => a.kind === 'pr' || a.kind === 'issue');
+  const gitIds = new Set(gitArtifacts.map((a) => a.id));
+  const artifacts = allArtifacts.filter((a) => !gitIds.has(a.id));
+  const firstRequested = overview.data?.artifactRequest?.artifactIds[0];
+  const requestedSide =
+    firstRequested !== undefined && gitIds.has(firstRequested) ? 'repositories' : 'artifacts';
   const sides = sidesOf({
+    repositories: gitArtifacts.length > 0 || Boolean(!session.review && gitItems?.length),
     phases: hasPhases,
-    artifacts: overview.data?.artifacts.length ?? 0,
+    artifacts: artifacts.length,
     shells: shells.length,
   });
   const sideShown = shownSide(choice?.side ?? null, sides);
@@ -322,19 +335,26 @@ export function TerminalView({
   const choose = useCallback((side: Side) => onSide({ side, request: opened }), [onSide, opened]);
   const [artifactFocus, setArtifactFocus] = useState<ArtifactFocus | null>(null);
   const [artifactId, setArtifactId] = useState<number | null>(null);
+  const repositories = useState<RepositorySelection>({ filter: 'all', expanded: [] });
   const choices = useState<Map<string, boolean>>(new Map());
+  const selectRepository = (next: RepositorySelection) => {
+    if (next.filter !== repositories[0].filter && !artifactFocus) setArtifactId(null);
+    repositories[1](next);
+  };
   const remember = useNavigationDetail(
     visible
       ? {
           kind: 'workspace',
+          repositories: repositories[0],
           phases: [...choices[0]],
           minimized,
           side: sideShown,
-          artifactId: sideShown === 'artifacts' ? artifactId : null,
+          artifactId: sideShown === 'artifacts' || sideShown === 'repositories' ? artifactId : null,
         }
       : null,
     (saved) => {
       choices[1](new Map(saved.phases));
+      repositories[1](saved.repositories);
       if (saved.minimized !== minimized) onMinimized?.(saved.minimized);
       if (saved.side) choose(saved.side);
       setArtifactId(saved.artifactId);
@@ -343,23 +363,25 @@ export function TerminalView({
       );
     },
   );
-  const switchSide = (side: Side) => {
+  const switchSide = (side: Side, revealRequest = false) => {
+    if (revealRequest && side === 'repositories') {
+      const { filter, expanded } = repositories[0];
+      repositories[1]({ filter, expanded });
+    }
     if (side !== sideShown) {
       remember?.();
       setArtifactId(null);
     }
     choose(side);
   };
-  const showArtifact = useCallback(
-    (id: number) => {
-      onMinimized?.(false);
-      if (minimized || sideShown !== 'artifacts' || artifactId !== id) remember?.();
-      setArtifactId(id);
-      choose('artifacts');
-      setArtifactFocus({ id, nonce: Date.now() });
-    },
-    [choose, onMinimized, remember, sideShown, artifactId, minimized],
-  );
+  const showArtifact = (id: number) => {
+    onMinimized?.(false);
+    const destination = gitIds.has(id) ? 'repositories' : 'artifacts';
+    if (minimized || sideShown !== destination || artifactId !== id) remember?.();
+    setArtifactId(id);
+    choose(destination);
+    setArtifactFocus({ id, nonce: Date.now() });
+  };
   useImperativeHandle(sideActions, () => ({
     showNext: () => {
       onMinimized?.(false);
@@ -382,8 +404,8 @@ export function TerminalView({
     const inColumn = layout.current
       ?.querySelector('[data-session-side]')
       ?.contains(document.activeElement);
-    choose(minimized || inColumn || (visible && dialogOpen()) ? sideShown : 'artifacts');
-  }, [sideShown, asked, choice?.request, choose, minimized, visible]);
+    choose(minimized || inColumn || (visible && dialogOpen()) ? sideShown : requestedSide);
+  }, [sideShown, asked, choice?.request, choose, minimized, visible, requestedSide]);
 
   // A shell that closes with the focus in it leaves the focus on no control: it goes to the
   // next tab of its row, else to the row above, else to the agent terminal.
@@ -601,7 +623,10 @@ export function TerminalView({
             artifactFocus={artifactFocus}
             onArtifactFocused={() => setArtifactFocus(null)}
             session={session}
-            overview={overview.data}
+            overview={overview.data && { ...overview.data, artifacts }}
+            gitItems={gitItems ?? []}
+            gitArtifacts={gitArtifacts}
+            onShowSession={onShowSession}
             links={phaseLinkContext(overview.data?.artifacts ?? [], gitItems ?? [], {
               onOpenGitItem,
               onOpenFile,
@@ -656,5 +681,9 @@ export function TerminalView({
       {fileLinks.dialog}
     </div>
   );
-  return <PhaseChoices value={choices}>{workspace}</PhaseChoices>;
+  return (
+    <PhaseChoices value={choices}>
+      <RepositoryChoices value={[repositories[0], selectRepository]}>{workspace}</RepositoryChoices>
+    </PhaseChoices>
+  );
 }
