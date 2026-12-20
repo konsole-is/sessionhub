@@ -51,6 +51,7 @@ ipcRenderer.on(channels.speechEvent, (_event, event: SpeechEvent) => {
 });
 
 const bridge: Bridge = {
+  pickProjectFile: () => ipcRenderer.invoke(channels.pickProjectFile),
   platform: process.platform,
   async request(method, params) {
     const reply = (await ipcRenderer.invoke(channels.request, method, params)) as

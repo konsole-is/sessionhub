@@ -1,0 +1,484 @@
+import { act, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import type {
+  DesignSection,
+  ProjectDecision,
+  ProjectFile,
+  ReviewSnapshot,
+} from '@sessionhub/protocol';
+import { invalidateTopic } from '../../api/queries.ts';
+import { installBridge } from '../../test/bridge.ts';
+import { projectStep, projectView, session } from '../../test/fixtures.ts';
+import { renderWithQueries } from '../../test/render.tsx';
+import { ProjectView } from './ProjectView.tsx';
+
+const author = { memberId: 'owner', sessionId: 'writer', at: 1000 };
+const file: ProjectFile = {
+  ...author,
+  name: 'draft.md',
+  version: 1,
+  id: 'sketch',
+  size: 23,
+  digest: 'abc',
+};
+const section: DesignSection = {
+  ...author,
+  id: 'schema',
+  title: 'Output format',
+  global: false,
+  revision: 1,
+  body: '## Fields\n\n| Key | Default |\n| --- | --- |\n| count | 1 |\n| lang | en |',
+  notes: 'Example only',
+  reason: 'Publication',
+  history: [],
+  decisionId: null,
+};
+const step = projectStep({ id: 'a', title: 'Write the docs', sessionId: 'writer' });
+const before: ReviewSnapshot = {
+  sections: [section],
+  summary: '',
+  steps: [step],
+  links: [],
+  phases: [
+    {
+      id: 'p',
+      title: 'Release',
+      stepIds: ['a'],
+      links: {
+        sectionIds: ['schema'],
+        decisionIds: [],
+        files: [{ fileId: 'sketch', version: 1 }],
+      },
+    },
+  ],
+};
+const next = {
+  ...section,
+  revision: 2,
+  body: section.body.replace('count | 1', 'count | 2'),
+  decisionId: '003',
+};
+const link = {
+  stepId: 'a',
+  reason: 'Document the new default',
+  links: {
+    sectionIds: ['schema'],
+    decisionIds: ['003'],
+    files: [],
+  },
+};
+const pending: ProjectDecision = {
+  ...author,
+  id: '003',
+  kind: 'decision',
+  revision: 1,
+  status: 'pending',
+  history: [],
+  before,
+  after: {
+    ...before,
+    sections: [next],
+    links: [link],
+    steps: [{ ...step, title: 'Document both items' }],
+  },
+  proposal: {
+    title: 'Export two items',
+    reason: 'Include a backup',
+    alternatives: '',
+    consequences: '',
+    sections: [{ ...next, sectionId: 'schema', baseRevision: 1 }],
+    plan: [{ kind: 'rename', stepId: 'a', title: 'Document both items' }],
+    links: [link],
+  },
+  affected: ['writer'],
+  comments: [{ ...author, id: 'c1', text: 'Is this reversible?', revision: 1 }],
+};
+
+function show(handlers: Parameters<typeof installBridge>[0] = {}, decision = pending) {
+  const view = projectView({
+    steps: [step],
+    sessionIds: ['writer'],
+    design: { ...before, decisions: [decision], files: [file, { ...file, version: 2 }] },
+  });
+  const bridge = installBridge({ 'projects.get': () => structuredClone(view), ...handlers });
+  const onOpenSession = vi.fn();
+  const { client } = renderWithQueries(
+    <ProjectView
+      projectId="p1"
+      sessions={[session({ id: 'writer', title: 'Guide writer', projectId: 'p1' })]}
+      onOpenSession={onOpenSession}
+    />,
+  );
+  return { ...bridge, onOpenSession, client, user: userEvent.setup(), view };
+}
+
+const button = (name: string | RegExp) => screen.getByRole('button', { name });
+async function open(handlers: Parameters<typeof installBridge>[0] = {}, decision = pending) {
+  const result = show(handlers, decision);
+  await result.user.click(await screen.findByRole('button', { name: /Export two items/ }));
+  return result;
+}
+
+describe('Project review', () => {
+  it('opens the current section from an inherited plan link and returns to the dependent step', async () => {
+    const { user } = show();
+    const plan = within(await screen.findByRole('region', { name: 'Plan' }));
+    expect(plan.getByText(/Release/)).toBeInTheDocument();
+    await user.click(plan.getByRole('button', { name: /Output format/ }));
+    expect(screen.getByRole('tab', { name: 'Design' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('cell', { name: '1' })).toBeVisible();
+    expect(screen.getByText('Example only')).toBeVisible();
+    await user.click(button(/Write the docs/));
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+    expect(plan.getByText('Write the docs')).toBeVisible();
+  });
+
+  it('opens a pinned shared file and restores the control that launched it', async () => {
+    const { user, request } = show({
+      'projects.file': ({ version }) => ({
+        content: 'Saved version ' + version + '\n<script>alert(1)</script>',
+      }),
+    });
+    const plan = within(await screen.findByRole('region', { name: 'Plan' }));
+    const source = plan.getByRole('button', { name: /draft.md/ });
+    await user.click(source);
+    expect(await screen.findByText('Saved version 1')).toBeVisible();
+    expect(request).toHaveBeenCalledWith('projects.file', {
+      projectId: 'p1',
+      fileId: 'sketch',
+      version: 1,
+    });
+    expect(document.querySelector('script')).toBeNull();
+    await user.selectOptions(screen.getByRole('combobox', { name: 'File version' }), '2');
+    expect(await screen.findByText('Saved version 2')).toBeVisible();
+    await user.click(button(/Close file/));
+    expect(source).toHaveFocus();
+  });
+
+  it('shows the reviewed edits, unchanged context, link reasons and affected sessions', async () => {
+    const { user, onOpenSession } = await open();
+    const panel = screen.getByRole('tabpanel', { name: 'Decisions' });
+    expect(panel).toHaveTextContent('| count | 1 |');
+    expect(panel).toHaveTextContent('| count | 2 |');
+    expect(panel).toHaveTextContent('| lang | en |');
+    expect(panel).toHaveTextContent('Document both items');
+    expect(panel).toHaveTextContent('Document the new default');
+    const impact = within(screen.getByRole('region', { name: 'Affected sessions' }));
+    await user.click(impact.getByRole('button', { name: 'Guide writer' }));
+    expect(onOpenSession).toHaveBeenCalledWith('writer');
+  });
+
+  it('sends an explicit question only when posted and does not apply the proposal', async () => {
+    const { user, request } = await open({ 'projects.review': () => null });
+    await user.click(button('1 comment'));
+    await user.type(
+      screen.getByRole('textbox', { name: 'Discussion comment' }),
+      'What about upgrades?',
+    );
+    await user.click(button('@agent'));
+    expect(request).not.toHaveBeenCalledWith('projects.review', expect.anything());
+    await user.click(button('Comment'));
+    expect(request).toHaveBeenCalledWith('projects.review', {
+      projectId: 'p1',
+      command: {
+        kind: 'comment',
+        decisionId: '003',
+        revision: 1,
+        text: '@agent What about upgrades?',
+      },
+    });
+    expect(button('Accept')).toBeEnabled();
+  });
+
+  it.each(['Accept', 'Reject'])(
+    'records %s with a single trimmed comment on the displayed revision',
+    async (action) => {
+      const { user, request } = await open({ 'projects.review': () => null });
+      await user.type(screen.getByRole('textbox', { name: 'Discussion comment' }), ' Why now? ');
+      await user.click(button('Back to diff'));
+      await user.click(button(action + ' with comment'));
+      expect(request).toHaveBeenCalledWith('projects.review', {
+        projectId: 'p1',
+        command: {
+          kind: action.toLowerCase(),
+          decisionId: '003',
+          revision: 1,
+          text: 'Why now?',
+        },
+      });
+    },
+  );
+
+  it('keeps the original review and draft when the proposer posts a new revision', async () => {
+    const { user, client, view } = await open();
+    await user.type(screen.getByRole('textbox', { name: 'Discussion comment' }), 'Keep this');
+    view.design!.decisions = [
+      {
+        ...pending,
+        revision: 2,
+        history: [pending],
+        proposal: { ...pending.proposal, title: 'Export more items' },
+      },
+    ];
+    act(() => invalidateTopic(client, 'projects'));
+    const refresh = await screen.findByRole('button', { name: /Review revision 2/ });
+    expect(screen.queryByRole('button', { name: /^Accept/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Discussion comment' })).toHaveValue('Keep this');
+    await user.click(refresh);
+    expect(screen.getByRole('heading', { name: /Export more items/ })).toBeVisible();
+    expect(button('Accept')).toBeEnabled();
+  });
+
+  it('shows which target changed and retains a refused outcome draft', async () => {
+    const { user } = await open({
+      'projects.review': () => {
+        throw new Error('Output format changed. Request a fresh review.');
+      },
+    });
+    await user.type(screen.getByRole('textbox', { name: 'Discussion comment' }), 'Agreed');
+    await user.click(button('Accept with comment'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Output format changed');
+    expect(screen.getByRole('textbox', { name: 'Discussion comment' })).toHaveValue('Agreed');
+  });
+
+  it('lets the owner share a new version of the latest file only after picking a path', async () => {
+    const { user, request } = show({ 'projects.share': () => ({ ...file, version: 3 }) });
+    window.sessionhub!.pickProjectFile = vi
+      .fn()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce('/folder/draft.md');
+    await user.click(await screen.findByRole('button', { name: 'Share file' }));
+    expect(request).not.toHaveBeenCalledWith('projects.share', expect.anything());
+    await user.click(button('Share new version of draft.md'));
+    expect(request).toHaveBeenCalledWith('projects.share', {
+      projectId: 'p1',
+      fileId: 'sketch',
+      expectedVersion: 2,
+      path: '/folder/draft.md',
+    });
+  });
+
+  it('shows a missing snapshot error and returns to the caller with Back', async () => {
+    const { user } = show({
+      'projects.file': () => {
+        throw new Error('Snapshot unavailable');
+      },
+    });
+    const fileButton = within(await screen.findByRole('region', { name: 'Artifacts' })).getByRole(
+      'button',
+      { name: /draft.md · v2/ },
+    );
+    await user.click(fileButton);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Snapshot unavailable');
+    await user.keyboard('{Shift>}{Backspace}{/Shift}');
+    expect(fileButton).toHaveFocus();
+  });
+
+  it('retries the same failed agent question without publishing a duplicate comment', async () => {
+    const { user, request } = await open(
+      { 'projects.review': () => null },
+      {
+        ...pending,
+        comments: [{ ...pending.comments[0]!, askAgent: true, agentStatus: 'failed' }],
+      },
+    );
+    await user.click(button('Retry question'));
+    expect(request).toHaveBeenCalledWith('projects.review', {
+      projectId: 'p1',
+      command: { kind: 'retry', decisionId: '003', commentId: 'c1' },
+    });
+    expect(screen.getAllByText('Is this reversible?')).toHaveLength(1);
+  });
+
+  it('distinguishes an explicit request for a reply from quoted text', async () => {
+    const { user, request } = await open({ 'projects.review': () => null });
+    const editor = screen.getByRole('textbox', { name: 'Discussion comment' });
+    await user.type(editor, '> @agent did the export');
+    await user.click(button('Comment'));
+    expect(request).toHaveBeenCalledWith('projects.review', {
+      projectId: 'p1',
+      command: { kind: 'comment', decisionId: '003', revision: 1, text: '> @agent did the export' },
+    });
+    await user.type(editor, 'Which fields changed?');
+    await user.click(button('Ask my agent'));
+    expect(request).toHaveBeenCalledWith('projects.review', {
+      projectId: 'p1',
+      command: {
+        kind: 'comment',
+        decisionId: '003',
+        revision: 1,
+        askAgent: true,
+        text: 'Which fields changed?',
+      },
+    });
+  });
+
+  it('preserves pending drafts across related choices but keeps each decision separate', async () => {
+    const { user, view, client } = await open();
+    const earlier = {
+      ...pending,
+      id: '001',
+      status: 'accepted' as const,
+      proposal: { ...pending.proposal, title: 'Define the format' },
+    };
+    view.design!.decisions = [
+      earlier,
+      { ...pending, proposal: { ...pending.proposal, amends: '001' } },
+    ];
+    act(() => invalidateTopic(client, 'projects'));
+    const related = within(screen.getByRole('region', { name: 'Related decisions' }));
+    await related.findByText(/Amends/);
+    const field = () => screen.getByRole('textbox', { name: 'Discussion comment' });
+    await user.type(field(), 'More context please');
+    await user.click(related.getByRole('button', { name: /Define the format/ }));
+    expect(field()).toHaveValue('');
+    await user.click(button('All decisions'));
+    await user.click(button(/Export two items/));
+    expect(field()).toHaveValue('More context please');
+  });
+
+  it('attaches a question to a specific design edit without accepting it', async () => {
+    const { user, request } = await open({ 'projects.review': () => null });
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Comment on' }), 'schema');
+    await user.type(
+      screen.getByRole('textbox', { name: 'Discussion comment' }),
+      'Does this allow zero?',
+    );
+    await user.click(button('Comment'));
+    expect(request).toHaveBeenCalledWith('projects.review', {
+      projectId: 'p1',
+      command: {
+        kind: 'comment',
+        decisionId: '003',
+        revision: 1,
+        editId: 'schema',
+        text: 'Does this allow zero?',
+      },
+    });
+  });
+
+  it('shows an earlier accepted diff independently of the current design', async () => {
+    const { user, view, client } = show();
+    await screen.findByRole('region', { name: 'Plan' });
+    view.design!.sections = [
+      {
+        ...next,
+        body: 'Count is now three',
+        revision: 3,
+        decisionId: null,
+        history: [section, next],
+      },
+    ];
+    view.design!.decisions = [{ ...pending, status: 'accepted' }];
+    act(() => invalidateTopic(client, 'projects'));
+    await user.click(
+      await within(screen.getByRole('region', { name: 'Plan' })).findByRole('button', {
+        name: /Output format · v3/,
+      }),
+    );
+    expect(screen.getByText('Count is now three')).toBeVisible();
+    await user.click(screen.getByText('Revision history'));
+    await user.click(screen.getByText(/v2 · Output format/));
+    await user.click(button(/Export two items/));
+    expect(screen.getByRole('tabpanel', { name: 'Decisions' })).toHaveTextContent('| count | 2 |');
+    expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
+  });
+
+  it('distinguishes a superseded revision from the accepted one', async () => {
+    const { user, view, client } = await open();
+    view.design!.decisions = [
+      {
+        ...pending,
+        status: 'accepted',
+        revision: 2,
+        history: [pending],
+        outcome: { at: 2000, memberId: 'owner', changeId: '42' },
+      },
+    ];
+    act(() => invalidateTopic(client, 'projects'));
+    expect(await screen.findByText(/Revision 2 was accepted/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
+    await user.click(button(/Review revision 2/));
+    expect(screen.getByText(/accepted by You/)).toBeVisible();
+  });
+
+  it('shows three affected sessions and explains a phase-wide dependency on a prior decision', async () => {
+    const { user } = await open(
+      {},
+      {
+        ...pending,
+        affected: ['writer', 'A', 'B', 'C'],
+        proposal: { ...pending.proposal, amends: '001' },
+        before: {
+          ...before,
+          phases: [
+            { ...before.phases[0]!, links: { sectionIds: [], decisionIds: ['001'], files: [] } },
+          ],
+        },
+      },
+    );
+    const group = within(screen.getByRole('region', { name: 'Affected sessions' }));
+    expect(group.getByText(/Linked to all of decision 001/)).toBeVisible();
+    expect(group.queryByText('C')).toBeNull();
+    await user.click(group.getByRole('button', { name: 'Show more' }));
+    expect(group.getByText('C')).toBeVisible();
+  });
+
+  it('keeps Markdown indentation so that an example mention stays code', async () => {
+    const { user, request } = await open({ 'projects.review': () => null });
+    await user.type(
+      screen.getByRole('textbox', { name: 'Discussion comment' }),
+      '    @agent check',
+    );
+    await user.click(button('Comment'));
+    expect(request).toHaveBeenCalledWith('projects.review', {
+      projectId: 'p1',
+      command: { kind: 'comment', decisionId: '003', revision: 1, text: '    @agent check' },
+    });
+  });
+
+  it('follows broad phase links through a replacement and a later amendment', async () => {
+    const initial = {
+      ...pending,
+      id: '001',
+      status: 'accepted' as const,
+      proposal: { ...pending.proposal, title: 'Original format' },
+    };
+    const replaced = {
+      ...initial,
+      id: '002',
+      proposal: { ...initial.proposal, replaces: '001', title: 'Replace the format' },
+    };
+    const latest = { ...pending, proposal: { ...pending.proposal, amends: '002' } };
+    const snapshot = {
+      ...before,
+      phases: [
+        { ...before.phases[0]!, links: { sectionIds: [], decisionIds: ['001'], files: [] } },
+      ],
+    };
+    const { user } = await open({
+      'projects.get': () =>
+        projectView({
+          steps: [step],
+          sessionIds: ['writer'],
+          design: {
+            ...snapshot,
+            decisions: [initial, replaced, { ...latest, before: snapshot }],
+            files: [],
+          },
+        }),
+    });
+    expect(
+      within(screen.getByRole('region', { name: 'Affected sessions' })).getByText(
+        /Linked to all of decision 001/,
+      ),
+    ).toBeVisible();
+    await user.click(screen.getByRole('tab', { name: 'Overview' }));
+    expect(
+      within(screen.getByRole('region', { name: 'Plan' })).getByRole('button', {
+        name: /Replace the format/,
+      }),
+    ).toBeVisible();
+  });
+});

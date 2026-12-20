@@ -220,3 +220,64 @@ test('offers Codex setup before opening the first session', async () => {
   await expect.poll(() => existsSync(join(home, 'ready'))).toBe(true);
   expect(await client.request('sessions.list', {})).toMatchObject([{ agent: 'codex', cwd: repo }]);
 });
+
+test('accept a decision once and read the changed requirement from the guide session', async () => {
+  const repo = gitRepo(daemon, 'operator');
+  const project = await daemon.client.request('projects.create', { name: 'Cache operator' });
+  const session = await startScriptSession(daemon, {
+    cwd: repo,
+    projectId: project.id,
+    title: 'Guide',
+  });
+  const guide = await agentScript(daemon, session.id);
+  try {
+    const path = join(session.cwd, 'sketch.md');
+    writeFileSync(path, '# Original cache sketch');
+    await guide.call('share_project_file', { path });
+    writeFileSync(path, 'Overwritten after sharing');
+    await guide.call('publish_project', {
+      request_id: 'initial',
+      summary: 'Manage cache clusters',
+      sections: [{ id: 'api', title: 'CacheCluster API', body: 'Default to Rolling' }],
+      steps: [{ id: 'docs', title: 'Write the guide', session_id: session.id }],
+      links: [{ step_id: 'docs', section_ids: ['api'], reason: 'Explain the default' }],
+    });
+    const read = async () => JSON.parse(await guide.call('read_project', {}));
+    const { steps, design, unread_changes: initial } = await read();
+    for (const change_id of initial) await guide.call('read_change', { change_id });
+    await guide.call('propose_decision', {
+      title: 'Require opt in',
+      reason: 'Prevent surprise restarts',
+      alternatives: 'Keep automatic updates',
+      consequences: 'Teams must opt in',
+      sections: [
+        {
+          section_id: design[0].id,
+          base_revision: 1,
+          title: 'CacheCluster API',
+          body: 'Default to Manual',
+        },
+      ],
+    });
+    app = await launchApp(daemon);
+    const view = await openProject(app.window, project.name);
+    await view.getByRole('button', { name: /sketch.md · v1/ }).click();
+    await expect(app.window.getByText('Original cache sketch')).toBeVisible();
+    await app.window.getByRole('button', { name: 'Close file' }).click();
+    await view.getByRole('button', { name: /Require opt in/ }).click();
+    await view.getByRole('textbox', { name: 'Discussion comment' }).fill('Keep both modes');
+    await view.getByRole('button', { name: 'Accept with comment' }).click();
+    await expect(view.getByText('Keep both modes')).toBeVisible();
+    const { unread_changes } = await read();
+    expect(unread_changes).toHaveLength(1);
+    const change = JSON.parse(await guide.call('read_change', { change_id: unread_changes[0] }));
+    expect(change.sections[0].before.body).toBe('Default to Rolling');
+    expect(change.sections[0].after.body).toBe('Default to Manual');
+    const step = JSON.parse(await guide.call('read_step', { step_id: steps[0].id }));
+    expect(step.sections[0].body).toBe('Default to Manual');
+    expect(step.decisions[0].title).toBe('Require opt in');
+  } finally {
+    await guide.close();
+    await daemon.client.request('projects.delete', { projectId: project.id });
+  }
+});

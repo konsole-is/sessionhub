@@ -256,9 +256,28 @@ function registerSpeech(speech: SpeechService): void {
 }
 
 function registerIpc(connection: DaemonConnection): void {
+  const selected = new WeakMap<Electron.WebContents, string>();
+  handle(channels.pickProjectFile, async (event) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    selected.delete(event.sender);
+    if (!window) return null;
+    const { filePaths } = await dialog.showOpenDialog(window, {
+      title: 'Share a file with the project',
+      buttonLabel: 'Share file',
+      properties: ['openFile'],
+    });
+    if (filePaths[0]) selected.set(event.sender, filePaths[0]);
+    return filePaths[0] ?? null;
+  });
   handle(channels.request, async (event, method: unknown, params: unknown) => {
     try {
       checkRendererMethod(method);
+      if (method === 'projects.share') {
+        const path = selected.get(event.sender);
+        selected.delete(event.sender);
+        if (!path || path !== (params as { path?: unknown })?.path)
+          throw new RpcError('Choose a project file first.', 'invalid');
+      }
       const result = await connection.request(method, params as never, event.sender.id);
       return { ok: true, result };
     } catch (error) {

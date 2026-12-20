@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useRef, useState, type ReactNode, type FormEvent, type KeyboardEvent } from 'react';
 import type { PhaseLink, PhaseState, PlanChange, ProjectStep, Session } from '@sessionhub/protocol';
 import { phaseLinks } from '@sessionhub/protocol';
 import { useOverview } from '../../api/queries.ts';
@@ -21,6 +21,8 @@ interface ProjectPlanProps {
   steps: ProjectStep[];
   /** The sessions of the project: the titles of the holders, and the choices of the assign menu. */
   sessions: Session[];
+  renderLinks?: (step: ProjectStep) => ReactNode;
+  renderPhase?: (step: ProjectStep) => ReactNode;
   /** Gets each edit as the one plan change that makes it, and resolves false when it failed. */
   onChange: (changes: PlanChange[]) => Promise<boolean>;
   /** True while a change runs: the plan takes no edit until it ends. */
@@ -37,6 +39,8 @@ export function ProjectPlan({
   steps,
   sessions,
   onChange,
+  renderLinks,
+  renderPhase,
   busy = false,
   onOpenSession,
 }: ProjectPlanProps) {
@@ -63,6 +67,8 @@ export function ProjectPlan({
           {steps.map((step, index) => (
             <StepRow
               key={step.id}
+              phase={renderPhase?.(step)}
+              links={renderLinks?.(step)}
               step={step}
               // A step moves up behind the one two rows above it, and to the top from the second row.
               above={index === 0 ? undefined : (steps[index - 2]?.id ?? null)}
@@ -92,6 +98,8 @@ export function ProjectPlan({
 }
 
 function StepRow({
+  phase,
+  links,
   step,
   above,
   below,
@@ -100,6 +108,8 @@ function StepRow({
   busy,
   onOpenSession,
 }: {
+  phase: ReactNode;
+  links: ReactNode;
   step: ProjectStep;
   /** The `after` of a move up: undefined for the first step. */
   above: string | null | undefined;
@@ -116,9 +126,15 @@ function StepRow({
     : undefined;
   const name = `"${step.title}"`;
   return (
-    <li className={`${overview.phase} ${styles.step}`} data-state={step.state} data-plan-step>
+    <li
+      className={`${overview.phase} ${styles.step}`}
+      data-state={step.state}
+      data-plan-step
+      data-step-id={step.id}
+    >
       <span className={overview.phaseMark} aria-hidden="true" />
       <div className={overview.phaseBody}>
+        {phase}
         {renaming ? (
           <RenameField
             step={step}
@@ -151,6 +167,7 @@ function StepRow({
             />
           </div>
         )}
+        {links}
       </div>
       <div className={styles.actions}>
         <select
