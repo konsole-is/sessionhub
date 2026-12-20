@@ -37,6 +37,29 @@ it('keeps separate alerts for the same thread and marks only the requested ones 
   expect(new Inbox(file, changed).list().every((n) => !n.read)).toBe(true);
 });
 
+it.for([false, true])(
+  'restores the latest 500 alerts in order with read states when the oldest had read=%s',
+  (oldestRead, { onTestFinished }) => {
+    const folder = mkdtempSync(join(tmpdir(), 'inbox-'));
+    onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+    const file = join(folder, 'notifications.json');
+    const inbox = new Inbox(file, () => {});
+    const ids = Array.from({ length: 500 }, () => inbox.receive(alert));
+    const read = [ids[1]!, ids[499]!];
+    if (oldestRead) inbox.mark([ids[0]!], true);
+    inbox.mark(read, true);
+    expect(inbox.list().map((n) => n.id)).toEqual(ids.toReversed());
+
+    const newest = inbox.receive(alert);
+    const expected = [newest, ...ids.slice(1).reverse()].map((id) => ({
+      id,
+      read: read.includes(id),
+    }));
+    expect(inbox.list()).toMatchObject(expected);
+    expect(new Inbox(file, () => {}).list()).toMatchObject(expected);
+  },
+);
+
 it('skips damaged rows without losing the other destinations', ({ onTestFinished }) => {
   const folder = mkdtempSync(join(tmpdir(), 'inbox-'));
   onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
