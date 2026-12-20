@@ -2298,6 +2298,36 @@ describe('App review alerts', () => {
     expect(alerts.mark).not.toHaveBeenCalled();
   });
 
+  it('scrolls to and focuses the Conflicts panel before marking the alert read', async ({
+    onTestFinished,
+  }) => {
+    const original = Element.prototype.scrollIntoView;
+    onTestFinished(() => {
+      Element.prototype.scrollIntoView = original;
+    });
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    const item = prItem(5, { pullRequest: pullRequestDetail({ mergeable: 'conflicting' }) });
+    const { alerts } = setup([session({ id: 's1' })], {
+      'git.get': () => ({ items: [item], hosts: [], threads: [] }),
+    });
+    let focusedAtRead: Element | null = null;
+    alerts.mark.mockImplementation(() => {
+      focusedAtRead = document.activeElement;
+    });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    act(() =>
+      alerts.open(
+        { ...source, entry: { kind: 'conflict', id: 'conflict', threadId: null } },
+        'conflict',
+      ),
+    );
+    const panel = await screen.findByRole('tabpanel', { name: 'Conflicts' });
+    expect(alerts.mark).toHaveBeenCalledWith(['conflict'], true);
+    expect(focusedAtRead).toBe(panel);
+    expect(scroll.mock.contexts).toContain(panel);
+  });
+
   it('focuses the specific reply in a review thread', async () => {
     const item = prItem(5, {
       pullRequest: pullRequestDetail({

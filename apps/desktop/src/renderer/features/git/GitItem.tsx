@@ -92,11 +92,7 @@ export function GitItem({
         unavailable.current?.focus();
         return;
       }
-      if (shown.kind === 'conflict') {
-        if (tab === 'conflicts') target.onOpened?.();
-        return;
-      }
-      if (tab !== 'conversation') return;
+      if (tab !== (shown.kind === 'conflict' ? 'conflicts' : 'conversation')) return;
       const id = conversationEntryId(shown);
       const entry = [...(root.current?.querySelectorAll<HTMLElement>('[data-entry]') ?? [])].find(
         (element) => element.dataset.entry === id,
@@ -227,6 +223,8 @@ export function GitItem({
       <section
         id={`${prefix}-panel`}
         role="tabpanel"
+        data-entry={tab === 'conflicts' ? 'conflict' : undefined}
+        tabIndex={tab === 'conflicts' ? -1 : undefined}
         aria-labelledby={`${prefix}-${tab}`}
         data-part
       >
