@@ -35,6 +35,7 @@ type Detail =
     }
   | {
       kind: 'git';
+      explicit: boolean;
       entryId: string | null;
       tab: ItemTab;
       conversationFilter: ConversationFilter;

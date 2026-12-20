@@ -6,7 +6,7 @@ import { App } from './App.tsx';
 import { installBridge } from './test/bridge.ts';
 import { change, changeFile, changesView, fileContent, thread, workspace } from './test/changes.ts';
 import { projectStep, projectView, session } from './test/fixtures.ts';
-import { prItem, pullRequestDetail } from './test/git.ts';
+import { issueItem, prItem, pullRequestDetail } from './test/git.ts';
 import { renderWithQueries } from './test/render.tsx';
 import { hostThread, reviewView } from './test/reviews.ts';
 import { findTab } from './features/settings/settingsTestSetup.tsx';
@@ -3929,4 +3929,55 @@ it('skips display changes after returning from a linked test', async () => {
   await user.click(await screen.findByRole('button', { name: 'Whole file' }));
   press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
   expect(screen.getByRole('tab', { name: 'Terminal', selected: true })).toBeInTheDocument();
+});
+
+describe('Back to Git selections', () => {
+  const back = { key: 'Backspace', code: 'Backspace', shiftKey: true };
+  beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+  it('lets the Issues filter replace the default pull request after Back', async () => {
+    setup([session()], {
+      'git.get': () => ({ items: [prItem(5), issueItem(7)], hosts: [], threads: [] }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Git' }));
+    await user.click(await screen.findByRole('tab', { name: 'Conversation' }));
+    press(back);
+    await user.click(screen.getByRole('radio', { name: 'Issues' }));
+    expect(await screen.findByText('Widgets need an export.')).toBeInTheDocument();
+  });
+  it('returns to a thread whose file has no current diff', async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    const item = prItem(1, {
+      pullRequest: pullRequestDetail({ threads: [hostThread({ id: 'T9', path: 'old.go' })] }),
+    });
+    setup([session()], {
+      'git.get': () => ({ items: [item], hosts: [], threads: [] }),
+      'changes.get': () =>
+        changesView({
+          threads: [
+            thread({
+              id: 9,
+              path: 'old.go',
+              host: {
+                host: 'github',
+                hostName: 'GitHub',
+                prUrl: item.url,
+                threadId: 'T9',
+                outdated: false,
+              },
+            }),
+          ],
+        }),
+      'files.read': () => ({ content: fileContent }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Git' }));
+    await user.click(await screen.findByRole('tab', { name: 'Conversation' }));
+    await user.click(await screen.findByRole('button', { name: 'View in Changes' }));
+    await screen.findByText('This file has no changes now.');
+    await user.click(screen.getByRole('button', { name: /^retry\.go/ }));
+    expect(document.getElementById('thread-9')).toBeNull();
+    press(back);
+    expect(document.getElementById('thread-9')).toBeInTheDocument();
+  });
 });

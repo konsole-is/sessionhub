@@ -141,6 +141,7 @@ export function GitView({
   const remember = useNavigationDetail(
     {
       kind: 'git',
+      explicit: selectedKey != null && selectedKey === selected?.key,
       entryId: itemView?.entryId ?? null,
       key: selected?.key ?? null,
       filter,
@@ -149,7 +150,8 @@ export function GitView({
       conversationFilter,
     },
     (saved) => {
-      setSelection({ key: saved.key });
+      setSelection(saved.explicit ? { key: saved.key } : null);
+      setOpenedKey(saved.key);
       setItemView(
         saved.key
           ? {

@@ -284,7 +284,12 @@ export function ChangesView({
   const remember = useNavigationDetail(
     visible ? { kind: 'changes', file: currentFile, mode, testPath, thread: focusedThread } : null,
     (saved) => {
-      const missing = view && saved.file && !saved.file.preview && !locate(view, saved.file);
+      const missing =
+        view &&
+        saved.file &&
+        !saved.file.preview &&
+        !locate(view, saved.file) &&
+        !threadsByFile.has(fileKey(saved.file.root, saved.file.path));
       setSelected(missing ? null : saved.file);
       setMode(saved.mode);
       setTestPath(missing ? null : saved.testPath);
