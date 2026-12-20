@@ -608,6 +608,54 @@ describe('TerminalView side column', () => {
     });
   }
 
+  it('moves focus off an overflowing tab and restores all tabs when the sidebar widens', async () => {
+    const observers = new Map<Element, () => void>();
+    globalThis.ResizeObserver = class {
+      private readonly notify: () => void;
+      constructor(callback: ResizeObserverCallback) {
+        this.notify = () => callback([], this);
+      }
+      observe(target: Element) {
+        observers.set(target, this.notify);
+      }
+      unobserve(target: Element) {
+        observers.delete(target);
+      }
+      disconnect() {
+        for (const [target, notify] of observers) {
+          if (notify === this.notify) observers.delete(target);
+        }
+      }
+    };
+    fitSideTabs(10);
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.getAttribute('aria-label') === 'More tabs' ? 38 : 0;
+    });
+    setupArtifacts(twoPhases);
+    const phases = await sideTab(/Phases/);
+    await userEvent.click(phases);
+    const row = screen.getByRole('tablist', { name: 'Side column' });
+    const resize = (width: number) => {
+      Object.defineProperty(row, 'clientWidth', { configurable: true, value: width });
+      act(() => observers.get(row)!());
+    };
+    const activity = await sideTab(/Activity/);
+    act(() => activity.focus());
+    expect(activity).toHaveFocus();
+    resize(320);
+    expect(sideTabNames()).toEqual(['Phases', 'Artifacts 1']);
+    expect(phases).toHaveFocus();
+    const more = screen.getByRole('button', { name: 'More tabs' });
+    act(() => more.focus());
+    expect(more).toHaveFocus();
+    resize(400);
+    expect(sideTabNames()).toEqual(['Phases', 'Artifacts 1', 'Activity', 'Worktrees']);
+    expect(screen.queryByRole('button', { name: 'More tabs' })).toBeNull();
+    expect(phases).toHaveFocus();
+  });
+
   it('leaves focus on an unselected tab when the session updates', async () => {
     const { client } = setupArtifacts();
     const activity = await sideTab(/Activity/);
