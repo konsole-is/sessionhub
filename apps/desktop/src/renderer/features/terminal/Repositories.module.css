@@ -5,7 +5,16 @@
   height: 100%;
   font-size: var(--text-sm);
 }
+.panel > [role='status'] {
+  max-height: 45%;
+  overflow: auto;
+  flex-wrap: wrap;
+}
+.panel > [role='status'] > :first-child {
+  flex-basis: 12em;
+}
 .results {
+  min-height: 6em;
   overflow: auto;
   overflow-wrap: anywhere;
   color: var(--text-soft);
