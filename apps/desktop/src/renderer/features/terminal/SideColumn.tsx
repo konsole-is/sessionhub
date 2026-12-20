@@ -173,6 +173,9 @@ function SideTabs({
           hidden.unshift(sides[i]!);
         }
       }
+      if (tabs.some((tab, i) => tab === document.activeElement && hidden.includes(sides[i]!))) {
+        focusTab.current = true;
+      }
       if (!hidden.length && (open || more.current === document.activeElement)) {
         focusTab.current = true;
         setOpen(false);
@@ -190,7 +193,10 @@ function SideTabs({
   const hidden = overflow.filter((item) => item !== side && sides.includes(item));
   const expanded = open && hidden.length > 0;
   useLayoutEffect(() => {
-    if (focusTab.current || list.current?.contains(document.activeElement)) {
+    if (list.current?.contains(document.activeElement)) focusTab.current = true;
+  }, [side]);
+  useLayoutEffect(() => {
+    if (focusTab.current) {
       list.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
       focusTab.current = false;
     }

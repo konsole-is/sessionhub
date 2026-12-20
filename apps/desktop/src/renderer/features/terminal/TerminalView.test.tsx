@@ -608,6 +608,18 @@ describe('TerminalView side column', () => {
     });
   }
 
+  it('leaves focus on an unselected tab when the session updates', async () => {
+    const { client } = setupArtifacts();
+    const activity = await sideTab(/Activity/);
+    await userEvent.click(await sideTab(/Artifacts/));
+    act(() => activity.focus());
+    act(() =>
+      client.setQueryData(['overview', 's1'], withPhases(twoPhases, [plan])['overview.get']()),
+    );
+    await sideTab(/Phases/);
+    expect(activity).toHaveFocus();
+  });
+
   it('moves focus with the side shortcut when only one tab fits', async () => {
     fitSideTabs(1);
     const { sideActions } = setupArtifacts(twoPhases);
