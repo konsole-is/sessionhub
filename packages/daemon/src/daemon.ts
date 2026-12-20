@@ -40,6 +40,7 @@ import {
 import { install, installStatus, uninstall } from './install/claude-install.ts';
 import { Launcher } from './launcher/launcher.ts';
 import { changesChanged, Notifier, overviewChanged } from './notifier.ts';
+import { readProcesses } from './pty/background-commands.ts';
 import { TerminalHost } from './pty/terminal-host.ts';
 import type { Handlers } from './server/socket-server.ts';
 import { SocketServer } from './server/socket-server.ts';
@@ -443,10 +444,26 @@ export class Daemon {
    * going with a reminder.
    */
   private async answerHook(params: unknown): Promise<HookAnswer | null> {
-    const event = params as HookEventParams;
-    if (event?.agent === 'codex' && event.event === 'SessionStart')
+    const parsed = hookEventSchema.safeParse(params);
+    if (!parsed.success)
+      throw new RpcError('the hook event does not have the expected form', 'invalid');
+    const event = parsed.data;
+    if (event.agent === 'codex' && event.event === 'SessionStart')
       await this.sessions.refreshAgents();
-    const session = this.handleHook(params);
+    if (event.agent === 'claude' && event.sessionEnv && event.ancestorNames?.at(-1) === '') {
+      const shell = this.sessions.agentShellPid(event.sessionEnv);
+      if (shell !== null && event.ancestors.length && !event.ancestors.includes(shell)) {
+        const parents = new Map((await readProcesses()).map(({ pid, ppid }) => [pid, ppid]));
+        while (event.ancestors.at(-1) !== shell) {
+          const parent = parents.get(event.ancestors.at(-1)!);
+          if (!parent || parent <= 1 || event.ancestors.includes(parent)) return null;
+          event.ancestors.push(parent);
+        }
+        if (this.sessions.agentShellPid(event.sessionEnv) !== shell) return null;
+        delete event.ancestorNames;
+      }
+    }
+    const session = this.handleHook(event);
     // A done check of the turn before must not store its report in the new turn.
     if (session && ['UserPromptSubmit', 'Interrupt', 'SessionEnd'].includes(event.event)) {
       this.pendingStops.delete(session.id);
@@ -542,11 +559,7 @@ export class Daemon {
   }
 
   /** Applies a hook event, and returns the session that it applied to, or null. */
-  private handleHook(params: unknown, spooled = false): SessionRecord | null {
-    const parsed = hookEventSchema.safeParse(params);
-    if (!parsed.success)
-      throw new RpcError('the hook event does not have the expected form', 'invalid');
-    const event = parsed.data;
+  private handleHook(event: HookEventParams, spooled = false): SessionRecord | null {
     // The agents that the stop kills report their end. The hook spools such an event, and
     // the next start reads it.
     if (this.stopping) throw new RpcError('the daemon is stopping', 'stopping');

@@ -2342,7 +2342,28 @@ describe('daemon over its socket', () => {
     expect(daemon.sessions.get(broken.id)).toMatchObject({ needsReopen: true });
   });
 
-  it.each(['idle', 'waiting'] as const)(
+  it('recovers a Claude check-in when the hook could read only its parent PID', async () => {
+    const { session } = await startSession();
+    const start = (pid: number) =>
+      client.request(
+        'hooks.event',
+        hookEvent(
+          'SessionStart',
+          { session_id: 'original' },
+          {
+            sessionEnv: session.id,
+            ancestors: [pid],
+            ancestorNames: [''],
+          },
+        ),
+      );
+    await start(process.pid);
+    expect(daemon.sessions.get(session.id).hooksSeen).toBe(false);
+    await start(agentChain(session.id).ancestors[1]!);
+    expect(daemon.sessions.get(session.id).hooksSeen).toBe(true);
+  });
+
+  it.each(['idle', 'waiting', 'needs_you'] as const)(
     'keeps a resumed %s session out of Starting before its first hook',
     async (state) => {
       await setConfig({
@@ -2351,7 +2372,12 @@ describe('daemon over its socket', () => {
         },
       });
       const { session } = await startSession();
-      const wait = state === 'waiting' ? { attention: 'CI on #5', waitingSince: Date.now() } : {};
+      const wait =
+        state === 'waiting'
+          ? { attention: 'CI on #5', waitingSince: Date.now() }
+          : state === 'needs_you'
+            ? { attention: 'CI overdue', attentionKind: 'overdue' as const, waitingSince: null }
+            : {};
       daemon.store.updateSession(session.id, {
         state,
         agentSessionId: 'original',

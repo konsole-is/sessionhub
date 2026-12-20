@@ -1706,7 +1706,8 @@ export class SessionService {
       if (session.outside || session.state === 'ended' || session.state === 'archived') continue;
       // A passing CI result only wakes a session that still waits for it.
       if (
-        session.state === 'waiting' &&
+        (session.state === 'waiting' ||
+          (session.state === 'needs_you' && session.attentionKind === 'overdue')) &&
         session.agentSessionId &&
         this.agentConfig(session.agent)?.resume
       ) {
