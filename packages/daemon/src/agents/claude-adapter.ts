@@ -433,7 +433,30 @@ export class ClaudeAdapter {
       (!spooled || event.at > session.done.at)
     )
       this.store.updateSession(session.id, { done: null });
-    if (delayed && event.event === 'UserPromptSubmit') return null;
+    if (event.event === 'UserPromptSubmit') {
+      if (codex && payload.prompt) payload.prompt = codexTask(payload.prompt);
+      if (payload.prompt && isFromOwner(payload.prompt)) {
+        const text = truncate(payload.prompt, 160);
+        const recorded =
+          spooled &&
+          this.store
+            .activityShown(session.id, [], 0)
+            .some((message) => message.at === event.at && message.text === text);
+        if (!recorded) this.store.addOwnerMessage(session.id, text, event.at);
+        // A replayed message from before the request does not end it.
+        const asked = this.store.artifactRequest(session.id);
+        if (asked && (!spooled || event.at >= asked.at))
+          this.store.endArtifactRequest(session.id, asked.id);
+      }
+      if (delayed) {
+        if (event.at <= (saved.boundaryAt ?? -Infinity)) return null;
+        saved.pending = saved.pending?.filter(([, tool]) => tool.at >= event.at);
+        if (saved.pending?.length || (saved.noticeAt ?? -Infinity) >= event.at) {
+          this.store.setValue(turnKey, JSON.stringify({ ...saved, boundaryAt: event.at }));
+          return null;
+        }
+      }
+    }
     if (event.event === 'PostToolUse' && callId && !this.stale)
       results.set(callId, Math.max(event.at, results.get(callId) ?? -Infinity));
     if (delayed && event.event === 'PostToolUse') {
@@ -482,16 +505,8 @@ export class ClaudeAdapter {
         if (!this.stale) this.pendingTools.delete(session.id);
         this.setState(session, 'working');
         if (!spooled) void this.turns?.start(session.id, event.at);
-        if (codex && payload.prompt) payload.prompt = codexTask(payload.prompt);
         const commentId = payload.prompt ? commentIdOf(payload.prompt) : null;
         this.turnComments.set(session.id, { commentId, at: event.at });
-        if (payload.prompt && isFromOwner(payload.prompt)) {
-          this.store.addOwnerMessage(session.id, truncate(payload.prompt, 160), event.at);
-          // A replayed message from before the request does not end it.
-          const asked = this.store.artifactRequest(session.id);
-          if (asked && (!spooled || event.at >= asked.at))
-            this.store.endArtifactRequest(session.id, asked.id);
-        }
         break;
       }
       case 'PreToolUse': {
@@ -626,7 +641,11 @@ export class ClaudeAdapter {
             : event.event === 'Notification'
               ? event.at
               : saved?.noticeAt,
-          results: boundary ? undefined : [...results],
+          results: boundary
+            ? delayed
+              ? [...results].filter(([, time]) => time >= event.at)
+              : undefined
+            : [...results],
           pending: tools ? [...tools] : undefined,
         }),
       );

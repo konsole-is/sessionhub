@@ -561,6 +561,30 @@ describe('ClaudeAdapter', () => {
     expect(store.artifactRequest('hosted')).toBeNull();
   });
 
+  it.each([-100, 100])(
+    'records a delayed owner prompt once at offset %i from an artifact request',
+    (offset) => {
+      const { store, adapter } = setup();
+      const env = { sessionEnv: 'hosted' };
+      store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+      store.setArtifactRequest('hosted', [1], null);
+      const asked = store.artifactRequest('hosted')!;
+      adapter.handle(hook('Stop', {}, { ...env, at: asked.at + 200 }));
+      const prompt = hook(
+        'UserPromptSubmit',
+        { prompt: 'Looks good' },
+        { ...env, at: asked.at + offset },
+      );
+      adapter.handle(prompt, true, true);
+      adapter.handle(prompt, true, true);
+      expect(store.getSession('hosted')!.state).toBe('idle');
+      expect(store.artifactRequest('hosted')).toEqual(offset > 0 ? null : asked);
+      expect(store.activityShown('hosted', [], 0)).toMatchObject([
+        { text: 'Looks good', at: prompt.at },
+      ]);
+    },
+  );
+
   it('records the prompts of the owner as messages, and no other prompt', () => {
     const { store, adapter } = setup();
     store.insertSession(sessionRecord({ id: 'hosted' }));

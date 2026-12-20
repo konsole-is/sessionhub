@@ -2759,6 +2759,50 @@ describe('daemon over its socket', () => {
       },
     );
 
+    it.each([
+      [150, 0],
+      [300, 1],
+    ] as const)(
+      'orders a delayed prompt at %i against a spooled Stop before later tool activity',
+      async (at, count) => {
+        const { hook, messages } = await recover(
+          'working',
+          'claude',
+          [
+            { event: 'Stop', at: 200 },
+            { event: 'UserPromptSubmit', at },
+          ],
+          {},
+          [
+            { event: 'UserPromptSubmit', at: 100 },
+            { event: 'PostToolUse', at: 400, toolId: 'background' },
+          ],
+        );
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(count);
+      },
+    );
+
+    it.each([false, true])(
+      'preserves a newer approval when replaying a delayed prompt (resolved: %s)',
+      async (resolved) => {
+        const request = { event: 'PermissionRequest', at: 300, toolId: 'Edit' };
+        const { hook, messages } = await recover(
+          'working',
+          'claude',
+          [{ event: 'UserPromptSubmit', at: 200 }, request],
+          {},
+          [
+            { event: 'UserPromptSubmit', at: 100 },
+            request,
+            ...(resolved ? [{ event: 'PostToolUse', at: 400, toolId: 'Edit' }] : []),
+          ],
+        );
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(resolved ? 1 : 0);
+      },
+    );
+
     it('honors an unseen Stop before a live authentication notice', async () => {
       const at = Date.now() - 1000;
       const { hook, messages } = await recover(
