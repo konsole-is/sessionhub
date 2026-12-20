@@ -555,7 +555,13 @@ export class ClaudeAdapter {
         // AskUserQuestion waits for the owner's answer, so the session does not work.
         if (question) {
           this.requestTool(session, toolId, event, requestKey, question, null, { questionId });
-        } else if (!this.recovering && saved?.closed !== 'interrupted') {
+        } else if (this.recovering) {
+          if (saved?.closed === true && event.at > (saved.boundaryAt ?? saved.at)) {
+            saved.closed = false;
+            this.turnUpdated = true;
+            if (!this.pendingTools.has(session.id)) this.setState(session, 'working');
+          }
+        } else if (saved?.closed !== 'interrupted') {
           const pending = this.pendingTools.get(session.id);
           if (pending) {
             const request = pending.get(null);
@@ -762,6 +768,12 @@ export class ClaudeAdapter {
       if (boundary) this.store.clearTurnResults(sessionId, boundary.at, boundary.delayed);
       this.store.setValue(`turnAt:${sessionId}`, encodeHooks(saved));
     });
+  }
+
+  recordBlockedStop(sessionId: string, at: number): void {
+    const saved = savedHooks(this.store.value(`turnAt:${sessionId}`));
+    if (saved?.closed === true && saved.boundaryAt === at)
+      this.saveHooks(sessionId, { ...saved, closed: false });
   }
 
   recordPermissionAnswer(session: SessionRecord, allow: boolean): 'needs_you' | 'working' | 'idle' {

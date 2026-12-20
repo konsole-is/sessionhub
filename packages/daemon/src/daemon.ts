@@ -527,6 +527,7 @@ export class Daemon {
       if (now !== undefined && now !== 'ended' && now !== 'archived') {
         if (this.turns.dropDone(session.id))
           redo = `sessionhub: When you are done, call end_turn again: ${END_TURN_CHOICES}`;
+        this.claude.recordBlockedStop(session.id, event.at);
         this.store.updateSession(session.id, { state: 'working', attention: null, done: null });
         this.notifier.changed('sessions');
         overviewChanged(this.notifier, this.store, session.id);

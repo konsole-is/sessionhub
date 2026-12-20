@@ -2323,14 +2323,15 @@ describe('daemon over its socket', () => {
       const command = agent === 'codex' ? `${fakeCodex(home)} ${fakeAgent}` : fakeAgentCommand;
       if (agent)
         await setConfig({
+          remindToReport: !live.some(({ event }) => event === 'Stop'),
           agents: {
             fake: { command, resume: `${command} --resume {id}` },
           },
         });
       const { session, terminal: original } = await startSession();
       daemon.store.updateSession(session.id, { state, agentSessionId: 'original' });
-      for (const { event, at, toolId, toolName, notice } of live)
-        await client.request(
+      for (const { event, at, toolId, toolName, notice } of live) {
+        const answer = await client.request(
           'hooks.event',
           hookEvent(
             event,
@@ -2343,6 +2344,8 @@ describe('daemon over its socket', () => {
             { sessionEnv: session.id, at },
           ),
         );
+        if (event === 'Stop') expect(answer).toBeNull();
+      }
       await beforeRestart?.(session.id, original.id);
       await restartDaemon(
         () => {
@@ -2858,6 +2861,48 @@ describe('daemon over its socket', () => {
       },
     );
 
+    it.each(['Stop', 'Interrupt'])('checks a replayed tool start after %s', async (event) => {
+      const { hook, messages } = await recover(
+        'working',
+        'claude',
+        [
+          { event: 'PreToolUse', at: 200, toolId: 'new' },
+          { event: 'PermissionRequest', at: 300, toolId: 'new' },
+          { event: 'PostToolUse', at: 400, toolId: 'new' },
+        ],
+        {},
+        [{ event, at: 100 }],
+      );
+      await hook('SessionStart', 'original');
+      expect(await messages()).toHaveLength(event === 'Stop' ? 1 : 0);
+    });
+
+    it('resumes after a blocked Stop and an answered question', async () => {
+      const { hook, messages } = await recover(
+        'working',
+        'claude',
+        [],
+        {},
+        [],
+        async (sessionEnv) => {
+          const send = (event: string, at: number, payload = {}) =>
+            client.request(
+              'hooks.event',
+              hookEvent(event, { session_id: 'original', ...payload }, { sessionEnv, at }),
+            );
+          await send('UserPromptSubmit', 100, { prompt: 'Fix it' });
+          const stop = await send('Stop', 200);
+          expect(JSON.parse(stop!.stdout).decision).toBe('block');
+          const question = { tool_name: 'AskUserQuestion', tool_use_id: 'q' };
+          await send('PreToolUse', 300, question);
+          await send('PostToolUse', 400, question);
+          expect(daemon.store.getSession(sessionEnv)?.state).toBe('working');
+        },
+      );
+      await hook('SessionStart', 'original');
+      expect(await messages()).toHaveLength(1);
+    });
+
     it('resumes a tool that started live after Stop and finished during replay', async () => {
       const { hook, messages } = await recover(
         'working',
@@ -2887,7 +2932,6 @@ describe('daemon over its socket', () => {
     it.each(['Stop', 'Interrupt'])(
       'keeps a live %s closed after a background result and restart',
       async (event) => {
-        await setConfig({ remindToReport: false });
         const { hook, messages } = await recover('working', 'claude', [], {}, [
           { event: 'UserPromptSubmit', at: 100 },
           { event, at: 200 },
