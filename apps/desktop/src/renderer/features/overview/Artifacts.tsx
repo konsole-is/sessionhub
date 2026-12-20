@@ -143,35 +143,11 @@ export function RequestNote({
   );
 }
 
-/**
- * Pull requests, issues, documents and other results of the session, with filters. A session
- * without the kind of the chosen filter shows all, and keeps the choice for the next one.
- */
-export function Artifacts({
-  artifacts,
-  session,
-  onOpenFile,
-  onOpenThreads,
-  focus = null,
-  onFocused,
-  asked = null,
-  visible = true,
-  other,
-}: {
-  artifacts: Artifact[];
-  other?: OtherRequested | undefined;
-  session?: Session;
-  onOpenFile?: ((path: string) => void) | undefined;
-  onOpenThreads: (prUrl: string) => void;
-  /** An artifact to show and focus, such as one that a phase links to. */
-  focus?: ArtifactFocus | null;
-  /** Called once the focus moved, so that a list that mounts later does not move it again. */
-  onFocused?: () => void;
-  /** The artifacts that the agent asks the owner to look at. They never take the focus. */
-  asked?: ArtifactRequest | null;
-  /** False while the list is mounted in a part of the window that does not show. */
-  visible?: boolean;
-}) {
+export function useArtifactOpener(
+  visible: boolean,
+  session?: Session,
+  onOpenFile?: (path: string) => void,
+) {
   const pending = useRef(0);
   useEffect(
     () => () => {
@@ -203,6 +179,39 @@ export function Artifacts({
     return bridge().openPath(path);
   }
 
+  return open;
+}
+
+/**
+ * Pull requests, issues, documents and other results of the session, with filters. A session
+ * without the kind of the chosen filter shows all, and keeps the choice for the next one.
+ */
+export function Artifacts({
+  artifacts,
+  session,
+  onOpenFile,
+  onOpenThreads,
+  focus = null,
+  onFocused,
+  asked = null,
+  visible = true,
+  other,
+}: {
+  artifacts: Artifact[];
+  other?: OtherRequested | undefined;
+  session?: Session;
+  onOpenFile?: ((path: string) => void) | undefined;
+  onOpenThreads: (prUrl: string) => void;
+  /** An artifact to show and focus, such as one that a phase links to. */
+  focus?: ArtifactFocus | null;
+  /** Called once the focus moved, so that a list that mounts later does not move it again. */
+  onFocused?: () => void;
+  /** The artifacts that the agent asks the owner to look at. They never take the focus. */
+  asked?: ArtifactRequest | null;
+  /** False while the list is mounted in a part of the window that does not show. */
+  visible?: boolean;
+}) {
+  const open = useArtifactOpener(visible, session, onOpenFile);
   const [filter, setFilter] = useState<ArtifactFilter>(readFilter);
   const choose = (next: ArtifactFilter) => {
     setFilter(next);

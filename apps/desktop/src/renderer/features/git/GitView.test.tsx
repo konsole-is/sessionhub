@@ -216,6 +216,13 @@ describe('GitView', () => {
     expect(numbers(list())).toEqual(['#5', '#9', '#7', '#8']);
   });
 
+  it('uses the same repository for different capitalizations of the same slug', async () => {
+    showTree([prItem(1, { repo: 'Acme/Widgets' }), issueItem(2)]);
+    await screen.findByRole('button', { name: /#1/ });
+    expect(screen.queryByRole('button', { name: 'Repository' })).toBeNull();
+    expect(numbers(list())).toEqual(['#1', '#2']);
+  });
+
   it('combines repositories, sources and waiting entries, including an empty intersection', async () => {
     const user = userEvent.setup();
     showTree([

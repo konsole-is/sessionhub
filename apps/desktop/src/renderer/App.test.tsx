@@ -2574,6 +2574,76 @@ describe('App review alerts', () => {
 
 describe('session repositories', () => {
   beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+  it('keeps focus when the overview arrives after Git', async () => {
+    const pending = Promise.withResolvers<Overview>();
+    setup([session()], {
+      'overview.get': () => pending.promise,
+      'git.get': () => ({
+        items: [prItem(7, { url: prUrl, repo: 'acme/widgets-api' }), issueItem(8)],
+        hosts: [],
+        threads: [],
+      }),
+    });
+    const row = await screen.findByRole('link', { name: /PR #7/ });
+    act(() => row.focus());
+    await act(async () => pending.resolve(overviewOf()));
+    await screen.findByRole('button', { name: '1 unresolved thread' });
+    expect(row).toHaveFocus();
+    await userEvent.keyboard('{ArrowDown}');
+    expect(screen.getByRole('button', { name: '1 unresolved thread' })).toHaveFocus();
+  });
+
+  it('opens the file of a path-only issue from Repositories', async () => {
+    const path = '/tmp/issue.pdf';
+    setup([session()], {
+      'overview.get': () =>
+        overviewOf({
+          artifacts: [
+            { ...pr, kind: 'issue', url: null, path, pr: null, title: 'Issue attachment' },
+          ],
+        }),
+      'files.locate': () => [],
+    });
+    const external = vi.spyOn(window.sessionhub!, 'openPath');
+    await userEvent.click(await screen.findByRole('link', { name: /Issue attachment/ }));
+    await waitFor(() => expect(external).toHaveBeenCalledWith(path));
+  });
+
+  it('links a shared PR once and keeps the requested child record marked', async () => {
+    const child = {
+      ...pr,
+      id: 32,
+      sessionId: 'c',
+      url: 'https://github.com/Acme/widgets-api/pull/7',
+    };
+    setup([session()], {
+      'overview.get': () =>
+        overviewOf({
+          artifacts: [pr, child],
+          artifactRequest: {
+            id: 21,
+            sessionId: 's1',
+            artifactIds: [32],
+            note: 'Check this',
+            at: 10,
+          },
+        }),
+      'git.get': () => ({
+        items: [prItem(7, { url: prUrl, repo: 'acme/widgets-api' })],
+        hosts: [],
+        threads: [],
+      }),
+    });
+    const user = userEvent.setup();
+    const row = await screen.findByRole('link', { name: /PR #7/ });
+    await screen.findByText('Check this');
+    expect(screen.getAllByRole('link', { name: /PR #7/ })).toHaveLength(1);
+    await user.click(row);
+    await screen.findByRole('heading', { name: /#7/ });
+    await user.click(screen.getByRole('tab', { name: 'Overview' }));
+    expect(await screen.findByText('Opened')).toBeVisible();
+  });
+
   it('moves PRs and issues before Git loads and splits a mixed request between panels', async () => {
     const user = userEvent.setup();
     const issue: Artifact = {
@@ -2692,9 +2762,9 @@ describe('session repositories', () => {
     const expand = screen.getByRole('button', { name: /2 PRs/ });
     await user.click(expand);
     await user.keyboard('{ArrowDown}');
-    expect(screen.getByRole('button', { name: /PR #1/ })).toHaveFocus();
+    expect(screen.getByRole('link', { name: /PR #1/ })).toHaveFocus();
     expect(screen.getByText('No linked session')).toBeVisible();
-    await user.click(screen.getByRole('button', { name: /Issue #4/ }));
+    await user.click(screen.getByRole('link', { name: /Issue #4/ }));
     expect(await screen.findByRole('heading', { name: /#4/ })).toBeVisible();
   });
 
@@ -2728,7 +2798,7 @@ describe('session repositories', () => {
       'git.get': () => ({ items, hosts: [], threads: [] }),
     });
     await userEvent.click(await screen.findByRole('tab', { name: 'Repositories' }));
-    const row = screen.getByRole('button', { name: /PR #1/ });
+    const row = screen.getByRole('link', { name: /PR #1/ });
     act(() => row.focus());
     act(() =>
       client.setQueryData(keys.git('s1'), {
@@ -2737,10 +2807,10 @@ describe('session repositories', () => {
         threads: [],
       }),
     );
-    await screen.findByRole('button', { name: /Issue #3/ });
+    await screen.findByRole('link', { name: /Issue #3/ });
     expect(row).toHaveFocus();
     await userEvent.keyboard('{ArrowDown}');
-    expect(screen.getByRole('button', { name: /PR #2/ })).toHaveFocus();
+    expect(screen.getByRole('link', { name: /PR #2/ })).toHaveFocus();
   });
 
   it('retains the review required badge even without unresolved threads', async () => {
@@ -2994,10 +3064,10 @@ describe('App phase links', () => {
     await user.click(await screen.findByRole('tab', { name: 'Overview' }));
     await user.click(await screen.findByRole('link', { name: pr.title }));
     await user.click(await screen.findByRole('button', { name: 'Issues' }));
-    await user.click(screen.getByRole('button', { name: /Issue #8/ }));
+    await user.click(screen.getByRole('link', { name: /Issue #8/ }));
     await screen.findByRole('heading', { name: /#8/ });
     press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
-    await waitFor(() => expect(screen.getByRole('button', { name: /Issue #8/ })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole('link', { name: /Issue #8/ })).toHaveFocus());
     expect(screen.getByRole('button', { name: 'Issues', pressed: true })).toBeVisible();
   });
 
@@ -3731,7 +3801,7 @@ describe('App Back', () => {
     await user.click(await screen.findByRole('tab', { name: 'Overview' }));
     await user.click(await screen.findByRole('tab', { name: 'Repositories' }));
     await user.click(screen.getByRole('button', { name: 'Issues' }));
-    const item = screen.getByRole('button', { name: /Issue #2/ });
+    const item = screen.getByRole('link', { name: /Issue #2/ });
     await user.click(item);
     await user.click(
       within(await screen.findByRole('article')).getByRole('button', { name: 'Child' }),
@@ -3740,7 +3810,7 @@ describe('App Back', () => {
     press(back);
     await screen.findByRole('heading', { name: /#2/ });
     press(back);
-    await waitFor(() => expect(screen.getByRole('button', { name: /Issue #2/ })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole('link', { name: /Issue #2/ })).toHaveFocus());
     expect(screen.getByRole('button', { name: 'Issues', pressed: true })).toBeVisible();
   });
 

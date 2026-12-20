@@ -5,7 +5,7 @@ import { focusFirstInOrder, useFocusZone } from '../../keys/FocusZones.tsx';
 import { Activity, type MessageJump } from '../overview/Activity.tsx';
 import { useWorktrees } from '../../api/queries.ts';
 import { Worktrees } from '../overview/Worktrees.tsx';
-import { Artifacts, type ArtifactFocus } from '../overview/Artifacts.tsx';
+import { useArtifactOpener, Artifacts, type ArtifactFocus } from '../overview/Artifacts.tsx';
 import type { PhaseLinkContext } from '../overview/Phases.tsx';
 import { SessionPhases } from '../projects/ProjectPhases.tsx';
 import type { Side } from './side.ts';
@@ -78,6 +78,11 @@ export function SideColumn({
     minimized || side === 'shells' ? null : { kind: 'sideBody' },
     body,
     () => focusFirstInOrder(body.current) || body.current?.focus(),
+  );
+  const openArtifact = useArtifactOpener(
+    visible && side === 'repositories',
+    session,
+    links.onOpenFile,
   );
   const artifacts = overview?.artifacts ?? [];
   const asked = overview?.artifactRequest ?? null;
@@ -171,6 +176,7 @@ export function SideColumn({
           ) : side === 'repositories' ? (
             <Repositories
               items={gitItems}
+              openArtifact={openArtifact}
               artifacts={gitArtifacts}
               asked={gitRequest}
               focus={artifactFocus ?? null}

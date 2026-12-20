@@ -110,6 +110,7 @@ function Source({
 export function Repositories({
   items,
   artifacts,
+  openArtifact,
   sessionId,
   open,
   showSession,
@@ -122,6 +123,7 @@ export function Repositories({
 }: {
   items: HostItem[];
   artifacts: Artifact[];
+  openArtifact: (artifact: Artifact) => Promise<void>;
   sessionId: string;
   open: ((url: string) => void) | undefined;
   showSession: ((id: string) => void) | undefined;
@@ -165,7 +167,7 @@ export function Repositories({
     if (!visible) return;
     const id = focus?.id ?? requested;
     if (id === undefined || (!focus && scrolled.current === asked?.id)) return;
-    const el = list.current?.querySelector<HTMLElement>(`[data-artifact="${id}"] :is(button,a)`);
+    const el = list.current?.querySelector<HTMLElement>(`[data-artifact~="${id}"] :is(button,a)`);
     if (!el) return;
     el.scrollIntoView?.({ block: 'nearest' });
     if (focus) {
@@ -176,9 +178,10 @@ export function Repositories({
   }, [visible, asked, focus, onFocused, requested]);
 
   function renderItem(item: RepositoryItem, compact = false) {
-    const { artifact, state, url } = item;
+    const { artifacts: records, state, url } = item;
+    const artifact = records.find((record) => record.pr) ?? records[0];
     const pr = item.kind === 'pr';
-    const requested = artifact && asked?.artifactIds.includes(artifact.id);
+    const requested = records.find((record) => asked?.artifactIds.includes(record.id));
     const content = (
       <>
         <span data-state={state}>
@@ -192,46 +195,33 @@ export function Repositories({
     );
     const title = item.title + ' · ' + stateLabels[state];
     const mark = () => {
-      if (artifact) markOpened(artifact.id);
+      if (requested) markOpened(requested.id);
     };
     return (
       <div
         key={item.key}
-        data-artifact={artifact?.id}
-        data-asked={requested || undefined}
+        data-artifact={records.length ? records.map((record) => record.id).join(' ') : undefined}
+        data-asked={requested && true}
         className={compact ? styles.compact : styles.full}
       >
-        {item.tracked && open && !artifact ? (
-          <button
-            className={styles.item}
-            title={title}
-            onClick={(event) => {
-              mark();
-              if (event.shiftKey) void bridge().openUrl(url);
-              else open(url);
-            }}
-          >
-            {content}
-          </button>
-        ) : (
-          <a
-            className={styles.item}
-            href={url}
-            title={title}
-            onClick={(event) => {
-              event.preventDefault();
-              mark();
-              if (item.tracked && open && !event.shiftKey) open(url);
-              else if (url) void bridge().openUrl(url);
-            }}
-            onAuxClick={(event) => {
-              if (event.button === 1) mark();
-            }}
-          >
-            {content}
-          </a>
-        )}
-        {requested && opened.includes(artifact.id) && <Badge>Opened</Badge>}
+        <a
+          className={styles.item}
+          href={artifact?.url || url || '#'}
+          title={title}
+          onClick={(event) => {
+            event.preventDefault();
+            mark();
+            if (item.tracked && open && !event.shiftKey) open(url);
+            else if (artifact) void openArtifact(artifact);
+            else if (url) void bridge().openUrl(url);
+          }}
+          onAuxClick={(event) => {
+            if (event.button === 1 && url) mark();
+          }}
+        >
+          {content}
+        </a>
+        {requested && opened.includes(requested.id) && <Badge>Opened</Badge>}
         {artifact && <ReviewBadges artifact={artifact} onOpenThreads={onOpenThreads} />}
       </div>
     );
@@ -289,11 +279,10 @@ export function Repositories({
                     titles.get(id) ?? (id === sessionId ? 'This session' : 'No linked session');
                   const group = groups.get(id)!;
                   if (filter === 'all') {
-                    const reveal = group.some(
-                      (row) =>
-                        row.artifact &&
-                        (asked?.artifactIds.includes(row.artifact.id) ||
-                          focus?.id === row.artifact.id),
+                    const reveal = group.some((row) =>
+                      row.artifacts.some(
+                        (a) => asked?.artifactIds.includes(a.id) || focus?.id === a.id,
+                      ),
                     );
                     return (
                       <Source

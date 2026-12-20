@@ -13,8 +13,15 @@ export interface RepositoryItem {
   repo: string;
   name: string;
   base: string | null | undefined;
-  artifact: Artifact | undefined;
+  artifacts: Artifact[];
   tracked: boolean;
+}
+
+function linkKey(url: string) {
+  const parsed = URL.parse(url);
+  return parsed?.hostname === 'github.com'
+    ? parsed.origin + parsed.pathname.replace(/\/$/, '').toLowerCase()
+    : url;
 }
 
 function location(url: string) {
@@ -31,15 +38,18 @@ function location(url: string) {
 
 /** Keep artifact links usable before git.get returns and after a failed read. */
 export function repositoryItems(items: HostItem[], artifacts: Artifact[], sessionId: string) {
-  const byUrl = new Map(artifacts.map((a) => [a.url, a]));
+  const byUrl = Map.groupBy(artifacts, (a) => (a.url ? linkKey(a.url) : String(a.id)));
 
   const rows: RepositoryItem[] = items.map((item) => {
     const host = URL.parse(item.url)?.host;
-    const repo = host ? host + '/' + item.repo : repositoryId(item);
-    const artifact = byUrl.get(item.url);
+    const repo = host ? host + '/' + item.repo.toLowerCase() : repositoryId(item);
+    const key = linkKey(item.url);
+    const records = byUrl.get(key) ?? [];
+    const artifact = records[0];
+    byUrl.delete(key);
 
     return {
-      key: item.url,
+      key,
       url: item.url,
       title: item.title || artifact?.title || item.url,
       kind: item.kind,
@@ -49,32 +59,31 @@ export function repositoryItems(items: HostItem[], artifacts: Artifact[], sessio
       repo,
       name: item.repo,
       base: item.pullRequest?.baseRefName ?? artifact?.pr?.baseRefName,
-      artifact,
+      artifacts: records,
       tracked: true,
     };
   });
-  const urls = new Set(items.map((item) => item.url));
-  for (const artifact of artifacts) {
-    if (artifact.url && urls.has(artifact.url)) continue;
+  for (const [key, group] of byUrl) {
+    const artifact = group[0]!;
     const url = artifact.url ?? '';
     const info = location(url);
-    const repo = info.host + '/' + info.repo;
+    const repo = info.host + '/' + info.repo.toLowerCase();
     rows.push({
-      key: url || String(artifact.id),
+      key,
       url,
       title: artifact.title || url,
       kind: artifact.kind === 'pr' ? 'pr' : 'issue',
       number: info.number,
       state: artifact.pr?.state ?? 'unknown',
-      source: sessionId,
+      source: artifact.sessionId,
       repo,
       name: info.repo,
       base: artifact.pr?.baseRefName,
-      artifact,
+      artifacts: group,
       tracked: false,
     });
   }
-  const repos = Map.groupBy(rows, (row) => row.name);
+  const repos = Map.groupBy(rows, (row) => row.name.toLowerCase());
   for (const group of repos.values()) {
     if (group.some((row) => row.repo !== group[0]!.repo))
       for (const row of group) row.name = row.repo;
