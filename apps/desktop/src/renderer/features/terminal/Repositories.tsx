@@ -78,7 +78,8 @@ function Source({
           : selection.expanded.filter((k) => k !== key),
       });
   }
-  const collapsible = grouped && items.length > 1 && !reveal;
+  const hasCount = grouped && items.length > 1;
+  const collapsible = hasCount && !reveal;
   return (
     <div
       className={grouped ? styles.line : undefined}
@@ -97,9 +98,15 @@ function Source({
         ) : (
           <span className={styles.title}>{title}</span>
         ))}
-      {collapsible && (
-        <button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-          {counts(items)} {expanded ? '▾' : '▸'}
+      {hasCount && (
+        <button
+          aria-expanded={expanded || reveal}
+          aria-disabled={reveal || undefined}
+          onClick={() => {
+            if (!reveal) setExpanded(!expanded);
+          }}
+        >
+          {counts(items)} {expanded || reveal ? '▾' : '▸'}
         </button>
       )}
       {(!collapsible || expanded) &&

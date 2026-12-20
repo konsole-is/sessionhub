@@ -2685,6 +2685,41 @@ describe('session repositories', () => {
     expect(external).toHaveBeenCalledWith(url);
   });
 
+  it('keeps the session count focused as a review opens its group', async () => {
+    const { client } = setup([session()], {
+      'overview.get': () => overviewOf(),
+      'git.get': () => ({
+        items: [
+          prItem(7, { url: prUrl, repo: 'acme/widgets-api' }),
+          prItem(8, { repo: 'acme/widgets-api' }),
+          issueItem(9, { ownerSessionId: 'c', sessionIds: ['c'] }),
+        ],
+        hosts: [],
+        threads: [],
+      }),
+    });
+    const group = await screen.findByRole('button', { name: /2 PRs/ });
+    act(() => group.focus());
+    act(() =>
+      client.setQueryData(
+        ['overview', 's1'],
+        overviewOf({
+          artifactRequest: {
+            id: 99,
+            artifactIds: [pr.id],
+            sessionId: 's1',
+            note: 'Review PR',
+            at: 10,
+          },
+        }),
+      ),
+    );
+    const link = await screen.findByRole('link', { name: /PR #7/ });
+    expect(group).toHaveFocus();
+    await userEvent.keyboard('{ArrowDown}');
+    expect(link).toHaveFocus();
+  });
+
   it('keeps keyboard focus when a PR request resets the Issues filter', async () => {
     const { client } = setup([session()], {
       'overview.get': () => overviewOf(),
