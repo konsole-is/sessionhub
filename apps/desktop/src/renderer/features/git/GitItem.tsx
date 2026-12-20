@@ -39,12 +39,14 @@ export function GitItem({
   onShowSession,
   threads,
   target,
+  initialEntryId,
   chosen,
   conversationFilter,
   onTab,
   onFilter,
 }: {
   agent: string | undefined;
+  initialEntryId: string | null;
   chosen: ItemTab;
   conversationFilter: ConversationFilter;
   onTab: (tab: ItemTab, filter?: ConversationFilter) => void;
@@ -226,6 +228,7 @@ export function GitItem({
         {tab === 'summary' && <Summary item={item} onTab={onTab} />}
         {tab === 'conversation' && (
           <Conversation
+            initialEntryId={initialEntryId}
             agent={agent}
             target={target ?? null}
             item={item}

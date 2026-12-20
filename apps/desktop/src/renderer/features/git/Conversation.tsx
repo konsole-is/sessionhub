@@ -47,6 +47,7 @@ export function Conversation({
   item,
   agent,
   target,
+  initialEntryId,
   filter,
   onFilter,
   onOpenInChanges,
@@ -56,6 +57,7 @@ export function Conversation({
   item: HostItem;
   agent?: string | undefined;
   target?: GitTarget | null;
+  initialEntryId?: string | null;
   sessionId: string;
   threads: Thread[];
   filter: ConversationFilter;
@@ -73,9 +75,16 @@ export function Conversation({
     all.filter((entry) => matching.has(entry) || (entry.discussion && messaged.has(entry.id))),
   );
   const targetId = target?.entry ? conversationEntryId(target.entry) : null;
-  const [selected, setSelected] = useState<string | null>(
-    () => targetId ?? all.find((entry) => entry.question || entry.discussion)?.id ?? null,
-  );
+  const [expandedIds, setExpandedIds] = useState(() => {
+    const initial =
+      targetId ?? initialEntryId ?? all.find((entry) => entry.question || entry.discussion)?.id;
+    return new Set(initial ? [initial] : []);
+  });
+  const toggle = (id: string) => {
+    const next = new Set(expandedIds);
+    if (next.delete(id)) setExpandedIds(next);
+    else setExpandedIds(new Set([id]));
+  };
   const attention = new Map<string, string>();
   for (const entry of all) {
     if (entry.question || entry.discussion || entry.waitingId) {
@@ -92,10 +101,13 @@ export function Conversation({
   if (changed.length || attention.size !== previous.size) setPrevious(attention);
   if (target && seen !== target.nonce) {
     setSeen(target.nonce);
-    if (targetId) setSelected(targetId);
+    if (targetId) setExpandedIds(new Set([targetId]));
   } else {
-    const next = changed.find((entry) => shown.has(entry) && attention.has(entry.id));
-    if (next) setSelected(next.id);
+    const incoming = changed.filter(
+      (entry) => shown.has(entry) && attention.has(entry.id) && !expandedIds.has(entry.id),
+    );
+    if (incoming.length)
+      setExpandedIds(new Set([...expandedIds, ...incoming.map((entry) => entry.id)]));
   }
 
   const choose = (next: ConversationFilter) => {
@@ -159,8 +171,9 @@ export function Conversation({
               chats={threads}
               threadCount={current === entry ? count : 0}
               visible={shown.has(current) || (current === entry && count > 0)}
-              expanded={selected === current.id}
-              onOpen={() => setSelected(selected === current.id ? null : current.id)}
+              expanded={expandedIds.has(current.id)}
+              targetNonce={targetId === current.id ? target?.nonce : undefined}
+              onOpen={() => toggle(current.id)}
               onMessage={() => setMessaged((ids) => new Set(ids).add(current.id))}
               {...(open && onOpenInChanges ? { onOpenInChanges } : {})}
             />
@@ -193,6 +206,7 @@ function Row({
   threadCount,
   visible,
   expanded,
+  targetNonce,
   onOpen,
   entry,
   item,
@@ -205,6 +219,7 @@ function Row({
   threadCount: number;
   visible: boolean;
   expanded: boolean;
+  targetNonce: number | undefined;
   onOpen: () => void;
   entry: ConversationEntry;
   item: HostItem;
@@ -222,6 +237,12 @@ function Row({
 
   const auto = entry.autoFixed;
   const [channel, setChannel] = useState<'chat' | 'reply'>('chat');
+  const [openedTarget, setOpenedTarget] = useState(targetNonce);
+  if (targetNonce !== undefined && targetNonce !== openedTarget) {
+    setOpenedTarget(targetNonce);
+    setChannel('chat');
+  }
+  if (!expanded && channel === 'reply') setChannel('chat');
   const privateChat = channel === 'chat';
   const prefix = useId();
   const history = askedThread(chats, item, entry);

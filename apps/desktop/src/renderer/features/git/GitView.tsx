@@ -331,6 +331,7 @@ export function GitView({
             {...(onShowSession ? { onShowSession } : {})}
             threads={view?.threads ?? []}
             onOpenItem={openItem}
+            initialEntryId={itemView?.entryId ?? null}
             chosen={tab}
             conversationFilter={conversationFilter}
             onTab={(next, filter = conversationFilter) => {

@@ -754,6 +754,53 @@ describe('The private chat with the session', () => {
     expect(screen.getByRole('textbox', { name: 'Message Claude' })).toBeInTheDocument();
   });
 
+  it('opens a new question privately without hiding the other active composer', async () => {
+    installBridge({ 'git.get': () => ({ items: [item()], hosts: [], threads: [] }) });
+    const { client } = renderWithQueries(<GitView sessionId="s1" />);
+    await openConversation();
+    const user = userEvent.setup();
+    const box = entry('src/export.ts lines 10-12');
+    await openChat(box);
+    await user.click(within(box).getByRole('tab', { name: /Public/ }));
+    await user.type(within(box).getByRole('textbox'), 'Public draft');
+    const other = entry('erin commented');
+    await openChat(other);
+    const active = within(other).getByRole('textbox');
+    await user.type(active, 'Keep typing');
+    await act(async () => {
+      client.setQueryData<GitViewData>(keys.git('s1'), {
+        items: [
+          item({
+            waiting: [
+              {
+                kind: 'thread',
+                threadId: 'T1',
+                id: 'C2',
+                at: 31,
+                author: erin,
+                question: 'Proceed?',
+                discussion: true,
+              },
+            ],
+          }),
+        ],
+        hosts: [],
+        threads: [],
+      });
+    });
+    await waitFor(() =>
+      expect(within(box).getByRole('tab', { name: /Private/ })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      ),
+    );
+    expect(active).toBeVisible();
+    expect(active).toHaveFocus();
+    expect(active).toHaveValue('Keep typing');
+    await user.click(within(box).getByRole('tab', { name: /Public/ }));
+    expect(within(box).getByRole('textbox')).toHaveValue('Public draft');
+  });
+
   it('reopens the collapsed row only for new replies, questions or waiting entries', async () => {
     const user = userEvent.setup();
     const view = (question: string | null, id: string, chat: Thread): GitViewData => ({
@@ -968,6 +1015,7 @@ describe('The private chat with the session', () => {
       expect(within(box).getByRole('button', { expanded: true })).toHaveTextContent('Needs you');
       const chat = within(box).getByRole('region', { name: /only you see this/ });
       expect(chat).toHaveTextContent('Claude asks you');
+      expect(chat).toHaveTextContent(/pushes changes and posts the fix report to GitHub/);
       expect(within(box).getByRole('tab', { name: /Private/ })).toHaveAttribute(
         'aria-selected',
         'true',

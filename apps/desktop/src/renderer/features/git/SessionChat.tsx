@@ -244,7 +244,13 @@ export function SessionChat({
             </div>
           }
           {...(embedded
-            ? { hint: `Only you and ${name} can see this.`, label: `Message ${name}` }
+            ? {
+                hint:
+                  canFix && !fixing
+                    ? `Send is private. A fix pushes changes and posts the fix report to ${item.hostName}.`
+                    : `Only you and ${name} can see this.`,
+                label: `Message ${name}`,
+              }
             : {})}
           placeholder={
             embedded
