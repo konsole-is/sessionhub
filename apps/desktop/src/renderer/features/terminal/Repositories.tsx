@@ -190,10 +190,12 @@ export function Repositories({
     if (!focus && !newRequest) return;
     const hidden =
       filter !== 'all' &&
-      artifacts.some(
-        (a) =>
-          a.kind !== filter &&
-          (focus?.id === a.id || (newRequest && asked.artifactIds.includes(a.id))),
+      rows.some(
+        (row) =>
+          row.kind !== filter &&
+          row.artifacts.some(
+            (a) => focus?.id === a.id || (newRequest && asked.artifactIds.includes(a.id)),
+          ),
       );
     if (hidden || newRequest)
       choose({
@@ -201,7 +203,7 @@ export function Repositories({
         filter: hidden ? 'all' : filter,
         ...(newRequest ? { request: asked.id } : {}),
       });
-  }, [asked, artifacts, focus, filter, selection, choose]);
+  }, [asked, rows, focus, filter, selection, choose]);
   const requested = asked?.artifactIds[0];
   const scrolled = useRef<number | null>(null);
   useEffect(() => {
