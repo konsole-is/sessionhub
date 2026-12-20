@@ -1,7 +1,7 @@
 import { composeStories, setProjectAnnotations } from '@storybook/react-vite';
 import { render, waitFor } from '@testing-library/react';
 import type { ComponentType } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import preview from '../../../.storybook/preview.tsx';
 
 setProjectAnnotations(preview);
@@ -12,6 +12,14 @@ const files = import.meta.glob<StoryModule>('../**/*.stories.tsx', { eager: true
 afterEach(() => vi.restoreAllMocks());
 
 describe('stories', () => {
+  beforeAll(() => {
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = vi.fn();
+    return () => {
+      Element.prototype.scrollIntoView = original;
+    };
+  });
+
   it('finds the story files', () => {
     expect(Object.keys(files).length).toBeGreaterThan(0);
   });
