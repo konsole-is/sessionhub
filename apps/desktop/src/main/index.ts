@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { dirname, isAbsolute, join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import {
   app,
   BrowserWindow,
@@ -23,8 +23,7 @@ import { DaemonConnection, workspaceCli } from './daemon-connection.ts';
 import { onPageEnd } from './terminal-attachments.ts';
 import { loginShellPath } from './login-shell.ts';
 import { installMenu } from './menu.ts';
-import { launchEditor } from '@sessionhub/daemon/editor';
-import { openTarget } from './open-path.ts';
+import { openInEditor, openTarget } from './open-path.ts';
 import { checkRendererMethod } from './renderer-methods.ts';
 import { restartDaemon } from './restart-daemon.ts';
 import { confirmCommands } from './confirm-commands.ts';
@@ -257,7 +256,7 @@ function registerSpeech(speech: SpeechService): void {
   );
 }
 
-function registerIpc(connection: DaemonConnection): void {
+function registerIpc(connection: DaemonConnection, pathReady: Promise<void>): void {
   handle(channels.request, async (event, method: unknown, params: unknown) => {
     try {
       checkRendererMethod(method);
@@ -322,7 +321,7 @@ function registerIpc(connection: DaemonConnection): void {
     if (target?.action === 'edit') {
       try {
         const { editor } = await connection.request('config.get', {}, event.sender.id);
-        await launchEditor(editor, target.path, 1, dirname(target.path), process.env);
+        await openInEditor(editor, target.path, pathReady);
       } catch (error) {
         dialog.showErrorBox('Could not open the editor', String(error));
       }
@@ -365,8 +364,7 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
 } else if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  // The login shell can take seconds. The windows open meanwhile; only the start of
-  // the daemon waits for it.
+  // The login shell can take seconds. Windows open while daemon and editor launches wait.
   const pathReady = takeLoginShellPath();
   const connection = new DaemonConnection({ cli: cli(), beforeStart: pathReady });
   const speech = new SpeechService({
@@ -405,7 +403,7 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
     );
     session.defaultSession.setDevicePermissionHandler(() => false);
     installMenu();
-    registerIpc(connection);
+    registerIpc(connection, pathReady);
     registerSpeech(speech);
     connection.on('state', (state) => broadcast(channels.connection, state));
     connection.on('notification', (name, params) => {

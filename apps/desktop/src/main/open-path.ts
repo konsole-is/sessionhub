@@ -1,5 +1,6 @@
 import { closeSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
-import { basename, extname } from 'node:path';
+import { basename, dirname, extname } from 'node:path';
+import { launchEditor } from '@sessionhub/daemon/editor';
 import { usesDesktopViewer } from '../shared/viewer.ts';
 
 // Source files go only to the configured editor. A desktop association can run a script.
@@ -96,4 +97,13 @@ function actionFor(
   )
     return 'edit';
   return usesDesktopViewer(path) ? 'open' : 'reveal';
+}
+
+export async function openInEditor(
+  editor: string,
+  path: string,
+  pathReady: Promise<void>,
+): Promise<void> {
+  await pathReady;
+  await launchEditor(editor, path, 1, dirname(path), process.env);
 }

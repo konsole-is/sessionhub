@@ -2,15 +2,16 @@ import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { windowsLacks } from '../../../../test/platform.ts';
-import { openTarget } from './open-path.ts';
+import { openInEditor, openTarget } from './open-path.ts';
 
 const openAction = (path: string) => openTarget(path)?.action ?? 'missing';
 
@@ -110,3 +111,21 @@ describe('openAction', () => {
     expect(openAction(join(dir, 'gone.txt'))).toBe('missing');
   });
 });
+
+it.skipIf(process.platform === 'win32')(
+  'waits for the login PATH when the daemon already has the editor setting',
+  async () => {
+    const path = file('early click.md');
+    file('test-editor', 0o755, '#!/bin/sh\nprintf "%s" "$1" > opened\n');
+    vi.stubEnv('PATH', folder('initial-bin'));
+    try {
+      const pathReady = Promise.resolve().then(() => {
+        vi.stubEnv('PATH', dir);
+      });
+      await openInEditor('test-editor {file}', path, pathReady);
+      await vi.waitFor(() => expect(readFileSync(join(dir, 'opened'), 'utf8')).toBe(path));
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+);
