@@ -151,8 +151,19 @@ function restorePosition(
 }
 
 function destination(detail: Detail | null) {
-  if (detail?.kind === 'changes' || detail?.kind === 'review')
-    return JSON.stringify({ ...detail, mode: undefined });
+  if (detail?.kind === 'changes') {
+    const { file, testPath, thread } = detail;
+    return JSON.stringify([
+      'changes',
+      file?.root,
+      file?.path,
+      file?.preview?.line,
+      testPath,
+      thread,
+    ]);
+  }
+  if (detail?.kind === 'review')
+    return JSON.stringify(['review', detail.path, detail.testPath, detail.thread]);
   return JSON.stringify(detail);
 }
 

@@ -3903,6 +3903,15 @@ it('skips display changes after returning from a linked test', async () => {
     tests: [{ testPath: 'retry_test.go', notes: [], check: 'unchecked', checkedAt: null }],
   });
   setup([session()], {
+    'overview.get': () =>
+      overviewOf({
+        status: {
+          summary: 'Working',
+          diagram: null,
+          at: 1,
+          phases: [{ title: 'Build', state: 'doing', links: [{ kind: 'file', path: 'retry.go' }] }],
+        },
+      }),
     'changes.get': () =>
       changesView({
         workspaces: [
@@ -3914,7 +3923,7 @@ it('skips display changes after returning from a linked test', async () => {
     'files.read': () => ({ content: fileContent }),
   });
   const user = userEvent.setup();
-  await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+  await user.click(await screen.findByTitle('retry.go'));
   await user.click(await screen.findByRole('button', { name: /retry_test\.go/ }));
   await user.click(await screen.findByRole('button', { name: /Back to retry\.go/ }));
   await user.click(await screen.findByRole('button', { name: 'Whole file' }));
