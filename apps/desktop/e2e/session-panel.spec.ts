@@ -56,7 +56,11 @@ test('review a worktree artifact from the same panel in Terminal and Overview', 
               'https://example.com/format',
             ],
             items: [
-              { title: 'Write the export design', state: 'done', links: ['design.md'] },
+              {
+                title: 'Write the export design',
+                state: 'done',
+                links: ['design.md', 'streaming.md'],
+              },
               {
                 title: 'Check interrupted writes',
                 state: 'doing',
@@ -87,6 +91,17 @@ test('review a worktree artifact from the same panel in Terminal and Overview', 
       await page.setViewportSize({ width: 2000, height: 900 });
       await expect(overviewFiles.getByRole('link', { name: 'streaming.md' })).toBeVisible();
       const last = overviewFiles.getByRole('link', { name: 'streaming.md' });
+      const duplicate = page
+        .getByRole('group', { name: 'Files' })
+        .nth(1)
+        .getByRole('link', { name: 'streaming.md' });
+      await duplicate.click();
+      await expect(page.getByRole('heading', { name: 'Decoding �' })).toBeVisible();
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.keyboard.press('Escape');
+      await expect(last).toBeHidden();
+      await expect(duplicate).toBeFocused();
+      await page.setViewportSize({ width: 2000, height: 900 });
       await last.click();
       await expect(page.getByRole('heading', { name: 'Decoding �' })).toBeVisible();
       await expect(page.getByRole('region', { name: 'streaming.md' })).toBeVisible();

@@ -129,12 +129,21 @@ function capturePosition() {
 type Entry = { route: Route; detail: Detail | null; position: ReturnType<typeof capturePosition> };
 
 function restorePosition(
-  { control, occurrence, top, left, sideTop, listTop }: Entry['position'],
+  {
+    control,
+    occurrence,
+    top,
+    left,
+    sideTop,
+    listTop,
+    source,
+  }: Entry['position'] & { source?: Element | null },
   fallbackAllowed: boolean,
 ) {
   if (dialogOrInboxOpen()) return true;
   const panel = scroller();
-  const target = control ? matchingControls(control)[occurrence] : undefined;
+  const matches = control ? matchingControls(control) : [];
+  const target = matches.find((element) => element === source) ?? matches[occurrence];
   const fallback =
     panel ?? document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
   if (target || fallbackAllowed) (target || fallback)?.focus({ preventScroll: true });
@@ -211,7 +220,9 @@ export function useNavigation(route: Route) {
   const detail = useRef<Detail | null>(null);
   const stack = useRef<Entry[]>([]);
   const pending = useRef<Detail | null>(null);
-  const [position, setPosition] = useState<Entry['position'] | null>(null);
+  const [position, setPosition] = useState<
+    (Entry['position'] & { source?: Element | null }) | null
+  >(null);
   const [reading, setReading] = useState<{
     file: Artifact;
     origin: Entry['position'];
@@ -234,7 +245,7 @@ export function useNavigation(route: Route) {
   }, []);
   const closeFile = useCallback(() => {
     if (!reading) return;
-    setPosition(reading.origin);
+    setPosition({ ...reading.origin, source: reading.source });
     setReading(null);
   }, [reading]);
   const reader = useMemo(
