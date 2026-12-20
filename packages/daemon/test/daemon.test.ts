@@ -622,6 +622,33 @@ describe('daemon over its socket', () => {
     );
   });
 
+  it('includes extra Codex folders once alongside discovered homes', async () => {
+    const extra = join(home, '.codex-work');
+    const standard = join(home, '.codex');
+    await setConfig({ codexConfigDirs: ['~/.codex-work', extra, standard] });
+    const list = async () =>
+      (await client.request('install.status', { agent: 'both' }))
+        .filter((status) => status.agent === 'codex')
+        .map((status) => status.configDir);
+    expect((await list()).sort()).toEqual([standard, extra].sort());
+    expect(existsSync(extra)).toBe(false);
+    await setConfig({ codexConfigDirs: [] });
+    expect(await list()).toEqual([standard]);
+  });
+
+  it('keeps the managed Codex path when an extra folder is a symlink to it', async () => {
+    const configDir = join(home, '.codex-work');
+    const alias = join(home, '.codex-alias');
+    const installed = await client.request('install.run', { agent: 'codex', configDir });
+    symlinkSync(configDir, alias, 'dir');
+    await setConfig({ codexConfigDirs: [alias] });
+    const statuses = await client.request('install.status', { agent: 'both' });
+    const rows = statuses.filter(
+      (status) => status.agent === 'codex' && [configDir, alias].includes(status.configDir),
+    );
+    expect(rows).toEqual([expect.objectContaining(installed)]);
+  });
+
   it('lists an installed Codex home without a profile until removal', async () => {
     const params = { agent: 'codex' as const, configDir: join(home, '.codex-work') };
     await client.request('install.run', params);

@@ -757,6 +757,8 @@ export class Daemon {
               if (dir && isAbsolute(dir) && this.sessions.isCodexSession(session))
                 homes.add(resolve(dir));
             }
+            for (const dir of this.config.codexConfigDirs)
+              homes.add(resolve(expandHome(dir, this.env.HOME)));
           }
           const seen = new Set<string>();
           for (const home of homes) {
