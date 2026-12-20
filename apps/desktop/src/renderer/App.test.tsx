@@ -3981,3 +3981,55 @@ describe('Back to Git selections', () => {
     expect(document.getElementById('thread-9')).toBeInTheDocument();
   });
 });
+
+describe('Back during Git refresh', () => {
+  const back = { key: 'Backspace', code: 'Backspace', shiftKey: true };
+  beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+  it('skips the visible Summary when a conflict has resolved', async () => {
+    let item = prItem(5, { pullRequest: pullRequestDetail({ mergeable: 'conflicting' }) });
+    const { client } = setup([session()], {
+      'git.get': () => ({ items: [item], hosts: [], threads: [] }),
+    });
+    await userEvent.click(await screen.findByRole('tab', { name: 'Git' }));
+    await userEvent.click(await screen.findByRole('tab', { name: 'Conflicts' }));
+    item = prItem(5);
+    await act(() => client.invalidateQueries({ queryKey: keys.git('s1') }));
+    await userEvent.click(await screen.findByRole('tab', { name: 'Summary', selected: true }));
+    press(back);
+    expect(screen.getByRole('tab', { name: 'Terminal', selected: true })).toBeInTheDocument();
+  });
+  it('cancels a pending notice on Back inside Git', async () => {
+    const sessions = [session()];
+    const refresh = Promise.withResolvers<Session[]>();
+    let initial = true;
+    const { alerts, client } = setup(sessions, {
+      'sessions.list': () => (initial ? sessions : refresh.promise),
+      'git.get': () => ({ items: [prItem(5), prItem(7)], hosts: [], threads: [] }),
+    });
+    await userEvent.click(await screen.findByRole('tab', { name: 'Git' }));
+    await userEvent.click(await screen.findByRole('button', { name: /#7.*Add widget export/ }));
+    initial = false;
+    const loading = client.invalidateQueries({ queryKey: keys.sessions });
+    act(() =>
+      alerts.open(
+        {
+          kind: 'git',
+          sessionId: 's1',
+          key: prItem(7).key,
+          entry: { kind: 'comment', id: 'pending', threadId: null },
+        },
+        'pending',
+      ),
+    );
+    fireEvent.keyDown(document.activeElement!, back);
+    await act(async () => {
+      refresh.resolve(sessions);
+      await loading;
+    });
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(screen.getByRole('button', { name: /#5.*Add widget export/ })).toHaveAttribute(
+      'aria-current',
+      'true',
+    );
+  });
+});

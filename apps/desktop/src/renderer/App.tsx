@@ -420,6 +420,7 @@ export function App() {
           );
         });
         if (!previous) return;
+        setPendingNotice(null);
         pendingZone.current = null;
         setFocus(null);
         setGitTarget(null);

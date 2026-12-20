@@ -16,6 +16,7 @@ import {
   gitFilters,
   hostProblem,
   itemState,
+  itemTabs,
   sessionGroups,
   sourceSession,
   stateLabels,
@@ -137,6 +138,7 @@ export function GitView({
   if (selected && selected.key !== openedKey) setOpenedKey(selected.key);
   if (itemView && selected && itemView.key !== selected.key) setItemView(null);
   const tab = itemView?.tab ?? 'summary';
+  const visibleTab = selected && itemTabs(selected).includes(tab) ? tab : 'summary';
   const conversationFilter = itemView?.conversationFilter ?? 'all';
   const remember = useNavigationDetail(
     {
@@ -146,7 +148,7 @@ export function GitView({
       key: selected?.key ?? null,
       filter,
       sessionFilter,
-      tab,
+      tab: visibleTab,
       conversationFilter,
     },
     (saved) => {
@@ -327,7 +329,7 @@ export function GitView({
             chosen={tab}
             conversationFilter={conversationFilter}
             onTab={(next, filter = conversationFilter) => {
-              if (next !== tab) remember?.();
+              if (next !== visibleTab) remember?.();
               setItemView({ key: selected.key, tab: next, conversationFilter: filter });
             }}
             onFilter={(filter) =>
