@@ -538,45 +538,36 @@ function Row({
               <p>{reply}</p>
             </section>
           ))}
-          <div className={styles.replyBar}>
-            <span className={styles.replyLabel}>
-              {thread
-                ? 'Reply to this thread'
-                : review
-                  ? 'Reply to this review'
-                  : 'Reply to this comment'}
-            </span>
-            <div className={styles.tabs} role="tablist" aria-label="Reply destination">
-              {(['chat', 'reply'] as const).map((id) => (
-                <button
-                  key={id}
-                  type="button"
-                  role="tab"
-                  id={prefix + id}
-                  aria-selected={channel === id}
-                  aria-controls={prefix + '-composer'}
-                  tabIndex={channel === id ? 0 : -1}
-                  onClick={() => setChannel(id)}
-                  onKeyDown={(event) => {
-                    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-                    event.preventDefault();
-                    const next =
-                      event.key === 'Home'
-                        ? 'chat'
-                        : event.key === 'End'
+          <div className={styles.tabs} role="tablist" aria-label="Reply destination">
+            {(['chat', 'reply'] as const).map((id) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                id={prefix + id}
+                aria-selected={channel === id}
+                aria-controls={prefix + '-composer'}
+                tabIndex={channel === id ? 0 : -1}
+                onClick={() => setChannel(id)}
+                onKeyDown={(event) => {
+                  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+                  event.preventDefault();
+                  const next =
+                    event.key === 'Home'
+                      ? 'chat'
+                      : event.key === 'End'
+                        ? 'reply'
+                        : privateChat
                           ? 'reply'
-                          : privateChat
-                            ? 'reply'
-                            : 'chat';
-                    setChannel(next);
-                    document.getElementById(prefix + next)?.focus();
-                  }}
-                >
-                  <Icon name={id === 'chat' ? 'comment' : 'github'} size={14} />
-                  {id === 'chat' ? `${agent} · Private` : 'GitHub · Public'}
-                </button>
-              ))}
-            </div>
+                          : 'chat';
+                  setChannel(next);
+                  document.getElementById(prefix + next)?.focus();
+                }}
+              >
+                <Icon name={id === 'chat' ? 'comment' : 'github'} size={14} />
+                {id === 'chat' ? `${agent} · Private` : 'GitHub · Public'}
+              </button>
+            ))}
           </div>
           <div
             role="tabpanel"
@@ -609,6 +600,7 @@ function Row({
             )}
             <ChatBox
               key={channel}
+              kind={entry.kind}
               privateChat={privateChat}
               text={draft[channel]}
               onChange={(text) => setDraft((current) => ({ ...current, [channel]: text }))}
@@ -629,11 +621,13 @@ function Row({
   );
 }
 function ChatBox({
+  kind,
   privateChat,
   text,
   onChange,
   onSend,
 }: {
+  kind: ConversationEntry['kind'];
   privateChat: boolean;
   text: string;
   onChange: (text: string) => void;
@@ -700,7 +694,11 @@ function ChatBox({
           ref={input}
           rows={1}
           aria-label={privateChat ? `Private message to ${agent}` : 'Public GitHub reply'}
-          placeholder={privateChat ? `Message ${agent} privately…` : 'Reply publicly on GitHub…'}
+          placeholder={
+            privateChat
+              ? `Talk to ${agent} about this ${kind}…`
+              : `Reply to this ${kind} on GitHub…`
+          }
           readOnly={busy}
           value={text}
           onChange={(event) => onChange(event.target.value)}

@@ -99,20 +99,6 @@
 .decisions {
   margin-left: auto;
 }
-.replyBar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 16px;
-  margin-top: 18px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border-strong);
-}
-.replyLabel {
-  font-size: var(--text-sm);
-  color: var(--text-soft);
-  font-weight: 500;
-}
 .row[aria-expanded='true'] {
   background: color-mix(in srgb, var(--tone) 6%, transparent);
 }
@@ -299,6 +285,9 @@
   flex-wrap: wrap;
 }
 .tabs {
+  margin-top: 18px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-strong);
   gap: 2px;
 }
 .tabs button {
