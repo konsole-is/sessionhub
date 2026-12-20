@@ -406,13 +406,25 @@ describe('ClaudeAdapter', () => {
     expect(store.getSession('hosted')!.state).toBe('working');
   });
 
+  it('keeps an anonymous permission notice pending when another tool finishes', () => {
+    const { store, adapter } = setup();
+    const env = { sessionEnv: 'hosted' };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    adapter.handle(hook('Notification', { notification_type: 'permission_prompt' }, env));
+    adapter.handle(hook('PostToolUse', { tool_use_id: 'other' }, env));
+    expect(store.getSession('hosted')).toMatchObject({
+      state: 'needs_you',
+      attentionKind: 'permission',
+    });
+  });
+
   it('forgets the tool of a permission prompt once the prompt is answered', () => {
     const { store, adapter } = setup();
     const env = { sessionEnv: 'hosted' };
     store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
     adapter.handle(hook('PermissionRequest', { tool_name: 'Bash', tool_use_id: 't1' }, env));
     store.updateSession('hosted', { state: 'working', attention: null });
-    adapter.handle(hook('Notification', { notification_type: 'permission_prompt' }, env));
+    adapter.handle(hook('PermissionRequest', { tool_use_id: 't2' }, env));
     adapter.handle(hook('PostToolUse', { tool_use_id: 't2' }, env));
     expect(store.getSession('hosted')).toMatchObject({ state: 'working', attentionKind: null });
   });
@@ -2126,6 +2138,34 @@ describe('Codex hooks', () => {
       transcriptPath: '/rollout.jsonl',
     });
   });
+
+  it.each([
+    ['a', 'working'],
+    ['b', 'idle'],
+  ] as const)(
+    'checks a replayed Codex interrupt for turn %s against the saved turn',
+    (turn_id, state) => {
+      const { send, store } = managed();
+      send('SessionStart');
+      send('UserPromptSubmit', { turn_id: 'a' });
+      send('UserPromptSubmit', { turn_id: 'b' });
+      send('PostToolUse', { turn_id: 'b', tool_use_id: 'tool' });
+      setup(store).adapter.handle(
+        hook(
+          'Interrupt',
+          { session_id: 'main', turn_id },
+          {
+            agent: 'codex',
+            sessionEnv: 'hosted',
+            at: 1100,
+          },
+        ),
+        true,
+        true,
+      );
+      expect(store.getSession('hosted')!.state).toBe(state);
+    },
+  );
 
   it('ignores a nested process and a late interrupt after a new turn starts', () => {
     const { send, store } = managed();

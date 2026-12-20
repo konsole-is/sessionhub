@@ -60,6 +60,7 @@ const TOOL_HISTORY_KEPT = 256;
 
 interface SavedHooks {
   at: number;
+  codexTurnId?: string;
   closed?: boolean | 'interrupted';
   ids: string[];
   boundaries?: [number, string][];
@@ -423,9 +424,13 @@ export class ClaudeAdapter {
     const newest = this.newestSocketAt.get(session.id) ?? -Infinity;
     this.stale = spooled && event.at < newest;
     const turnBoundary = ['UserPromptSubmit', 'SessionEnd', 'SessionStart'].includes(event.event);
+    const promptTurn =
+      event.event === 'UserPromptSubmit' && typeof payload.turn_id === 'string'
+        ? payload.turn_id
+        : undefined;
     if (codex) {
       if (this.stale || session.state === 'archived') return null;
-      const active = this.codexTurns.get(session.id);
+      const active = this.recovering ? saved?.codexTurnId : this.codexTurns.get(session.id);
       if (active && payload.turn_id && payload.turn_id !== active && !turnBoundary) return null;
       if (!session.outside) {
         const shell = this.agentShellPid(session.id);
@@ -478,7 +483,12 @@ export class ClaudeAdapter {
         else this.pendingTools.delete(session.id);
         this.saveHooks(
           session.id,
-          { ...saved, boundaryAt: event.at, closed },
+          {
+            ...saved,
+            boundaryAt: event.at,
+            closed,
+            codexTurnId: endsTurn ? saved.codexTurnId : promptTurn,
+          },
           { at: event.at, delayed: true },
         );
         return null;
@@ -505,12 +515,9 @@ export class ClaudeAdapter {
       this.collectArtifacts(session, payload, event.at);
       return this.store.getSession(session.id);
     }
-    if (codex) {
-      if (event.event === 'UserPromptSubmit' && typeof payload.turn_id === 'string') {
-        this.codexTurns.set(session.id, payload.turn_id);
-      } else if (turnBoundary) {
-        this.codexTurns.delete(session.id);
-      }
+    if (codex && turnBoundary) {
+      if (promptTurn) this.codexTurns.set(session.id, promptTurn);
+      else this.codexTurns.delete(session.id);
     }
     const inbox = this.stale ? undefined : this.inboxOf(session, event, payload);
     // An event from the spool can only take an inbox away.
@@ -604,20 +611,18 @@ export class ClaudeAdapter {
         if (permissionNotice) {
           const attention = truncate(payload.message ?? 'Asks for permission', 160);
           const pending = this.pendingTools.get(session.id);
-          if (callId && !pending?.has(callId) && this.live(session)) {
+          const matches = [...(pending ?? [])].filter(
+            ([id, tool]) =>
+              tool.attentionKind === 'permission' &&
+              (callId ? id === callId : !payload.tool_name || tool.toolName === payload.tool_name),
+          );
+          if (!matches.length && !(callId && pending?.has(callId)) && this.live(session)) {
             this.requestTool(session, callId, event, requestKey, attention, 'permission', {
               toolName: payload.tool_name,
             });
             break;
           }
           if (pending && this.live(session)) {
-            const matches = [...pending].filter(
-              ([id, tool]) =>
-                tool.attentionKind === 'permission' &&
-                (callId
-                  ? id === callId
-                  : !payload.tool_name || tool.toolName === payload.tool_name),
-            );
             const displayed = matches.length === 1 ? matches[0]![1] : undefined;
             if (displayed) {
               displayed.answered = false;
@@ -715,6 +720,7 @@ export class ClaudeAdapter {
         {
           at,
           ids,
+          codexTurnId: codex ? (turnBoundary ? promptTurn : saved?.codexTurnId) : undefined,
           boundaries: boundaries.slice(-TURN_BOUNDARIES_KEPT),
           closed: boundary ? closed : saved?.closed,
           beforeRollback: beforeRollback.length ? beforeRollback : undefined,
