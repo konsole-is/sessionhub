@@ -2796,6 +2796,25 @@ describe('session repositories', () => {
     expect(screen.getByRole('link', { name: /PR #7/ })).toHaveFocus();
   });
 
+  it('returns from Changes to the thread button when a PR moves into a child group', async () => {
+    const child = { ownerSessionId: 'c', sessionIds: ['c'] };
+    const item = prItem(7, { url: prUrl, repo: 'acme/widgets-api' });
+    const other = prItem(8, { ...child, repo: item.repo });
+    let git = { items: [item, other], hosts: [], threads: [] };
+    const { client } = setup([session(), session({ id: 'c', parentId: 's1' })], {
+      'overview.get': () => overviewOf(),
+      'git.get': () => git,
+      'changes.get': () => changesView(),
+    });
+    const button = () => screen.getByRole('button', { name: '1 unresolved thread' });
+    await userEvent.click(await screen.findByRole('button', { name: '1 unresolved thread' }));
+    await screen.findByRole('tab', { name: 'Changes', selected: true });
+    git = { ...git, items: [{ ...item, ...child }, other] };
+    act(() => client.setQueryData(keys.git('s1'), git));
+    press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+    await waitFor(() => expect(button()).toHaveFocus());
+  });
+
   it('returns to a PR that moved into a collapsed child group while Git was open', async ({
     onTestFinished,
   }) => {

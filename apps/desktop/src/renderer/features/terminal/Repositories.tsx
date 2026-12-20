@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import type { Artifact, ArtifactRequest, HostItem } from '@sessionhub/protocol';
-import { NavigationContext } from '../../navigation.ts';
+import { NavigationContext, repositoryControl } from '../../navigation.ts';
 import { useSessions } from '../../api/queries.ts';
 import { Chip, ChipRow } from '../../components/Chip.tsx';
 import { Icon } from '../../components/Icon.tsx';
@@ -171,14 +171,9 @@ export function Repositories({
       document.activeElement !== document.body
     )
       return;
-    const links = list.current?.querySelectorAll<HTMLAnchorElement>('a[data-repository-item]');
-    const link = Array.from(links ?? []).find(
-      (link) => link.dataset.repositoryItem === focused.key,
-    );
-    const button = focused.control.matches('button')
-      ? link?.parentElement?.querySelector('button')
-      : null;
-    (button ?? link)?.focus();
+    const elements = list.current?.querySelectorAll<HTMLElement>('[data-repository-item]');
+    const row = Array.from(elements ?? []).find((el) => el.dataset.repositoryItem === focused.key);
+    if (row) repositoryControl(row, focused.control.tagName)?.focus();
   });
   const multiple = rows.some((row) => row.source !== sessionId);
   const { opened, markOpened } = useOpenedArtifacts(asked);
@@ -238,6 +233,7 @@ export function Repositories({
     return (
       <div
         key={item.key}
+        data-repository-item={item.key}
         onFocus={(event) =>
           setFocused({ key: item.key, source: item.source, filter, control: event.target })
         }
@@ -247,7 +243,6 @@ export function Repositories({
         className={compact ? styles.compact : styles.full}
       >
         <a
-          data-repository-item={item.key}
           className={styles.item}
           href={artifact?.url || url || '#'}
           title={title}

@@ -73,7 +73,7 @@ const scroller = () => document.querySelector<HTMLElement>('[data-main-scroller]
 function controlKey(el: HTMLElement) {
   return {
     tag: el.tagName,
-    repositoryItem: el.dataset.repositoryItem,
+    repositoryItem: el.closest<HTMLElement>('[data-repository-item]')?.dataset.repositoryItem,
     title: el.getAttribute('title'),
     href: el.getAttribute('href'),
     label: el.getAttribute('aria-label'),
@@ -92,11 +92,17 @@ function controlKey(el: HTMLElement) {
   };
 }
 
+export function repositoryControl(row: HTMLElement, tag: string) {
+  return (tag === 'BUTTON' ? row.querySelector('button') : null) ?? row.querySelector('a');
+}
+
 function matchingControls(key: ReturnType<typeof controlKey>) {
   if (key.repositoryItem)
-    return Array.from(document.querySelectorAll<HTMLElement>('[data-repository-item]')).filter(
-      (el) => el.dataset.repositoryItem === key.repositoryItem && !el.closest('[hidden]'),
-    );
+    return Array.from(document.querySelectorAll<HTMLElement>('[data-repository-item]'))
+      .filter(
+        (row) => row.dataset.repositoryItem === key.repositoryItem && !row.closest('[hidden]'),
+      )
+      .flatMap((row) => repositoryControl(row, key.tag) ?? []);
   const expected = JSON.stringify(key);
   return Array.from(document.querySelectorAll<HTMLElement>(controls)).filter(
     (el) =>
@@ -152,7 +158,7 @@ function restorePosition(
     panel.scrollTop = top;
     panel.scrollLeft = left;
   }
-  const repositoryLink = target?.dataset.repositoryItem;
+  const repositoryLink = target && control?.repositoryItem;
   if (repositoryLink) target.scrollIntoView?.({ block: 'nearest' });
   return (
     (!control || target) &&
