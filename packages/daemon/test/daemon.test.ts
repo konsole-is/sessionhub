@@ -2783,42 +2783,87 @@ describe('daemon over its socket', () => {
       expect(await messages()).toHaveLength(0);
     });
 
-    it('keeps the other approval pending after a desktop answer and its tool result', async () => {
-      const { session, terminal } = await startSession();
-      const send = (event: string, tool_use_id: string) =>
-        client.request(
-          'hooks.event',
-          hookEvent(
-            event,
-            {
-              session_id: 'original',
-              tool_use_id,
-              tool_name: tool_use_id,
-            },
-            { sessionEnv: session.id },
-          ),
+    it.each([
+      [200, undefined, 0],
+      [200, 'other', 0],
+      [200, 'finished', 1],
+      [50, undefined, 1],
+    ] as const)(
+      'checks a delayed permission notice at %i for %s against the turn and result',
+      async (at, toolId, count) => {
+        const { hook, messages } = await recover(
+          'working',
+          'claude',
+          [{ event: 'Notification', at, toolId }],
+          { notification_type: 'permission_prompt' },
+          [
+            { event: 'UserPromptSubmit', at: 100 },
+            { event: 'PostToolUse', at: 300, toolId: 'finished' },
+          ],
         );
-      await client.request('terminals.write', {
-        terminalId: terminal.id,
-        data: 'Do you want to make this edit?\r1. Yes\r',
-      });
-      await waitFor(() => daemon.host.buffer(terminal.id).includes('got: 1. Yes'));
-      await send('PermissionRequest', 'Read');
-      await send('PermissionRequest', 'Edit');
-      const answer = () =>
-        client.request('sessions.answer', { sessionId: session.id, allow: true });
-      expect(await answer()).toBe(true);
-      expect(await answer()).toBe(false);
-      expect(daemon.sessions.get(session.id).state).toBe('needs_you');
-      await send('PostToolUse', 'Edit');
-      expect(daemon.sessions.get(session.id)).toMatchObject({
-        state: 'needs_you',
-        attention: 'Wants to run Read',
-        attentionKind: 'permission',
-      });
-      await send('PostToolUse', 'Read');
-      expect(daemon.sessions.get(session.id).state).toBe('working');
-    });
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(count);
+      },
+    );
+
+    it.each(['PreToolUse', 'PostToolUse'])(
+      'keeps ambiguous approvals pending after unrelated %s',
+      async (event) => {
+        const { hook, messages } = await recover('working', 'claude', [], {}, [
+          { event: 'PermissionRequest', at: 100, toolName: 'Bash' },
+          { event: 'PermissionRequest', at: 200, toolName: 'Bash' },
+          { event, at: 300, toolId: 'unrelated' },
+        ]);
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(0);
+      },
+    );
+
+    it.each([true, false])(
+      'keeps the other approval pending after a desktop answer (anonymous: %s)',
+      async (anonymous) => {
+        const { session, terminal } = await startSession();
+        const send = (event: string, tool_use_id: string) =>
+          client.request(
+            'hooks.event',
+            hookEvent(
+              event,
+              {
+                session_id: 'original',
+                tool_use_id: anonymous ? undefined : tool_use_id,
+                tool_name: tool_use_id,
+              },
+              { sessionEnv: session.id },
+            ),
+          );
+        await client.request('terminals.write', {
+          terminalId: terminal.id,
+          data: 'Do you want to make this edit?\r1. Yes\r',
+        });
+        await waitFor(() => daemon.host.buffer(terminal.id).includes('got: 1. Yes'));
+        await send('PermissionRequest', 'Read');
+        await send('PermissionRequest', 'Edit');
+        const answer = () =>
+          client.request('sessions.answer', { sessionId: session.id, allow: true });
+        expect(await answer()).toBe(true);
+        expect(await answer()).toBe(false);
+        expect(daemon.sessions.get(session.id).state).toBe('needs_you');
+        await send('PostToolUse', 'Edit');
+        if (anonymous) {
+          expect(daemon.sessions.get(session.id).state).toBe('needs_you');
+          await send('UserPromptSubmit', 'next');
+          expect(daemon.sessions.get(session.id).state).toBe('working');
+          return;
+        }
+        expect(daemon.sessions.get(session.id)).toMatchObject({
+          state: 'needs_you',
+          attention: 'Wants to run Read',
+          attentionKind: 'permission',
+        });
+        await send('PostToolUse', 'Read');
+        expect(daemon.sessions.get(session.id).state).toBe('working');
+      },
+    );
 
     it('ignores a delayed approval from before the current turn', async () => {
       const { hook, messages } = await recover(

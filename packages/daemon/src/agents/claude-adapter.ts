@@ -54,6 +54,7 @@ interface SavedHooks {
   at: number;
   ids: string[];
   boundaryAt?: number;
+  noticeAt?: number;
   results?: [string, number][];
   pending?: [string | null, PendingTool][];
 }
@@ -343,11 +344,23 @@ export class ClaudeAdapter {
     const callId = payload.tool_use_id ? `tool:${payload.tool_use_id}` : null;
     const toolId = callId ?? questionId;
     const requestKey = callId ?? `hook:${event.at}:${hookId}`;
+    const permissionNotice =
+      payload.notification_type === 'permission_prompt' ||
+      /permission/i.test(payload.message ?? '');
+    const decisionNotice =
+      event.event === 'Notification' &&
+      (permissionNotice ||
+        (payload.notification_type !== 'idle_prompt' &&
+          payload.notification_type !== 'auth_success' &&
+          !!payload.message));
     const request =
-      event.event === 'PermissionRequest' || (event.event === 'PreToolUse' && question);
+      decisionNotice ||
+      event.event === 'PermissionRequest' ||
+      (event.event === 'PreToolUse' && question);
     const results = new Map(saved?.results);
     if (delayed && event.event !== 'PostToolUse' && event.event !== 'UserPromptSubmit') {
       if (!request || event.at <= (saved.boundaryAt ?? -Infinity)) return null;
+      if (decisionNotice && event.at <= (saved.noticeAt ?? -Infinity)) return null;
       if (saved.pending?.some(([id, tool]) => id === toolId && tool.at >= event.at)) return null;
     }
     if (this.recovering && request && (results.get(requestKey) ?? -Infinity) >= event.at)
@@ -438,6 +451,7 @@ export class ClaudeAdapter {
           this.setState(session, 'idle');
         break;
       case 'UserPromptSubmit': {
+        if (!this.stale) this.pendingTools.delete(session.id);
         this.setState(session, 'working');
         if (!spooled) void this.turns?.start(session.id, event.at);
         if (codex && payload.prompt) payload.prompt = codexTask(payload.prompt);
@@ -485,10 +499,7 @@ export class ClaudeAdapter {
         break;
       }
       case 'Notification':
-        if (
-          payload.notification_type === 'permission_prompt' ||
-          /permission/i.test(payload.message ?? '')
-        ) {
+        if (permissionNotice) {
           this.needsYou(session, truncate(payload.message ?? 'Asks for permission', 160), event.at);
         } else if (payload.notification_type === 'idle_prompt') {
           // What the agent said with end_turn stands: a question still waits for the owner,
@@ -561,6 +572,11 @@ export class ClaudeAdapter {
           at: Math.max(saved?.at ?? event.at, event.at),
           ids,
           boundaryAt: boundary ? event.at : saved?.boundaryAt,
+          noticeAt: boundary
+            ? undefined
+            : event.event === 'Notification'
+              ? event.at
+              : saved?.noticeAt,
           results: boundary ? undefined : [...results],
           pending: tools ? [...tools] : undefined,
         }),
@@ -574,7 +590,8 @@ export class ClaudeAdapter {
   }
 
   hasMultiplePendingTools(sessionId: string): boolean {
-    return (this.pendingTools.get(sessionId)?.size ?? 0) > 1;
+    const pending = this.pendingTools.get(sessionId);
+    return !!pending && (pending.size > 1 || [...pending.values()].some((tool) => tool.ambiguous));
   }
 
   private requestTool(
@@ -607,7 +624,10 @@ export class ClaudeAdapter {
 
   private canResumeOnActivity(sessionId: string): boolean {
     const pending = this.pendingTools.get(sessionId);
-    return !this.recovering && (!pending || (pending.size === 1 && pending.has(null)));
+    return (
+      !this.recovering &&
+      (!pending || (pending.has(null) && !this.hasMultiplePendingTools(sessionId)))
+    );
   }
 
   private finishTool(
