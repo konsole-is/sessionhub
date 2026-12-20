@@ -249,6 +249,7 @@ export class ClaudeAdapter {
   private readonly codexReviews = new Map<string, { turn: string; itself: boolean }>();
   /** The Claude of the agent terminal of each session. */
   private readonly agentClaudes = new Map<string, HookClaude>();
+  private readonly previousAgents = new Map<string, HookClaude>();
   /** The pids of the Claude processes that ran a hook of each session, newest last. */
   private readonly hookClaudes = new Map<string, Set<number>>();
   /**
@@ -478,7 +479,10 @@ export class ClaudeAdapter {
     spooled: boolean,
   ): boolean {
     const own = hookClaude(event);
-    const recorded = this.agentClaudes.get(session.id);
+    // A saved clear must match the old process, but the replacement has a new PID.
+    const replay = spooled && event.at <= this.startedAt();
+    const agents = replay ? this.previousAgents : this.agentClaudes;
+    const recorded = agents.get(session.id);
     if (
       event.agent === 'codex' &&
       recorded &&
@@ -489,8 +493,7 @@ export class ClaudeAdapter {
     )
       return false;
     const record = () => {
-      // A hook from before the restart can recover the conversation ID, but its process is gone.
-      if (own && (!spooled || event.at > this.startedAt())) this.agentClaudes.set(session.id, own);
+      if (own) agents.set(session.id, own);
     };
     if (!session.agentSessionId || !payload.session_id || session.state === 'starting') {
       if (!this.stale && (session.state === 'starting' || !recorded)) record();
@@ -507,7 +510,9 @@ export class ClaudeAdapter {
     if (!ended && !fork && !['clear', 'resume'].includes(payload.source ?? '')) return false;
     // A Claude that the agent started has the recorded Claude farther up its chain.
     if (recorded && own?.pid === recorded.pid && own.index === recorded.index) return true;
-    if (!ended || spooled || !own || (recorded && isAlive(recorded.pid))) return false;
+    const resuming = !session.hooksSeen && !recorded && (fork || payload.source === 'resume');
+    if ((!ended && !resuming) || spooled || !own || (recorded && isAlive(recorded.pid)))
+      return false;
     if (!this.startedInAgentTerminal(session.id, event, own)) return false;
     record();
     return true;

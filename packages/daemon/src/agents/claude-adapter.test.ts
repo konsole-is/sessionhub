@@ -216,6 +216,38 @@ describe('ClaudeAdapter', () => {
     expect(setInbox).toHaveBeenCalledWith('S', null);
   });
 
+  it('recovers a clear from the previous Claude process before reopening', () => {
+    const store = memoryStore();
+    const adapter = new ClaudeAdapter({
+      store,
+      notifier: quietNotifier(),
+      savedCopiesDir: tmpdir(),
+      agentProcessRunning: () => false,
+      agentShellPid: () => null,
+      startedAt: () => 2000,
+    });
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'idle', agentSessionId: 'claude-1' }));
+    const agent = { sessionEnv: 'hosted', ...chain(DEAD, [DEAD + 1, 'bash']) };
+    adapter.handle(hook('SessionStart', { source: 'resume' }, agent), true);
+    adapter.handle(hook('SessionStart', { session_id: 'cleared', source: 'clear' }, agent), true);
+    expect(store.getSession('hosted')?.agentSessionId).toBe('cleared');
+  });
+
+  it('accepts a fork on resume only from the replacement agent terminal', () => {
+    const { store, adapter } = setup();
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'idle', agentSessionId: 'original' }));
+    const start = (pid: number, shell: number) =>
+      adapter.handle(
+        hook(
+          'SessionStart',
+          { session_id: 'forked', source: 'resume' },
+          { sessionEnv: 'hosted', ...chain(pid, [shell, 'bash']) },
+        ),
+      );
+    expect(start(910, SHELL + 1)).toBeNull();
+    expect(start(911, SHELL)).toMatchObject({ agentSessionId: 'forked', hooksSeen: true });
+  });
+
   it('takes a new Claude session id only from the Claude of the agent terminal', () => {
     const { store, adapter } = setup();
     const env = { sessionEnv: 'hosted' };
