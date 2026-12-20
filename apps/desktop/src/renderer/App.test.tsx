@@ -2701,6 +2701,21 @@ describe('session repositories', () => {
     expect(screen.getByRole('link', { name: /PR #7/ })).toHaveFocus();
   });
 
+  it('returns to a PR that moved into a collapsed child group while Git was open', async () => {
+    const child = { ownerSessionId: 'c', sessionIds: ['c'] };
+    let git = { items: [prItem(7), prItem(8, child)], hosts: [], threads: [] };
+    const { client } = setup([session(), session({ id: 'c', parentId: 's1' })], {
+      'overview.get': () => overviewOf({ artifacts: [] }),
+      'git.get': () => git,
+    });
+    await userEvent.click(await screen.findByRole('link', { name: /PR #7/ }));
+    await screen.findByRole('heading', { name: /#7/ });
+    git = { ...git, items: [prItem(7, child), prItem(8, child)] };
+    act(() => client.setQueryData(keys.git('s1'), git));
+    press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+    await waitFor(() => expect(screen.getByRole('link', { name: /PR #7/ })).toHaveFocus());
+  });
+
   it('restores focus to a repository link after its title and status load', async () => {
     let item = prItem(7, { title: '', pullRequest: null });
     const { client } = setup([session()], {

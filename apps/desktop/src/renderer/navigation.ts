@@ -188,6 +188,7 @@ function samePlace(entry: Entry, route: Route, detail: Detail | null) {
 }
 
 interface Navigation {
+  restoringRepositoryItem: string | undefined;
   remember: () => void;
   register: (detail: Detail | null) => Detail | null;
 }
@@ -273,7 +274,11 @@ export function useNavigation(route: Route) {
     pending.current = null;
     if (!position) return;
     const controller = new AbortController();
-    const stop = () => controller.abort();
+    const stop = () => {
+      controller.abort();
+      if (position.control?.repositoryItem)
+        setPosition((current) => (current === position ? null : current));
+    };
     const observer = new MutationObserver(() => {
       if (restorePosition(position, false)) stop();
     });
@@ -290,8 +295,12 @@ export function useNavigation(route: Route) {
       observer.disconnect();
       window.clearTimeout(timer);
     });
-    return stop;
+    return () => controller.abort();
   }, [position]);
-  const navigation = useMemo(() => ({ remember, register }), [remember, register]);
+  const restoringRepositoryItem = position?.control?.repositoryItem;
+  const navigation = useMemo(
+    () => ({ remember, register, restoringRepositoryItem }),
+    [remember, register, restoringRepositoryItem],
+  );
   return { navigation, remember, captureOrigin, back, leaveSettings };
 }

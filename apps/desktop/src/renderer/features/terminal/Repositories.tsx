@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import type { Artifact, ArtifactRequest, HostItem } from '@sessionhub/protocol';
+import { NavigationContext } from '../../navigation.ts';
 import { useSessions } from '../../api/queries.ts';
 import { Chip, ChipRow } from '../../components/Chip.tsx';
 import { Icon } from '../../components/Icon.tsx';
@@ -142,6 +143,7 @@ export function Repositories({
   const list = useRef<HTMLDivElement>(null);
   useArrowList(list, { items: 'button, a', rows: true });
   const rows = repositoryItems(items, artifacts, sessionId);
+  const restoring = useContext(NavigationContext)?.restoringRepositoryItem;
   const [focused, setFocused] = useState<{ key: string; source: string } | null>(null);
   const moved =
     focused && rows.find((row) => row.key === focused.key && row.source !== focused.source);
@@ -310,7 +312,9 @@ export function Repositories({
                         title={title}
                         grouped={multiple}
                         repo={repo}
-                        reveal={reveal || (!!moved && group.includes(moved))}
+                        reveal={
+                          reveal || group.some((row) => row === moved || row.key === restoring)
+                        }
                         items={group}
                         renderItem={renderItem}
                         showSession={id !== sessionId && titles.has(id) ? showSession : undefined}
