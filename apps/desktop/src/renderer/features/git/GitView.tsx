@@ -158,7 +158,6 @@ export function GitView({
       (owner && sourceSession(selected, sessionId) !== owner) ||
       !filterItems([selected], next).length
     ) {
-      setSelection(null);
       setOpenedKey(null);
     }
   };
@@ -339,6 +338,9 @@ export function GitView({
       <WidthResizer label="Item list width" width={width} bounds={LIST_WIDTH} onWidth={setWidth} />
       <div
         className={styles.main}
+        onChangeCapture={() => {
+          if (selected && !selectedKey) setSelectedKey(selected.key);
+        }}
         tabIndex={-1}
         data-main-scroller
         data-part-column

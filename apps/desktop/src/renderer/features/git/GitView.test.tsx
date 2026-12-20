@@ -269,6 +269,26 @@ describe('GitView', () => {
     expect(rowOf(/#3/)).toHaveFocus();
   });
 
+  it.each([true, false])(
+    'keeps unsaved descriptions across filters (explicit selection: %s)',
+    async (explicit) => {
+      const user = userEvent.setup();
+      showTree([prItem(1), from(issueItem(2, { repo: 'acme/docs' }), 'c1')]);
+      const row = await screen.findByRole('button', { name: /#1/ });
+      if (explicit) await user.click(row);
+      await user.click(screen.getByRole('button', { name: 'Edit description' }));
+      const editor = screen.getByRole('textbox', { name: 'Description' });
+      await user.clear(editor);
+      await user.type(editor, 'Unsaved notes');
+      await user.click(screen.getByRole('radio', { name: 'Issues' }));
+      await user.click(screen.getByRole('button', { name: 'Repository', expanded: false }));
+      await user.click(screen.getByRole('menuitemradio', { name: /acme\/docs/ }));
+      expect(numbers(list())).toEqual(['#2']);
+      await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+      expect(screen.getByRole('textbox', { name: 'Description' })).toHaveValue('Unsaved notes');
+    },
+  );
+
   it('names the session of an item from another session and opens that session on a click', async () => {
     const user = userEvent.setup();
     const shown: string[] = [];
