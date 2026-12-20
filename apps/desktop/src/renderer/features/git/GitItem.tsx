@@ -165,24 +165,26 @@ export function GitItem({
           {item.repo}
           {item.pullRequest &&
             ` · ${item.pullRequest.headRefName} into ${item.pullRequest.baseRefName}`}
-          {item.fetchedAt && ` · read ${when(item.fetchedAt)}`}
           {item.linkedOnly && ' · linked from a pull request'}
-          {source && (
-            <>
-              {' · from session '}
-              {onShowSession ? (
-                <button
-                  type="button"
-                  className={styles.sessionLink}
-                  onClick={() => onShowSession(source.id)}
-                >
-                  {source.title}
-                </button>
-              ) : (
-                source.title
-              )}
-            </>
-          )}
+          <span className={source && item.pullRequest ? styles.origin : undefined}>
+            {source && (
+              <>
+                {item.pullRequest ? 'from session ' : ' · from session '}
+                {onShowSession ? (
+                  <button
+                    type="button"
+                    className={styles.sessionLink}
+                    onClick={() => onShowSession(source.id)}
+                  >
+                    {source.title}
+                  </button>
+                ) : (
+                  source.title
+                )}
+              </>
+            )}
+            {item.fetchedAt && ` · read ${when(item.fetchedAt)}`}
+          </span>
         </p>
         {links.length > 0 && (
           <p className={styles.chips}>

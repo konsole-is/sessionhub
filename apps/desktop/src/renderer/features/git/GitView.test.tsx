@@ -206,15 +206,52 @@ describe('GitView', () => {
 
     await user.click(screen.getByRole('radio', { name: 'Issues' }));
     expect(numbers(list())).toEqual(['#7']);
-    // The counts of the menu do not follow the filter.
     await user.click(screen.getByRole('button', { name: /^Session/ }));
     expect(screen.getByRole('menuitemradio', { name: /Fix import/ })).toHaveTextContent(
-      'Fix import2',
+      'Fix import1',
     );
     await user.click(screen.getByRole('menuitemradio', { name: /All sessions/ }));
     expect(numbers(list())).toEqual(['#7']);
     await user.click(screen.getByRole('radio', { name: 'All' }));
     expect(numbers(list())).toEqual(['#5', '#9', '#7', '#8']);
+  });
+
+  it('combines repositories, sources and waiting entries, including an empty intersection', async () => {
+    const user = userEvent.setup();
+    showTree([
+      prItem(1),
+      from(prItem(2, { repo: 'other/widgets', waiting: [waitingComment()] }), 'c1'),
+      from(issueItem(3), 'c1'),
+    ]);
+    await user.click(await screen.findByRole('button', { name: 'Repository', expanded: false }));
+    await user.click(screen.getByRole('menuitemradio', { name: /other\/widgets/ }));
+    expect(numbers(list())).toEqual(['#2']);
+    await user.click(screen.getByRole('radio', { name: 'Waits for me' }));
+    await user.click(screen.getByRole('button', { name: 'Session' }));
+    await user.click(screen.getByRole('menuitemradio', { name: /This session/ }));
+    expect(screen.getByText('Nothing here for this filter.')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(numbers(list())).toEqual(['#1', '#2', '#3']);
+  });
+
+  it('keeps selection and follows the displayed order across repository groups', async () => {
+    const user = userEvent.setup();
+    showTree([
+      prItem(1),
+      from(prItem(2, { repo: 'other/widgets' }), 'c1'),
+      from(issueItem(3), 'c1'),
+    ]);
+    await user.click(await screen.findByRole('button', { name: /#1/ }));
+    await user.click(
+      within(screen.getByRole('group', { name: 'Group by' })).getByRole('button', {
+        name: 'Repository',
+      }),
+    );
+    expect(numbers(list())).toEqual(['#1', '#3', '#2']);
+    expect(rowOf(/#1/)).toHaveAttribute('aria-current', 'true');
+    rowOf(/#1/).focus();
+    await user.keyboard('{ArrowDown}');
+    expect(rowOf(/#3/)).toHaveFocus();
   });
 
   it('names the session of an item from another session and opens that session on a click', async () => {

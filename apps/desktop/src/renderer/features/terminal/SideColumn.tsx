@@ -1,5 +1,5 @@
 import { useRef, type CSSProperties, type ReactNode } from 'react';
-import type { Overview, Session } from '@sessionhub/protocol';
+import type { HostItem, Overview, Session } from '@sessionhub/protocol';
 import { AskedDot } from '../../components/AskedDot.tsx';
 import { focusFirstInOrder, useFocusZone } from '../../keys/FocusZones.tsx';
 import { Activity, type MessageJump } from '../overview/Activity.tsx';
@@ -9,10 +9,12 @@ import { Artifacts, type ArtifactFocus } from '../overview/Artifacts.tsx';
 import type { PhaseLinkContext } from '../overview/Phases.tsx';
 import { SessionPhases } from '../projects/ProjectPhases.tsx';
 import type { Side } from './side.ts';
+import { Repositories } from './Repositories.tsx';
 import styles from './Terminal.module.css';
 
 const labels: Record<Side, string> = {
   phases: 'Phases',
+  repositories: 'Repositories',
   artifacts: 'Artifacts',
   activity: 'Activity',
   worktrees: 'Worktrees',
@@ -26,6 +28,8 @@ const labels: Record<Side, string> = {
 export function SideColumn({
   session,
   overview,
+  gitItems = [],
+  onShowSession,
   links,
   sides,
   side,
@@ -41,6 +45,8 @@ export function SideColumn({
   children,
 }: {
   session: Session;
+  gitItems?: HostItem[];
+  onShowSession?: ((id: string) => void) | undefined;
   /** Undefined while it loads. */
   overview: Pick<Overview, 'status' | 'artifacts' | 'artifactRequest' | 'activity'> | undefined;
   links: PhaseLinkContext;
@@ -145,6 +151,13 @@ export function SideColumn({
               session={session}
               phases={overview?.status?.phases ?? []}
               links={links}
+            />
+          ) : side === 'repositories' && links.onOpenGitItem ? (
+            <Repositories
+              items={gitItems}
+              sessionId={session.id}
+              open={links.onOpenGitItem}
+              showSession={onShowSession}
             />
           ) : side === 'artifacts' ? (
             <Artifacts

@@ -210,6 +210,7 @@ export function SessionView({
           ref={tab === 'overview' ? openPanel : undefined}
         >
           <TerminalView
+            onShowSession={onShowSession}
             session={session}
             connectionEpoch={connectionEpoch}
             placement={shellPlacement}

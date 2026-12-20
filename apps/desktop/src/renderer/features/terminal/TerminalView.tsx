@@ -237,6 +237,7 @@ export function TerminalView({
   minimized = false,
   onRestore,
   overviewPanel,
+  onShowSession,
   promptsOpen = false,
   onPrompts,
   onOpenPromptSettings,
@@ -263,6 +264,7 @@ export function TerminalView({
   minimized?: boolean;
   onRestore?: () => void;
   /** When set, Overview takes the place of the agent terminal. */
+  onShowSession?: (id: string) => void;
   overviewPanel?: { onShowSession: (id: string) => void; onShowTerminal: () => void };
   /** Whether the prompt bar under the agent terminal is open. */
   promptsOpen?: boolean;
@@ -309,9 +311,22 @@ export function TerminalView({
   const phasesKnown = overview.isSuccess || overview.isError;
   // A project session can show its plan even before it reports phases.
   const hasPhases = phases.length > 0 || (Boolean(session.projectId) && phasesKnown);
+  const tracked = new Set(
+    onOpenGitItem && !session.review ? gitItems?.map((item) => item.url) : [],
+  );
+  const artifacts =
+    overview.data?.artifacts.filter(
+      (a) =>
+        !(a.kind === 'pr' || a.kind === 'issue') ||
+        !a.url ||
+        !tracked.has(a.url) ||
+        a.pr?.unresolvedThreads ||
+        overview.data?.artifactRequest?.artifactIds.includes(a.id),
+    ) ?? [];
   const sides = sidesOf({
+    repositories: tracked.size > 0,
     phases: hasPhases,
-    artifacts: overview.data?.artifacts.length ?? 0,
+    artifacts: artifacts.length,
     shells: shells.length,
   });
   const sideShown = shownSide(choice?.side ?? null, sides);
@@ -320,14 +335,14 @@ export function TerminalView({
   const opened = asked ?? choice?.request ?? null;
   const choose = useCallback((side: Side) => onSide({ side, request: opened }), [onSide, opened]);
   const [artifactFocus, setArtifactFocus] = useState<ArtifactFocus | null>(null);
-  const showArtifact = useCallback(
-    (id: number) => {
-      onRestore?.();
-      choose('artifacts');
-      setArtifactFocus({ id, nonce: Date.now() });
-    },
-    [choose, onRestore],
-  );
+  const showArtifact = (id: number) => {
+    const artifact = overview.data?.artifacts.find((a) => a.id === id);
+    if (artifact?.url && !artifacts.includes(artifact) && onOpenGitItem)
+      return onOpenGitItem(artifact.url);
+    onRestore?.();
+    choose('artifacts');
+    setArtifactFocus({ id, nonce: Date.now() });
+  };
   useImperativeHandle(sideActions, () => ({
     showNext: () => {
       onRestore?.();
@@ -569,7 +584,9 @@ export function TerminalView({
             artifactFocus={artifactFocus}
             onArtifactFocused={() => setArtifactFocus(null)}
             session={session}
-            overview={overview.data}
+            overview={overview.data && { ...overview.data, artifacts }}
+            gitItems={gitItems ?? []}
+            onShowSession={onShowSession}
             links={phaseLinkContext(overview.data?.artifacts ?? [], gitItems ?? [], {
               onOpenGitItem,
               onOpenFile,

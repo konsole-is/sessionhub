@@ -6,7 +6,7 @@ import { App } from './App.tsx';
 import { installBridge } from './test/bridge.ts';
 import { change, changeFile, changesView, fileContent, thread, workspace } from './test/changes.ts';
 import { projectStep, projectView, session } from './test/fixtures.ts';
-import { prItem, pullRequestDetail } from './test/git.ts';
+import { issueItem, prItem, pullRequestDetail, waitingComment } from './test/git.ts';
 import { renderWithQueries } from './test/render.tsx';
 import { findTab } from './features/settings/settingsTestSetup.tsx';
 import {
@@ -2568,6 +2568,85 @@ describe('App review alerts', () => {
       'aria-selected',
       'true',
     );
+  });
+});
+
+describe('session repositories', () => {
+  beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+  it('keeps the repository filter across Overview and Terminal and opens Git with review badges', async () => {
+    const user = userEvent.setup();
+    const item = prItem(7, { waiting: [waitingComment('a'), waitingComment('b')] });
+    setup([session()], {
+      'overview.get': () => overviewOf({ artifacts: [{ ...pr, url: item.url, pr: null }] }),
+      'git.get': () => ({
+        items: [issueItem(4, { repo: 'acme/docs' }), item],
+        hosts: [],
+        threads: [],
+      }),
+    });
+    await user.click(await screen.findByRole('tab', { name: 'Overview' }));
+    await user.click(await screen.findByRole('tab', { name: 'Repositories' }));
+    expect(screen.queryByRole('tab', { name: /Artifacts/ })).toBeNull();
+    expect(screen.getByText('acme/docs')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Pull requests' }));
+    await user.click(screen.getByRole('tab', { name: 'Terminal' }));
+    expect(screen.queryByText('acme/docs')).toBeNull();
+    await user.click(screen.getByRole('button', { name: /PR #7/ }));
+    expect(await screen.findByRole('heading', { name: /#7/ })).toBeVisible();
+    expect(screen.getByLabelText('2 things wait for you')).toBeVisible();
+    expect(
+      within(screen.getByRole('navigation', { name: 'Pull requests and issues' })).getByLabelText(
+        '2 wait for you',
+      ),
+    ).toBeVisible();
+    await user.click(screen.getByRole('tab', { name: 'Overview' }));
+    expect(screen.getByRole('button', { name: 'Pull requests', pressed: true })).toBeVisible();
+  });
+
+  it('expands shared repositories and keeps unknown sources reachable', async () => {
+    const user = userEvent.setup();
+    setup([session(), session({ id: 'c', parentId: 's1', title: 'Child' })], {
+      'overview.get': () => overviewOf({ artifacts: [] }),
+      'git.get': () => ({
+        items: [
+          prItem(1),
+          prItem(2),
+          issueItem(3, { ownerSessionId: 'c', sessionIds: ['c'] }),
+          issueItem(4, { ownerSessionId: 'gone', sessionIds: ['gone'] }),
+        ],
+        hosts: [],
+        threads: [],
+      }),
+    });
+    await user.click(await screen.findByRole('tab', { name: 'Repositories' }));
+    const expand = screen.getByRole('button', { name: /2 PRs/ });
+    await user.click(expand);
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('button', { name: /PR #1/ })).toHaveFocus();
+    expect(screen.getByText('No linked session')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: /Issue #4/ }));
+    expect(await screen.findByRole('heading', { name: /#4/ })).toBeVisible();
+  });
+
+  it('keeps requested Git artifacts in the review list', async () => {
+    const item = issueItem(7);
+    setup([session()], {
+      'overview.get': () =>
+        overviewOf({
+          artifacts: [{ ...pr, kind: 'issue', url: item.url, pr: null }],
+          artifactRequest: {
+            id: 3,
+            sessionId: 's1',
+            artifactIds: [pr.id],
+            note: 'Read this issue',
+            at: 10,
+          },
+        }),
+      'git.get': () => ({ items: [item], hosts: [], threads: [] }),
+    });
+    await screen.findByRole('tab', { name: 'Repositories' });
+    expect(await screen.findByText(/Read this issue/)).toBeVisible();
+    expect(screen.getByRole('link', { name: pr.title })).toHaveAttribute('href', item.url);
   });
 });
 
