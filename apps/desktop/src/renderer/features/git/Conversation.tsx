@@ -530,10 +530,8 @@ function ItemComment({ item }: { item: HostItem }) {
       placeholder={label}
       sendLabel="Post"
       onCancel={() => setOpen(false)}
-      onSend={async (body) => {
-        await request('git.reply', { key: item.key, target: { kind: 'item' }, body });
-        setOpen(false);
-      }}
+      onSent={() => setOpen(false)}
+      onSend={(body) => request('git.reply', { key: item.key, target: { kind: 'item' }, body })}
     />
   ) : (
     <Button size="sm" variant="ghost" onClick={() => setOpen(true)}>

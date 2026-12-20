@@ -24,6 +24,7 @@ interface ComposerProps {
    * text, Escape leaves the field and keeps it.
    */
   onCancel?: () => void;
+  onSent?: () => void;
   /** The text of the field, for a parent that sends it with a button of its own. */
   value?: string;
   /** Called on each change of the text, with `value`. */
@@ -43,6 +44,7 @@ export function Composer({
   allowEmpty = false,
   autoFocus = false,
   onCancel,
+  onSent,
   value,
   onChange,
 }: ComposerProps) {
@@ -74,7 +76,10 @@ export function Composer({
     try {
       const sent = text;
       await onSend(sent.trim());
-      if (latest.current === sent) setText('');
+      if (field.current && latest.current === sent) {
+        setText('');
+        onSent?.();
+      }
     } catch (failure) {
       setError((failure as Error).message || null);
     } finally {

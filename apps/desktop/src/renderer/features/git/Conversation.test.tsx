@@ -324,6 +324,33 @@ describe('Conversation', () => {
     expect(screen.queryByRole('button', { name: 'Open in Changes' })).not.toBeInTheDocument();
   });
 
+  it.each([true, false])(
+    'keeps new text when a pending post finishes (reopened %s)',
+    async (reopen) => {
+      const user = userEvent.setup();
+      let finish!: () => void;
+      const pending = new Promise<null>((resolve) => {
+        finish = () => resolve(null);
+      });
+      show(item(), { 'git.reply': () => pending });
+      await openConversation();
+      const open = () => user.click(screen.getByRole('button', { name: 'Comment on GitHub' }));
+      const field = () => screen.getByRole('textbox', { name: 'Comment on GitHub' });
+      await open();
+      await user.type(field(), 'First{Enter}');
+      if (reopen) {
+        await user.click(screen.getByRole('button', { name: 'Close' }));
+        await open();
+      } else await user.clear(field());
+      await user.type(field(), 'Next');
+      await act(async () => {
+        finish();
+        await pending;
+      });
+      expect(field()).toHaveValue('Next');
+    },
+  );
+
   it('posts a reply to a comment, and keeps the text with the error when the post fails', async () => {
     const user = userEvent.setup();
     let fail = true;
