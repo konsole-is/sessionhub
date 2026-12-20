@@ -2902,8 +2902,14 @@ describe('App phase links', () => {
       'overview.get': () => overviewOf({ artifacts: [file] }),
       'files.locate': () => [{ root: '/work/widgets-api', path: 'docs/design.md' }],
       'files.read': () => ({
-        content:
-          '[Jump](#caf%C3%A9-notes-1) [Details](#inside) [Missing](#missing) [Web](https://example.com/#test)\n\n## Café notes\n\n## Café notes\n\n<details><summary>More</summary><h2 id="inside">Details here</h2></details>',
+        content: [
+          '[Jump](#caf%C3%A9-notes-1) [Details](#inside) [Missing](#missing) [Web](https://example.com/#test)',
+          '[By ID](#recovery) [By name](#setup)',
+          '## Café notes',
+          '## Café notes',
+          '<details><summary>More</summary><h2 id="inside">Details here</h2></details>',
+          '<a id="recovery" href="https://example.com">Recovery target</a> <a name="setup">Setup target</a>',
+        ].join('\n\n'),
       }),
     });
     const open = vi.spyOn(window.sessionhub!, 'openUrl');
@@ -2916,6 +2922,11 @@ describe('App phase links', () => {
     expect(headings[1]).toHaveFocus();
     await user.click(screen.getByRole('link', { name: 'Details' }));
     expect(screen.getByRole('heading', { name: 'Details here' })).toHaveFocus();
+    await user.click(screen.getByRole('link', { name: 'By ID' }));
+    expect(screen.getByText('Recovery target')).toHaveFocus();
+    expect(screen.getByText('Recovery target').tabIndex).toBe(0);
+    await user.click(screen.getByRole('link', { name: 'By name' }));
+    expect(screen.getByText('Setup target')).toHaveFocus();
     await user.click(screen.getByRole('link', { name: 'Missing' }));
     expect(open).not.toHaveBeenCalled();
     await user.click(screen.getByRole('link', { name: 'Web' }));

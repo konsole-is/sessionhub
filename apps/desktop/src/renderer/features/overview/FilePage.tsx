@@ -107,7 +107,7 @@ function goToSection(target: HTMLElement) {
     section = section.parentElement?.closest('details') ?? null
   )
     section.open = true;
-  target.tabIndex = -1;
+  if (target.tabIndex < 0 || target.matches('a:not([href])')) target.tabIndex = -1;
   target.focus({ preventScroll: true });
   target.scrollIntoView?.({ block: 'start' });
 }
