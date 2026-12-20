@@ -245,7 +245,7 @@
   }
 }
 .threads {
-  margin: 0 0 10px 15px;
+  margin-left: 15px;
   padding-left: 20px;
   border-left: 2px solid var(--border-strong);
 }

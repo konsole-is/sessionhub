@@ -113,18 +113,20 @@ describe('Conversation', () => {
     );
     await openConversation();
     const group = screen.getByRole('group', { name: 'carol requested changes' });
-    expect(within(group).getAllByRole('article')).toHaveLength(2);
-    expect(group).toHaveTextContent('First line.…');
+    const linked = entry('linked.ts lines 10-12');
+    expect(group).toContainElement(entry('carol requested changes'));
+    expect(group).toHaveAttribute('aria-owns', linked.parentElement!.id);
+    expect(linked).toHaveTextContent('First line.…');
     await user.click(filter('Needs you'));
     expect(screen.queryByRole('article', { name: /src\/export/ })).toBeNull();
-    await user.click(within(group).getByRole('button', { name: /First line/ }));
-    expect(group).toHaveTextContent('More detail.');
-    await user.type(within(group).getByRole('textbox'), 'Private');
-    await user.click(within(group).getByRole('tab', { name: /GitHub/ }));
-    expect(within(group).getByRole('textbox')).toHaveValue('');
-    await user.type(within(group).getByRole('textbox'), 'Public');
+    await user.click(within(linked).getByRole('button', { name: /First line/ }));
+    expect(linked).toHaveTextContent('More detail.');
+    await user.type(within(linked).getByRole('textbox'), 'Private');
+    await user.click(within(linked).getByRole('tab', { name: /GitHub/ }));
+    expect(within(linked).getByRole('textbox')).toHaveValue('');
+    await user.type(within(linked).getByRole('textbox'), 'Public');
     await user.keyboard('{Shift>}{Tab}{/Shift}{ArrowLeft}');
-    expect(within(group).getByRole('textbox')).toHaveValue('Private');
+    expect(within(linked).getByRole('textbox')).toHaveValue('Private');
   });
 
   it('nests the replies of a thread and marks what waits for the owner', async () => {
@@ -322,6 +324,32 @@ describe('Conversation', () => {
     await openConversation();
     await openChat(entry('src/export.ts lines 10-12'));
     expect(screen.queryByRole('button', { name: 'Open in Changes' })).not.toBeInTheDocument();
+  });
+
+  it('sorts threads independently when the review summary is missing', async () => {
+    show(
+      item({
+        pullRequest: pullRequestDetail({
+          threads: [
+            { ...thread, reviewId: 'missing' },
+            {
+              ...thread,
+              id: 'T2',
+              reviewId: 'missing',
+              path: 'new.ts',
+              comments: [comment('C3', 'New', 40)],
+            },
+          ],
+          comments: [comment('IC', 'Between', 30)],
+        }),
+      }),
+    );
+    await openConversation();
+    expect(
+      within(screen.getByRole('list', { name: 'Conversation' }))
+        .getAllByRole('article')
+        .map((el) => el.getAttribute('aria-label')),
+    ).toEqual(['new.ts lines 10-12', 'erin commented', 'src/export.ts lines 10-12']);
   });
 
   it('preserves both drafts if a review drops out of the results but its thread remains', async () => {

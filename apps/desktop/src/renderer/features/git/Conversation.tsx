@@ -26,18 +26,21 @@ import gitStyles from './Git.module.css';
 const filters = Object.keys(conversationFilterLabels) as ConversationFilter[];
 
 function groupByReview(entries: ConversationEntry[]) {
-  type Group = { key: string; entry: ConversationEntry | null; threads: ConversationEntry[] };
-  const groups = new Map<string, Group>();
+  const groups = new Map<string, ConversationEntry[]>();
   for (const entry of entries) {
-    const reviewId = entry.kind === 'thread' ? entry.thread.reviewId : null;
-    const key = reviewId ? 'review' + reviewId : entry.kind + entry.id;
-    const group = groups.get(key) ?? { key, entry: null, threads: [] };
-    if (reviewId) group.threads.push(entry);
-    else group.entry = entry;
-    groups.set(key, group);
+    if (entry.kind === 'review') groups.set(entry.id, []);
   }
-  const time = (group: Group) => group.entry?.at ?? group.threads[0]!.at;
-  return [...groups.values()].sort((a, b) => time(b) - time(a));
+  const roots = entries.filter((entry) => {
+    if (entry.kind !== 'thread' || !entry.thread.reviewId) return true;
+    const children = groups.get(entry.thread.reviewId);
+    if (!children) return true;
+    children.push(entry);
+    return false;
+  });
+  return roots.map((entry) => ({
+    entry,
+    threads: entry.kind === 'review' ? (groups.get(entry.id) ?? []) : [],
+  }));
 }
 
 export function Conversation({
@@ -62,6 +65,7 @@ export function Conversation({
   /** Shows a review thread on code in the Changes tab. */
   onOpenInChanges?: (prUrl: string, hostThreadId: string) => void;
 }) {
+  const listId = useId();
   const filterRow = useRef<HTMLDivElement>(null);
   // An answer can take an entry out of the filter. It stays until the owner chooses a filter,
   // so that the owner sees the answer and what the session says to it.
@@ -156,38 +160,44 @@ export function Conversation({
         </p>
       )}
       <ol className={styles.list} aria-label="Conversation">
-        {groupByReview(all).map(({ key, entry, threads: children }) => {
-          const count = children.filter((child) => shown.has(child)).length;
-          const row = (current: ConversationEntry) => (
-            <Row
-              key={current.kind + current.id}
-              entry={current}
-              item={item}
-              sessionId={sessionId}
-              agentName={agent}
-              chats={threads}
-              threadCount={current === entry ? count : 0}
-              visible={shown.has(current) || (current === entry && count > 0)}
-              expanded={expandedIds.has(current.id)}
-              targetNonce={targetId === current.id ? target?.nonce : undefined}
-              onOpen={() => toggle(current.id)}
-              onMessage={() => setMessaged((ids) => new Set(ids).add(current.id))}
-              {...(open && onOpenInChanges ? { onOpenInChanges } : {})}
-            />
-          );
-          return (
-            <li key={key} hidden={(!entry || !shown.has(entry)) && count === 0}>
-              <div
-                role={entry && children.length ? 'group' : undefined}
-                aria-label={entry && children.length ? entryHeading(entry) : undefined}
+        {groupByReview(all).flatMap(({ entry, threads: children }) => {
+          const visibleChildren = children.filter((child) => shown.has(child));
+          const id = (row: ConversationEntry) => listId + row.kind + row.id;
+          return [entry, ...children].map((current) => {
+            const nested = current !== entry;
+            const count = nested ? 0 : visibleChildren.length;
+            const visible = shown.has(current) || count > 0;
+            return (
+              <li
+                key={current.kind + current.id}
+                hidden={!visible}
+                className={nested ? styles.threads : undefined}
+                role={nested ? 'none' : undefined}
               >
-                {entry && row(entry)}
-                <div className={entry ? styles.threads : undefined} hidden={!count}>
-                  {children.map(row)}
+                <div
+                  id={id(current)}
+                  role={count ? 'group' : undefined}
+                  aria-label={count ? entryHeading(entry) : undefined}
+                  aria-owns={count ? visibleChildren.map(id).join(' ') : undefined}
+                >
+                  <Row
+                    entry={current}
+                    item={item}
+                    sessionId={sessionId}
+                    agentName={agent}
+                    chats={threads}
+                    threadCount={count}
+                    visible={visible}
+                    expanded={expandedIds.has(current.id)}
+                    targetNonce={targetId === current.id ? target?.nonce : undefined}
+                    onOpen={() => toggle(current.id)}
+                    onMessage={() => setMessaged((ids) => new Set(ids).add(current.id))}
+                    {...(open && onOpenInChanges ? { onOpenInChanges } : {})}
+                  />
                 </div>
-              </div>
-            </li>
-          );
+              </li>
+            );
+          });
         })}
       </ol>
       <div data-part>

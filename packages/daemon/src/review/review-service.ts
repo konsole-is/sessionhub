@@ -1461,7 +1461,11 @@ export function lastHostText(messages: readonly Message[], before?: number): Mes
  * replies on the host, so the reply quotes the author and the first line of that comment.
  */
 export function quoteStart(author: string, answered: string, body: string): string {
-  const first = answered.trim().split('\n')[0]!.trim();
+  const first = answered
+    .trim()
+    .replace(/^(\[[^\]\r\n]+\])\r?\n\s*/, '$1 ')
+    .split('\n')[0]!
+    .trim();
   const start = first.length > 80 ? `${first.slice(0, 80).trimEnd()}…` : first;
   return `> @${author}: ${start}\n\n${body}`;
 }
