@@ -524,6 +524,40 @@ describe('ClaudeAdapter', () => {
     },
   );
 
+  it('keeps an unnamed permission resolved after an unnamed tool start and restart', () => {
+    const { store, adapter } = setup();
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    const env = { sessionEnv: 'hosted' };
+    const request = hook('PermissionRequest', {}, { ...env, at: 100 });
+    adapter.handle(request);
+    expect(store.getSession('hosted')!.state).toBe('needs_you');
+    adapter.handle(hook('PreToolUse', {}, { ...env, at: 150 }));
+    expect(store.getSession('hosted')!.state).toBe('working');
+    adapter.handle(hook('PostToolUse', {}, { ...env, at: 200 }));
+    setup(store).adapter.handle(request, true, true);
+    expect(store.getSession('hosted')!.state).toBe('working');
+  });
+
+  it('ignores a completed permission after two stops, clock rollback and restart', () => {
+    const { store, adapter } = setup();
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    const env = { sessionEnv: 'hosted' };
+    const tool = { tool_use_id: 'edit' };
+    const request = hook('PermissionRequest', tool, { ...env, at: 400 });
+    adapter.handle(request);
+    adapter.handle(hook('PostToolUse', tool, { ...env, at: 500 }));
+    adapter.handle(hook('Stop', {}, { ...env, at: 600 }));
+    adapter.handle(hook('UserPromptSubmit', {}, { ...env, at: 700 }));
+    adapter.handle(hook('Stop', {}, { ...env, at: 800 }));
+    expect(store.getSession('hosted')!.state).toBe('idle');
+    adapter.handle(hook('UserPromptSubmit', {}, { ...env, at: 100 }));
+    const restarted = setup(store).adapter;
+    restarted.handle(request, true, true);
+    expect(store.getSession('hosted')!.state).toBe('working');
+    restarted.handle(hook('PermissionRequest', tool, { ...env, at: 450 }), true, true);
+    expect(store.getSession('hosted')!.state).toBe('needs_you');
+  });
+
   it('ignores a resolved permission replayed after hundreds of other tool results', () => {
     const { store, adapter } = setup();
     store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
