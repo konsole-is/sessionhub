@@ -214,10 +214,10 @@ describe('the migration of the heads of private threads', () => {
         DROP TABLE project_sessions; DROP TABLE project_repositories;
         DROP TABLE project_pending_changes;
         ALTER TABLE activity DROP COLUMN kind;
-        ALTER TABLE sessions DROP COLUMN uses_codex;
+        DROP TABLE turn_results; ALTER TABLE sessions DROP COLUMN uses_codex;
         DROP TABLE artifact_requests;
         ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions;
-        PRAGMA user_version = ${version - 8};`,
+        PRAGMA user_version = ${version - 9};`,
       );
       store.db.close();
       const migrated = new Store(openDatabase(file));
@@ -240,7 +240,7 @@ it('keeps only pending questions as open discussions across an upgrade and resta
       user_version: number;
     };
     old.db.exec(
-      `ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions; PRAGMA user_version = ${version - 1};`,
+      `DROP TABLE turn_results; ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions; PRAGMA user_version = ${version - 2};`,
     );
     old.db
       .prepare('INSERT INTO host_items (key,detail) VALUES (?,?)')
