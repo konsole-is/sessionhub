@@ -1,7 +1,8 @@
 import { realPathOrSame } from './fs/folders.ts';
 import { installGitHooks } from './worktrees/hooks.ts';
 import { existsSync, unwatchFile, watchFile } from 'node:fs';
-import { isAbsolute, join, resolve } from 'node:path';
+import { readRegularFileAsync } from './fs/regular-file.ts';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import type { Config, HookAnswer, HookEventParams, Overview } from '@sessionhub/protocol';
 import { availableAgents, type CliCommand, type Paths } from '@sessionhub/protocol/node';
 import { closeOwnFolders } from './private-dir.ts';
@@ -595,6 +596,14 @@ export class Daemon {
       'sessions.choose': ({ sessionId, option }) => this.sessions.chooseOption(sessionId, option),
       'sessions.sendPrompt': ({ sessionId, text, submit }) =>
         this.sessions.sendPrompt(sessionId, text, submit),
+      'artifacts.readCopy': async ({ sessionId, id }) => {
+        const file = this.store.artifactsOf([sessionId]).find((a) => a.id === id);
+        if (!file?.savedCopy || !file.path || dirname(file.path) !== this.paths.savedCopies)
+          throw new RpcError('No saved copy', 'not_found');
+        const copy = await readRegularFileAsync(file.path, 512000);
+        if (!copy || copy.truncated) throw new RpcError('Saved copy unavailable', 'not_found');
+        return { content: copy.bytes.toString('utf8') };
+      },
       'artifacts.dismissRequest': ({ sessionId, requestId }) => {
         const ended = this.store.endArtifactRequest(sessionId, requestId);
         if (ended) this.notifier.changed('overview', sessionId);

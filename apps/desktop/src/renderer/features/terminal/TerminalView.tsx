@@ -603,6 +603,8 @@ export function TerminalView({
             session={session}
             overview={overview.data}
             links={phaseLinkContext(overview.data?.artifacts ?? [], gitItems ?? [], {
+              cwd: session.cwd,
+              asked: overview.data?.artifactRequest,
               onOpenGitItem,
               onOpenFile,
               onShowArtifact: showArtifact,

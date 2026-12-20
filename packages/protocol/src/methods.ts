@@ -160,6 +160,7 @@ export interface Methods {
     result: boolean;
   };
   /** Ends a request to look at artifacts. False when it already ended or a new one replaced it. */
+  'artifacts.readCopy': { params: { sessionId: string; id: number }; result: { content: string } };
   'artifacts.dismissRequest': {
     params: { sessionId: string; requestId: number };
     result: boolean;

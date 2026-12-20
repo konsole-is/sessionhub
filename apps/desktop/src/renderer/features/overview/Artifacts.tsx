@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useOpenedArtifacts } from './opened.ts';
+import { SharedFileContext } from './FilePage.tsx';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { pathBelow, type Artifact, type ArtifactRequest, type Session } from '@sessionhub/protocol';
 import { usesDesktopViewer } from '../../../shared/viewer.ts';
 import { bridge, request } from '../../api/bridge.ts';
@@ -104,6 +106,7 @@ export function Artifacts({
   /** False while the list is mounted in a part of the window that does not show. */
   visible?: boolean;
 }) {
+  const reader = useContext(SharedFileContext);
   const pending = useRef(0);
   useEffect(
     () => () => {
@@ -150,20 +153,11 @@ export function Artifacts({
     if (!shown.some((artifact) => artifact.id === focus.id)) setFilter('all');
   }
   const [handledRequest, setHandledRequest] = useState<number | null>(null);
-  const [opened, setOpened] = useState<number[]>([]);
-  const openedKey = `sessionhub.openedArtifacts.${asked?.sessionId}`;
+  const { opened, markOpened } = useOpenedArtifacts(asked);
   if (asked && asked.id !== handledRequest) {
     setHandledRequest(asked.id);
-    const [requestId, ...ids] = (localStorage.getItem(openedKey) ?? '').split(',').map(Number);
-    setOpened(requestId === asked.id ? ids : []);
     if (asked.artifactIds.some((id) => !shown.some((artifact) => artifact.id === id)))
       setFilter('all');
-  }
-  function markOpened(id: number) {
-    if (!asked?.artifactIds.includes(id) || opened.includes(id)) return;
-    const next = [...opened, id];
-    setOpened(next);
-    localStorage.setItem(openedKey, [asked.id, ...next].join(','));
   }
 
   const list = useRef<HTMLUListElement>(null);
@@ -225,7 +219,9 @@ export function Artifacts({
                     data-artifact-link
                     onClick={(event) => {
                       event.preventDefault();
-                      void open(artifact);
+                      if (reader && artifact.kind === 'file' && artifact.path)
+                        reader.open(artifact);
+                      else void open(artifact);
                       markOpened(artifact.id);
                     }}
                     onAuxClick={(event) => {

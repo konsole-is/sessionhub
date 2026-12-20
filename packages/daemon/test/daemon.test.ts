@@ -242,6 +242,29 @@ describe('daemon over its socket', () => {
     ).rejects.toMatchObject({ code: 'not_found' });
   });
 
+  it('reads a temporary Markdown copy only by its session and artifact id', async () => {
+    const { id: sessionId } = await client.request('sessions.create', { cwd: repo });
+    const file = join(home, 'proposal.md');
+    writeFileSync(file, '# Proposal');
+    await client.request(
+      'hooks.event',
+      hookEvent(
+        'PostToolUse',
+        { tool_name: 'Write', tool_input: { file_path: file } },
+        { sessionEnv: sessionId },
+      ),
+    );
+    const { artifacts } = await client.request('overview.get', { sessionId });
+    const { id } = artifacts.find((a) => a.savedCopy)!;
+    writeFileSync(file, 'changed');
+    expect(await client.request('artifacts.readCopy', { sessionId, id })).toEqual({
+      content: '# Proposal',
+    });
+    await expect(client.request('artifacts.readCopy', { sessionId: 'other', id })).rejects.toThrow(
+      'No saved copy',
+    );
+  });
+
   it('locates artifact paths from the session without a terminal id', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     expect(

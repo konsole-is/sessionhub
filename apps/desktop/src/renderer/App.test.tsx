@@ -2616,39 +2616,59 @@ describe('shared session panel', () => {
 });
 
 describe('App requests of the agent', () => {
-  it.each(['Terminal', 'Overview'])('opens a worktree artifact from %s in Changes', async (tab) => {
-    localStorage.setItem('sessionhub.lastSession', 's1');
+  it.each(['Terminal', 'Overview'])(
+    'reads a shared file from %s and returns focus',
+    async (tab) => {
+      localStorage.setItem('sessionhub.lastSession', 's1');
+      const file: Artifact = {
+        ...pr,
+        kind: 'file',
+        title: 'Design',
+        path: '/work/widgets-api/design.md',
+        url: null,
+        pr: null,
+      };
+      setup([session({ id: 's1' })], {
+        'overview.get': () => overviewOf({ artifacts: [file] }),
+        'files.locate': () => [{ root: '/work/widgets-api', path: 'design.md' }],
+        'files.read': () => ({ content: '# Shared design\n## Layout\n## Notes' }),
+      });
+      const external = vi.spyOn(window.sessionhub!, 'openPath');
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('tab', { name: tab }));
+      await user.click(await screen.findByRole('link', { name: 'Design' }));
+      expect(external).not.toHaveBeenCalled();
+      expect(await screen.findByRole('heading', { name: 'Shared design' })).toBeVisible();
+      await user.click(screen.getByRole('button', { name: 'Notes' }));
+      expect(screen.getByRole('heading', { name: 'Notes' })).toHaveFocus();
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.getByRole('link', { name: 'Design' })).toHaveFocus());
+    },
+  );
+
+  it.each([
+    ['binary', 'a\0b', /UTF-8/],
+    ['oversized', 'x'.repeat(512001), /too large/],
+  ] as const)('offers external open for a %s file', async (_, content, message) => {
     const file: Artifact = {
       ...pr,
       kind: 'file',
-      title: 'Design',
-      path: '/work/widgets-api/design.md',
+      title: 'Report',
+      path: '/work/widgets-api/report.txt',
       url: null,
       pr: null,
     };
-    setup([session({ id: 's1' })], {
+    setup([session()], {
       'overview.get': () => overviewOf({ artifacts: [file] }),
-      'files.locate': () => [{ root: '/work/widgets-api', path: 'design.md' }],
-      'changes.get': () =>
-        changesView({
-          workspaces: [
-            workspace({ changes: [change([changeFile(), changeFile({ path: 'design.md' })])] }),
-          ],
-        }),
-      'files.read': () => ({ content: fileContent }),
+      'files.locate': () => [{ root: '/work/widgets-api', path: 'report.txt' }],
+      'files.read': () => ({ content }),
     });
-    const external = vi.spyOn(window.sessionhub!, 'openPath');
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole('tab', { name: tab }));
-    await user.click(await screen.findByRole('link', { name: 'Design' }));
-    expect(external).not.toHaveBeenCalled();
-    expect(await screen.findByRole('tab', { name: /Changes/, selected: true })).toBeInTheDocument();
-    expect(
-      await screen.findByRole('button', { name: /design\.md/, current: true }),
-    ).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('link', { name: 'Report' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(screen.getByRole('button', { name: 'Open externally' })).toBeVisible();
   });
 
-  it('shows an unchanged artifact from a child worktree in Changes', async () => {
+  it('reads an unchanged artifact from a child worktree', async () => {
     localStorage.setItem('sessionhub.lastSession', 's1');
     const file: Artifact = {
       ...pr,
@@ -2661,25 +2681,17 @@ describe('App requests of the agent', () => {
     };
     setup([session({ id: 's1' })], {
       'overview.get': () => overviewOf({ artifacts: [file] }),
-      'changes.get': () =>
-        changesView({
-          workspaces: [
-            workspace(),
-            workspace({ root: '/work/child', sessionId: 'child', changes: [] }),
-          ],
-        }),
       'files.locate': () => [{ root: '/work/child', path: 'README' }],
       'files.read': ({ root, path }) => ({ content: root + '/' + path + ' contents' }),
     });
     const external = vi.spyOn(window.sessionhub!, 'openPath');
     await userEvent.click(await screen.findByRole('link', { name: 'Read me' }));
-    expect(await screen.findByRole('tab', { name: 'Changes', selected: true })).toBeVisible();
     expect(await screen.findByText('/work/child/README contents')).toBeVisible();
     expect(external).not.toHaveBeenCalled();
   });
 
   it.each(['/work/widgets-api-other/design.md', '/work/widgets-api/reports/external.md'])(
-    'opens %s externally when its target is outside the session',
+    'offers external open for unavailable %s',
     async (path) => {
       localStorage.setItem('sessionhub.lastSession', 's1');
       const file: Artifact = { ...pr, kind: 'file', title: 'Design', path, url: null, pr: null };
@@ -2691,6 +2703,8 @@ describe('App requests of the agent', () => {
       const user = userEvent.setup();
       await user.click(await screen.findByRole('tab', { name: 'Overview' }));
       await user.click(await screen.findByRole('link', { name: 'Design' }));
+      expect(await screen.findByText(/unavailable/i)).toBeVisible();
+      await user.click(screen.getByRole('button', { name: 'Open externally' }));
       await waitFor(() => expect(external).toHaveBeenCalledWith(path));
     },
   );
@@ -2793,12 +2807,12 @@ describe('App phase links', () => {
     });
     const user = userEvent.setup();
     await user.click(await screen.findByRole('tab', { name: 'Overview' }));
-    (await screen.findByRole('link', { name: '#7' })).focus();
+    (await screen.findByRole('link', { name: /#7$/ })).focus();
     press({ code: 'Comma', key: ',', ctrlKey: true });
     await screen.findByRole('heading', { name: 'Settings' });
     client.removeQueries({ queryKey: ['overview', 's1'] });
     press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
-    const link = await screen.findByRole('link', { name: '#7' });
+    const link = await screen.findByRole('link', { name: /#7$/ });
     await waitFor(() => expect(link).toHaveFocus());
   });
 
@@ -2813,7 +2827,7 @@ describe('App phase links', () => {
     });
     const user = userEvent.setup();
     await user.click(await screen.findByRole('tab', { name: 'Overview' }));
-    const link = await screen.findByRole('link', { name: '#7' });
+    const link = await screen.findByRole('link', { name: /#7$/ });
     document.querySelector<HTMLElement>('[data-main-scroller]')!.scrollTop = 90;
     await user.click(link);
     await screen.findByRole('heading', { name: /Retry restores/ });
@@ -2824,7 +2838,7 @@ describe('App phase links', () => {
     fireEvent.keyDown(window, { ...back, repeat: true });
     expect(screen.getByRole('tab', { name: 'Git' })).toHaveAttribute('aria-selected', 'true');
     press(back);
-    const restored = await screen.findByRole('link', { name: '#7' });
+    const restored = await screen.findByRole('link', { name: /#7$/ });
     await waitFor(() => expect(restored).toHaveFocus());
     expect(document.querySelector('[data-main-scroller]')!.scrollTop).toBe(90);
     press(back);
@@ -2840,7 +2854,7 @@ describe('App phase links', () => {
     });
     const user = userEvent.setup();
     await user.click(await screen.findByRole('tab', { name: 'Overview' }));
-    await user.click(await screen.findByRole('link', { name: '#7' }));
+    await user.click(await screen.findByRole('link', { name: /#7$/ }));
     expect(screen.getByRole('tab', { name: 'Git' })).toHaveAttribute('aria-selected', 'true');
     expect(await screen.findByRole('heading', { name: /Retry restores/ })).toBeInTheDocument();
   });

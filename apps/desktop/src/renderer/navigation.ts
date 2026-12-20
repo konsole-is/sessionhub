@@ -18,6 +18,10 @@ import type { FileRef } from './features/changes/FileNav.tsx';
 import type { ThreadFocus } from './features/changes/focus.ts';
 import type { ViewMode } from './features/changes/FileView.tsx';
 
+import type { Artifact } from '@sessionhub/protocol';
+import { usesDesktopViewer } from '../shared/viewer.ts';
+import { bridge } from './api/bridge.ts';
+
 type Route = {
   view: 'session' | 'settings' | 'project';
   sessionId: string | null;
@@ -208,6 +212,28 @@ export function useNavigation(route: Route) {
   const stack = useRef<Entry[]>([]);
   const pending = useRef<Detail | null>(null);
   const [position, setPosition] = useState<Entry['position'] | null>(null);
+  const [reading, setReading] = useState<{
+    file: Artifact;
+    origin: Entry['position'];
+    sessionId: string | null;
+  } | null>(null);
+  const open = useCallback((file: Artifact) => {
+    if (!file.path) return;
+    if (usesDesktopViewer(file.path)) {
+      void bridge().openPath(file.path);
+      return;
+    }
+    setPosition(null);
+    setReading({ file, origin: capturePosition(), sessionId: current.current.sessionId });
+  }, []);
+  const closeFile = useCallback(() => {
+    if (!reading) return;
+    setPosition(reading.origin);
+    setReading(null);
+  }, [reading]);
+  const reader = useMemo(() => ({ open, file: reading?.file ?? null }), [open, reading]);
+  if (reading && (reading.sessionId !== route.sessionId || route.view !== 'session'))
+    setReading(null);
   const register = useCallback((active: Detail | null) => {
     detail.current = active;
     if (!active) return null;
@@ -284,5 +310,5 @@ export function useNavigation(route: Route) {
     return stop;
   }, [position]);
   const navigation = useMemo(() => ({ remember, register }), [remember, register]);
-  return { navigation, remember, captureOrigin, back, leaveSettings };
+  return { reader, closeFile, navigation, remember, captureOrigin, back, leaveSettings };
 }

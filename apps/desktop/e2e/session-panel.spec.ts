@@ -14,10 +14,56 @@ test('review a worktree artifact from the same panel in Terminal and Overview', 
   try {
     const repo = gitRepo(daemon, 'widgets');
     const session = await startScriptSession(daemon, { cwd: repo, title: 'Export' });
-    writeFileSync(join(repo, 'design.md'), '# Export design\n');
+    writeFileSync(
+      join(repo, 'design.md'),
+      [
+        '# Export design',
+        'A single export job writes each report to a **new file** before publishing it.',
+        '## Output format',
+        '| Field | Type |\n| --- | --- |\n| Account | String |\n| Total | Decimal |',
+        '## Write the report',
+        'The writer streams rows in batches to keep memory usage low.',
+        '```ts\nawait exportRows({ format: "csv", batchSize: 500 });\n```',
+        '## Recovery',
+        'Retry interrupted jobs from the last checkpoint.',
+      ].join('\n\n'),
+    );
     const agent = await agentScript(daemon, session.id);
     try {
       await agent.call('add_artifact', { kind: 'file', title: 'Export design', path: 'design.md' });
+      await agent.call('report_status', {
+        summary:
+          'The export design is ready for review. The next step is to verify recovery after interrupted writes.',
+        phases: [
+          {
+            title: 'Prepare the CSV export',
+            state: 'doing',
+            links: [
+              'design.md',
+              'src/export.ts',
+              'src/checkpoints.ts',
+              'tests/export-recovery.test.ts',
+              'docs/streaming.md',
+              'https://github.com/acme/widgets/pull/42',
+              'https://github.com/acme/catalog/pull/17',
+              'https://github.com/acme/widgets/issues/35',
+              'https://example.com/format',
+            ],
+            items: [
+              { title: 'Write the export design', state: 'done', links: ['design.md'] },
+              {
+                title: 'Check interrupted writes',
+                state: 'doing',
+                links: ['tests/export-recovery.test.ts', 'tests/streaming.test.ts'],
+              },
+            ],
+          },
+        ],
+      });
+      await agent.call('show_artifacts', {
+        artifacts: ['design.md'],
+        note: 'Please check the recovery section.',
+      });
     } finally {
       await agent.close();
     }
@@ -31,18 +77,38 @@ test('review a worktree artifact from the same panel in Terminal and Overview', 
       await expect(page.getByRole('region', { name: 'Summary' })).toBeVisible();
       await expect(link).toBeVisible();
       expect(await link.boundingBox()).toEqual(bounds);
+      const overviewFiles = page.getByRole('group', { name: 'Files' }).first();
+      await page.setViewportSize({ width: 2000, height: 900 });
+      await expect(overviewFiles.getByRole('link', { name: 'streaming.md' })).toBeVisible();
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await expect(overviewFiles.getByRole('button', { name: /Show more/ })).toBeVisible();
       await link.click();
-      await expect(page.getByRole('tab', { name: 'Changes', selected: true })).toBeVisible();
-      await expect(page.getByRole('button', { name: /design\.md/ })).toHaveAttribute(
-        'aria-current',
-        'true',
-      );
-      await expect(page.getByRole('tablist', { name: 'Side column' })).toBeHidden();
+      await expect(page.getByRole('heading', { name: 'Export design' })).toBeVisible();
+      await page.setViewportSize({ width: 720, height: 540 });
+      await page.getByRole('button', { name: 'Recovery' }).click();
+      await expect(page.getByRole('heading', { name: 'Recovery' })).toBeFocused();
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await expect(page.getByRole('region', { name: 'design.md' })).toBeVisible();
       await page.keyboard.press('Shift+Backspace');
       await expect(page.getByRole('tab', { name: 'Overview', selected: true })).toBeVisible();
       await expect(link).toBeFocused();
       await page.getByRole('tab', { name: 'Terminal' }).click();
       await expect(link).toBeVisible();
+      await expect(page.getByText('Opened', { exact: true })).toBeVisible();
+      await page.getByRole('tab', { name: /Phases/ }).click();
+      const files = page.getByRole('group', { name: 'Files' }).first();
+      await files.getByRole('button', { name: /Show more/ }).click();
+      const shared = files.getByRole('link', { name: 'design.md' });
+      await shared.click();
+      await expect(page.getByRole('heading', { name: 'Export design' })).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(shared).toBeFocused();
+      await expect(files.getByRole('button', { name: 'Show less' })).toBeVisible();
+      await files.getByRole('button', { name: 'Show less' }).click();
+      await expect(files.getByRole('link', { name: 'streaming.md' })).toBeHidden();
+      await shared.click();
+      await page.getByRole('button', { name: /Close file/ }).click();
+      await expect(shared).toBeFocused();
     } finally {
       await app.close();
     }

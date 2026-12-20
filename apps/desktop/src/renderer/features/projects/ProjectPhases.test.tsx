@@ -124,7 +124,7 @@ describe('ProjectPhases', () => {
     render(<ProjectPhases view={view} sessionId="s1" phases={[phase]} />);
     const row = within(stepRow('Export command')).getByText('Wire the click').closest('li')!;
     expect(row).toHaveTextContent('Waits for the command flags.');
-    expect(within(row).getByRole('link', { name: '#7' })).toHaveAttribute('href', pr);
+    expect(within(row).getByRole('link', { name: /#7$/ })).toHaveAttribute('href', pr);
   });
 
   it('keeps a phase outside the plan open when another one shows above it', async () => {
