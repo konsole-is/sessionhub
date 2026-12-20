@@ -3257,11 +3257,13 @@ describe('daemon over its socket', () => {
           expect(daemon.sessions.get(session.id).state).toBe('working');
           return;
         }
+        expect(await answer()).toBe(false);
         expect(daemon.sessions.get(session.id)).toMatchObject({
           state: 'needs_you',
           attention: 'Wants to run Read',
-          attentionKind: 'permission',
         });
+        await send('PermissionRequest', 'Read');
+        expect(await answer()).toBe(true);
         await send('PostToolUse', 'Read');
         expect(daemon.sessions.get(session.id).state).toBe('working');
       },

@@ -703,6 +703,22 @@ describe('ClaudeAdapter', () => {
     },
   );
 
+  it('matches an ID-less result against the saved question text even when the request had an ID', () => {
+    const { store, adapter } = setup();
+    const env = { sessionEnv: 'hosted' };
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'working' }));
+    const ask = (question: string) => ({
+      tool_name: 'AskUserQuestion',
+      tool_input: { questions: [{ question }] },
+    });
+    adapter.handle(hook('PreToolUse', { ...ask('First?'), tool_use_id: 'q' }, env));
+    const restarted = setup(store).adapter;
+    restarted.handle(hook('PostToolUse', ask('Other?'), { ...env, at: 1100 }), true, true);
+    expect(store.getSession('hosted')!.state).toBe('needs_you');
+    restarted.handle(hook('PostToolUse', ask('First?'), { ...env, at: 1200 }), true, true);
+    expect(store.getSession('hosted')!.state).toBe('working');
+  });
+
   it('treats a question and its permission hook as one anonymous call', () => {
     const { store, adapter } = setup();
     const env = { sessionEnv: 'hosted' };

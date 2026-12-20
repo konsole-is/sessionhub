@@ -42,6 +42,8 @@ type Payload = z.infer<typeof payloadSchema>;
 
 interface PendingTool {
   at: number;
+  questionId?: string;
+  needsFreshDialog?: boolean;
   answered?: boolean;
   displayed?: boolean;
   requestKeys?: string[];
@@ -534,7 +536,7 @@ export class ClaudeAdapter {
         if (this.stale) break;
         // AskUserQuestion waits for the owner's answer, so the session does not work.
         if (question) {
-          this.requestTool(session, toolId, event, requestKey, question, null);
+          this.requestTool(session, toolId, event, requestKey, question, null, { questionId });
         } else if (this.canResumeOnToolStart(session.id, toolId, payload.tool_name)) {
           this.setState(session, 'working');
         }
@@ -552,7 +554,7 @@ export class ClaudeAdapter {
       case 'PermissionRequest': {
         if (this.stale) break;
         if (question) {
-          this.requestTool(session, toolId, event, requestKey, question, null);
+          this.requestTool(session, toolId, event, requestKey, question, null, { questionId });
           break;
         }
         if (codex && this.codexAnswersItself(session, payload)) break;
@@ -563,7 +565,7 @@ export class ClaudeAdapter {
           requestKey,
           `Wants to run ${describeTool(payload.tool_name, payload.tool_input)}`,
           'permission',
-          payload.tool_name,
+          { toolName: payload.tool_name },
         );
         break;
       }
@@ -572,15 +574,9 @@ export class ClaudeAdapter {
           const attention = truncate(payload.message ?? 'Asks for permission', 160);
           const pending = this.pendingTools.get(session.id);
           if (callId && !pending?.has(callId) && this.live(session)) {
-            this.requestTool(
-              session,
-              callId,
-              event,
-              requestKey,
-              attention,
-              'permission',
-              payload.tool_name,
-            );
+            this.requestTool(session, callId, event, requestKey, attention, 'permission', {
+              toolName: payload.tool_name,
+            });
             break;
           }
           if (pending && this.live(session)) {
@@ -592,7 +588,10 @@ export class ClaudeAdapter {
                   : !payload.tool_name || tool.toolName === payload.tool_name),
             );
             const displayed = matches.length === 1 ? matches[0]![1] : undefined;
-            if (displayed) displayed.answered = false;
+            if (displayed) {
+              displayed.answered = false;
+              displayed.needsFreshDialog = false;
+            }
             for (const tool of pending.values()) tool.displayed = tool === displayed;
           }
           this.needsYou(session, attention, event.at);
@@ -713,6 +712,8 @@ export class ClaudeAdapter {
   recordPermissionAnswer(session: SessionRecord, allow: boolean): boolean {
     const pending = this.pendingTools.get(session.id);
     if (!pending) return false;
+    for (const tool of pending.values())
+      if (tool.attentionKind === 'permission') tool.needsFreshDialog = true;
     const displayed = [...pending].find(([, tool]) => tool.displayed);
     if (!displayed) return pending.size > 0;
     const [id, request] = displayed;
@@ -743,7 +744,7 @@ export class ClaudeAdapter {
     requestKey: string,
     attention: string,
     attentionKind: 'permission' | null,
-    toolName?: string,
+    { toolName, questionId }: { toolName?: string; questionId?: string | null },
   ): void {
     const pending = this.pendingTools.get(session.id) ?? new Map<string | null, PendingTool>();
     const previous = pending.get(toolId);
@@ -754,6 +755,7 @@ export class ClaudeAdapter {
     for (const tool of pending.values()) tool.displayed = false;
     pending.set(toolId, {
       at: event.at,
+      questionId: questionId === 'question' ? previous?.questionId : (questionId ?? undefined),
       displayed: true,
       requestKeys:
         sameCall && previous.requestKeys ? [...previous.requestKeys, requestKey] : [requestKey],
@@ -799,9 +801,9 @@ export class ClaudeAdapter {
           ([id, tool]) => id === 'question' || tool.attentionKind === null,
         );
         if (questions.length !== 1) return;
-        const [id] = questions[0]!;
+        const [id, candidate] = questions[0]!;
         if (id?.startsWith('tool:') && toolId?.startsWith('tool:')) return;
-        if (id?.startsWith('question:') && questionId !== 'question') return;
+        if (questionId !== 'question' && (candidate.questionId ?? id) !== questionId) return;
         toolId = id;
       }
     }
@@ -821,10 +823,10 @@ export class ClaudeAdapter {
     }
     const remaining = tools.find((tool) => tool.displayed) ?? tools.at(-1);
     if (remaining?.attention && this.live(session)) {
-      remaining.displayed = true;
+      remaining.displayed = !remaining.needsFreshDialog;
       this.store.updateSession(session.id, {
         attention: remaining.attention,
-        attentionKind: remaining.attentionKind ?? null,
+        attentionKind: remaining.needsFreshDialog ? null : (remaining.attentionKind ?? null),
       });
     }
   }
