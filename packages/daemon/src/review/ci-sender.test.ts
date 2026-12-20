@@ -294,7 +294,10 @@ describe('CiSender', () => {
   });
 
   it('drops a result for a session whose agent does not report its turns', async () => {
-    const { store, sender, settle, typed } = await setup([5], { agent: 'gemini' });
+    const { store, sender, settle, typed } = await setup([5], {
+      agent: 'gemini',
+      hooksSeen: false,
+    });
     await settle({ 5: ciRead(failing) });
     await sender.run();
     expect(typed()).toBe('');

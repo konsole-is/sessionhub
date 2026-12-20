@@ -51,6 +51,10 @@ const turnRuns = (session: SessionRecord) =>
   session.state === 'starting' ||
   (session.state === 'needs_you' && session.attentionKind === 'permission');
 
+function supportsCi(sessions: SessionService, session: SessionRecord): boolean {
+  return sessions.isCodexSession(session) || sessions.tracksTurns(session.id);
+}
+
 export interface CiSenderOptions {
   store: Store;
   reviews: ReviewService;
@@ -169,11 +173,10 @@ export class CiSender {
         // A newer result makes the logs of older commits useless, whether it is sent or not.
         this.removeLogs(sessionId, entry.ref, entry.result.commit);
         const action =
-          session && !isReviewSession(store, sessionId)
+          session && supportsCi(sessions, session) && !isReviewSession(store, sessionId)
             ? ciDelivery(session, entry.result.outcome, settings.sendWhen)
             : 'drop';
-        if (action === 'drop' || (action === 'send' && !sessions.tracksTurns(sessionId)))
-          store.setCiResultStatus(entry.key, 'dropped', entry.record);
+        if (action === 'drop') store.setCiResultStatus(entry.key, 'dropped', entry.record);
         else if (viaHook) prepare.push(entry);
         else if (action === 'send' && !session!.outside && sessions.agentRunning(sessionId))
           send.push(entry);
@@ -201,8 +204,7 @@ export class CiSender {
       const session = store.getSession(sessionId);
       if (!session || session.outside || isReviewSession(store, sessionId)) return 'drop';
       if (session.state === 'ended' || session.state === 'archived') return 'drop';
-      if (awaitingAgent(session)) return 'keep';
-      if (!sessions.tracksTurns(sessionId)) return 'drop';
+      if (!supportsCi(sessions, session)) return 'drop';
       // The state of a held session is not final yet.
       if (this.held.has(sessionId)) return 'keep';
       return ciDelivery(session, 'passed', config().reviews.sendWhen);
