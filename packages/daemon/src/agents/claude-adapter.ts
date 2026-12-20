@@ -623,20 +623,22 @@ export class ClaudeAdapter {
       if (!delayed && !ids.includes(hookId)) ids.push(hookId);
       const boundary = turnBoundary || endsTurn;
       const tools = current?.state === 'needs_you' && this.pendingTools.get(session.id);
-      const beforeRollback = saved?.beforeRollback?.filter(([time]) => time >= at) ?? [];
+      const beforeRollback =
+        saved?.beforeRollback?.filter(([time]) => !boundary || time >= event.at) ?? [];
       let toolHooks = saved?.toolHooks ?? [];
       if (saved && at < saved.at) {
         beforeRollback.push([saved.at, saved.ids]);
         for (const [time, id] of toolHooks) {
-          if (time >= at && time !== saved.at) beforeRollback.push([time, [id]]);
+          if (time >= at && (time !== saved.at || !saved.ids.includes(id)))
+            beforeRollback.push([time, [id]]);
         }
         toolHooks = [];
         if (saved.boundaryAt !== undefined) saved.boundaryAt = Math.min(saved.boundaryAt, at);
         if (saved.noticeAt !== undefined) saved.noticeAt = Math.min(saved.noticeAt, at);
         if (tools) for (const tool of tools.values()) tool.at = Math.min(tool.at, at);
       }
-      if (boundary) toolHooks = delayed ? toolHooks.filter(([time]) => time >= event.at) : [];
-      if (request || event.event === 'PostToolUse') toolHooks.push([event.at, hookId]);
+      if (turnBoundary) toolHooks = delayed ? toolHooks.filter(([time]) => time >= event.at) : [];
+      if (endsTurn || request || event.event === 'PostToolUse') toolHooks.push([event.at, hookId]);
       this.store.setValue(
         turnKey,
         JSON.stringify({

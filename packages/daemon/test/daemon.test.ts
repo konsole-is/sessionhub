@@ -2725,6 +2725,35 @@ describe('daemon over its socket', () => {
     );
 
     it.each([
+      ['Stop', 500, false, 1],
+      ['Stop', 500, true, 1],
+      ['Stop', 450, true, 0],
+      ['PermissionRequest', 300, false, 1],
+      ['PermissionRequest', 300, true, 1],
+      ['PermissionRequest', 250, true, 0],
+    ] as const)(
+      'checks a replayed %s at %i after a Stop, background result and clock rollback (caught up: %s)',
+      async (event, at, caughtUp, count) => {
+        const { hook, messages } = await recover(
+          'working',
+          'claude',
+          [{ event, at, toolId: event === 'PermissionRequest' ? 'edit' : undefined }],
+          {},
+          [
+            { event: 'PermissionRequest', at: 300, toolId: 'edit' },
+            { event: 'PostToolUse', at: 400, toolId: 'edit' },
+            { event: 'Stop', at: 500 },
+            { event: 'PostToolUse', at: 600, toolId: 'background' },
+            { event: 'UserPromptSubmit', at: 100 },
+            ...(caughtUp ? [{ event: 'PostToolUse', at: 700, toolId: 'new' }] : []),
+          ],
+        );
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(count);
+      },
+    );
+
+    it.each([
       ['edit', 400, 1],
       [undefined, 400, 1],
       ['edit', 200, 0],
