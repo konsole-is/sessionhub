@@ -357,13 +357,8 @@ export class ClaudeAdapter {
         if (codex && payload.prompt) payload.prompt = codexTask(payload.prompt);
         const commentId = payload.prompt ? commentIdOf(payload.prompt) : null;
         this.turnComments.set(session.id, { commentId, at: event.at });
-        if (payload.prompt && isFromOwner(payload.prompt)) {
+        if (payload.prompt && isFromOwner(payload.prompt))
           this.store.addOwnerMessage(session.id, truncate(payload.prompt, 160), event.at);
-          // A replayed message from before the request does not end it.
-          const asked = this.store.artifactRequest(session.id);
-          if (asked && (!spooled || event.at >= asked.at))
-            this.store.endArtifactRequest(session.id, asked.id);
-        }
         break;
       }
       case 'PreToolUse': {

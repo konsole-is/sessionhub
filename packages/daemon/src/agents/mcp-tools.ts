@@ -762,7 +762,7 @@ export class McpTools {
     const ids = new Set(args.artifacts.map((name) => find(name)!.id));
     this.store.setArtifactRequest(session.id, [...ids], args.note ?? null);
     this.notifier.changed('overview', session.id);
-    return 'The owner sees the artifacts marked, until their next message.';
+    return 'The artifacts stay marked until the owner marks the request as read or you replace it.';
   }
 
   private replyToComment(
