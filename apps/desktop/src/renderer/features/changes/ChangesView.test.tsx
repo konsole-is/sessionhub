@@ -232,6 +232,65 @@ describe('ChangesView', () => {
     expect(screen.queryByRole('button', { name: 'Open externally' })).toBeNull();
   });
 
+  it.each([
+    ['archive.bin', 'modified', '\0data'],
+    ['large.txt', 'added', 'x'.repeat(1_000_001)],
+    ['huge.txt', 'added', null],
+  ] as const)(
+    'offers external access for %s when its diff has no preview',
+    async (path, status, content) => {
+      installBridge({
+        'changes.get': () =>
+          changesView({
+            workspaces: [
+              workspace({
+                changes: [change([changeFile({ path })])],
+                diff: [diffFile({ path, status, binary: true, hunks: [] })],
+              }),
+            ],
+          }),
+        'files.read': () => {
+          if (content === null) throw new RpcError(path + ' is too large to show', 'too_large');
+          return { content };
+        },
+      });
+      const open = vi.spyOn(window.sessionhub!, 'openPath');
+      renderWithQueries(<ChangesView sessionId="s1" focus={{ path, nonce: 1 }} />);
+      await userEvent.click(await screen.findByRole('button', { name: 'Open externally' }));
+      expect(open).toHaveBeenCalledWith('/work/widgets-api/' + path);
+    },
+  );
+
+  it.each(['guide.txt', 'retry.go'])(
+    'waits for Changes to be visible before scrolling %s once',
+    async (path) => {
+      let load!: (value: { content: string }) => void;
+      installBridge({
+        'changes.get': () => changesView(),
+        'files.read': () =>
+          new Promise((resolve) => {
+            load = resolve;
+          }),
+      });
+      const show = (visible: boolean) => (
+        <ChangesView sessionId="s1" visible={visible} focus={{ path, line: 20, nonce: 1 }} />
+      );
+      const { rerender } = renderWithQueries(show(true));
+      await waitFor(() => expect(load).toBeDefined());
+      rerender(show(false));
+      await act(async () => load({ content: fileContent }));
+      await frames();
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      rerender(show(true));
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+      expect((scrollIntoView.mock.contexts[0] as HTMLElement).getAttribute('data-line')).toBe('20');
+      rerender(show(false));
+      rerender(show(true));
+      await frames();
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    },
+  );
+
   describe('a file request with a line', () => {
     const show = (line: number | undefined) => {
       installBridge({

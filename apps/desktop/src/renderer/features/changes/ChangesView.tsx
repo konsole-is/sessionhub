@@ -8,20 +8,18 @@ import type {
   Thread,
   Workspace,
 } from '@sessionhub/protocol';
-import { bridge } from '../../api/bridge.ts';
 import { keys, useChanges, useFile } from '../../api/queries.ts';
-import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { WidthResizer, useStoredWidth, type WidthBounds } from '../../components/WidthResizer.tsx';
 import { basename } from '../../components/format.ts';
 import { useParts } from '../../keys/useParts.ts';
 import { FileNav, type FileRef } from './FileNav.tsx';
-import { FileView, TestFileView, type ViewMode } from './FileView.tsx';
+import { FileFallback, FileView, TestFileView, type ViewMode } from './FileView.tsx';
 import { findFocusedThread, type ThreadFocus } from './focus.ts';
 import { ThreadBlock } from './ThreadBlock.tsx';
 import { fileKey, noThreads, ViewerContext } from './threads.ts';
 import styles from './Changes.module.css';
-import { isWindowsPath, pathBelow, RpcError } from '@sessionhub/protocol';
+import { isWindowsPath, pathBelow } from '@sessionhub/protocol';
 
 interface Located {
   workspace: Workspace;
@@ -114,11 +112,6 @@ const FILE_LIST_WIDTH: WidthBounds = { min: 200, max: 640, default: 300 };
 const FILE_LIST_WIDTH_KEY = 'sessionhub.changesFileListWidth';
 
 function PreviewText({ text, line }: { text: string; line: number | undefined }) {
-  const target = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    target.current?.scrollIntoView({ block: 'center' });
-  }, [line]);
-
   if (!line || line < 1) return text;
   let start = 0;
   for (let n = 1; n < line; n++) {
@@ -131,9 +124,7 @@ function PreviewText({ text, line }: { text: string; line: number | undefined })
   return (
     <>
       {text.slice(0, start)}
-      <span ref={target} data-line={line}>
-        {text.slice(start, end)}
-      </span>
+      <span data-line={line}>{text.slice(start, end)}</span>
       {text.slice(end)}
     </>
   );
@@ -151,19 +142,14 @@ function FilePreview({
   line: number | undefined;
 }) {
   const { data, error } = useFile(workspace.sessionId, workspace.root, path, visible);
-  const tooLarge =
-    error instanceof RpcError &&
-    (error.code === 'too_large' ||
-      (error.code === 'invalid' && error.message === `${path} is too large to show`));
-  if (error && !tooLarge) return <ErrorText error={error.message} />;
-  if (tooLarge || data?.includes('\0')) {
+  if (error || data?.includes('\0')) {
     return (
-      <div>
-        <p className={styles.muted}>{error?.message ?? 'This binary file has no text preview.'}</p>
-        <Button size="sm" onClick={() => void bridge().openPath(`${workspace.root}/${path}`)}>
-          Open externally
-        </Button>
-      </div>
+      <FileFallback
+        root={workspace.root}
+        path={path}
+        error={error}
+        message="This binary file has no text preview."
+      />
     );
   }
   if (data == null) return null;
@@ -196,9 +182,9 @@ export function ChangesView({
   const [testPath, setTestPath] = useState<string | null>(null);
   const [focusedThread, setFocusedThread] = useState<number | null>(null);
   const [handledFocus, setHandledFocus] = useState<number | null>(null);
-  const [scrollTarget, setScrollTarget] = useState<{ threadId: number } | { line: number } | null>(
-    null,
-  );
+  const [scrollTarget, setScrollTarget] = useState<
+    { threadId: number } | { line: number; preview: boolean } | null
+  >(null);
   const mainScroller = useRef<HTMLDivElement>(null);
   // Shift and an arrow move between the file list and the parts of the open file.
   const layout = useRef<HTMLDivElement>(null);
@@ -225,7 +211,7 @@ export function ChangesView({
       setSelected({ ...file, preview: focus });
       setTestPath(null);
       setFocusedThread(null);
-      setScrollTarget(changed && focus.line !== undefined ? { line: focus.line } : null);
+      setScrollTarget(focus.line !== undefined ? { line: focus.line, preview: !changed } : null);
     } else if (thread) {
       // A changed test file opens on its own, with its diff. A test that did not change opens
       // in full from the code file that it tests.
@@ -246,7 +232,7 @@ export function ChangesView({
   }, [handledFocus, onFocusHandled]);
 
   useEffect(() => {
-    if (!scrollTarget) return;
+    if (!visible || !scrollTarget) return;
     let frame = 0;
     let tries = 0;
     const attempt = () => {
@@ -263,7 +249,7 @@ export function ChangesView({
           : mainScroller.current?.querySelector(`[data-line="${scrollTarget.line}"]`);
       if (element) element.scrollIntoView({ block: 'center' });
       // A line that the diff hides shows in the whole file, which loads and then scrolls.
-      if (!element && 'line' in scrollTarget && mode === 'diff') {
+      if (!element && 'line' in scrollTarget && !scrollTarget.preview && mode === 'diff') {
         setMode('file');
         return;
       }
@@ -274,7 +260,7 @@ export function ChangesView({
     };
     frame = requestAnimationFrame(attempt);
     return () => cancelAnimationFrame(frame);
-  }, [scrollTarget, queryClient, mode]);
+  }, [scrollTarget, queryClient, mode, visible]);
 
   if (!view) return error ? <p className={styles.empty}>{error.message}</p> : null;
 
