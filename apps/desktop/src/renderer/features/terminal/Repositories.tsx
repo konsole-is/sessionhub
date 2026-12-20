@@ -54,30 +54,38 @@ function Source({
   id,
   showSession,
   open,
-}: Navigation & { items: HostItem[]; title: string; id: string }) {
+  grouped,
+}: Navigation & { items: HostItem[]; title: string; id: string; grouped: boolean }) {
   const [expanded, setExpanded] = useState(false);
+  const collapsible = grouped && items.length > 1;
   return (
-    <>
-      <div className={styles.line}>
-        {showSession ? (
+    <div
+      className={grouped ? styles.line : undefined}
+      onFocus={() => {
+        if (!collapsible) setExpanded(true);
+      }}
+      onBlur={(event) => {
+        if (!collapsible && !event.currentTarget.contains(event.relatedTarget)) setExpanded(false);
+      }}
+    >
+      {grouped &&
+        (showSession ? (
           <button className={styles.title} title={title} onClick={() => showSession(id)}>
             {title}
           </button>
         ) : (
           <span className={styles.title}>{title}</span>
-        )}
-        {items.length === 1 ? (
-          <Item compact item={items[0]!} open={open} />
-        ) : (
-          <button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-            {counts(items)} {expanded ? '▾' : '▸'}
-          </button>
-        )}
-      </div>
-      {expanded &&
-        items.length > 1 &&
-        items.map((item) => <Item key={item.key} item={item} open={open} />)}
-    </>
+        ))}
+      {collapsible && (
+        <button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {counts(items)} {expanded ? '▾' : '▸'}
+        </button>
+      )}
+      {(!collapsible || expanded) &&
+        items.map((item) => (
+          <Item key={item.key} item={item} compact={grouped && !collapsible} open={open} />
+        ))}
+    </div>
   );
 }
 
@@ -138,10 +146,11 @@ export function Repositories({
                 const id = group.sessionId;
                 const title =
                   titles.get(id) ?? (id === sessionId ? 'This session' : 'No linked session');
-                if (multiple && filter === 'all')
+                if (filter === 'all')
                   return (
                     <Source
                       key={id}
+                      grouped={multiple}
                       id={id}
                       title={title}
                       items={group.items}

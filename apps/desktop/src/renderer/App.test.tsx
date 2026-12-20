@@ -2649,6 +2649,48 @@ describe('session repositories', () => {
     expect(screen.getByRole('link', { name: pr.title })).toHaveAttribute('href', item.url);
   });
 
+  it('keeps a focused parent item visible when the first child item arrives', async () => {
+    const items = [prItem(1), prItem(2)];
+    const { client } = setup([session()], {
+      'overview.get': () => overviewOf({ artifacts: [] }),
+      'git.get': () => ({ items, hosts: [], threads: [] }),
+    });
+    await userEvent.click(await screen.findByRole('tab', { name: 'Repositories' }));
+    const row = screen.getByRole('button', { name: /PR #1/ });
+    act(() => row.focus());
+    act(() =>
+      client.setQueryData(keys.git('s1'), {
+        items: [...items, issueItem(3, { ownerSessionId: 'child', sessionIds: ['child'] })],
+        hosts: [],
+        threads: [],
+      }),
+    );
+    await screen.findByRole('button', { name: /Issue #3/ });
+    expect(row).toHaveFocus();
+    await userEvent.keyboard('{ArrowDown}');
+    expect(screen.getByRole('button', { name: /PR #2/ })).toHaveFocus();
+  });
+
+  it('retains the review required badge even without unresolved threads', async () => {
+    const item = prItem(7);
+    setup([session()], {
+      'overview.get': () =>
+        overviewOf({
+          artifacts: [
+            {
+              ...pr,
+              url: item.url,
+              pr: { ...pr.pr!, unresolvedThreads: 0, reviewDecision: 'review_required' },
+            },
+          ],
+        }),
+      'git.get': () => ({ items: [item], hosts: [], threads: [] }),
+    });
+    await screen.findByRole('tab', { name: 'Repositories' });
+    await userEvent.click(screen.getByRole('tab', { name: /Artifacts/ }));
+    expect(screen.getByText('Review required')).toBeVisible();
+  });
+
   it('keeps a tracked PR with failed checks available in Artifacts', async () => {
     const item = prItem(7);
     const status = {

@@ -20,7 +20,6 @@ import { Icon } from '../../components/Icon.tsx';
 import { useFocusZone, useZones } from '../../keys/FocusZones.tsx';
 import { useParts } from '../../keys/useParts.ts';
 import { Overview } from '../overview/Overview.tsx';
-import { prBadges } from '../overview/artifacts.ts';
 import type { ArtifactFocus } from '../overview/Artifacts.tsx';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { isTextField, shellTabStep } from '../../shortcuts.ts';
@@ -321,8 +320,10 @@ export function TerminalView({
         !(a.kind === 'pr' || a.kind === 'issue') ||
         !a.url ||
         !tracked.has(a.url) ||
-        (a.pr &&
-          prBadges(a.pr).some((badge) => badge.tone === 'attention' || badge.tone === 'danger')) ||
+        a.pr?.unresolvedThreads ||
+        a.pr?.checks.failed ||
+        a.pr?.reviewDecision === 'changes_requested' ||
+        a.pr?.reviewDecision === 'review_required' ||
         overview.data?.artifactRequest?.artifactIds.includes(a.id),
     ) ?? [];
   const sides = sidesOf({

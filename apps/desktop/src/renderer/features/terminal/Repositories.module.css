@@ -43,6 +43,7 @@
 }
 .line {
   flex-wrap: wrap;
+  row-gap: 0;
 }
 .line code {
   color: var(--text);
@@ -53,7 +54,7 @@
   align-items: center;
   gap: var(--space-1);
 }
-.line .item {
+.line .item:nth-child(2):last-child {
   width: auto;
 }
 .title {
