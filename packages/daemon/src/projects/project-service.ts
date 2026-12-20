@@ -98,8 +98,8 @@ export class ProjectService {
     }
   }
 
-  discussionEnded(sessionId: string) {
-    this.discussions.end(sessionId);
+  discussionEnded(sessionId: string, stopped = false) {
+    this.discussions.end(sessionId, stopped);
   }
 
   async stop() {
@@ -308,7 +308,7 @@ export class ProjectService {
    * changes before this returns, and the promise settles when the answers are sent.
    */
   sessionArchived(sessionId: string): Promise<void> {
-    this.discussionEnded(sessionId);
+    this.discussionEnded(sessionId, true);
     const projectId = this.store.projectOfSession(sessionId);
     if (projectId === null) return Promise.resolve();
     return this.tellDropped(this.leave(projectId, sessionId));
@@ -371,6 +371,7 @@ export class ProjectService {
       throw new RpcError('Only the owner can delete this project.', 'not_owner');
     const pending = this.store.pendingChanges(projectId);
     this.store.deleteProject(projectId);
+    this.discussions.forget(projectId);
     await this.mirror?.remove(projectId);
     for (const id of sessionIds) {
       this.changed.delete(id);

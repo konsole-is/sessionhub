@@ -574,6 +574,10 @@ export class Daemon {
         this.handledHooks.delete(this.handledHooks.values().next().value!);
     }
     const session = this.claude.handle(event, spooled, recovering);
+    if (session && (event.event === 'Interrupt' || (spooled && event.event === 'Stop')))
+      this.projects.discussionEnded(session.id);
+    if (session && event.event === 'SessionEnd' && session.state === 'ended')
+      this.projects.discussionEnded(session.id, true);
     if (session && spooled && event.event === 'SessionStart') {
       const shell = this.sessions.agentShellPid(session.id);
       if (recovering || shell === null || !event.ancestors.includes(shell)) return session;

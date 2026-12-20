@@ -9,6 +9,7 @@ import {
 import { describe, expect, it } from 'vitest';
 import { applyDesignCommand } from './design-rules.ts';
 import { reconcileDesignPlan } from './design-plan.ts';
+import { DesignReader } from './design-reader.ts';
 
 const view: ProjectView = {
   project: {
@@ -167,6 +168,82 @@ describe('first design', () => {
 });
 
 describe('review', () => {
+  it('requires an amendment when the proposal keeps part of the old decision', () => {
+    const { design, proposal } = pending();
+    const initial = applyDesignCommand(view, design, accept, owner).design;
+    const partial = {
+      ...proposal,
+      sections: [{ ...proposal.sections[0]!, body: 'Paused', baseRevision: 2 }],
+    };
+    expect(() =>
+      applyDesignCommand(
+        view,
+        initial,
+        { kind: 'propose', proposal: { ...partial, replaces: '001' } },
+        author,
+      ),
+    ).toThrow(/amend/i);
+    const draft = applyDesignCommand(
+      view,
+      initial,
+      { kind: 'propose', proposal: { ...partial, amends: '001' } },
+      author,
+    );
+    expect(draft.design.decisions[1]?.affected).toEqual(['guide']);
+  });
+
+  it('asks for a fresh section review if directly linked and inherited steps swap owners', () => {
+    const { design } = pending();
+    const swapped = structuredClone(view);
+    swapped.steps[0]!.sessionId = 'guide';
+    swapped.steps[1]!.sessionId = 'controller';
+    expect(() => applyDesignCommand(swapped, design, accept, owner)).toThrow(
+      expect.objectContaining({ code: 'stale' }),
+    );
+    const unrelated = structuredClone(view);
+    unrelated.steps[2]!.sessionId = 'planning';
+    expect(applyDesignCommand(unrelated, design, accept, owner).alerts.guide?.stepIds).toEqual([
+      '2',
+    ]);
+  });
+
+  it('keeps approval and new relationships off a superseded revision', () => {
+    const { design, proposal } = pending();
+    const initial = applyDesignCommand(view, design, accept, owner).design;
+    const next = {
+      ...proposal,
+      sections: [{ ...proposal.sections[0]!, body: 'Paused', baseRevision: 2 }],
+    };
+    const draft = applyDesignCommand(view, initial, { kind: 'propose', proposal: next }, author);
+    const revised = applyDesignCommand(
+      view,
+      draft.design,
+      {
+        kind: 'revise',
+        decisionId: '002',
+        revision: 1,
+        proposal: { ...next, amends: '001' },
+      },
+      author,
+    );
+    const approved = applyDesignCommand(
+      view,
+      revised.design,
+      { ...accept, decisionId: '002', revision: 2 },
+      owner,
+    );
+    const reader = new DesignReader({ ...view, design: approved.design });
+    expect(reader.decision('002')).toMatchObject({ status: 'accepted', related: [{ id: '001' }] });
+    const previous = reader.decision('002', 1);
+    expect(previous).toMatchObject({
+      status: 'superseded',
+      revision: 1,
+      currentRevision: 2,
+      related: [],
+    });
+    expect(previous).not.toHaveProperty('outcome');
+  });
+
   it('keeps pending edits private to review and matches direct and inherited links', () => {
     const { design, proposal } = published();
     const result = applyDesignCommand(view, design, { kind: 'propose', proposal }, author);

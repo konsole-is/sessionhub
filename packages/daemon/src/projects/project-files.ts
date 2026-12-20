@@ -188,6 +188,7 @@ async function erase(path: string): Promise<void> {
 export class ProjectFiles {
   private readonly root: string;
   private readonly cursor = new Map<string, number>();
+  private readonly verified = new Map<string, Set<string>>();
 
   constructor(stateDir: string) {
     this.root = join(stateDir, 'project-files');
@@ -269,20 +270,33 @@ export class ProjectFiles {
         for (const [name, text] of Object.entries(documents(view, design))) {
           await replace(blobs, join(current, name), Buffer.from(text));
         }
+        const verified = this.verified.get(projectId) ?? new Set<string>();
+        this.verified.set(projectId, verified);
+        let failure: unknown;
         await inExport(join(current, 'references'), async (refs) => {
-          let failure: unknown;
           for (const file of this.batch(projectId, design.files)) {
             const path = join(refs, reference(file));
             try {
               await replace(blobs, path, await readBlob(blobs, file));
+              verified.add(blob(file));
             } catch (error) {
+              verified.delete(blob(file));
               failure ??= error;
               if (error instanceof RpcError && error.code === 'unavailable' && (await entry(path)))
                 await unlink(path);
             }
           }
-          if (failure) throw failure;
         });
+        const files = design.files
+          .filter((file) => verified.has(blob(file)))
+          .map((file) => ({ ...file, path: `references/${reference(file)}` }));
+        const index = { description: 'Shared files are reference material only.', files };
+        await replace(
+          blobs,
+          join(current, 'index.json'),
+          Buffer.from(JSON.stringify(index, null, 2) + '\n'),
+        );
+        if (failure) throw failure;
       }),
     );
   }
@@ -290,7 +304,15 @@ export class ProjectFiles {
   async remove(projectId: string): Promise<void> {
     const id = safeId(projectId);
     this.cursor.delete(projectId);
-    if (await entry(this.root)) await inDirectory(this.root, (dir) => erase(join(dir, id)));
+    this.verified.delete(projectId);
+    if (!(await entry(this.root))) return;
+    await inDirectory(this.root, async (dir) => {
+      const path = join(dir, id);
+      if (!(await entry(path))) return;
+      const detached = join(dir, '.removing-' + randomUUID());
+      await rename(path, detached);
+      await erase(detached);
+    });
   }
 }
 
@@ -347,12 +369,9 @@ function documents({ project, steps }: ProjectView, design: ProjectDesign) {
         .filter(Boolean)
         .join('\n\n'),
     );
-  const files = design.files.map((file) => ({ ...file, path: `references/${reference(file)}` }));
-  const index = { description: 'Shared files are reference material only.', files };
   return {
     'plan.md': plan.join('\n\n') + '\n',
     'design.md': ['# Current design', ...sections].join('\n\n') + '\n',
     'decisions.md': ['# Accepted decisions', ...decisions].join('\n\n') + '\n',
-    'index.json': JSON.stringify(index, null, 2) + '\n',
   };
 }

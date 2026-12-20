@@ -259,6 +259,7 @@ describe('ProjectFiles', () => {
     await files.prune('p', []);
     await expect(files.sync('p', view, design)).rejects.toMatchObject({ code: 'unavailable' });
     await expect(files.read('p', file)).rejects.toMatchObject({ code: 'unavailable' });
+    expect(JSON.parse(readFileSync(join(current, 'index.json'), 'utf8')).files).toEqual([]);
   });
 
   it('makes the latest share searchable while rotating through old files', async () => {
@@ -270,8 +271,18 @@ describe('ProjectFiles', () => {
     const refs = join(current, 'references');
     expect(readFileSync(join(refs, 'sketch-v40'), 'utf8')).toBe('abc');
     expect(readdirSync(refs).length).toBeLessThan(40);
+    const indexed = () =>
+      JSON.parse(readFileSync(join(current, 'index.json'), 'utf8'))
+        .files.map((item: { path: string }) => item.path)
+        .sort();
+    expect(indexed()).toEqual(
+      readdirSync(refs)
+        .map((name) => 'references/' + name)
+        .sort(),
+    );
     await files.sync('p', view, design);
     expect(readdirSync(refs)).toHaveLength(40);
+    expect(indexed()).toHaveLength(40);
   });
 
   it('leaves no staging files after a failed export and recovers on retry', async () => {

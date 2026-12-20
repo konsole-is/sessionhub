@@ -30,6 +30,7 @@ export class DiscussionAgent {
   private readonly sessions: SessionService;
   private readonly fail: (projectId: string, decisionId: string, commentId: string) => void;
   private readonly jobs = new Map<string, Promise<void>>();
+  private readonly active = new Map<string, string>();
   constructor(
     store: Store,
     sessions: SessionService,
@@ -39,17 +40,27 @@ export class DiscussionAgent {
     this.sessions = sessions;
     this.fail = fail;
   }
-  end(sessionId: string) {
-    const row = this.store.db
-      .prepare('SELECT project_id,decision_id FROM project_discussions WHERE session_id=?')
-      .get(sessionId);
-    if (!row) return;
-    const id = String(row.project_id);
-    const decision = this.store.projectDesign(id)?.decisions.find((d) => d.id === row.decision_id);
-    if (decision)
-      for (const comment of decision.comments) {
-        if (comment.agentStatus === 'pending') this.fail(id, decision.id, comment.id);
-      }
+  end(sessionId: string, stopped = false) {
+    const discussion = this.of(sessionId);
+    if (!discussion) return;
+    const { projectId, decisionId } = discussion;
+    const key = projectId + '/' + decisionId;
+    const questionId = this.active.get(key);
+    if (!questionId) return;
+    this.active.delete(key);
+    const decision = this.store
+      .projectDesign(projectId)
+      ?.decisions.find((d) => d.id === decisionId);
+    if (!decision) return;
+    const pending = decision.comments.filter((comment) => comment.agentStatus === 'pending');
+    for (const comment of pending)
+      if (stopped || comment.id === questionId) this.fail(projectId, decisionId, comment.id);
+    const next = pending.find((comment) => comment.id !== questionId);
+    if (next && !stopped) this.ask(projectId, decision, next);
+  }
+  forget(projectId: string) {
+    for (const key of this.active.keys())
+      if (key.startsWith(projectId + '/')) this.active.delete(key);
   }
   of(sessionId: string) {
     const row = this.store.db
@@ -63,9 +74,18 @@ export class DiscussionAgent {
   }
   ask(projectId: string, decision: ProjectDecision, question: DecisionComment) {
     const key = projectId + '/' + decision.id;
+    if (this.active.has(key)) return;
+    this.active.set(key, question.id);
     const run = async () => this.send(projectId, decision, question);
     const job = (this.jobs.get(key) ?? Promise.resolve()).then(run).catch(() => {
-      if (this.store.project(projectId)) this.fail(projectId, decision.id, question.id);
+      if (this.active.get(key) !== question.id) return;
+      this.active.delete(key);
+      const current = this.store
+        .projectDesign(projectId)
+        ?.decisions.find((d) => d.id === decision.id);
+      for (const comment of current?.comments ?? []) {
+        if (comment.agentStatus === 'pending') this.fail(projectId, decision.id, comment.id);
+      }
     });
     this.jobs.set(key, job);
     void job
@@ -82,7 +102,7 @@ export class DiscussionAgent {
         .projectDesign(projectId)
         ?.decisions.find((d) => d.id === decision.id)
         ?.comments.find((c) => c.id === question.id)?.agentStatus === 'pending';
-    if (!current()) return;
+    if (!current()) throw new RpcError('Question is no longer pending', 'stale');
     const existing = db
       .prepare('SELECT session_id FROM project_discussions WHERE project_id=? AND decision_id=?')
       .get(projectId, decision.id);

@@ -639,7 +639,7 @@ export class SessionService {
         attention: null,
         needsReopen: false,
       });
-      this.projects?.discussionEnded(sessionId);
+      this.projects?.discussionEnded(sessionId, true);
       this.store.addActivity(sessionId, 'Stopped', 'done');
     }
     // A stop moves a done session from the Done group to Ended, and keeps its report.
@@ -2194,7 +2194,7 @@ export class SessionService {
           endedAt: Date.now(),
           attention: null,
         });
-        this.projects?.discussionEnded(session.id);
+        this.projects?.discussionEnded(session.id, true);
         this.store.addActivity(session.id, 'Ended', 'done');
       }
       this.notifier.changed('sessions');

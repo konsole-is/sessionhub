@@ -162,17 +162,21 @@ export class DesignReader {
         : d.history.find((r) => r.revision === revision);
     if (!selected) throw new RpcError('Unknown decision revision', 'not_found');
     return {
-      ...d,
+      id: d.id,
+      kind: d.kind,
+      memberId: d.memberId,
+      sessionId: d.sessionId,
+      comments: d.comments,
+      status: selected === d ? d.status : 'superseded',
       ...selected,
       history: d.history.map((r) => ({ revision: r.revision, at: r.at })),
       currentRevision: d.revision,
       related: this.design.decisions
         .filter(
           (r) =>
-            r.proposal.amends === id ||
-            r.proposal.replaces === id ||
-            r.id === d.proposal.amends ||
-            r.id === d.proposal.replaces,
+            (selected === d && (r.proposal.amends === id || r.proposal.replaces === id)) ||
+            r.id === selected.proposal.amends ||
+            r.id === selected.proposal.replaces,
         )
         .map(choice),
     };

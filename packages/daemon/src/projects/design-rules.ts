@@ -90,6 +90,13 @@ function checkPrior(design: ProjectDesign, proposal: ReviewProposal, correction:
   if (design.decisions.some((d) => d.status === 'accepted' && d.proposal.replaces === id))
     stale(`Decision ${id}`);
   if (
+    proposal.replaces &&
+    prior.after.sections.some(
+      (section) => !proposal.sections.some((edit) => edit.sectionId === section.id),
+    )
+  )
+    invalid(`Replace all sections of decision ${id} or amend it instead.`);
+  if (
     proposal.amends &&
     prior.after.sections.length &&
     !proposal.sections.some((edit) =>
@@ -512,6 +519,23 @@ export function applyDesignCommand(
     },
     decision.id,
   );
+  const reviewed = focusedChanges(
+    decision.affected,
+    design.decisions,
+    decision,
+    changeId,
+    decision.id,
+  );
+  for (const id of new Set([...decision.affected, ...Object.keys(result.alerts)])) {
+    const expected = reviewed[id];
+    const actual = result.alerts[id];
+    if (
+      !expected ||
+      !actual ||
+      !isDeepStrictEqual(new Set(expected.stepIds), new Set(actual.stepIds))
+    )
+      stale(`Affected steps for session ${id}`);
+  }
   return save(
     { ...decision, affected: Object.keys(result.alerts) },
     {

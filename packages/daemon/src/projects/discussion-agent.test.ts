@@ -99,18 +99,28 @@ describe('decision questions', () => {
     ).toThrow(/discussion/i);
     expect(service.discussions.of('private')?.decisionId).toBe(decision.id);
     const answer = { ...comment, text: '@agent consider stored policies', replyTo: request.id };
+    service.review(id, { ...comment, text: '@agent why?' });
+    await service.discussions.stop();
+    expect(deliverToAgent).not.toHaveBeenCalled();
     service.review(id, answer, 'private');
     expect(() => service.review(id, answer, 'private')).toThrow();
     expect(() => service.review(id, { ...comment, kind: 'accept' }, 'private')).toThrow();
-    service.review(id, { ...comment, text: '@agent why?' });
+    service.discussionEnded('private');
     await service.discussions.stop();
+    expect(
+      service.get(id).design!.decisions[0]!.comments.find((c) => c.text === '@agent why?')
+        ?.agentStatus,
+    ).toBe('pending');
     expect(create).toHaveBeenCalledOnce();
     expect(deliverToAgent).toHaveBeenCalledOnce();
     service.rebuild(id);
     expect(service.get(id).design!.decisions[0]!.comments).toHaveLength(6);
     service.discussionEnded('private');
     service.start();
-    expect(service.get(id).design!.decisions[0]!.comments.at(-1)?.agentStatus).toBe('failed');
+    expect(
+      service.get(id).design!.decisions[0]!.comments.find((c) => c.text === '@agent why?')
+        ?.agentStatus,
+    ).toBe('failed');
     expect(deliverToAgent).toHaveBeenCalledOnce();
     store.db.close();
   });

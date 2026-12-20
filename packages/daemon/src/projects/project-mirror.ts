@@ -124,13 +124,13 @@ export class ProjectMirror {
       (f) => f.id === fileId && f.version === version,
     );
     if (!file) throw new RpcError('Unknown file version', 'not_found');
+    const bytes = await this.files.read(projectId, file);
+    if (!this.store.project(projectId)) throw new RpcError('Project was deleted', 'not_found');
     if (file.size > 512000)
       throw new RpcError(
         'File is too large to preview. Open the copy in the project directory.',
         'invalid',
       );
-    const bytes = await this.files.read(projectId, file);
-    if (!this.store.project(projectId)) throw new RpcError('Project was deleted', 'not_found');
     if (isUtf8(bytes) && !bytes.includes(0)) return { content: bytes.toString('utf8') };
     throw new RpcError('Only UTF-8 text files can be previewed.', 'invalid');
   }

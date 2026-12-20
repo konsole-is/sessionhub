@@ -386,7 +386,10 @@ export interface Methods {
   'projects.review': {
     params: {
       projectId: string;
-      command: DesignCommand | { kind: 'retry'; decisionId: string; commentId: string };
+      command:
+        | Extract<DesignCommand, { kind: 'accept' | 'reject' }>
+        | (Extract<DesignCommand, { kind: 'comment' }> & { replyTo?: never })
+        | { kind: 'retry'; decisionId: string; commentId: string };
     };
     result: null;
   };
