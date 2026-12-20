@@ -173,10 +173,7 @@ function SideTabs({
           hidden.unshift(sides[i]!);
         }
       }
-      if (
-        !hidden.length &&
-        (more.current === document.activeElement || menu.current?.contains(document.activeElement))
-      ) {
+      if (!hidden.length && (open || more.current === document.activeElement)) {
         focusTab.current = true;
         setOpen(false);
       }
@@ -188,7 +185,7 @@ function SideTabs({
     observer.observe(row);
     tabs.forEach((tab) => observer.observe(tab));
     return () => observer.disconnect();
-  }, [sides, side]);
+  }, [sides, side, open]);
 
   const hidden = overflow.filter((item) => item !== side && sides.includes(item));
   const expanded = open && hidden.length > 0;
@@ -243,7 +240,7 @@ function SideTabs({
             }}
             onClick={() => onSide(item)}
           >
-            {label(item)}
+            <span className={styles.tabLabel}>{label(item)}</span>
           </button>
         ))}
       </div>

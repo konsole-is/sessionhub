@@ -61,6 +61,7 @@
 }
 
 .sideBar {
+  --more-width: 38px;
   position: relative;
   flex: none;
   height: 44px;
@@ -102,6 +103,17 @@
   color: var(--text);
 }
 
+/* A saved split can shrink below the drag minimum when the window narrows. */
+.sideTabs:has([hidden]) button[aria-selected='true'] {
+  max-width: calc(100% - var(--more-width));
+}
+
+.tabLabel {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .sideTabs button::after {
   content: '';
   position: absolute;
@@ -131,7 +143,7 @@
   right: 6px;
 }
 .more > button {
-  width: 38px;
+  width: var(--more-width);
   letter-spacing: 1px;
   padding: 0;
 }

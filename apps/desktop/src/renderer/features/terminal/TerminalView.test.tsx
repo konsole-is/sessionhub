@@ -616,6 +616,22 @@ describe('TerminalView side column', () => {
     expect(await sideTab(/Artifacts/)).toHaveFocus();
   });
 
+  it('returns focus to the selected tab when the only overflow shell closes', async () => {
+    fitSideTabs(3);
+    const { openShells } = setupArtifacts([], [1]);
+    await userEvent.click(await sideTab(/Artifacts/));
+    await userEvent.click(screen.getByRole('button', { name: 'More tabs' }));
+    expect(screen.getByRole('button', { name: /Shells/ })).toHaveFocus();
+    await openShells([]);
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'More tabs' })).toBeNull());
+    expect(await sideTab(/Artifacts/)).toHaveFocus();
+    await openShells([1]);
+    expect(await screen.findByRole('button', { name: 'More tabs' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+  });
+
   it('keeps focus on the same overflow item when a new tab appears', async () => {
     fitSideTabs(2);
     const { client } = setupArtifacts([], [1]);
