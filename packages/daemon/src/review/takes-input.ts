@@ -2,11 +2,7 @@ import type { SessionRecord } from '../store/store.ts';
 
 /** A reopened conversation can appear idle before the replacement agent checks in. */
 export function awaitingAgent(session: SessionRecord): boolean {
-  return (
-    session.needsReopen ||
-    session.state === 'starting' ||
-    ((!!session.agentSessionId || session.usesCodex === true) && !session.hooksSeen)
-  );
+  return session.needsReopen || session.state === 'starting' || !session.hooksSeen;
 }
 
 /**

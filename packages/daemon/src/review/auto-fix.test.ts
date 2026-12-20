@@ -78,7 +78,7 @@ const comment = (id: string, login: string, body: string): HostComment => ({
  */
 async function setup({ read = true } = {}) {
   const store = memoryStore();
-  store.insertSession(sessionRecord({ id: 'A', cwd: '/nowhere', state: 'idle' }));
+  store.insertSession(sessionRecord({ id: 'A', cwd: '/nowhere', state: 'idle', hooksSeen: true }));
   store.insertTerminal({ id: 'term-A', sessionId: 'A', kind: 'agent', title: '', cwd: '/r' });
   store.addArtifact('A', { kind: 'pr', title: '#5', url: PR });
   const terminals = new FakeTerminals();

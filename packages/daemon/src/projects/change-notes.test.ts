@@ -65,7 +65,7 @@ describe('change notes', () => {
       ['b', 'Export (Sam)'],
       ['x', 'Elsewhere'],
     ] as const)
-      store.insertSession(sessionRecord({ id, title, state: 'working' }));
+      store.insertSession(sessionRecord({ id, title, state: 'working', hooksSeen: true }));
     projectId = projects.create({ name: 'Export' }).id;
     for (const sessionId of ['a', 'b'])
       projects.request(projectId, { kind: 'joinSession', sessionId }, app);
@@ -129,7 +129,8 @@ describe('change notes', () => {
   });
 
   describe('noteDelivery', () => {
-    const session = (patch: Partial<SessionRecord>) => sessionRecord({ id: 's', ...patch });
+    const session = (patch: Partial<SessionRecord>) =>
+      sessionRecord({ id: 's', hooksSeen: true, ...patch });
 
     it('sends to an idle or waiting session, and while a review or an overdue wait shows', () => {
       expect(noteDelivery(session({ state: 'idle' }))).toBe('send');

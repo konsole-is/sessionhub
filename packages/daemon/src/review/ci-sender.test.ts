@@ -68,7 +68,7 @@ const ciRead = (
 async function setup(numbers = [5], patch: Partial<SessionRecord> = {}) {
   const store = memoryStore();
   const cwd = mkdtempSync(join(tmpdir(), 'sessionhub-ci-sender-'));
-  store.insertSession(sessionRecord({ id: 'A', cwd, state: 'idle', ...patch }));
+  store.insertSession(sessionRecord({ id: 'A', cwd, state: 'idle', hooksSeen: true, ...patch }));
   store.insertTerminal({ id: 'term-A', sessionId: 'A', kind: 'agent', title: '', cwd });
   for (const number of numbers)
     store.addArtifact('A', { kind: 'pr', title: `#${number}`, url: url(number) });
@@ -118,7 +118,7 @@ describe('ciDelivery', () => {
   const session = (
     state: SessionRecord['state'],
     attentionKind: SessionRecord['attentionKind'] = null,
-  ) => sessionRecord({ state, attentionKind });
+  ) => sessionRecord({ state, attentionKind, hooksSeen: true });
 
   it('sends a failure to a session that takes input', () => {
     expect(ciDelivery(session('idle'), 'failed', 'idle')).toBe('send');
@@ -243,19 +243,23 @@ describe('CiSender', () => {
     },
   );
 
-  it('holds a failure when Codex has yet to report a conversation ID', async () => {
-    const { store, sender, settle, typed } = await setup([5], {
-      agent: 'codex',
-      usesCodex: true,
-      agentSessionId: null,
-    });
-    await settle({ 5: ciRead(failing) });
-    await sender.run();
-    expect(store.ciResult(key(5))?.status).toBe('due');
-    store.updateSession('A', { agentSessionId: 'fresh', hooksSeen: true });
-    await sender.run();
-    expect(typed()).toContain('CI results:');
-  });
+  it.each(['claude', 'codex'])(
+    'holds a failure when %s has yet to report a conversation ID',
+    async (agent) => {
+      const { store, sender, settle, typed } = await setup([5], {
+        agent,
+        usesCodex: agent === 'codex',
+        hooksSeen: false,
+        agentSessionId: null,
+      });
+      await settle({ 5: ciRead(failing) });
+      await sender.run();
+      expect(store.ciResult(key(5))?.status).toBe('due');
+      store.updateSession('A', { agentSessionId: 'fresh', hooksSeen: true });
+      await sender.run();
+      expect(typed()).toContain('CI results:');
+    },
+  );
 
   it('keeps a merge while Codex reconnects to a waiting session', async () => {
     const { store, sender, settle, typed } = await setup([5], {
@@ -274,7 +278,7 @@ describe('CiSender', () => {
   });
 
   it('drops a result for a session whose agent does not report its turns', async () => {
-    const { store, sender, settle, typed } = await setup([5], { agent: 'codex' });
+    const { store, sender, settle, typed } = await setup([5], { agent: 'gemini' });
     await settle({ 5: ciRead(failing) });
     await sender.run();
     expect(typed()).toBe('');

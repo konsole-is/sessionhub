@@ -337,7 +337,11 @@ export class ClaudeAdapter {
 
     switch (event.event) {
       case 'SessionStart':
-        if (session.state === 'starting' || session.state === 'ended')
+        if (
+          session.state === 'starting' ||
+          session.state === 'ended' ||
+          (!spooled && !session.outside && !session.hooksSeen && session.state === 'idle')
+        )
           this.setState(session, 'idle');
         break;
       case 'UserPromptSubmit': {
