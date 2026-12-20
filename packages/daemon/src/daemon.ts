@@ -546,8 +546,10 @@ export class Daemon {
       return { stdout: JSON.stringify({ decision: 'block', reason }) };
     } finally {
       if (this.pendingStops.get(session.id) === event) this.pendingStops.delete(session.id);
-      this.ciSender.release(session.id);
-      this.changeNotes.release(session.id);
+      if (!this.pendingStops.has(session.id)) {
+        this.ciSender.release(session.id);
+        this.changeNotes.release(session.id);
+      }
     }
   }
 

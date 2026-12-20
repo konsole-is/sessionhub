@@ -380,6 +380,29 @@ describe('daemon over its socket', () => {
       expect(await afterTool(session.id)).toBeNull();
     });
 
+    it('holds the final failure until the newer Stop can answer', async () => {
+      const { review, endTurn, stop, finish } = await reviewDuringCi();
+      await endTurn();
+      await finish();
+      const first = Promise.withResolvers<null>();
+      const second = Promise.withResolvers<null>();
+      const check = vi.spyOn(daemon['checkoutWatch'], 'check').mockReturnValueOnce(first.promise);
+      const stale = stop();
+      await waitFor(() => check.mock.calls.length === 1);
+      await review(2, 'Check the retry too.');
+      await endTurn();
+      check.mockClear().mockReturnValueOnce(second.promise);
+      const current = stop();
+      await waitFor(() => check.mock.calls.length === 1);
+      first.resolve(null);
+      expect(await stale).toBeNull();
+      const sender = daemon['ciSender'];
+      await waitFor(() => !sender['running']);
+      await sender.run();
+      second.resolve(null);
+      expect((await current)?.stdout).toContain('[sessionhub checks · acme/widgets #5 · c3]');
+    });
+
     /** Makes the CI sender give `text` to each hook, and records what each hook asked for. */
     const ciNotes = (text: string | null) => {
       const asked: Array<[string, boolean]> = [];
