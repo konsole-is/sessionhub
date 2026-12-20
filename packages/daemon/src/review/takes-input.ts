@@ -5,7 +5,7 @@ export function awaitingAgent(session: SessionRecord): boolean {
   return (
     session.needsReopen ||
     session.state === 'starting' ||
-    (!!session.agentSessionId && !session.hooksSeen)
+    ((!!session.agentSessionId || session.usesCodex === true) && !session.hooksSeen)
   );
 }
 

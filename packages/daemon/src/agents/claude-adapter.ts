@@ -303,13 +303,11 @@ export class ClaudeAdapter {
         if (!this.agentProcessRunning(session.id) && !spooled) return null;
         if (event.event !== 'SessionStart' && payload.session_id !== session.agentSessionId)
           return null;
-        if (
-          spooled &&
-          event.at <= this.startedAt() &&
-          (shell !== null || (session.state === 'starting' && event.event !== 'SessionStart'))
-        )
-          return null;
       }
+    }
+    if (!session.outside && spooled && event.at <= this.startedAt()) {
+      if (this.agentShellPid(session.id) !== null) return null;
+      if (codex && session.state === 'starting' && event.event !== 'SessionStart') return null;
     }
     const accepted = session.outside || this.fromRecordedAgent(session, event, payload, spooled);
     if (!session.outside) this.noteHookClaude(session.id, event);

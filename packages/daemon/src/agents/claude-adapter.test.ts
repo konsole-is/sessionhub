@@ -62,6 +62,21 @@ function hook(
 }
 
 describe('ClaudeAdapter', () => {
+  it('ignores a saved Claude exit once the replacement shell exists', () => {
+    const store = memoryStore();
+    const adapter = new ClaudeAdapter({
+      store,
+      notifier: quietNotifier(),
+      savedCopiesDir: tmpdir(),
+      agentProcessRunning: () => true,
+      agentShellPid: () => SHELL,
+      startedAt: () => 2000,
+    });
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'idle', agentSessionId: 'claude-1' }));
+    adapter.handle(hook('SessionEnd', {}, { sessionEnv: 'hosted' }), true);
+    expect(store.getSession('hosted')).toMatchObject({ state: 'idle', hooksSeen: false });
+  });
+
   it('registers a session that started outside sessionhub on its first hook', () => {
     const { store, adapter } = setup();
     const notes = join(realpathSync(mkdtempSync(join(tmpdir(), 'outside-'))), 'notes');

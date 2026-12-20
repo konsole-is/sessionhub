@@ -243,6 +243,20 @@ describe('CiSender', () => {
     },
   );
 
+  it('holds a failure when Codex has yet to report a conversation ID', async () => {
+    const { store, sender, settle, typed } = await setup([5], {
+      agent: 'codex',
+      usesCodex: true,
+      agentSessionId: null,
+    });
+    await settle({ 5: ciRead(failing) });
+    await sender.run();
+    expect(store.ciResult(key(5))?.status).toBe('due');
+    store.updateSession('A', { agentSessionId: 'fresh', hooksSeen: true });
+    await sender.run();
+    expect(typed()).toContain('CI results:');
+  });
+
   it('keeps a merge while Codex reconnects to a waiting session', async () => {
     const { store, sender, settle, typed } = await setup([5], {
       state: 'waiting',

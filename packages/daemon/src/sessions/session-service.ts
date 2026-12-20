@@ -1036,6 +1036,7 @@ export class SessionService {
         outside: false,
         usesCodex: codex,
         hooksSeen: false,
+        ...(!agentConfig?.resume ? { agentSessionId: null, transcriptPath: null } : {}),
         state: session.needsReopen ? session.state : 'starting',
         endedAt: null,
       });

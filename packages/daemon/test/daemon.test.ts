@@ -2319,6 +2319,29 @@ describe('daemon over its socket', () => {
     expect(activity).not.toContain('Ended');
   });
 
+  it('keeps a session that the owner stopped in Ended after a restart', async () => {
+    const { session } = await startSession();
+    await client.request('sessions.stop', { sessionId: session.id });
+    await restartDaemon();
+    expect(daemon.sessions.get(session.id)).toMatchObject({ state: 'ended', needsReopen: false });
+  });
+
+  it('resumes the other sessions when one cannot be resumed', async () => {
+    const broken = await client.request('sessions.create', { cwd: repo });
+    const session = await client.request('sessions.create', { cwd: repo });
+    // A reopen refuses an archived session.
+    daemon.store.updateSession(broken.id, { state: 'archived', needsReopen: true });
+    daemon.store.updateSession(session.id, { needsReopen: true });
+    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    await daemon.sessions.resumeAfterStart();
+    expect(stderr).toHaveBeenCalledWith(
+      expect.stringContaining(`could not resume session ${broken.id}`),
+    );
+    stderr.mockRestore();
+    expect(daemon.sessions.get(session.id)).toMatchObject({ needsReopen: false });
+    expect(daemon.sessions.get(broken.id)).toMatchObject({ needsReopen: true });
+  });
+
   it.each(['idle', 'waiting'] as const)(
     'keeps a resumed %s session out of Starting before its first hook',
     async (state) => {
@@ -2349,27 +2372,28 @@ describe('daemon over its socket', () => {
     },
   );
 
-  it('keeps a session that the owner stopped in Ended after a restart', async () => {
+  it('accepts a fresh conversation when the profile has no resume command', async () => {
     const { session } = await startSession();
-    await client.request('sessions.stop', { sessionId: session.id });
+    daemon.store.updateSession(session.id, {
+      state: 'idle',
+      agentSessionId: 'old',
+      hooksSeen: true,
+    });
     await restartDaemon();
-    expect(daemon.sessions.get(session.id)).toMatchObject({ state: 'ended', needsReopen: false });
-  });
-
-  it('resumes the other sessions when one cannot be resumed', async () => {
-    const broken = await client.request('sessions.create', { cwd: repo });
-    const session = await client.request('sessions.create', { cwd: repo });
-    // A reopen refuses an archived session.
-    daemon.store.updateSession(broken.id, { state: 'archived', needsReopen: true });
-    daemon.store.updateSession(session.id, { needsReopen: true });
-    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
-    await daemon.sessions.resumeAfterStart();
-    expect(stderr).toHaveBeenCalledWith(
-      expect.stringContaining(`could not resume session ${broken.id}`),
+    await waitFor(() => daemon.sessions.agentRunning(session.id));
+    await client.request(
+      'hooks.event',
+      hookEvent(
+        'SessionStart',
+        { session_id: 'fresh', source: 'startup' },
+        { sessionEnv: session.id },
+      ),
     );
-    stderr.mockRestore();
-    expect(daemon.sessions.get(session.id)).toMatchObject({ needsReopen: false });
-    expect(daemon.sessions.get(broken.id)).toMatchObject({ needsReopen: true });
+    expect(daemon.sessions.get(session.id)).toMatchObject({
+      state: 'idle',
+      agentSessionId: 'fresh',
+      hooksSeen: true,
+    });
   });
 
   it('refuses a second start and leaves the sessions of the running daemon alone', async () => {
