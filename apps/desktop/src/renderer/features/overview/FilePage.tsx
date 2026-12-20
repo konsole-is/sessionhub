@@ -128,9 +128,20 @@ function followFragment(article: HTMLElement, hash: string) {
       el.id === 'user-content-' + fragment ||
       el.getAttribute('name') === 'user-content-' + fragment,
   );
-  if (explicit) return goToSection(explicit);
+  if (explicit) goToSection(explicit);
+}
+
+function indexHeadings(article: HTMLElement) {
+  const headings = Array.from(article.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6'));
   const used = new Map<string, number>();
-  for (const heading of article.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6')) {
+  const prefix = 'user-content-';
+  for (const node of article.querySelectorAll('[id],[name]')) {
+    for (const id of [node.id, node.getAttribute('name')]) {
+      if (id?.startsWith(prefix)) used.set(id.slice(prefix.length), 0);
+    }
+  }
+  for (const heading of headings) {
+    if (heading.id) continue;
     const base = (heading.textContent ?? '')
       .trim()
       .toLowerCase()
@@ -139,10 +150,11 @@ function followFragment(article: HTMLElement, hash: string) {
     let slug = base;
     let suffix = used.get(base) ?? 0;
     while (used.has(slug)) slug = base + '-' + ++suffix;
-    if (slug === fragment) return goToSection(heading);
+    heading.id = prefix + slug;
     used.set(base, suffix);
     used.set(slug, 0);
   }
+  return headings;
 }
 
 export function FilePage({
@@ -170,8 +182,7 @@ export function FilePage({
     scroll.current?.focus({ preventScroll: true });
   }, []);
   useLayoutEffect(() => {
-    const headings = article.current?.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6');
-    if (headings) setSections(Array.from(headings));
+    if (article.current) setSections(indexHeadings(article.current));
   }, [data]);
   return (
     <main className={styles.reader} aria-label="File reader">

@@ -2795,6 +2795,8 @@ describe('App phase links', () => {
   );
 
   it.each([
+    ['/work/repo', 'docs/../design.md', '/work/repo/design.md'],
+    ['/work/repo', '../reports/design.md', '/work/reports/design.md'],
     ['/work/widgets-api', 'docs//draft/.././design.md', '/work/widgets-api/docs/design.md'],
     ['C:\\work\\widgets', 'c:/WORK/widgets/DOCS/./Design.md', 'C:\\work\\widgets\\docs\\design.md'],
     ['C:\\work\\widgets', '.\\docs\\draft\\..\\Design.md', 'C:\\work\\widgets\\docs\\design.md'],
@@ -2809,7 +2811,9 @@ describe('App phase links', () => {
         pr: null,
         url: null,
       };
-      const owner = session({ cwd });
+      const sibling = path.startsWith('../');
+      const root = sibling ? '/work/reports' : cwd;
+      const owner = session({ cwd, workspaces: [root] });
       setup([owner], {
         'overview.get': () => ({
           ...withLinks([{ kind: 'file', path }]),
@@ -2823,7 +2827,10 @@ describe('App phase links', () => {
             at: 1,
           },
         }),
-        'files.locate': () => [{ root: cwd, path: 'docs/design.md' }],
+        'files.locate': ({ paths }) =>
+          paths[0] === stored
+            ? [{ root, path: stored.slice(root.length + 1).replaceAll('\\', '/') }]
+            : [null],
         'files.read': () => ({ content: '# Design notes' }),
       });
       const user = userEvent.setup();
@@ -2857,7 +2864,10 @@ describe('App phase links', () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole('link', { name: 'Design' }));
     await user.click(await screen.findByRole('link', { name: 'Jump' }));
-    expect(screen.getAllByRole('heading', { name: 'Café notes' })[1]).toHaveFocus();
+    const headings = screen.getAllByRole('heading', { name: 'Café notes' });
+    expect(headings[0]).toHaveAttribute('id', 'user-content-café-notes');
+    expect(headings[1]).toHaveAttribute('id', 'user-content-café-notes-1');
+    expect(headings[1]).toHaveFocus();
     await user.click(screen.getByRole('link', { name: 'Details' }));
     expect(screen.getByRole('heading', { name: 'Details here' })).toHaveFocus();
     await user.click(screen.getByRole('link', { name: 'Missing' }));
