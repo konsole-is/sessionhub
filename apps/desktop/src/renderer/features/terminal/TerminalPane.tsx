@@ -4,6 +4,7 @@ import { Terminal, type ILink, type ILinkHandler } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { bridge, request } from '../../api/bridge.ts';
+import { dialogOrInboxOpen } from '../../components/Dialog.tsx';
 import type { Zone } from '../../keys/focus-map.ts';
 import { useFocusZone } from '../../keys/FocusZones.tsx';
 import { platform } from '../../platform.ts';
@@ -388,7 +389,7 @@ export function TerminalPane({
     });
     observer.observe(element);
     fit.fit();
-    if (focusOnOpen.current) term.focus();
+    if (focusOnOpen.current && !dialogOrInboxOpen()) term.focus();
 
     return () => {
       disposed = true;

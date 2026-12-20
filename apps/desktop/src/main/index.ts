@@ -174,6 +174,7 @@ const minimizeToPanel = new MinimizeToPanel(
 /** The session that the main window shows, as its page last said. */
 let shownSession: string | null = null;
 const alertNavigation = new AlertNavigation();
+const inboxNavigation = new AlertNavigation();
 /** Shown notifications, kept so that a click still reaches its handler. */
 const notifications = new Set<Notification>();
 
@@ -363,20 +364,15 @@ function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inb
   const inboxWindow = (sender: Electron.WebContents) =>
     (sender === mainWindow?.webContents || sender === panelWindow?.webContents) &&
     isAppPage(sender.getURL());
-  let inboxReady: Electron.WebContents | undefined;
-  let pendingInbox: Electron.WebContents | undefined;
   ipcMain.on(channels.showInbox, (event) => {
     if (event.sender !== panelWindow?.webContents || !inboxWindow(event.sender)) return;
     const target = showMain().webContents;
-    if (target === inboxReady) target.send(channels.inbox, inbox.list(), true);
-    else pendingInbox = target;
+    inboxNavigation.open(target.id, () => target.send(channels.inbox, inbox.list(), true));
   });
   ipcMain.on(channels.inbox, (event) => {
     if (!inboxWindow(event.sender)) return;
-    if (event.sender === mainWindow?.webContents) inboxReady = event.sender;
-    const open = pendingInbox === event.sender;
-    if (open) pendingInbox = undefined;
-    event.reply(channels.inbox, inbox.list(), open);
+    event.reply(channels.inbox, inbox.list());
+    if (event.sender === mainWindow?.webContents) inboxNavigation.ready(event.sender.id);
   });
   ipcMain.on(channels.mark, (event, ids, read) => {
     if (inboxWindow(event.sender) && Array.isArray(ids) && typeof read === 'boolean')
@@ -426,9 +422,13 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
   });
   app.on('web-contents-created', (_event, contents) => {
     const id = contents.id;
-    contents.once('destroyed', () => alertNavigation.closed(id));
+    contents.once('destroyed', () => {
+      alertNavigation.closed(id);
+      inboxNavigation.closed(id);
+    });
     onPageEnd(contents, () => {
       alertNavigation.reset(id);
+      inboxNavigation.reset(id);
       connection.forgetWindow(id);
       speech.forgetSender(id);
     });
