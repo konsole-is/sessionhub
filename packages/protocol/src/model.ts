@@ -420,6 +420,8 @@ export interface HostComment {
   /** The host's id of the comment. */
   id: string;
   author: HostUser;
+  /** The agent that posted this comment through Sessionhub. The host author and body stay intact. */
+  agentLabel?: string;
   /** Markdown source. */
   body: string;
   createdAt: number;

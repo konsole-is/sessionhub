@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { defaultConfig } from '@sessionhub/protocol';
@@ -12,8 +12,11 @@ import { SpeechContext, useSpeechController } from './useSpeech.tsx';
 
 vi.mock('./recorder.ts', () => ({ openRecorder: vi.fn() }));
 
-function setup() {
-  const { speech, request } = installBridge({ 'config.get': () => defaultConfig() });
+function setup(post: () => Promise<null> = async () => null) {
+  const { speech, request } = installBridge({
+    'config.get': () => defaultConfig(),
+    'git.reply': post,
+  });
   const close = vi.fn();
   vi.mocked(openRecorder).mockImplementation(async (_, level) => {
     level(0.6);
@@ -112,4 +115,41 @@ it('stops listening when a chat collapses with its draft still mounted', async (
   await s.listen();
   s.collapse();
   expect(s.close).toHaveBeenCalled();
+});
+
+it('keeps the draft unsent during dictation and lets Escape cancel the recording', async () => {
+  const s = setup();
+  const draft = screen.getByRole('textbox', { name: 'Private' });
+  await s.user.type(draft, 'Keep this');
+  await s.listen();
+  await s.user.click(draft);
+  await s.user.keyboard('{Enter}{Escape}');
+  expect(s.send).not.toHaveBeenCalled();
+  expect(s.close).toHaveBeenCalled();
+  expect(draft).toHaveValue('Keep this');
+});
+
+it('blocks dictation only in the pending Git comment and restores it for later edits', async () => {
+  let finish!: () => void;
+  const pending = new Promise<null>((resolve) => {
+    finish = () => resolve(null);
+  });
+  const s = setup(() => pending);
+  await s.user.click(screen.getByRole('button', { name: 'Comment on GitHub' }));
+  const draft = screen.getByRole('textbox', { name: 'Comment on GitHub' });
+  const controls = within(draft.closest<HTMLElement>('[data-composer]')!);
+  const mic = () => controls.getByRole('button', { name: 'Start listening' });
+  await s.user.type(draft, 'First{Enter}');
+  expect(mic()).toBeDisabled();
+  expect(screen.getAllByRole('button', { name: 'Start listening' })[0]).toBeEnabled();
+  await s.user.type(draft, ' next');
+  await act(async () => {
+    finish();
+    await pending;
+  });
+  expect(mic()).toBeEnabled();
+  await s.listen(1);
+  await s.stop();
+  s.finish();
+  expect(draft).toHaveValue('First next hello');
 });

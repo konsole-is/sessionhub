@@ -676,6 +676,29 @@ describe('ReviewService.postReply', () => {
     return addMessageId(store, { threadId, author: 'you', authorName: 'You', body: 'Because.' });
   }
 
+  it('identifies agent replies by GitHub id even when someone copies the prefix', async () => {
+    const { store, github, release, postOnGithub } = withThread();
+    await github.poll(true);
+    const threadId = store.threadsOf('s')[0]!.id;
+    const messageId = addMessageId(store, {
+      threadId,
+      author: 'agent',
+      authorName: 'codex',
+      body: 'Done.',
+    });
+    const post = github.postReply(messageId);
+    await new Promise((resolve) => setImmediate(resolve));
+    release();
+    await post;
+    postOnGithub({ id: 'C2', body: '[Codex] Done.' });
+    await github.poll(true);
+    const comments = () => github.gitView('s').items[0]!.pullRequest!.threads[0]!.comments;
+    expect(comments().at(-1)).toMatchObject({ agentLabel: 'Codex', author: { login: 'octocat' } });
+    postOnGithub({ id: 'C3', body: '[Codex] Done.' });
+    await github.poll(true);
+    expect(comments().at(-1)).not.toHaveProperty('agentLabel');
+  });
+
   it('posts a message once when it is posted twice at the same time', async () => {
     const { store, github, mutations, release } = withThread();
     const messageId = await ownMessage(store, github);

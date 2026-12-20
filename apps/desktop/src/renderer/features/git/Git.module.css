@@ -172,7 +172,7 @@
 }
 
 .count[data-kind='waiting'] {
-  background: var(--danger);
+  background: var(--attention);
   color: var(--bg);
 }
 
@@ -461,77 +461,20 @@
   margin-bottom: var(--space-3);
 }
 
-.conversation {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  margin: 0 0 var(--space-3);
-  padding: 0;
-  list-style: none;
-}
-
-.entry {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-}
-
-.entry:focus-visible {
-  outline: none;
-  border-color: var(--border-strong);
-  background: var(--surface);
-}
-
-.entryHead {
-  flex-wrap: wrap;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.entryTitle {
-  overflow-wrap: anywhere;
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  color: var(--text-soft);
-}
-
-.firstComment p,
-.replyComment p {
-  margin: 0;
-}
-
-.replyComment {
-  margin-left: var(--space-5);
-  padding-left: var(--space-3);
-  border-left: 2px solid var(--border);
-}
-
-.entryActions:empty {
-  display: none;
-}
-
 .entryActions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
 }
 
-.chat,
-.onHost {
+.chat {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-}
 
-.chat {
-  border-color: var(--border);
   background: var(--surface);
 }
 
