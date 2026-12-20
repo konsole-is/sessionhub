@@ -18,7 +18,15 @@ function buttonState(view: SpeechView): ButtonState {
   }
 }
 
-export function MicButton({ target, shortcut }: { target: SpeechTarget; shortcut?: string }) {
+export function MicButton({
+  target,
+  shortcut,
+  disabled = false,
+}: {
+  target: SpeechTarget;
+  shortcut?: string;
+  disabled?: boolean;
+}) {
   const speech = useSpeech();
   if (!speech) return null;
   const state = speech.target === target ? buttonState(speech.view) : 'idle';
@@ -31,7 +39,7 @@ export function MicButton({ target, shortcut }: { target: SpeechTarget; shortcut
   return (
     <IconButton
       label={label}
-      disabled={busy && (otherDraft || state === 'transcribing')}
+      disabled={disabled || (busy && (otherDraft || state === 'transcribing'))}
       title={shortcut ? `${label} (${shortcut})` : label}
       aria-pressed={open}
       data-state={state}

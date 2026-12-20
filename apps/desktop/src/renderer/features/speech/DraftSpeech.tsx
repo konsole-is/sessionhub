@@ -9,9 +9,11 @@ import styles from './Speech.module.css';
 export function DraftSpeech({
   field,
   cancelClassName,
+  disabled = false,
   onBusy,
 }: {
   cancelClassName?: string;
+  disabled?: boolean;
   onBusy?: (busy: boolean) => void;
   field: RefObject<HTMLTextAreaElement | null>;
 }) {
@@ -55,7 +57,7 @@ export function DraftSpeech({
         </button>
       )}
       <SpeechOverlay target={insert} />
-      <MicButton target={insert} />
+      <MicButton disabled={disabled} target={insert} />
     </span>
   );
 }

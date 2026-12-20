@@ -114,7 +114,12 @@ export function Composer({
         />
         <div className={styles.tools}>
           {active && (
-            <DraftSpeech cancelClassName={styles.cancel!} field={field} onBusy={busyChanged} />
+            <DraftSpeech
+              disabled={sending}
+              cancelClassName={styles.cancel!}
+              field={field}
+              onBusy={busyChanged}
+            />
           )}
           <button
             type="button"
