@@ -656,6 +656,10 @@ export class Daemon {
         await this.reviews.updateDescription(key, body, expectedBody);
         return null;
       },
+      'git.resolveDiscussion': ({ key, ref }) => {
+        this.reviews.resolveDiscussion(key, ref);
+        return null;
+      },
       'git.markRead': ({ key, ids }) => {
         this.reviews.markRead(key, ids);
         return null;

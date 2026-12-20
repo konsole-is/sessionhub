@@ -1,4 +1,5 @@
 import { useRef, useState, type KeyboardEvent } from 'react';
+import { DraftSpeech } from '../../features/speech/DraftSpeech.tsx';
 import { Icon } from '../Icon.tsx';
 import styles from './Chat.module.css';
 
@@ -33,6 +34,7 @@ export function Composer({
   value,
   onChange,
 }: ComposerProps) {
+  const field = useRef<HTMLTextAreaElement>(null);
   const [own, setOwn] = useState('');
   const text = value ?? own;
   // The text as typed last, read when a send that started with older text ends.
@@ -74,6 +76,7 @@ export function Composer({
     <div className={styles.composer}>
       <div className={styles.field}>
         <textarea
+          ref={field}
           rows={1}
           value={text}
           placeholder={placeholder}
@@ -82,6 +85,7 @@ export function Composer({
           onChange={(event) => setText(event.target.value)}
           onKeyDown={onKeyDown}
         />
+        <DraftSpeech field={field} />
         <button
           type="button"
           className={styles.send}

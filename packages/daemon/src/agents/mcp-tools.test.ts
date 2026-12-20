@@ -298,6 +298,44 @@ describe('McpTools.call', () => {
     });
   });
 
+  it('keeps a private answer off the host even when the thread has a fix in progress', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    const threadId = store.createThread({
+      sessionId: 'a',
+      root: '/r',
+      path: 'a.go',
+      fromLine: 1,
+      toLine: 1,
+      host: {
+        host: 'github',
+        hostName: 'GitHub',
+        prUrl: 'https://github.com/acme/widgets/pull/2',
+        threadId: 'T1',
+        outdated: false,
+      },
+    });
+    store.updateThread(threadId, { fix: true });
+    const messageId = store.addMessage({
+      threadId,
+      author: 'you',
+      authorName: 'You',
+      body: 'Why?',
+    });
+    expect(
+      await tools.call(caller, 'reply_to_comment', {
+        comment_id: -messageId,
+        text: 'Just an explanation.',
+        resolved: true,
+      }),
+    ).toBe('Reply recorded.');
+    expect(store.getThread(threadId)).toMatchObject({
+      resolved: false,
+      fix: true,
+      messages: [{ body: 'Why?' }, { body: 'Just an explanation.', postedToHost: false }],
+    });
+  });
+
   it('refuses a reply to a comment of another session', async () => {
     const { store, tools } = setup();
     store.insertSession(sessionRecord({ id: 'a' }));
@@ -737,6 +775,14 @@ describe('McpTools read_status', () => {
     const later = await tools.call(caller, 'report_status', { summary: 'Two', phases: [] });
     expect(later).toBe('Status recorded.');
   });
+});
+
+it('explains private replies even to agents without the installed skill', () => {
+  for (const instructions of [serverInstructions, SKILL_MARKDOWN]) {
+    expect(instructions).toMatch(/negative comment id means a private discussion/i);
+    expect(instructions).toContain('Keep the minus sign');
+    expect(instructions).toContain('Do not change code');
+  }
 });
 
 describe('guidance on session worktrees', () => {

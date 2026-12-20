@@ -216,7 +216,8 @@ describe('the migration of the heads of private threads', () => {
         ALTER TABLE activity DROP COLUMN kind;
         ALTER TABLE sessions DROP COLUMN uses_codex;
         DROP TABLE artifact_requests;
-        PRAGMA user_version = ${version - 7};`,
+        ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions;
+        PRAGMA user_version = ${version - 8};`,
       );
       store.db.close();
       const migrated = new Store(openDatabase(file));
@@ -228,4 +229,35 @@ describe('the migration of the heads of private threads', () => {
       rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
+});
+
+it('keeps only pending questions as open discussions across an upgrade and restart', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'sessionhub-db-'));
+  try {
+    const file = join(folder, 'db.sqlite');
+    const old = new Store(openDatabase(file));
+    const { user_version: version } = old.db.prepare('PRAGMA user_version').get() as {
+      user_version: number;
+    };
+    old.db.exec(
+      `ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions; PRAGMA user_version = ${version - 1};`,
+    );
+    old.db
+      .prepare('INSERT INTO host_items (key,detail) VALUES (?,?)')
+      .run('pr', JSON.stringify({ threads: [{ id: 'thread', comments: [{ id: 'last' }] }] }));
+    for (const ref of ['pending', 'closed', 'thread'])
+      old.setHostQuestion('pr', ref, 'Proceed?', 10);
+    old.markHostItemRead('pr', ['closed', 'last'], 11);
+    old.db.close();
+    const upgraded = new Store(openDatabase(file));
+    expect(upgraded.discussions('pr')).toEqual(new Map([['pending', 10]]));
+    upgraded.clearHostQuestion('pr', 'pending');
+    upgraded.db.close();
+    const restarted = new Store(openDatabase(file));
+    expect(restarted.hasDiscussion('pr', 'pending')).toBe(true);
+    expect(restarted.hostQuestions().size).toBe(0);
+    restarted.db.close();
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });

@@ -1165,6 +1165,96 @@ describe('collectTranscriptReplies', () => {
     expect(collectTranscriptReplies(store, codex)).toBe(0);
   });
 
+  it.each(['private', 'fix'])(
+    'collects both terminal answers once when the %s answer arrives first',
+    (first) => {
+      const { store, session, threads, write, last } = setupThreads(1);
+      const id = threads[0]!;
+      store.updateThread(id, { fix: true });
+      const privateId = store.addMessage({
+        threadId: id,
+        author: 'you',
+        authorName: 'You',
+        body: 'Why?',
+        privateReplyPending: true,
+        at: Date.parse('2026-12-13T10:00:40Z'),
+      });
+      for (const comment of first === 'private' ? [-privateId, id] : [id, -privateId]) {
+        const body = comment < 0 ? 'Private answer' : 'Fix report';
+        write([
+          user('10:01:00', `[sessionhub comment ${comment} · f0.go line 1]\nQuestion`),
+          agent('10:02:00', body),
+        ]);
+        expect(collectTranscriptReplies(store, session)).toBe(1);
+        expect(last(id).body).toBe(body);
+        expect(collectTranscriptReplies(store, session)).toBe(0);
+      }
+      expect(store.requestsAwaitingAgent(session.id)).toEqual([]);
+    },
+  );
+
+  it('recovers the host revision seen by a fix request even when a later edit predates the prompt', () => {
+    const { store, session, threads, write, last } = setupThreads(1);
+    const threadId = threads[0]!;
+    const host = { threadId, author: 'host' as const, authorName: 'Erin' };
+    const original = store.addMessage({
+      ...host,
+      body: 'Rename it.',
+      at: Date.parse('2026-12-13T10:00:31Z'),
+    });
+    store.addMessage({
+      threadId,
+      author: 'you',
+      authorName: 'You',
+      body: 'Fix it.',
+      at: Date.parse('2026-12-13T10:00:50Z'),
+    });
+    store.addMessage({ ...host, body: 'Delete it.', at: Date.parse('2026-12-13T10:00:40Z') });
+    write([
+      user('10:01:00', `[sessionhub comment ${threadId} · review]\nFix it.`),
+      agent('10:02:00', 'Renamed.'),
+    ]);
+    expect(collectTranscriptReplies(store, session)).toBe(1);
+    expect(last(threadId)).toMatchObject({ body: 'Renamed.', quoteId: original });
+  });
+
+  it('matches a private prompt to the original thread in the transcript', () => {
+    const { store, session, threads, write, last } = setupThreads(1);
+    const id = threads[0]!;
+    const request = store.addMessage({
+      threadId: id,
+      author: 'you',
+      authorName: 'You',
+      body: 'Why?',
+      privateReplyPending: true,
+      at: Date.parse('2026-12-13T10:00:40Z'),
+    });
+    const other = store.addMessage({
+      threadId: id,
+      author: 'you',
+      authorName: 'You',
+      body: 'How?',
+      privateReplyPending: true,
+      at: Date.parse('2026-12-13T10:01:10Z'),
+    });
+    store.addMessage({
+      threadId: id,
+      author: 'agent',
+      authorName: 'Claude',
+      body: 'Fixed.',
+      at: Date.parse('2026-12-13T10:01:30Z'),
+    });
+    store.updateThread(id, { resolved: true });
+    write([
+      user('10:01:00', `[sessionhub comment -${request} · f0.go line 1]\nWhy?`),
+      agent('10:02:00', 'An explanation.'),
+    ]);
+    expect(collectTranscriptReplies(store, session)).toBe(1);
+    expect(last(id)).toMatchObject({ body: 'An explanation.', fromTranscript: true });
+    expect(store.requestsAwaitingAgent(session.id).map((m) => m.id)).toEqual([other]);
+    expect(collectTranscriptReplies(store, session)).toBe(0);
+  });
+
   it('adds the agent answer to the comment that the turn answered, marked as from the transcript', () => {
     const { store, session, threads, write, last } = setupThreads(1);
     const id = threads[0]!;
@@ -1235,6 +1325,8 @@ describe('collectTranscriptReplies', () => {
     adapter.handle(hook('Stop', {}, { sessionEnv: 'hosted' }));
     expect(changed).toHaveBeenCalledWith('changes', 'hosted');
     expect(changed).toHaveBeenCalledWith('changes', 'parent');
+    expect(changed).toHaveBeenCalledWith('git', 'hosted');
+    expect(changed).toHaveBeenCalledWith('git', 'parent');
   });
 
   it('skips text that Claude Code adds itself when it looks for the last prompt', () => {

@@ -6,6 +6,9 @@
  */
 export const SKILL_NAME = 'sessionhub';
 
+export const PRIVATE_COMMENT_RULE =
+  'A negative comment id means a private discussion. Keep the minus sign when you answer with reply_to_comment. Do not change code, push, post or resolve anything in response. Only the owner can close the discussion.';
+
 export const SKILL_MARKDOWN = `---
 name: sessionhub
 description: Use when you call a sessionhub MCP tool (read_status, report_status, explain_changes, link_tests, report_coverage, add_artifact, show_artifacts, reply_to_comment, ask_owner, propose_review_comments, spawn_session, send_to_session, declare_workspace, name_session, end_turn), when a message starts with [sessionhub comment N ...] or [sessionhub message from session ...], when you invite the owner to try previews or review work in a sessionhub session, or before you push a branch whose name starts with session/.
@@ -96,6 +99,10 @@ Call it when a piece of work is done, before you say it is done.
 
 ## Comments from the owner
 
+${PRIVATE_COMMENT_RULE}
+
+For a positive comment id, follow these steps.
+
 A message that starts with \`[sessionhub comment N · path lines A-B]\` is a review
 comment on those lines.
 
@@ -107,9 +114,8 @@ comment on those lines.
 
 Review feedback from a pull request or issue comes the same way. When such feedback
 needs the owner's decision, do not change code for it: call \`ask_owner\` with comment
-id N and your question. The owner answers in the Git tab. When the question no longer
-needs an answer, withdraw it: call \`reply_to_comment\` with the same id and \`resolved\`
-true. Before you merge a pull request, look at the questions that you asked about it.
+id N and your question. The owner answers in the Git tab.
+Before you merge a pull request, look at the questions that you asked about it.
 
 ## propose_review_comments
 

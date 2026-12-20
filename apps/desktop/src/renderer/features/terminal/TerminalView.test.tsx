@@ -967,7 +967,8 @@ describe('TerminalView speech', () => {
       <SpeechContext
         value={{
           view: { phase: 'error', message: 'The text was not sent.' },
-          sessionId: 's1',
+          target: 's1',
+          cancelDraft: vi.fn(),
           talk: vi.fn(() => true),
           dismiss: vi.fn(),
         }}
