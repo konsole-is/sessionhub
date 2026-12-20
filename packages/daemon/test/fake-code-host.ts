@@ -9,7 +9,7 @@ import {
   type ItemRef,
   type PullRequestForReview,
   type PullRequestRef,
-  type PullRequestState,
+  type PullRequestHead,
   type SubmitReviewInput,
 } from '../src/hosts/code-host.ts';
 import { toIssueSnapshot, type IssueNode } from '../src/hosts/github/issues.ts';
@@ -51,14 +51,19 @@ export class FakeCodeHost implements CodeHost {
   }
   /** The pull requests that each `pullRequestStates` call asked for. */
   readonly stateReads: PullRequestRef[][] = [];
-  async pullRequestStates(refs: PullRequestRef[]): Promise<Map<string, PullRequestState>> {
+  async pullRequestStates(refs: PullRequestRef[]): Promise<Map<string, PullRequestHead>> {
     this.stateReads.push(refs);
     if (this.fail) throw this.fail;
     return new Map(
       refs.flatMap((ref) => {
         const read = this.answer({ ...ref, kind: 'pr' });
         return typeof read === 'object' && 'status' in read
-          ? [[itemKey(ref), read.status.state] as const]
+          ? [
+              [
+                itemKey(ref),
+                { state: read.status.state, headRefOid: read.status.headRefOid },
+              ] as const,
+            ]
           : [];
       }),
     );

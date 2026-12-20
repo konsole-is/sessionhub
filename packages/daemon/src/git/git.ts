@@ -606,10 +606,10 @@ function mirrorEnv(mirror: string, extra: NodeJS.ProcessEnv = {}): NodeJS.Proces
 }
 
 /** An environment in which git also reads the objects of the mirror folder `objects`. */
-function withObjects(objects: string): NodeJS.ProcessEnv {
+function withObjects(objects: string, env = gitEnv()): NodeJS.ProcessEnv {
   // Git splits the variable at colons unless the entry is quoted.
   const quoted = `"${objects.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
-  return gitEnv({ GIT_ALTERNATE_OBJECT_DIRECTORIES: quoted });
+  return { ...env, GIT_ALTERNATE_OBJECT_DIRECTORIES: quoted };
 }
 
 /** The tip of `branch` in `mirror`, or null when no fetch put the branch there. */
@@ -660,9 +660,29 @@ export async function fetchBranch(
   const url = urls[0]!;
   const mirror = mirrorFor(mirrors, slug);
   if (!mirror || matchFetchUrl(url)?.slug !== slug.toLowerCase()) return 'skipped';
+  return queueMirrorFetch(mirror, () => fetchIntoMirror(mirrors, mirror, url, branch));
+}
+
+async function queueMirrorFetch(
+  mirror: string,
+  fetch: () => Promise<FetchResult>,
+): Promise<FetchResult> {
   if ((backoff.get(mirror)?.until ?? 0) > Date.now()) return 'failed';
-  const run = (mirrorQueues.get(mirror) ?? Promise.resolve()).then(() =>
-    fetchIntoMirror(mirrors, mirror, url, branch),
+  const run = (mirrorQueues.get(mirror) ?? Promise.resolve()).then(
+    async (): Promise<FetchResult> => {
+      if ((backoff.get(mirror)?.until ?? 0) > Date.now()) return 'failed';
+      try {
+        const result = await fetch();
+        if (result === 'fetched') backoff.delete(mirror);
+        return result;
+      } catch (error) {
+        if (error instanceof GitTimeout) {
+          const wait = Math.min((backoff.get(mirror)?.wait ?? FIRST_BACKOFF / 2) * 2, MAX_BACKOFF);
+          backoff.set(mirror, { until: Date.now() + wait, wait });
+        }
+        return 'failed';
+      }
+    },
   );
   mirrorQueues.set(mirror, run);
   try {
@@ -722,7 +742,7 @@ async function fetchWithOwnConfig(
   gitDir: string,
   env: NodeJS.ProcessEnv,
   refspecs: string[],
-  options: { timeout: number; filter?: string; allowFile?: boolean },
+  options: { timeout: number; filter?: string; allowFile?: boolean; blobs?: string[] },
 ): Promise<void> {
   const configuredSsh = await git(gitDir, ['config', '--get', 'core.sshCommand'], undefined, env)
     .then((out) => out.trim())
@@ -755,11 +775,16 @@ async function fetchWithOwnConfig(
       '--no-tags',
       '--no-recurse-submodules',
       ...(options.filter ? [`--filter=${options.filter}`] : []),
+      ...(options.blobs ? ['--stdin', '--no-write-fetch-head'] : []),
       'origin',
       ...refspecs,
     ],
     gitDir,
-    { env, timeout: options.timeout },
+    {
+      env,
+      timeout: options.timeout,
+      ...(options.blobs ? { input: options.blobs.join('\n') + '\n' } : {}),
+    },
   );
 }
 
@@ -774,44 +799,64 @@ async function fetchIntoMirror(
   url: string,
   branch: string,
 ): Promise<FetchResult> {
-  // A fetch that waited behind one that timed out does not run either.
-  if ((backoff.get(mirror)?.until ?? 0) > Date.now()) return 'failed';
-  try {
-    makePrivateDir(mirrors);
-    mkdirSync(dirname(mirror), { recursive: true, mode: 0o700 });
-    // A second init only completes what a first one left undone.
-    await git(mirrors, ['init', '-q', '--bare', '--template=', '--object-format=sha1', mirror]);
-    // Only this daemon writes here, and fetches into one mirror wait in turn.
-    removeLeftovers(mirror);
-    const env = mirrorEnv(mirror, { GIT_TERMINAL_PROMPT: '0' });
-    const config = async (key: string, value: string) =>
-      git(mirror, ['config', key, value], undefined, env);
-    // The Changes view reads only commits and trees of the mirror, so blobs stay remote.
-    await config('core.repositoryformatversion', '1');
-    await config('extensions.partialClone', 'origin');
-    await config('remote.origin.url', url);
-    await config('remote.origin.promisor', 'true');
-    await config('remote.origin.partialclonefilter', 'blob:none');
-    const first = (await mirroredTip(mirror, branch)) === null;
-    await fetchWithOwnConfig(mirror, env, [branchRefspec(branch)], {
-      timeout: first ? 10 * 60_000 : 60_000,
-      filter: 'blob:none',
+  makePrivateDir(mirrors);
+  mkdirSync(dirname(mirror), { recursive: true, mode: 0o700 });
+  // A second init only completes what a first one left undone.
+  await git(mirrors, ['init', '-q', '--bare', '--template=', '--object-format=sha1', mirror]);
+  // Only this daemon writes here, and fetches into one mirror wait in turn.
+  removeLeftovers(mirror);
+  const env = mirrorEnv(mirror, { GIT_TERMINAL_PROMPT: '0' });
+  const config = async (key: string, value: string) =>
+    git(mirror, ['config', key, value], undefined, env);
+  // The branch fetch leaves file contents remote. Done can request individual blobs.
+  await config('core.repositoryformatversion', '1');
+  await config('extensions.partialClone', 'origin');
+  await config('remote.origin.url', url);
+  await config('remote.origin.promisor', 'true');
+  await config('remote.origin.partialclonefilter', 'blob:none');
+  const first = (await mirroredTip(mirror, branch)) === null;
+  await fetchWithOwnConfig(mirror, env, [branchRefspec(branch)], {
+    timeout: first ? 10 * 60_000 : 60_000,
+    filter: 'blob:none',
+  });
+  await git(mirror, ['-c', 'gc.autoDetach=false', 'gc', '--auto', '--quiet'], undefined, env).catch(
+    () => {},
+  );
+  return 'fetched';
+}
+
+async function fetchMissingBlobs(
+  root: string,
+  mirror: string,
+  hashes: string[],
+  env: NodeJS.ProcessEnv,
+) {
+  await queueMirrorFetch(mirror, async () => {
+    const checked = await runGit(
+      [...NO_REPO_COMMANDS, 'cat-file', '--batch-check=%(objectname)'],
+      root,
+      {
+        env,
+        input: [...new Set(hashes)].join('\n') + '\n',
+      },
+    );
+    const blobs = checked.split('\n').flatMap((line) => {
+      const match = /^([0-9a-f]{40}) missing$/.exec(line);
+      return match ? [match[1]!] : [];
     });
-    backoff.delete(mirror);
-    await git(
+    if (!blobs.length) return 'skipped';
+    const fetchEnv = mirrorEnv(mirror, { GIT_TERMINAL_PROMPT: '0' });
+    const origin = await tryGit(
       mirror,
-      ['-c', 'gc.autoDetach=false', 'gc', '--auto', '--quiet'],
-      undefined,
-      env,
-    ).catch(() => {});
+      ['config', '--local', '--get-all', 'remote.origin.url'],
+      fetchEnv,
+    );
+    const repo = origin && matchFetchUrl(origin);
+    if (!repo || mirrorFor(dirname(dirname(mirror)), repo.slug) !== mirror) return 'skipped';
+    removeLeftovers(mirror);
+    await fetchWithOwnConfig(mirror, fetchEnv, [], { timeout: 20000, blobs });
     return 'fetched';
-  } catch (error) {
-    if (error instanceof GitTimeout) {
-      const wait = Math.min((backoff.get(mirror)?.wait ?? FIRST_BACKOFF / 2) * 2, MAX_BACKOFF);
-      backoff.set(mirror, { until: Date.now() + wait, wait });
-    }
-    return 'failed';
-  }
+  });
 }
 
 export interface LandedCandidate {
@@ -820,15 +865,40 @@ export interface LandedCandidate {
   status: string;
 }
 
+async function treeEntries(
+  cwd: string,
+  revision: string,
+  paths: string[],
+  env?: NodeJS.ProcessEnv,
+) {
+  const hashes = new Map<string, string>();
+  const modes = new Map<string, string>();
+  for (let index = 0; index < paths.length; index += 500) {
+    const entries = await gitEntries(
+      cwd,
+      ['--literal-pathspecs', 'ls-tree', '-z', revision, '--', ...paths.slice(index, index + 500)],
+      env,
+    );
+    if (entries === null) throw new Error('Cannot read the tree of ' + revision);
+    for (const entry of entries) {
+      const tab = entry.indexOf('\t');
+      const [mode, type, hash] = entry.slice(0, tab).split(' ');
+      if (type === 'tree') continue;
+      if (tab > 0 && hash) hashes.set(entry.slice(tab + 1), hash);
+      if (tab > 0 && mode) modes.set(entry.slice(tab + 1), mode);
+    }
+  }
+
+  return { hashes, modes };
+}
+
 /**
- * The changed files whose state in the working tree `ref` already has: the same content,
- * or, for a deleted file, no file. This finds work that reached the base branch in another
- * way, such as a squash merge of an earlier pull request. With `since`, a file also counts
- * when a first-parent commit of `ref` after `since` had that state, so a later change on
- * `ref` does not hide work that landed. With `since`, a modified text file at the same path
- * and with the same mode also counts when `git merge-file` of the working file into the
- * copy on `ref`, with the copy at `since` as base, reports no conflict and leaves that copy
- * unchanged. Empty when git cannot read `ref`.
+ * Files with the same mode and content on `ref`, or absent there for deletions. Empty when
+ * git cannot read `ref`. With `since`, a state in later first-parent history also counts,
+ * including partial text matches for committed edits with the same path and mode.
+ * For a clean checkout, `committed` reads modes and object IDs from HEAD, including gitlinks.
+ * When comparing work after a squash merge, pass the merged PR head as `afterSquash`.
+ * Pass the actual merge commit as `since` to check its text too and exclude earlier states.
  */
 export async function filesOnRef(
   root: string,
@@ -836,32 +906,40 @@ export async function filesOnRef(
   files: LandedCandidate[],
   mirror: string | null = null,
   since: string | null = null,
+  {
+    committed = false,
+    afterSquash = null,
+  }: { committed?: boolean; afterSquash?: string | null } = {},
 ): Promise<Set<string>> {
   const landed = new Set<string>();
   if (files.length === 0) return landed;
+  if (
+    afterSquash &&
+    (!since ||
+      !/^[0-9a-f]{40,64}$/.test(since) ||
+      (await tryGit(
+        mirror ?? root,
+        ['merge-base', since, ref],
+        mirror ? mirrorEnv(mirror) : undefined,
+      )) !== since)
+  )
+    return landed;
   const paths = [
     ...new Set(files.flatMap((file) => [file.path, ...(file.oldPath ? [file.oldPath] : [])])),
   ];
-  const onRef = new Map<string, string>();
-  const modeOnRef = new Map<string, string>();
-  for (let index = 0; index < paths.length; index += 500) {
-    const entries = await gitEntries(
-      mirror ?? root,
-      ['--literal-pathspecs', 'ls-tree', '-z', ref, '--', ...paths.slice(index, index + 500)],
-      mirror ? mirrorEnv(mirror) : undefined,
-    );
-    if (entries === null) return landed;
-    for (const entry of entries) {
-      const tab = entry.indexOf('\t');
-      const [mode, , hash] = entry.slice(0, tab).split(' ');
-      if (tab > 0 && hash) onRef.set(entry.slice(tab + 1), hash);
-      if (tab > 0 && mode) modeOnRef.set(entry.slice(tab + 1), mode);
-    }
-  }
-  const working = new Map<string, string>();
+  const target = await treeEntries(
+    mirror ?? root,
+    ref,
+    paths,
+    mirror ? mirrorEnv(mirror) : undefined,
+  ).catch(() => null);
+  if (!target) return landed;
+  const { hashes: onRef, modes: modeOnRef } = target;
+  const { hashes: working, modes: modeHere } = committed
+    ? await treeEntries(root, 'HEAD', paths)
+    : { hashes: new Map<string, string>(), modes: new Map<string, string>() };
   const regular: string[] = [];
-  const modeHere = new Map<string, string>();
-  for (const file of files) {
+  for (const file of committed ? [] : files) {
     if (file.status === 'deleted') continue;
     const full = join(root, file.path);
     let stat;
@@ -874,52 +952,158 @@ export async function filesOnRef(
       regular.push(file.path);
       modeHere.set(file.path, stat.mode & 0o100 ? '100755' : '100644');
     } else if (stat.isSymbolicLink()) {
+      modeHere.set(file.path, '120000');
       const hash = onRef.get(file.path);
       if (hash) working.set(file.path, blobHash(readlinkSync(full, 'buffer'), hash.length));
     }
   }
-  const env = regular.length > 0 ? await withoutRepoFilters(root) : undefined;
-  for (let index = 0; index < regular.length; index += 500) {
-    const chunk = regular.slice(index, index + 500);
-    const hashes = (await git(root, ['hash-object', '--', ...chunk], undefined, env))
-      .trim()
-      .split('\n');
-    chunk.forEach((path, offset) => working.set(path, hashes[offset]!));
+  const indexModes =
+    regular.length && (await tryGit(root, ['config', '--bool', 'core.filemode'])) === 'false';
+  const indexLinks =
+    regular.length && (await tryGit(root, ['config', '--bool', 'core.symlinks'])) === 'false';
+  if (indexModes || indexLinks) {
+    for (let index = 0; index < regular.length; index += 500) {
+      const entries = await gitRecords(
+        root,
+        [
+          '--literal-pathspecs',
+          'ls-files',
+          '--stage',
+          '-z',
+          '--',
+          ...regular.slice(index, index + 500),
+        ],
+        () => true,
+      );
+      for (const entry of entries) {
+        const mode = entry.slice(0, 6);
+        if (
+          (indexModes && (mode === '100644' || mode === '100755')) ||
+          (indexLinks && mode === '120000')
+        )
+          modeHere.set(entry.slice(entry.indexOf('\t') + 1), mode);
+      }
+    }
+  }
+  const env = committed || regular.length > 0 ? await withoutRepoFilters(root) : undefined;
+  for (const [mode, paths] of Map.groupBy(regular, (path) =>
+    modeHere.get(path) === '120000' ? 'link' : 'file',
+  )) {
+    const filters = mode === 'link' ? ['--no-filters'] : [];
+    for (let index = 0; index < paths.length; index += 500) {
+      const chunk = paths.slice(index, index + 500);
+      const hashes = (await git(root, ['hash-object', ...filters, '--', ...chunk], undefined, env))
+        .trim()
+        .split('\n');
+      chunk.forEach((path, offset) => working.set(path, hashes[offset]!));
+    }
   }
   const pending: LandedCandidate[] = [];
+  const present = new Set(
+    files.filter((file) => file.status !== 'deleted').map((file) => file.path),
+  );
   for (const file of files) {
+    // Git splits a type change into a deletion and an addition. Only the replacement counts.
+    if (file.status === 'deleted' && present.has(file.path)) continue;
     if (file.oldPath && file.oldPath !== file.path && onRef.has(file.oldPath)) continue;
     const same =
       file.status === 'deleted'
         ? !onRef.has(file.path)
-        : working.has(file.path) && working.get(file.path) === onRef.get(file.path);
+        : working.has(file.path) &&
+          modeHere.get(file.path) === modeOnRef.get(file.path) &&
+          working.get(file.path) === onRef.get(file.path);
     if (same) landed.add(file.path);
     else if (file.status === 'deleted' || working.has(file.path)) pending.push(file);
   }
   if (since && pending.length > 0) {
     const history = await statesSince(mirror ?? root, since, ref, pending, mirror);
+    const atMerge =
+      afterSquash && since !== ref
+        ? await treeEntries(
+            mirror ?? root,
+            since,
+            pending.map((file) => file.path),
+            mirror ? mirrorEnv(mirror) : undefined,
+          )
+        : null;
     for (const file of pending) {
-      const want = file.status === 'deleted' ? DELETED : working.get(file.path)!;
-      if (history.get(file.path)?.has(want)) landed.add(file.path);
+      const want =
+        file.status === 'deleted'
+          ? DELETED
+          : `${modeHere.get(file.path)} ${working.get(file.path)}`;
+      const atMergeState = atMerge?.hashes.has(file.path)
+        ? `${atMerge.modes.get(file.path)} ${atMerge.hashes.get(file.path)}`
+        : DELETED;
+      if ((atMerge && atMergeState === want) || history.get(file.path)?.has(want))
+        landed.add(file.path);
     }
+    const readEnv = mirror ? withObjects(join(mirror, 'objects'), env) : env;
+    const tracked = afterSquash
+      ? await treeEntries(
+          root,
+          afterSquash,
+          pending.map((file) => file.path),
+          readEnv,
+        )
+      : null;
+    const candidates: { file: LandedCandidate; hash: string }[] = [];
+    const historical: typeof candidates = [];
     for (const file of pending) {
-      const hash = onRef.get(file.path);
-      if (landed.has(file.path) || file.status !== 'modified' || !hash) continue;
-      if (!modeHere.has(file.path) || modeHere.get(file.path) !== modeOnRef.get(file.path))
-        continue;
+      if (landed.has(file.path) || file.status !== 'modified') continue;
       if (file.oldPath && file.oldPath !== file.path) continue;
-      if (await holdsChange(root, since, file.path, hash, env)) landed.add(file.path);
+      const mode = modeHere.get(file.path);
+      if (!mode?.startsWith('100')) continue;
+      if (
+        tracked?.modes.get(file.path) === mode &&
+        tracked.hashes.get(file.path) === working.get(file.path)
+      )
+        continue;
+      const hashes = new Set<string>();
+      for (const tree of [target, atMerge]) {
+        if (tree?.modes.get(file.path) !== mode) continue;
+        const hash = tree.hashes.get(file.path);
+        if (hash) hashes.add(hash);
+      }
+      for (const hash of hashes) candidates.push({ file, hash });
+      if (!committed) continue;
+      for (const state of history.get(file.path) ?? []) {
+        const [pastMode, hash] = state.split(' ');
+        if (pastMode === mode && hash && !hashes.has(hash)) historical.push({ file, hash });
+      }
+    }
+    for (const batch of [candidates, historical]) {
+      const remaining = batch.filter(({ file }) => !landed.has(file.path));
+      if (committed && mirror && readEnv && remaining.length)
+        await fetchMissingBlobs(
+          root,
+          mirror,
+          remaining.map(({ hash }) => hash),
+          readEnv,
+        );
+      for (const { file, hash } of remaining) {
+        if (landed.has(file.path)) continue;
+        if (
+          await holdsChange(
+            root,
+            afterSquash ?? since,
+            file.path,
+            hash,
+            readEnv,
+            committed ? working.get(file.path) : undefined,
+          )
+        )
+          landed.add(file.path);
+      }
     }
   }
   return landed;
 }
 
 /**
- * True when the blob `hash` holds each change that the working file at `path` made since
- * `since`, so that a merge of the working file into it changes nothing. A squash merge
- * gives such a blob when the base branch changed other lines of the file too. False when
- * the repository does not have the blob, as for a tip that only a mirror holds. `env`
- * must turn off the filters of the repository, as withoutRepoFilters gives it.
+ * True when applying the edits since `since` to `hash` leaves its text unchanged.
+ * Supply `committedHash` for committed work, including paths outside a sparse checkout.
+ * Otherwise compare the working file with checkout conversions applied to both blobs.
+ * Disable repository filters in `env` and include the mirror objects for a mirrored tip.
  */
 async function holdsChange(
   root: string,
@@ -927,23 +1111,34 @@ async function holdsChange(
   path: string,
   hash: string,
   env: NodeJS.ProcessEnv | undefined,
+  committedHash: string | undefined,
 ): Promise<boolean> {
-  // The blobs go through the conversions of a checkout, such as eol=crlf, so that all
-  // three inputs of the merge have the form of the working file.
-  const base = await gitBytes(root, ['cat-file', '--filters', `${since}:${path}`], env);
-  const theirs = await gitBytes(root, ['cat-file', '--filters', `--path=${path}`, hash], env);
+  const read = (object: string) =>
+    gitBytes(
+      root,
+      committedHash
+        ? ['cat-file', 'blob', object]
+        : ['cat-file', '--filters', `--path=${path}`, object],
+      env,
+    );
+  const base = await read(`${since}:${path}`);
+  const theirs = await read(hash);
   if (!base || !theirs || base.includes(0) || theirs.includes(0)) return false;
+  const ours = committedHash ? await read(committedHash) : null;
+  if (committedHash && (!ours || ours.includes(0))) return false;
   const dir = mkdtempSync(join(tmpdir(), 'sessionhub-merge-'));
   try {
     writeFileSync(join(dir, 'base'), base);
     writeFileSync(join(dir, 'theirs'), theirs);
+    const source = ours ? join(dir, 'ours') : join(root, path);
+    if (ours) writeFileSync(source, ours);
     const merged = await gitBytes(dir, [
       'merge-file',
       '-p',
       '-q',
       join(dir, 'theirs'),
       join(dir, 'base'),
-      join(root, path),
+      source,
     ]);
     return merged !== null && merged.equals(theirs);
   } finally {
@@ -980,7 +1175,7 @@ function gitBytes(
 const DELETED = 'deleted';
 
 /**
- * For each path, the blob ids that the first-parent commits of `ref` after `since` gave it,
+ * For each path, the modes and object IDs that the first-parent commits of `ref` after `since` gave it,
  * with DELETED for a commit that deleted it. Empty when git cannot read the range.
  */
 async function statesSince(
@@ -1020,7 +1215,7 @@ async function statesSince(
       const path = entries[at + 1]!;
       if (!status || !blob) continue;
       const set = states.get(path) ?? new Set<string>();
-      set.add(status.startsWith('D') ? DELETED : blob);
+      set.add(status.startsWith('D') ? DELETED : `${fields[1]} ${blob}`);
       states.set(path, set);
     }
   }

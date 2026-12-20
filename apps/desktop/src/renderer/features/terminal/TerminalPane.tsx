@@ -12,6 +12,7 @@ import { countCellsAsAgents } from './cell-widths.ts';
 import { cellText } from './file-links.ts';
 import {
   jumpToMessage,
+  scrollbackLine,
   type HistoryScreen,
   type JumpResult,
   type ScreenRow,
@@ -29,6 +30,8 @@ export interface TerminalPaneProps {
   connectionEpoch: number;
   /** Focuses the terminal when it opens, and when it opens again on a new setting. */
   autoFocus?: boolean;
+  /** Keeps a short Codex conversation at the bottom of the normal screen. */
+  alignBottom?: boolean;
   /** The focus zone of the terminal, for the keys that move the focus. */
   zone?: Zone;
   /** Turns the paths that the terminal shows into links. Without it, the terminal shows no links. */
@@ -55,12 +58,11 @@ export interface TerminalHandle {
   focus(): void;
   /**
    * Scrolls the agent to a message, as jumpToMessage does. A new jump, or a key press or a
-   * wheel turn of the owner in the terminal, stops it. Missing when the agent does not draw on
-   * the second screen, where it keeps its own history.
+   * wheel turn of the owner in the terminal, stops it.
    */
   jumpTo(history: TerminalHistory, text: string, newer: number): Promise<JumpResult>;
   /** Stops a jump, and scrolls the agent to the bottom of its conversation. */
-  toLatest(history: TerminalHistory): void;
+  toLatest(history: TerminalHistory, mode?: 'scrollbackOnly'): void;
 }
 
 /** How long the agent can take to start to draw, in milliseconds. */
@@ -70,10 +72,11 @@ const DRAW_QUIET = 25;
 
 function screenRow(term: Terminal, y: number): ScreenRow {
   const buffer = term.buffer.active;
-  const line = buffer.getLine(buffer.viewportY + y);
+  const line = buffer.getLine(y);
   const cell = line?.getCell(0);
   return {
     text: line?.translateToString(true) ?? '',
+    cursor: y === buffer.baseY + buffer.cursorY,
     background:
       !cell || cell.isBgDefault() ? null : `${cell.getBgColorMode()}:${cell.getBgColor()}`,
   };
@@ -105,9 +108,30 @@ function historyScreen(term: Terminal, terminalId: string, stop: AbortController
         });
         void request('terminals.write', { terminalId, data: keys }).catch(finish);
       });
-      return Array.from({ length: term.rows }, (_, y) => screenRow(term, y));
+      return Array.from({ length: term.rows }, (_, y) =>
+        screenRow(term, term.buffer.active.viewportY + y),
+      );
     },
   };
+}
+
+// Inline Codex draws a footer below the cursor. Move the screen as a whole so mouse
+// coordinates stay aligned and no blank lines enter scrollback.
+function alignCodex(term: Terminal, host: HTMLElement) {
+  const screen = host.querySelector<HTMLElement>('.xterm-screen');
+  if (!screen) return;
+  const align = () => {
+    const buffer = term.buffer.active;
+    let used = term.rows;
+    if (buffer.type === 'normal' && buffer.baseY === 0) {
+      while (used > buffer.cursorY + 1 && !buffer.getLine(used - 1)?.translateToString(true)) {
+        used--;
+      }
+    }
+    screen.style.translate = used < term.rows ? `0 ${((term.rows - used) * 100) / term.rows}%` : '';
+  };
+  term.onWriteParsed(align);
+  term.onResize(align);
 }
 
 /** One terminal of the daemon, shown with xterm.js. */
@@ -118,6 +142,7 @@ export function TerminalPane({
   rightClick,
   connectionEpoch,
   autoFocus = false,
+  alignBottom = false,
   zone,
   fileLinks,
   ref,
@@ -135,14 +160,33 @@ export function TerminalPane({
       jumpTo: async (history, text, newer) => {
         jump.current?.abort();
         const term = terminal.current;
-        if (!term || !hasAgent(term)) return 'missing';
+        if (!term) return 'missing';
+        if (!hasAgent(term)) {
+          if (!history.scrollback) return 'missing';
+          const rows = Array.from({ length: term.buffer.active.length }, (_, y) =>
+            screenRow(term, y),
+          );
+          const line = scrollbackLine(rows, history, text, newer);
+          if (line === undefined) {
+            term.scrollToBottom();
+            return 'missing';
+          }
+          term.scrollToLine(line);
+          return 'found';
+        }
         const stop = (jump.current = new AbortController());
         const screen = historyScreen(term, terminalId, stop);
         return jumpToMessage(screen, history, text, newer, stop.signal);
       },
-      toLatest: (history) => {
+      toLatest: (history, mode) => {
         jump.current?.abort();
-        if (!terminal.current || !hasAgent(terminal.current)) return;
+        const term = terminal.current;
+        if (!term) return;
+        if (!hasAgent(term)) {
+          if (history.scrollback) term.scrollToBottom();
+          return;
+        }
+        if (mode === 'scrollbackOnly') return;
         void request('terminals.write', { terminalId, data: history.toEnd }).catch(() => {});
       },
     }),
@@ -210,6 +254,7 @@ export function TerminalPane({
         selectionBackground: token('--text-selection'),
       },
       cursorBlink: true,
+      macOptionClickForcesSelection: true,
       // The cell widths are set through an API that xterm.js marks as proposed.
       allowProposedApi: true,
       linkHandler,
@@ -218,6 +263,7 @@ export function TerminalPane({
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(element);
+    if (alignBottom) alignCodex(term, element);
     terminal.current = term;
     const linkProvider = term.registerLinkProvider({
       provideLinks(y, callback) {
@@ -360,7 +406,7 @@ export function TerminalPane({
       terminal.current = null;
       term.dispose();
     };
-  }, [terminalId, fontSize, scrollback, connectionEpoch]);
+  }, [terminalId, fontSize, scrollback, connectionEpoch, alignBottom]);
 
   return (
     <div ref={pane} className={styles.pane}>

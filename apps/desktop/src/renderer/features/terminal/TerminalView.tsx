@@ -395,10 +395,13 @@ export function TerminalView({
   // The shell that started the agent keeps the terminal alive after the agent ends.
   const running = session.state === 'ended' || session.state === 'archived' ? undefined : agent;
   const history = running?.history;
-  const overtaken = lastJump?.state === 'moving' && !jumped;
+  const overtaken =
+    lastJump && lastJump.terminalId === running?.id && !jumped ? lastJump.state : null;
   useEffect(() => {
-    // The search did not stop by itself, and it could leave an old message on the screen.
-    if (overtaken && history) agentPane.current?.toLatest(history);
+    if (!history) return;
+    if (overtaken === 'moving') agentPane.current?.toLatest(history);
+    if (overtaken === 'found' && history.scrollback)
+      agentPane.current?.toLatest(history, 'scrollbackOnly');
   }, [overtaken, history]);
   const jump: MessageJump | undefined = history && {
     entryId: jumped && jumped.state !== 'stopped' ? jumped.entryId : null,
@@ -456,6 +459,11 @@ export function TerminalView({
       <ErrorText error={action.error} />
     </div>
   );
+  const usesCodex =
+    session.usesCodex ??
+    (session.agent === 'codex' ||
+      codexCommand(config?.agents[session.agent]?.command ?? '').matches);
+
   const mainWidth = { flexGrow: minimized ? 1 : widths[0] };
   return (
     <div ref={layout} className={styles.layout}>
@@ -470,13 +478,9 @@ export function TerminalView({
             <header ref={agentBar} className={styles.bar}>
               <AgentIcon agent={session.agent} command={config?.agents[session.agent]?.command} />
               <span>{session.agent}</span>
-              {agent &&
-                !session.hooksSeen &&
-                (session.usesCodex ??
-                  (session.agent === 'codex' ||
-                    codexCommand(config?.agents[session.agent]?.command ?? '').matches)) && (
-                  <span role="status">No hook events yet. Check /hooks.</span>
-                )}
+              {agent && !session.hooksSeen && usesCodex && (
+                <span role="status">No hook events yet. Check /hooks.</span>
+              )}
               <span className={styles.cwd}>{session.cwd}</span>
               <span className={styles.tools}>
                 {agent && onPrompts && (
@@ -491,6 +495,7 @@ export function TerminalView({
                   key={agent.id}
                   ref={agentPane}
                   terminalId={agent.id}
+                  alignBottom={usesCodex}
                   zone={{ kind: 'agent' }}
                   autoFocus
                   {...settings}

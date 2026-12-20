@@ -37,6 +37,24 @@ const { TerminalHost } = await import('./terminal-host.ts');
 describe('TerminalHost', () => {
   afterEach(() => void vi.restoreAllMocks());
 
+  it('restores full-screen mouse reporting when a client reattaches after output was trimmed', () => {
+    const host = new TerminalHost();
+    host.spawn({ id: 'agent', shell: '/bin/sh', args: [], cwd: '/', env: {} });
+    const child = ptys.at(-1)!;
+    const modes = '\x1b[?1049h\x1b[?1003h\x1b[?1006h';
+    child.output(modes.slice(0, 5));
+    child.output(modes.slice(5));
+    const output = 'a'.repeat(2_000_000);
+    child.output(output);
+    const snapshot = host.snapshot('agent');
+    expect(snapshot.buffer.startsWith(modes)).toBe(true);
+    expect(snapshot.end).toBe(modes.length + output.length);
+    expect(host.buffer('agent')).toBe(output);
+    child.output('\x1b[?1006l\x1b[?1003l\x1b[?1049l');
+    child.output(output);
+    expect(host.snapshot('agent').buffer).toBe(output);
+  });
+
   it('kills the old process of a reused id and ignores its late output and exit', () => {
     const host = new TerminalHost();
     const events: string[] = [];
