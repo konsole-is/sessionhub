@@ -28,7 +28,14 @@ import type { HostRegistry } from '../hosts/registry.ts';
 import { checksReran, checksRun, ciResultOf, failedChecks, type CiResult } from './ci-results.ts';
 import { describeChanges } from './describe-changes.ts';
 import { isDue, isFinal, itemMembers, type ItemMember, type TrackedItem } from './items.ts';
-import { entryIds, mergeStatus, waitingEntries, type WaitingOptions } from './waiting.ts';
+import {
+  discussionEntry,
+  entryIds,
+  mergeStatus,
+  waitingEntries,
+  withDiscussions,
+  type WaitingOptions,
+} from './waiting.ts';
 import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../notifier.ts';
 import type { CiResultRecord, HostFix, HostItemRecord, Store } from '../store/store.ts';
 
@@ -390,15 +397,17 @@ export class ReviewService {
         ? waitingEntries(previous.detail, viewer, marks, options)
         : [];
     if (read.kind === 'pr' && read.detail.mergeable === 'clean') {
-      // A conflict that comes back later is a new one, for auto-fix and for a question.
+      // A future conflict is new, even if the owner is still discussing the previous one.
+      this.store.clearConflictMark(member.key);
       this.store.removeHostSend(member.key, 'conflict');
-      this.store.clearHostQuestion(member.key, 'conflict');
+      if (!this.store.hasDiscussion(member.key, 'conflict'))
+        this.store.clearHostQuestion(member.key, 'conflict');
       this.store.removeHostAlert(member.key, 'entry:conflict:conflict');
     }
     this.store.saveHostItem(member.key, {
       kind: read.kind,
       title: read.title,
-      detail: read.detail,
+      detail: retainDiscussions(read.detail, previous?.detail, options.discussions),
       fetchedAt: Date.now(),
       final: isFinal(read.detail),
     });
@@ -476,7 +485,12 @@ export class ReviewService {
         issue: kind === 'issue' ? ((row?.detail as IssueDetail | null) ?? null) : null,
         waiting: this.waitingOf(member, row, marks),
         autoFixed: (fixes.get(member.key) ?? [])
-          .filter((fix) => fix.reviewedAt === null && fix.reopenedAt === null)
+          .filter(
+            (fix) =>
+              fix.reviewedAt === null &&
+              fix.reopenedAt === null &&
+              !this.store.hasDiscussion(member.key, fix.threadId ?? fix.entryId),
+          )
           .map((fix) => ({ id: fix.entryId, threadId: fix.threadId, at: fix.fixedAt })),
         mergeStatus:
           kind === 'pr' && row?.detail ? mergeStatus(row.detail as PullRequestDetail) : null,
@@ -688,25 +702,25 @@ export class ReviewService {
     this.notifier.changed('sessions');
   }
 
-  /** What on an item waits for the owner. Nothing does on a linked item, or before the first read. */
+  /** What on an item waits for the owner. Only discussions wait on linked items and before the first read. */
   private waitingOf(
     member: ItemMember,
     row: HostItemRecord | undefined,
     marks: Map<string, Map<string, number>>,
   ): WaitingEntry[] {
     const viewer = this.viewers.get(member.ref.host);
-    if (member.linkedOnly || !viewer || !row?.detail || !row.baselined) return [];
-    const entries = waitingEntries(
-      row.detail,
-      viewer,
-      marks.get(member.key) ?? new Map(),
-      this.waitingOptions(member.key),
-    );
+    if (!row?.detail) return [];
+    const read = marks.get(member.key) ?? new Map();
+    const options = this.waitingOptions(member.key);
+    if (member.linkedOnly || !viewer || !row.baselined)
+      return withDiscussions(row.detail, read, options);
+    const entries = waitingEntries(row.detail, viewer, read, options);
     const owner = member.ownerSessionId;
     if (entries.length === 0 || !this.autoFixReaches(owner)) return entries;
     const handled = this.store.hostSends(true).get(member.key);
     return entries.filter(
       (entry) =>
+        entry.discussion ||
         entry.question !== undefined ||
         handled?.has(entry.id) ||
         // Auto-fix sends a thread only to a session that has a copy of it.
@@ -731,6 +745,7 @@ export class ReviewService {
       waitingBots: this.config().reviews.waitingBots,
       botReviewsFrom: Number(this.store.value('botReviewsFrom')),
       sent: this.store.hostSends().get(key) ?? new Set(),
+      discussions: this.store.discussions(key),
       questions: this.store.hostQuestions().get(key) ?? new Map(),
     };
   }
@@ -744,7 +759,10 @@ export class ReviewService {
     const sends = this.store.hostSends(true);
     for (const { member, entries } of this.candidates()) {
       const sent = sends.get(member.key);
-      const fresh = entries.filter((entry) => !sent?.has(entry.id));
+      const fresh = entries.filter(
+        (entry) =>
+          !sent?.has(entry.id) && !this.store.hasDiscussion(member.key, entry.threadId ?? entry.id),
+      );
       if (fresh.length === 0) continue;
       const owner = member.ownerSessionId;
       due.set(owner, [...(due.get(owner) ?? []), { key: member.key, entries: fresh }]);
@@ -836,7 +854,7 @@ export class ReviewService {
 
   /**
    * The sessions as the apps show them. A session needs the owner, whatever its own state
-   * says, while a question that it asked with ask_owner is open. A session that waits on
+   * says, while a discussion is open. A session that waits on
    * outside work or is idle also does while other entries wait for the owner, and a session
    * that waits does while a check failed that its agent does not work on. The stored state
    * does not change, because the CI results and the end of a wait depend on it.
@@ -878,7 +896,7 @@ export class ReviewService {
       const row = rows.get(member.key);
       const entries = this.waitingOf(member, row, marks);
       if (entries.some((entry) => entry.question !== undefined)) asking.add(session.id);
-      if (session.state === 'working') continue;
+      if (session.state === 'working' && !entries.some((entry) => entry.discussion)) continue;
       if (entries.length > 0)
         counts.set(session.id, (counts.get(session.id) ?? 0) + entries.length);
       const failure = this.unattendedFailure(session, member, row);
@@ -960,6 +978,25 @@ export class ReviewService {
     this.store.markHostItemRead(key, ids, at);
     const member = this.memberOf(key);
     if (member) this.settle(member);
+  }
+
+  /** Closes the local discussion without changing the thread on the code host. */
+  resolveDiscussion(key: string, ref: string): void {
+    if (!this.store.hasDiscussion(key, ref)) return;
+    const detail = this.store.hostItems().get(key)?.detail;
+    const now = Date.now();
+    const entry = detail && discussionEntry(detail, ref, now);
+    this.store.transaction(() => {
+      this.store.closeDiscussion(key, ref);
+      this.store.clearHostQuestion(key, ref);
+      if (
+        entry &&
+        (entry.kind !== 'conflict' ||
+          (detail && 'mergeable' in detail && detail.mergeable === 'conflicting'))
+      )
+        this.store.markHostItemRead(key, [entry.id], now);
+    });
+    this.touch(key);
   }
 
   private memberOf(key: string): ItemMember | undefined {
@@ -1294,7 +1331,10 @@ export class ReviewService {
       if (thread.host.entry) {
         // A comment or a review text cannot hold replies, so the answer is a new comment
         // that quotes it.
-        const answered = lastHostText(thread.messages, messageId);
+        const answered =
+          message.quoteId === undefined
+            ? lastHostText(thread.messages, messageId)
+            : thread.messages.find((m) => m.id === message.quoteId);
         const ref = this.hosts.parseItemUrl(thread.host.prUrl)!;
         posted = await host.addComment(
           ref,
@@ -1331,6 +1371,27 @@ export class ReviewService {
     if (!thread?.host || thread.host.entry || !host) return;
     await host.setResolved(thread.host.threadId, resolved);
   }
+}
+
+function retainDiscussions(
+  detail: PullRequestDetail | IssueDetail,
+  previous: PullRequestDetail | IssueDetail | null | undefined,
+  open: ReadonlyMap<string, number> | undefined,
+): PullRequestDetail | IssueDetail {
+  if (!previous || !open?.size) return detail;
+  const retain = <T extends { id: string }>(fresh: T[], old: T[], at: (entry: T) => number) => {
+    const ids = new Set(fresh.map((entry) => entry.id));
+    const missing = old.filter((entry) => open.has(entry.id) && !ids.has(entry.id));
+    return missing.length ? [...missing, ...fresh].sort((a, b) => at(a) - at(b)) : fresh;
+  };
+  const comments = retain(detail.comments, previous.comments, (comment) => comment.createdAt);
+  if ('reviews' in detail && 'reviews' in previous)
+    return {
+      ...detail,
+      comments,
+      reviews: retain(detail.reviews, previous.reviews, (review) => review.submittedAt),
+    };
+  return { ...detail, comments };
 }
 
 /** The activity line for new entries on the item `name`, which auto-fix sends when `forAgent` is true. */

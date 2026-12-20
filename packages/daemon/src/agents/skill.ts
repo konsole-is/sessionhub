@@ -6,9 +6,12 @@
  */
 export const SKILL_NAME = 'sessionhub';
 
+export const PRIVATE_COMMENT_RULE =
+  'A negative comment id means a private discussion. Keep the minus sign when you answer with reply_to_comment. Do not change code, push, post or resolve anything in response. Only the owner can close the discussion.';
+
 export const SKILL_MARKDOWN = `---
 name: sessionhub
-description: Use when you call a sessionhub MCP tool (read_status, report_status, explain_changes, link_tests, report_coverage, add_artifact, show_artifacts, reply_to_comment, ask_owner, propose_review_comments, spawn_session, send_to_session, declare_workspace, name_session, end_turn), when a message starts with [sessionhub comment N ...] or [sessionhub message from session ...], when a piece of work in a sessionhub session is done and the owner will review it, or before you push a branch whose name starts with session/.
+description: Use when you call a sessionhub MCP tool (read_status, report_status, explain_changes, link_tests, report_coverage, add_artifact, show_artifacts, reply_to_comment, ask_owner, propose_review_comments, spawn_session, send_to_session, declare_workspace, name_session, end_turn), when a message starts with [sessionhub comment N ...] or [sessionhub message from session ...], when you invite the owner to try previews or review work in a sessionhub session, or before you push a branch whose name starts with session/.
 ---
 
 # Reporting to sessionhub
@@ -96,6 +99,10 @@ Call it when a piece of work is done, before you say it is done.
 
 ## Comments from the owner
 
+${PRIVATE_COMMENT_RULE}
+
+For a positive comment id, follow these steps.
+
 A message that starts with \`[sessionhub comment N · path lines A-B]\` is a review
 comment on those lines.
 
@@ -107,9 +114,8 @@ comment on those lines.
 
 Review feedback from a pull request or issue comes the same way. When such feedback
 needs the owner's decision, do not change code for it: call \`ask_owner\` with comment
-id N and your question. The owner answers in the Git tab. When the question no longer
-needs an answer, withdraw it: call \`reply_to_comment\` with the same id and \`resolved\`
-true. Before you merge a pull request, look at the questions that you asked about it.
+id N and your question. The owner answers in the Git tab.
+Before you merge a pull request, look at the questions that you asked about it.
 
 ## propose_review_comments
 
@@ -122,12 +128,19 @@ request, it refuses all of them and tells you which commit to check out.
 
 ## add_artifact, show_artifacts, spawn_session, send_to_session and declare_workspace
 
-- \`add_artifact\`: call it when you open a pull request or an issue, or write a
-  document, plan or report that the owner will read.
-- \`show_artifacts\`: ask the owner to look at artifacts that you added. sessionhub opens
-  the list of artifacts beside your terminal, marks these and shows your note. Call it only
-  when the owner must look at something in this turn, such as a plan to approve or a page to
-  try. Do not call it for each artifact that you add.
+- \`add_artifact\`: register each pull request or issue you open and each document, plan
+  or report you write for the owner. When you invite the owner to try, inspect,
+  compare or review previews now, register each preview URL or file you have not
+  already added. Registration and links in chat or phase details do not request review.
+- \`show_artifacts\`: when you ask for review now, including a preview to try or a plan
+  to approve, call it once before ending the turn. Include the whole review set,
+  starting point first, with a short note on what to check. Each call replaces the
+  previous request. For more than ten items, show the first ten and wait for the
+  owner to reply before showing the next group. Skip incidental links and work that can wait.
+
+  For example, to compare three Storybook pages when one is already listed, add the
+  other two, then show all three together with “Start with the full list and compare
+  the spacing in the loading and empty states.”
 - \`spawn_session\`: start a child session in another repository for work that belongs
   there. Give it a complete first prompt and a short task name.
 - \`send_to_session\`: send a message to your parent session, or to one of your direct

@@ -224,6 +224,9 @@ importers:
       '@sessionhub/cli':
         specifier: workspace:*
         version: link:../../packages/cli
+      '@sessionhub/daemon':
+        specifier: workspace:*
+        version: link:../../packages/daemon
       '@sessionhub/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol

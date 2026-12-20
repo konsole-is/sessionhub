@@ -35,7 +35,7 @@ const meta = {
       activity,
     },
     links: phaseLinkContext(artifacts, [], {}),
-    sides: ['phases', 'artifacts', 'activity', 'shells'],
+    sides: ['phases', 'artifacts', 'activity', 'worktrees', 'shells'],
     side: 'phases',
     shellCount: 2,
     onSide: () => {},

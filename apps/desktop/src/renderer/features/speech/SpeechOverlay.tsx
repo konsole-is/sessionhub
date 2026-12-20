@@ -1,5 +1,5 @@
 import { Button } from '../../components/Button.tsx';
-import { useSpeech, WAVE_BARS } from './useSpeech.tsx';
+import { type SpeechTarget, useSpeech, WAVE_BARS } from './useSpeech.tsx';
 import styles from './Speech.module.css';
 
 /** A level above this is sound, and its bar is red. Below it the bar is gray. */
@@ -11,14 +11,9 @@ const percent = (part: number, whole: number) =>
 const clock = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
-/**
- * A box beside the microphone button of the agent terminal of the session called sessionId: the
- * download of the model, the waveform while the owner speaks, or an error. It shows only for a
- * run of that session.
- */
-export function SpeechOverlay({ sessionId }: { sessionId: string }) {
+export function SpeechOverlay({ target }: { target: SpeechTarget }) {
   const speech = useSpeech();
-  if (!speech || speech.sessionId !== sessionId) return null;
+  if (!speech || speech.target !== target) return null;
   const { view } = speech;
   if (view.phase === 'idle') return null;
   if (view.phase === 'error') {

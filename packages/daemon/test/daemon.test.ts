@@ -242,6 +242,16 @@ describe('daemon over its socket', () => {
     ).rejects.toMatchObject({ code: 'not_found' });
   });
 
+  it('locates artifact paths from the session without a terminal id', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    expect(
+      await client.request('files.locate', {
+        sessionId: session.id,
+        paths: [join(repo, 'restore.go'), join(home, 'outside.txt')],
+      }),
+    ).toEqual([{ root: repo, path: 'restore.go' }, null]);
+  });
+
   it('types a comment into the agent with a reference it can answer', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });
@@ -622,6 +632,33 @@ describe('daemon over its socket', () => {
     );
   });
 
+  it('includes extra Codex folders once alongside discovered homes', async () => {
+    const extra = join(home, '.codex-work');
+    const standard = join(home, '.codex');
+    await setConfig({ codexConfigDirs: ['~/.codex-work', extra, standard] });
+    const list = async () =>
+      (await client.request('install.status', { agent: 'both' }))
+        .filter((status) => status.agent === 'codex')
+        .map((status) => status.configDir);
+    expect((await list()).sort()).toEqual([standard, extra].sort());
+    expect(existsSync(extra)).toBe(false);
+    await setConfig({ codexConfigDirs: [] });
+    expect(await list()).toEqual([standard]);
+  });
+
+  it('keeps the managed Codex path when an extra folder is a symlink to it', async () => {
+    const configDir = join(home, '.codex-work');
+    const alias = join(home, '.codex-alias');
+    const installed = await client.request('install.run', { agent: 'codex', configDir });
+    symlinkSync(configDir, alias, 'dir');
+    await setConfig({ codexConfigDirs: [alias] });
+    const statuses = await client.request('install.status', { agent: 'both' });
+    const rows = statuses.filter(
+      (status) => status.agent === 'codex' && [configDir, alias].includes(status.configDir),
+    );
+    expect(rows).toEqual([expect.objectContaining(installed)]);
+  });
+
   it('lists an installed Codex home without a profile until removal', async () => {
     const params = { agent: 'codex' as const, configDir: join(home, '.codex-work') };
     await client.request('install.run', params);
@@ -671,9 +708,7 @@ describe('daemon over its socket', () => {
     });
     const { session, terminal } = await startSession();
     await waitFor(() => daemon.host.buffer(terminal.id).includes('args: '));
-    expect(daemon.host.buffer(terminal.id)).toContain(
-      'args: ["--profile","work","--no-daemon","--no-alt-screen"]',
-    );
+    expect(daemon.host.buffer(terminal.id)).toContain('args: ["--profile","work","--no-daemon"]');
     await client.request(
       'hooks.event',
       hookEvent(
@@ -4421,9 +4456,7 @@ describe('daemon over its socket', () => {
     await setConfig({ agents: { codex: { command: `${codex} ${fakeAgent}`, resume: null } } });
     const session = await client.request('sessions.create', { cwd: repo, agent: 'codex' });
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });
-    await waitFor(() =>
-      daemon.host.buffer(terminal!.id).includes('args: ["--no-daemon","--no-alt-screen"]'),
-    );
+    await waitFor(() => daemon.host.buffer(terminal!.id).includes('args: ["--no-daemon"]'));
 
     const threadId = '01a289eb-65e1-7433-8a5f-46b2d51483c5';
     await client.request('hooks.event', {

@@ -73,8 +73,9 @@ export const useOverview = (sessionId: string) =>
 export const useGit = (sessionId: string) =>
   useQuery({ queryKey: keys.git(sessionId), queryFn: () => request('git.get', { sessionId }) });
 
-export const useWorktrees = (sessionId: string) =>
+export const useWorktrees = (sessionId: string, active: boolean) =>
   useQuery({
+    enabled: active,
     queryKey: keys.worktrees(sessionId),
     queryFn: () => request('worktrees.list', { sessionId }),
     // A process that starts or leaves a worktree, and a commit in it, send no event.

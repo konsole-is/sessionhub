@@ -1,5 +1,5 @@
 /** What the column to the right of the agent terminal holds. */
-export type Side = 'phases' | 'artifacts' | 'activity' | 'shells';
+export type Side = 'phases' | 'artifacts' | 'activity' | 'worktrees' | 'shells';
 
 /** What the owner chose, with the request of the agent that the column opened last. */
 export interface SideChoice {
@@ -15,16 +15,13 @@ export interface SideContent {
   shells: number;
 }
 
-/**
- * The sides that the column offers, in the order of its tabs. Empty when the column does not
- * show: every session has activity, so the activity alone does not open the column.
- */
+/** Activity and Worktrees are available even before the first report. */
 export function sidesOf({ phases, artifacts, shells }: SideContent): Side[] {
-  if (!phases && artifacts === 0 && shells === 0) return [];
   return [
     ...(phases ? (['phases'] as const) : []),
     ...(artifacts > 0 ? (['artifacts'] as const) : []),
     'activity',
+    'worktrees',
     ...(shells > 0 ? (['shells'] as const) : []),
   ];
 }
@@ -32,11 +29,11 @@ export function sidesOf({ phases, artifacts, shells }: SideContent): Side[] {
 /**
  * The side that the column shows, or null when the column does not show. A choice of the owner
  * counts while the column offers it. Else it shows the shells, else the phases, else the
- * artifacts.
+ * artifacts, then activity.
  */
 export function shownSide(chosen: Side | null, sides: readonly Side[]): Side | null {
   if (chosen && sides.includes(chosen)) return chosen;
-  const byDefault: Side[] = ['shells', 'phases', 'artifacts'];
+  const byDefault: Side[] = ['shells', 'phases', 'artifacts', 'activity'];
   return byDefault.find((side) => sides.includes(side)) ?? null;
 }
 

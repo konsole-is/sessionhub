@@ -161,7 +161,7 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     if (!entry) return { buffer: '', end: 0 };
     const { scrollback, process } = entry;
     return {
-      buffer: scrollback.text(),
+      buffer: scrollback.replay(),
       end: scrollback.end,
       cols: process.cols,
       rows: process.rows,

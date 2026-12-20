@@ -48,11 +48,20 @@ export function GitView({
   /** Shows a review thread on code in the Changes tab. */
   onOpenInChanges?: (prUrl: string, hostThreadId: string) => void;
 }) {
-  const { data: view, error } = useGit(sessionId);
+  const { data: view, error, isFetching } = useGit(sessionId);
   const { data: sessions } = useSessions();
   const [filter, setFilter] = useState<GitFilter>('all');
   const [sessionFilter, setSessionFilter] = useState<string | null>(null);
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [selection, setSelection] = useState<{ key: string | null; target?: GitTarget } | null>(
+    null,
+  );
+  const setSelectedKey = (key: string) => setSelection({ key });
+  const selectedKey = selection?.key;
+  const activeTarget = selection?.target === target ? target : null;
+  const cancelPendingTarget =
+    activeTarget?.entry && selectedKey && (isFetching || error)
+      ? () => setSelectedKey(selectedKey)
+      : undefined;
   // The item that is open although the owner chose none. It stays open when it leaves the filter.
   const [openedKey, setOpenedKey] = useState<string | null>(null);
   const [targeted, setTargeted] = useState<number | null>(null);
@@ -63,7 +72,7 @@ export function GitView({
     setTargeted(target.nonce);
     setFilter('all');
     setSessionFilter(null);
-    setSelectedKey(targetKey);
+    setSelection({ key: targetKey, target });
   }
   const [width, setWidth] = useStoredWidth(LIST_WIDTH_KEY, LIST_WIDTH);
   const rows = useRef<HTMLDivElement>(null);
@@ -103,9 +112,12 @@ export function GitView({
   const indexOf = new Map(shown.map((item, index) => [item.key, index]));
   const selected =
     items.find((item) => item.key === selectedKey) ??
-    items.find((item) => item.key === openedKey) ??
-    shown[0] ??
-    null;
+    (activeTarget?.entry
+      ? null
+      : (items.find((item) => item.key === openedKey) ?? shown[0] ?? null));
+  if (view && !isFetching && activeTarget?.entry && !selected && selectedKey !== null) {
+    setSelection({ key: null, target: activeTarget });
+  }
   if (selected && selected.key !== openedKey) setOpenedKey(selected.key);
   const chooseFilter = (next: GitFilter) => {
     setFilter(next);
@@ -149,6 +161,8 @@ export function GitView({
   return (
     <div
       ref={layout}
+      onClickCapture={cancelPendingTarget}
+      onKeyDownCapture={cancelPendingTarget}
       className={styles.layout}
       style={{ gridTemplateColumns: `${width}px auto minmax(0, 1fr)` }}
     >
@@ -239,7 +253,11 @@ export function GitView({
         data-part
         data-part-self
       >
-        {selected ? (
+        {activeTarget?.entry && selectedKey === null ? (
+          <p role="status" className={styles.empty}>
+            This pull request or issue is unavailable.
+          </p>
+        ) : selected ? (
           <GitItem
             key={selected.key}
             item={selected}
@@ -249,7 +267,13 @@ export function GitView({
             {...(onShowSession ? { onShowSession } : {})}
             threads={view?.threads ?? []}
             onOpenItem={openItem}
-            target={target && targetKey === selected.key ? target : null}
+            target={
+              activeTarget &&
+              targetKey === selected.key &&
+              (!activeTarget.entry || (!isFetching && !error))
+                ? activeTarget
+                : null
+            }
             {...(onOpenInChanges ? { onOpenInChanges } : {})}
           />
         ) : (

@@ -1,4 +1,5 @@
 import { useRef, useState, type KeyboardEvent } from 'react';
+import { DraftSpeech } from '../speech/DraftSpeech.tsx';
 import type { HostComment, HostItem, Thread } from '@sessionhub/protocol';
 import { AutoFixNote, SessionChat, askedThread, type AskEntry } from './SessionChat.tsx';
 import { request } from '../../api/bridge.ts';
@@ -43,12 +44,14 @@ export function Conversation({
   onOpenInChanges?: (prUrl: string, hostThreadId: string) => void;
 }) {
   const filterRow = useRef<HTMLDivElement>(null);
-  // An answer can take an entry out of the filter. It stays until the owner chooses a filter,
-  // so that the owner sees the answer and what the session says to it.
+  // Starting a discussion moves an entry out of Auto-fixed. Keep it visible until the
+  // owner resolves it or picks a filter.
   const [messaged, setMessaged] = useState<ReadonlySet<string>>(new Set());
   const all = conversation(item);
   const matching = new Set(filterConversation(all, filter));
-  const entries = all.filter((entry) => matching.has(entry) || messaged.has(entry.id));
+  const entries = all.filter(
+    (entry) => matching.has(entry) || (entry.discussion && messaged.has(entry.id)),
+  );
   const choose = (next: ConversationFilter) => {
     setMessaged(new Set());
     onFilter(next);
@@ -168,12 +171,22 @@ function Entry({
       <header className={styles.entryHead}>
         {label && <Badge tone={label === 'Auto-fixed' ? 'accent' : 'danger'}>{label}</Badge>}
         <span className={styles.entryTitle}>{entryHeading(entry)}</span>
+        {thread && onOpenInChanges && (
+          <Button size="sm" onClick={() => onOpenInChanges(item.url, thread.id)}>
+            View in Changes
+          </Button>
+        )}
         <AutoFixNote thread={chat} />
         {thread?.resolved && <span className={styles.muted}>Resolved</span>}
         {thread?.outdated && <span className={styles.muted}>Outdated</span>}
       </header>
       {comments.map((comment, index) => (
-        <div key={comment.id} className={index > 0 ? styles.replyComment : styles.firstComment}>
+        <div
+          key={comment.id}
+          data-reply={thread ? comment.id : undefined}
+          tabIndex={thread ? -1 : undefined}
+          className={index > 0 ? styles.replyComment : styles.firstComment}
+        >
           <p className={styles.muted}>
             {comment.author.login}
             {comment.author.bot && (
@@ -228,7 +241,7 @@ function Entry({
             </Button>
           </>
         )}
-        {entry.waitingId && !entry.question && (
+        {entry.waitingId && !entry.question && !entry.discussion && (
           <Button
             size="sm"
             disabled={action.busy}
@@ -239,11 +252,6 @@ function Entry({
             Mark as read
           </Button>
         )}
-        {thread && onOpenInChanges && (
-          <Button size="sm" onClick={() => onOpenInChanges(item.url, thread.id)}>
-            Open in Changes
-          </Button>
-        )}
       </div>
       <ErrorText error={action.error} />
       <SessionChat
@@ -251,6 +259,7 @@ function Entry({
         sessionId={sessionId}
         entry={ask}
         thread={chat}
+        discussion={entry.discussion}
         question={entry.question}
         waitingId={entry.waitingId}
         onMessage={onMessage}
@@ -310,6 +319,7 @@ function Reply({
   label: 'Reply' | 'Comment';
 }) {
   const [text, setText] = useState<string | null>(null);
+  const draft = useRef<HTMLTextAreaElement>(null);
   const post = useAction();
   if (text === null)
     return (
@@ -329,6 +339,7 @@ function Reply({
       }}
     >
       <textarea
+        ref={draft}
         aria-label={field}
         value={text}
         rows={4}
@@ -337,6 +348,7 @@ function Reply({
       />
       <ErrorText error={post.error} />
       <div className={styles.editorButtons}>
+        <DraftSpeech field={draft} />
         <Button type="submit" variant="primary" size="sm" disabled={post.busy || !text.trim()}>
           Post
         </Button>

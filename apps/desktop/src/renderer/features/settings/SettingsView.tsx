@@ -14,7 +14,7 @@ import { bridge } from '../../api/bridge.ts';
 import { keys, useConfig } from '../../api/queries.ts';
 import { AgentIcon } from '../../components/AgentIcon.tsx';
 import { Button } from '../../components/Button.tsx';
-import { dialogOpen } from '../../components/Dialog.tsx';
+import { dialogOrInboxOpen } from '../../components/Dialog.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { pageZone } from '../../keys/focus-map.ts';
@@ -94,6 +94,10 @@ export interface SectionProps {
   errors: Record<string, string>;
 }
 
+function supportsCodexFolders(config: Config | undefined) {
+  return Array.isArray(config?.codexConfigDirs);
+}
+
 /**
  * The Settings page: a sidebar with a search box and the tabs, and the chosen tab beside it.
  * A search shows the matching settings of every tab, and Ctrl F
@@ -128,9 +132,8 @@ export function SettingsView({
   useEffect(() => {
     // A part of the page that used the key, such as a field or a recording, prevents it.
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing) return;
+      if (event.defaultPrevented || event.isComposing || dialogOrInboxOpen()) return;
       if (
-        !dialogOpen() &&
         (event.ctrlKey || event.metaKey) &&
         !event.altKey &&
         !event.shiftKey &&
@@ -235,6 +238,9 @@ export function SettingsView({
             {sections.map((item) => {
               const selected = !searching && item.id === section;
               const count = counts[item.id] ?? 0;
+              const groups = item.groups.filter(
+                (group) => group.id !== 'codex' || supportsCodexFolders(config.data),
+              );
               return (
                 <li key={item.id}>
                   <button
@@ -274,7 +280,7 @@ export function SettingsView({
                   </button>
                   {selected && (
                     <ul className={styles.groupLinks}>
-                      {item.groups.map((group) => (
+                      {groups.map((group) => (
                         <li key={group.id}>
                           <a
                             href={`#settings-${group.id}`}
@@ -465,17 +471,6 @@ function General({ config, save, errors }: SectionProps) {
           }
         />
       </SettingsGroup>
-      <SettingsGroup id="claude">
-        <FolderList
-          label="Claude configuration folders"
-          hint="sessionhub reads the sessions of these folders and checks their hooks."
-          folders={config.claudeConfigDirs}
-          error={errors.claudeConfigDirs}
-          onSave={(claudeConfigDirs) =>
-            save('claudeConfigDirs', (current) => ({ ...current, claudeConfigDirs }))
-          }
-        />
-      </SettingsGroup>
     </>
   );
 }
@@ -487,6 +482,30 @@ function Agents(props: SectionProps) {
       <SettingsGroup id="providers" card={false}>
         <Providers {...props} />
       </SettingsGroup>
+      <SettingsGroup id="claude">
+        <FolderList
+          label="Claude configuration folders"
+          hint="sessionhub reads the sessions of these folders and checks their hooks."
+          folders={config.claudeConfigDirs}
+          error={errors.claudeConfigDirs}
+          onSave={(claudeConfigDirs) =>
+            save('claudeConfigDirs', (current) => ({ ...current, claudeConfigDirs }))
+          }
+        />
+      </SettingsGroup>
+      {supportsCodexFolders(config) && (
+        <SettingsGroup id="codex">
+          <FolderList
+            label="Extra Codex configuration folders"
+            hint="Add folders such as ~/.codex-work to check them in Integrations. Removing a folder here leaves its integration in place."
+            folders={config.codexConfigDirs}
+            error={errors.codexConfigDirs}
+            onSave={(codexConfigDirs) =>
+              save('codexConfigDirs', (current) => ({ ...current, codexConfigDirs }))
+            }
+          />
+        </SettingsGroup>
+      )}
       <IntegrationsSection />
       <SettingsGroup id="new-sessions">
         <SelectSetting

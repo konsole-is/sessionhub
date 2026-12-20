@@ -168,6 +168,25 @@ describe('useSpeechController', () => {
     expect(s.hook.result.current.view).toEqual({ phase: 'transcribing', levels: [0, 0.7] });
   });
 
+  it('closes a late draft recorder without cancelling the next recording', async () => {
+    const s = setup();
+    const draft = vi.fn();
+    const closed = vi.fn();
+    const opening = Promise.withResolvers<{ close: () => void }>();
+    vi.mocked(openRecorder).mockReturnValueOnce(opening.promise);
+    act(() => void s.hook.result.current.talk({ kind: 'click' }, draft));
+    await waitFor(() => expect(s.speech.speech.start).toHaveBeenCalled());
+    await act(async () => s.speech.ready());
+    act(() => s.hook.result.current.cancelDraft(draft));
+    s.speech.speech.start.mockClear();
+    await listen(s);
+    s.speech.speech.cancel.mockClear();
+    await act(async () => opening.resolve({ close: closed }));
+    expect(closed).toHaveBeenCalled();
+    expect(s.speech.speech.cancel).not.toHaveBeenCalled();
+    expect(s.hook.result.current.view.phase).toBe('listening');
+  });
+
   it('cancels and types nothing on a stop before the first audio', async () => {
     const s = setup();
     await openMicrophone(s);
@@ -186,7 +205,7 @@ describe('useSpeechController', () => {
     await waitFor(() => expect(recorder).not.toBeNull());
     block();
     expect(s.hook.result.current.view.phase).toBe('listening');
-    expect(s.hook.result.current.sessionId).toBe('s1');
+    expect(s.hook.result.current.target).toBe('s1');
     // The owner shows s2 and clicks its button, which stops the run.
     act(() => void s.hook.result.current.talk({ kind: 'click' }, 's2'));
     expect(s.speech.speech.stop).toHaveBeenCalled();
@@ -235,7 +254,7 @@ describe('useSpeechController', () => {
       phase: 'error',
       message: 'Speech to text stopped. Try again.',
     });
-    expect(s.hook.result.current.sessionId).toBe('s1');
+    expect(s.hook.result.current.target).toBe('s1');
   });
 
   it('starts again after an error', async () => {

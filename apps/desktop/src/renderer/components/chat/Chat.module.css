@@ -88,6 +88,7 @@
 }
 
 .field textarea {
+  min-width: 0;
   flex: 1;
   min-height: 20px;
   max-height: 180px;

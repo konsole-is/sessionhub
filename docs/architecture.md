@@ -32,7 +32,7 @@ The daemon (`packages/daemon`) is a Node.js process, separate from the app. From
 - A SQLite database (`node:sqlite`) with sessions, status reports, activity, artifacts, explanations, test links, coverage reports, comment threads and review marks.
 - A poller that reads linked pull requests through `gh`, with GraphQL queries of up to 20 pull requests each. It reads the pull requests of running sessions more often than the others.
 
-Clients talk to the daemon over a Unix socket with newline-delimited JSON-RPC. `packages/protocol/src/methods.ts` lists every method with its parameters and result, and the daemon and every client type-check against that one list. The daemon pushes three notifications: `changed` (a topic and a session id, so clients read the data again), `terminal.data` and `terminal.exit` (only to clients that attached to that terminal).
+Clients talk to the daemon over a Unix socket with newline-delimited JSON-RPC. `packages/protocol/src/methods.ts` lists every method with its parameters and result, and the daemon and every client type-check against that one list. The daemon pushes four notifications: `git.alert` (review feedback), `changed` (a topic and a session id, so clients read the data again), `terminal.data` and `terminal.exit` (only to clients that attached to that terminal).
 Each `terminal.data` carries `start`, the position of its output in all the output of the terminal. `terminals.attach` returns `end`, the position where its buffer ends. Both count UTF-16 code units, so a client can drop output that the buffer already holds.
 
 When the daemon stops, it kills the terminals that it hosts. The agents that it kills do not end their sessions: while the daemon stops, an agent terminal that exits changes no session, and the daemon answers each hook event with an error, so the hook spools it. When the daemon starts, it marks sessions that ran before as "needs reopen", because their processes did not survive. Then it reopens them one at a time with the agent's resume command. A session that does not reopen keeps the mark, and the daemon logs the error. The owner can then reopen it with the Reopen button.
@@ -104,7 +104,11 @@ A GitHub review thread is a thread like any other. Each session that tracks the 
 
 When auto-fix is on in Settings, under Review alerts, the daemon sends new review feedback to the session that owns the pull request or issue. It looks again after each read of the code host and after each change of a session. A session gets its new entries in as few messages as fit in 8000 characters, one block per entry, with the owner's instructions once at the end of each message. In the default mode the daemon sends only while the agent waits for input, which includes a wait on outside work and a question that the agent asked with `end_turn`. The message then reminds the agent of its open question, because the new turn takes the question off the screen. It never types into a prompt for a permission or a dialog of the agent (`packages/daemon/src/review/takes-input.ts`). While the agent of the session runs and reports its turns, an entry that auto-fix will send does not show as waiting for the owner. An entry that waited when auto-fix was turned on is never sent, and an entry waits for the owner while the agent of its session does not run. A review thread that the session has no copy of also stays waiting.
 
-The session answers each entry with `reply_to_comment` and `resolved: true`, and the daemon posts the answer and shows the entry as Auto-fixed. When an entry needs the owner's decision, the session calls `ask_owner` instead. The entry then waits for the owner with the question, until the owner reads it, asks the session, or sends it to fix again, or until the session answers the entry itself with `resolved: true`. A merge does not close a question, because the answer can still lead to a follow-up.
+For unattended fixes the session answers with `reply_to_comment` and `resolved: true`. The daemon posts the answer and shows the entry as Auto-fixed.
+
+In the Git tab, a question from the agent or a message from the owner opens a discussion. Enter and Send ask for a private reply, even during a fix. The daemon gives private messages a negative comment ID so a delayed answer stays private. Go ahead and Send to fix authorize changes, a push and a public fix report. For merge conflicts, the agent pushes the resolution without posting a report.
+
+Only the owner can close the discussion with Resolve discussion. Reading, asking for clarification, approving a fix and completing it all leave the discussion in Needs you. Closing the discussion leaves the GitHub thread as it is.
 
 ## CI results
 
@@ -122,15 +126,19 @@ A session can start with a model, from the `model` of `spawn_session` or of `ses
 
 ## What overrides the state of a session
 
-The apps do not always show the stored state of a session. `ReviewService.asShown` (`packages/daemon/src/review/review-service.ts`) changes the sessions that `sessions.list` and `overview.get` return. An open question that the agent asked with `ask_owner` shows a working, waiting or idle session as `needs_you`. Other entries that wait for the owner do this for a waiting or idle session, but not for a working one. A failed check on the head commit of an open pull request does this for a waiting session, in two cases. In the first case, the agent does not get CI results. In the second case, the agent got the result, and a later turn ended with a wait while the check is still failed. Only a read of the code host that starts after the wait starts counts, because the agent can push a fix just before it waits.
+The apps do not always show the stored state of a session. `ReviewService.asShown` (`packages/daemon/src/review/review-service.ts`) changes the sessions that `sessions.list` and `overview.get` return. An open Git discussion shows a working, waiting or idle session as `needs_you`. Other entries that wait for the owner do this for a waiting or idle session, but not for a working one. A failed check on the head commit of an open pull request does this for a waiting session, in two cases. In the first case, the agent does not get CI results. In the second case, the agent got the result, and a later turn ended with a wait while the check is still failed. Only a read of the code host that starts after the wait starts counts, because the agent can push a fix just before it waits.
 
-The override is not stored. The CI sender, auto-fix, the one-hour limit of a wait and the restart check read the stored state, so a session that shows "Needs you" still gets the CI result that it waits for. When the owner answers or reads what waits, the app shows the stored state again.
+The override is not stored. The CI sender, auto-fix, the one-hour limit of a wait and the restart check read the stored state, so a session that shows "Needs you" still gets the CI result that it waits for. When nothing needs the owner anymore, the app shows the stored state again.
 
 ## Desktop notifications
 
 The daemon decides which review feedback notifies the owner, and sends each such alert once to the connected apps as a `git.alert` event. With auto-fix off, each new entry that waits for the owner alerts. With auto-fix on, only a question that a session asked with `ask_owner` does. Several new entries of one item make one alert. What waits when notifications are turned on alerts nothing, and an alert that no app hears is not sent again, so no notification shows for feedback that came while the app was closed. The entries still wait.
 
-The main process of the app shows the alert as a desktop notification, without the sound of the system. It skips the alert when the focused main window shows the alert's session and "Not while I look at this session" is on. The main window plays the chosen sound, which ships with the app. A click on the notification opens the entry in the Git tab of its session.
+The main process of the app shows the alert as a desktop notification, without the sound of the system. It skips the popup and sound when the focused main window shows the alert's session and "Not while I look at this session" is on. The main window plays the chosen sound, which ships with the app. A click on the notification opens the entry in the Git tab of its session.
+
+The bell at the top of the sidebar and in the floating panel shows the same unread count. Both bells open the same inbox in the main window. The floating panel’s bell brings that window forward. Choose **All** or **Unread** to filter alerts. Opening the inbox leaves the count alone. Use the dot beside an alert to mark it read or unread, or choose **Mark all as read**. An alert stays unread until you mark it read or click it and its Git entry opens. If the source is unavailable, the alert stays unread. Reading an alert leaves the review queue alone.
+
+The main process keeps the latest 500 alerts and their read states in `notifications.json` in the Electron profile, including alerts whose popup it skipped while the session had focus. The history survives an app restart.
 
 ## The reminder at the end of a turn
 
@@ -260,7 +268,7 @@ Inside a zone, two hooks give every view the same keys (`src/renderer/keys/usePa
 
 ## Speech to text
 
-The owner can speak a prompt. The text goes into the agent terminal as typed input, without Enter. Speech never leaves the computer. A run is one listening, from its start to its final text.
+Click the microphone beside a chat draft or a direct Git reply to start dictating. Click it again to stop. The text goes into the original draft at the cursor. Review it before sending. Closing the field cancels dictation. The terminal microphone and push-to-talk shortcut still type into the agent terminal without pressing Enter. Speech never leaves the computer. A run is one listening, from its start to its final text.
 
 - The page records the microphone at 16 kHz and sends the audio to the speech process on a `MessagePort`. The audio does not go through the main process. The preload script keeps the port and gives the page the `speech` member of the bridge.
 - The speech process is an Electron utility process (`out/main/speech.js`, from `src/speech/worker.ts`). It loads `sherpa-onnx-node` and keeps the loaded model between runs. A crash of the speech process does not stop the window. The main process sends the page an `engine` error and forks a fresh process at the next start (`src/main/speech/speech-service.ts`).

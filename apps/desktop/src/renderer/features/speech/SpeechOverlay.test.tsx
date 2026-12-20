@@ -4,23 +4,21 @@ import { describe, expect, it, vi } from 'vitest';
 import { defaultConfig } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
-import { MicButton } from './MicButton.tsx';
 import { SpeechControls } from './SpeechControls.tsx';
-import { SpeechOverlay } from './SpeechOverlay.tsx';
 import { SpeechContext, type SpeechController, type SpeechView } from './useSpeech.tsx';
 
 const render = (view: SpeechView, sessionId: string | null = 's1', shown = 's1') => {
   installBridge({ 'config.get': () => defaultConfig() });
   const controller: SpeechController = {
     view,
-    sessionId,
+    target: sessionId,
+    cancelDraft: vi.fn(),
     talk: vi.fn(() => true),
     dismiss: vi.fn(),
   };
   renderWithQueries(
     <SpeechContext value={controller}>
-      <MicButton sessionId={shown} />
-      <SpeechOverlay sessionId={shown} />
+      <SpeechControls sessionId={shown} />
     </SpeechContext>,
   );
   return { controller, user: userEvent.setup() };
@@ -159,7 +157,8 @@ describe('SpeechControls', () => {
     installBridge({ 'config.get': () => defaultConfig() });
     const controller: SpeechController = {
       view: { phase: 'listening', levels: [0.5], seconds: 1 },
-      sessionId: 's1',
+      target: 's1',
+      cancelDraft: vi.fn(),
       talk: vi.fn(() => true),
       dismiss: vi.fn(),
     };
@@ -177,7 +176,8 @@ describe('SpeechControls', () => {
     installBridge({ 'config.get': () => defaultConfig() });
     const controller: SpeechController = {
       view: { phase: 'error', message: 'The text was not sent.' },
-      sessionId: 's1',
+      target: 's1',
+      cancelDraft: vi.fn(),
       talk: vi.fn(() => true),
       dismiss: vi.fn(),
     };

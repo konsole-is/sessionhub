@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./editor": "./src/sessions/editor.ts",
     "./main": "./src/main.ts",
     "./tool-schemas": "./src/agents/tool-schemas.ts",
     "./spool": "./src/spool.ts",

@@ -1,8 +1,9 @@
 import { Fragment, use, useMemo, useState, type ReactNode } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type { Change, ChangeFile, LineNote, Thread, Workspace } from '@sessionhub/protocol';
-import { request } from '../../api/bridge.ts';
-import { FileSourceContext, keys, useFile } from '../../api/queries.ts';
+import { RpcError } from '@sessionhub/protocol';
+import { bridge, request } from '../../api/bridge.ts';
+import { FileSourceContext, filesSource, keys, useFile } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
 import { Button } from '../../components/Button.tsx';
@@ -283,6 +284,32 @@ const roleLabel = {
   test: 'test',
 } as const;
 
+export function FileFallback({
+  root,
+  path,
+  error,
+  message,
+}: {
+  root: string;
+  path: string;
+  error: Error | null;
+  message: string;
+}) {
+  const tooLarge =
+    error instanceof RpcError &&
+    (error.code === 'too_large' ||
+      (error.code === 'invalid' && error.message === `${path} is too large to show`));
+  if (error && !tooLarge) return <ErrorText error={error.message} />;
+  return (
+    <div>
+      <p className={styles.muted}>{error?.message ?? message}</p>
+      <Button size="sm" onClick={() => void bridge().openPath(`${root}/${path}`)}>
+        Open externally
+      </Button>
+    </div>
+  );
+}
+
 /** One changed file: its change, its diff or whole content, its comments and its tests. */
 export function FileView({
   workspace,
@@ -302,17 +329,22 @@ export function FileView({
   const deleted = diff?.status === 'deleted';
   const source = use(FileSourceContext);
   // For a deleted file, `content` is the old content, which only the whole-file view shows.
-  const { data: content = null } = useFile(
+  const { data: content = null, error } = useFile(
     workspace.sessionId,
     workspace.root,
     deleted && !source.readsBase ? null : file.path,
     visible,
     deleted ? 'base' : 'head',
   );
+  const noPreview = diff?.binary || (diff?.tooLarge && (mode === 'diff' || error !== null));
+  const local = !deleted && source === filesSource;
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   // Kept here, so that the diff shows the draft's line after a switch from the whole file.
   const [selection, setSelection] = useState<LineRange | null>(null);
-  const lines = useMemo(() => (content === null ? null : splitLines(content)), [content]);
+  const lines = useMemo(
+    () => (content === null || diff?.binary ? null : splitLines(content)),
+    [content, diff?.binary],
+  );
   const rows = useMemo(() => {
     if (mode === 'file' && lines) return deleted ? deletedFileRows(lines) : fileRows(lines);
     return diffRows(diff?.hunks ?? [], deleted ? null : lines, expanded, selection?.to ?? null);
@@ -393,7 +425,16 @@ export function FileView({
         </label>
       </div>
       <ErrorText error={review.error} />
-      {diff?.binary ? (
+      {noPreview && local && (content !== null || error !== null) ? (
+        <FileFallback
+          root={workspace.root}
+          path={file.path}
+          error={error}
+          message={
+            diff?.binary ? 'This file has no diff preview.' : 'This change is too large to show.'
+          }
+        />
+      ) : diff?.binary ? (
         <p className={styles.muted}>A binary file changed.</p>
       ) : diff?.tooLarge && mode === 'diff' ? (
         <p className={styles.muted}>This change is too large to show.</p>

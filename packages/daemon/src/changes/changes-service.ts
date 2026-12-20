@@ -424,7 +424,7 @@ export class ChangesService {
     if (!isBelow(folder, target)) throw new RpcError('the path leaves the folder', 'invalid');
     const start = await readRegularFileAsync(target, MAX_READ_BYTES);
     if (!start) throw new RpcError(`cannot read ${path}`, 'not_found');
-    if (start.truncated) throw new RpcError(`${path} is too large to show`, 'invalid');
+    if (start.truncated) throw new RpcError(`${path} is too large to show`, 'too_large');
     return start.bytes.toString('utf8');
   }
 

@@ -18,6 +18,7 @@ export type ConversationEntry = (
   waitingId: string | null;
   /** The question of the session, when it handed the entry back to the owner. */
   question: string | null;
+  discussion: boolean;
   autoFixed: AutoFixedEntry | null;
 };
 
@@ -40,7 +41,11 @@ export function conversation(item: HostItem): ConversationEntry[] {
     );
   const waiting = (kind: string, id: string, threadId: string | null = null) => {
     const entry = waitingEntry(kind, id, threadId);
-    return { waitingId: entry?.id ?? null, question: entry?.question ?? null };
+    return {
+      waitingId: entry?.id ?? null,
+      question: entry?.question ?? null,
+      discussion: entry?.discussion ?? false,
+    };
   };
   const fixed = (id: string, threadId: string | null = null) =>
     item.autoFixed.find((entry) => (threadId ? entry.threadId === threadId : entry.id === id)) ??
