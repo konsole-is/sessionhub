@@ -1337,6 +1337,18 @@ describe('end_turn done', () => {
     );
   });
 
+  it('refuses Done when left_out names a checkout with an unreadable HEAD', async () => {
+    const { store, tools } = setup();
+    const { dir } = committedWork();
+    writeFileSync(join(dir, '.git', 'HEAD'), 'broken');
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    const left_out = [{ item: 'Publish', reason: 'Local work only', refers_to: dir }];
+    await expect(tools.call(caller, 'end_turn', { ...report, left_out })).rejects.toThrow(
+      'could not read the git status',
+    );
+    expect(store.getSession('a')!.done).toBeNull();
+  });
+
   it('refuses Done when Git cannot compare the commits in a folder listed in left_out', async () => {
     const { store, tools } = setup();
     const { dir, git } = committedWork();

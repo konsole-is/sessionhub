@@ -61,7 +61,7 @@ export async function findDoneBlockers(
             .committedWork(session.id, root, await states)
             .catch(() => 'unverified' as const)
         : 'clear';
-    if (committed !== 'clear') return { committed };
+    if (committed !== 'clear' && committed !== 'no-head') return { committed };
     const files = await uncommittedFilesOrFail(root, GIT_TIMEOUT_MS).catch(() => null);
     return { files, committed };
   });
@@ -99,6 +99,10 @@ export async function findDoneBlockers(
       items.push({
         key: root,
         why: `sessionhub could not read the git status of ${root}.`,
+        requiredAction:
+          result?.committed === 'no-head'
+            ? 'Fix the Git error and retry, or use waiting_for "nothing" for Idle.'
+            : undefined,
         open: true,
       });
     else if (result.files.length > 0)

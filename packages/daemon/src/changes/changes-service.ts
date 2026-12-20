@@ -432,12 +432,12 @@ export class ChangesService {
     return start.bytes.toString('utf8');
   }
 
-  /** Checks whether the committed changes have landed, independent of staged and unstaged edits. */
+  /** Ignores local edits. With no HEAD, check git status to rule out a broken checkout. */
   async committedWork(
     sessionId: string,
     root: string,
     current: ReadonlyMap<string, PullRequestHead>,
-  ): Promise<'clear' | 'outstanding' | 'unknown-base'> {
+  ): Promise<'clear' | 'outstanding' | 'unknown-base' | 'no-head'> {
     const found = await folderPullRequest(this.store, sessionId, root, current);
     const latest = found?.pr;
     const tracked = latest?.state === 'merged' ? latest.headRefOid : null;
@@ -454,7 +454,8 @@ export class ChangesService {
       baseline,
       latest?.mergeCommitOid,
     );
-    if (!base.ref && base.commit && !baseline) return 'unknown-base';
+    if (!base.commit && !baseline) return 'no-head';
+    if (!base.ref && !baseline) return 'unknown-base';
     return files.some((file) => !landed.has(file.path)) ? 'outstanding' : 'clear';
   }
 
