@@ -42,6 +42,7 @@ type Payload = z.infer<typeof payloadSchema>;
 
 interface PendingTool {
   at: number;
+  requestKeys?: string[];
   hook?: string;
   toolName?: string;
   ambiguous?: boolean;
@@ -339,7 +340,9 @@ export class ClaudeAdapter {
     const delayed = this.recovering && saved && event.at < saved.at;
     const question = askedQuestion(payload.tool_name, payload.tool_input);
     const questionId = question ? questionKey(payload.tool_input) : null;
-    const toolId = payload.tool_use_id ? `tool:${payload.tool_use_id}` : questionId;
+    const callId = payload.tool_use_id ? `tool:${payload.tool_use_id}` : null;
+    const toolId = callId ?? questionId;
+    const requestKey = callId ?? `hook:${event.at}:${hookId}`;
     const request =
       event.event === 'PermissionRequest' || (event.event === 'PreToolUse' && question);
     const results = new Map(saved?.results);
@@ -347,7 +350,7 @@ export class ClaudeAdapter {
       if (!request || event.at <= (saved.boundaryAt ?? -Infinity)) return null;
       if (saved.pending?.some(([id, tool]) => id === toolId && tool.at >= event.at)) return null;
     }
-    if (this.recovering && request && toolId && (results.get(toolId) ?? -Infinity) >= event.at)
+    if (this.recovering && request && (results.get(requestKey) ?? -Infinity) >= event.at)
       return null;
     if (
       this.recovering &&
@@ -390,13 +393,13 @@ export class ClaudeAdapter {
     )
       this.store.updateSession(session.id, { done: null });
     if (delayed && event.event === 'UserPromptSubmit') return null;
-    if (event.event === 'PostToolUse' && toolId && !this.stale)
-      results.set(toolId, Math.max(event.at, results.get(toolId) ?? -Infinity));
+    if (event.event === 'PostToolUse' && callId && !this.stale)
+      results.set(callId, Math.max(event.at, results.get(callId) ?? -Infinity));
     if (delayed && event.event === 'PostToolUse') {
       if (session.state === 'needs_you' && saved.pending?.length) {
         const pending = new Map(saved.pending);
         this.pendingTools.set(session.id, pending);
-        this.finishTool(session, toolId, payload.tool_name, event.at, questionId);
+        this.finishTool(session, toolId, payload.tool_name, event.at, questionId, results);
         saved.pending = [...pending];
       }
       this.store.setValue(turnKey, JSON.stringify({ ...saved, results: [...results] }));
@@ -453,19 +456,20 @@ export class ClaudeAdapter {
         if (this.stale) break;
         // AskUserQuestion waits for the owner's answer, so the session does not work.
         if (question) {
-          this.requestTool(session, toolId, event, question, null);
+          this.requestTool(session, toolId, event, requestKey, question, null);
         } else if (this.canResumeOnActivity(session.id)) this.setState(session, 'working');
         break;
       }
       case 'PostToolUse': {
-        if (!this.stale) this.finishTool(session, toolId, payload.tool_name, event.at, questionId);
+        if (!this.stale)
+          this.finishTool(session, toolId, payload.tool_name, event.at, questionId, results);
         this.collectArtifacts(session, payload, spooled ? event.at : undefined);
         break;
       }
       case 'PermissionRequest': {
         if (this.stale) break;
         if (question) {
-          this.requestTool(session, toolId, event, question, null);
+          this.requestTool(session, toolId, event, requestKey, question, null);
           break;
         }
         if (codex && this.codexAnswersItself(session, payload)) break;
@@ -473,6 +477,7 @@ export class ClaudeAdapter {
           session,
           toolId,
           event,
+          requestKey,
           `Wants to run ${describeTool(payload.tool_name, payload.tool_input)}`,
           'permission',
           payload.tool_name,
@@ -576,6 +581,7 @@ export class ClaudeAdapter {
     session: SessionRecord,
     toolId: string | null,
     event: HookEventParams,
+    requestKey: string,
     attention: string,
     attentionKind: 'permission' | null,
     toolName?: string,
@@ -587,6 +593,8 @@ export class ClaudeAdapter {
       previous?.ambiguous || (!!previous && !toolId?.startsWith('tool:') && !sameCall);
     pending.set(toolId, {
       at: event.at,
+      requestKeys:
+        sameCall && previous.requestKeys ? [...previous.requestKeys, requestKey] : [requestKey],
       hook: event.event,
       attention,
       attentionKind,
@@ -608,10 +616,11 @@ export class ClaudeAdapter {
     toolName: string | undefined,
     at: number,
     questionId: string | null,
+    results: Map<string, number>,
   ): void {
     const question = toolName === 'AskUserQuestion';
     const pending = this.pendingTools.get(session.id);
-    if (!pending || (!question && this.canResumeOnActivity(session.id))) {
+    if (!pending || (!question && this.canResumeOnActivity(session.id) && !pending.has(toolId))) {
       if (!this.recovering) this.setState(session, 'working');
       return;
     }
@@ -630,7 +639,10 @@ export class ClaudeAdapter {
     }
     const request = pending.get(toolId);
     if (!request || request.ambiguous || (this.recovering && at < request.at)) return;
-    if (toolId === null && (request.toolName !== toolName || pending.size !== 1)) return;
+    if (toolId === null && pending.size !== 1) return;
+    if (toolId === null && request.toolName !== toolName && (this.recovering || toolName)) return;
+    for (const key of request.requestKeys ?? (toolId ? [toolId] : []))
+      results.set(key, Math.max(at, results.get(key) ?? -Infinity));
     this.turnUpdated = true;
     pending.delete(toolId);
     if (!pending.size) {

@@ -2835,6 +2835,30 @@ describe('daemon over its socket', () => {
       expect(await messages()).toHaveLength(1);
     });
 
+    it.each([
+      ['PermissionRequest', 'Bash', undefined, 100, 1],
+      ['PermissionRequest', 'Bash', undefined, 150, 0],
+      ['PreToolUse', 'AskUserQuestion', 'question', 100, 1],
+      ['PreToolUse', 'AskUserQuestion', undefined, 100, 1],
+      ['PreToolUse', 'AskUserQuestion', undefined, 150, 0],
+    ] as const)(
+      'checks %s for %s (%s) at %i against the request an ID-less result completed',
+      async (event, toolName, toolId, at, count) => {
+        const { hook, messages } = await recover(
+          'working',
+          'claude',
+          [{ event, at, toolId }],
+          { tool_name: toolName },
+          [
+            { event, at: 100, toolId, toolName },
+            { event: 'PostToolUse', at: 200, toolName },
+          ],
+        );
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(count);
+      },
+    );
+
     it('ignores a replayed request older than the saved tool result', async () => {
       const at = Date.now() - 1000;
       const request = { event: 'PermissionRequest', at, toolId: 'done' };
