@@ -2504,24 +2504,24 @@ describe('daemon over its socket', () => {
       },
     );
 
-    it.each([
-      ['submits', '\r', 0],
-      ['clears with Ctrl+U', '\x15', 1],
-    ] as const)('waits until the owner %s a recalled prompt', async (_, key, count) => {
-      const { hook, messages, write, session, output } = await recover('working');
-      await write('\x1b[A');
-      await hook('SessionStart', 'original');
-      await waitFor(
-        () =>
-          output().includes('[sessionhub restart]') ||
-          daemon.store
-            .activityOf([session.id])
-            .some((entry) => entry.text.includes('draft: resume interrupted work')),
-      );
-      expect(output()).not.toContain('[sessionhub restart]');
-      await write(key);
-      expect(await messages()).toHaveLength(count);
-    });
+    it.each(['\x1b[A', '\x1b[A\x15'])(
+      'protects a recalled prompt after %j until submission',
+      async (keys) => {
+        const { hook, messages, write, session, output } = await recover('working');
+        await write(keys);
+        await hook('SessionStart', 'original');
+        await waitFor(
+          () =>
+            output().includes('[sessionhub restart]') ||
+            daemon.store
+              .activityOf([session.id])
+              .some((entry) => entry.text.includes('draft: resume interrupted work')),
+        );
+        expect(output()).not.toContain('[sessionhub restart]');
+        await write('\r');
+        expect(await messages()).toHaveLength(0);
+      },
+    );
 
     it('keeps the message after Left Arrow and Enter on an empty line', async () => {
       const { hook, messages, write } = await recover('working');

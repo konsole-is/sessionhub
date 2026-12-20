@@ -29,6 +29,9 @@ describe('DraftTracker', () => {
     ['Ctrl+U on the second line of recalled text', ['\x1b[A\x1b\rmore\x15']],
     ['Ctrl+U after moving up in multiline text', ['one\x1b\rtwo\x1b[A\x15']],
     ['Ctrl+U after an unknown edit', ['\x19\x15']],
+    ['Ctrl+U after recalling unknown history', ['\x1b[A', '\x15']],
+    ['Ctrl+U after application-mode recall', ['\x1bOA\x15']],
+    ['Ctrl+U after appending to a recalled line', ['\x10more\x15']],
     ['Ctrl+U in the second line', ['one\x1b\rtwo\x15']],
     ['an Enter after a backslash that an edit left', ['one\\x\x1b[D\r']],
   ])('holds a draft after %s', (_, input) => {
@@ -42,9 +45,6 @@ describe('DraftTracker', () => {
     ['clearing a recalled prompt', ['\x1b[A', '\x03']],
     ['setting aside a recalled prompt', ['\x1bOA', '\x13']],
     ['Ctrl+U', ['fix it', '\x15']],
-    ['Ctrl+U after Up Arrow', ['\x1b[A', '\x15']],
-    ['Ctrl+U after application-mode recall', ['\x1bOA\x15']],
-    ['Ctrl+U after appending to a recalled line', ['\x10more\x15']],
     ['Ctrl+S, which puts the text aside', ['fix it', '\x13']],
     ['Enter after the cursor moved', ['one\x1b[D\r']],
     ['Enter after an erase that left no backslash', ['one\\\x7f\r']],
@@ -55,6 +55,16 @@ describe('DraftTracker', () => {
     ],
   ])('holds no draft after %s', (_, input) => {
     expect(holds(...input)).toBe(false);
+  });
+
+  it('protects earlier lines when Ctrl+U clears the last line of a recalled multiline prompt', () => {
+    const drafts = new DraftTracker();
+    expect(drafts.typed('t', 'first\x1b\rsecond\r')).toBe(true);
+    expect(drafts.has('t')).toBe(false);
+    drafts.typed('t', '\x1b[A\x15');
+    expect(drafts.has('t')).toBe(true);
+    drafts.typed('t', '\x03');
+    expect(drafts.has('t')).toBe(false);
   });
 
   it('keeps the drafts of two terminals apart', () => {
