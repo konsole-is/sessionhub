@@ -155,6 +155,14 @@ export function Repositories({
     choose({ ...selection, filter, filteredRequest: asked?.id ?? null });
   const list = useRef<HTMLDivElement>(null);
   useArrowList(list, { items: 'button, a', rows: true });
+  const panel = useRef<HTMLDivElement>(null);
+  function focusResult(index = 0) {
+    const controls = list.current?.querySelectorAll<HTMLElement>('button,a');
+    const target = controls?.length
+      ? controls[Math.min(index, controls.length - 1)]
+      : panel.current?.querySelector<HTMLElement>('button[aria-pressed="true"]');
+    target?.focus();
+  }
   const listFocus = useRef<{ control: HTMLElement; index: number } | null>(null);
   const rows = repositoryItems(items, artifacts, sessionId);
   const restoring = useContext(NavigationContext)?.restoringRepositoryItem;
@@ -194,8 +202,7 @@ export function Repositories({
       document.activeElement !== document.body
     )
       return;
-    const controls = list.current?.querySelectorAll<HTMLElement>('button,a');
-    if (controls?.length) controls[Math.min(previous.index, controls.length - 1)]?.focus();
+    focusResult(previous.index);
   });
   const multiple = rows.some((row) => row.source !== sessionId);
   const { opened, markOpened } = useOpenedArtifacts(asked);
@@ -295,7 +302,7 @@ export function Repositories({
 
   const shown = rows.some((row) => filter === 'all' || row.kind === filter);
   return (
-    <div className={styles.panel}>
+    <div ref={panel} className={styles.panel}>
       <ChipRow>
         {(['all', 'pr', 'issue'] as const).map((kind) => (
           <Chip key={kind} pressed={kind === filter} onClick={() => setFilter(kind)}>
@@ -303,13 +310,7 @@ export function Repositories({
           </Chip>
         ))}
       </ChipRow>
-      {asked && (
-        <RequestNote
-          asked={asked}
-          other={other}
-          onDismiss={() => list.current?.querySelector<HTMLElement>('button,a')?.focus()}
-        />
-      )}
+      {asked && <RequestNote asked={asked} other={other} onDismiss={() => focusResult()} />}
       <div
         ref={list}
         data-list-scroller

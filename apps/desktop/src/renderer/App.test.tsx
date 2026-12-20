@@ -3361,6 +3361,21 @@ describe('App requests of the agent', () => {
     },
   );
 
+  it('returns focus to the selected filter when dismissing a review with no matches', async () => {
+    localStorage.setItem('sessionhub.lastSession', 's1');
+    setup([session()], {
+      'overview.get': () =>
+        overviewOf({
+          artifactRequest: { id: 4, sessionId: 's1', artifactIds: [pr.id], note: null, at: 1 },
+        }),
+      'artifacts.dismissRequest': () => true,
+    });
+    const issues = await screen.findByRole('button', { name: 'Issues' });
+    await userEvent.click(issues);
+    await userEvent.click(screen.getByRole('button', { name: 'Mark as read' }));
+    expect(issues).toHaveFocus();
+  });
+
   it('keeps the repository filter when revisiting a pending review request', async () => {
     localStorage.setItem('sessionhub.lastSession', 's1');
     setup([session()], {
