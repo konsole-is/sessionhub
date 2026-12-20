@@ -30,6 +30,7 @@ import { SpeechControls } from '../speech/SpeechControls.tsx';
 import { placeShells, selectShell, type Placement } from './placement.ts';
 import { looksSame, type JumpResult } from './history-jump.ts';
 import { PaneResizer } from './PaneResizer.tsx';
+import { useNavigationDetail } from '../../navigation.ts';
 import { nextSide, shownSide, sidesOf, type Side, type SideChoice } from './side.ts';
 import { SideColumn } from './SideColumn.tsx';
 import { TerminalPane, type TerminalHandle, type TerminalPaneProps } from './TerminalPane.tsx';
@@ -320,18 +321,44 @@ export function TerminalView({
   const opened = asked ?? choice?.request ?? null;
   const choose = useCallback((side: Side) => onSide({ side, request: opened }), [onSide, opened]);
   const [artifactFocus, setArtifactFocus] = useState<ArtifactFocus | null>(null);
+  const [artifactId, setArtifactId] = useState<number | null>(null);
+  const remember = useNavigationDetail(
+    visible
+      ? {
+          kind: 'workspace',
+          side: sideShown,
+          artifactId: sideShown === 'artifacts' ? artifactId : null,
+        }
+      : null,
+    (saved) => {
+      if (saved.side) choose(saved.side);
+      setArtifactId(saved.artifactId);
+      setArtifactFocus(
+        saved.artifactId === null ? null : { id: saved.artifactId, nonce: Date.now() },
+      );
+    },
+  );
+  const switchSide = (side: Side) => {
+    if (side !== sideShown) {
+      remember?.();
+      setArtifactId(null);
+    }
+    choose(side);
+  };
   const showArtifact = useCallback(
     (id: number) => {
       onRestore?.();
+      if (sideShown !== 'artifacts' || artifactId !== id) remember?.();
+      setArtifactId(id);
       choose('artifacts');
       setArtifactFocus({ id, nonce: Date.now() });
     },
-    [choose, onRestore],
+    [choose, onRestore, remember, sideShown, artifactId],
   );
   useImperativeHandle(sideActions, () => ({
     showNext: () => {
       onRestore?.();
-      if (sideShown) choose(nextSide(sideShown, sides));
+      if (sideShown) switchSide(nextSide(sideShown, sides));
     },
   }));
   // Counted from the first list, so the shells that are open when the view opens do not count.
@@ -578,7 +605,7 @@ export function TerminalView({
             sides={sides}
             side={sideShown}
             shellCount={shells.length}
-            onSide={choose}
+            onSide={switchSide}
             onOpenThreads={onOpenThreads}
             visible={visible && !minimized}
             jump={jump}

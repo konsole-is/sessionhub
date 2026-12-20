@@ -9,6 +9,7 @@ import {
   useState,
 } from 'react';
 import { dialogOpen } from './components/Dialog.tsx';
+import type { Side } from './features/terminal/side.ts';
 import type { Tab } from './features/session/SessionView.tsx';
 import type { SectionId } from './features/settings/SettingsView.tsx';
 import type { ConversationFilter } from './features/git/conversation.ts';
@@ -24,6 +25,7 @@ type Route = {
   tab: Tab;
 };
 type Detail =
+  | { kind: 'workspace'; side: Side | null; artifactId: number | null }
   | {
       kind: 'git';
       entryId: string | null;
@@ -68,7 +70,9 @@ function capturePosition() {
           nav: active.closest('nav')?.getAttribute('aria-label'),
           session: active.dataset.sessionId,
           file: active.dataset.fileKey,
-          entry: active.dataset.entry,
+          entry: active.closest('[data-entry]')?.getAttribute('data-entry'),
+          artifact: active.closest('[data-artifact]')?.getAttribute('data-artifact'),
+          side: !!active.closest('[data-session-side]'),
         }
       : null;
   const panel = scroller();
@@ -88,12 +92,14 @@ function restorePosition({ control, top, left }: Entry['position'], fallbackAllo
         el.tagName === control.tag &&
         el.dataset.sessionId === control.session &&
         el.dataset.fileKey === control.file &&
-        el.dataset.entry === control.entry &&
+        el.closest('[data-entry]')?.getAttribute('data-entry') === control.entry &&
+        el.closest('[data-artifact]')?.getAttribute('data-artifact') === control.artifact &&
+        !!el.closest('[data-session-side]') === control.side &&
         el.getAttribute('aria-label') === control.label &&
         el.closest('nav')?.getAttribute('aria-label') === control.nav &&
         (control.session ||
           control.file ||
-          control.entry ||
+          (control.entry && el.matches('[data-entry]')) ||
           el.textContent?.slice(0, 200) === control.text),
     );
   const fallback =

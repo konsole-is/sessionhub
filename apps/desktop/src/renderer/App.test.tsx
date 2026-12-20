@@ -7,7 +7,7 @@ import { change, changeFile, changesView, fileContent, thread, workspace } from 
 import { projectStep, projectView, session } from './test/fixtures.ts';
 import { prItem, pullRequestDetail } from './test/git.ts';
 import { renderWithQueries } from './test/render.tsx';
-import { reviewView } from './test/reviews.ts';
+import { hostThread, reviewView } from './test/reviews.ts';
 import { findTab } from './features/settings/settingsTestSetup.tsx';
 import {
   defaultConfig,
@@ -2308,6 +2308,20 @@ describe('App phase links', () => {
     },
   );
 
+  it('returns from a linked artifact to the Phases side tab', async () => {
+    setup([session()], {
+      'overview.get': () => withLinks([{ kind: 'artifact', artifactId: pr.id }]),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Overview' }));
+    await user.click(await screen.findByRole('link', { name: pr.title }));
+    await screen.findByRole('tab', { name: /Artifacts/, selected: true });
+    press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+    await screen.findByRole('tab', { name: /Phases/, selected: true });
+    await waitFor(() => expect(screen.getByRole('link', { name: pr.title })).toHaveFocus());
+    expect(screen.getByRole('tab', { name: 'Overview', selected: true })).toBeInTheDocument();
+  });
+
   it('restores a link after the destination reloads', async () => {
     const { client } = setup([session({ id: 's1' })], {
       'overview.get': () => withLinks([{ kind: 'pr', url: prUrl, number: 7 }]),
@@ -2910,6 +2924,27 @@ describe('session panel visibility and file links', () => {
 describe('App Back', () => {
   const back = { key: 'Backspace', code: 'Backspace', shiftKey: true };
   beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+
+  it('restores the View in Changes button of the originating thread', async () => {
+    const threads = [hostThread(), hostThread({ id: 'PRRT_2', path: 'second.go' })];
+    setup([session()], {
+      'git.get': () => ({
+        items: [prItem(1, { pullRequest: pullRequestDetail({ threads }) })],
+        hosts: [],
+        threads: [],
+      }),
+      'changes.get': () => changesView(),
+      'files.read': () => ({ content: fileContent }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Git' }));
+    await user.click(await screen.findByRole('tab', { name: 'Conversation' }));
+    const links = () => screen.getAllByRole('button', { name: 'View in Changes' });
+    await user.click(links()[1]!);
+    await screen.findByRole('tab', { name: 'Changes', selected: true });
+    press(back);
+    await waitFor(() => expect(links()[1]).toHaveFocus());
+  });
 
   it('does not save a session reselected before changing the file display', async () => {
     setup([session()], {
