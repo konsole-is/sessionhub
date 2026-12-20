@@ -2169,6 +2169,20 @@ describe('App review alerts', () => {
     },
   );
 
+  it('does not steal focus again after reporting a missing notification source', async () => {
+    const { alerts } = setup([session({ id: 's1' })], {
+      'git.get': () => ({ items: [prItem(5)], hosts: [], threads: [] }),
+    });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    act(() => alerts.open(source, 'removed'));
+    expect(await screen.findByText('This entry is no longer available.')).toHaveFocus();
+    await userEvent.click(screen.getByRole('tab', { name: 'Summary' }));
+    const conversation = screen.getByRole('tab', { name: 'Conversation' });
+    await userEvent.click(conversation);
+    expect(conversation).toHaveFocus();
+    expect(alerts.mark).not.toHaveBeenCalled();
+  });
+
   it('opens the entry of a clicked notification in the Git tab of its session', async () => {
     Element.prototype.scrollIntoView = vi.fn();
     const item = prItem(5, {

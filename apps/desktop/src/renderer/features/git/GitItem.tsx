@@ -81,9 +81,11 @@ export function GitItem({
         ));
   const root = useRef<HTMLElement>(null);
   const unavailable = useRef<HTMLParagraphElement>(null);
+  const handled = useRef<GitTarget | null>(null);
   useEffect(() => {
     const shown = target?.entry;
-    if (!shown) return;
+    if (!shown || handled.current === target) return;
+    handled.current = target;
     if (missing) {
       unavailable.current?.focus();
       return;
