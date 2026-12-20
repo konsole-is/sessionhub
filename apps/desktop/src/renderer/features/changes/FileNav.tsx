@@ -307,7 +307,6 @@ const holds = (selected: FileRef | null, workspace: Workspace, files: ChangeFile
 
 function ChangeGroup(props: GroupProps & { change: Change }) {
   const { workspace, change, showName, selected, onSelect } = props;
-  const [showFolded, setShowFolded] = useState(false);
   const landed = change.kind === 'landed';
   const reviewedCount = change.files.filter((file) => file.reviewed).length;
   const done = !landed && reviewedCount === change.files.length;
@@ -315,6 +314,8 @@ function ChangeGroup(props: GroupProps & { change: Change }) {
   const [open, setOpen] = useGroupOpen(!landed, done, current);
   const main = change.files.filter((file) => !folded(file));
   const rest = change.files.filter(folded);
+  const foldedSelection = holds(selected, workspace, rest);
+  const [showFolded, setShowFolded] = useGroupOpen(foldedSelection, false, foldedSelection);
   // A click on the name of a folded group opens it at the file to read next.
   const onTitle = () => {
     if (open) return setOpen(false);
@@ -359,7 +360,7 @@ function ChangeGroup(props: GroupProps & { change: Change }) {
             className={styles.navFolded}
             onClick={() => setShowFolded(!showFolded)}
             aria-expanded={showFolded}
-            aria-current={!showFolded && holds(selected, workspace, rest) ? 'true' : undefined}
+            aria-current={!showFolded && foldedSelection ? 'true' : undefined}
           >
             {rest.length} generated or mechanical {rest.length === 1 ? 'file' : 'files'}
           </button>
@@ -485,6 +486,7 @@ export function FileNav({
       ref={nav}
       className={styles.nav}
       aria-label="Changed files"
+      data-list-scroller
       tabIndex={-1}
       onKeyDown={onKeyDown}
       data-part

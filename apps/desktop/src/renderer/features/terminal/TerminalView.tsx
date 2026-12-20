@@ -24,12 +24,13 @@ import type { ArtifactFocus } from '../overview/Artifacts.tsx';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { isTextField, shellTabStep } from '../../shortcuts.ts';
 import { newerAlike, type MessageJump } from '../overview/Activity.tsx';
-import { phaseLinkContext } from '../overview/Phases.tsx';
+import { PhaseChoices, phaseLinkContext } from '../overview/Phases.tsx';
 import { PromptBar, PromptButton } from '../prompts/PromptBar.tsx';
 import { SpeechControls } from '../speech/SpeechControls.tsx';
 import { placeShells, selectShell, type Placement } from './placement.ts';
 import { looksSame, type JumpResult } from './history-jump.ts';
 import { PaneResizer } from './PaneResizer.tsx';
+import { useNavigationDetail } from '../../navigation.ts';
 import { nextSide, shownSide, sidesOf, type Side, type SideChoice } from './side.ts';
 import { SideColumn } from './SideColumn.tsx';
 import { TerminalPane, type TerminalHandle, type TerminalPaneProps } from './TerminalPane.tsx';
@@ -235,7 +236,7 @@ export function TerminalView({
   onOpenFile,
   visible = true,
   minimized = false,
-  onRestore,
+  onMinimized,
   overviewPanel,
   promptsOpen = false,
   onPrompts,
@@ -261,7 +262,7 @@ export function TerminalView({
   /** False while another tab of the session hides the view. */
   visible?: boolean;
   minimized?: boolean;
-  onRestore?: () => void;
+  onMinimized?: (value: boolean) => void;
   /** When set, Overview takes the place of the agent terminal. */
   overviewPanel?: { onShowSession: (id: string) => void; onShowTerminal: () => void };
   /** Whether the prompt bar under the agent terminal is open. */
@@ -320,18 +321,49 @@ export function TerminalView({
   const opened = asked ?? choice?.request ?? null;
   const choose = useCallback((side: Side) => onSide({ side, request: opened }), [onSide, opened]);
   const [artifactFocus, setArtifactFocus] = useState<ArtifactFocus | null>(null);
+  const [artifactId, setArtifactId] = useState<number | null>(null);
+  const choices = useState<Map<string, boolean>>(new Map());
+  const remember = useNavigationDetail(
+    visible
+      ? {
+          kind: 'workspace',
+          phases: [...choices[0]],
+          minimized,
+          side: sideShown,
+          artifactId: sideShown === 'artifacts' ? artifactId : null,
+        }
+      : null,
+    (saved) => {
+      choices[1](new Map(saved.phases));
+      if (saved.minimized !== minimized) onMinimized?.(saved.minimized);
+      if (saved.side) choose(saved.side);
+      setArtifactId(saved.artifactId);
+      setArtifactFocus(
+        saved.artifactId === null ? null : { id: saved.artifactId, nonce: Date.now() },
+      );
+    },
+  );
+  const switchSide = (side: Side) => {
+    if (side !== sideShown) {
+      remember?.();
+      setArtifactId(null);
+    }
+    choose(side);
+  };
   const showArtifact = useCallback(
     (id: number) => {
-      onRestore?.();
+      onMinimized?.(false);
+      if (minimized || sideShown !== 'artifacts' || artifactId !== id) remember?.();
+      setArtifactId(id);
       choose('artifacts');
       setArtifactFocus({ id, nonce: Date.now() });
     },
-    [choose, onRestore],
+    [choose, onMinimized, remember, sideShown, artifactId, minimized],
   );
   useImperativeHandle(sideActions, () => ({
     showNext: () => {
-      onRestore?.();
-      if (sideShown) choose(nextSide(sideShown, sides));
+      onMinimized?.(false);
+      if (sideShown) switchSide(nextSide(sideShown, sides));
     },
   }));
   // Counted from the first list, so the shells that are open when the view opens do not count.
@@ -465,7 +497,7 @@ export function TerminalView({
       codexCommand(config?.agents[session.agent]?.command ?? '').matches);
 
   const mainWidth = { flexGrow: minimized ? 1 : widths[0] };
-  return (
+  const workspace = (
     <div ref={layout} className={styles.layout}>
       <section
         hidden={!!overviewPanel}
@@ -578,7 +610,7 @@ export function TerminalView({
             sides={sides}
             side={sideShown}
             shellCount={shells.length}
-            onSide={choose}
+            onSide={switchSide}
             onOpenThreads={onOpenThreads}
             visible={visible && !minimized}
             jump={jump}
@@ -624,4 +656,5 @@ export function TerminalView({
       {fileLinks.dialog}
     </div>
   );
+  return <PhaseChoices value={choices}>{workspace}</PhaseChoices>;
 }

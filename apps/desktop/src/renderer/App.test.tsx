@@ -6,8 +6,9 @@ import { App } from './App.tsx';
 import { installBridge } from './test/bridge.ts';
 import { change, changeFile, changesView, fileContent, thread, workspace } from './test/changes.ts';
 import { projectStep, projectView, session } from './test/fixtures.ts';
-import { prItem, pullRequestDetail } from './test/git.ts';
+import { issueItem, prItem, pullRequestDetail } from './test/git.ts';
 import { renderWithQueries } from './test/render.tsx';
+import { hostThread, reviewView } from './test/reviews.ts';
 import { findTab } from './features/settings/settingsTestSetup.tsx';
 import {
   defaultConfig,
@@ -2750,6 +2751,87 @@ describe('App phase links', () => {
     },
   );
 
+  it('returns from a linked artifact to the Phases side tab', async () => {
+    setup([session()], {
+      'overview.get': () => withLinks([{ kind: 'artifact', artifactId: pr.id }]),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Overview' }));
+    const side = () =>
+      screen
+        .getByRole('link', { name: pr.title })
+        .closest<HTMLElement>('[data-session-side] > section')!;
+    side().scrollTop = 123;
+    await user.click(await screen.findByRole('link', { name: pr.title }));
+    await screen.findByRole('tab', { name: /Artifacts/, selected: true });
+    press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+    await screen.findByRole('tab', { name: /Phases/, selected: true });
+    await waitFor(() => expect(screen.getByRole('link', { name: pr.title })).toHaveFocus());
+    expect(side().scrollTop).toBe(123);
+    expect(screen.getByRole('tab', { name: 'Overview', selected: true })).toBeInTheDocument();
+  });
+
+  it('restores a minimized panel after opening an inline artifact', async () => {
+    setup([session()], {
+      'overview.get': () => withLinks([{ kind: 'artifact', artifactId: pr.id }]),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Overview' }));
+    await user.click(screen.getByRole('button', { name: 'Minimize session panel' }));
+    await user.click(await screen.findByRole('link', { name: pr.title }));
+    await screen.findByRole('tab', { name: /Artifacts/, selected: true });
+    press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+    await screen.findByRole('button', { name: 'Show session panel' });
+    await waitFor(() => expect(screen.getByRole('link', { name: pr.title })).toHaveFocus());
+    expect(screen.getByRole('tab', { name: 'Overview', selected: true })).toBeInTheDocument();
+  });
+
+  it('restores a link after the destination reloads', async () => {
+    const { client } = setup([session({ id: 's1' })], {
+      'overview.get': () => withLinks([{ kind: 'pr', url: prUrl, number: 7 }]),
+      'config.get': () => defaultConfig(),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Overview' }));
+    (await screen.findByRole('link', { name: '#7' })).focus();
+    press({ code: 'Comma', key: ',', ctrlKey: true });
+    await screen.findByRole('heading', { name: 'Settings' });
+    client.removeQueries({ queryKey: ['overview', 's1'] });
+    press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+    const link = await screen.findByRole('link', { name: '#7' });
+    await waitFor(() => expect(link).toHaveFocus());
+  });
+
+  it('retraces a linked item and restores the Overview link and scroll', async () => {
+    setup([session({ id: 's1' })], {
+      'overview.get': () => withLinks([{ kind: 'pr', url: prUrl, number: 7 }]),
+      'git.get': () => ({
+        items: [prItem(5), prItem(7, { url: prUrl, title: 'Retry restores' })],
+        hosts: [],
+        threads: [],
+      }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Overview' }));
+    const link = await screen.findByRole('link', { name: '#7' });
+    document.querySelector<HTMLElement>('[data-main-scroller]')!.scrollTop = 90;
+    await user.click(link);
+    await screen.findByRole('heading', { name: /Retry restores/ });
+    await user.click(screen.getByRole('tab', { name: 'Changes' }));
+    const back = { code: 'Backspace', key: 'Backspace', shiftKey: true };
+    press(back);
+    await screen.findByRole('heading', { name: /Retry restores/ });
+    fireEvent.keyDown(window, { ...back, repeat: true });
+    expect(screen.getByRole('tab', { name: 'Git' })).toHaveAttribute('aria-selected', 'true');
+    press(back);
+    const restored = await screen.findByRole('link', { name: '#7' });
+    await waitFor(() => expect(restored).toHaveFocus());
+    expect(document.querySelector('[data-main-scroller]')!.scrollTop).toBe(90);
+    press(back);
+    press(back);
+    expect(screen.getByRole('tab', { name: 'Terminal' })).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('opens a linked pull request in the Git tab', async () => {
     const item = prItem(7, { url: prUrl, title: 'Retry restores' });
     setup([session({ id: 's1' })], {
@@ -3301,4 +3383,653 @@ describe('session panel visibility and file links', () => {
       expect(screen.getByRole('tab', { name: 'Terminal', selected: true })).toBeVisible();
     },
   );
+});
+
+describe('App Back', () => {
+  const back = { key: 'Backspace', code: 'Backspace', shiftKey: true };
+  beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+
+  it('restores the View in Changes button of the originating thread', async () => {
+    const threads = [hostThread(), hostThread({ id: 'PRRT_2', path: 'second.go' })];
+    setup([session()], {
+      'git.get': () => ({
+        items: [prItem(1, { pullRequest: pullRequestDetail({ threads }) })],
+        hosts: [],
+        threads: [],
+      }),
+      'changes.get': () => changesView(),
+      'files.read': () => ({ content: fileContent }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Git' }));
+    await user.click(await screen.findByRole('tab', { name: 'Conversation' }));
+    const links = () => screen.getAllByRole('button', { name: 'View in Changes' });
+    await user.click(links()[1]!);
+    await screen.findByRole('tab', { name: 'Changes', selected: true });
+    press(back);
+    await waitFor(() => expect(links()[1]).toHaveFocus());
+  });
+
+  it('does not save a session reselected before changing the file display', async () => {
+    setup([session()], {
+      'changes.get': () => changesView(),
+      'files.read': () => ({ content: fileContent }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+    await user.click(
+      within(screen.getByRole('navigation', { name: 'Sessions' })).getByRole('button', {
+        name: /Add retries/,
+      }),
+    );
+    await user.click(await screen.findByRole('button', { name: 'Whole file' }));
+    press(back);
+    expect(screen.getByRole('tab', { name: 'Terminal', selected: true })).toBeInTheDocument();
+  });
+
+  it('returns to the previous notification on the same pull request', async () => {
+    const item = prItem(5, {
+      pullRequest: pullRequestDetail({
+        comments: ['erin', 'dana'].map((login, index) => ({
+          id: login,
+          author: { login, bot: false },
+          body: login,
+          createdAt: 10 + index,
+          editedAt: null,
+        })),
+      }),
+    });
+    const { alerts } = setup([session()], {
+      'git.get': () => ({ items: [item], hosts: [], threads: [] }),
+    });
+    await screen.findByRole('tab', { name: 'Terminal' });
+    for (const id of ['erin', 'dana']) {
+      act(() =>
+        alerts.open(
+          {
+            sessionId: 's1',
+            key: item.key,
+            entry: { kind: 'comment', id, threadId: null },
+            kind: 'git',
+          },
+          id,
+        ),
+      );
+      await waitFor(() =>
+        expect(screen.getByRole('article', { name: id + ' commented' })).toHaveFocus(),
+      );
+    }
+    press(back);
+    await waitFor(() =>
+      expect(screen.getByRole('article', { name: 'erin commented' })).toHaveFocus(),
+    );
+    press(back);
+    expect(screen.getByRole('tab', { name: 'Terminal', selected: true })).toBeInTheDocument();
+  });
+
+  it('retraces a Git selection made with an arrow', async () => {
+    setup([session()], {
+      'git.get': () => ({
+        items: [prItem(1, { title: 'First fix' }), prItem(2, { title: 'Other fix' })],
+        hosts: [],
+        threads: [],
+      }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Git' }));
+    await user.click(await screen.findByRole('button', { name: /First fix/ }));
+    await user.keyboard('{ArrowDown}');
+    await screen.findByRole('heading', { name: /Other fix/ });
+    press(back);
+    expect(screen.getByRole('heading', { name: /First fix/ })).toBeInTheDocument();
+  });
+
+  it('restores a Review file across sessions and retraces file selection', async () => {
+    setup(
+      [
+        session({ review: { slug: 'acme/api', number: 7, title: 'Renew', author: 'sam' } }),
+        session({ id: 's2', title: 'Other session' }),
+      ],
+      {
+        'reviews.get': () =>
+          reviewView({
+            workspace: workspace({
+              changes: [
+                change([changeFile({ path: 'first.go' }), changeFile({ path: 'second.go' })]),
+              ],
+            }),
+          }),
+        'reviews.readFile': () => ({ content: fileContent }),
+      },
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Review' }));
+    await user.click(await screen.findByRole('button', { name: /second.go/ }));
+    await user.click(screen.getByRole('button', { name: /Other session/ }));
+    press(back);
+    expect(
+      await screen.findByRole('button', { name: /second.go/, current: true }),
+    ).toBeInTheDocument();
+    press(back);
+    expect(screen.getByRole('button', { name: /first.go/, current: true })).toBeInTheDocument();
+  });
+
+  it('restores a Git item and its conversation, then retraces the item tab', async () => {
+    setup([session({ id: 's1' })], {
+      'git.get': () => ({
+        items: [prItem(1, { title: 'First fix' }), prItem(2, { title: 'Other fix' })],
+        hosts: [],
+        threads: [],
+      }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Git' }));
+    await user.click(await screen.findByRole('tab', { name: 'Conversation' }));
+    await user.click(screen.getByRole('button', { name: /Other fix/ }));
+    await screen.findByRole('heading', { name: /Other fix/ });
+    press(back);
+    expect(await screen.findByRole('heading', { name: /First fix/ })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Conversation' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    press(back);
+    expect(screen.getByRole('tab', { name: 'Summary' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('restores the original file after selecting another change', async () => {
+    setup([session({ id: 's1' })], {
+      'changes.get': () =>
+        changesView({
+          workspaces: [
+            workspace({
+              changes: [
+                change([changeFile({ path: 'first.go' }), changeFile({ path: 'second.go' })]),
+              ],
+            }),
+          ],
+        }),
+      'files.read': () => ({ content: fileContent }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+    const second = await screen.findByRole('button', { name: /second.go/ });
+    await user.click(second);
+    expect(second).toHaveAttribute('aria-current', 'true');
+    press(back);
+    expect(screen.getByRole('button', { name: /first.go/ })).toHaveAttribute(
+      'aria-current',
+      'true',
+    );
+  });
+
+  it('skips a removed session and ignores focus movement and repeated selection', async () => {
+    const first = session({ id: 's1', title: 'First' });
+    const last = session({ id: 's3', title: 'Last' });
+    const { client } = setup([first, session({ id: 's2', title: 'Middle' }), last]);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /Middle/ }));
+    await user.click(
+      within(screen.getByRole('navigation', { name: 'Sessions' })).getByRole('button', {
+        name: /Last/,
+      }),
+    );
+    await user.click(
+      within(screen.getByRole('navigation', { name: 'Sessions' })).getByRole('button', {
+        name: /Last/,
+      }),
+    );
+    act(() => {
+      client.setQueryData(['sessions'], [first, last]);
+    });
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Middle/ })).toBeNull());
+    act(() => screen.getByRole('tab', { name: 'Overview' }).focus());
+    press(back);
+    expect(screen.getByRole('heading', { name: 'First' })).toBeInTheDocument();
+    press(back);
+    expect(screen.getByRole('heading', { name: 'First' })).toBeInTheDocument();
+  });
+
+  it('returns through Settings sections and leaves a dialog in charge of its keys', async () => {
+    setup([session({ id: 's1' })], { 'config.get': () => defaultConfig() });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Settings' }));
+    await user.click(await findTab('Shortcuts'));
+    press(back);
+    expect(await findTab('General')).toHaveAttribute('aria-current', 'page');
+    press({ code: 'Space', key: ' ', ctrlKey: true });
+    await screen.findByRole('dialog', { name: 'Open a repo' });
+    fireEvent.keyDown(window, back);
+    expect(screen.getByRole('heading', { name: 'Settings', hidden: true })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    fireEvent.keyDown(window, back);
+    expect(await screen.findByRole('tab', { name: 'Terminal' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+  });
+});
+
+describe('Back after an inbox or list action', () => {
+  const back = { key: 'Backspace', code: 'Backspace', shiftKey: true };
+  beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+  it('ignores a notification for a removed session even after the file display changes', async () => {
+    const { alerts } = setup([session()], {
+      'changes.get': () => changesView(),
+      'files.read': () => ({ content: fileContent }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+    act(() =>
+      alerts.open(
+        {
+          kind: 'git',
+          sessionId: 'gone',
+          key: prItem(1).key,
+          entry: { kind: 'comment', id: 'lost', threadId: null },
+        },
+        'lost',
+      ),
+    );
+    await screen.findByText(/This session is unavailable/);
+    await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+    await user.click(await screen.findByRole('button', { name: 'Whole file' }));
+    press(back);
+    expect(screen.getByRole('tab', { name: 'Terminal', selected: true })).toBeInTheDocument();
+  });
+  it('restores the Git list scroll separately from the open item', async () => {
+    setup([session()], {
+      'git.get': () => ({ items: [prItem(1)], hosts: [], threads: [] }),
+      'config.get': () => defaultConfig(),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Git' }));
+    const list = () => screen.getByRole('navigation', { name: 'Pull requests and issues' });
+    await user.click(await screen.findByRole('button', { name: /Add widget export/ }));
+    list().scrollTop = 322;
+    press({ code: 'Comma', key: ',', ctrlKey: true });
+    await screen.findByRole('heading', { name: 'Settings' });
+    press(back);
+    await waitFor(() => expect(list().scrollTop).toBe(322));
+  });
+});
+
+describe('Back to a row', () => {
+  const back = { key: 'Backspace', code: 'Backspace', shiftKey: true };
+  beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+  it('restores the originating project step when two steps share a session', async () => {
+    setup([session({ title: 'Parser', projectId: 'p1' })], {
+      'projects.list': () => [projectView().project],
+      'projects.get': () =>
+        projectView({
+          sessionIds: ['s1'],
+          steps: ['A', 'B'].map((id) => projectStep({ id, sessionId: 's1' })),
+        }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /^Session export/ }));
+    const links = () =>
+      within(screen.getByRole('region', { name: 'Plan' })).getAllByRole('button', {
+        name: 'Parser',
+      });
+    await screen.findByRole('region', { name: 'Plan' });
+    await user.click(links()[1]!);
+    await screen.findByRole('heading', { name: 'Parser' });
+    press(back);
+    await waitFor(() => expect(links()[1]).toHaveFocus());
+  });
+  it('brings the original sidebar row into view on return', async () => {
+    setup([session(), session({ id: 's2', title: 'Other session' })]);
+    const user = userEvent.setup();
+    const row = await screen.findByRole('button', { name: /Add retries/, current: true });
+    row.scrollIntoView = vi.fn();
+    await user.click(screen.getByRole('button', { name: /Other session/ }));
+    press(back);
+    await waitFor(() => expect(row).toHaveFocus());
+    expect(row.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+  });
+});
+
+describe('Back from a phase or review', () => {
+  const back = { key: 'Backspace', code: 'Backspace', shiftKey: true };
+  beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+  it('distinguishes links with the same basename', async () => {
+    setup([session()], {
+      'overview.get': () =>
+        overviewOf({
+          status: {
+            summary: 'Working',
+            diagram: null,
+            at: 1,
+            phases: [
+              {
+                title: 'Build',
+                state: 'doing',
+                links: [
+                  { kind: 'file', path: 'src/index.ts' },
+                  { kind: 'file', path: 'tests/index.ts' },
+                ],
+              },
+            ],
+          },
+        }),
+      'changes.get': () => changesView(),
+      'files.read': () => ({ content: fileContent }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByTitle('tests/index.ts'));
+    await screen.findByRole('tab', { name: 'Changes', selected: true });
+    press(back);
+    await waitFor(() => expect(screen.getByTitle('tests/index.ts')).toHaveFocus());
+  });
+  it('returns to an artifact link inside a manually expanded phase', async () => {
+    setup([session()], {
+      'overview.get': () =>
+        overviewOf({
+          status: {
+            summary: 'Working',
+            diagram: null,
+            at: 1,
+            phases: [
+              {
+                title: 'Build',
+                state: 'done',
+                items: [
+                  {
+                    title: 'Compile',
+                    state: 'done',
+                    links: [{ kind: 'artifact', artifactId: pr.id }],
+                  },
+                ],
+              },
+            ],
+          },
+        }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /Build/ }));
+    await user.click(screen.getByRole('link', { name: pr.title }));
+    await screen.findByRole('tab', { name: /Artifacts/, selected: true });
+    press(back);
+    await waitFor(() => expect(screen.getByRole('link', { name: pr.title })).toHaveFocus());
+  });
+  it('returns to the originating phase when the same file appears twice', async () => {
+    setup([session()], {
+      'overview.get': () =>
+        overviewOf({
+          status: {
+            summary: 'Working',
+            diagram: null,
+            at: 1,
+            phases: ['First', 'Second'].map((title) => ({
+              title,
+              state: 'doing' as const,
+              links: [{ kind: 'file' as const, path: 'index.ts' }],
+            })),
+          },
+        }),
+      'changes.get': () => changesView(),
+      'files.read': () => ({ content: fileContent }),
+    });
+    const user = userEvent.setup();
+    const links = () => screen.getAllByRole('link', { name: 'index.ts' });
+    await screen.findAllByRole('link', { name: 'index.ts' });
+    await user.click(links()[1]!);
+    (await screen.findByRole('tab', { name: 'Changes', selected: true })).focus();
+    press(back);
+    await waitFor(() => expect(links()[1]).toHaveFocus());
+  });
+
+  it.each(['Git', 'Changes'])(
+    'keeps the requested %s tab through a Review round trip',
+    async (requested) => {
+      setup(
+        [
+          session(),
+          session({
+            id: 's2',
+            title: 'Review app',
+            review: { slug: 'acme/api', number: 7, title: 'Renew', author: 'sam' },
+          }),
+        ],
+        {
+          'reviews.get': () => reviewView(),
+          'reviews.readFile': () => ({ content: fileContent }),
+          'git.get': () => ({ items: [], hosts: [], threads: [] }),
+        },
+      );
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('tab', { name: 'Git' }));
+      const list = within(screen.getByRole('navigation', { name: 'Sessions' }));
+      await user.click(list.getByRole('button', { name: /Renew/ }));
+      await screen.findByRole('tab', { name: 'Review', selected: true });
+      if (requested === 'Changes') press({ code: 'Digit3', key: '3', ctrlKey: true });
+      await user.click(screen.getByRole('tab', { name: 'Overview' }));
+      press(back);
+      expect(screen.getByRole('tab', { name: 'Review', selected: true })).toBeInTheDocument();
+      await user.click(list.getByRole('button', { name: /Add retries/ }));
+      expect(screen.getByRole('tab', { name: requested, selected: true })).toBeInTheDocument();
+    },
+  );
+});
+
+describe('Back in filtered views', () => {
+  beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+  it('restores a Settings search after opening the already selected section', async () => {
+    setup([session()], { 'config.get': () => defaultConfig() });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Settings' }));
+    await user.type(await screen.findByRole('searchbox'), 'font');
+    await user.click(await findTab('General'));
+    expect(screen.getByRole('searchbox')).toHaveValue('');
+    press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+    expect(screen.getByRole('searchbox')).toHaveValue('font');
+  });
+  it('keeps expansion independent for same-named phases on different project steps', async () => {
+    localStorage.setItem('phases.side.s1', 'project');
+    const steps = ['a', 'b'].map((id) => projectStep({ id, sessionId: 's1' }));
+    setup([session({ projectId: 'p1' })], {
+      'projects.list': () => [projectView().project],
+      'projects.get': () => projectView({ sessionIds: ['s1'], steps }),
+      'overview.get': () =>
+        overviewOf({
+          status: {
+            summary: 'Working',
+            diagram: null,
+            at: 1,
+            phases: steps.map((step) => ({
+              title: 'Build',
+              state: 'done' as const,
+              stepId: step.id,
+              items: [{ title: step.id, state: 'done' as const }],
+            })),
+          },
+        }),
+    });
+    const toggles = await screen.findAllByRole('button', { name: /Build/ });
+    await userEvent.setup().click(toggles[0]!);
+    expect(toggles[0]).toHaveAttribute('aria-expanded', 'true');
+    expect(toggles[1]).toHaveAttribute('aria-expanded', 'false');
+  });
+});
+
+describe('Back after closing Settings', () => {
+  beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+  const back = { code: 'Backspace', key: 'Backspace', shiftKey: true };
+  it('consumes the Changes entry when the Settings button returns there', async () => {
+    setup([session()], {
+      'changes.get': () => changesView(),
+      'config.get': () => defaultConfig(),
+      'files.read': () => ({ content: fileContent }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+    await screen.findByRole('button', { name: 'Whole file' });
+    press({ code: 'Comma', key: ',', ctrlKey: true });
+    await user.click(await screen.findByRole('button', { name: 'Back to the session' }));
+    await user.click(await screen.findByRole('button', { name: 'Whole file' }));
+    press(back);
+    expect(screen.getByRole('tab', { name: 'Terminal', selected: true })).toBeInTheDocument();
+  });
+  it('reveals the focused generated file when returning to Changes', async () => {
+    setup([session()], {
+      'changes.get': () =>
+        changesView({
+          workspaces: [
+            workspace({
+              changes: [
+                change([changeFile(), changeFile({ path: 'generated.go', role: 'generated' })]),
+              ],
+            }),
+          ],
+        }),
+      'config.get': () => defaultConfig(),
+      'files.read': () => ({ content: fileContent }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+    await user.click(await screen.findByRole('button', { name: /generated or mechanical/ }));
+    await user.click(await screen.findByRole('button', { name: /generated.go/ }));
+    press({ code: 'Comma', key: ',', ctrlKey: true });
+    await screen.findByRole('button', { name: 'Back to the session' });
+    press(back);
+    await waitFor(() => expect(screen.getByRole('button', { name: /generated.go/ })).toHaveFocus());
+  });
+});
+
+it('skips display changes after returning from a linked test', async () => {
+  localStorage.setItem('sessionhub.lastSession', 's1');
+  const file = changeFile({
+    tests: [{ testPath: 'retry_test.go', notes: [], check: 'unchecked', checkedAt: null }],
+  });
+  setup([session()], {
+    'overview.get': () =>
+      overviewOf({
+        status: {
+          summary: 'Working',
+          diagram: null,
+          at: 1,
+          phases: [{ title: 'Build', state: 'doing', links: [{ kind: 'file', path: 'retry.go' }] }],
+        },
+      }),
+    'changes.get': () =>
+      changesView({
+        workspaces: [
+          workspace({
+            changes: [change([file, changeFile({ path: 'retry_test.go', role: 'test' })])],
+          }),
+        ],
+      }),
+    'files.read': () => ({ content: fileContent }),
+  });
+  const user = userEvent.setup();
+  await user.click(await screen.findByTitle('retry.go'));
+  await user.click(await screen.findByRole('button', { name: /retry_test\.go/ }));
+  await user.click(await screen.findByRole('button', { name: /Back to retry\.go/ }));
+  await user.click(await screen.findByRole('button', { name: 'Whole file' }));
+  press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+  expect(screen.getByRole('tab', { name: 'Terminal', selected: true })).toBeInTheDocument();
+});
+
+describe('Back to Git selections', () => {
+  const back = { key: 'Backspace', code: 'Backspace', shiftKey: true };
+  beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+  it('lets the Issues filter replace the default pull request after Back', async () => {
+    setup([session()], {
+      'git.get': () => ({ items: [prItem(5), issueItem(7)], hosts: [], threads: [] }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Git' }));
+    await user.click(await screen.findByRole('tab', { name: 'Conversation' }));
+    press(back);
+    await user.click(screen.getByRole('radio', { name: 'Issues' }));
+    expect(await screen.findByText('Widgets need an export.')).toBeInTheDocument();
+  });
+  it('returns to a thread whose file has no current diff', async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    const item = prItem(1, {
+      pullRequest: pullRequestDetail({ threads: [hostThread({ id: 'T9', path: 'old.go' })] }),
+    });
+    setup([session()], {
+      'git.get': () => ({ items: [item], hosts: [], threads: [] }),
+      'changes.get': () =>
+        changesView({
+          threads: [
+            thread({
+              id: 9,
+              path: 'old.go',
+              host: {
+                host: 'github',
+                hostName: 'GitHub',
+                prUrl: item.url,
+                threadId: 'T9',
+                outdated: false,
+              },
+            }),
+          ],
+        }),
+      'files.read': () => ({ content: fileContent }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Git' }));
+    await user.click(await screen.findByRole('tab', { name: 'Conversation' }));
+    await user.click(await screen.findByRole('button', { name: 'View in Changes' }));
+    await screen.findByText('This file has no changes now.');
+    await user.click(screen.getByRole('button', { name: /^retry\.go/ }));
+    expect(document.getElementById('thread-9')).toBeNull();
+    press(back);
+    expect(document.getElementById('thread-9')).toBeInTheDocument();
+  });
+});
+
+describe('Back during Git refresh', () => {
+  const back = { key: 'Backspace', code: 'Backspace', shiftKey: true };
+  beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+  it('skips the visible Summary when a conflict has resolved', async () => {
+    let item = prItem(5, { pullRequest: pullRequestDetail({ mergeable: 'conflicting' }) });
+    const { client } = setup([session()], {
+      'git.get': () => ({ items: [item], hosts: [], threads: [] }),
+    });
+    await userEvent.click(await screen.findByRole('tab', { name: 'Git' }));
+    await userEvent.click(await screen.findByRole('tab', { name: 'Conflicts' }));
+    item = prItem(5);
+    await act(() => client.invalidateQueries({ queryKey: keys.git('s1') }));
+    await userEvent.click(await screen.findByRole('tab', { name: 'Summary', selected: true }));
+    press(back);
+    expect(screen.getByRole('tab', { name: 'Terminal', selected: true })).toBeInTheDocument();
+  });
+  it('cancels a pending notice on Back inside Git', async () => {
+    const sessions = [session()];
+    const refresh = Promise.withResolvers<Session[]>();
+    let initial = true;
+    const { alerts, client } = setup(sessions, {
+      'sessions.list': () => (initial ? sessions : refresh.promise),
+      'git.get': () => ({ items: [prItem(5), prItem(7)], hosts: [], threads: [] }),
+    });
+    await userEvent.click(await screen.findByRole('tab', { name: 'Git' }));
+    await userEvent.click(await screen.findByRole('button', { name: /#7.*Add widget export/ }));
+    initial = false;
+    const loading = client.invalidateQueries({ queryKey: keys.sessions });
+    act(() =>
+      alerts.open(
+        {
+          kind: 'git',
+          sessionId: 's1',
+          key: prItem(7).key,
+          entry: { kind: 'comment', id: 'pending', threadId: null },
+        },
+        'pending',
+      ),
+    );
+    fireEvent.keyDown(document.activeElement!, back);
+    await act(async () => {
+      refresh.resolve(sessions);
+      await loading;
+    });
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(screen.getByRole('button', { name: /#5.*Add widget export/ })).toHaveAttribute(
+      'aria-current',
+      'true',
+    );
+  });
 });
