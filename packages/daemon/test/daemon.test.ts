@@ -27,6 +27,7 @@ import { PROJECT_LAUNCH_RULE } from '../src/agents/project-skill.ts';
 import { Daemon, FIRST_SNAPSHOT_WAIT_MS, type DaemonOptions } from '../src/daemon.ts';
 import { HostRegistry } from '../src/hosts/registry.ts';
 import type { TerminalHost } from '../src/pty/terminal-host.ts';
+import { ciDelivery } from '../src/review/ci-sender.ts';
 import { MARKER_FILE } from '../src/worktrees/hooks.ts';
 import { readMainCheckout } from '../src/worktrees/main-checkout-watch.ts';
 import { windowsProcesses } from '@sessionhub/protocol/windows';
@@ -3814,6 +3815,17 @@ describe('daemon over its socket', () => {
         hookEvent('SessionStart', { session_id: 'original' }, { sessionEnv: session.id }),
       );
       expect(daemon.sessions.get(session.id)).toMatchObject({ state, ...wait, hooksSeen: true });
+      await client.request(
+        'hooks.event',
+        hookEvent(
+          'Notification',
+          { session_id: 'original', notification_type: 'idle_prompt' },
+          { sessionEnv: session.id },
+        ),
+      );
+      const current = daemon.sessions.get(session.id);
+      expect(current).toMatchObject({ state, ...wait });
+      expect(ciDelivery(current, 'passed', 'idle')).toBe(state === 'idle' ? 'drop' : 'send');
     },
   );
 

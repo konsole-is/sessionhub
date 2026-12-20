@@ -671,6 +671,7 @@ export class ClaudeAdapter {
           if (
             session.attentionKind !== 'question' &&
             session.attentionKind !== 'checkout' &&
+            session.attentionKind !== 'overdue' &&
             session.state !== 'waiting'
           )
             this.setState(session, 'idle');
