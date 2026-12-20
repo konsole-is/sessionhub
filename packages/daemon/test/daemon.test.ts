@@ -2765,6 +2765,73 @@ describe('daemon over its socket', () => {
       expect(await messages()).toHaveLength(1);
     });
 
+    it.each([
+      ['PermissionRequest', 'Bash'],
+      ['PreToolUse', 'AskUserQuestion'],
+    ])('keeps an unseen %s pending after unrelated live activity', async (event, tool_name) => {
+      const { hook, messages } = await recover(
+        'working',
+        'claude',
+        [{ event, at: 100, toolId: 'first' }],
+        { tool_name },
+        [{ event: 'PostToolUse', at: 200, toolId: 'second' }],
+      );
+      await hook('SessionStart', 'original');
+      expect(await messages()).toHaveLength(0);
+    });
+
+    it('keeps the other approval pending after a desktop answer and its tool result', async () => {
+      const { session, terminal } = await startSession();
+      const send = (event: string, tool_use_id: string) =>
+        client.request(
+          'hooks.event',
+          hookEvent(
+            event,
+            {
+              session_id: 'original',
+              tool_use_id,
+              tool_name: tool_use_id,
+            },
+            { sessionEnv: session.id },
+          ),
+        );
+      await client.request('terminals.write', {
+        terminalId: terminal.id,
+        data: 'Do you want to make this edit?\r1. Yes\r',
+      });
+      await waitFor(() => daemon.host.buffer(terminal.id).includes('got: 1. Yes'));
+      await send('PermissionRequest', 'Read');
+      await send('PermissionRequest', 'Edit');
+      const answer = () =>
+        client.request('sessions.answer', { sessionId: session.id, allow: true });
+      expect(await answer()).toBe(true);
+      expect(await answer()).toBe(false);
+      expect(daemon.sessions.get(session.id).state).toBe('needs_you');
+      await send('PostToolUse', 'Edit');
+      expect(daemon.sessions.get(session.id)).toMatchObject({
+        state: 'needs_you',
+        attention: 'Wants to run Read',
+        attentionKind: 'permission',
+      });
+      await send('PostToolUse', 'Read');
+      expect(daemon.sessions.get(session.id).state).toBe('working');
+    });
+
+    it('ignores a delayed approval from before the current turn', async () => {
+      const { hook, messages } = await recover(
+        'working',
+        'claude',
+        [{ event: 'PermissionRequest', at: 100, toolId: 'old' }],
+        {},
+        [
+          { event: 'UserPromptSubmit', at: 150 },
+          { event: 'PostToolUse', at: 200, toolId: 'new' },
+        ],
+      );
+      await hook('SessionStart', 'original');
+      expect(await messages()).toHaveLength(1);
+    });
+
     it('ignores a replayed request older than the saved tool result', async () => {
       const at = Date.now() - 1000;
       const request = { event: 'PermissionRequest', at, toolId: 'done' };

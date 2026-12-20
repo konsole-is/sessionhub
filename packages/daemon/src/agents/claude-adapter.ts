@@ -52,13 +52,15 @@ interface PendingTool {
 interface SavedHooks {
   at: number;
   ids: string[];
+  boundaryAt?: number;
+  results?: [string, number][];
   pending?: [string | null, PendingTool][];
 }
 
 function savedHooks(value: string | null): SavedHooks | null {
   if (!value) return null;
   const saved = JSON.parse(value);
-  if (typeof saved === 'number') return { at: saved, ids: ['UserPromptSubmit'] };
+  if (typeof saved === 'number') return { at: saved, boundaryAt: saved, ids: ['UserPromptSubmit'] };
   if (saved.pending)
     saved.pending = saved.pending.map(
       (entry: string | null | [string | null, number | PendingTool]) => {
@@ -335,7 +337,18 @@ export class ClaudeAdapter {
       event.id ??
       `${event.event}:${createHash('sha256').update(JSON.stringify(event.payload)).digest('hex')}`;
     const delayed = this.recovering && saved && event.at < saved.at;
-    if (delayed && event.event !== 'PostToolUse' && event.event !== 'UserPromptSubmit') return null;
+    const question = askedQuestion(payload.tool_name, payload.tool_input);
+    const questionId = question ? questionKey(payload.tool_input) : null;
+    const toolId = payload.tool_use_id ? `tool:${payload.tool_use_id}` : questionId;
+    const request =
+      event.event === 'PermissionRequest' || (event.event === 'PreToolUse' && question);
+    const results = new Map(saved?.results);
+    if (delayed && event.event !== 'PostToolUse' && event.event !== 'UserPromptSubmit') {
+      if (!request || event.at <= (saved.boundaryAt ?? -Infinity)) return null;
+      if (saved.pending?.some(([id, tool]) => id === toolId && tool.at >= event.at)) return null;
+    }
+    if (this.recovering && request && toolId && (results.get(toolId) ?? -Infinity) >= event.at)
+      return null;
     if (
       this.recovering &&
       saved?.at === event.at &&
@@ -377,16 +390,16 @@ export class ClaudeAdapter {
     )
       this.store.updateSession(session.id, { done: null });
     if (delayed && event.event === 'UserPromptSubmit') return null;
-    const question = askedQuestion(payload.tool_name, payload.tool_input);
-    const questionId = question ? questionKey(payload.tool_input) : null;
-    const toolId = payload.tool_use_id ? `tool:${payload.tool_use_id}` : questionId;
-    if (delayed) {
+    if (event.event === 'PostToolUse' && toolId && !this.stale)
+      results.set(toolId, Math.max(event.at, results.get(toolId) ?? -Infinity));
+    if (delayed && event.event === 'PostToolUse') {
       if (session.state === 'needs_you' && saved.pending?.length) {
         const pending = new Map(saved.pending);
         this.pendingTools.set(session.id, pending);
         this.finishTool(session, toolId, payload.tool_name, event.at, questionId);
-        this.store.setValue(turnKey, JSON.stringify({ ...saved, pending: [...pending] }));
+        saved.pending = [...pending];
       }
+      this.store.setValue(turnKey, JSON.stringify({ ...saved, results: [...results] }));
       this.collectArtifacts(session, payload, event.at);
       return this.store.getSession(session.id);
     }
@@ -405,9 +418,11 @@ export class ClaudeAdapter {
       if (session.state !== 'needs_you') this.pendingTools.delete(session.id);
       else if (this.recovering && saved?.pending)
         this.pendingTools.set(session.id, new Map(saved.pending));
-      if (payload.session_id) patch.agentSessionId = payload.session_id;
-      if (payload.transcript_path) patch.transcriptPath = payload.transcript_path;
-      if (event.configDir) patch.configDir = event.configDir;
+      if (!delayed) {
+        if (payload.session_id) patch.agentSessionId = payload.session_id;
+        if (payload.transcript_path) patch.transcriptPath = payload.transcript_path;
+        if (event.configDir) patch.configDir = event.configDir;
+      }
     }
     if (event.ancestors.length)
       patch.ancestors = [...new Set([...session.ancestors, ...event.ancestors])];
@@ -525,18 +540,36 @@ export class ClaudeAdapter {
     const current = this.store.getSession(session.id);
     if (!spooled && this.turnUpdated)
       this.newestSocketAt.set(session.id, Math.max(newest, event.at));
-    if (this.turnUpdated && !session.outside && !this.stale && (!saved || event.at >= saved.at)) {
-      const ids = saved?.at === event.at ? saved.ids : [];
-      if (!ids.includes(hookId)) ids.push(hookId);
+    if (
+      this.turnUpdated &&
+      !session.outside &&
+      !this.stale &&
+      (!saved || event.at >= saved.at || delayed)
+    ) {
+      const ids = saved && saved.at >= event.at ? saved.ids : [];
+      if (!delayed && !ids.includes(hookId)) ids.push(hookId);
+      const boundary = turnBoundary || event.event === 'Stop' || event.event === 'Interrupt';
       const tools = current?.state === 'needs_you' && this.pendingTools.get(session.id);
       this.store.setValue(
         turnKey,
-        JSON.stringify({ at: event.at, ids, pending: tools ? [...tools] : undefined }),
+        JSON.stringify({
+          at: Math.max(saved?.at ?? event.at, event.at),
+          ids,
+          boundaryAt: boundary ? event.at : saved?.boundaryAt,
+          results: boundary ? undefined : [...results],
+          pending: tools ? [...tools] : undefined,
+        }),
       );
+    } else if (saved && !this.stale && event.event === 'PostToolUse' && toolId) {
+      this.store.setValue(turnKey, JSON.stringify({ ...saved, results: [...results] }));
     }
     this.notifier.changed('sessions');
     overviewChanged(this.notifier, this.store, session.id);
     return this.stale ? null : current;
+  }
+
+  hasMultiplePendingTools(sessionId: string): boolean {
+    return (this.pendingTools.get(sessionId)?.size ?? 0) > 1;
   }
 
   private requestTool(

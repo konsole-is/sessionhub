@@ -69,6 +69,7 @@ import { removeUnusedWorktree } from '../worktrees/remove-unused.ts';
 import { isWithin, realPath, realPathOrSame } from '../fs/folders.ts';
 
 export interface SessionServiceOptions {
+  hasMultiplePendingTools?: (sessionId: string) => boolean;
   store: Store;
   host: TerminalHost;
   notifier: Notifier;
@@ -231,6 +232,7 @@ export class SessionService {
   /** How to move through the history of the agent in each agent terminal, by terminal id. */
   private readonly histories = new Map<string, TerminalHistory>();
   private readonly repositories: RepositoryNames;
+  private readonly hasMultiplePendingTools: (sessionId: string) => boolean;
   private readonly store: Store;
   private readonly host: TerminalHost;
   private readonly notifier: Notifier;
@@ -273,6 +275,7 @@ export class SessionService {
   private readonly stopSignal = new AbortController();
 
   constructor(options: SessionServiceOptions) {
+    this.hasMultiplePendingTools = options.hasMultiplePendingTools ?? (() => false);
     this.store = options.store;
     this.host = options.host;
     this.notifier = options.notifier;
@@ -1596,11 +1599,10 @@ export class SessionService {
   }
 
   /**
-   * Answers a permission prompt with keystrokes, but only while the session waits on a
-   * permission prompt (attentionKind 'permission') and the recent output shows it. An
-   * answer typed after the prompt closed would go into the input box. For a known
-   * session, returns false when it typed nothing. The session counts as working after
-   * Allow and as idle after Deny, and a second answer is refused.
+   * Answers a pending permission only while recent output shows its prompt. Otherwise
+   * the keystrokes could land in the input box. Returns false for a known session
+   * when it typed nothing, including a second answer. Other requests keep the session
+   * in needs_you. With none left, Allow means working and Deny means idle.
    */
   async answerPermission(sessionId: string, allow: boolean): Promise<boolean> {
     await this.refreshAgents();
@@ -1617,7 +1619,12 @@ export class SessionService {
     this.host.write(terminal.id, allow ? '1' : '\x1b');
     // The erased dialog stays in the scrollback, so the screen check alone would
     // answer it again.
-    this.store.updateSession(sessionId, { state: allow ? 'working' : 'idle', attention: null });
+    const state = this.hasMultiplePendingTools(sessionId)
+      ? 'needs_you'
+      : allow
+        ? 'working'
+        : 'idle';
+    this.store.updateSession(sessionId, { state, attention: null });
     this.notifier.changed('sessions');
     return true;
   }

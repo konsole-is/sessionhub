@@ -153,6 +153,7 @@ export class Daemon {
     const gitHooksDir = join(this.paths.stateDir, 'git-hooks');
     installGitHooks(gitHooksDir);
     this.sessions = new SessionService({
+      hasMultiplePendingTools: (id) => this.claude.hasMultiplePendingTools(id),
       store: this.store,
       host: this.host,
       notifier: this.notifier,
