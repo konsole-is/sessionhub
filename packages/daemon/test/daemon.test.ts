@@ -2306,6 +2306,15 @@ describe('daemon over its socket', () => {
   });
 
   describe('recovering an interrupted turn', () => {
+    it('clears a draft when the terminal passes Ctrl+U through to the fake agent', () => {
+      const output = execFileSync(process.execPath, [fakeAgent, '--edit-input'], {
+        input: 'my draft\x15marker\rquit\r',
+        encoding: 'utf8',
+      });
+      expect(output).toContain('got: marker');
+      expect(output).not.toContain('my draft');
+    });
+
     const recover = async (
       state: 'idle' | 'working' | 'waiting' | 'needs_you',
       agent: 'claude' | 'codex' | null = 'claude',
@@ -2325,7 +2334,7 @@ describe('daemon over its socket', () => {
         await setConfig({
           remindToReport: !live.some(({ event }) => event === 'Stop'),
           agents: {
-            fake: { command, resume: `${command} --resume {id}` },
+            fake: { command, resume: `${command} --resume {id} --edit-input` },
           },
         });
       const { session, terminal: original } = await startSession();
