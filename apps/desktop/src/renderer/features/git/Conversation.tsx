@@ -173,7 +173,12 @@ function Entry({
         {thread?.outdated && <span className={styles.muted}>Outdated</span>}
       </header>
       {comments.map((comment, index) => (
-        <div key={comment.id} className={index > 0 ? styles.replyComment : styles.firstComment}>
+        <div
+          key={comment.id}
+          data-reply={thread ? comment.id : undefined}
+          tabIndex={thread ? -1 : undefined}
+          className={index > 0 ? styles.replyComment : styles.firstComment}
+        >
           <p className={styles.muted}>
             {comment.author.login}
             {comment.author.bot && (

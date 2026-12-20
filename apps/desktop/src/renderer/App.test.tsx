@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { keys } from './api/queries.ts';
 import { App } from './App.tsx';
 import { installBridge } from './test/bridge.ts';
 import { change, changeFile, changesView, fileContent, thread, workspace } from './test/changes.ts';
@@ -2025,6 +2026,76 @@ describe('App review alerts', () => {
     const { alerts } = setup([session({ id: 's1' }), session({ id: 's2', title: 'Fix login' })]);
     await screen.findByRole('heading', { name: 'Add retries' });
     await waitFor(() => expect(alerts.setShownSession).toHaveBeenLastCalledWith('s1'));
+  });
+
+  const reply = {
+    id: 'reply',
+    author: { login: 'sam', bot: false },
+    body: 'Use a queue.',
+    createdAt: 2,
+    editedAt: null,
+  };
+  const source = {
+    kind: 'git',
+    sessionId: 's1',
+    key: prItem(5).key,
+    entry: { kind: 'comment', id: reply.id, threadId: null },
+  } as const;
+  const withReply = prItem(5, { pullRequest: pullRequestDetail({ comments: [reply] }) });
+
+  it('opens a notification clicked before the session list arrives', async () => {
+    const sessions = Promise.withResolvers<Session[]>();
+    const { alerts } = setup([], {
+      'sessions.list': () => sessions.promise,
+      'git.get': () => ({ items: [withReply], hosts: [], threads: [] }),
+    });
+    act(() => alerts.open(source, 'early'));
+    await act(async () => sessions.resolve([session({ id: 's1' })]));
+    expect(await screen.findByText(reply.body)).toBeVisible();
+    expect(alerts.mark).toHaveBeenCalledWith(['early'], true);
+  });
+
+  it('keeps a removed comment unread while a stale Git view refreshes', async () => {
+    const { alerts, client } = setup(
+      [session({ id: 's1' }), session({ id: 's2', title: 'Review' })],
+      { 'git.get': () => ({ items: [prItem(5)], hosts: [], threads: [] }) },
+    );
+    await screen.findByRole('heading', { name: 'Add retries' });
+    client.setQueryData(keys.git('s2'), { items: [withReply], hosts: [], threads: [] });
+    await client.invalidateQueries({ queryKey: keys.git('s2') });
+    act(() => alerts.open({ ...source, sessionId: 's2' }, 'removed'));
+    expect(await screen.findByText('This entry is no longer available.')).toBeVisible();
+    expect(alerts.mark).not.toHaveBeenCalled();
+  });
+
+  it('focuses the specific reply in a review thread', async () => {
+    const item = prItem(5, {
+      pullRequest: pullRequestDetail({
+        threads: [
+          {
+            id: 'T',
+            path: 'app.ts',
+            line: 4,
+            startLine: null,
+            resolved: false,
+            outdated: false,
+            reviewId: null,
+            comments: [{ ...reply, id: 'first', body: 'Original comment' }, reply],
+          },
+        ],
+      }),
+    });
+    const { alerts } = setup([session({ id: 's1' })], {
+      'git.get': () => ({ items: [item], hosts: [], threads: [] }),
+    });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    act(() =>
+      alerts.open({ ...source, entry: { kind: 'thread', threadId: 'T', id: reply.id } }, 'reply'),
+    );
+    await screen.findByText(reply.body);
+    expect(document.activeElement).toHaveTextContent(reply.body);
+    expect(document.activeElement).not.toHaveTextContent('Original comment');
+    expect(alerts.mark).toHaveBeenCalledWith(['reply'], true);
   });
 
   it.each([

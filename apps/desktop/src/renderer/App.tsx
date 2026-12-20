@@ -88,7 +88,7 @@ function closeShell(zones: ZoneRegistry) {
 
 export function App() {
   const connection = useConnection();
-  const { data: sessions = noSessions } = useSessions();
+  const { data: sessions = noSessions, isPending: loadingSessions } = useSessions();
   const projects = useProjects();
   const grouped = useMemo(() => groupSessions(sessions, projects), [sessions, projects]);
   // A daemon without projects leaves projectId out of each session.
@@ -228,11 +228,24 @@ export function App() {
   useEffect(() => bridge().onShowSession(select), []);
   useEffect(() => bridge().alerts.onPlaySound(playAlertSound), []);
   const [missing, setMissing] = useState(false);
-  const visit = useCallback(
-    (source: NoticeSource, noticeId: string) => {
-      const available = sessions.some((s) => s.id === source.sessionId && s.state !== 'archived');
-      setMissing(!available);
-      if (!available) return;
+  const [pendingNotice, setPendingNotice] = useState<{
+    source: NoticeSource;
+    noticeId: string;
+    nonce: number;
+  } | null>(null);
+  useEffect(
+    () =>
+      bridge().alerts.onOpen((source, noticeId) =>
+        setPendingNotice({ source, noticeId, nonce: Date.now() }),
+      ),
+    [],
+  );
+  if (pendingNotice && !loadingSessions) {
+    const { source, noticeId } = pendingNotice;
+    setPendingNotice(null);
+    const available = sessions.some((s) => s.id === source.sessionId && s.state !== 'archived');
+    setMissing(!available);
+    if (available) {
       setView('session');
       setSelectedId(source.sessionId);
       setTab('git');
@@ -244,12 +257,10 @@ export function App() {
           bridge().alerts.mark([noticeId], true);
           setGitTarget(null);
         },
-        nonce: Date.now(),
+        nonce: pendingNotice.nonce,
       });
-    },
-    [sessions],
-  );
-  useEffect(() => bridge().alerts.onOpen(visit), [visit]);
+    }
+  }
 
   const zones = useZoneRegistry();
   // A terminal zone in a hidden tab gets the focus once its tab shows.

@@ -93,8 +93,15 @@ export function GitItem({
       (element) => element.dataset.entry === id,
     );
     if (!entry) return;
-    entry.scrollIntoView?.({ block: 'center' });
-    entry.focus();
+    const destination =
+      shown.kind === 'thread'
+        ? [...entry.querySelectorAll<HTMLElement>('[data-reply]')].find(
+            (reply) => reply.dataset.reply === shown.id,
+          )
+        : entry;
+    if (!destination) return;
+    destination.scrollIntoView?.({ block: 'center' });
+    destination.focus();
     target.onOpened?.();
   }, [target, tab, missing]);
   const openTab = (next: ItemTab, filter?: ConversationFilter) => {

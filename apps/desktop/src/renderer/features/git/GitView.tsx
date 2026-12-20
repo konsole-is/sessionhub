@@ -48,7 +48,7 @@ export function GitView({
   /** Shows a review thread on code in the Changes tab. */
   onOpenInChanges?: (prUrl: string, hostThreadId: string) => void;
 }) {
-  const { data: view, error } = useGit(sessionId);
+  const { data: view, error, isFetching } = useGit(sessionId);
   const { data: sessions } = useSessions();
   const [filter, setFilter] = useState<GitFilter>('all');
   const [sessionFilter, setSessionFilter] = useState<string | null>(null);
@@ -253,7 +253,11 @@ export function GitView({
             {...(onShowSession ? { onShowSession } : {})}
             threads={view?.threads ?? []}
             onOpenItem={openItem}
-            target={target && targetKey === selected.key ? target : null}
+            target={
+              target && targetKey === selected.key && (!target.entry || (!isFetching && !error))
+                ? target
+                : null
+            }
             {...(onOpenInChanges ? { onOpenInChanges } : {})}
           />
         ) : (
