@@ -206,16 +206,106 @@ describe('GitView', () => {
 
     await user.click(screen.getByRole('radio', { name: 'Issues' }));
     expect(numbers(list())).toEqual(['#7']);
-    // The counts of the menu do not follow the filter.
     await user.click(screen.getByRole('button', { name: /^Session/ }));
     expect(screen.getByRole('menuitemradio', { name: /Fix import/ })).toHaveTextContent(
-      'Fix import2',
+      'Fix import1',
     );
     await user.click(screen.getByRole('menuitemradio', { name: /All sessions/ }));
     expect(numbers(list())).toEqual(['#7']);
     await user.click(screen.getByRole('radio', { name: 'All' }));
     expect(numbers(list())).toEqual(['#5', '#9', '#7', '#8']);
   });
+
+  it('identifies a sole child source without a redundant session menu', async () => {
+    showTree([from(prItem(9), 'c2')]);
+    await screen.findByRole('button', { name: /#9/ });
+    expect(within(list()).getByRole('heading', { name: 'Fix import' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Session' })).toBeNull();
+  });
+
+  it('uses the same repository for different capitalizations of the same slug', async () => {
+    showTree([prItem(1, { repo: 'Acme/Widgets' }), issueItem(2)]);
+    await screen.findByRole('button', { name: /#1/ });
+    expect(screen.queryByRole('button', { name: 'Repository' })).toBeNull();
+    expect(numbers(list())).toEqual(['#1', '#2']);
+  });
+
+  it('combines repositories, sources and waiting entries, including an empty intersection', async () => {
+    const user = userEvent.setup();
+    showTree([
+      prItem(1),
+      from(prItem(2, { repo: 'other/widgets', waiting: [waitingComment()] }), 'c1'),
+      from(issueItem(3), 'c1'),
+    ]);
+    await user.click(await screen.findByRole('button', { name: 'Repository', expanded: false }));
+    await user.click(screen.getByRole('menuitemradio', { name: /other\/widgets/ }));
+    expect(numbers(list())).toEqual(['#2']);
+    await user.click(screen.getByRole('radio', { name: 'Waits for me' }));
+    await user.click(screen.getByRole('button', { name: 'Session' }));
+    await user.click(screen.getByRole('menuitemradio', { name: /This session/ }));
+    expect(screen.getByText('Nothing here for this filter.')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(numbers(list())).toEqual(['#1', '#2', '#3']);
+  });
+
+  it('keeps selection and follows the displayed order across repository groups', async () => {
+    const user = userEvent.setup();
+    showTree([
+      prItem(1),
+      from(prItem(2, { repo: 'other/widgets' }), 'c1'),
+      from(issueItem(3), 'c1'),
+    ]);
+    await user.click(await screen.findByRole('button', { name: /#1/ }));
+    await user.click(
+      within(screen.getByRole('group', { name: 'Group by' })).getByRole('button', {
+        name: 'Repository',
+      }),
+    );
+    expect(numbers(list())).toEqual(['#1', '#3', '#2']);
+    const child = within(list()).getAllByRole('region', { name: 'Write the notes' });
+    expect(child).toHaveLength(2);
+    for (const group of child)
+      expect(within(group).getByRole('img', { name: 'Idle' })).toBeVisible();
+    expect(rowOf(/#1/)).toHaveAttribute('aria-current', 'true');
+    rowOf(/#1/).focus();
+    await user.keyboard('{ArrowDown}');
+    expect(rowOf(/#3/)).toHaveFocus();
+  });
+
+  it('keeps focus when refresh introduces a second repository', async () => {
+    const items = [prItem(1), from(prItem(2), 'c1')];
+    installBridge({ 'git.get': () => view(items) });
+    const { client } = renderWithQueries(<GitView sessionId="s1" />);
+    const row = await screen.findByRole('button', { name: /#1/ });
+    row.focus();
+    act(() =>
+      client.setQueryData(keys.git('s1'), view([...items, issueItem(3, { repo: 'acme/docs' })])),
+    );
+    await screen.findByRole('button', { name: /#3/ });
+    expect(rowOf(/#1/)).toHaveFocus();
+    await userEvent.keyboard('{ArrowDown}');
+    expect(rowOf(/#3/)).toHaveFocus();
+  });
+
+  it.each([true, false])(
+    'keeps unsaved descriptions across filters (explicit selection: %s)',
+    async (explicit) => {
+      const user = userEvent.setup();
+      showTree([prItem(1), from(issueItem(2, { repo: 'acme/docs' }), 'c1')]);
+      const row = await screen.findByRole('button', { name: /#1/ });
+      if (explicit) await user.click(row);
+      await user.click(screen.getByRole('button', { name: 'Edit description' }));
+      const editor = screen.getByRole('textbox', { name: 'Description' });
+      await user.clear(editor);
+      await user.type(editor, 'Unsaved notes');
+      await user.click(screen.getByRole('radio', { name: 'Issues' }));
+      await user.click(screen.getByRole('button', { name: 'Repository', expanded: false }));
+      await user.click(screen.getByRole('menuitemradio', { name: /acme\/docs/ }));
+      expect(numbers(list())).toEqual(['#2']);
+      await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+      expect(screen.getByRole('textbox', { name: 'Description' })).toHaveValue('Unsaved notes');
+    },
+  );
 
   it('names the session of an item from another session and opens that session on a click', async () => {
     const user = userEvent.setup();

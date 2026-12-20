@@ -359,14 +359,14 @@ describe('Overview', () => {
         await ready();
         act(() => summary().focus());
         expect(move('right')).toBe(true);
-        expect(tab(/Artifacts/)).toHaveFocus();
+        expect(tab(/Repositories/)).toHaveFocus();
         expect(move('left')).toBe(true);
         expect(summary()).toHaveFocus();
       });
 
       it('opens the tab next to it with the left and right arrows', async () => {
         await ready();
-        act(() => tab(/Artifacts/).focus());
+        act(() => tab(/Repositories/).focus());
         const user = userEvent.setup();
         await user.keyboard('{ArrowRight}');
         expect(tab(/Activity/)).toHaveFocus();
@@ -380,23 +380,43 @@ describe('Overview', () => {
 
       it('moves from the tabs into the list and back with Shift and an arrow, and leaves the rest to the window', async () => {
         await ready();
-        act(() => tab(/Artifacts/).focus());
+        act(() => tab(/Repositories/).focus());
         expect(move('down')).toBe(true);
-        expect(screen.getByRole('region', { name: 'Artifacts' })).toContainElement(
+        expect(screen.getByRole('region', { name: 'Repositories' })).toContainElement(
           document.activeElement as HTMLElement,
         );
         expect(move('down')).toBe(false);
         expect(move('up')).toBe(true);
-        expect(tab(/Artifacts/)).toHaveFocus();
+        expect(tab(/Repositories/)).toHaveFocus();
         expect(move('up')).toBe(false);
         expect(move('right')).toBe(false);
       });
 
       it('lets only the open tab take the Tab key, so Tab goes from it into the list', async () => {
         await ready();
-        expect(tab(/Artifacts/)).toHaveAttribute('tabindex', '0');
+        expect(tab(/Repositories/)).toHaveAttribute('tabindex', '0');
         expect(tab(/Activity/)).toHaveAttribute('tabindex', '-1');
       });
+    });
+
+    it('focuses a repository artifact from a phase when Git is unavailable', async () => {
+      installBridge({
+        'overview.get': () => ({
+          ...withLists(),
+          status: {
+            summary: 'Progress',
+            phases: [
+              { title: 'Build', state: 'doing', links: [{ kind: 'artifact', artifactId: 1 }] },
+            ],
+            diagram: null,
+            at: 1,
+          },
+        }),
+      });
+      show({ side: 'activity', request: null });
+      await userEvent.click(await screen.findByRole('link', { name: /Fix the restore/ }));
+      const region = await screen.findByRole('region', { name: 'Repositories' });
+      expect(within(region).getByRole('link', { name: /PR #7/ })).toHaveFocus();
     });
 
     it('shows the artifact of a phase link in its tab, past a filter that hides it, and keeps the stored choices', async () => {
@@ -446,11 +466,12 @@ describe('Overview', () => {
       expect(localStorage.getItem('sessionhub.artifactFilter')).toBe('pr');
     });
 
-    it('shows the artifacts first, with the size of each list on its tab', async () => {
+    it('shows a PR in Repositories without an Artifacts tab when Git is unavailable', async () => {
       installBridge({ 'overview.get': () => withLists() });
       show();
       expect(await screen.findByText('Fix the restore')).toBeInTheDocument();
-      expect(screen.getByRole('tab', { name: 'Artifacts 1' })).toHaveAttribute(
+      expect(screen.queryByRole('tab', { name: /Artifacts/ })).toBeNull();
+      expect(screen.getByRole('tab', { name: 'Repositories' })).toHaveAttribute(
         'aria-selected',
         'true',
       );

@@ -961,6 +961,39 @@ describe('TerminalView side column', () => {
       );
     const agentAsks = { name: 'The agent asks you to look' };
 
+    it('keeps mixed review requests reachable when only one tab fits', async () => {
+      fitSideTabs(1);
+      const artifacts = [
+        plan,
+        artifact({
+          id: 8,
+          kind: 'issue',
+          title: 'Fix import',
+          url: 'https://github.com/acme/widgets/issues/8',
+        }),
+      ];
+      const { client } = setupArtifacts(twoPhases, [], artifacts);
+      await userEvent.click(await sideTab(/^Phases$/));
+      act(() =>
+        client.setQueryData(['overview', 's1'], {
+          ...withPhases(twoPhases, artifacts)['overview.get'](),
+          artifactRequest: { ...asks(1), artifactIds: [7, 8] },
+        }),
+      );
+      await userEvent.click(
+        await screen.findByRole('button', { name: /More tabs.*review artifacts and repositories/ }),
+      );
+      const repositories = screen.getByRole('button', { name: /Repositories/ });
+      expect(within(repositories).getByRole('img', agentAsks)).toBeVisible();
+      await userEvent.click(repositories);
+      await userEvent.click(screen.getByRole('button', { name: '1 in Artifacts' }));
+      expect(await sideTab(/^Artifacts 1$/)).toHaveFocus();
+      expect(screen.getByRole('button', { name: /More tabs.*review repositories/ })).toBeVisible();
+      await userEvent.click(screen.getByRole('button', { name: '1 in Repositories' }));
+      expect(await sideTab(/^Repositories$/)).toHaveFocus();
+      expect(screen.getByRole('button', { name: /More tabs.*review artifacts/ })).toBeVisible();
+    });
+
     it('announces a request on More tabs when Artifacts does not fit', async () => {
       fitSideTabs(1);
       const { client } = setupArtifacts(twoPhases);

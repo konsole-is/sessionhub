@@ -41,18 +41,64 @@ function readFilter(): ArtifactFilter {
   return stored && stored in filterLabels ? (stored as ArtifactFilter) : 'all';
 }
 
+export type OtherRequested = { count: number; label: string; open: () => void };
+
+export { useOpenedArtifacts };
+
+export function ReviewBadges({
+  includeState = true,
+  artifact,
+  onOpenThreads,
+}: {
+  includeState?: boolean;
+  artifact: Artifact;
+  onOpenThreads: (url: string) => void;
+}) {
+  return (
+    artifact.pr && (
+      <div className={styles.badges}>
+        {prBadges(artifact.pr, includeState).map((badge) =>
+          badge.opensThreads && artifact.url ? (
+            <button
+              key={badge.text}
+              type="button"
+              className={styles.badgeButton}
+              data-artifact-link
+              onClick={() => onOpenThreads(artifact.url!)}
+            >
+              <Badge tone={badge.tone}>{badge.text}</Badge>
+            </button>
+          ) : (
+            <Badge
+              key={badge.text}
+              tone={badge.tone}
+              {...(badge.title ? { title: badge.title } : {})}
+            >
+              {badge.text}
+            </Badge>
+          ),
+        )}
+      </div>
+    )
+  );
+}
+
 /** The note of the agent with its request, and the button that ends the request. */
-function RequestNote({
+export function RequestNote({
   asked,
+  targetCount = asked.artifactIds.length,
   onDismiss,
+  other,
 }: {
   asked: ArtifactRequest;
+  targetCount?: number;
+  other?: OtherRequested | undefined;
   /** Runs at once, while the button can still hold the focus. */
   onDismiss: () => void;
 }) {
   // By request, because the note stays mounted when a new request takes the place of this one.
   const action = useKeyedAction();
-  const count = asked.artifactIds.length;
+  const count = targetCount + (other?.count ?? 0);
   const { sessionId, id: requestId } = asked;
   const key = String(requestId);
   const { busy, error } = action.get(key);
@@ -63,6 +109,13 @@ function RequestNote({
           The agent asks you to look at {count === 1 ? 'this artifact' : `these ${count} artifacts`}
         </span>
         {asked.note}
+        {other && (
+          <div>
+            <Button size="sm" onClick={other.open}>
+              {other.count} in {other.label}
+            </Button>
+          </div>
+        )}
         <ErrorText error={error} />
       </div>
       <Button
@@ -79,33 +132,11 @@ function RequestNote({
   );
 }
 
-/**
- * Pull requests, issues, documents and other results of the session, with filters. A session
- * without the kind of the chosen filter shows all, and keeps the choice for the next one.
- */
-export function Artifacts({
-  artifacts,
-  session,
-  onOpenFile,
-  onOpenThreads,
-  focus = null,
-  onFocused,
-  asked = null,
-  visible = true,
-}: {
-  artifacts: Artifact[];
-  session?: Session;
-  onOpenFile?: ((path: string) => void) | undefined;
-  onOpenThreads: (prUrl: string) => void;
-  /** An artifact to show and focus, such as one that a phase links to. */
-  focus?: ArtifactFocus | null;
-  /** Called once the focus moved, so that a list that mounts later does not move it again. */
-  onFocused?: () => void;
-  /** The artifacts that the agent asks the owner to look at. They never take the focus. */
-  asked?: ArtifactRequest | null;
-  /** False while the list is mounted in a part of the window that does not show. */
-  visible?: boolean;
-}) {
+export function useArtifactOpener(
+  visible: boolean,
+  session?: Session,
+  onOpenFile?: (path: string) => void,
+) {
   const reader = useContext(SharedFileContext);
   const pending = useRef(0);
   useEffect(
@@ -114,8 +145,10 @@ export function Artifacts({
     },
     [visible, session?.id],
   );
-  async function open({ url, path, savedCopy }: Artifact) {
+  async function open(artifact: Artifact) {
     const click = ++pending.current;
+    const { url, path, savedCopy } = artifact;
+    if (reader && artifact.kind === 'file' && path) return reader.open(artifact);
     if (url) return bridge().openUrl(url);
     if (!path) return;
     if (session && !session.review && !savedCopy && onOpenFile) {
@@ -138,6 +171,39 @@ export function Artifacts({
     return bridge().openPath(path);
   }
 
+  return open;
+}
+
+/**
+ * Pull requests, issues, documents and other results of the session, with filters. A session
+ * without the kind of the chosen filter shows all, and keeps the choice for the next one.
+ */
+export function Artifacts({
+  artifacts,
+  session,
+  onOpenFile,
+  onOpenThreads,
+  focus = null,
+  onFocused,
+  asked = null,
+  visible = true,
+  other,
+}: {
+  artifacts: Artifact[];
+  other?: OtherRequested | undefined;
+  session?: Session;
+  onOpenFile?: ((path: string) => void) | undefined;
+  onOpenThreads: (prUrl: string) => void;
+  /** An artifact to show and focus, such as one that a phase links to. */
+  focus?: ArtifactFocus | null;
+  /** Called once the focus moved, so that a list that mounts later does not move it again. */
+  onFocused?: () => void;
+  /** The artifacts that the agent asks the owner to look at. They never take the focus. */
+  asked?: ArtifactRequest | null;
+  /** False while the list is mounted in a part of the window that does not show. */
+  visible?: boolean;
+}) {
+  const open = useArtifactOpener(visible, session, onOpenFile);
   const [filter, setFilter] = useState<ArtifactFilter>(readFilter);
   const choose = (next: ArtifactFilter) => {
     setFilter(next);
@@ -159,7 +225,6 @@ export function Artifacts({
     if (asked.artifactIds.some((id) => !shown.some((artifact) => artifact.id === id)))
       setFilter('all');
   }
-
   const list = useRef<HTMLUListElement>(null);
   const scrolled = useRef<number | null>(null);
   const firstAsked = asked?.artifactIds[0];
@@ -201,6 +266,7 @@ export function Artifacts({
           {asked && (
             <RequestNote
               asked={asked}
+              other={other}
               onDismiss={() => list.current?.querySelector<HTMLElement>('a')?.focus()}
             />
           )}
@@ -219,9 +285,7 @@ export function Artifacts({
                     data-artifact-link
                     onClick={(event) => {
                       event.preventDefault();
-                      if (reader && artifact.kind === 'file' && artifact.path)
-                        reader.open(artifact);
-                      else void open(artifact);
+                      void open(artifact);
                       markOpened(artifact.id);
                     }}
                     onAuxClick={(event) => {
@@ -237,31 +301,7 @@ export function Artifacts({
                     </>
                   )}
                   {artifact.savedCopy && <span className={styles.muted}> · saved copy</span>}
-                  {artifact.pr && (
-                    <div className={styles.badges}>
-                      {prBadges(artifact.pr).map((badge) =>
-                        badge.opensThreads && artifact.url ? (
-                          <button
-                            key={badge.text}
-                            type="button"
-                            className={styles.badgeButton}
-                            data-artifact-link
-                            onClick={() => onOpenThreads(artifact.url!)}
-                          >
-                            <Badge tone={badge.tone}>{badge.text}</Badge>
-                          </button>
-                        ) : (
-                          <Badge
-                            key={badge.text}
-                            tone={badge.tone}
-                            {...(badge.title ? { title: badge.title } : {})}
-                          >
-                            {badge.text}
-                          </Badge>
-                        ),
-                      )}
-                    </div>
-                  )}
+                  <ReviewBadges artifact={artifact} onOpenThreads={onOpenThreads} />
                 </div>
               </li>
             ))}

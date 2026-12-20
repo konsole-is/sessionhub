@@ -10,13 +10,17 @@ function subscribeOpened(listener: () => void) {
   };
 }
 
-export function markArtifactOpened(asked: ArtifactRequest | null | undefined, id: number) {
-  if (!asked?.artifactIds.includes(id)) return;
+export function markArtifactOpened(
+  asked: ArtifactRequest | null | undefined,
+  ...targets: number[]
+) {
+  if (!asked) return;
   const key = openedKey(asked);
   const [requestId, ...ids] = (localStorage.getItem(key) ?? '').split(',').map(Number);
   const opened = requestId === asked.id ? ids : [];
-  if (opened.includes(id)) return;
-  localStorage.setItem(key, [asked.id, ...opened, id].join(','));
+  const added = targets.filter((id) => asked.artifactIds.includes(id) && !opened.includes(id));
+  if (!added.length) return;
+  localStorage.setItem(key, [asked.id, ...opened, ...added].join(','));
   for (const listener of listeners) listener();
 }
 
@@ -27,6 +31,6 @@ export function useOpenedArtifacts(asked: ArtifactRequest | null) {
   const [requestId, ...ids] = (stored ?? '').split(',').map(Number);
   return {
     opened: requestId === asked?.id ? ids : [],
-    markOpened: (id: number) => markArtifactOpened(asked, id),
+    markOpened: (...ids: number[]) => markArtifactOpened(asked, ...ids),
   };
 }
