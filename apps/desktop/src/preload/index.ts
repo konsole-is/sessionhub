@@ -100,7 +100,11 @@ const bridge: Bridge = {
     },
     mark: (ids, read) => ipcRenderer.send(channels.mark, ids, read),
     setShownSession: (sessionId) => ipcRenderer.send(channels.alertShownSession, sessionId),
-    onOpen: (listener) => subscribe(channels.alertOpen, listener),
+    onOpen: (listener) => {
+      const off = subscribe(channels.alertOpen, listener);
+      ipcRenderer.send(channels.alertOpen);
+      return off;
+    },
     onPlaySound: (listener) => subscribe(channels.alertPlaySound, listener),
   },
   speech: {

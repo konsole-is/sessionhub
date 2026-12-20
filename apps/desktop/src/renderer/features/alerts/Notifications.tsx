@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { bridge } from '../../api/bridge.ts';
 import { afterDialogs, dialogOpen } from '../../components/Dialog.tsx';
 import { IconButton } from '../../components/Button.tsx';
@@ -59,6 +59,20 @@ export function Notifications({
   }, []);
   const unread = items.filter((n) => !n.read);
   const visible = unreadOnly ? unread : items;
+  const focused = useRef<{ button: HTMLButtonElement; index: number } | null>(null);
+  useLayoutEffect(() => {
+    const last = focused.current;
+    if (!open || !panel.current) {
+      focused.current = null;
+      return;
+    }
+    if (!last || (last.button.isConnected && !last.button.disabled)) return;
+    focused.current = null;
+    if (document.activeElement !== document.body && document.activeElement !== last.button) return;
+    const toggles = panel.current.querySelectorAll<HTMLButtonElement>('[data-read-toggle]');
+    const next = toggles[Math.min(last.index, toggles.length - 1)];
+    (next ?? panel.current.querySelector<HTMLButtonElement>('[aria-pressed="true"]'))?.focus();
+  });
   const today = new Date().setHours(0, 0, 0, 0);
   const setRead = (id: string, read: boolean) => bridge().alerts.mark([id], read);
   const bell = (
@@ -87,6 +101,12 @@ export function Notifications({
         role="dialog"
         aria-label="Notifications"
         className={styles.panel}
+        onFocusCapture={(event) => {
+          const button = event.target;
+          if (button instanceof HTMLButtonElement) {
+            focused.current = { button, index: Number(button.dataset.readToggle ?? -1) };
+          }
+        }}
         onBeforeToggle={(e) => {
           setOpen(e.newState === 'open');
           if (e.newState === 'open' && trigger.current) {
@@ -175,6 +195,7 @@ export function Notifications({
                       </button>
                       <button
                         className={styles.dot}
+                        data-read-toggle={i}
                         title={action}
                         aria-label={action + ' · ' + n.title}
                         onClick={() => setRead(n.id, !seen)}

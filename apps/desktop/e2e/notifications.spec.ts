@@ -106,7 +106,13 @@ test('notification history and read state survive closing the desktop app', asyn
     await button(/^acme.*erin/).click();
     await expect(page.getByText(/This session is unavailable/)).toBeVisible();
     await bell.click();
-    await button(/^Mark all as read/).click();
+    await button(/^Unread/).click();
+    await button(/^Mark as read .*session asks/).press('Enter');
+    await expect(button(/^Mark as read .*erin/)).toBeFocused({ timeout: 2000 });
+    await page.keyboard.press('Enter');
+    await expect(button(/^Unread/)).toBeFocused({ timeout: 2000 });
+    await button(/^View all$/).press('Enter');
+    await expect(button(/^All$/)).toBeFocused({ timeout: 2000 });
     await button(/^Mark as unread .*sam/).click();
     await expect(button(/^Notifications, 1/)).toBeVisible();
     await app.close();
@@ -115,8 +121,9 @@ test('notification history and read state survive closing the desktop app', asyn
     const next = app.window;
     await next.getByRole('button', { name: /^Notifications, 1/ }).click();
     await expect(next.getByText(/erin commented/)).toBeVisible();
-    await next.getByRole('button', { name: 'Mark all as read' }).click();
     await next.getByRole('button', { name: /^Unread/ }).click();
+    await next.getByRole('button', { name: 'Mark all as read' }).press('Enter');
+    await expect(next.getByRole('button', { name: /^Unread/ })).toBeFocused({ timeout: 2000 });
     await expect(next.getByText(/caught up/)).toBeVisible();
   } finally {
     await app?.close();

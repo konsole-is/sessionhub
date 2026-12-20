@@ -17,7 +17,7 @@ import {
 } from 'electron';
 import { RpcError, speechModelIds, type GitAlert, type SpeechModelId } from '@sessionhub/protocol';
 import { Inbox } from './inbox.ts';
-import { presentAlert } from './alerts.ts';
+import { AlertNavigation, presentAlert } from './alerts.ts';
 import { resolvePaths, type CliCommand } from '@sessionhub/protocol/node';
 import { channels } from '../shared/bridge.ts';
 import { DaemonConnection, workspaceCli } from './daemon-connection.ts';
@@ -173,6 +173,7 @@ const minimizeToPanel = new MinimizeToPanel(
 
 /** The session that the main window shows, as its page last said. */
 let shownSession: string | null = null;
+const alertNavigation = new AlertNavigation();
 /** Shown notifications, kept so that a click still reaches its handler. */
 const notifications = new Set<Notification>();
 
@@ -208,7 +209,10 @@ async function showAlert(
       if (window && !window.isDestroyed()) window.webContents.send(channels.alertPlaySound, sound);
     },
     open: (shown) => {
-      showMain().webContents.send(channels.alertOpen, { ...shown, kind: 'git' }, id);
+      const target = showMain().webContents;
+      alertNavigation.open(target.id, () => {
+        target.send(channels.alertOpen, { ...shown, kind: 'git' }, id);
+      });
     },
   });
 }
@@ -371,6 +375,10 @@ function registerIpc(connection: DaemonConnection, inbox: Inbox): void {
     if (inboxWindow(event.sender) && Array.isArray(ids) && typeof read === 'boolean')
       inbox.mark(ids, read);
   });
+  ipcMain.on(channels.alertOpen, (event) => {
+    if (event.sender === mainWindow?.webContents && inboxWindow(event.sender))
+      alertNavigation.ready(event.sender.id);
+  });
   ipcMain.on(channels.alertShownSession, (event, sessionId: string | null) => {
     if (isAppPage(event.sender.getURL()) && mainWindow && event.sender === mainWindow.webContents)
       shownSession = sessionId;
@@ -412,7 +420,9 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
   });
   app.on('web-contents-created', (_event, contents) => {
     const id = contents.id;
+    contents.once('destroyed', () => alertNavigation.closed(id));
     onPageEnd(contents, () => {
+      alertNavigation.reset(id);
       connection.forgetWindow(id);
       speech.forgetSender(id);
     });
