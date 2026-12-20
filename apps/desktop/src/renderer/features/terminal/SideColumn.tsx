@@ -193,13 +193,13 @@ function SideTabs({
   const hidden = overflow.filter((item) => item !== side && sides.includes(item));
   const expanded = open && hidden.length > 0;
   useLayoutEffect(() => {
-    if (focusTab.current) {
+    if (focusTab.current || list.current?.contains(document.activeElement)) {
       list.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
       focusTab.current = false;
     }
   });
   useLayoutEffect(() => {
-    if (!expanded) return;
+    if (!expanded || menu.current?.contains(document.activeElement)) return;
     menu.current?.querySelector('button')?.focus();
   }, [expanded, overflow]);
 

@@ -600,12 +600,39 @@ describe('TerminalView side column', () => {
       .getAllByRole('tab')
       .map((tab) => tab.textContent);
 
-  it('keeps the selected side visible as the owner picks tabs from overflow or uses arrows', async () => {
+  function fitSideTabs(count: number) {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
       this: HTMLElement,
     ) {
-      return new DOMRect(0, 0, this.getAttribute('role') === 'tab' ? 310 : 0, 34);
+      return new DOMRect(0, 0, this.getAttribute('role') === 'tab' ? 1000 / count : 0, 34);
     });
+  }
+
+  it('moves focus with the side shortcut when only one tab fits', async () => {
+    fitSideTabs(1);
+    const { sideActions } = setupArtifacts(twoPhases);
+    await userEvent.click(await sideTab(/Phases/));
+    act(() => sideActions.current!.showNext());
+    expect(await sideTab(/Artifacts/)).toHaveFocus();
+  });
+
+  it('keeps focus on the same overflow item when a new tab appears', async () => {
+    fitSideTabs(2);
+    const { client } = setupArtifacts([], [1]);
+    await userEvent.click(await sideTab(/Artifacts/));
+    await userEvent.click(screen.getByRole('button', { name: 'More tabs' }));
+    await userEvent.keyboard('{End}');
+    const shells = screen.getByRole('button', { name: /Shells/ });
+    expect(shells).toHaveFocus();
+    act(() =>
+      client.setQueryData(['overview', 's1'], withPhases(twoPhases, [plan])['overview.get']()),
+    );
+    await screen.findByRole('button', { name: 'Activity' });
+    expect(shells).toHaveFocus();
+  });
+
+  it('keeps the selected side visible as the owner picks tabs from overflow or uses arrows', async () => {
+    fitSideTabs(3);
     setupArtifacts(twoPhases, [1]);
     const more = await screen.findByRole('button', { name: 'More tabs' });
     await userEvent.click(more);
