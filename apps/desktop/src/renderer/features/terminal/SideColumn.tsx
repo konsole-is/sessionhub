@@ -1,5 +1,5 @@
 import { useRef, type CSSProperties, type ReactNode } from 'react';
-import type { HostItem, Overview, Session } from '@sessionhub/protocol';
+import type { Artifact, HostItem, Overview, Session } from '@sessionhub/protocol';
 import { AskedDot } from '../../components/AskedDot.tsx';
 import { focusFirstInOrder, useFocusZone } from '../../keys/FocusZones.tsx';
 import { Activity, type MessageJump } from '../overview/Activity.tsx';
@@ -29,6 +29,7 @@ export function SideColumn({
   session,
   overview,
   gitItems = [],
+  gitArtifacts = [],
   onShowSession,
   links,
   sides,
@@ -46,6 +47,7 @@ export function SideColumn({
 }: {
   session: Session;
   gitItems?: HostItem[];
+  gitArtifacts?: Artifact[];
   onShowSession?: ((id: string) => void) | undefined;
   /** Undefined while it loads. */
   overview: Pick<Overview, 'status' | 'artifacts' | 'artifactRequest' | 'activity'> | undefined;
@@ -79,6 +81,18 @@ export function SideColumn({
   );
   const artifacts = overview?.artifacts ?? [];
   const asked = overview?.artifactRequest ?? null;
+  function requested(rows: Artifact[]) {
+    if (!asked) return null;
+    const ids = new Set(rows.map((a) => a.id));
+    const artifactIds = asked.artifactIds.filter((id) => ids.has(id));
+    return artifactIds.length ? { ...asked, artifactIds } : null;
+  }
+  function switchRequestTab(next: Side) {
+    onSide(next);
+    bar.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[sides.indexOf(next)]?.focus();
+  }
+  const gitRequest = requested(gitArtifacts);
+  const artifactRequest = requested(artifacts);
   const counts: Partial<Record<Side, number>> = {
     artifacts: artifacts.length,
     shells: shellCount,
@@ -129,7 +143,9 @@ export function SideColumn({
                   <span className={styles.count}>{counts[item]}</span>
                 </>
               )}
-              {item === 'artifacts' && asked && side !== 'artifacts' && <AskedDot />}
+              {side !== item &&
+                ((item === 'artifacts' && artifactRequest) ||
+                  (item === 'repositories' && gitRequest)) && <AskedDot />}
             </button>
           ))}
         </div>
@@ -152,9 +168,24 @@ export function SideColumn({
               phases={overview?.status?.phases ?? []}
               links={links}
             />
-          ) : side === 'repositories' && links.onOpenGitItem ? (
+          ) : side === 'repositories' ? (
             <Repositories
               items={gitItems}
+              artifacts={gitArtifacts}
+              asked={gitRequest}
+              focus={artifactFocus ?? null}
+              onFocused={onArtifactFocused}
+              visible={visible}
+              onOpenThreads={onOpenThreads}
+              other={
+                gitRequest && artifactRequest
+                  ? {
+                      label: 'Artifacts',
+                      count: artifactRequest.artifactIds.length,
+                      open: () => switchRequestTab('artifacts'),
+                    }
+                  : undefined
+              }
               sessionId={session.id}
               open={links.onOpenGitItem}
               showSession={onShowSession}
@@ -167,7 +198,16 @@ export function SideColumn({
               onOpenFile={links.onOpenFile}
               artifacts={artifacts}
               onOpenThreads={onOpenThreads}
-              asked={asked}
+              asked={artifactRequest}
+              other={
+                gitRequest && artifactRequest
+                  ? {
+                      label: 'Repositories',
+                      count: gitRequest.artifactIds.length,
+                      open: () => switchRequestTab('repositories'),
+                    }
+                  : undefined
+              }
               visible={visible}
             />
           ) : side === 'worktrees' ? (

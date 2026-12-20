@@ -834,7 +834,7 @@ describe('App focus zones', () => {
     await user.keyboard('{Control>}2{/Control}');
     await screen.findByRole('region', { name: 'Summary' });
     await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
-    expect(screen.getByRole('tab', { name: /Artifacts/ })).toHaveFocus();
+    expect(screen.getByRole('tab', { name: /Repositories/ })).toHaveFocus();
     await user.keyboard('{ArrowRight}');
     expect(screen.getByRole('tab', { name: /Activity/ })).toHaveAttribute('aria-selected', 'true');
   });
@@ -1165,7 +1165,7 @@ describe('App focus zones', () => {
     await screen.findByRole('button', { name: '1 unresolved thread' });
     act(() => screen.getByRole('tab', { name: 'Overview' }).focus());
     await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
-    // The child session comes before the selected Artifacts tab in the page.
+    // The child session comes before the selected Repositories tab in the page.
     expect(screen.getByRole('button', { name: /Write docs/ })).toHaveFocus();
     await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
     expect(screen.getByRole('tab', { name: 'Overview' })).toHaveFocus();
@@ -2573,6 +2573,75 @@ describe('App review alerts', () => {
 
 describe('session repositories', () => {
   beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+  it('moves PRs and issues before Git loads and splits a mixed request between panels', async () => {
+    const user = userEvent.setup();
+    const issue: Artifact = {
+      ...pr,
+      id: 2,
+      kind: 'issue',
+      url: 'https://github.com/acme/docs/issues/3',
+      title: 'Review docs',
+      pr: null,
+    };
+    const note: Artifact = {
+      ...pr,
+      id: 3,
+      kind: 'other',
+      url: 'https://example.com',
+      title: 'Preview',
+      pr: null,
+    };
+    const file: Artifact = {
+      ...note,
+      id: 4,
+      kind: 'file',
+      url: null,
+      path: '/work/readme',
+      title: 'Notes',
+    };
+    const git = Promise.withResolvers<GitView>();
+    setup([session()], {
+      'overview.get': () =>
+        overviewOf({
+          artifacts: [pr, issue, note, file],
+          artifactRequest: {
+            id: 123,
+            artifactIds: [1, 2, 3],
+            sessionId: 's1',
+            note: 'Check all three',
+            at: 10,
+          },
+        }),
+      'git.get': () => git.promise,
+    });
+    const repo = await screen.findByRole('region', { name: 'Repositories' });
+    expect(within(repo).getByRole('link', { name: /PR #7/ })).toHaveAttribute('href', prUrl);
+    expect(within(repo).getByRole('link', { name: /Issue #3/ })).toHaveAttribute('href', issue.url);
+    expect(within(repo).getByRole('button', { name: '1 unresolved thread' })).toBeVisible();
+    expect(screen.getByRole('tab', { name: /Artifacts 2/ })).toContainElement(
+      screen.getByRole('img', { name: 'The agent asks you to look' }),
+    );
+    await user.click(within(repo).getByRole('button', { name: '1 in Artifacts' }));
+    const ordinary = within(screen.getByRole('region', { name: 'Artifacts' }));
+    expect(ordinary.getByRole('link', { name: 'Preview' })).toBeVisible();
+    expect(ordinary.queryByRole('button', { name: 'Pull requests' })).toBeNull();
+    expect(ordinary.queryByRole('button', { name: 'Issues' })).toBeNull();
+    expect(ordinary.getAllByRole('link')).toHaveLength(2);
+    await user.click(ordinary.getByRole('button', { name: '2 in Repositories' }));
+    await act(async () =>
+      git.resolve({
+        items: [prItem(7, { url: prUrl, repo: 'acme/widgets-api' })],
+        threads: [],
+        hosts: [],
+      }),
+    );
+    await waitFor(() => expect(screen.getByText('Add widget export')).toBeVisible());
+    expect(screen.getAllByRole('link', { name: /PR #7/ })).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: 'Issues' }));
+    expect(screen.getByRole('link', { name: /Issue #3/ })).toBeVisible();
+    expect(screen.queryByRole('link', { name: /PR #7/ })).toBeNull();
+  });
+
   it('keeps the repository filter across Overview and Terminal and opens Git with review badges', async () => {
     const user = userEvent.setup();
     const item = prItem(7, { waiting: [waitingComment('a'), waitingComment('b')] });
@@ -2591,7 +2660,7 @@ describe('session repositories', () => {
     await user.click(screen.getByRole('button', { name: 'Pull requests' }));
     await user.click(screen.getByRole('tab', { name: 'Terminal' }));
     expect(screen.queryByText('acme/docs')).toBeNull();
-    await user.click(screen.getByRole('button', { name: /PR #7/ }));
+    await user.click(screen.getByRole('link', { name: /PR #7/ }));
     expect(await screen.findByRole('heading', { name: /#7/ })).toBeVisible();
     expect(screen.getByLabelText('2 things wait for you')).toBeVisible();
     expect(
@@ -2646,7 +2715,9 @@ describe('session repositories', () => {
     });
     await screen.findByRole('tab', { name: 'Repositories' });
     expect(await screen.findByText(/Read this issue/)).toBeVisible();
-    expect(screen.getByRole('link', { name: pr.title })).toHaveAttribute('href', item.url);
+    expect(screen.queryByRole('tab', { name: /Artifacts/ })).toBeNull();
+    await userEvent.click(screen.getByRole('link', { name: /Issue #7/ }));
+    expect(await screen.findByRole('heading', { name: /#7/ })).toBeVisible();
   });
 
   it('keeps a focused parent item visible when the first child item arrives', async () => {
@@ -2687,11 +2758,11 @@ describe('session repositories', () => {
       'git.get': () => ({ items: [item], hosts: [], threads: [] }),
     });
     await screen.findByRole('tab', { name: 'Repositories' });
-    await userEvent.click(screen.getByRole('tab', { name: /Artifacts/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /Repositories/ }));
     expect(screen.getByText('Review required')).toBeVisible();
   });
 
-  it('keeps a tracked PR with failed checks available in Artifacts', async () => {
+  it('keeps a tracked PR with failed checks available in Repositories', async () => {
     const item = prItem(7);
     const status = {
       ...pr.pr!,
@@ -2703,7 +2774,7 @@ describe('session repositories', () => {
       'git.get': () => ({ items: [item], hosts: [], threads: [] }),
     });
     await screen.findByRole('tab', { name: 'Repositories' });
-    await userEvent.click(screen.getByRole('tab', { name: /Artifacts/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /Repositories/ }));
     expect(screen.getByText('Desktop failed')).toBeVisible();
   });
 });
@@ -2831,7 +2902,7 @@ describe('App requests of the agent', () => {
     },
   );
 
-  it('opens the artifacts of the Overview once, also after a switch to another tab', async () => {
+  it('opens requested repositories in Overview once, also after a switch to another tab', async () => {
     localStorage.setItem('sessionhub.lastSession', 's1');
     const artifactRequest = { id: 1, sessionId: 's1', artifactIds: [pr.id], note: 'Look.', at: 1 };
     setup([session({ id: 's1' })], { 'overview.get': () => overviewOf({ artifactRequest }) });
@@ -2839,7 +2910,7 @@ describe('App requests of the agent', () => {
     await user.click(await screen.findByRole('tab', { name: 'Overview' }));
     const side = () => within(screen.getByRole('tablist', { name: 'Side column' }));
     await waitFor(() =>
-      expect(side().getByRole('tab', { name: /Artifacts/, selected: true })).toBeInTheDocument(),
+      expect(side().getByRole('tab', { name: /Repositories/, selected: true })).toBeInTheDocument(),
     );
     await user.click(side().getByRole('tab', { name: /Activity/ }));
     await user.click(screen.getByRole('tab', { name: 'Terminal' }));
@@ -2934,7 +3005,7 @@ describe('App side column of the terminal', () => {
     switchSide();
     expect(await screen.findByRole('region', { name: 'Phases' })).toBeInTheDocument();
     switchSide();
-    expect(await screen.findByRole('region', { name: 'Artifacts' })).toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: 'Repositories' })).toBeInTheDocument();
     switchSide();
     expect(await screen.findByRole('region', { name: 'Activity' })).toBeInTheDocument();
     switchSide();

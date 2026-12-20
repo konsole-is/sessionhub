@@ -219,8 +219,8 @@ export interface SideActions {
  * its activity, worktrees or its shells, stacked in rows. The parent keeps the placement of the shells
  * and the side that the owner chose, so they stay when the session view closes. onPlacement
  * and onSide get each new one. A shell that opens shows the shells. A request of the agent to
- * look at artifacts shows the artifacts once. The side stays while the focus is in the column or
- * a dialog is open over it, and only the tab of the artifacts shows the request.
+ * look at artifacts opens the first requested item’s tab once. The side stays while the focus is in the column or
+ * a dialog is open over it, and each tab with requested items shows a dot.
  */
 export function TerminalView({
   session,
@@ -311,23 +311,17 @@ export function TerminalView({
   const phasesKnown = overview.isSuccess || overview.isError;
   // A project session can show its plan even before it reports phases.
   const hasPhases = phases.length > 0 || (Boolean(session.projectId) && phasesKnown);
-  const tracked = new Set(
-    onOpenGitItem && !session.review ? gitItems?.map((item) => item.url) : [],
-  );
-  const artifacts =
-    overview.data?.artifacts.filter(
-      (a) =>
-        !(a.kind === 'pr' || a.kind === 'issue') ||
-        !a.url ||
-        !tracked.has(a.url) ||
-        a.pr?.unresolvedThreads ||
-        a.pr?.checks.failed ||
-        a.pr?.reviewDecision === 'changes_requested' ||
-        a.pr?.reviewDecision === 'review_required' ||
-        overview.data?.artifactRequest?.artifactIds.includes(a.id),
-    ) ?? [];
+  const allArtifacts = overview.data?.artifacts ?? [];
+  const gitArtifacts = session.review
+    ? []
+    : allArtifacts.filter((a) => a.kind === 'pr' || a.kind === 'issue');
+  const gitIds = new Set(gitArtifacts.map((a) => a.id));
+  const artifacts = allArtifacts.filter((a) => !gitIds.has(a.id));
+  const firstRequested = overview.data?.artifactRequest?.artifactIds[0];
+  const requestedSide =
+    firstRequested !== undefined && gitIds.has(firstRequested) ? 'repositories' : 'artifacts';
   const sides = sidesOf({
-    repositories: tracked.size > 0,
+    repositories: gitArtifacts.length > 0 || Boolean(!session.review && gitItems?.length),
     phases: hasPhases,
     artifacts: artifacts.length,
     shells: shells.length,
@@ -339,11 +333,8 @@ export function TerminalView({
   const choose = useCallback((side: Side) => onSide({ side, request: opened }), [onSide, opened]);
   const [artifactFocus, setArtifactFocus] = useState<ArtifactFocus | null>(null);
   const showArtifact = (id: number) => {
-    const artifact = overview.data?.artifacts.find((a) => a.id === id);
-    if (artifact?.url && !artifacts.includes(artifact) && onOpenGitItem)
-      return onOpenGitItem(artifact.url);
     onRestore?.();
-    choose('artifacts');
+    choose(gitIds.has(id) ? 'repositories' : 'artifacts');
     setArtifactFocus({ id, nonce: Date.now() });
   };
   useImperativeHandle(sideActions, () => ({
@@ -368,8 +359,8 @@ export function TerminalView({
     const inColumn = layout.current
       ?.querySelector('[data-session-side]')
       ?.contains(document.activeElement);
-    choose(minimized || inColumn || (visible && dialogOpen()) ? sideShown : 'artifacts');
-  }, [sideShown, asked, choice?.request, choose, minimized, visible]);
+    choose(minimized || inColumn || (visible && dialogOpen()) ? sideShown : requestedSide);
+  }, [sideShown, asked, choice?.request, choose, minimized, visible, requestedSide]);
 
   // A shell that closes with the focus in it leaves the focus on no control: it goes to the
   // next tab of its row, else to the row above, else to the agent terminal.
@@ -589,6 +580,7 @@ export function TerminalView({
             session={session}
             overview={overview.data && { ...overview.data, artifacts }}
             gitItems={gitItems ?? []}
+            gitArtifacts={gitArtifacts}
             onShowSession={onShowSession}
             links={phaseLinkContext(overview.data?.artifacts ?? [], gitItems ?? [], {
               onOpenGitItem,

@@ -1,51 +1,27 @@
-import { useRef, useState } from 'react';
-import type { HostItem } from '@sessionhub/protocol';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import type { Artifact, ArtifactRequest, HostItem } from '@sessionhub/protocol';
 import { useSessions } from '../../api/queries.ts';
 import { Chip, ChipRow } from '../../components/Chip.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { plural } from '../../components/format.ts';
 import { useArrowList } from '../../keys/useArrowList.ts';
-import { filterItems, filterLabels, itemState, sessionGroups, stateLabels } from '../git/git.ts';
-import { repositoryId, repositoryNames } from '../git/repositories.ts';
+import { filterLabels, stateLabels } from '../git/git.ts';
+import { repositoryItems, type RepositoryItem } from './repositoryItems.ts';
+import { bridge } from '../../api/bridge.ts';
+import { Badge } from '../../components/Badge.tsx';
+import {
+  RequestNote,
+  ReviewBadges,
+  useOpenedArtifacts,
+  type OtherRequested,
+  type ArtifactFocus,
+} from '../overview/Artifacts.tsx';
 import styles from './Repositories.module.css';
 
-function counts(items: HostItem[]) {
+function counts(items: RepositoryItem[]) {
   const prs = items.filter((item) => item.kind === 'pr').length;
   const issues = items.length - prs;
   return [prs && plural(prs, 'PR'), issues && plural(issues, 'issue')].filter(Boolean).join(' · ');
-}
-
-type Navigation = {
-  open: (url: string) => void;
-  showSession?: ((id: string) => void) | undefined;
-};
-
-function Item({
-  item,
-  open,
-  compact = false,
-}: {
-  item: HostItem;
-  open: Navigation['open'];
-  compact?: boolean;
-}) {
-  const state = itemState(item);
-  const pr = item.kind === 'pr';
-  return (
-    <button
-      type="button"
-      className={styles.item}
-      title={`${item.title || item.url} · ${stateLabels[state]}`}
-      onClick={() => open(item.url)}
-    >
-      <span data-state={state}>
-        <Icon name={pr ? 'pullRequest' : 'issue'} size={13} />
-        {pr ? 'PR' : 'Issue'} #{item.number}
-      </span>
-      {!compact && <span className={styles.title}>{item.title || item.url}</span>}
-      {(!compact || state === 'draft') && <small>{stateLabels[state]}</small>}
-    </button>
-  );
 }
 
 function Source({
@@ -53,11 +29,20 @@ function Source({
   title,
   id,
   showSession,
-  open,
+  renderItem,
   grouped,
-}: Navigation & { items: HostItem[]; title: string; id: string; grouped: boolean }) {
+  reveal,
+}: {
+  showSession: ((id: string) => void) | undefined;
+  renderItem: (item: RepositoryItem, compact: boolean) => ReactNode;
+  items: RepositoryItem[];
+  title: string;
+  id: string;
+  grouped: boolean;
+  reveal: boolean;
+}) {
   const [expanded, setExpanded] = useState(false);
-  const collapsible = grouped && items.length > 1;
+  const collapsible = grouped && items.length > 1 && !reveal;
   return (
     <div
       className={grouped ? styles.line : undefined}
@@ -82,30 +67,133 @@ function Source({
         </button>
       )}
       {(!collapsible || expanded) &&
-        items.map((item) => (
-          <Item key={item.key} item={item} compact={grouped && !collapsible} open={open} />
-        ))}
+        items.map((item) => renderItem(item, grouped && !collapsible && !reveal))}
     </div>
   );
 }
 
 export function Repositories({
   items,
+  artifacts,
   sessionId,
   open,
   showSession,
-}: Navigation & { items: HostItem[]; sessionId: string }) {
+  onOpenThreads,
+  asked,
+  other,
+  focus,
+  onFocused,
+  visible,
+}: {
+  items: HostItem[];
+  artifacts: Artifact[];
+  sessionId: string;
+  open: ((url: string) => void) | undefined;
+  showSession: ((id: string) => void) | undefined;
+  onOpenThreads: (url: string) => void;
+  asked: ArtifactRequest | null;
+  other: OtherRequested | undefined;
+  focus: ArtifactFocus | null;
+  onFocused: (() => void) | undefined;
+  visible: boolean;
+}) {
   const { data: sessions } = useSessions();
   const titles = new Map(sessions?.map((s) => [s.id, s.title]));
   const [filter, setFilter] = useState<'all' | 'pr' | 'issue'>('all');
   const list = useRef<HTMLDivElement>(null);
-  useArrowList(list, { items: 'button', rows: true });
-  const names = repositoryNames(items);
-  const repos = Map.groupBy(items, repositoryId);
-  const multiple = sessionGroups(items, sessionId, titles).some(
-    (group) => group.sessionId !== sessionId,
-  );
-  const shown = filterItems(items, filter);
+  useArrowList(list, { items: 'button, a', rows: true });
+  const rows = repositoryItems(items, artifacts, sessionId);
+  const multiple = rows.some((row) => row.source !== sessionId);
+  const { opened, markOpened } = useOpenedArtifacts(asked);
+  const [handled, setHandled] = useState<number | null>(null);
+  if (asked && handled !== asked.id) {
+    setHandled(asked.id);
+    setFilter('all');
+  }
+  const [focused, setFocused] = useState<number | null>(null);
+  if (focus && focus.nonce !== focused) {
+    setFocused(focus.nonce);
+    setFilter('all');
+  }
+  const requested = asked?.artifactIds[0];
+  const scrolled = useRef<number | null>(null);
+  useEffect(() => {
+    if (!visible) return;
+    const id = focus?.id ?? requested;
+    if (id === undefined || (!focus && scrolled.current === asked?.id)) return;
+    const el = list.current?.querySelector<HTMLElement>(`[data-artifact="${id}"] :is(button,a)`);
+    if (!el) return;
+    el.scrollIntoView?.({ block: 'nearest' });
+    if (focus) {
+      el.focus();
+      onFocused?.();
+    }
+    if (asked) scrolled.current = asked.id;
+  }, [visible, asked, focus, onFocused, requested]);
+
+  function renderItem(item: RepositoryItem, compact = false) {
+    const { artifact, state, url } = item;
+    const pr = item.kind === 'pr';
+    const requested = artifact && asked?.artifactIds.includes(artifact.id);
+    const content = (
+      <>
+        <span data-state={state}>
+          <Icon name={pr ? 'pullRequest' : 'issue'} size={13} />
+          {pr ? 'PR' : 'Issue'}
+          {item.number && ' #' + item.number}
+        </span>
+        {(!compact || !item.number) && <span className={styles.title}>{item.title}</span>}
+        {(!compact || state === 'draft') && <small>{stateLabels[state]}</small>}
+      </>
+    );
+    const title = item.title + ' · ' + stateLabels[state];
+    const mark = () => {
+      if (artifact) markOpened(artifact.id);
+    };
+    return (
+      <div
+        key={item.key}
+        data-artifact={artifact?.id}
+        data-asked={requested || undefined}
+        className={compact ? styles.compact : styles.full}
+      >
+        {item.tracked && open && !artifact ? (
+          <button
+            className={styles.item}
+            title={title}
+            onClick={(event) => {
+              mark();
+              if (event.shiftKey) void bridge().openUrl(url);
+              else open(url);
+            }}
+          >
+            {content}
+          </button>
+        ) : (
+          <a
+            className={styles.item}
+            href={url}
+            title={title}
+            onClick={(event) => {
+              event.preventDefault();
+              mark();
+              if (item.tracked && open && !event.shiftKey) open(url);
+              else if (url) void bridge().openUrl(url);
+            }}
+            onAuxClick={(event) => {
+              if (event.button === 1) mark();
+            }}
+          >
+            {content}
+          </a>
+        )}
+        {requested && opened.includes(artifact.id) && <Badge>Opened</Badge>}
+        {artifact && <ReviewBadges artifact={artifact} onOpenThreads={onOpenThreads} />}
+      </div>
+    );
+  }
+
+  const shown = rows.some((row) => filter === 'all' || row.kind === filter);
   return (
     <div className={styles.panel}>
       <ChipRow>
@@ -115,59 +203,78 @@ export function Repositories({
           </Chip>
         ))}
       </ChipRow>
+      {asked && (
+        <RequestNote
+          asked={asked}
+          other={other}
+          onDismiss={() => list.current?.querySelector<HTMLElement>('button,a')?.focus()}
+        />
+      )}
       <div ref={list} className={styles.results}>
-        {!shown.length && <p>Nothing here for this filter.</p>}
-        {Array.from(Map.groupBy(shown, repositoryId), ([repo, rows]) => {
-          const bases = new Set(
-            repos
-              .get(repo)
-              ?.map((item) => item.pullRequest?.baseRefName)
-              .filter(Boolean),
-          );
-          const groups = sessionGroups(rows, sessionId, titles);
-          const base = bases.size === 1 ? [...bases][0] : null;
-          return (
-            <section key={repo} aria-label={names.get(repo)}>
-              <div className={styles.line}>
-                <code>{names.get(repo)}</code>
-                {base && (
+        {!shown && <p>Nothing here for this filter.</p>}
+        {Array.from(
+          Map.groupBy(rows, (row) => row.repo),
+          ([repo, all]) => {
+            const matches = all.filter((row) => filter === 'all' || row.kind === filter);
+            if (!matches.length) return null;
+            const bases = new Set(all.map((row) => row.base).filter(Boolean));
+            const base = bases.size === 1 ? [...bases][0] : null;
+            const groups = Map.groupBy(matches, (row) => row.source);
+            const ids = [...groups.keys()].sort(
+              (a, b) => Number(b === sessionId) - Number(a === sessionId),
+            );
+            const name = all[0]!.name;
+            return (
+              <section key={repo} aria-label={name}>
+                <div className={styles.line}>
+                  <code>{name}</code>
+                  {base && (
+                    <small>
+                      <Icon name="branch" size={13} /> Base branch · {base}
+                    </small>
+                  )}
+                </div>
+                {filter === 'all' && (
                   <small>
-                    <Icon name="branch" size={13} /> Base branch · {base}
+                    {multiple && plural(groups.size, 'session') + ' · '}
+                    {counts(matches)}
                   </small>
                 )}
-              </div>
-              {filter === 'all' && (
-                <small>
-                  {multiple && plural(groups.length, 'session') + ' · '}
-                  {counts(rows)}
-                </small>
-              )}
-              {groups.map((group) => {
-                const id = group.sessionId;
-                const title =
-                  titles.get(id) ?? (id === sessionId ? 'This session' : 'No linked session');
-                if (filter === 'all')
-                  return (
-                    <Source
-                      key={id}
-                      grouped={multiple}
-                      id={id}
-                      title={title}
-                      items={group.items}
-                      open={open}
-                      showSession={id !== sessionId && titles.has(id) ? showSession : undefined}
-                    />
-                  );
-                return group.items.map((item) => (
-                  <div key={item.key}>
-                    <Item item={item} open={open} />
-                    {multiple && <small>{title}</small>}
-                  </div>
-                ));
-              })}
-            </section>
-          );
-        })}
+                {ids.map((id) => {
+                  const title =
+                    titles.get(id) ?? (id === sessionId ? 'This session' : 'No linked session');
+                  const group = groups.get(id)!;
+                  if (filter === 'all') {
+                    const reveal = group.some(
+                      (row) =>
+                        row.artifact &&
+                        (asked?.artifactIds.includes(row.artifact.id) ||
+                          focus?.id === row.artifact.id),
+                    );
+                    return (
+                      <Source
+                        key={id}
+                        id={id}
+                        title={title}
+                        grouped={multiple}
+                        reveal={reveal}
+                        items={group}
+                        renderItem={renderItem}
+                        showSession={id !== sessionId && titles.has(id) ? showSession : undefined}
+                      />
+                    );
+                  }
+                  return group.map((item) => (
+                    <div key={item.key}>
+                      {renderItem(item)}
+                      {multiple && <small>{title}</small>}
+                    </div>
+                  ));
+                })}
+              </section>
+            );
+          },
+        )}
       </div>
     </div>
   );
