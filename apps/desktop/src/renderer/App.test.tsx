@@ -2644,6 +2644,53 @@ describe('session repositories', () => {
     expect(await screen.findByText('Opened')).toBeVisible();
   });
 
+  it('opens the requested comment without marking another link on the same issue', async () => {
+    const issue: Artifact = {
+      ...pr,
+      kind: 'issue',
+      url: 'https://github.com/acme/widgets/issues/8#issuecomment-1',
+      title: 'Review first',
+      pr: null,
+    };
+    const other = {
+      ...issue,
+      id: 9,
+      title: 'Review second',
+      url: 'https://github.com/acme/widgets/issues/8#issuecomment-2',
+    };
+    setup([session()], {
+      'overview.get': () =>
+        overviewOf({
+          artifacts: [other, issue],
+          artifactRequest: { id: 99, artifactIds: [issue.id], sessionId: 's1', note: null, at: 1 },
+        }),
+    });
+    const external = vi.spyOn(window.sessionhub!, 'openUrl');
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('link', { name: /Review second/ }));
+    expect(screen.queryByText('Opened')).toBeNull();
+    await user.click(screen.getByRole('link', { name: /Review first/ }));
+    expect(external).toHaveBeenLastCalledWith(issue.url);
+    expect(screen.getByText('Opened')).toBeVisible();
+  });
+
+  it('restores focus to a repository link after its title and status load', async () => {
+    let item = prItem(7, { title: '', pullRequest: null });
+    const { client } = setup([session()], {
+      'overview.get': () => overviewOf({ artifacts: [] }),
+      'git.get': () => ({ items: [item], hosts: [], threads: [] }),
+    });
+    await userEvent.click(await screen.findByRole('link', { name: /PR #7/ }));
+    await screen.findByRole('heading', { name: /#7/ });
+    item = prItem(7);
+    act(() => client.setQueryData(keys.git('s1'), { items: [item], hosts: [], threads: [] }));
+    await screen.findByRole('heading', { name: /Add widget export/ });
+    press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+    await waitFor(() =>
+      expect(screen.getByRole('link', { name: /Add widget export/ })).toHaveFocus(),
+    );
+  });
+
   it('moves PRs and issues before Git loads and splits a mixed request between panels', async () => {
     const user = userEvent.setup();
     const issue: Artifact = {

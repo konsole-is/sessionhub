@@ -73,6 +73,7 @@ const scroller = () => document.querySelector<HTMLElement>('[data-main-scroller]
 function controlKey(el: HTMLElement) {
   return {
     tag: el.tagName,
+    repositoryItem: el.dataset.repositoryItem,
     title: el.getAttribute('title'),
     href: el.getAttribute('href'),
     label: el.getAttribute('aria-label'),
@@ -92,6 +93,10 @@ function controlKey(el: HTMLElement) {
 }
 
 function matchingControls(key: ReturnType<typeof controlKey>) {
+  if (key.repositoryItem)
+    return Array.from(document.querySelectorAll<HTMLElement>('[data-repository-item]')).filter(
+      (el) => el.dataset.repositoryItem === key.repositoryItem && !el.closest('[hidden]'),
+    );
   const expected = JSON.stringify(key);
   return Array.from(document.querySelectorAll<HTMLElement>(controls)).filter(
     (el) =>

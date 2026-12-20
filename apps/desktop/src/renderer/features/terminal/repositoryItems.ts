@@ -19,8 +19,9 @@ export interface RepositoryItem {
 
 function linkKey(url: string) {
   const parsed = URL.parse(url);
-  return parsed?.hostname === 'github.com'
-    ? parsed.origin + parsed.pathname.replace(/\/$/, '').toLowerCase()
+  return parsed?.hostname === 'github.com' &&
+    /^\/[^/]+\/[^/]+\/(pull|issues)\/\d+\/?$/.test(parsed.pathname)
+    ? parsed.origin + parsed.pathname.replace(/\/$/, '').toLowerCase() + parsed.search + parsed.hash
     : url;
 }
 

@@ -205,13 +205,14 @@ export function Repositories({
         className={compact ? styles.compact : styles.full}
       >
         <a
+          data-repository-item={item.key}
           className={styles.item}
           href={artifact?.url || url || '#'}
           title={title}
           onClick={(event) => {
             event.preventDefault();
             mark();
-            if (item.tracked && open && !event.shiftKey) open(url);
+            if (item.tracked && open && !event.shiftKey && !/[?#]/.test(url)) open(url);
             else if (artifact) void openArtifact(artifact);
             else if (url) void bridge().openUrl(url);
           }}
