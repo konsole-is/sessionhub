@@ -61,16 +61,18 @@ export function useOpenedArtifacts(asked: ArtifactRequest | null) {
 }
 
 export function ReviewBadges({
+  includeState = true,
   artifact,
   onOpenThreads,
 }: {
+  includeState?: boolean;
   artifact: Artifact;
   onOpenThreads: (url: string) => void;
 }) {
   return (
     artifact.pr && (
       <div className={styles.badges}>
-        {prBadges(artifact.pr).map((badge) =>
+        {prBadges(artifact.pr, includeState).map((badge) =>
           badge.opensThreads && artifact.url ? (
             <button
               key={badge.text}

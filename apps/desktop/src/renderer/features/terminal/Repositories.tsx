@@ -266,7 +266,9 @@ export function Repositories({
           {content}
         </a>
         {requested && opened.includes(requested.id) && <Badge>Opened</Badge>}
-        {artifact && <ReviewBadges artifact={artifact} onOpenThreads={onOpenThreads} />}
+        {artifact && (
+          <ReviewBadges includeState={false} artifact={artifact} onOpenThreads={onOpenThreads} />
+        )}
       </div>
     );
   }

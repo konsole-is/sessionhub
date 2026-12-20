@@ -3026,6 +3026,18 @@ describe('session repositories', () => {
     expect(screen.getByRole('link', { name: /PR #2/ })).toHaveFocus();
   });
 
+  it('shows only the Git state when a draft becomes ready before Overview refreshes', async () => {
+    const item = prItem(7);
+    setup([session()], {
+      'overview.get': () =>
+        overviewOf({ artifacts: [{ ...pr, url: item.url, pr: { ...pr.pr!, state: 'draft' } }] }),
+      'git.get': () => ({ items: [item], hosts: [], threads: [] }),
+    });
+    await screen.findByRole('link', { name: /PR #7.*Open/ });
+    expect(screen.getByRole('button', { name: '1 unresolved thread' })).toBeVisible();
+    expect(screen.queryByText('Draft')).toBeNull();
+  });
+
   it('retains the review required badge even without unresolved threads', async () => {
     const item = prItem(7);
     setup([session()], {

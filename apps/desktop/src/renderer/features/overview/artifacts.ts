@@ -34,12 +34,13 @@ export interface PrBadge {
 }
 
 /** The status of a pull request as badges: state, checks, review decision and unresolved threads. */
-export function prBadges(pr: PullRequestStatus): PrBadge[] {
+export function prBadges(pr: PullRequestStatus, includeState = true): PrBadge[] {
   const badges: PrBadge[] = [];
-  if (pr.state === 'merged') badges.push({ tone: 'done', text: 'Merged' });
-  else if (pr.state === 'closed') badges.push({ tone: 'neutral', text: 'Closed' });
-  else if (pr.state === 'draft') badges.push({ tone: 'neutral', text: 'Draft' });
-
+  if (includeState) {
+    if (pr.state === 'merged') badges.push({ tone: 'done', text: 'Merged' });
+    else if (pr.state === 'closed') badges.push({ tone: 'neutral', text: 'Closed' });
+    else if (pr.state === 'draft') badges.push({ tone: 'neutral', text: 'Draft' });
+  }
   const { checks } = pr;
   if (checks.failed > 0) {
     badges.push({
