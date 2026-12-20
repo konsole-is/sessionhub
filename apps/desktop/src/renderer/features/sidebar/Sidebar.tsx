@@ -19,6 +19,7 @@ import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { sessionPlace } from './place.ts';
 import { ClearEndedDialog } from './ClearEndedDialog.tsx';
 import { StartReview } from '../reviews/StartReview.tsx';
+import type { Notice } from '../../../shared/bridge.ts';
 import { Notifications } from '../alerts/Notifications.tsx';
 import logoUrl from '../../assets/logo.svg';
 import styles from './Sidebar.module.css';
@@ -38,6 +39,7 @@ interface SidebarProps {
   onOpenProject: (projectId: string) => void;
   /** False for a daemon without projects, which hides the Projects section. */
   projectsSupported?: boolean;
+  onOpenNotice?: (notice: Notice) => void;
   onOpenLauncher: () => void;
   onOpenRestart: () => void;
   onOpenSettings: () => void;
@@ -295,6 +297,7 @@ export function Sidebar({
   onOpenProject,
   onDeleteProject,
   projectsSupported = true,
+  onOpenNotice,
   onOpenLauncher,
   onOpenRestart,
   onOpenSettings,
@@ -412,7 +415,7 @@ export function Sidebar({
       <div className={styles.brand}>
         <img className={styles.logo} src={logoUrl} alt="" />
         <span className={styles.name}>sessionhub</span>
-        <Notifications />
+        <Notifications onOpen={onOpenNotice} />
         <button
           type="button"
           className={styles.panelButton}

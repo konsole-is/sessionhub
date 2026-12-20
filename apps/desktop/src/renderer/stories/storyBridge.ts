@@ -86,7 +86,6 @@ export function installStoryBridge({
     },
     alerts: {
       showInbox: () => {},
-      openNotice: () => {},
       onInbox: () => () => {},
       mark: () => {},
       setShownSession: () => {},

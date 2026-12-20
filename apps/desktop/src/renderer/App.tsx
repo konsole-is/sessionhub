@@ -236,13 +236,13 @@ export function App() {
     fromTab: Tab;
     nonce: number;
   } | null>(null);
-  useEffect(() => {
-    let cancel: (() => void) | undefined;
-    const off = bridge().alerts.onOpen((source, noticeId) => {
-      cancel?.();
+  const cancelOpen = useRef<(() => void) | undefined>(undefined);
+  const openNotice = useCallback(
+    (source: NoticeSource, noticeId: string) => {
+      cancelOpen.current?.();
       setGitTarget(null);
       setPendingNotice(null);
-      cancel = afterDialogs(() => {
+      cancelOpen.current = afterDialogs(() => {
         setPendingNotice({
           source,
           noticeId,
@@ -252,12 +252,16 @@ export function App() {
           fromTab: tab,
         });
       });
-    });
+    },
+    [selectedId, view, tab],
+  );
+  useEffect(() => {
+    const off = bridge().alerts.onOpen(openNotice);
     return () => {
       off();
-      cancel?.();
+      cancelOpen.current?.();
     };
-  }, [selectedId, view, tab]);
+  }, [openNotice]);
   if (
     pendingNotice &&
     (pendingNotice.fromSession !== selectedId ||
@@ -556,6 +560,7 @@ export function App() {
               onOpenProject={openProject}
               onDeleteProject={setDeleting}
               projectsSupported={projectsSupported}
+              onOpenNotice={(notice) => openNotice(notice.source, notice.id)}
               onOpenLauncher={() => setLauncherOpen(true)}
               onOpenRestart={() => setRestartOpen(true)}
               onOpenSettings={openSettings}

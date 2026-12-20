@@ -352,12 +352,6 @@ function registerIpc(connection: DaemonConnection, inbox: Inbox): void {
   const inboxWindow = (sender: Electron.WebContents) =>
     (sender === mainWindow?.webContents || sender === panelWindow?.webContents) &&
     isAppPage(sender.getURL());
-  ipcMain.on(channels.openNotice, (event, id) => {
-    if (!inboxWindow(event.sender)) return;
-    const notice = inbox.list().find((n) => n.id === id);
-    if (!notice) return;
-    showMain().webContents.send(channels.alertOpen, notice.source, notice.id);
-  });
   let inboxReady: Electron.WebContents | undefined;
   let pendingInbox: Electron.WebContents | undefined;
   ipcMain.on(channels.showInbox, (event) => {

@@ -25,7 +25,13 @@ function Bell() {
   );
 }
 
-export function Notifications({ floating = false }: { floating?: boolean }) {
+export function Notifications({
+  floating = false,
+  onOpen,
+}: {
+  floating?: boolean;
+  onOpen?: ((notice: Notice) => void) | undefined;
+}) {
   const [items, setItems] = useState<Notice[]>([]);
   const [unreadOnly, filter] = useState(false);
   const [open, setOpen] = useState(false);
@@ -148,7 +154,7 @@ export function Notifications({ floating = false }: { floating?: boolean }) {
                         className={styles.item}
                         onClick={() => {
                           panel.current?.hidePopover();
-                          bridge().alerts.openNotice(n.id);
+                          onOpen?.(n);
                         }}
                       >
                         <span className={styles.avatar} aria-hidden>

@@ -1,7 +1,7 @@
 import { vi } from 'vitest';
 import type { Config, MethodName, ParamsOf, ResultOf } from '@sessionhub/protocol';
 import { FEATURES } from '@sessionhub/protocol';
-import type { Bridge, NoticeSource, SaveConfigResult } from '../../shared/bridge.ts';
+import type { Bridge, Notice, NoticeSource, SaveConfigResult } from '../../shared/bridge.ts';
 import { fakeSpeech } from './speech.ts';
 
 type Handlers = { [M in MethodName]?: (params: ParamsOf<M>) => ResultOf<M> | Promise<ResultOf<M>> };
@@ -46,6 +46,7 @@ export function installBridge(handlers: Handlers = {}) {
   const alerts = {
     setShownSession: vi.fn((_sessionId: string | null) => {}),
     mark: vi.fn(),
+    inbox: new Set<(items: Notice[]) => void>(),
     listeners: new Set<(source: NoticeSource, noticeId: string) => void>(),
     /** Opens an alert as a click on its notification does. */
     open(source: NoticeSource, noticeId: string) {
@@ -75,8 +76,10 @@ export function installBridge(handlers: Handlers = {}) {
     speech: speech.speech,
     alerts: {
       showInbox: () => {},
-      openNotice: () => {},
-      onInbox: () => () => {},
+      onInbox: (listener: (items: Notice[]) => void) => {
+        alerts.inbox.add(listener);
+        return () => void alerts.inbox.delete(listener);
+      },
       mark: alerts.mark,
       setShownSession: alerts.setShownSession,
       onOpen: (listener: (source: NoticeSource, noticeId: string) => void) => {
