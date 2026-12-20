@@ -1,5 +1,18 @@
-import type { Artifact, PhaseLink } from '@sessionhub/protocol';
+import { win32 } from 'node:path';
+import { isWindowsPath, type Artifact, type Phase, type PhaseLink } from '@sessionhub/protocol';
 import { parseItemLink } from '../hosts/links.ts';
+
+export function resolveDriveLinks(cwd: string, phases: Phase[]): void {
+  if (!isWindowsPath(cwd)) return;
+  for (const phase of phases) {
+    for (const step of [phase, ...(phase.items ?? [])]) {
+      for (const link of step.links ?? []) {
+        if (link.kind === 'file' && /^[a-z]:(?![\\/])/i.test(link.path))
+          link.path = win32.resolve(cwd, link.path);
+      }
+    }
+  }
+}
 
 /**
  * A link that report_status took as text: a pull request or an issue of a known code host,

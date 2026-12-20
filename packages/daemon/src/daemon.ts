@@ -17,6 +17,7 @@ import {
 import { ClaudeAdapter, collectTranscriptReplies } from './agents/claude-adapter.ts';
 import { inboxOf } from './agents/inbox-of.ts';
 import { McpTools } from './agents/mcp-tools.ts';
+import { resolveDriveLinks } from './agents/phase-links.ts';
 import { END_TURN_CHOICES, TurnReports } from './agents/turn-reports.ts';
 import { lastAssistantMessage } from './agents/transcript.ts';
 import { ChangesService } from './changes/changes-service.ts';
@@ -412,6 +413,7 @@ export class Daemon {
     const children = this.store.childrenOf(sessionId);
     const below = this.store.descendantsOf(sessionId).map((child) => child.id);
     const status = this.store.getStatus(sessionId);
+    if (status) resolveDriveLinks(session.cwd, status.phases);
     return {
       session: this.reviews.asShown([publicSession(session)])[0]!,
       canAnswerPermission: !session.outside && !this.sessions.isCodexSession(session),
