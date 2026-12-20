@@ -62,6 +62,22 @@ function hook(
 }
 
 describe('ClaudeAdapter', () => {
+  it('rejects a delayed socket check-in from the previous Claude shell', () => {
+    const { store, adapter } = setup();
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'idle', agentSessionId: 'claude-1' }));
+    const start = (pid: number, shell: number) =>
+      adapter.handle(
+        hook(
+          'SessionStart',
+          { source: 'resume' },
+          { sessionEnv: 'hosted', ...chain(pid, [shell, 'bash']) },
+        ),
+      );
+    expect(start(910, SHELL + 1)).toBeNull();
+    expect(store.getSession('hosted')?.hooksSeen).toBe(false);
+    expect(start(911, SHELL)).toMatchObject({ hooksSeen: true });
+  });
+
   it('ignores a saved Claude exit once the replacement shell exists', () => {
     const store = memoryStore();
     const adapter = new ClaudeAdapter({
@@ -291,7 +307,7 @@ describe('ClaudeAdapter', () => {
 
   it('takes a new Claude session id from a spooled clear of the agent after its processes ended', () => {
     const { store, adapter } = setup();
-    const agent = { sessionEnv: 'hosted', ...chain(DEAD, [DEAD + 1, 'bash']) };
+    const agent = { sessionEnv: 'hosted', ...chain(DEAD, [SHELL, 'bash']) };
     store.insertSession(sessionRecord({ id: 'hosted', state: 'starting' }));
     adapter.handle(hook('SessionStart', { source: 'startup' }, agent));
     adapter.handle(hook('SessionStart', { session_id: 'claude-2', source: 'clear' }, agent), true);

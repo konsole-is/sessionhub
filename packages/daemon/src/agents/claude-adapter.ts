@@ -298,13 +298,14 @@ export class ClaudeAdapter {
       const active = this.codexTurns.get(session.id);
       if (active && payload.turn_id && payload.turn_id !== active && !turnBoundary) return null;
       if (!session.outside) {
-        const shell = this.agentShellPid(session.id);
-        if (shell !== null && event.ancestors.length && !event.ancestors.includes(shell))
-          return null;
         if (!this.agentProcessRunning(session.id) && !spooled) return null;
         if (event.event !== 'SessionStart' && payload.session_id !== session.agentSessionId)
           return null;
       }
+    }
+    if (!session.outside && event.ancestors.length) {
+      const shell = this.agentShellPid(session.id);
+      if (shell !== null && !event.ancestors.includes(shell)) return null;
     }
     if (!session.outside && spooled && event.at <= this.startedAt()) {
       if (this.agentShellPid(session.id) !== null) return null;

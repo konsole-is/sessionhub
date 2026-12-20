@@ -7,7 +7,7 @@ import type { SessionService } from '../sessions/session-service.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { removeOldCiLogs, saveCiLogs } from './ci-logs.ts';
 import type { DueCiResult, EndedPullRequest, ReviewService } from './review-service.ts';
-import { awaitingAgent, takesInput, withOpenQuestion } from './takes-input.ts';
+import { awaitingAgent, expectsTurnHooks, takesInput, withOpenQuestion } from './takes-input.ts';
 
 /**
  * What to do now with a CI result `outcome` for `session`: send it, keep it due, or drop it.
@@ -50,10 +50,6 @@ const turnRuns = (session: SessionRecord) =>
   session.state === 'working' ||
   session.state === 'starting' ||
   (session.state === 'needs_you' && session.attentionKind === 'permission');
-
-function supportsCi(sessions: SessionService, session: SessionRecord): boolean {
-  return sessions.isCodexSession(session) || sessions.tracksTurns(session.id);
-}
 
 export interface CiSenderOptions {
   store: Store;
@@ -173,7 +169,7 @@ export class CiSender {
         // A newer result makes the logs of older commits useless, whether it is sent or not.
         this.removeLogs(sessionId, entry.ref, entry.result.commit);
         const action =
-          session && supportsCi(sessions, session) && !isReviewSession(store, sessionId)
+          session && expectsTurnHooks(sessions, session) && !isReviewSession(store, sessionId)
             ? ciDelivery(session, entry.result.outcome, settings.sendWhen)
             : 'drop';
         if (action === 'drop') store.setCiResultStatus(entry.key, 'dropped', entry.record);
@@ -204,7 +200,7 @@ export class CiSender {
       const session = store.getSession(sessionId);
       if (!session || session.outside || isReviewSession(store, sessionId)) return 'drop';
       if (session.state === 'ended' || session.state === 'archived') return 'drop';
-      if (!supportsCi(sessions, session)) return 'drop';
+      if (!expectsTurnHooks(sessions, session)) return 'drop';
       // The state of a held session is not final yet.
       if (this.held.has(sessionId)) return 'keep';
       return ciDelivery(session, 'passed', config().reviews.sendWhen);

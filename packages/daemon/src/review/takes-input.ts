@@ -1,8 +1,15 @@
+import type { SessionService } from '../sessions/session-service.ts';
 import type { SessionRecord } from '../store/store.ts';
 
+export function expectsTurnHooks(sessions: SessionService, session: SessionRecord): boolean {
+  return sessions.isCodexSession(session) || sessions.tracksTurns(session.id);
+}
+
 /** A reopened conversation can appear idle before the replacement agent checks in. */
-export function awaitingAgent(session: SessionRecord): boolean {
-  return session.needsReopen || session.state === 'starting' || !session.hooksSeen;
+export function awaitingAgent(session: SessionRecord, expectsHooks = true): boolean {
+  return (
+    session.needsReopen || session.state === 'starting' || (expectsHooks && !session.hooksSeen)
+  );
 }
 
 /**

@@ -168,6 +168,21 @@ async function setup({ read = true } = {}) {
 }
 
 describe('AutoFix', () => {
+  it('sends feedback to a hookless agent once it reopens', async () => {
+    const { autoFix, settings, add, typed, store } = await setup();
+    settings.reviews.autoFix = true;
+    settings.reviews.sendWhen = 'now';
+    await autoFix.run();
+    store.updateSession('A', { agent: 'gemini', hooksSeen: false, needsReopen: true });
+    await add(comment('IC_new', 'erin', 'Rename it.'));
+    await autoFix.run();
+    expect(typed()).toBe('');
+    store.updateSession('A', { needsReopen: false });
+    await autoFix.run();
+    await autoFix.run();
+    expect(typed().match(/Rename it\./g)).toHaveLength(1);
+  });
+
   it('delivers feedback once when a restarting agent checks in', async () => {
     const { autoFix, settings, add, typed, store } = await setup();
     settings.reviews.autoFix = true;
