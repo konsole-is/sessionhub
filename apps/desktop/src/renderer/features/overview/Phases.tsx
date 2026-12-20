@@ -1,4 +1,12 @@
-import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  createContext,
+  useContext,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import {
   phaseLinks,
   type Artifact,
@@ -13,6 +21,10 @@ import { useArrowList } from '../../keys/useArrowList.ts';
 import { itemState } from '../git/git.ts';
 import styles from './Overview.module.css';
 import { basename } from '../../components/format.ts';
+
+export const PhaseChoices = createContext<
+  [Map<string, boolean>, (choices: Map<string, boolean>) => void] | null
+>(null);
 
 const phaseLabel: Record<Phase['state'], string> = {
   done: 'Done',
@@ -41,7 +53,8 @@ export function Phases({
   links?: PhaseLinkContext;
   stepTitles?: ReadonlyMap<string, string> | undefined;
 }) {
-  const [chosen, setChosen] = useState<Map<string, boolean>>(new Map());
+  const local = useState<Map<string, boolean>>(new Map());
+  const [chosen, setChosen] = useContext(PhaseChoices) ?? local;
   const keys = phaseKeys(phases);
   const list = useRef<HTMLOListElement>(null);
   useArrowList(list, { items: '[data-phase-control]' });

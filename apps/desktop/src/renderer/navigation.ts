@@ -25,7 +25,13 @@ type Route = {
   tab: Tab;
 };
 type Detail =
-  | { kind: 'workspace'; minimized: boolean; side: Side | null; artifactId: number | null }
+  | {
+      kind: 'workspace';
+      phases: [string, boolean][];
+      minimized: boolean;
+      side: Side | null;
+      artifactId: number | null;
+    }
   | {
       kind: 'git';
       entryId: string | null;
@@ -69,6 +75,8 @@ function capturePosition() {
     active instanceof HTMLElement && active.matches(controls)
       ? {
           tag: active.tagName,
+          title: active.getAttribute('title'),
+          href: active.getAttribute('href'),
           label: active.getAttribute('aria-label'),
           text: active.textContent?.slice(0, 200),
           nav: active.closest('nav')?.getAttribute('aria-label'),
@@ -112,6 +120,8 @@ function restorePosition(
         el.closest('[data-entry]')?.getAttribute('data-entry') === control.entry &&
         el.closest('[data-artifact]')?.getAttribute('data-artifact') === control.artifact &&
         !!el.closest('[data-session-side]') === control.side &&
+        el.getAttribute('title') === control.title &&
+        el.getAttribute('href') === control.href &&
         el.getAttribute('aria-label') === control.label &&
         el.closest('nav')?.getAttribute('aria-label') === control.nav &&
         (control.session ||

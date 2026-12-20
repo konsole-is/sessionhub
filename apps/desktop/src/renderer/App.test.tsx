@@ -3689,3 +3689,93 @@ describe('Back to a row', () => {
     expect(row.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
   });
 });
+
+describe('Back from a phase or review', () => {
+  const back = { key: 'Backspace', code: 'Backspace', shiftKey: true };
+  beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+  it('distinguishes links with the same basename', async () => {
+    setup([session()], {
+      'overview.get': () =>
+        overviewOf({
+          status: {
+            summary: 'Working',
+            diagram: null,
+            at: 1,
+            phases: [
+              {
+                title: 'Build',
+                state: 'doing',
+                links: [
+                  { kind: 'file', path: 'src/index.ts' },
+                  { kind: 'file', path: 'tests/index.ts' },
+                ],
+              },
+            ],
+          },
+        }),
+      'changes.get': () => changesView(),
+      'files.read': () => ({ content: fileContent }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByTitle('tests/index.ts'));
+    await screen.findByRole('tab', { name: 'Changes', selected: true });
+    press(back);
+    await waitFor(() => expect(screen.getByTitle('tests/index.ts')).toHaveFocus());
+  });
+  it('returns to an artifact link inside a manually expanded phase', async () => {
+    setup([session()], {
+      'overview.get': () =>
+        overviewOf({
+          status: {
+            summary: 'Working',
+            diagram: null,
+            at: 1,
+            phases: [
+              {
+                title: 'Build',
+                state: 'done',
+                items: [
+                  {
+                    title: 'Compile',
+                    state: 'done',
+                    links: [{ kind: 'artifact', artifactId: pr.id }],
+                  },
+                ],
+              },
+            ],
+          },
+        }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /Build/ }));
+    await user.click(screen.getByRole('link', { name: pr.title }));
+    await screen.findByRole('tab', { name: /Artifacts/, selected: true });
+    press(back);
+    await waitFor(() => expect(screen.getByRole('link', { name: pr.title })).toHaveFocus());
+  });
+  it('keeps the requested Changes shortcut when the Review tab stays visible', async () => {
+    setup(
+      [
+        session(),
+        session({
+          id: 's2',
+          title: 'Review app',
+          review: { slug: 'acme/api', number: 7, title: 'Renew', author: 'sam' },
+        }),
+      ],
+      {
+        'reviews.get': () => reviewView(),
+        'reviews.readFile': () => ({ content: fileContent }),
+        'git.get': () => ({ items: [], hosts: [], threads: [] }),
+      },
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Git' }));
+    const list = within(screen.getByRole('navigation', { name: 'Sessions' }));
+    await user.click(list.getByRole('button', { name: /Renew/ }));
+    await screen.findByRole('tab', { name: 'Review', selected: true });
+    press({ code: 'Digit3', key: '3', ctrlKey: true });
+    await user.click(list.getByRole('button', { name: /Add retries/ }));
+    expect(screen.getByRole('tab', { name: 'Changes', selected: true })).toBeInTheDocument();
+  });
+});

@@ -24,7 +24,7 @@ import type { ArtifactFocus } from '../overview/Artifacts.tsx';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { isTextField, shellTabStep } from '../../shortcuts.ts';
 import { newerAlike, type MessageJump } from '../overview/Activity.tsx';
-import { phaseLinkContext } from '../overview/Phases.tsx';
+import { PhaseChoices, phaseLinkContext } from '../overview/Phases.tsx';
 import { PromptBar, PromptButton } from '../prompts/PromptBar.tsx';
 import { SpeechControls } from '../speech/SpeechControls.tsx';
 import { placeShells, selectShell, type Placement } from './placement.ts';
@@ -322,16 +322,19 @@ export function TerminalView({
   const choose = useCallback((side: Side) => onSide({ side, request: opened }), [onSide, opened]);
   const [artifactFocus, setArtifactFocus] = useState<ArtifactFocus | null>(null);
   const [artifactId, setArtifactId] = useState<number | null>(null);
+  const choices = useState<Map<string, boolean>>(new Map());
   const remember = useNavigationDetail(
     visible
       ? {
           kind: 'workspace',
+          phases: [...choices[0]],
           minimized,
           side: sideShown,
           artifactId: sideShown === 'artifacts' ? artifactId : null,
         }
       : null,
     (saved) => {
+      choices[1](new Map(saved.phases));
       if (saved.minimized !== minimized) onMinimized?.(saved.minimized);
       if (saved.side) choose(saved.side);
       setArtifactId(saved.artifactId);
@@ -494,7 +497,7 @@ export function TerminalView({
       codexCommand(config?.agents[session.agent]?.command ?? '').matches);
 
   const mainWidth = { flexGrow: minimized ? 1 : widths[0] };
-  return (
+  const workspace = (
     <div ref={layout} className={styles.layout}>
       <section
         hidden={!!overviewPanel}
@@ -653,4 +656,5 @@ export function TerminalView({
       {fileLinks.dialog}
     </div>
   );
+  return <PhaseChoices value={choices}>{workspace}</PhaseChoices>;
 }

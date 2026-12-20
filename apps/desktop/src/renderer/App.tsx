@@ -487,8 +487,8 @@ export function App() {
         else {
           pendingZone.current = panelZone;
           remember();
-          setTab(next);
         }
+        setTab(next);
       } else if (action === 'shell' && hosted) openShell(selected.id);
       else if (action === 'closeShell') {
         // A shell that does not show must not close, and a held key closes one shell only.
