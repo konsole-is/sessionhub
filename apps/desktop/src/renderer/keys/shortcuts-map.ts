@@ -10,6 +10,7 @@ export type ActionId =
   | 'shell'
   | 'closeShell'
   | 'phases'
+  | 'back'
   | 'prevSession'
   | 'nextSession'
   | 'editor'
@@ -76,6 +77,7 @@ export function defaultShortcuts(platform: Platform): Record<ShortcutId, string>
     shell: 'Ctrl+`',
     closeShell: 'Mod+Shift+W',
     phases: 'Mod+Shift+P',
+    back: 'Shift+Backspace',
     prevSession: 'Alt+ArrowUp',
     nextSession: 'Alt+ArrowDown',
     editor: 'Mod+Shift+E',
@@ -190,11 +192,11 @@ export type KeyRefusal = 'unreadable' | 'escape' | 'reserved' | 'moveModifier' |
 
 const reservedCodes = new Set(['Enter', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 
-// The terminal needs Escape. A single key never fires in a terminal. Every other action can, so
-// a move needs a modifier and the rest need Ctrl, Mod or Alt. Outside the terminal, Enter, Tab
+// The terminal keeps Escape and Shift+Backspace. Outside the terminal, Enter, Tab
 // and the plain arrows act on the focused item, so no single key can take them.
 function keyRefusal(id: ShortcutId, key: ParsedKey): KeyRefusal | null {
   if (key.code === 'Escape') return 'escape';
+  if (id === 'back' && key.shift && key.code === 'Backspace') return null;
   if (id.startsWith('letter')) {
     const plain = !key.mod && !key.ctrl && !key.alt && !key.shift;
     return plain && reservedCodes.has(key.code) ? 'reserved' : null;
@@ -209,7 +211,7 @@ function keyRefusal(id: ShortcutId, key: ParsedKey): KeyRefusal | null {
  * unknown action name, a value that is neither a string nor null, a key that `parseKey` cannot
  * read, Escape, Enter, Tab or a plain arrow for a single key, a key without any modifier for a
  * move, and a key without Ctrl, Mod or Alt for an action other than a single key or a move.
- * That action keeps its default.
+ * Back also accepts Shift+Backspace. A rejected override leaves the default in place.
  */
 export function buildShortcutMap(
   overrides: Record<string, unknown>,

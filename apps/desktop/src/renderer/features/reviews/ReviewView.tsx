@@ -1,3 +1,4 @@
+import { useNavigationDetail } from '../../navigation.ts';
 import { use, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import {
@@ -403,7 +404,28 @@ export function ReviewView({
     [head, base, queryClient, sessionId],
   );
 
-  if (!view || !state) return error ? <p className={changesStyles.empty}>{error.message}</p> : null;
+  const changed = view?.changedSinceReview ?? null;
+  const shown =
+    view && changedOnly && changed ? onlyChanged(view.workspace, changed) : view?.workspace;
+  const shownPaths =
+    shown?.changes.flatMap((change) => change.files.map((file) => file.path)) ?? [];
+  // The filter or a new head can take the open file away.
+  const path =
+    selected !== null && shownPaths.includes(selected) ? selected : (shownPaths[0] ?? null);
+  const remember = useNavigationDetail(
+    visible ? { kind: 'review', path, changedOnly, mode, testPath, thread: focusedThread } : null,
+    (saved) => {
+      setSelected(saved.path);
+      setChangedOnly(saved.changedOnly);
+      setMode(saved.mode);
+      setTestPath(saved.testPath);
+      setFocusedThread(saved.thread);
+      setScrollTarget(null);
+    },
+  );
+
+  if (!view || !state || !shown)
+    return error ? <p className={changesStyles.empty}>{error.message}</p> : null;
 
   // Data from while the view was hidden can lack the file or the thread, so the request waits
   // for its refetch to settle. A failed refetch uses up the request.
@@ -435,15 +457,9 @@ export function ReviewView({
     );
   }
 
-  const changed = view.changedSinceReview;
-  const shown = changedOnly && changed ? onlyChanged(view.workspace, changed) : view.workspace;
   const allFiles = view.workspace.changes.flatMap((change) =>
     change.files.map((file) => ({ change, file })),
   );
-  const shownPaths = shown.changes.flatMap((change) => change.files.map((file) => file.path));
-  // The filter or a new head can take the open file away.
-  const path =
-    selected !== null && shownPaths.includes(selected) ? selected : (shownPaths[0] ?? null);
   const located = allFiles.find((entry) => entry.file.path === path) ?? null;
   // The filter, a new grouping or a new head can move the open file away from the open test.
   const testLink = located?.file.tests.find((test) => test.testPath === testPath) ?? null;
@@ -508,6 +524,7 @@ export function ReviewView({
                         threads={view.threads}
                         selected={path ? { root: shown.root, path } : null}
                         onSelect={(file: FileRef) => {
+                          if (file.path !== path || testPath) remember?.();
                           setSelected(file.path);
                           setTestPath(null);
                           setFocusedThread(null);
@@ -561,6 +578,7 @@ export function ReviewView({
                           onModeChange={setMode}
                           focusedThread={focusedThread}
                           onOpenTest={(path) => {
+                            remember?.();
                             if (!allFiles.some((entry) => entry.file.path === path))
                               setTestPath(path);
                             else {

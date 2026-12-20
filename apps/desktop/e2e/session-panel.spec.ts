@@ -38,6 +38,9 @@ test('review a worktree artifact from the same panel in Terminal and Overview', 
         'true',
       );
       await expect(page.getByRole('tablist', { name: 'Side column' })).toBeHidden();
+      await page.keyboard.press('Shift+Backspace');
+      await expect(page.getByRole('tab', { name: 'Overview', selected: true })).toBeVisible();
+      await expect(link).toBeFocused();
       await page.getByRole('tab', { name: 'Terminal' }).click();
       await expect(link).toBeVisible();
     } finally {
