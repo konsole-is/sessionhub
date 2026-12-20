@@ -3429,6 +3429,31 @@ describe('App Back', () => {
     expect(screen.getByRole('tab', { name: 'Terminal', selected: true })).toBeInTheDocument();
   });
 
+  it('reopens the notified code thread after Summary and Back', async () => {
+    const thread = hostThread();
+    const item = prItem(5, { pullRequest: pullRequestDetail({ threads: [thread] }) });
+    const { alerts } = setup([session()], {
+      'git.get': () => ({ items: [item], hosts: [], threads: [] }),
+    });
+    await screen.findByRole('tab', { name: 'Terminal' });
+    act(() =>
+      alerts.open(
+        {
+          kind: 'git',
+          sessionId: 's1',
+          key: item.key,
+          entry: { kind: 'thread', id: thread.comments[0]!.id, threadId: thread.id },
+        },
+        'thread-notice',
+      ),
+    );
+    await waitFor(() => expect(alerts.mark).toHaveBeenCalledWith(['thread-notice'], true));
+    await userEvent.click(screen.getByRole('tab', { name: 'Summary' }));
+    press(back);
+    const restored = within(await screen.findByRole('article', { name: 'retry.go line 20' }));
+    expect(restored.getByRole('textbox')).toBeVisible();
+  });
+
   it('returns to the previous notification on the same pull request', async () => {
     const item = prItem(5, {
       pullRequest: pullRequestDetail({
@@ -3465,6 +3490,8 @@ describe('App Back', () => {
     await waitFor(() =>
       expect(screen.getByRole('article', { name: 'erin commented' })).toHaveFocus(),
     );
+    const restored = within(screen.getByRole('article', { name: 'erin commented' }));
+    expect(restored.getByRole('textbox')).toBeVisible();
     press(back);
     expect(screen.getByRole('tab', { name: 'Terminal', selected: true })).toBeInTheDocument();
   });

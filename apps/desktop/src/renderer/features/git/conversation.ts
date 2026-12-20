@@ -114,6 +114,6 @@ export function entryHeading(entry: ConversationEntry): string {
 export function commentBody(comment: HostComment) {
   const prefix = '[' + comment.agentLabel + ']';
   return comment.agentLabel && comment.body.startsWith(prefix)
-    ? comment.body.slice(prefix.length).trimStart()
+    ? comment.body.slice(prefix.length).replace(/^(?:\r?\n\r?\n| )/, '')
     : comment.body;
 }

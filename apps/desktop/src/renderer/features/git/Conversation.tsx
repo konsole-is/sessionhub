@@ -98,11 +98,15 @@ export function Conversation({
   }
   const [previous, setPrevious] = useState(attention);
   const [seen, setSeen] = useState(target?.nonce);
+  const [previousEntryId, setPreviousEntryId] = useState(initialEntryId);
+  if (initialEntryId !== previousEntryId) setPreviousEntryId(initialEntryId);
   const changed = all.filter((entry) => attention.get(entry.id) !== previous.get(entry.id));
   if (changed.length || attention.size !== previous.size) setPrevious(attention);
   if (target && seen !== target.nonce) {
     setSeen(target.nonce);
     if (targetId) setExpandedIds(new Set([targetId]));
+  } else if (initialEntryId && initialEntryId !== previousEntryId) {
+    setExpandedIds(new Set([initialEntryId]));
   } else {
     const incoming = changed.filter(
       (entry) => shown.has(entry) && attention.has(entry.id) && !expandedIds.has(entry.id),

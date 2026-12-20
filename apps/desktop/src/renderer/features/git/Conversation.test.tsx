@@ -9,7 +9,7 @@ import { keys } from '../../api/queries.ts';
 import { installBridge } from '../../test/bridge.ts';
 import { prItem, pullRequestDetail } from '../../test/git.ts';
 import { renderWithQueries } from '../../test/render.tsx';
-import { conversation, entryHeading } from './conversation.ts';
+import { commentBody, conversation, entryHeading } from './conversation.ts';
 import { GitView } from './GitView.tsx';
 import { SessionChat } from './SessionChat.tsx';
 
@@ -143,6 +143,12 @@ describe('Conversation', () => {
     expect(headerOf(replies)).not.toHaveTextContent(/Needs you|Auto-fixed|asks you/);
     await openChat(replies);
     expect(replies).toHaveTextContent('Which one?');
+  });
+
+  it('preserves Markdown indentation after the verified reply label', () => {
+    const body = '    const x = 1;';
+    const reply = comment('C3', '[Codex Autofix]\n\n' + body, 35);
+    expect(commentBody({ ...reply, agentLabel: 'Codex Autofix' })).toBe(body);
   });
 
   it('shows the verified agent label once and preserves personal comments with the same prefix', async () => {
