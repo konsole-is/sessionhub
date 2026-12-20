@@ -30,6 +30,8 @@ export interface TerminalPaneProps {
   connectionEpoch: number;
   /** Focuses the terminal when it opens, and when it opens again on a new setting. */
   autoFocus?: boolean;
+  /** Keeps a short Codex conversation at the bottom of the normal screen. */
+  alignBottom?: boolean;
   /** The focus zone of the terminal, for the keys that move the focus. */
   zone?: Zone;
   /** Turns the paths that the terminal shows into links. Without it, the terminal shows no links. */
@@ -113,6 +115,25 @@ function historyScreen(term: Terminal, terminalId: string, stop: AbortController
   };
 }
 
+// Inline Codex draws a footer below the cursor. Move the screen as a whole so mouse
+// coordinates stay aligned and no blank lines enter scrollback.
+function alignCodex(term: Terminal, host: HTMLElement) {
+  const screen = host.querySelector<HTMLElement>('.xterm-screen');
+  if (!screen) return;
+  const align = () => {
+    const buffer = term.buffer.active;
+    let used = term.rows;
+    if (buffer.type === 'normal' && buffer.baseY === 0) {
+      while (used > buffer.cursorY + 1 && !buffer.getLine(used - 1)?.translateToString(true)) {
+        used--;
+      }
+    }
+    screen.style.translate = used < term.rows ? `0 ${((term.rows - used) * 100) / term.rows}%` : '';
+  };
+  term.onWriteParsed(align);
+  term.onResize(align);
+}
+
 /** One terminal of the daemon, shown with xterm.js. */
 export function TerminalPane({
   terminalId,
@@ -121,6 +142,7 @@ export function TerminalPane({
   rightClick,
   connectionEpoch,
   autoFocus = false,
+  alignBottom = false,
   zone,
   fileLinks,
   ref,
@@ -232,6 +254,7 @@ export function TerminalPane({
         selectionBackground: token('--text-selection'),
       },
       cursorBlink: true,
+      macOptionClickForcesSelection: true,
       // The cell widths are set through an API that xterm.js marks as proposed.
       allowProposedApi: true,
       linkHandler,
@@ -240,6 +263,7 @@ export function TerminalPane({
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(element);
+    if (alignBottom) alignCodex(term, element);
     terminal.current = term;
     const linkProvider = term.registerLinkProvider({
       provideLinks(y, callback) {
@@ -382,7 +406,7 @@ export function TerminalPane({
       terminal.current = null;
       term.dispose();
     };
-  }, [terminalId, fontSize, scrollback, connectionEpoch]);
+  }, [terminalId, fontSize, scrollback, connectionEpoch, alignBottom]);
 
   return (
     <div ref={pane} className={styles.pane}>
