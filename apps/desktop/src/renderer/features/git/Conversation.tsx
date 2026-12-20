@@ -26,21 +26,18 @@ import gitStyles from './Git.module.css';
 const filters = Object.keys(conversationFilterLabels) as ConversationFilter[];
 
 function groupByReview(entries: ConversationEntry[]) {
-  const groups = new Map<string, ConversationEntry[]>();
+  type Group = { key: string; entry: ConversationEntry | null; threads: ConversationEntry[] };
+  const groups = new Map<string, Group>();
   for (const entry of entries) {
-    if (entry.kind === 'review') groups.set(entry.id, []);
+    const reviewId = entry.kind === 'thread' ? entry.thread.reviewId : null;
+    const key = reviewId ? 'review' + reviewId : entry.kind + entry.id;
+    const group = groups.get(key) ?? { key, entry: null, threads: [] };
+    if (reviewId) group.threads.push(entry);
+    else group.entry = entry;
+    groups.set(key, group);
   }
-  const roots = entries.filter((entry) => {
-    if (entry.kind !== 'thread' || !entry.thread.reviewId) return true;
-    const children = groups.get(entry.thread.reviewId);
-    if (!children) return true;
-    children.push(entry);
-    return false;
-  });
-  return roots.map((entry) => ({
-    entry,
-    threads: entry.kind === 'review' ? (groups.get(entry.id) ?? []) : [],
-  }));
+  const time = (group: Group) => group.entry?.at ?? group.threads[0]!.at;
+  return [...groups.values()].sort((a, b) => time(b) - time(a));
 }
 
 export function Conversation({
@@ -159,7 +156,7 @@ export function Conversation({
         </p>
       )}
       <ol className={styles.list} aria-label="Conversation">
-        {groupByReview(all).map(({ entry, threads: children }) => {
+        {groupByReview(all).map(({ key, entry, threads: children }) => {
           const count = children.filter((child) => shown.has(child)).length;
           const row = (current: ConversationEntry) => (
             <Row
@@ -179,17 +176,16 @@ export function Conversation({
             />
           );
           return (
-            <li key={entry.kind + entry.id} hidden={!shown.has(entry) && count === 0}>
-              {children.length ? (
-                <div role="group" aria-label={entryHeading(entry)}>
-                  {row(entry)}
-                  <div className={styles.threads} hidden={!count}>
-                    {children.map(row)}
-                  </div>
+            <li key={key} hidden={(!entry || !shown.has(entry)) && count === 0}>
+              <div
+                role={entry && children.length ? 'group' : undefined}
+                aria-label={entry && children.length ? entryHeading(entry) : undefined}
+              >
+                {entry && row(entry)}
+                <div className={entry ? styles.threads : undefined} hidden={!count}>
+                  {children.map(row)}
                 </div>
-              ) : (
-                row(entry)
-              )}
+              </div>
             </li>
           );
         })}

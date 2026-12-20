@@ -91,7 +91,7 @@ export function Composer({
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       void send();
-    } else if (event.key === 'Escape' && onCancel && !text.trim()) {
+    } else if (event.key === 'Escape' && !sending && onCancel && !text.trim()) {
       event.preventDefault();
       onCancel();
     }
@@ -129,6 +129,7 @@ export function Composer({
               type="button"
               className={styles.close}
               aria-label="Close"
+              disabled={sending}
               title="Close (Esc)"
               onClick={onCancel}
             >

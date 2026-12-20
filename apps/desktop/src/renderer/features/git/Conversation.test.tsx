@@ -324,30 +324,67 @@ describe('Conversation', () => {
     expect(screen.queryByRole('button', { name: 'Open in Changes' })).not.toBeInTheDocument();
   });
 
+  it('preserves both drafts if a review drops out of the results but its thread remains', async () => {
+    const user = userEvent.setup();
+    const view = (withParent: boolean): GitViewData => ({
+      items: [
+        item({
+          pullRequest: {
+            ...item().pullRequest!,
+            reviews: withParent ? item().pullRequest!.reviews : [],
+            threads: [{ ...thread, reviewId: 'R_1' }],
+          },
+        }),
+      ],
+      hosts: [],
+      threads: [],
+    });
+    installBridge({ 'git.get': () => view(true) });
+    const { client } = renderWithQueries(<GitView sessionId="s1" />);
+    await openConversation();
+    const box = entry('src/export.ts lines 10-12');
+    await openChat(box);
+    await user.type(within(box).getByRole('textbox'), 'My question');
+    await user.click(within(box).getByRole('tab', { name: /Public/ }));
+    await user.type(within(box).getByRole('textbox'), 'My reply');
+    await act(async () => {
+      client.setQueryData(keys.git('s1'), view(false));
+    });
+    await waitFor(() =>
+      expect(screen.queryByRole('article', { name: 'carol requested changes' })).toBeNull(),
+    );
+    expect(box).toBeVisible();
+    expect(within(box).getByRole('textbox')).toHaveValue('My reply');
+    await user.click(within(box).getByRole('tab', { name: /Private/ }));
+    expect(within(box).getByRole('textbox')).toHaveValue('My question');
+  });
+
   it.each([true, false])(
-    'keeps new text when a pending post finishes (reopened %s)',
-    async (reopen) => {
+    'keeps the composer while posting and preserves later edits (failed %s)',
+    async (fail) => {
       const user = userEvent.setup();
       let finish!: () => void;
-      const pending = new Promise<null>((resolve) => {
-        finish = () => resolve(null);
+      const pending = new Promise<null>((resolve, reject) => {
+        finish = () => (fail ? reject(new Error('Post failed')) : resolve(null));
       });
       show(item(), { 'git.reply': () => pending });
       await openConversation();
-      const open = () => user.click(screen.getByRole('button', { name: 'Comment on GitHub' }));
       const field = () => screen.getByRole('textbox', { name: 'Comment on GitHub' });
-      await open();
+      await user.click(screen.getByRole('button', { name: 'Comment on GitHub' }));
       await user.type(field(), 'First{Enter}');
-      if (reopen) {
-        await user.click(screen.getByRole('button', { name: 'Close' }));
-        await open();
-      } else await user.clear(field());
-      await user.type(field(), 'Next');
+      expect(screen.getByRole('button', { name: 'Close' })).toBeDisabled();
+      if (!fail) {
+        await user.clear(field());
+        await user.keyboard('{Escape}');
+        await user.type(field(), 'Next');
+      }
       await act(async () => {
         finish();
-        await pending;
+        await pending.catch(() => null);
       });
-      expect(field()).toHaveValue('Next');
+      if (fail) expect(await screen.findByRole('alert')).toHaveTextContent('Post failed');
+      expect(field()).toHaveValue(fail ? 'First' : 'Next');
+      expect(screen.getByRole('button', { name: 'Close' })).toBeEnabled();
     },
   );
 

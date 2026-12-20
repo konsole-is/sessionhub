@@ -1392,7 +1392,7 @@ function publicReply(thread: Thread, message: Message): string {
     message.authorName,
     message.privateReplyPending === undefined ? request?.authorName : null,
   );
-  return `[${label}]${answered ? '\n\n' : ' '}${body}`;
+  return `[${label}]\n\n${body}`;
 }
 
 function agentLabel(agent: string, requestedBy: string | null | undefined): string {

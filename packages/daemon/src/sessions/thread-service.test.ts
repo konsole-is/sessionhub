@@ -893,9 +893,10 @@ describe('ThreadService.ask from the Git tab', () => {
       [{ item, entries: [{ kind: 'thread', threadId: 'T1', id: 'C1', author: null, at: 1 }] }],
       '',
     );
-    await threads.agentReply('A', copyOf['A']!, 'Fixed the buffer.', true);
-    expect(mutations[0]?.body).toBe('[Codex Autofix] Fixed the buffer.');
-    expect(store.getThread(copyOf['A']!)!.messages.at(-1)?.body).toBe('Fixed the buffer.');
+    const suggestion = '```suggestion\nreturn buffer;\n```';
+    await threads.agentReply('A', copyOf['A']!, suggestion, true);
+    expect(mutations[0]?.body).toBe('[Codex Autofix]\n\n' + suggestion);
+    expect(store.getThread(copyOf['A']!)!.messages.at(-1)?.body).toBe(suggestion);
   });
 
   it.each(['private', 'fix'])(
