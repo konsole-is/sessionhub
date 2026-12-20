@@ -1146,6 +1146,30 @@ export class Store {
     return this.value(name)!;
   }
 
+  hasTurnResult(sessionId: string, key: string, at: number): boolean {
+    return !!this.db
+      .prepare('SELECT 1 FROM turn_results WHERE session_id = ? AND request_key = ? AND at >= ?')
+      .get(sessionId, key, at);
+  }
+
+  saveTurnResult(sessionId: string, key: string, at: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO turn_results (session_id, request_key, at) VALUES (?, ?, ?)
+       ON CONFLICT (session_id, request_key) DO UPDATE SET at = max(at, excluded.at)`,
+      )
+      .run(sessionId, key, at);
+  }
+
+  clearTurnResults(sessionId: string, before: number, delayed: boolean): void {
+    this.db
+      .prepare(
+        `DELETE FROM turn_results WHERE session_id = ?
+         AND (at < ? OR (? = 0 AND request_key GLOB 'tool:*'))`,
+      )
+      .run(sessionId, before, Number(delayed));
+  }
+
   /** A value that the daemon keeps for itself, or null. */
   value(name: string): string | null {
     const row = this.db.prepare('SELECT value FROM daemon_values WHERE name = ?').get(name) as
@@ -1485,6 +1509,33 @@ export class Store {
       )
       .all(hostThreadId) as Row[];
     return new Set(rows.map((row) => row.host_id as string));
+  }
+
+  /** Agent replies across sessions, with the owner request that preceded each reply in its copy. */
+  postedAgentReplies(
+    hostIds: string[],
+  ): Map<string, { agent: string; requestedBy: string | null }> {
+    if (!hostIds.length) return new Map();
+    const rows = this.db
+      .prepare(
+        `SELECT m.host_id, m.author_name,
+        (SELECT q.author_name FROM messages q
+         WHERE q.thread_id = m.thread_id AND q.author = 'you' AND q.id < m.id
+         AND q.private_reply_pending IS NULL AND m.private_reply_pending IS NULL
+         ORDER BY q.at DESC, q.id DESC LIMIT 1) AS requested_by
+       FROM messages m WHERE m.author = 'agent' AND m.posted = 1
+       AND m.host_id IN (SELECT value FROM json_each(?))`,
+      )
+      .all(JSON.stringify(hostIds)) as Row[];
+    return new Map(
+      rows.map((row) => [
+        row.host_id as string,
+        {
+          agent: row.author_name as string,
+          requestedBy: str(row.requested_by),
+        },
+      ]),
+    );
   }
 
   /** Every copy of one review thread on a code host, in every session, oldest first. */

@@ -883,6 +883,22 @@ describe('ThreadService.ask from the Git tab', () => {
     expect(operations()).toEqual([]);
   });
 
+  it('labels automatic GitHub replies with the agent and keeps the private answer clean', async () => {
+    const { threads, reopen, reviews, mutations, store, copyOf } = withItem([{ id: 'A' }], ['A']);
+    store.updateSession('A', { agent: 'codex' });
+    reopen('A');
+    const item = reviews.gitView('A').items[0]!;
+    threads.sendAutoFix(
+      'A',
+      [{ item, entries: [{ kind: 'thread', threadId: 'T1', id: 'C1', author: null, at: 1 }] }],
+      '',
+    );
+    const suggestion = '```suggestion\nreturn buffer;\n```';
+    await threads.agentReply('A', copyOf['A']!, suggestion, true);
+    expect(mutations[0]?.body).toBe('[Codex Autofix]\n\n' + suggestion);
+    expect(store.getThread(copyOf['A']!)!.messages.at(-1)?.body).toBe(suggestion);
+  });
+
   it.each(['private', 'fix'])(
     'keeps the destinations separate when the %s reply arrives first',
     async (first) => {
@@ -964,7 +980,7 @@ describe('ThreadService.ask from the Git tab', () => {
       fix: true,
     });
     await threads.agentReply('A', thread.id, 'Done.', true);
-    expect(mutations.at(-1)!.body).toMatch(/^> @bob: .*\n\nDone\.$/);
+    expect(mutations.at(-1)!.body).toMatch(/^\[Claude\]\n\n> @bob: .*\n\nDone\.$/);
     expect(store.hostItemMarks().get(KEY)?.has('IC_2')).toBe(true);
     expect(reviews.gitView('A').items[0]!.autoFixed).toEqual([]);
   });

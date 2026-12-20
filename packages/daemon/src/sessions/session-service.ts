@@ -7,6 +7,7 @@ import type {
   Config,
   CreatedWorktree,
   CreateSessionParams,
+  HookEventParams,
   RestartStatus,
   Session,
   Terminal,
@@ -68,6 +69,10 @@ import { removeUnusedWorktree } from '../worktrees/remove-unused.ts';
 import { isWithin, realPath, realPathOrSame } from '../fs/folders.ts';
 
 export interface SessionServiceOptions {
+  recordPermissionAnswer?: (
+    session: SessionRecord,
+    allow: boolean,
+  ) => { state: 'needs_you' | 'working' | 'idle'; attention: string | null };
   store: Store;
   host: TerminalHost;
   notifier: Notifier;
@@ -198,6 +203,7 @@ export interface SendOptions {
   label: MessageLabel;
   /** Tells, just before each try to send the message, if it still has to go out. */
   ready?: () => boolean;
+  canSubmit?: () => boolean;
 }
 
 /** How long sendToAgent waits after the text before it presses Enter, and after the Enter. */
@@ -223,11 +229,15 @@ export class SessionService {
   private readonly wakes: (() => void)[] = [];
   /** The code that the agent of each session knows the messages of sessionhub by. */
   private readonly messageCodes = new Map<string, string>();
+  private readonly continuations = new Map<string, { conversation: string; queued: boolean }>();
   /** How the agent of each agent terminal was started, by terminal id. */
   private readonly launches = new Map<string, AgentLaunch>();
   /** How to move through the history of the agent in each agent terminal, by terminal id. */
   private readonly histories = new Map<string, TerminalHistory>();
   private readonly repositories: RepositoryNames;
+  private readonly recordPermissionAnswer: NonNullable<
+    SessionServiceOptions['recordPermissionAnswer']
+  >;
   private readonly store: Store;
   private readonly host: TerminalHost;
   private readonly notifier: Notifier;
@@ -270,6 +280,9 @@ export class SessionService {
   private readonly stopSignal = new AbortController();
 
   constructor(options: SessionServiceOptions) {
+    this.recordPermissionAnswer =
+      options.recordPermissionAnswer ??
+      ((_, allow) => ({ state: allow ? 'working' : 'idle', attention: null }));
     this.store = options.store;
     this.host = options.host;
     this.notifier = options.notifier;
@@ -982,16 +995,16 @@ export class SessionService {
    * is archived or being archived, and, when its agent must start again, for a session
    * with a model that the configuration of its agent can no longer pass.
    */
-  async reopen(sessionId: string): Promise<Session> {
+  async reopen(sessionId: string, interrupted?: string): Promise<Session> {
     if (this.archiving.has(sessionId))
       throw new RpcError('the session is being archived', 'invalid');
     const starting = this.starts.get(sessionId);
     // The start launches the agent, and the reopen then finds it running.
     if (starting) await starting;
-    return this.inTurn(sessionId, () => this.reopenNow(sessionId));
+    return this.inTurn(sessionId, () => this.reopenNow(sessionId, interrupted));
   }
 
-  private async reopenNow(sessionId: string): Promise<Session> {
+  private async reopenNow(sessionId: string, interrupted?: string): Promise<Session> {
     await this.waitForCleanup(this.get(sessionId).cwd);
     const session = this.get(sessionId);
     if (session.state === 'archived') throw new RpcError('the session is archived', 'invalid');
@@ -1057,6 +1070,16 @@ export class SessionService {
       if (terminal.kind === 'shell' && !this.host.isAlive(terminal.id)) this.spawnShell(terminal);
     }
     this.store.updateSession(sessionId, { needsReopen: false });
+    if (
+      session.needsReopen &&
+      interrupted &&
+      interrupted === agentSessionId &&
+      agentConfig?.resume
+    ) {
+      const terminal = this.agentTerminal(sessionId);
+      if (terminal && terminal.id !== agentTerminal?.id)
+        this.continuations.set(terminal.id, { conversation: interrupted, queued: false });
+    }
     this.store.addActivity(sessionId, 'Reopened');
     this.notifier.changed('sessions');
     terminalsChanged(this.notifier, this.store, sessionId);
@@ -1073,12 +1096,12 @@ export class SessionService {
    * Reopens each session that the last stop of the daemon cut off. It does not reject: a
    * session that cannot reopen keeps needsReopen, and the error goes to stderr.
    */
-  async resumeAfterStart(): Promise<void> {
+  async resumeAfterStart(interrupted = new Map<string, string>()): Promise<void> {
     const waiting = this.store.listSessions().filter((session) => session.needsReopen);
     for (const session of waiting) {
       if (this.stopping) return;
       try {
-        await this.reopen(session.id);
+        await this.reopen(session.id, interrupted.get(session.id));
       } catch (error) {
         process.stderr.write(
           `could not resume session ${session.id}: ${(error as Error).message}\n`,
@@ -1313,7 +1336,7 @@ export class SessionService {
     }
     // The keys that answer a dialog of the agent do not go into its input box.
     if (session && (takesInput(session, 'now') || session.state === 'starting')) {
-      this.drafts.typed(terminalId, data);
+      if (this.drafts.typed(terminalId, data)) this.continuations.delete(terminalId);
       if (!this.drafts.has(terminalId)) this.draftGone(session.id, terminalId);
     }
     this.host.write(terminalId, data);
@@ -1415,7 +1438,7 @@ export class SessionService {
       before || this.typing.has(id) || this.drafts.has(id) || this.dialogOpen(sessionId);
     const atOnce =
       !mustWait && !this.inboxes.has(id)
-        ? this.queueTyping(sessionId, text, true, options.ready ?? (() => true))
+        ? this.queueTyping(sessionId, text, true, options.ready ?? (() => true), options.canSubmit)
         : null;
     const sent = (
       atOnce ?? (before ?? Promise.resolve()).then(() => this.deliver(sessionId, id, text, options))
@@ -1434,7 +1457,7 @@ export class SessionService {
     sessionId: string,
     terminalId: string,
     text: string,
-    { label, ready }: SendOptions,
+    { label, ready, canSubmit }: SendOptions,
   ): Promise<boolean> {
     const due = ready ?? (() => true);
     let failed: AgentInbox | undefined;
@@ -1466,10 +1489,16 @@ export class SessionService {
         continue;
       }
       let held = false;
-      const typed = await this.queueTyping(sessionId, text, true, () => {
-        held = waits();
-        return !held && due();
-      });
+      const typed = await this.queueTyping(
+        sessionId,
+        text,
+        true,
+        () => {
+          held = waits();
+          return !held && due();
+        },
+        canSubmit,
+      );
       if (!held) return typed === true;
     }
   }
@@ -1489,6 +1518,7 @@ export class SessionService {
     text: string,
     submit: boolean,
     ready?: () => boolean,
+    canSubmit?: () => boolean,
   ): Promise<boolean> | null {
     if (!this.agentRunning(sessionId)) {
       this.noteUnreadableGroups(sessionId);
@@ -1516,6 +1546,10 @@ export class SessionService {
         // No wait can come between this look and the Enter, which would answer a dialog.
         if (!ready || !this.dialogOpen(sessionId)) break;
         await this.nextChange();
+      }
+      if (canSubmit && !canSubmit()) {
+        this.host.write(id, '\x15');
+        return false;
       }
       this.host.write(id, SUBMIT);
       this.drafts.typed(id, SUBMIT);
@@ -1572,11 +1606,10 @@ export class SessionService {
   }
 
   /**
-   * Answers a permission prompt with keystrokes, but only while the session waits on a
-   * permission prompt (attentionKind 'permission') and the recent output shows it. An
-   * answer typed after the prompt closed would go into the input box. For a known
-   * session, returns false when it typed nothing. The session counts as working after
-   * Allow and as idle after Deny, and a second answer is refused.
+   * Answers a pending permission only while recent output shows its prompt. Otherwise
+   * the keystrokes could land in the input box. Returns false for a known session
+   * when it typed nothing, including a second answer. Other requests keep the session
+   * in needs_you. Allow resumes an open turn. Deny leaves the session idle.
    */
   async answerPermission(sessionId: string, allow: boolean): Promise<boolean> {
     await this.refreshAgents();
@@ -1593,7 +1626,8 @@ export class SessionService {
     this.host.write(terminal.id, allow ? '1' : '\x1b');
     // The erased dialog stays in the scrollback, so the screen check alone would
     // answer it again.
-    this.store.updateSession(sessionId, { state: allow ? 'working' : 'idle', attention: null });
+    const answer = this.recordPermissionAnswer(session, allow);
+    this.store.updateSession(sessionId, { ...answer, attentionKind: null });
     this.notifier.changed('sessions');
     return true;
   }
@@ -1698,12 +1732,27 @@ export class SessionService {
   }
 
   /**
-   * Runs once when the daemon starts. Terminals do not survive the daemon, so every
-   * hosted session that was live must be reopened.
+   * Marks unfinished hosted sessions for reopening and returns the interrupted conversations.
+   * A completed session keeps its report until the owner starts another turn.
    */
-  recoverAfterStart(): void {
+  recoverAfterStart(): Map<string, string> {
+    const interrupted = new Map<string, string>();
     for (const session of this.store.listSessions()) {
-      if (session.outside || session.state === 'ended' || session.state === 'archived') continue;
+      if (session.outside || session.state === 'ended' || session.state === 'archived') {
+        if (session.needsReopen) this.store.updateSession(session.id, { needsReopen: false });
+        continue;
+      }
+      if (session.done) {
+        this.store.updateSession(session.id, {
+          state: 'ended',
+          endedAt: session.done.at,
+          needsReopen: false,
+          attention: null,
+        });
+        continue;
+      }
+      if (session.state === 'working' && session.agentSessionId)
+        interrupted.set(session.id, session.agentSessionId);
       // A passing CI result only wakes a session that still waits for it.
       if (
         (session.state === 'waiting' ||
@@ -1715,6 +1764,56 @@ export class SessionService {
         continue;
       }
       this.store.updateSession(session.id, { needsReopen: true, state: 'idle', attention: null });
+    }
+    return interrupted;
+  }
+
+  /** Queues one message when a live hook confirms that the interrupted conversation resumed. */
+  async continueAfterRestart(session: SessionRecord, event: HookEventParams): Promise<void> {
+    if (!this.continuations.size || session.outside) return;
+    const terminal = this.agentTerminal(session.id);
+    if (!terminal) return;
+    const pending = this.continuations.get(terminal.id);
+    if (!pending) return;
+    if (
+      event.event === 'Notification' &&
+      (session.state === 'idle' || session.state === 'starting')
+    )
+      return;
+    if (
+      session.state !== 'idle' ||
+      event.event !== 'SessionStart' ||
+      event.payload.session_id !== pending.conversation
+    ) {
+      this.continuations.delete(terminal.id);
+      return;
+    }
+    if (pending.queued) return;
+    pending.queued = true;
+    const ready = () => {
+      const current = this.store.getSession(session.id);
+      return (
+        !this.stopping &&
+        this.continuations.get(terminal.id) === pending &&
+        current?.state === 'idle' &&
+        current.agentSessionId === pending.conversation &&
+        this.agentTerminal(session.id)?.id === terminal.id
+      );
+    };
+    try {
+      await this.refreshAgents();
+      if (ready())
+        await this.deliverToAgent(
+          session.id,
+          '[sessionhub restart] Sessionhub restarted and interrupted your turn. Check what already finished, then continue where you left off. Ask the owner if you need approval.',
+          {
+            label: { from: 'sessionhub', purpose: 'resume interrupted work' },
+            ready,
+            canSubmit: ready,
+          },
+        );
+    } finally {
+      this.continuations.delete(terminal.id);
     }
   }
 
@@ -2085,6 +2184,7 @@ export class SessionService {
   private onTerminalExit(terminalId: string): void {
     this.histories.delete(terminalId);
     this.launches.delete(terminalId);
+    this.continuations.delete(terminalId);
     this.inboxes.delete(terminalId);
     this.drafts.forget(terminalId);
     this.heldKeys.delete(terminalId);
