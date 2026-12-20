@@ -416,10 +416,12 @@ export function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLi
       title = path;
       const { cwd } = context;
       const target = cwd ? sessionPathKey(cwd, path) : path;
-      const shared = context.artifacts?.find(
-        (a) =>
-          a.kind === 'file' && a.path && (cwd ? sessionPathKey(cwd, a.path) : a.path) === target,
-      );
+      const matches =
+        context.artifacts?.filter(
+          (a) =>
+            a.kind === 'file' && a.path && (cwd ? sessionPathKey(cwd, a.path) : a.path) === target,
+        ) ?? [];
+      const shared = matches.find((a) => context.asked?.artifactIds.includes(a.id)) ?? matches[0];
       if (shared && reader) {
         inApp = () => openShared(shared);
         outside = () => openShared(shared, true);

@@ -2801,7 +2801,7 @@ describe('App phase links', () => {
     ['C:\\work\\widgets', 'c:/WORK/widgets/DOCS/./Design.md', 'C:\\work\\widgets\\docs\\design.md'],
     ['C:\\work\\widgets', '.\\docs\\draft\\..\\Design.md', 'C:\\work\\widgets\\docs\\design.md'],
   ])(
-    'reads an equivalent shared path in %s from %s and records Opened',
+    'prefers the requested parent over a newer child for an equivalent shared path in %s from %s and records Opened',
     async (cwd, path, stored) => {
       const file: Artifact = {
         ...pr,
@@ -2818,7 +2818,10 @@ describe('App phase links', () => {
         'overview.get': () => ({
           ...withLinks([{ kind: 'file', path }]),
           session: owner,
-          artifacts: [file],
+          artifacts: [
+            { ...file, id: 2, sessionId: 's2', createdAt: 2, title: 'Child design' },
+            file,
+          ],
           artifactRequest: {
             id: 123,
             sessionId: 's1',
