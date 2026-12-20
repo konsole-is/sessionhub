@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Project, Session } from '@sessionhub/protocol';
+import type { NoticeSource } from '../shared/bridge.ts';
 import { bridge, request } from './api/bridge.ts';
 import { useProjects, useSessions } from './api/queries.ts';
 import { useKeyedAction } from './api/useAction.ts';
@@ -43,7 +44,7 @@ import { appShortcut, focusKey, isTerminal, isTextField, stepSession } from './s
 import styles from './App.module.css';
 import { playAlertSound } from './features/alerts/sounds.ts';
 import type { GitTarget } from './features/git/target.ts';
-import { dialogOpen } from './components/Dialog.tsx';
+import { afterDialogs, dialogOrInboxOpen } from './components/Dialog.tsx';
 
 const LAST_SESSION = 'sessionhub.lastSession';
 const noSessions: Session[] = [];
@@ -87,7 +88,7 @@ function closeShell(zones: ZoneRegistry) {
 
 export function App() {
   const connection = useConnection();
-  const { data: sessions = noSessions } = useSessions();
+  const { data: sessions = noSessions, isFetching: loadingSessions } = useSessions();
   const projects = useProjects();
   const grouped = useMemo(() => groupSessions(sessions, projects), [sessions, projects]);
   // A daemon without projects leaves projectId out of each session.
@@ -210,31 +211,81 @@ export function App() {
   useEffect(() => bridge().alerts.setShownSession(shownId), [shownId]);
   // A clicked notification opens its entry once: the owner who leaves the Git tab or the
   // session and comes back sees the tab as they left it.
-  if (gitTarget && (tab !== 'git' || openId !== gitTarget.sessionId)) setGitTarget(null);
+  if (gitTarget && (tab !== 'git' || shownId !== gitTarget.sessionId)) setGitTarget(null);
   const switchTarget = useSessionSwitcher({
     active: order,
     // The project view shows no session, so Ctrl+Tab can open the one that was open before.
     current: view === 'project' ? null : openId,
-    enabled: () => !dialogOpen(),
+    enabled: () => !dialogOrInboxOpen(),
     onOpen: select,
   });
 
   useEffect(() => bridge().onShowSession(select), []);
   useEffect(() => bridge().alerts.onPlaySound(playAlertSound), []);
-  useEffect(
-    () =>
-      bridge().alerts.onOpen((alert) => {
-        select(alert.sessionId);
-        setTab('git');
-        setGitTarget({
-          sessionId: alert.sessionId,
-          key: alert.key,
-          entry: alert.entry,
+  const [missing, setMissing] = useState(false);
+  const [pendingNotice, setPendingNotice] = useState<{
+    source: NoticeSource;
+    noticeId: string;
+    fromSession: string | null;
+    fromView: typeof view;
+    fromTab: Tab;
+    nonce: number;
+  } | null>(null);
+  const cancelOpen = useRef<(() => void) | undefined>(undefined);
+  const openNotice = useCallback(
+    (source: NoticeSource, noticeId: string) => {
+      cancelOpen.current?.();
+      setGitTarget(null);
+      setPendingNotice(null);
+      cancelOpen.current = afterDialogs(() => {
+        setPendingNotice({
+          source,
+          noticeId,
           nonce: Date.now(),
+          fromSession: selectedId,
+          fromView: view,
+          fromTab: tab,
         });
-      }),
-    [],
+      });
+    },
+    [selectedId, view, tab],
   );
+  useEffect(() => {
+    const off = bridge().alerts.onOpen(openNotice);
+    return () => {
+      off();
+      cancelOpen.current?.();
+    };
+  }, [openNotice]);
+  if (
+    pendingNotice &&
+    (pendingNotice.fromSession !== selectedId ||
+      pendingNotice.fromView !== view ||
+      pendingNotice.fromTab !== tab)
+  ) {
+    setPendingNotice(null);
+  } else if (pendingNotice && !loadingSessions) {
+    const { source, noticeId } = pendingNotice;
+    setPendingNotice(null);
+    const available = sessions.some((s) => s.id === source.sessionId && s.state !== 'archived');
+    setMissing(!available);
+    if (!available) setGitTarget(null);
+    else {
+      setView('session');
+      setSelectedId(source.sessionId);
+      setTab('git');
+      setGitTarget({
+        sessionId: source.sessionId,
+        key: source.key,
+        entry: source.entry,
+        onOpened: () => {
+          bridge().alerts.mark([noticeId], true);
+          setGitTarget(null);
+        },
+        nonce: pendingNotice.nonce,
+      });
+    }
+  }
 
   const zones = useZoneRegistry();
   // A terminal zone in a hidden tab gets the focus once its tab shows.
@@ -304,7 +355,7 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       // A dialog takes the keyboard while it is open, and so does a shortcut being recorded.
-      if (dialogOpen()) return;
+      if (dialogOrInboxOpen()) return;
       if (event.target instanceof Element && event.target.closest('[data-key-recorder]')) return;
       const input = {
         key: event.key,
@@ -410,7 +461,7 @@ export function App() {
     // that used it can prevent it.
     const onEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
-      if (dialogOpen() || isTerminal(event.target)) return;
+      if (dialogOrInboxOpen() || isTerminal(event.target)) return;
       if (isTextField(event.target)) {
         if (view === 'session' && event.target === document.activeElement) {
           (event.target as HTMLElement).blur();
@@ -480,6 +531,14 @@ export function App() {
       <SpeechContext value={speech}>
         <div className={styles.app}>
           <TitleBar />
+          {missing && (
+            <div role="status" className={styles.connection}>
+              This session is unavailable.{' '}
+              <button className={styles.link} onClick={() => setMissing(false)}>
+                Dismiss
+              </button>
+            </div>
+          )}
           {connection.state !== 'connected' && (
             <div className={styles.connection} role="status">
               {connection.state === 'connecting'
@@ -487,7 +546,11 @@ export function App() {
                 : 'The daemon stopped. Reconnecting'}
             </div>
           )}
-          <div className={styles.body}>
+          <div
+            className={styles.body}
+            onClickCapture={pendingNotice ? () => setPendingNotice(null) : undefined}
+            onKeyDownCapture={pendingNotice ? () => setPendingNotice(null) : undefined}
+          >
             <Sidebar
               grouped={grouped}
               starts={shownStarts}
@@ -498,6 +561,7 @@ export function App() {
               onOpenProject={openProject}
               onDeleteProject={setDeleting}
               projectsSupported={projectsSupported}
+              onOpenNotice={(notice) => openNotice(notice.source, notice.id)}
               onOpenLauncher={() => setLauncherOpen(true)}
               onOpenRestart={() => setRestartOpen(true)}
               onOpenSettings={openSettings}

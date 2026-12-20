@@ -6,6 +6,7 @@ import { Icon } from '../../components/Icon.tsx';
 import { StateDot } from '../../components/StateDot.tsx';
 import { isDone, isLive, statusText } from '../../components/sessionState.ts';
 import { awaitsClear, groupSessions } from '../sidebar/grouping.ts';
+import { Notifications } from '../alerts/Notifications.tsx';
 import styles from './Panel.module.css';
 
 const noSessions: Session[] = [];
@@ -30,7 +31,7 @@ export function Panel() {
 
   return (
     <div className={styles.panel}>
-      <header className={styles.header}>
+      <header className={styles.header} data-waiting={waiting > 0}>
         <span className={styles.grip}>
           <Icon name="grip" size={14} />
         </span>
@@ -38,6 +39,7 @@ export function Panel() {
         <span className={styles.count}>
           {waiting > 0 ? `${waiting} need you` : 'nothing needs you'}
         </span>
+        <Notifications floating />
         <span className={styles.buttons}>
           <button
             type="button"

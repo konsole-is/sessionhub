@@ -14,7 +14,7 @@ import { bridge } from '../../api/bridge.ts';
 import { keys, useConfig } from '../../api/queries.ts';
 import { AgentIcon } from '../../components/AgentIcon.tsx';
 import { Button } from '../../components/Button.tsx';
-import { dialogOpen } from '../../components/Dialog.tsx';
+import { dialogOrInboxOpen } from '../../components/Dialog.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { pageZone } from '../../keys/focus-map.ts';
@@ -132,9 +132,8 @@ export function SettingsView({
   useEffect(() => {
     // A part of the page that used the key, such as a field or a recording, prevents it.
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing) return;
+      if (event.defaultPrevented || event.isComposing || dialogOrInboxOpen()) return;
       if (
-        !dialogOpen() &&
         (event.ctrlKey || event.metaKey) &&
         !event.altKey &&
         !event.shiftKey &&

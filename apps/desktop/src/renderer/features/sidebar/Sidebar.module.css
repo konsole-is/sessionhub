@@ -16,6 +16,11 @@
   font-weight: 600;
 }
 
+.name {
+  margin-right: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .logo {
   width: 28px;
   height: 28px;
@@ -26,7 +31,7 @@
   place-items: center;
   width: 24px;
   height: 24px;
-  margin-left: auto;
+  flex: none;
   border: 0;
   border-radius: var(--radius-sm);
   background: none;
