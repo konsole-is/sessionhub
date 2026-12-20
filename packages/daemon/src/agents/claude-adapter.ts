@@ -519,7 +519,23 @@ export class ClaudeAdapter {
       }
       case 'Notification':
         if (permissionNotice) {
-          this.needsYou(session, truncate(payload.message ?? 'Asks for permission', 160), event.at);
+          const attention = truncate(payload.message ?? 'Asks for permission', 160);
+          const pending = this.pendingTools.get(session.id);
+          if (pending && this.live(session)) {
+            const matches = [...pending].filter(
+              ([id, tool]) =>
+                tool.attentionKind === 'permission' &&
+                (callId
+                  ? id === callId
+                  : !payload.tool_name || tool.toolName === payload.tool_name),
+            );
+            if (matches.length === 1) {
+              const [id, tool] = matches[0]!;
+              pending.delete(id);
+              pending.set(id, { ...tool, attention });
+            }
+          }
+          this.needsYou(session, attention, event.at);
         } else if (payload.notification_type === 'idle_prompt') {
           // What the agent said with end_turn stands: a question still waits for the owner,
           // and a wait on outside work goes on. Claude Code also sends this notice after the

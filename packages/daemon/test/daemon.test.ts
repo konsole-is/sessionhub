@@ -2867,22 +2867,71 @@ describe('daemon over its socket', () => {
       await waitFor(() => daemon.host.buffer(terminalId).includes('got: 1. Yes'));
     };
 
-    it('keeps a denied request closed when restart replays it and the other result', async () => {
-      const denied = { event: 'PermissionRequest', at: 200, toolId: 'Edit', toolName: 'Edit' };
-      const { hook, messages } = await recover(
-        'working',
-        'claude',
-        [denied, { event: 'PostToolUse', at: 300, toolId: 'Read' }],
-        {},
-        [{ event: 'PermissionRequest', at: 100, toolId: 'Read', toolName: 'Read' }, denied],
-        async (sessionId, terminalId) => {
-          await showPermission(terminalId);
-          expect(await client.request('sessions.answer', { sessionId, allow: false })).toBe(true);
-        },
-      );
-      await hook('SessionStart', 'original');
-      expect(await messages()).toHaveLength(1);
-    });
+    it.each([
+      [undefined, 'idle'],
+      ['Edit', 'idle'],
+      ['other', 'needs_you'],
+    ] as const)(
+      'matches a permission notice for %s to the denied request before restart',
+      async (toolId, state) => {
+        const denied = { event: 'PermissionRequest', at: 100, toolId: 'Edit', toolName: 'Edit' };
+        const { hook, messages } = await recover(
+          'working',
+          'claude',
+          [denied],
+          {},
+          [denied, { event: 'Notification', at: 200, notice: 'permission_prompt', toolId }],
+          async (sessionId, terminalId) => {
+            expect(daemon.sessions.get(sessionId).attention).toBe('Asks for permission');
+            await showPermission(terminalId);
+            expect(await client.request('sessions.answer', { sessionId, allow: false })).toBe(true);
+            expect(daemon.sessions.get(sessionId).state).toBe(state);
+            await client.request(
+              'hooks.event',
+              hookEvent(
+                'PostToolUse',
+                { session_id: 'original', tool_use_id: 'background' },
+                { sessionEnv: sessionId, at: 300 },
+              ),
+            );
+          },
+        );
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(state === 'idle' ? 1 : 0);
+      },
+    );
+
+    it.each([false, true])(
+      'keeps a denied request closed when restart replays it and the other result (notice: %s)',
+      async (notice) => {
+        const denied = { event: 'PermissionRequest', at: 200, toolId: 'Edit', toolName: 'Edit' };
+        const read = {
+          event: 'PermissionRequest',
+          at: notice ? 220 : 100,
+          toolId: 'Read',
+          toolName: 'Read',
+        };
+        const { hook, messages } = await recover(
+          'working',
+          'claude',
+          [denied, { event: 'PostToolUse', at: 300, toolId: 'Read' }],
+          {},
+          notice
+            ? [
+                denied,
+                read,
+                { event: 'Notification', at: 250, notice: 'permission_prompt', toolId: 'Edit' },
+              ]
+            : [read, denied],
+          async (sessionId, terminalId) => {
+            await showPermission(terminalId);
+            expect(await client.request('sessions.answer', { sessionId, allow: false })).toBe(true);
+          },
+        );
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(1);
+      },
+    );
 
     it.each([
       [true, true],
