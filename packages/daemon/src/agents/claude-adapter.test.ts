@@ -233,20 +233,26 @@ describe('ClaudeAdapter', () => {
     expect(store.getSession('hosted')?.agentSessionId).toBe('cleared');
   });
 
-  it('accepts a fork on resume only from the replacement agent terminal', () => {
-    const { store, adapter } = setup();
-    store.insertSession(sessionRecord({ id: 'hosted', state: 'idle', agentSessionId: 'original' }));
-    const start = (pid: number, shell: number) =>
-      adapter.handle(
-        hook(
-          'SessionStart',
-          { session_id: 'forked', source: 'resume' },
-          { sessionEnv: 'hosted', ...chain(pid, [shell, 'bash']) },
-        ),
+  it.each([false, true])(
+    'accepts a fork on resume only from the replacement agent terminal (spooled=%s)',
+    (spooled) => {
+      const { store, adapter } = setup();
+      store.insertSession(
+        sessionRecord({ id: 'hosted', state: 'idle', agentSessionId: 'original' }),
       );
-    expect(start(910, SHELL + 1)).toBeNull();
-    expect(start(911, SHELL)).toMatchObject({ agentSessionId: 'forked', hooksSeen: true });
-  });
+      const start = (pid: number, shell: number) =>
+        adapter.handle(
+          hook(
+            'SessionStart',
+            { session_id: 'forked', source: 'resume' },
+            { sessionEnv: 'hosted', ...chain(pid, [shell, 'bash']) },
+          ),
+          spooled,
+        );
+      expect(start(910, SHELL + 1)).toBeNull();
+      expect(start(911, SHELL)).toMatchObject({ agentSessionId: 'forked', hooksSeen: true });
+    },
+  );
 
   it('takes a new Claude session id only from the Claude of the agent terminal', () => {
     const { store, adapter } = setup();

@@ -510,9 +510,14 @@ export class ClaudeAdapter {
     if (!ended && !fork && !['clear', 'resume'].includes(payload.source ?? '')) return false;
     // A Claude that the agent started has the recorded Claude farther up its chain.
     if (recorded && own?.pid === recorded.pid && own.index === recorded.index) return true;
-    const resuming = !session.hooksSeen && !recorded && (fork || payload.source === 'resume');
-    if ((!ended && !resuming) || spooled || !own || (recorded && isAlive(recorded.pid)))
-      return false;
+    const resuming =
+      (session.state === 'idle' || session.state === 'waiting') &&
+      !session.hooksSeen &&
+      !recorded &&
+      !replay &&
+      (fork || payload.source === 'resume');
+    if (!resuming && (!ended || spooled)) return false;
+    if (!own || (recorded && isAlive(recorded.pid))) return false;
     if (!this.startedInAgentTerminal(session.id, event, own)) return false;
     record();
     return true;
@@ -528,7 +533,7 @@ export class ClaudeAdapter {
     this.hookClaudes.set(sessionId, pids);
   }
 
-  /** Compares with the shell that runs now, so it suits only an event that came over the socket. */
+  /** Compares the hook ancestry with the current shell. Exclude events from before the restart. */
   private startedInAgentTerminal(
     sessionId: string,
     event: HookEventParams,
