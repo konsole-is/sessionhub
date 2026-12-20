@@ -511,7 +511,8 @@ export class ClaudeAdapter {
     // A Claude that the agent started has the recorded Claude farther up its chain.
     if (recorded && own?.pid === recorded.pid && own.index === recorded.index) return true;
     const resuming =
-      (session.state === 'idle' || session.state === 'waiting') &&
+      !ended &&
+      session.state !== 'archived' &&
       !session.hooksSeen &&
       !recorded &&
       !replay &&

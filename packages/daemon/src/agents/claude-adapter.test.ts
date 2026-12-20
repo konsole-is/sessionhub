@@ -233,12 +233,23 @@ describe('ClaudeAdapter', () => {
     expect(store.getSession('hosted')?.agentSessionId).toBe('cleared');
   });
 
-  it.each([false, true])(
-    'accepts a fork on resume only from the replacement agent terminal (spooled=%s)',
-    (spooled) => {
+  it.each([
+    ['idle', false],
+    ['idle', true],
+    ['needs_you', true],
+  ] as const)(
+    'accepts a fork on resume only from the replacement agent terminal (%s, spooled=%s)',
+    (state, spooled) => {
       const { store, adapter } = setup();
       store.insertSession(
-        sessionRecord({ id: 'hosted', state: 'idle', agentSessionId: 'original' }),
+        sessionRecord({
+          id: 'hosted',
+          state,
+          agentSessionId: 'original',
+          ...(state === 'needs_you'
+            ? { attentionKind: 'overdue' as const, attention: 'Waited an hour' }
+            : {}),
+        }),
       );
       const start = (pid: number, shell: number) =>
         adapter.handle(

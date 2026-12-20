@@ -277,6 +277,22 @@ describe('CiSender', () => {
     expect(typed()).toContain('acme/widgets #5 was merged.');
   });
 
+  it('forgets a merge when the owner stops the session during startup', async () => {
+    const { store, sender, settle, typed } = await setup([5], {
+      state: 'waiting',
+      agent: 'codex',
+      hooksSeen: false,
+    });
+    await settle({ 5: ciRead(passing) });
+    await settle({ 5: ciRead(passing, '3f2a9c1d0e', 'MERGED') });
+    await sender.run();
+    store.updateSession('A', { state: 'ended' });
+    await sender.run();
+    store.updateSession('A', { state: 'waiting', hooksSeen: true });
+    await sender.run();
+    expect(typed()).not.toContain('was merged');
+  });
+
   it('drops a result for a session whose agent does not report its turns', async () => {
     const { store, sender, settle, typed } = await setup([5], { agent: 'gemini' });
     await settle({ 5: ciRead(failing) });

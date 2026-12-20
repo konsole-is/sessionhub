@@ -200,6 +200,7 @@ export class CiSender {
     const deliveryOf = (sessionId: string) => {
       const session = store.getSession(sessionId);
       if (!session || session.outside || isReviewSession(store, sessionId)) return 'drop';
+      if (session.state === 'ended' || session.state === 'archived') return 'drop';
       if (awaitingAgent(session)) return 'keep';
       if (!sessions.tracksTurns(sessionId)) return 'drop';
       // The state of a held session is not final yet.
