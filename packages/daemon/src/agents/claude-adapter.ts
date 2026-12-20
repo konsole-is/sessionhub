@@ -42,6 +42,7 @@ type Payload = z.infer<typeof payloadSchema>;
 
 interface PendingTool {
   at: number;
+  answered?: boolean;
   displayed?: boolean;
   requestKeys?: string[];
   hook?: string;
@@ -55,6 +56,7 @@ const TURN_BOUNDARIES_KEPT = 1000;
 
 interface SavedHooks {
   at: number;
+  closed?: boolean;
   ids: string[];
   boundaries?: [number, string][];
   beforeRollback?: [number, string[]][];
@@ -386,7 +388,7 @@ export class ClaudeAdapter {
     if (delayed && event.event !== 'PostToolUse' && event.event !== 'UserPromptSubmit') {
       if ((!request && !endsTurn) || event.at <= (saved.boundaryAt ?? -Infinity)) return null;
       if (
-        (decisionNotice || (endsTurn && session.state === 'needs_you')) &&
+        ((decisionNotice && !callId) || (endsTurn && session.state === 'needs_you')) &&
         event.at <= (saved.noticeAt ?? -Infinity)
       )
         return null;
@@ -457,7 +459,10 @@ export class ClaudeAdapter {
         if (event.at <= (saved.boundaryAt ?? -Infinity)) return null;
         saved.pending = saved.pending?.filter(([, tool]) => tool.at >= event.at);
         if (saved.pending?.length || (saved.noticeAt ?? -Infinity) >= event.at) {
-          this.store.setValue(turnKey, JSON.stringify({ ...saved, boundaryAt: event.at }));
+          this.store.setValue(
+            turnKey,
+            JSON.stringify({ ...saved, boundaryAt: event.at, closed: false }),
+          );
           return null;
         }
       }
@@ -523,7 +528,10 @@ export class ClaudeAdapter {
         break;
       }
       case 'PostToolUse': {
-        if (!this.stale)
+        if (
+          !this.stale &&
+          (!saved?.closed || session.state === 'working' || this.pendingTools.has(session.id))
+        )
           this.finishTool(session, toolId, payload.tool_name, event.at, questionId, results);
         this.collectArtifacts(session, payload, spooled ? event.at : undefined);
         break;
@@ -550,6 +558,18 @@ export class ClaudeAdapter {
         if (permissionNotice) {
           const attention = truncate(payload.message ?? 'Asks for permission', 160);
           const pending = this.pendingTools.get(session.id);
+          if (callId && !pending?.has(callId) && this.live(session)) {
+            this.requestTool(
+              session,
+              callId,
+              event,
+              requestKey,
+              attention,
+              'permission',
+              payload.tool_name,
+            );
+            break;
+          }
           if (pending && this.live(session)) {
             const matches = [...pending].filter(
               ([id, tool]) =>
@@ -559,6 +579,7 @@ export class ClaudeAdapter {
                   : !payload.tool_name || tool.toolName === payload.tool_name),
             );
             const displayed = matches.length === 1 ? matches[0]![1] : undefined;
+            if (displayed) displayed.answered = false;
             for (const tool of pending.values()) tool.displayed = tool === displayed;
           }
           this.needsYou(session, attention, event.at);
@@ -651,6 +672,7 @@ export class ClaudeAdapter {
           at,
           ids,
           boundaries: boundaries.slice(-TURN_BOUNDARIES_KEPT),
+          closed: boundary ? endsTurn : saved?.closed,
           beforeRollback: beforeRollback.length ? beforeRollback : undefined,
           toolHooks: toolHooks.length ? toolHooks : undefined,
           boundaryAt: boundary ? event.at : saved?.boundaryAt,
@@ -678,12 +700,15 @@ export class ClaudeAdapter {
   recordPermissionAnswer(session: SessionRecord, allow: boolean): boolean {
     const pending = this.pendingTools.get(session.id);
     if (!pending) return false;
-    if (allow && this.hasMultiplePendingTools(session.id)) return true;
     const displayed = [...pending].find(([, tool]) => tool.displayed);
     if (!displayed) return pending.size > 0;
     const [id, request] = displayed;
     if (request.ambiguous || request.attentionKind !== 'permission') return true;
-    pending.delete(id);
+    if (allow) {
+      request.answered = true;
+      request.displayed = false;
+    } else pending.delete(id);
+    if (![...pending.values()].some((tool) => !tool.answered)) pending.clear();
     if (!pending.size) this.pendingTools.delete(session.id);
     const turnKey = `turnAt:${session.id}`;
     const saved = savedHooks(this.store.value(turnKey));
@@ -776,12 +801,13 @@ export class ClaudeAdapter {
     recordResolution(results, request, toolId, at);
     this.turnUpdated = true;
     pending.delete(toolId);
-    if (!pending.size) {
+    const tools = [...pending.values()].filter((tool) => !tool.answered);
+    if (!tools.length) {
+      pending.clear();
       this.pendingTools.delete(session.id);
       this.setState(session, 'working');
       return;
     }
-    const tools = [...pending.values()];
     const remaining = tools.find((tool) => tool.displayed) ?? tools.at(-1);
     if (remaining?.attention && this.live(session)) {
       remaining.displayed = true;

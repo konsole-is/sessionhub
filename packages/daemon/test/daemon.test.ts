@@ -2724,6 +2724,20 @@ describe('daemon over its socket', () => {
       },
     );
 
+    it.each(['Stop', 'Interrupt'])(
+      'keeps a live %s closed after a background result and restart',
+      async (event) => {
+        await setConfig({ remindToReport: false });
+        const { hook, messages } = await recover('working', 'claude', [], {}, [
+          { event: 'UserPromptSubmit', at: 100 },
+          { event, at: 200 },
+          { event: 'PostToolUse', at: 300, toolId: 'background' },
+        ]);
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(0);
+      },
+    );
+
     it.each([
       [500, 1],
       [550, 0],
@@ -2955,6 +2969,27 @@ describe('daemon over its socket', () => {
     });
 
     it.each([
+      ['Read', 0],
+      ['Edit', 1],
+    ] as const)(
+      'tracks a standalone permission notice for Edit when replay finishes %s',
+      async (toolId, count) => {
+        const { hook, messages } = await recover(
+          'working',
+          'claude',
+          [
+            ...(toolId === 'Read' ? [{ event: 'PermissionRequest', at: 100, toolId }] : []),
+            { event: 'Notification', at: 200, toolId: 'Edit' },
+            { event: 'PostToolUse', at: 300, toolId },
+          ],
+          { notification_type: 'permission_prompt' },
+        );
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(count);
+      },
+    );
+
+    it.each([
       [200, undefined, 0],
       [200, 'other', 0],
       [200, 'finished', 1],
@@ -3164,12 +3199,13 @@ describe('daemon over its socket', () => {
     );
 
     it.each([
-      [true, true],
-      [false, true],
-      [false, false],
+      [true, true, 'Edit'],
+      [false, true, 'Edit'],
+      [false, true, 'Read'],
+      [false, false, 'Read'],
     ] as const)(
-      'keeps the other approval pending after a desktop answer (anonymous: %s, allow: %s)',
-      async (anonymous, allow) => {
+      'keeps the other approval pending after a desktop answer (anonymous: %s, allow: %s, first result: %s)',
+      async (anonymous, allow, firstResult) => {
         const { session, terminal } = await startSession();
         const send = (event: string, tool_use_id: string) =>
           client.request(
@@ -3191,12 +3227,12 @@ describe('daemon over its socket', () => {
         expect(await answer()).toBe(true);
         expect(await answer()).toBe(false);
         expect(daemon.sessions.get(session.id).state).toBe('needs_you');
-        if (!allow) {
-          await send('PostToolUse', 'Read');
+        await send('PostToolUse', firstResult);
+        if (firstResult === 'Read') {
+          expect(await answer()).toBe(false);
           expect(daemon.sessions.get(session.id).state).toBe('working');
           return;
         }
-        await send('PostToolUse', 'Edit');
         if (anonymous) {
           expect(daemon.sessions.get(session.id).state).toBe('needs_you');
           await send('UserPromptSubmit', 'next');
