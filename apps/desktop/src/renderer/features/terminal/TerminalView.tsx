@@ -337,6 +337,10 @@ export function TerminalView({
   const [artifactId, setArtifactId] = useState<number | null>(null);
   const repositories = useState<RepositorySelection>({ filter: 'all', expanded: [] });
   const choices = useState<Map<string, boolean>>(new Map());
+  const selectRepository = (next: RepositorySelection) => {
+    if (next.filter !== repositories[0].filter && !artifactFocus) setArtifactId(null);
+    repositories[1](next);
+  };
   const remember = useNavigationDetail(
     visible
       ? {
@@ -345,7 +349,7 @@ export function TerminalView({
           phases: [...choices[0]],
           minimized,
           side: sideShown,
-          artifactId: sideShown === 'artifacts' ? artifactId : null,
+          artifactId: sideShown === 'artifacts' || sideShown === 'repositories' ? artifactId : null,
         }
       : null,
     (saved) => {
@@ -359,7 +363,11 @@ export function TerminalView({
       );
     },
   );
-  const switchSide = (side: Side) => {
+  const switchSide = (side: Side, revealRequest = false) => {
+    if (revealRequest && side === 'repositories') {
+      const { filter, expanded } = repositories[0];
+      repositories[1]({ filter, expanded });
+    }
     if (side !== sideShown) {
       remember?.();
       setArtifactId(null);
@@ -675,7 +683,7 @@ export function TerminalView({
   );
   return (
     <PhaseChoices value={choices}>
-      <RepositoryChoices value={repositories}>{workspace}</RepositoryChoices>
+      <RepositoryChoices value={[repositories[0], selectRepository]}>{workspace}</RepositoryChoices>
     </PhaseChoices>
   );
 }

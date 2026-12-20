@@ -2790,6 +2790,7 @@ describe('session repositories', () => {
     expect(screen.getByRole('tab', { name: /Artifacts 2/ })).toContainElement(
       screen.getByRole('img', { name: 'The agent asks you to look' }),
     );
+    await user.click(within(repo).getByRole('button', { name: 'Issues' }));
     await user.click(within(repo).getByRole('button', { name: '1 in Artifacts' }));
     const ordinary = within(screen.getByRole('region', { name: 'Artifacts' }));
     expect(ordinary.getByRole('link', { name: 'Preview' })).toBeVisible();
@@ -3166,6 +3167,36 @@ describe('App phase links', () => {
     await screen.findByRole('heading', { name: /#8/ });
     press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
     await waitFor(() => expect(screen.getByRole('link', { name: /Issue #8/ })).toHaveFocus());
+    expect(screen.getByRole('button', { name: 'Issues', pressed: true })).toBeVisible();
+  });
+
+  it('returns to the previous inline issue link in the same repository panel', async () => {
+    const artifacts = [1, 2].map((id) => ({
+      ...pr,
+      id,
+      kind: 'issue' as const,
+      title: 'Report ' + id,
+      url: 'https://github.com/acme/widgets/issues/' + id,
+      pr: null,
+    }));
+    setup([session()], {
+      'overview.get': () => ({
+        ...withLinks(artifacts.map((a) => ({ kind: 'artifact', artifactId: a.id }))),
+        artifacts,
+      }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Overview' }));
+    await user.click(await screen.findByRole('tab', { name: 'Repositories' }));
+    await user.click(screen.getByRole('button', { name: 'Issues' }));
+    for (const id of [1, 2]) {
+      await user.click(screen.getByRole('link', { name: 'Report ' + id }));
+      await waitFor(() =>
+        expect(screen.getByRole('link', { name: new RegExp('Issue #' + id) })).toHaveFocus(),
+      );
+    }
+    press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Report 2' })).toHaveFocus());
     expect(screen.getByRole('button', { name: 'Issues', pressed: true })).toBeVisible();
   });
 

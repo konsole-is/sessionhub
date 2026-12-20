@@ -55,7 +55,7 @@ export function SideColumn({
   sides: readonly Side[];
   side: Side;
   shellCount: number;
-  onSide: (side: Side) => void;
+  onSide: (side: Side, revealRequest?: boolean) => void;
   /** Opens the Changes tab at the review threads of a pull request. */
   onOpenThreads: (prUrl: string) => void;
   /** False while another tab of the session hides the column. */
@@ -93,7 +93,7 @@ export function SideColumn({
     return artifactIds.length ? { ...asked, artifactIds } : null;
   }
   function switchRequestTab(next: Side) {
-    onSide(next);
+    onSide(next, true);
     bar.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[sides.indexOf(next)]?.focus();
   }
   const gitRequest = requested(gitArtifacts);
