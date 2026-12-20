@@ -7,6 +7,7 @@ import { change, changeFile, changesView, fileContent, thread, workspace } from 
 import { projectStep, projectView, session } from './test/fixtures.ts';
 import { prItem, pullRequestDetail } from './test/git.ts';
 import { renderWithQueries } from './test/render.tsx';
+import { reviewView } from './test/reviews.ts';
 import { findTab } from './features/settings/settingsTestSetup.tsx';
 import {
   defaultConfig,
@@ -2307,6 +2308,22 @@ describe('App phase links', () => {
     },
   );
 
+  it('restores a link after the destination reloads', async () => {
+    const { client } = setup([session({ id: 's1' })], {
+      'overview.get': () => withLinks([{ kind: 'pr', url: prUrl, number: 7 }]),
+      'config.get': () => defaultConfig(),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Overview' }));
+    (await screen.findByRole('link', { name: '#7' })).focus();
+    press({ code: 'Comma', key: ',', ctrlKey: true });
+    await screen.findByRole('heading', { name: 'Settings' });
+    client.removeQueries({ queryKey: ['overview', 's1'] });
+    press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+    const link = await screen.findByRole('link', { name: '#7' });
+    await waitFor(() => expect(link).toHaveFocus());
+  });
+
   it('retraces a linked item and restores the Overview link and scroll', async () => {
     setup([session({ id: 's1' })], {
       'overview.get': () => withLinks([{ kind: 'pr', url: prUrl, number: 7 }]),
@@ -2893,6 +2910,53 @@ describe('session panel visibility and file links', () => {
 describe('App Back', () => {
   const back = { key: 'Backspace', code: 'Backspace', shiftKey: true };
   beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+
+  it('retraces a Git selection made with an arrow', async () => {
+    setup([session()], {
+      'git.get': () => ({
+        items: [prItem(1, { title: 'First fix' }), prItem(2, { title: 'Other fix' })],
+        hosts: [],
+        threads: [],
+      }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Git' }));
+    await user.click(await screen.findByRole('button', { name: /First fix/ }));
+    await user.keyboard('{ArrowDown}');
+    await screen.findByRole('heading', { name: /Other fix/ });
+    press(back);
+    expect(screen.getByRole('heading', { name: /First fix/ })).toBeInTheDocument();
+  });
+
+  it('restores a Review file across sessions and retraces file selection', async () => {
+    setup(
+      [
+        session({ review: { slug: 'acme/api', number: 7, title: 'Renew', author: 'sam' } }),
+        session({ id: 's2', title: 'Other session' }),
+      ],
+      {
+        'reviews.get': () =>
+          reviewView({
+            workspace: workspace({
+              changes: [
+                change([changeFile({ path: 'first.go' }), changeFile({ path: 'second.go' })]),
+              ],
+            }),
+          }),
+        'reviews.readFile': () => ({ content: fileContent }),
+      },
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Review' }));
+    await user.click(await screen.findByRole('button', { name: /second.go/ }));
+    await user.click(screen.getByRole('button', { name: /Other session/ }));
+    press(back);
+    expect(
+      await screen.findByRole('button', { name: /second.go/, current: true }),
+    ).toBeInTheDocument();
+    press(back);
+    expect(screen.getByRole('button', { name: /first.go/, current: true })).toBeInTheDocument();
+  });
 
   it('restores a Git item and its conversation, then retraces the item tab', async () => {
     setup([session({ id: 's1' })], {

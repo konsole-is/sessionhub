@@ -160,6 +160,7 @@ export function GitView({
     const next = step(event, index, shown.length, 'ArrowUp', 'ArrowDown');
     if (next === null) return;
     event.preventDefault();
+    if (shown[next]!.key !== selected?.key) remember?.();
     setSelectedKey(shown[next]!.key);
     focusRow(next);
   };

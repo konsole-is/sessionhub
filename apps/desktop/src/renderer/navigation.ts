@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { dialogOpen } from './components/Dialog.tsx';
 import type { Tab } from './features/session/SessionView.tsx';
 import type { SectionId } from './features/settings/SettingsView.tsx';
 import type { ConversationFilter } from './features/git/conversation.ts';
@@ -30,6 +31,14 @@ type Detail =
       key: string | null;
       filter: GitFilter;
       sessionFilter: string | null;
+    }
+  | {
+      kind: 'review';
+      path: string | null;
+      changedOnly: boolean;
+      mode: ViewMode;
+      testPath: string | null;
+      thread: number | null;
     }
   | { kind: 'settings'; section: SectionId; query: string }
   | {
@@ -66,7 +75,8 @@ function capturePosition() {
 
 type Entry = { route: Route; detail: Detail | null; position: ReturnType<typeof capturePosition> };
 
-function restorePosition({ control, top, left }: Entry['position']) {
+function restorePosition({ control, top, left }: Entry['position'], fallbackAllowed: boolean) {
+  if (dialogOpen()) return true;
   const panel = scroller();
   const target =
     control &&
@@ -82,11 +92,15 @@ function restorePosition({ control, top, left }: Entry['position']) {
     );
   const fallback =
     panel ?? document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
-  (target || fallback)?.focus({ preventScroll: true });
+  if (target || fallbackAllowed) (target || fallback)?.focus({ preventScroll: true });
   if (panel && top !== undefined && left !== undefined) {
     panel.scrollTop = top;
     panel.scrollLeft = left;
   }
+  return (
+    (!control || target) &&
+    (top === undefined || (panel?.scrollTop === top && panel.scrollLeft === left))
+  );
 }
 
 function samePlace(entry: Entry, route: Route, detail: Detail | null) {
@@ -140,6 +154,7 @@ export function useNavigation(route: Route) {
     current.current = route;
   });
   const remember = useCallback(() => {
+    setPosition(null);
     const route = current.current;
     if (route.view === 'session' && !route.sessionId) return;
     const previous = stack.current.at(-1);
@@ -163,7 +178,26 @@ export function useNavigation(route: Route) {
   }, []);
   useEffect(() => {
     pending.current = null;
-    if (position) restorePosition(position);
+    if (!position) return;
+    const controller = new AbortController();
+    const stop = () => controller.abort();
+    const observer = new MutationObserver(() => {
+      if (restorePosition(position, false)) stop();
+    });
+    const timer = window.setTimeout(stop, 2000);
+    const frame = requestAnimationFrame(() => {
+      if (restorePosition(position, true)) stop();
+      else observer.observe(document.body, { childList: true, subtree: true });
+    });
+    for (const event of ['pointerdown', 'keydown', 'wheel', 'touchstart']) {
+      window.addEventListener(event, stop, { capture: true, signal: controller.signal });
+    }
+    controller.signal.addEventListener('abort', () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      window.clearTimeout(timer);
+    });
+    return stop;
   }, [position]);
   const navigation = useMemo(() => ({ remember, register }), [remember, register]);
   return { navigation, remember, back, leaveSettings };
