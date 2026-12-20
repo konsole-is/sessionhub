@@ -3012,6 +3012,24 @@ describe('daemon over its socket', () => {
       },
     );
 
+    it.each([
+      { event: 'PreToolUse', toolName: 'Read', count: 0 },
+      { event: 'PreToolUse', toolName: 'Bash', toolId: 'other', count: 0 },
+      { event: 'PostToolUse', toolName: 'Read', toolId: 'other', count: 0 },
+      { event: 'PostToolUse', toolName: 'Bash', toolId: 'other', count: 0 },
+      { event: 'PostToolUse', toolName: 'Bash', count: 1 },
+    ])(
+      'sends $count continuations for a single anonymous Bash approval after $event $toolName $toolId',
+      async ({ count, ...activity }) => {
+        const { hook, messages } = await recover('working', 'claude', [], {}, [
+          { event: 'PermissionRequest', at: 100, toolName: 'Bash' },
+          { ...activity, at: 200 },
+        ]);
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(count);
+      },
+    );
+
     it.each(['PreToolUse', 'PostToolUse'])(
       'keeps ambiguous approvals pending after unrelated %s',
       async (event) => {

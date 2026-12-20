@@ -524,7 +524,9 @@ export class ClaudeAdapter {
         // AskUserQuestion waits for the owner's answer, so the session does not work.
         if (question) {
           this.requestTool(session, toolId, event, requestKey, question, null);
-        } else if (this.canResumeOnActivity(session.id)) this.setState(session, 'working');
+        } else if (this.canResumeOnToolStart(session.id, toolId, payload.tool_name)) {
+          this.setState(session, 'working');
+        }
         break;
       }
       case 'PostToolUse': {
@@ -723,11 +725,6 @@ export class ClaudeAdapter {
     return pending.size > 0;
   }
 
-  private hasMultiplePendingTools(sessionId: string): boolean {
-    const pending = this.pendingTools.get(sessionId);
-    return !!pending && (pending.size > 1 || [...pending.values()].some((tool) => tool.ambiguous));
-  }
-
   private requestTool(
     session: SessionRecord,
     toolId: string | null,
@@ -759,12 +756,16 @@ export class ClaudeAdapter {
     this.needsYou(session, attention, event.at, attentionKind);
   }
 
-  private canResumeOnActivity(sessionId: string): boolean {
+  private canResumeOnToolStart(
+    sessionId: string,
+    toolId: string | null,
+    toolName: string | undefined,
+  ): boolean {
+    if (this.recovering) return false;
     const pending = this.pendingTools.get(sessionId);
-    return (
-      !this.recovering &&
-      (!pending || (pending.has(null) && !this.hasMultiplePendingTools(sessionId)))
-    );
+    if (!pending) return true;
+    const request = pending.get(null);
+    return !toolId && !toolName && pending.size === 1 && !!request && !request.ambiguous;
   }
 
   private finishTool(
@@ -775,9 +776,8 @@ export class ClaudeAdapter {
     questionId: string | null,
     results: Map<string, number>,
   ): void {
-    const question = toolName === 'AskUserQuestion';
     const pending = this.pendingTools.get(session.id);
-    if (!pending || (!question && this.canResumeOnActivity(session.id) && !pending.has(toolId))) {
+    if (!pending) {
       if (!this.recovering) this.setState(session, 'working');
       return;
     }
