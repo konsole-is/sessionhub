@@ -2122,6 +2122,28 @@ describe('App review alerts', () => {
     expect(alerts.mark).not.toHaveBeenCalled();
   });
 
+  it('keeps the chosen Git tab when a notification is waiting for Git data', async () => {
+    const git = { items: [withReply], hosts: [], threads: [] };
+    const refresh = Promise.withResolvers<GitView>();
+    let initial = true;
+    const { alerts, client } = setup([session({ id: 's1' })], {
+      'git.get': () => (initial ? git : refresh.promise),
+    });
+    await userEvent.click(await screen.findByRole('tab', { name: 'Git' }));
+    const commits = await screen.findByRole('tab', { name: 'Commits' });
+    initial = false;
+    const loading = client.invalidateQueries({ queryKey: keys.git('s1') });
+    act(() => alerts.open(source, 'pending'));
+    await userEvent.click(commits);
+    await act(async () => {
+      refresh.resolve(git);
+      await loading;
+    });
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(commits).toHaveAttribute('aria-selected', 'true');
+    expect(alerts.mark).not.toHaveBeenCalled();
+  });
+
   it('does not replay a failed notification after leaving Settings', async () => {
     const { alerts } = setup([session({ id: 's1' })], {
       'git.get': () => ({ items: [prItem(5), prItem(7)], hosts: [], threads: [] }),

@@ -56,6 +56,10 @@ export function GitView({
   const setSelectedKey = (key: string) => setSelection({ key });
   const selectedKey = selection?.key;
   const activeTarget = selection?.target === target ? target : null;
+  const cancelPendingTarget =
+    activeTarget?.entry && selectedKey && (isFetching || error)
+      ? () => setSelectedKey(selectedKey)
+      : undefined;
   // The item that is open although the owner chose none. It stays open when it leaves the filter.
   const [openedKey, setOpenedKey] = useState<string | null>(null);
   const [targeted, setTargeted] = useState<number | null>(null);
@@ -152,6 +156,8 @@ export function GitView({
   return (
     <div
       ref={layout}
+      onClickCapture={cancelPendingTarget}
+      onKeyDownCapture={cancelPendingTarget}
       className={styles.layout}
       style={{ gridTemplateColumns: `${width}px auto minmax(0, 1fr)` }}
     >
