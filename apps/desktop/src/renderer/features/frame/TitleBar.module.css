@@ -17,6 +17,7 @@
 }
 
 .name {
+  margin-right: auto;
   color: var(--text-muted);
   font-size: var(--text-sm);
   font-weight: 600;
@@ -25,7 +26,6 @@
 .buttons {
   display: flex;
   gap: 2px;
-  margin-left: auto;
   -webkit-app-region: no-drag;
 }
 

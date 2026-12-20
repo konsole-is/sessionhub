@@ -73,6 +73,8 @@ export function installBridge(handlers: Handlers = {}) {
     onShowSession: () => () => {},
     speech: speech.speech,
     alerts: {
+      onInbox: () => () => {},
+      mark: () => {},
       setShownSession: alerts.setShownSession,
       onOpen: (listener: (alert: GitAlert) => void) => {
         alerts.listeners.add(listener);

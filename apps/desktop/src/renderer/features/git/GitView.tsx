@@ -239,7 +239,11 @@ export function GitView({
         data-part
         data-part-self
       >
-        {selected ? (
+        {view && target?.entry && selectedKey === targetKey && selected?.key !== targetKey ? (
+          <p role="status" className={styles.empty}>
+            This pull request or issue is unavailable.
+          </p>
+        ) : selected ? (
           <GitItem
             key={selected.key}
             item={selected}

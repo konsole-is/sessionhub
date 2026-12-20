@@ -85,6 +85,8 @@ export function installStoryBridge({
       requestMicrophone: async () => true,
     },
     alerts: {
+      onInbox: () => () => {},
+      mark: () => {},
       setShownSession: () => {},
       onOpen: none,
       onPlaySound: none,

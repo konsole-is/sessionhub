@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Project, Session } from '@sessionhub/protocol';
+import type { NoticeSource } from '../shared/bridge.ts';
 import { bridge, request } from './api/bridge.ts';
 import { useProjects, useSessions } from './api/queries.ts';
 import { useKeyedAction } from './api/useAction.ts';
@@ -41,6 +42,7 @@ import { useShortcuts } from './keys/useShortcuts.ts';
 import { platform } from './platform.ts';
 import { appShortcut, focusKey, isTerminal, isTextField, stepSession } from './shortcuts.ts';
 import styles from './App.module.css';
+import { Notifications } from './features/alerts/Notifications.tsx';
 import { playAlertSound } from './features/alerts/sounds.ts';
 import type { GitTarget } from './features/git/target.ts';
 import { dialogOpen } from './components/Dialog.tsx';
@@ -226,20 +228,25 @@ export function App() {
 
   useEffect(() => bridge().onShowSession(select), []);
   useEffect(() => bridge().alerts.onPlaySound(playAlertSound), []);
-  useEffect(
-    () =>
-      bridge().alerts.onOpen((alert) => {
-        select(alert.sessionId);
-        setTab('git');
-        setGitTarget({
-          sessionId: alert.sessionId,
-          key: alert.key,
-          entry: alert.entry,
-          nonce: Date.now(),
-        });
-      }),
-    [],
+  const [missing, setMissing] = useState(false);
+  const visit = useCallback(
+    (source: NoticeSource) => {
+      const available = sessions.some((s) => s.id === source.sessionId && s.state !== 'archived');
+      setMissing(!available);
+      if (!available) return;
+      setView('session');
+      setSelectedId(source.sessionId);
+      setTab('git');
+      setGitTarget({
+        sessionId: source.sessionId,
+        key: source.key,
+        entry: source.entry,
+        nonce: Date.now(),
+      });
+    },
+    [sessions],
   );
+  useEffect(() => bridge().alerts.onOpen((alert) => visit({ ...alert, kind: 'git' })), [visit]);
 
   const zones = useZoneRegistry();
   // A terminal zone in a hidden tab gets the focus once its tab shows.
@@ -478,7 +485,17 @@ export function App() {
     <FocusZonesProvider value={zones}>
       <SpeechContext value={speech}>
         <div className={styles.app}>
-          <TitleBar />
+          <TitleBar>
+            <Notifications visit={visit} />
+          </TitleBar>
+          {missing && (
+            <div role="status" className={styles.connection}>
+              This session is unavailable.{' '}
+              <button className={styles.link} onClick={() => setMissing(false)}>
+                Dismiss
+              </button>
+            </div>
+          )}
           {connection.state !== 'connected' && (
             <div className={styles.connection} role="status">
               {connection.state === 'connecting'

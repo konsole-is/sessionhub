@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { bridge } from '../../api/bridge.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { platform, type Platform } from '../../platform.ts';
@@ -14,12 +14,13 @@ export function useMaximized(): boolean {
 /**
  * The title bar of the main window, which drags the window. On Linux and Windows it has
  * the minimize, maximize and close buttons. On macOS the system draws its traffic lights
- * at its left end, and the bar draws no buttons.
+ * at its left end, and the bar omits window controls.
  */
-export function TitleBar({ on = platform }: { on?: Platform }) {
+export function TitleBar({ on = platform, children }: { children?: ReactNode; on?: Platform }) {
   return (
     <header className={on === 'mac' ? `${styles.bar} ${styles.mac}` : styles.bar}>
       <span className={styles.name}>sessionhub</span>
+      {children}
       {on !== 'mac' && <WindowButtons />}
     </header>
   );

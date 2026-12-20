@@ -16,6 +16,7 @@ import {
   type IpcMainInvokeEvent,
 } from 'electron';
 import { RpcError, speechModelIds, type GitAlert, type SpeechModelId } from '@sessionhub/protocol';
+import { Inbox } from './inbox.ts';
 import { presentAlert } from './alerts.ts';
 import { resolvePaths, type CliCommand } from '@sessionhub/protocol/node';
 import { channels } from '../shared/bridge.ts';
@@ -176,7 +177,12 @@ let shownSession: string | null = null;
 const notifications = new Set<Notification>();
 
 /** Shows a review alert of the daemon as a desktop notification, as the settings say. */
-async function showAlert(connection: DaemonConnection, alert: GitAlert): Promise<void> {
+async function showAlert(
+  connection: DaemonConnection,
+  alert: GitAlert,
+  inbox: Inbox,
+): Promise<void> {
+  const id = inbox.receive(alert);
   await presentAlert(alert, {
     settings: async () => {
       const config = await connection.request('config.get', {}, 0).catch(() => null);
@@ -201,7 +207,10 @@ async function showAlert(connection: DaemonConnection, alert: GitAlert): Promise
       const window = mainWindow ?? panelWindow;
       if (window && !window.isDestroyed()) window.webContents.send(channels.alertPlaySound, sound);
     },
-    open: (shown) => showMain().webContents.send(channels.alertOpen, shown),
+    open: (shown) => {
+      inbox.mark([id], true);
+      showMain().webContents.send(channels.alertOpen, shown);
+    },
   });
 }
 
@@ -256,7 +265,7 @@ function registerSpeech(speech: SpeechService): void {
   );
 }
 
-function registerIpc(connection: DaemonConnection): void {
+function registerIpc(connection: DaemonConnection, inbox: Inbox): void {
   handle(channels.request, async (event, method: unknown, params: unknown) => {
     try {
       checkRendererMethod(method);
@@ -341,6 +350,19 @@ function registerIpc(connection: DaemonConnection): void {
     channels.windowIsMaximized,
     (event) => BrowserWindow.fromWebContents(event.sender)?.isMaximized() ?? false,
   );
+  ipcMain.on(channels.inbox, (event) => {
+    if (event.sender === mainWindow?.webContents && isAppPage(event.sender.getURL()))
+      event.reply(channels.inbox, inbox.list());
+  });
+  ipcMain.on(channels.mark, (event, ids, read) => {
+    if (
+      event.sender === mainWindow?.webContents &&
+      isAppPage(event.sender.getURL()) &&
+      Array.isArray(ids) &&
+      typeof read === 'boolean'
+    )
+      inbox.mark(ids, read);
+  });
   ipcMain.on(channels.alertShownSession, (event, sessionId: string | null) => {
     if (isAppPage(event.sender.getURL()) && mainWindow && event.sender === mainWindow.webContents)
       shownSession = sessionId;
@@ -397,12 +419,15 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
     );
     session.defaultSession.setDevicePermissionHandler(() => false);
     installMenu();
-    registerIpc(connection);
+    const inbox = new Inbox(join(app.getPath('userData'), 'notifications.json'), (items) =>
+      mainWindow?.webContents.send(channels.inbox, items),
+    );
+    registerIpc(connection, inbox);
     registerSpeech(speech);
     connection.on('state', (state) => broadcast(channels.connection, state));
     connection.on('notification', (name, params) => {
       broadcast(channels.notification, name, params);
-      if (name === 'git.alert') void showAlert(connection, params as GitAlert);
+      if (name === 'git.alert') void showAlert(connection, params as GitAlert, inbox);
     });
     connection.connect();
     showMain();

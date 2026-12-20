@@ -12,7 +12,7 @@ import { AutoFixNote, SessionChat, askedThread } from './SessionChat.tsx';
 import { Conversation } from './Conversation.tsx';
 import { CountBadge } from './CountBadge.tsx';
 import { conversationEntryId, type GitTarget } from './target.ts';
-import type { ConversationFilter } from './conversation.ts';
+import { conversation, type ConversationFilter } from './conversation.ts';
 import {
   actionRows,
   banner,
@@ -83,6 +83,13 @@ export function GitItem({
     setChosen(next);
   };
   const tab = tabs.includes(chosen) ? chosen : 'summary';
+  const targetEntry = target?.entry;
+  const missing =
+    targetEntry &&
+    (targetEntry.kind === 'conflict'
+      ? chosen === 'conflicts' && !tabs.includes('conflicts')
+      : chosen === 'conversation' &&
+        !conversation(item).some((e) => e.id === conversationEntryId(targetEntry)));
   const notice = banner(item);
   const state = itemState(item);
   const links = item.pullRequest?.issues ?? [];
@@ -104,6 +111,11 @@ export function GitItem({
 
   return (
     <article ref={root} className={styles.item}>
+      {missing && (
+        <p role="status" className={styles.banner}>
+          This entry is no longer available.
+        </p>
+      )}
       {notice && (
         <p className={styles.banner} data-tone={notice.tone} role="status">
           {notice.text}
