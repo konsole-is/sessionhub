@@ -220,6 +220,16 @@ export function useNavigation(route: Route) {
   );
   const leaveSettings = useCallback(() => {
     while (stack.current.at(-1)?.route.view === 'settings') stack.current.pop();
+    const origin = stack.current.at(-1);
+    if (
+      origin?.route.view === 'session' &&
+      origin.route.sessionId === current.current.sessionId &&
+      origin.route.visibleTab === current.current.visibleTab
+    ) {
+      stack.current.pop();
+      pending.current = origin.detail;
+      setPosition(origin.position);
+    }
   }, []);
   const back = useCallback((valid: (route: Route) => boolean) => {
     while (stack.current.length) {

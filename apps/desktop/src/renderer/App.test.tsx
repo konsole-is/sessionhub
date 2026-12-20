@@ -3852,3 +3852,47 @@ describe('Back in filtered views', () => {
     expect(toggles[1]).toHaveAttribute('aria-expanded', 'false');
   });
 });
+
+describe('Back after closing Settings', () => {
+  beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+  const back = { code: 'Backspace', key: 'Backspace', shiftKey: true };
+  it('consumes the Changes entry when the Settings button returns there', async () => {
+    setup([session()], {
+      'changes.get': () => changesView(),
+      'config.get': () => defaultConfig(),
+      'files.read': () => ({ content: fileContent }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+    await screen.findByRole('button', { name: 'Whole file' });
+    press({ code: 'Comma', key: ',', ctrlKey: true });
+    await user.click(await screen.findByRole('button', { name: 'Back to the session' }));
+    await user.click(await screen.findByRole('button', { name: 'Whole file' }));
+    press(back);
+    expect(screen.getByRole('tab', { name: 'Terminal', selected: true })).toBeInTheDocument();
+  });
+  it('reveals the focused generated file when returning to Changes', async () => {
+    setup([session()], {
+      'changes.get': () =>
+        changesView({
+          workspaces: [
+            workspace({
+              changes: [
+                change([changeFile(), changeFile({ path: 'generated.go', role: 'generated' })]),
+              ],
+            }),
+          ],
+        }),
+      'config.get': () => defaultConfig(),
+      'files.read': () => ({ content: fileContent }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+    await user.click(await screen.findByRole('button', { name: /generated or mechanical/ }));
+    await user.click(await screen.findByRole('button', { name: /generated.go/ }));
+    press({ code: 'Comma', key: ',', ctrlKey: true });
+    await screen.findByRole('button', { name: 'Back to the session' });
+    press(back);
+    await waitFor(() => expect(screen.getByRole('button', { name: /generated.go/ })).toHaveFocus());
+  });
+});
