@@ -2200,6 +2200,29 @@ describe('App review alerts', () => {
     await waitFor(() => expect(alerts.mark).toHaveBeenCalledWith(['loading'], true));
   });
 
+  it('keeps focus in the inbox while a previous alert loads', async () => {
+    const git = Promise.withResolvers<GitView>();
+    const { alerts, client } = setup([session({ id: 's1' })], {
+      'git.get': () => git.promise,
+    });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    act(() => alerts.open(source, 'loading'));
+    await waitFor(() => expect(client.isFetching({ queryKey: keys.git('s1') })).toBe(1));
+    const inbox = document.querySelector<HTMLElement>('[popover][aria-label="Notifications"]')!;
+    inbox.style.display = 'block';
+    const toggle = (newState: string) =>
+      fireEvent(inbox, Object.assign(new Event('beforetoggle'), { newState }));
+    toggle('open');
+    const close = screen.getByRole('button', { name: 'Close notifications' });
+    close.focus();
+    await act(async () => git.resolve({ items: [withReply], hosts: [], threads: [] }));
+    await screen.findByText(reply.body);
+    expect(close).toHaveFocus();
+    expect(alerts.mark).not.toHaveBeenCalled();
+    toggle('closed');
+    await waitFor(() => expect(alerts.mark).toHaveBeenCalledWith(['loading'], true));
+  });
+
   it('does not replay a failed notification after leaving Settings', async () => {
     const { alerts } = setup([session({ id: 's1' })], {
       'git.get': () => ({ items: [prItem(5), prItem(7)], hosts: [], threads: [] }),

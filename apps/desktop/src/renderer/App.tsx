@@ -44,7 +44,7 @@ import { appShortcut, focusKey, isTerminal, isTextField, stepSession } from './s
 import styles from './App.module.css';
 import { playAlertSound } from './features/alerts/sounds.ts';
 import type { GitTarget } from './features/git/target.ts';
-import { afterDialogs, dialogOpen } from './components/Dialog.tsx';
+import { afterDialogs, dialogOrInboxOpen } from './components/Dialog.tsx';
 
 const LAST_SESSION = 'sessionhub.lastSession';
 const noSessions: Session[] = [];
@@ -84,10 +84,6 @@ function closeShell(zones: ZoneRegistry) {
       : shellZone(zones.shellRowCount(), zones.lastShellRow());
   // Through the Close button, so a failure shows in the row.
   if (zone) zones.elementOf(zone)?.querySelector<HTMLButtonElement>('[data-close-shell]')?.click();
-}
-
-function shortcutsBlocked() {
-  return dialogOpen() || Boolean(document.querySelector('[data-inbox-open]'));
 }
 
 export function App() {
@@ -225,7 +221,7 @@ export function App() {
     active: order,
     // The project view shows no session, so Ctrl+Tab can open the one that was open before.
     current: view === 'project' ? null : openId,
-    enabled: () => !shortcutsBlocked(),
+    enabled: () => !dialogOrInboxOpen(),
     onOpen: select,
   });
 
@@ -354,7 +350,7 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       // A dialog takes the keyboard while it is open, and so does a shortcut being recorded.
-      if (shortcutsBlocked()) return;
+      if (dialogOrInboxOpen()) return;
       if (event.target instanceof Element && event.target.closest('[data-key-recorder]')) return;
       const input = {
         key: event.key,
@@ -460,7 +456,7 @@ export function App() {
     // that used it can prevent it.
     const onEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
-      if (shortcutsBlocked() || isTerminal(event.target)) return;
+      if (dialogOrInboxOpen() || isTerminal(event.target)) return;
       if (isTextField(event.target)) {
         if (view === 'session' && event.target === document.activeElement) {
           (event.target as HTMLElement).blur();

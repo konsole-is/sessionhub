@@ -22,13 +22,17 @@ const focusable =
 /** True while a modal dialog is open, which owns the keys that a page uses as shortcuts. */
 export const dialogOpen = () => !!document.querySelector('[role="dialog"][aria-modal="true"]');
 
-export function afterDialogs(action: () => void) {
-  if (!dialogOpen()) {
+export function dialogOrInboxOpen() {
+  return dialogOpen() || Boolean(document.querySelector('[data-inbox-open]'));
+}
+
+export function afterDialogs(action: () => void, blocked = dialogOrInboxOpen) {
+  if (!blocked()) {
     action();
     return;
   }
   const observer = new MutationObserver(() => {
-    if (dialogOpen()) return;
+    if (blocked()) return;
     observer.disconnect();
     action();
   });

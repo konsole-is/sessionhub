@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { bridge } from '../../api/bridge.ts';
-import { afterDialogs } from '../../components/Dialog.tsx';
+import { afterDialogs, dialogOpen } from '../../components/Dialog.tsx';
 import { IconButton } from '../../components/Button.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { clock, when } from '../../components/format.ts';
@@ -43,7 +43,7 @@ export function Notifications({ floating = false }: { floating?: boolean }) {
       setItems(items);
       if (show) {
         cancel?.();
-        cancel = afterDialogs(showInbox);
+        cancel = afterDialogs(showInbox, dialogOpen);
       }
     });
     return () => {
