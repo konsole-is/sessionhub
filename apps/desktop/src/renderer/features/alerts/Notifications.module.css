@@ -99,7 +99,6 @@
 }
 .list {
   overflow: auto;
-  scrollbar-width: thin;
   padding-bottom: 6px;
   overscroll-behavior: contain;
 }
