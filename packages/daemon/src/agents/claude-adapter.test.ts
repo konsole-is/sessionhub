@@ -20,8 +20,7 @@ import { codexLaunchPrompt } from './codex-events.ts';
 import { ClaudeAdapter, collectTranscriptReplies } from './claude-adapter.ts';
 import { TurnReports } from './turn-reports.ts';
 
-function setup() {
-  const store = memoryStore();
+function setup(store = memoryStore()) {
   const agent = { running: true };
   const adapter = new ClaudeAdapter({
     store,
@@ -505,6 +504,35 @@ describe('ClaudeAdapter', () => {
       state: 'idle',
       outside: false,
     });
+  });
+
+  it('bounds saved tool history while retaining pending approvals and recent results', () => {
+    const { store, adapter } = setup();
+    store.insertSession(sessionRecord({ id: 'hosted' }));
+    const env = { sessionEnv: 'hosted', at: 1000 };
+    adapter.handle(hook('UserPromptSubmit', {}, env));
+    const batch = (start: number) => {
+      for (let at = start; at < start + 300; at++)
+        adapter.handle(hook('PostToolUse', { tool_use_id: String(at) }, { ...env, at }));
+      return store.value('turnAt:hosted')!.length;
+    };
+    const size = batch(1100);
+    expect(batch(1400)).toBeLessThanOrEqual(size);
+    adapter.handle(hook('PermissionRequest', { tool_use_id: 'pending' }, { ...env, at: 1700 }));
+    batch(1800);
+    const restarted = setup(store).adapter;
+    restarted.handle(
+      hook('PermissionRequest', { tool_use_id: '2099' }, { ...env, at: 2098 }),
+      true,
+      true,
+    );
+    expect(store.getSession('hosted')!.state).toBe('needs_you');
+    restarted.handle(
+      hook('PostToolUse', { tool_use_id: 'pending' }, { ...env, at: 2100 }),
+      true,
+      true,
+    );
+    expect(store.getSession('hosted')!.state).toBe('working');
   });
 
   it('moves through working, needs you and idle as the turn goes on', () => {

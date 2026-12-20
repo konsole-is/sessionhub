@@ -53,6 +53,7 @@ interface PendingTool {
 }
 
 const TURN_BOUNDARIES_KEPT = 1000;
+const TOOL_HISTORY_KEPT = 256;
 
 interface SavedHooks {
   at: number;
@@ -65,6 +66,16 @@ interface SavedHooks {
   noticeAt?: number;
   results?: [string, number][];
   pending?: [string | null, PendingTool][];
+}
+
+function encodeHooks(saved: SavedHooks): string {
+  return JSON.stringify({
+    ...saved,
+    ids: saved.ids.slice(-TOOL_HISTORY_KEPT),
+    toolHooks: saved.toolHooks?.slice(-TOOL_HISTORY_KEPT),
+    results: saved.results?.slice(-TOOL_HISTORY_KEPT),
+    beforeRollback: saved.beforeRollback?.slice(-TOOL_HISTORY_KEPT),
+  });
 }
 
 function recordResolution(
@@ -461,7 +472,7 @@ export class ClaudeAdapter {
         if (saved.pending?.length || (saved.noticeAt ?? -Infinity) >= event.at) {
           this.store.setValue(
             turnKey,
-            JSON.stringify({ ...saved, boundaryAt: event.at, closed: false }),
+            encodeHooks({ ...saved, boundaryAt: event.at, closed: false }),
           );
           return null;
         }
@@ -476,7 +487,7 @@ export class ClaudeAdapter {
         this.finishTool(session, toolId, payload.tool_name, event.at, questionId, results);
         saved.pending = [...pending];
       }
-      this.store.setValue(turnKey, JSON.stringify({ ...saved, results: [...results] }));
+      this.store.setValue(turnKey, encodeHooks({ ...saved, results: [...results] }));
       this.collectArtifacts(session, payload, event.at);
       return this.store.getSession(session.id);
     }
@@ -656,11 +667,11 @@ export class ClaudeAdapter {
         saved?.beforeRollback?.filter(([time]) => !boundary || time >= event.at) ?? [];
       let toolHooks = saved?.toolHooks ?? [];
       if (saved && at < saved.at) {
-        beforeRollback.push([saved.at, saved.ids]);
         for (const [time, id] of toolHooks) {
           if (time >= at && (time !== saved.at || !saved.ids.includes(id)))
             beforeRollback.push([time, [id]]);
         }
+        for (const id of saved.ids) beforeRollback.push([saved.at, [id]]);
         toolHooks = [];
         if (saved.boundaryAt !== undefined) saved.boundaryAt = Math.min(saved.boundaryAt, at);
         if (saved.noticeAt !== undefined) saved.noticeAt = Math.min(saved.noticeAt, at);
@@ -670,7 +681,7 @@ export class ClaudeAdapter {
       if (request || event.event === 'PostToolUse') toolHooks.push([event.at, hookId]);
       this.store.setValue(
         turnKey,
-        JSON.stringify({
+        encodeHooks({
           at,
           ids,
           boundaries: boundaries.slice(-TURN_BOUNDARIES_KEPT),
@@ -692,7 +703,7 @@ export class ClaudeAdapter {
         }),
       );
     } else if (saved && !this.stale && event.event === 'PostToolUse' && toolId) {
-      this.store.setValue(turnKey, JSON.stringify({ ...saved, results: [...results] }));
+      this.store.setValue(turnKey, encodeHooks({ ...saved, results: [...results] }));
     }
     this.notifier.changed('sessions');
     overviewChanged(this.notifier, this.store, session.id);
@@ -719,7 +730,7 @@ export class ClaudeAdapter {
       recordResolution(results, request, id, Math.max(request.at, Date.now()));
       this.store.setValue(
         turnKey,
-        JSON.stringify({ ...saved, pending: [...pending], results: [...results] }),
+        encodeHooks({ ...saved, pending: [...pending], results: [...results] }),
       );
     }
     return pending.size > 0;
