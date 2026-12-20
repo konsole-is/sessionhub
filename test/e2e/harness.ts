@@ -27,8 +27,7 @@ import {
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const daemonBin = join(root, 'packages/daemon/bin/sessionhubd.js');
 const cliBin = join(root, 'packages/cli/bin/sessionhub.js');
-/** The hook must run under the session’s terminal shell to reach the hosted agent. */
-const scriptAgent = join(root, 'test/e2e/project-agent.mjs');
+const fakeAgent = join(root, 'packages/daemon/test/fixtures/fake-agent.mjs');
 /** Where a failed flow, or a daemon that did not start, leaves its daemon log for CI to upload. */
 export const FAILED_LOGS = join(root, 'test-results', 'e2e');
 
@@ -97,7 +96,7 @@ function windowsEnv(home: string): Record<string, string> {
 }
 
 /** A real daemon process on a temporary state folder, and a client on its socket. */
-export async function startTestDaemon(): Promise<TestDaemon> {
+export async function startTestDaemon(scriptAgent = fakeAgent): Promise<TestDaemon> {
   // Match the daemon's path, including Windows short names and macOS symlinks.
   const folder = mkdtempSync(join(tmpdir(), 'e2e-'));
   const home = process.platform === 'win32' ? realpathSync.native(folder) : realpathSync(folder);
@@ -276,7 +275,7 @@ export async function startScriptSession(
     if (!agent) return false;
     const screen = await daemon.client.request('terminals.attach', { terminalId: agent.id });
     await daemon.client.request('terminals.detach', { terminalId: agent.id });
-    return screen.buffer.includes('project agent ready');
+    return screen.buffer.includes('fake agent ready');
   }, 'the script agent did not start');
   return session;
 }

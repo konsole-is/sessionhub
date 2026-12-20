@@ -6,7 +6,7 @@ import { fileURLToPath, URL } from 'node:url';
 
 const cli = fileURLToPath(new URL('../../packages/cli/bin/sessionhub.js', import.meta.url));
 const lines = createInterface({ input: process.stdin });
-console.log('project agent ready');
+console.log('fake agent ready');
 lines.on('line', (line) => {
   const request = /^tool (\d+) (.+)$/.exec(line);
   if (!request) return;
