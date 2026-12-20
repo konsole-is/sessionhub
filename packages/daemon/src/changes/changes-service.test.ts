@@ -412,9 +412,10 @@ describe('ChangesService.readFile', () => {
     const { dir } = repo();
     writeFileSync(join(dir, 'big.txt'), 'x'.repeat(9 * 1024 * 1024));
     const { changes, session } = service(dir);
-    await expect(changes.readFile(session, dir, 'big.txt')).rejects.toThrow(
-      'big.txt is too large to show',
-    );
+    await expect(changes.readFile(session, dir, 'big.txt')).rejects.toMatchObject({
+      code: 'too_large',
+      message: 'big.txt is too large to show',
+    });
   });
 
   it('reads a symlink that points to a file in the folder', async () => {

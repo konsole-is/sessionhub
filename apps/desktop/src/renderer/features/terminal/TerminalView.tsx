@@ -18,6 +18,9 @@ import { dialogOpen } from '../../components/Dialog.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { useFocusZone, useZones } from '../../keys/FocusZones.tsx';
+import { useParts } from '../../keys/useParts.ts';
+import { Overview } from '../overview/Overview.tsx';
+import type { ArtifactFocus } from '../overview/Artifacts.tsx';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { isTextField, shellTabStep } from '../../shortcuts.ts';
 import { newerAlike, type MessageJump } from '../overview/Activity.tsx';
@@ -206,14 +209,14 @@ interface Jump {
 
 /** What the window asks of the column right of the agent terminal. */
 export interface SideActions {
-  /** Shows the side of the next tab. Nothing when the column does not show. */
+  /** Restores the column and shows its next tab. */
   showNext(): void;
 }
 
 /**
- * The agent terminal of a session, with a column to its right that shows one side at a time:
+ * Terminal and Overview share one column to their right. It shows one side at a time,
  * the phases of the session, with the project plan for a session in a project, its artifacts,
- * its activity, or its shells, stacked in rows. The parent keeps the placement of the shells
+ * its activity, worktrees or its shells, stacked in rows. The parent keeps the placement of the shells
  * and the side that the owner chose, so they stay when the session view closes. onPlacement
  * and onSide get each new one. A shell that opens shows the shells. A request of the agent to
  * look at artifacts shows the artifacts once. The side stays while the focus is in the column or
@@ -231,6 +234,9 @@ export function TerminalView({
   onOpenGitItem,
   onOpenFile,
   visible = true,
+  minimized = false,
+  onRestore,
+  overviewPanel,
   promptsOpen = false,
   onPrompts,
   onOpenPromptSettings,
@@ -254,6 +260,10 @@ export function TerminalView({
   onOpenFile?: (path: string, line?: number) => void;
   /** False while another tab of the session hides the view. */
   visible?: boolean;
+  minimized?: boolean;
+  onRestore?: () => void;
+  /** When set, Overview takes the place of the agent terminal. */
+  overviewPanel?: { onShowSession: (id: string) => void; onShowTerminal: () => void };
   /** Whether the prompt bar under the agent terminal is open. */
   promptsOpen?: boolean;
   /**
@@ -297,24 +307,30 @@ export function TerminalView({
   const phases = overview.data?.status?.phases ?? [];
   // A failed read of the overview counts as no phases, so the shells show as before.
   const phasesKnown = overview.isSuccess || overview.isError;
-  // A session in a project has the project plan to show, also before it reports phases. The
-  // column waits for the overview, so that the plan knows if the session has phases.
+  // A project session can show its plan even before it reports phases.
   const hasPhases = phases.length > 0 || (Boolean(session.projectId) && phasesKnown);
-  // Until the list of terminals loads, the column does not show.
-  const sides = listed
-    ? sidesOf({
-        phases: hasPhases,
-        artifacts: overview.data?.artifacts.length ?? 0,
-        shells: shells.length,
-      })
-    : [];
+  const sides = sidesOf({
+    phases: hasPhases,
+    artifacts: overview.data?.artifacts.length ?? 0,
+    shells: shells.length,
+  });
   const sideShown = shownSide(choice?.side ?? null, sides);
   const asked = overview.data?.artifactRequest?.id;
   // Until the overview loads, the request that was open before the view closed stays known.
   const opened = asked ?? choice?.request ?? null;
   const choose = useCallback((side: Side) => onSide({ side, request: opened }), [onSide, opened]);
+  const [artifactFocus, setArtifactFocus] = useState<ArtifactFocus | null>(null);
+  const showArtifact = useCallback(
+    (id: number) => {
+      onRestore?.();
+      choose('artifacts');
+      setArtifactFocus({ id, nonce: Date.now() });
+    },
+    [choose, onRestore],
+  );
   useImperativeHandle(sideActions, () => ({
     showNext: () => {
+      onRestore?.();
       if (sideShown) choose(nextSide(sideShown, sides));
     },
   }));
@@ -324,18 +340,18 @@ export function TerminalView({
     if (!listed) return;
     const before = shellCount.current;
     shellCount.current = shells.length;
-    if (before !== null && shells.length > before) choose('shells');
-  }, [listed, shells.length, choose]);
+    if (!minimized && before !== null && shells.length > before) choose('shells');
+  }, [listed, shells.length, choose, minimized]);
 
+  const layout = useRef<HTMLDivElement>(null);
   const zones = useZones();
   useEffect(() => {
     if (!sideShown || asked === undefined || asked === choice?.request) return;
-    const from = zones?.zoneOf(document.activeElement)?.kind;
-    // To hide a shell that the owner types in would take the focus from it. An open dialog gives
-    // the focus back when it closes, and the shell must still show then.
-    const inColumn = from === 'shell' || from === 'shellBar' || from === 'sideBody';
-    choose(inColumn || (visible && dialogOpen()) ? sideShown : 'artifacts');
-  }, [sideShown, asked, choice?.request, choose, zones, visible]);
+    const inColumn = layout.current
+      ?.querySelector('[data-session-side]')
+      ?.contains(document.activeElement);
+    choose(minimized || inColumn || (visible && dialogOpen()) ? sideShown : 'artifacts');
+  }, [sideShown, asked, choice?.request, choose, minimized, visible]);
 
   // A shell that closes with the focus in it leaves the focus on no control: it goes to the
   // next tab of its row, else to the row above, else to the agent terminal.
@@ -351,10 +367,11 @@ export function TerminalView({
       const row = shown.findIndex(({ id }) => id === before[index]!.id);
       if (row !== -1) return void zones?.focusZone({ kind: 'shell', row });
     }
-    zones?.focusZone({ kind: 'agent' });
-  }, [shown, zones]);
+    zones?.focusZone({ kind: overviewPanel ? 'panel' : 'agent' });
+  }, [shown, zones, overviewPanel]);
 
-  const layout = useRef<HTMLDivElement>(null);
+  const inactive = useRef<HTMLDivElement>(null);
+  useParts(overviewPanel ? layout : inactive);
   const strip = useRef<HTMLDivElement>(null);
   const [widths, setWidths] = useSavedSizes(WIDTHS_KEY, 2, DEFAULT_WIDTHS);
   const [heights, setHeights] = useSavedSizes(HEIGHTS_KEY, shown.length, equalSizes(shown.length));
@@ -392,6 +409,7 @@ export function TerminalView({
     onJump: (entry) => {
       const pane = agentPane.current;
       if (!pane) return;
+      overviewPanel?.onShowTerminal();
       const started: Jump = {
         terminalId: running.id,
         lastMessage,
@@ -419,128 +437,150 @@ export function TerminalView({
     fileLinks: fileLinks.source,
   };
 
-  if (session.outside) {
-    return (
-      <div ref={notice} className={styles.notice}>
-        <p>
-          This session runs in a terminal outside sessionhub. Its overview and changes stay current
-          from its hooks.
-        </p>
-        <p>
-          To move it here, exit the agent in the other terminal first. Then take it over: sessionhub
-          resumes the session in a terminal that it can type comments into.
-        </p>
-        <Button
-          variant="primary"
-          aria-disabled={action.busy}
-          onClick={() =>
-            void action.run(() => request('sessions.takeOver', { sessionId: session.id }))
-          }
-        >
-          Take over
-        </Button>
-        <ErrorText error={action.error} />
-      </div>
-    );
-  }
-
+  const outside = session.outside && (
+    <div ref={notice} className={styles.notice}>
+      <p>
+        This session runs in a terminal outside sessionhub. Its overview and changes stay current
+        from its hooks.
+      </p>
+      <p>
+        To move it here, exit the agent in the other terminal first. Then take it over: sessionhub
+        resumes the session in a terminal that it can type comments into.
+      </p>
+      <Button
+        variant="primary"
+        aria-disabled={action.busy}
+        onClick={() =>
+          void action.run(() => request('sessions.takeOver', { sessionId: session.id }))
+        }
+      >
+        Take over
+      </Button>
+      <ErrorText error={action.error} />
+    </div>
+  );
   const usesCodex =
     session.usesCodex ??
     (session.agent === 'codex' ||
       codexCommand(config?.agents[session.agent]?.command ?? '').matches);
 
+  const mainWidth = { flexGrow: minimized ? 1 : widths[0] };
   return (
     <div ref={layout} className={styles.layout}>
       <section
+        hidden={!!overviewPanel}
         className={styles.column}
-        style={{ flexGrow: sideShown ? widths[0] : 1 }}
+        style={mainWidth}
         aria-label="Agent terminal"
       >
-        <header ref={agentBar} className={styles.bar}>
-          <AgentIcon agent={session.agent} command={config?.agents[session.agent]?.command} />
-          <span>{session.agent}</span>
-          {agent && !session.hooksSeen && usesCodex && (
-            <span role="status">No hook events yet. Check /hooks.</span>
-          )}
-          <span className={styles.cwd}>{session.cwd}</span>
-          <span className={styles.tools}>
-            {agent && onPrompts && (
-              <PromptButton open={promptsOpen} onToggle={() => onPrompts(!promptsOpen, true)} />
-            )}
-            <SpeechControls sessionId={session.id} microphone={!!agent} />
-          </span>
-        </header>
-        {agent ? (
-          <div className={styles.agentArea}>
-            <TerminalPane
-              key={agent.id}
-              ref={agentPane}
-              terminalId={agent.id}
-              alignBottom={usesCodex}
-              zone={{ kind: 'agent' }}
-              autoFocus
-              {...settings}
-            />
-            {history && (jumped?.state === 'found' || jumped?.state === 'stopped') && (
-              <div className={styles.latest}>
-                <Button variant="primary" onClick={toLatest}>
-                  Back to the latest
+        {outside || (
+          <>
+            <header ref={agentBar} className={styles.bar}>
+              <AgentIcon agent={session.agent} command={config?.agents[session.agent]?.command} />
+              <span>{session.agent}</span>
+              {agent && !session.hooksSeen && usesCodex && (
+                <span role="status">No hook events yet. Check /hooks.</span>
+              )}
+              <span className={styles.cwd}>{session.cwd}</span>
+              <span className={styles.tools}>
+                {agent && onPrompts && (
+                  <PromptButton open={promptsOpen} onToggle={() => onPrompts(!promptsOpen, true)} />
+                )}
+                <SpeechControls sessionId={session.id} microphone={!!agent} />
+              </span>
+            </header>
+            {agent ? (
+              <div className={styles.agentArea}>
+                <TerminalPane
+                  key={agent.id}
+                  ref={agentPane}
+                  terminalId={agent.id}
+                  alignBottom={usesCodex}
+                  zone={{ kind: 'agent' }}
+                  autoFocus
+                  {...settings}
+                />
+                {history && (jumped?.state === 'found' || jumped?.state === 'stopped') && (
+                  <div className={styles.latest}>
+                    <Button variant="primary" onClick={toLatest}>
+                      Back to the latest
+                    </Button>
+                  </div>
+                )}
+                {promptsOpen && onPrompts && (
+                  <PromptBar
+                    sessionId={session.id}
+                    prompts={config?.prompts ?? []}
+                    onClose={(refocus) => onPrompts(false, refocus)}
+                    onOpenSettings={() => onOpenPromptSettings?.()}
+                  />
+                )}
+              </div>
+            ) : (
+              <div ref={notice} className={styles.notice}>
+                <p>
+                  {session.needsReopen
+                    ? 'The computer restarted since this session last ran.'
+                    : 'The agent is not running.'}
+                </p>
+                <Button
+                  variant="primary"
+                  aria-disabled={action.busy}
+                  onClick={() =>
+                    void action.run(() => request('sessions.reopen', { sessionId: session.id }))
+                  }
+                >
+                  Reopen
                 </Button>
+                <ErrorText error={action.error} />
               </div>
             )}
-            {promptsOpen && onPrompts && (
-              <PromptBar
-                sessionId={session.id}
-                prompts={config?.prompts ?? []}
-                onClose={(refocus) => onPrompts(false, refocus)}
-                onOpenSettings={() => onOpenPromptSettings?.()}
-              />
-            )}
-          </div>
-        ) : (
-          <div ref={notice} className={styles.notice}>
-            <p>
-              {session.needsReopen
-                ? 'The computer restarted since this session last ran.'
-                : 'The agent is not running.'}
-            </p>
-            <Button
-              variant="primary"
-              aria-disabled={action.busy}
-              onClick={() =>
-                void action.run(() => request('sessions.reopen', { sessionId: session.id }))
-              }
-            >
-              Reopen
-            </Button>
-            <ErrorText error={action.error} />
-          </div>
+          </>
         )}
       </section>
+      {overviewPanel && (
+        <div className={styles.column} style={mainWidth}>
+          <Overview
+            sessionId={session.id}
+            onShowSession={overviewPanel.onShowSession}
+            phasesInPanel={!minimized && sideShown === 'phases' && !session.projectId}
+            onShowArtifact={showArtifact}
+            {...(onOpenGitItem ? { onOpenGitItem } : {})}
+            {...(onOpenFile ? { onOpenFile } : {})}
+          />
+        </div>
+      )}
       {sideShown && (
         <>
-          <PaneResizer
-            orientation="vertical"
-            label="Agent terminal width"
-            handle="side"
-            sizes={widths}
-            value={widths[0]! * 100}
-            onMove={moveWidth}
-            onReset={() => setWidths(equalSizes(2))}
-          />
+          {!minimized && (
+            <PaneResizer
+              orientation="vertical"
+              label="Agent terminal width"
+              handle="side"
+              sizes={widths}
+              value={widths[0]! * 100}
+              onMove={moveWidth}
+              onReset={() => setWidths(equalSizes(2))}
+            />
+          )}
           <SideColumn
+            key="panel"
+            minimized={minimized}
+            artifactFocus={artifactFocus}
+            onArtifactFocused={() => setArtifactFocus(null)}
             session={session}
             overview={overview.data}
             links={phaseLinkContext(overview.data?.artifacts ?? [], gitItems ?? [], {
               onOpenGitItem,
               onOpenFile,
+              onShowArtifact: showArtifact,
             })}
             sides={sides}
             side={sideShown}
             shellCount={shells.length}
             onSide={choose}
             onOpenThreads={onOpenThreads}
-            visible={visible}
+            visible={visible && !minimized}
             jump={jump}
             style={{ flexGrow: widths[1] }}
           >
@@ -571,7 +611,7 @@ export function TerminalView({
                       titles={titles}
                       height={heights[index]!}
                       settings={settings}
-                      hidden={sideShown !== 'shells'}
+                      hidden={minimized || sideShown !== 'shells'}
                       onSelect={(shellId) => onPlacement(selectShell(shown, shellId))}
                     />
                   </Fragment>

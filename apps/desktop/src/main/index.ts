@@ -23,7 +23,7 @@ import { DaemonConnection, workspaceCli } from './daemon-connection.ts';
 import { onPageEnd } from './terminal-attachments.ts';
 import { loginShellPath } from './login-shell.ts';
 import { installMenu } from './menu.ts';
-import { openTarget } from './open-path.ts';
+import { openInEditor, openTarget } from './open-path.ts';
 import { checkRendererMethod } from './renderer-methods.ts';
 import { restartDaemon } from './restart-daemon.ts';
 import { confirmCommands } from './confirm-commands.ts';
@@ -256,7 +256,7 @@ function registerSpeech(speech: SpeechService): void {
   );
 }
 
-function registerIpc(connection: DaemonConnection): void {
+function registerIpc(connection: DaemonConnection, pathReady: Promise<void>): void {
   handle(channels.request, async (event, method: unknown, params: unknown) => {
     try {
       checkRendererMethod(method);
@@ -315,10 +315,17 @@ function registerIpc(connection: DaemonConnection): void {
   });
   // A path comes from an agent, through the renderer. Showing a file that would run in
   // its folder keeps it one click away and runs nothing.
-  handle(channels.openPath, async (_event, path: string) => {
+  handle(channels.openPath, async (event, path: string) => {
     if (typeof path !== 'string' || !isAbsolute(path)) return;
     const target = openTarget(path);
-    if (target?.action === 'reveal') shell.showItemInFolder(target.path);
+    if (target?.action === 'edit') {
+      try {
+        const { editor } = await connection.request('config.get', {}, event.sender.id);
+        await openInEditor(editor, target.path, pathReady);
+      } catch (error) {
+        dialog.showErrorBox('Could not open the editor', String(error));
+      }
+    } else if (target?.action === 'reveal') shell.showItemInFolder(target.path);
     else if (target?.action === 'open') await shell.openPath(target.path);
   });
   handle(channels.openPanel, () => {
@@ -357,8 +364,7 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
 } else if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  // The login shell can take seconds. The windows open meanwhile; only the start of
-  // the daemon waits for it.
+  // The login shell can take seconds. Windows open while daemon and editor launches wait.
   const pathReady = takeLoginShellPath();
   const connection = new DaemonConnection({ cli: cli(), beforeStart: pathReady });
   const speech = new SpeechService({
@@ -397,7 +403,7 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
     );
     session.defaultSession.setDevicePermissionHandler(() => false);
     installMenu();
-    registerIpc(connection);
+    registerIpc(connection, pathReady);
     registerSpeech(speech);
     connection.on('state', (state) => broadcast(channels.connection, state));
     connection.on('notification', (name, params) => {

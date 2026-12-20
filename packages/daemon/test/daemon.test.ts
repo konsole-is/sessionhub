@@ -242,6 +242,16 @@ describe('daemon over its socket', () => {
     ).rejects.toMatchObject({ code: 'not_found' });
   });
 
+  it('locates artifact paths from the session without a terminal id', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    expect(
+      await client.request('files.locate', {
+        sessionId: session.id,
+        paths: [join(repo, 'restore.go'), join(home, 'outside.txt')],
+      }),
+    ).toEqual([{ root: repo, path: 'restore.go' }, null]);
+  });
+
   it('types a comment into the agent with a reference it can answer', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });

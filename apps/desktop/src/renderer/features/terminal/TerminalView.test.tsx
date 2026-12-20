@@ -259,11 +259,11 @@ describe('TerminalView shell rows', () => {
     ).toBeTruthy();
   });
 
-  it('gives the agent terminal the full width when no shell is open', async () => {
+  it('shows the side panel even without a shell', async () => {
     setup(0);
     await screen.findByRole('region', { name: 'Agent terminal' });
     expect(screen.queryByRole('group', { name: 'Shells' })).toBeNull();
-    expect(agentRegion().style.flexGrow).toBe('1');
+    expect(await screen.findByRole('tab', { name: 'Activity' })).toBeVisible();
   });
 
   it('opens a third shell as the second tab of the top row, with the default of two rows', async () => {
@@ -387,10 +387,10 @@ describe('TerminalView sizes', () => {
     expect(screen.getAllByRole('separator')).toHaveLength(3);
   });
 
-  it('shows no handle without a shell', async () => {
+  it('keeps the width handle without a shell', async () => {
     setup(0);
     await screen.findByRole('region', { name: 'Agent terminal' });
-    expect(screen.queryByRole('separator')).toBeNull();
+    expect(handle('Agent terminal width')).toBeVisible();
   });
 
   it('shows only the width handle with one row', async () => {
@@ -459,7 +459,7 @@ describe('TerminalView sizes', () => {
   it('sets the default sizes again on Enter on a handle', async () => {
     setup(2);
     const width = await screen.findByRole('separator', { name: 'Agent terminal width' });
-    const between = handle('Shell row 1 height');
+    const between = await screen.findByRole('separator', { name: 'Shell row 1 height' });
     fireEvent.keyDown(width, { key: 'ArrowRight', code: 'ArrowRight' });
     fireEvent.keyDown(between, { key: 'ArrowDown', code: 'ArrowDown' });
     fireEvent.keyDown(width, { key: 'Enter', code: 'Enter' });
@@ -604,17 +604,17 @@ describe('TerminalView side column', () => {
     setupArtifacts();
     const region = await screen.findByRole('region', { name: 'Artifacts' });
     expect(within(region).getByRole('link', { name: 'Retry plan' })).toBeInTheDocument();
-    expect(sideTabNames()).toEqual(['Artifacts 1', 'Activity']);
+    expect(sideTabNames()).toEqual(['Artifacts 1', 'Activity', 'Worktrees']);
     await userEvent.click(await sideTab(/^Activity$/));
     expect(
       within(screen.getByRole('region', { name: 'Activity' })).getByText('Fix the restore'),
     ).toBeInTheDocument();
   });
 
-  it('does not open for the activity alone', async () => {
+  it('starts on Activity when there are no artifacts, phases or shells', async () => {
     const { client } = setupArtifacts([], [], []);
     await waitFor(() => expect(client.getQueryData(['overview', 's1'])).toBeDefined());
-    expect(screen.queryByRole('tablist', { name: 'Side column' })).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
   });
 
   it('keeps the side that the owner works in when phases appear', async () => {
@@ -635,13 +635,13 @@ describe('TerminalView side column', () => {
         selected: true,
       }).textContent;
     await sideTab(/^Artifacts 1$/);
-    expect(sideTabNames()).toEqual(['Phases', 'Artifacts 1', 'Activity', 'Shells 1']);
+    expect(sideTabNames()).toEqual(['Phases', 'Artifacts 1', 'Activity', 'Worktrees', 'Shells 1']);
     const seen = [];
-    for (let step = 0; step < 4; step++) {
+    for (let step = 0; step < 5; step++) {
       act(() => sideActions.current!.showNext());
       seen.push(selected());
     }
-    expect(seen).toEqual(['Phases', 'Artifacts 1', 'Activity', 'Shells 1']);
+    expect(seen).toEqual(['Phases', 'Artifacts 1', 'Activity', 'Worktrees', 'Shells 1']);
   });
 
   describe('a jump to a message', () => {
@@ -815,6 +815,7 @@ describe('TerminalView side column', () => {
       );
       expect(phasesTab).toHaveAttribute('aria-selected', 'true');
       expect(screen.getByRole('img', agentAsks)).toBeInTheDocument();
+      act(() => agent.focus());
       arrives(client, asks(2));
       expect(await screen.findByText('Read option 2.')).toBeInTheDocument();
       expect(screen.queryByRole('img', agentAsks)).toBeNull();
