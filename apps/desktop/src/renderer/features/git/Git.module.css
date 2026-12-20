@@ -644,6 +644,9 @@
   border-color: currentColor;
 }
 .subhead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   margin: var(--space-2) var(--space-2) var(--space-1);
   font: var(--text-sm) monospace;
   color: var(--text-muted);
@@ -660,4 +663,9 @@
 
 .origin::first-letter {
   text-transform: uppercase;
+}
+
+.subhead .groupTitle {
+  font: inherit;
+  color: inherit;
 }

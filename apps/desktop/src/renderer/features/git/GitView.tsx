@@ -134,6 +134,25 @@ export function GitView({
     ...group,
     sections: inner(group.items),
   }));
+  function heading(
+    group: { id: string; title: string; items: HostItem[] },
+    session: boolean,
+    nested: boolean,
+  ) {
+    const state = session ? states.get(group.id) : undefined;
+    const Heading = nested ? 'h4' : 'h3';
+    return (
+      <div className={nested ? styles.subhead : styles.groupHead}>
+        {state && <StateDot state={state} />}
+        <Heading className={styles.groupTitle} title={group.title}>
+          {group.title}
+        </Heading>
+        <span className={styles.groupCount} aria-hidden="true">
+          {group.items.length}
+        </span>
+      </div>
+    );
+  }
   const shown = groups.flatMap((group) => group.sections.flatMap((section) => section.items));
   const indexOf = new Map(shown.map((item, index) => [item.key, index]));
   const selected =
@@ -293,25 +312,10 @@ export function GitView({
           <div ref={rows} className={styles.groups} data-part data-part-start>
             {groups.map((group) => (
               <section key={group.id} aria-label={showOuter ? group.title : undefined}>
-                {showOuter && (
-                  <div className={styles.groupHead}>
-                    {!repoFirst && states.has(group.id) && (
-                      <StateDot state={states.get(group.id)!} />
-                    )}
-                    <h3 className={styles.groupTitle}>{group.title}</h3>
-                    <span className={styles.groupCount} aria-hidden="true">
-                      {group.items.length}
-                    </span>
-                  </div>
-                )}
+                {showOuter && heading(group, !repoFirst, false)}
                 {group.sections.map((section) => (
                   <section key={section.id} aria-label={showInner ? section.title : undefined}>
-                    {showInner &&
-                      (showOuter ? (
-                        <h4 className={styles.subhead}>{section.title}</h4>
-                      ) : (
-                        <h3 className={styles.subhead}>{section.title}</h3>
-                      ))}
+                    {showInner && heading(section, repoFirst, showOuter)}
                     <ul className={styles.rows}>
                       {section.items.map((item) => {
                         const index = indexOf.get(item.key)!;

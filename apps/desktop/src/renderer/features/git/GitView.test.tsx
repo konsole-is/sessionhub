@@ -248,6 +248,10 @@ describe('GitView', () => {
       }),
     );
     expect(numbers(list())).toEqual(['#1', '#3', '#2']);
+    const child = within(list()).getAllByRole('region', { name: 'Write the notes' });
+    expect(child).toHaveLength(2);
+    for (const group of child)
+      expect(within(group).getByRole('img', { name: 'Idle' })).toBeVisible();
     expect(rowOf(/#1/)).toHaveAttribute('aria-current', 'true');
     rowOf(/#1/).focus();
     await user.keyboard('{ArrowDown}');
