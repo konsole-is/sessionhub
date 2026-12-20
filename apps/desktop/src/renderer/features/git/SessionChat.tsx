@@ -97,7 +97,12 @@ export function SessionChat({
     discussion || Boolean(question) || Boolean(waitingId) || entry.kind === 'conflict';
   // What the owner is asked now. A choice to open or close the chat holds only while it
   // stays the same: an edit of a comment that waits again keeps its waiting id.
-  const replyId = discussion ? reply?.id : null;
+  const replyId = discussion
+    ? messages.reduce(
+        (latest, message) => (message.author === 'agent' ? Math.max(latest, message.id) : latest),
+        0,
+      )
+    : null;
   const attention = needsYou ? JSON.stringify([waitingId, question, discussion, replyId]) : null;
   const [chosen, setChosen] = useState<{
     open: boolean;

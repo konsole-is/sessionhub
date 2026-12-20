@@ -661,9 +661,21 @@ describe('The private chat with the session', () => {
     const { rerender } = renderWithQueries(
       chat(asked('T1', { messages: asked('T1').messages.slice(0, 2) })),
     );
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Close chat' }));
-    rerender(chat(asked('T1')));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Close chat' }));
+    const messages = asked('T1').messages;
+    const report = { ...messages[2]!, body: 'Fixed.', at: 4, postedToHost: true };
+    const before = [...messages.slice(0, 2), report];
+    rerender(chat(asked('T1', { messages: before })));
     expect(screen.getByRole('textbox')).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Close chat' }));
+    rerender(chat(asked('T1', { messages: before })));
+    expect(screen.queryByRole('textbox')).toBeNull();
+    const recovered = { ...messages[2]!, id: 4, fromTranscript: true, privateReplyPending: false };
+    rerender(chat(asked('T1', { messages: [...messages.slice(0, 2), recovered, report] })));
+    expect(screen.getByRole('textbox')).toBeVisible();
+    expect(screen.getByText(recovered.body)).toBeVisible();
   });
 
   it('keeps the conflict discussion available after the conflict is fixed', async () => {
