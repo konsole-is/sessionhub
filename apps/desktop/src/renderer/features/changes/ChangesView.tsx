@@ -8,7 +8,9 @@ import type {
   Thread,
   Workspace,
 } from '@sessionhub/protocol';
+import { bridge } from '../../api/bridge.ts';
 import { keys, useChanges, useFile } from '../../api/queries.ts';
+import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { WidthResizer, useStoredWidth, type WidthBounds } from '../../components/WidthResizer.tsx';
 import { basename } from '../../components/format.ts';
@@ -107,18 +109,61 @@ const FILE_LIST_WIDTH: WidthBounds = { min: 200, max: 640, default: 300 };
 /** Remembers the width of the file list for the next time the view opens. */
 const FILE_LIST_WIDTH_KEY = 'sessionhub.changesFileListWidth';
 
+function PreviewText({ text, line }: { text: string; line: number | undefined }) {
+  const target = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    target.current?.scrollIntoView({ block: 'center' });
+  }, [line]);
+
+  if (!line || line < 1) return text;
+  let start = 0;
+  for (let n = 1; n < line; n++) {
+    const newline = text.indexOf('\n', start);
+    if (newline < 0) return text;
+    start = newline + 1;
+  }
+  const newline = text.indexOf('\n', start);
+  const end = newline < 0 ? text.length : newline;
+  return (
+    <>
+      {text.slice(0, start)}
+      <span ref={target} data-line={line}>
+        {text.slice(start, end)}
+      </span>
+      {text.slice(end)}
+    </>
+  );
+}
+
 function FilePreview({
   workspace,
   path,
   visible,
+  line,
 }: {
   workspace: Workspace;
   path: string;
   visible: boolean;
+  line: number | undefined;
 }) {
   const { data, error } = useFile(workspace.sessionId, workspace.root, path, visible);
   if (error) return <ErrorText error={error.message} />;
-  return data == null || data.includes('\0') ? null : <pre className={styles.preview}>{data}</pre>;
+  if (data == null) return null;
+  if (data.includes('\0')) {
+    return (
+      <div>
+        <p className={styles.muted}>This binary file has no text preview.</p>
+        <Button size="sm" onClick={() => void bridge().openPath(`${workspace.root}/${path}`)}>
+          Open externally
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <pre className={styles.preview}>
+      <PreviewText text={data} line={line} />
+    </pre>
+  );
 }
 
 /** What the session changed, grouped as it explained it, with comments and tests. */
@@ -138,7 +183,7 @@ export function ChangesView({
   const { data: view, error, isStale, isFetching } = useChanges(sessionId, visible);
   const queryClient = useQueryClient();
   const [fileListWidth, setFileListWidth] = useStoredWidth(FILE_LIST_WIDTH_KEY, FILE_LIST_WIDTH);
-  const [selected, setSelected] = useState<(FileRef & { preview?: boolean }) | null>(null);
+  const [selected, setSelected] = useState<(FileRef & { preview?: ThreadFocus }) | null>(null);
   const [mode, setMode] = useState<ViewMode>('diff');
   const [testPath, setTestPath] = useState<string | null>(null);
   const [focusedThread, setFocusedThread] = useState<number | null>(null);
@@ -168,10 +213,11 @@ export function ChangesView({
     const file = focus.path ? fileAt(view, focus.path) : null;
     const thread = focus.path ? null : findFocusedThread(view.threads, focus);
     if (file) {
-      setSelected({ ...file, preview: true });
+      const changed = locate(view, file);
+      setSelected({ ...file, preview: focus });
       setTestPath(null);
       setFocusedThread(null);
-      setScrollTarget(focus.line !== undefined ? { line: focus.line } : null);
+      setScrollTarget(changed && focus.line !== undefined ? { line: focus.line } : null);
     } else if (thread) {
       // A changed test file opens on its own, with its diff. A test that did not change opens
       // in full from the code file that it tests.
@@ -289,14 +335,23 @@ export function ChangesView({
       />
     );
   } else if (ref) {
-    const workspace = selected?.preview && view.workspaces.find((item) => item.root === ref.root);
+    const preview = selected?.preview;
+    const workspace = view.workspaces.find((item) => item.root === ref.root);
     main = (
       <article className={styles.file}>
         <div className={styles.fileHeader}>
           <code className={styles.filePath}>{ref.path}</code>
         </div>
         <p className={styles.muted}>This file has no changes now.</p>
-        {workspace && <FilePreview workspace={workspace} path={ref.path} visible={visible} />}
+        {workspace && preview && (
+          <FilePreview
+            key={preview.nonce}
+            workspace={workspace}
+            path={ref.path}
+            visible={visible}
+            line={preview.line}
+          />
+        )}
         {threadsOf(ref.root, ref.path).map((thread) => (
           <ThreadBlock key={thread.id} thread={thread} focused={thread.id === focusedThread} />
         ))}

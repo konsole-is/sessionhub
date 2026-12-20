@@ -195,6 +195,31 @@ describe('ChangesView', () => {
     const scrolledLine = () =>
       (scrollIntoView.mock.contexts.at(-1) as HTMLElement | undefined)?.getAttribute('data-line');
 
+    it('centers a linked line in an unchanged file and preserves the surrounding text', async () => {
+      installBridge({
+        'changes.get': () => changesView(),
+        'files.read': () => ({ content: fileContent }),
+      });
+      renderWithQueries(
+        <ChangesView sessionId="s1" focus={{ path: 'guide.txt', line: 12, nonce: 1 }} />,
+      );
+      await waitFor(() => expect(scrolledLine()).toBe('12'));
+      const target = scrollIntoView.mock.contexts.at(-1) as HTMLElement;
+      expect(target.textContent).toBe('line 12');
+      expect(target.closest('pre')?.textContent).toBe(fileContent);
+    });
+
+    it('offers the desktop file handler for an unchanged binary file', async () => {
+      installBridge({
+        'changes.get': () => changesView(),
+        'files.read': () => ({ content: '\0binary' }),
+      });
+      const open = vi.spyOn(window.sessionhub!, 'openPath');
+      renderWithQueries(<ChangesView sessionId="s1" focus={{ path: 'archive.bin', nonce: 1 }} />);
+      await userEvent.click(await screen.findByRole('button', { name: 'Open externally' }));
+      expect(open).toHaveBeenCalledWith('/work/widgets-api/archive.bin');
+    });
+
     it('scrolls to a line that the diff shows, and keeps the diff', async () => {
       show(20);
       await waitFor(() => expect(scrolledLine()).toBe('20'));
