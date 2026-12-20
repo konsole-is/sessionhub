@@ -2886,6 +2886,24 @@ describe('daemon over its socket', () => {
       expect(await messages()).toHaveLength(event === 'Stop' ? 1 : 0);
     });
 
+    it('replays a tool start before its saved permission after Stop', async () => {
+      const { hook, messages } = await recover(
+        'working',
+        'claude',
+        [
+          { event: 'PreToolUse', at: 200, toolId: 'new' },
+          { event: 'PostToolUse', at: 400, toolId: 'new' },
+        ],
+        {},
+        [
+          { event: 'Stop', at: 100 },
+          { event: 'PermissionRequest', at: 300, toolId: 'new' },
+        ],
+      );
+      await hook('SessionStart', 'original');
+      expect(await messages()).toHaveLength(1);
+    });
+
     it('resumes after a blocked Stop and an answered question', async () => {
       const { hook, messages } = await recover(
         'working',
@@ -3284,6 +3302,33 @@ describe('daemon over its socket', () => {
       });
       await waitFor(() => daemon.host.buffer(terminalId).includes('got: 1. Yes'));
     };
+
+    it.each([true, false])(
+      'keeps a pending question visible after answering Edit (allow: %s)',
+      async (allow) => {
+        const { hook, messages } = await recover(
+          'working',
+          'claude',
+          [],
+          {},
+          [
+            { event: 'PreToolUse', at: 100, toolName: 'AskUserQuestion', toolId: 'q' },
+            { event: 'PermissionRequest', at: 200, toolName: 'Edit', toolId: 'edit' },
+          ],
+          async (sessionId, terminalId) => {
+            await showPermission(terminalId);
+            expect(await client.request('sessions.answer', { sessionId, allow })).toBe(true);
+            expect(daemon.sessions.get(sessionId)).toMatchObject({
+              state: 'needs_you',
+              attention: 'Asks: a question',
+            });
+            expect(await client.request('sessions.answer', { sessionId, allow })).toBe(false);
+          },
+        );
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(0);
+      },
+    );
 
     it.each(['Stop', 'Interrupt'])(
       'keeps a turn closed after desktop Allow following %s',

@@ -72,7 +72,7 @@ export interface SessionServiceOptions {
   recordPermissionAnswer?: (
     session: SessionRecord,
     allow: boolean,
-  ) => 'needs_you' | 'working' | 'idle';
+  ) => { state: 'needs_you' | 'working' | 'idle'; attention: string | null };
   store: Store;
   host: TerminalHost;
   notifier: Notifier;
@@ -281,7 +281,8 @@ export class SessionService {
 
   constructor(options: SessionServiceOptions) {
     this.recordPermissionAnswer =
-      options.recordPermissionAnswer ?? ((_, allow) => (allow ? 'working' : 'idle'));
+      options.recordPermissionAnswer ??
+      ((_, allow) => ({ state: allow ? 'working' : 'idle', attention: null }));
     this.store = options.store;
     this.host = options.host;
     this.notifier = options.notifier;
@@ -1625,8 +1626,8 @@ export class SessionService {
     this.host.write(terminal.id, allow ? '1' : '\x1b');
     // The erased dialog stays in the scrollback, so the screen check alone would
     // answer it again.
-    const state = this.recordPermissionAnswer(session, allow);
-    this.store.updateSession(sessionId, { state, attention: null });
+    const answer = this.recordPermissionAnswer(session, allow);
+    this.store.updateSession(sessionId, { ...answer, attentionKind: null });
     this.notifier.changed('sessions');
     return true;
   }
