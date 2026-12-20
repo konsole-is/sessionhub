@@ -353,6 +353,17 @@ describe('AutoFix', () => {
     expect(store.activityOf(['A']).filter((entry) => entry.tone === 'attention')).toEqual([]);
   });
 
+  it('keeps the wait reason when a review arrives before the session reopens', async () => {
+    const { code, store, reviews } = await setup();
+    code.answer = () => prRead({ reviewDecision: 'APPROVED' } as never);
+    await reviews.poll(true);
+    const wait = { state: 'waiting', attention: 'CI on #5', waitingSince: 1 } as const;
+    store.updateSession('A', { ...wait, needsReopen: true });
+    code.answer = () => prRead({ reviewDecision: 'CHANGES_REQUESTED' } as never);
+    await reviews.poll(true);
+    expect(store.getSession('A')).toMatchObject(wait);
+  });
+
   it('asks the owner about requested changes only when auto-fix does not send the review', async () => {
     for (const comments of [true, false]) {
       const { autoFix, settings, code, store, reviews } = await setup();
