@@ -246,7 +246,23 @@ function Row({
   const messages = thread?.comments ?? (entry.kind === 'comment' ? [entry.comment] : []);
 
   const auto = entry.autoFixed;
-  const [channel, setChannel] = useState<'chat' | 'reply'>('chat');
+  const history = askedThread(chats, item, entry);
+  const replyId =
+    history?.messages.findLast((m) => m.author === 'agent' && !m.postedToHost)?.id ?? 0;
+  const { question, waitingId } = entry;
+  const snapshot = { replyId, question, waitingId };
+  const [atPublicOpen, setAtPublicOpen] = useState<typeof snapshot | null>(null);
+  const channel = atPublicOpen ? 'reply' : 'chat';
+  const setChannel = (next: 'chat' | 'reply') => {
+    if (next !== channel) setAtPublicOpen(next === 'reply' ? snapshot : null);
+  };
+  const notice =
+    atPublicOpen &&
+    (question && (question !== atPublicOpen.question || waitingId !== atPublicOpen.waitingId)
+      ? 'New question'
+      : replyId > atPublicOpen.replyId
+        ? 'New reply'
+        : null);
   const [openedTarget, setOpenedTarget] = useState(targetNonce);
   if (targetNonce !== undefined && targetNonce !== openedTarget) {
     setOpenedTarget(targetNonce);
@@ -255,7 +271,6 @@ function Row({
   if (!expanded && channel === 'reply') setChannel('chat');
   const privateChat = channel === 'chat';
   const prefix = useId();
-  const history = askedThread(chats, item, entry);
   const name = agentName || history?.messages.findLast((m) => m.author === 'agent')?.authorName;
   const agent = name ? name.charAt(0).toUpperCase() + name.slice(1) : 'the session';
   const decide = async (choice: 'accept' | 'reopen' | 'resolve' | 'read') => {
@@ -520,6 +535,11 @@ function Row({
               >
                 <Icon name={id === 'chat' ? 'comment' : 'github'} size={14} />
                 {id === 'chat' ? `${agent} · Private` : `${item.hostName} · Public`}
+                {id === 'chat' && (
+                  <span className={styles.notice} role="status">
+                    {notice}
+                  </span>
+                )}
               </button>
             ))}
           </div>

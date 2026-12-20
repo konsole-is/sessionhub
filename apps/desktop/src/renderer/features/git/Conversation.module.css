@@ -205,6 +205,12 @@
   font-size: var(--text-sm);
   border-radius: var(--radius);
 }
+.notice {
+  color: var(--attention);
+}
+.notice:empty {
+  display: none;
+}
 .tabs button[aria-selected='true'] {
   color: var(--text);
   background: var(--border-strong);

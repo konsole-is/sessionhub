@@ -901,29 +901,71 @@ describe('The private chat with the session', () => {
     expect(within(box).getByRole('textbox')).toHaveValue('Public draft');
   });
 
+  const discussionView = (question: string | null, id: string, chat: Thread): GitViewData => ({
+    items: [
+      item({
+        waiting: [
+          {
+            kind: 'thread',
+            threadId: 'T1',
+            id,
+            at: 30,
+            author: erin,
+            discussion: true,
+            ...(question ? { question } : {}),
+          },
+        ],
+      }),
+    ],
+    hosts: [],
+    threads: [chat],
+  });
+
+  it('labels new private messages without interrupting a public draft', async () => {
+    const user = userEvent.setup();
+    const initial = asked('T1');
+    installBridge({ 'git.get': () => discussionView(null, 'C2', initial) });
+    const { client } = renderWithQueries(<GitView sessionId="s1" />);
+    await openConversation();
+    const box = within(entry('src/export.ts lines 10-12'));
+    const publicTab = box.getByRole('tab', { name: /Public/ });
+    const privateTab = box.getByRole('tab', { name: /Private/ });
+    await user.click(publicTab);
+    const draft = box.getByRole('textbox');
+    await user.type(draft, 'Keep this draft');
+    const refresh = (chat: Thread, question: string | null = null) =>
+      act(async () => {
+        client.setQueryData(keys.git('s1'), discussionView(question, 'C2', chat));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    await refresh(initial);
+    expect(privateTab).not.toHaveTextContent('New');
+    const reply = asked('T1', {
+      messages: [...initial.messages, { ...initial.messages[2]!, id: 99, body: 'Next answer' }],
+    });
+    await refresh(reply);
+    expect(privateTab).toHaveTextContent('New reply');
+    expect(draft).toHaveFocus();
+    await refresh(reply, 'Proceed?');
+    expect(privateTab).toHaveTextContent('New question');
+    expect(publicTab).toHaveAttribute('aria-selected', 'true');
+    expect(draft).toHaveFocus();
+    await user.click(publicTab);
+    expect(privateTab).toHaveTextContent('New question');
+    await user.keyboard('{ArrowLeft}');
+    expect(privateTab).not.toHaveTextContent('New');
+    expect(box.getByText('Proceed?')).toBeVisible();
+    await user.click(publicTab);
+    await refresh(reply, 'Proceed?');
+    expect(privateTab).not.toHaveTextContent('New');
+    expect(draft).toBeVisible();
+    expect(draft).toHaveValue('Keep this draft');
+  });
+
   it('reopens the collapsed row only for new replies, questions or waiting entries', async () => {
     const user = userEvent.setup();
-    const view = (question: string | null, id: string, chat: Thread): GitViewData => ({
-      items: [
-        item({
-          waiting: [
-            {
-              kind: 'thread',
-              threadId: 'T1',
-              id,
-              at: 30,
-              author: erin,
-              discussion: true,
-              ...(question ? { question } : {}),
-            },
-          ],
-        }),
-      ],
-      hosts: [],
-      threads: [chat],
-    });
     const initial = asked('T1');
-    installBridge({ 'git.get': () => view(null, 'C2', initial) });
+    installBridge({ 'git.get': () => discussionView(null, 'C2', initial) });
     const { client } = renderWithQueries(<GitView sessionId="s1" />);
     await openConversation();
     const box = within(entry('src/export.ts lines 10-12'));
@@ -934,18 +976,18 @@ describe('The private chat with the session', () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
     await collapse();
-    await refresh(view(null, 'C2', { ...initial, resolved: true }));
+    await refresh(discussionView(null, 'C2', { ...initial, resolved: true }));
     expect(box.queryByRole('textbox')).toBeNull();
     const reply = asked('T1', {
       messages: [...initial.messages, { ...initial.messages[2]!, id: 99, body: 'Next answer' }],
     });
-    await refresh(view(null, 'C2', reply));
+    await refresh(discussionView(null, 'C2', reply));
     expect(box.getByText('Next answer')).toBeVisible();
     await collapse();
-    await refresh(view('Proceed?', 'C2', reply));
+    await refresh(discussionView('Proceed?', 'C2', reply));
     expect(box.getByText('Proceed?')).toBeVisible();
     await collapse();
-    await refresh(view('Proceed?', 'C3', reply));
+    await refresh(discussionView('Proceed?', 'C3', reply));
     expect(box.getByRole('textbox')).toBeVisible();
   });
 
