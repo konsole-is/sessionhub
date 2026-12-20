@@ -18,6 +18,10 @@ export interface RepositoryItem {
   gitKey?: string;
 }
 
+export function isGitItemUrl(url: string) {
+  return /\/(?:pull|issues|merge_requests)\/\d+\/?$/.test(url);
+}
+
 function linkKey(url: string) {
   const parsed = URL.parse(url);
   return parsed?.hostname === 'github.com' &&
@@ -61,9 +65,13 @@ export function repositoryItems(items: HostItem[], artifacts: Artifact[], sessio
     const repo = host ? host + '/' + item.repo.toLowerCase() : repositoryId(item);
     const identity = repo + '#' + item.number;
     const original = linkKey(item.url);
-    const key = byUrl.has(original) ? original : (localLinks.get(identity) ?? original);
+    const key =
+      isGitItemUrl(item.url) || byUrl.has(original)
+        ? original
+        : (localLinks.get(identity) ?? original);
     const records = byUrl.get(key) ?? [];
     const artifact = records[0];
+    const cached = records.find((record) => record.pr)?.pr;
     byUrl.delete(key);
 
     return {
@@ -73,17 +81,18 @@ export function repositoryItems(items: HostItem[], artifacts: Artifact[], sessio
       title: (key !== original && artifact?.title) || item.title || artifact?.title || item.url,
       kind: item.kind,
       number: item.number,
-      state: item.pullRequest || item.issue ? itemState(item) : (artifact?.pr?.state ?? 'unknown'),
+      state: item.pullRequest || item.issue ? itemState(item) : (cached?.state ?? 'unknown'),
       source: sourceSession(item, sessionId),
       repo,
       name: item.repo,
-      base: item.pullRequest?.baseRefName ?? artifact?.pr?.baseRefName,
+      base: item.pullRequest?.baseRefName ?? cached?.baseRefName,
       artifacts: records,
       gitUrl: item.url,
     };
   });
   for (const [key, group] of byUrl) {
     const artifact = group[0]!;
+    const cached = group.find((record) => record.pr)?.pr;
     const url = artifact.url ?? '';
     const info = location(url);
     const repo = info.host + '/' + info.repo.toLowerCase();
@@ -93,11 +102,11 @@ export function repositoryItems(items: HostItem[], artifacts: Artifact[], sessio
       title: artifact.title || url,
       kind: artifact.kind === 'pr' ? 'pr' : 'issue',
       number: info.number,
-      state: artifact.pr?.state ?? 'unknown',
+      state: cached?.state ?? 'unknown',
       source: artifact.sessionId,
       repo,
       name: info.repo,
-      base: artifact.pr?.baseRefName,
+      base: cached?.baseRefName,
       artifacts: group,
       gitUrl: null,
     });

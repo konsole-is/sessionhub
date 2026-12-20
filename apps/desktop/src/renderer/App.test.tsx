@@ -2750,6 +2750,43 @@ describe('session repositories', () => {
     expect(screen.getByText('Opened')).toBeVisible();
   });
 
+  it.each(['/files', '#issuecomment-1'])(
+    'keeps the in-app PR alongside a %s link',
+    async (suffix) => {
+      const url = prUrl + suffix;
+      setup([session()], {
+        'overview.get': () => overviewOf({ artifacts: [{ ...pr, url, title: 'Review target' }] }),
+        'git.get': () => ({
+          items: [prItem(7, { url: prUrl, repo: 'acme/widgets-api' })],
+          hosts: [],
+          threads: [],
+        }),
+      });
+      const external = vi.spyOn(window.sessionhub!, 'openUrl');
+      const deep = await screen.findByRole('link', { name: /Review target/ });
+      const canonical = screen.getByRole('link', { name: /Add widget export/ });
+      expect(canonical).toHaveAttribute('href', prUrl);
+      await userEvent.click(deep);
+      expect(external).toHaveBeenCalledWith(url);
+      await userEvent.click(canonical);
+      expect(await screen.findByRole('heading', { name: /#7/ })).toBeVisible();
+    },
+  );
+
+  it.each([true, false])(
+    'uses cached PR state from a later matching artifact (tracked %s)',
+    async (tracked) => {
+      const unread = prItem(7, { url: prUrl, repo: 'acme/widgets-api', pullRequest: null });
+      setup([session()], {
+        'overview.get': () => overviewOf({ artifacts: [{ ...pr, id: 9, pr: null }, pr] }),
+        'git.get': () => ({ items: tracked ? [unread] : [], hosts: [], threads: [] }),
+      });
+      await screen.findByRole('button', { name: '1 unresolved thread' });
+      expect(screen.getByRole('link', { name: /PR #7/ })).toHaveTextContent('Open');
+      expect(screen.getByText(/Base branch/)).toHaveTextContent('main');
+    },
+  );
+
   it('opens the original files tab of a tracked PR', async () => {
     const url = prUrl + '/files';
     setup([session()], {

@@ -15,7 +15,12 @@ import { Icon } from '../../components/Icon.tsx';
 import { plural } from '../../components/format.ts';
 import { useArrowList } from '../../keys/useArrowList.ts';
 import { filterLabels, stateLabels } from '../git/git.ts';
-import { repositoryRequestCount, repositoryItems, type RepositoryItem } from './repositoryItems.ts';
+import {
+  isGitItemUrl,
+  repositoryRequestCount,
+  repositoryItems,
+  type RepositoryItem,
+} from './repositoryItems.ts';
 import { bridge } from '../../api/bridge.ts';
 import { Badge } from '../../components/Badge.tsx';
 import {
@@ -276,13 +281,7 @@ export function Repositories({
           onClick={(event) => {
             event.preventDefault();
             mark();
-            if (
-              item.gitUrl &&
-              open &&
-              !event.shiftKey &&
-              /\/(?:pull|issues|merge_requests)\/\d+\/?$/.test(url)
-            )
-              open(item.gitUrl);
+            if (item.gitUrl && open && !event.shiftKey && isGitItemUrl(url)) open(item.gitUrl);
             else if (artifact) void openArtifact(artifact);
             else if (url) void bridge().openUrl(url);
           }}
