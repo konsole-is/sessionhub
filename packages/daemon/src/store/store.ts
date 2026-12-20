@@ -15,6 +15,7 @@ import type {
   PhaseLink,
   PhaseState,
   Project,
+  ProjectDesign,
   ProjectRepository,
   ProjectStep,
   PullRequestStatus,
@@ -1679,6 +1680,13 @@ export class Store {
     return row ? toProject(row) : null;
   }
 
+  projectDesign(projectId: string): ProjectDesign | undefined {
+    const row = this.db
+      .prepare('SELECT body FROM project_designs WHERE project_id=?')
+      .get(projectId);
+    return row && (JSON.parse(row.body as string) as ProjectDesign);
+  }
+
   /** In plan order. */
   projectSteps(projectId: string): ProjectStep[] {
     return (
@@ -1728,6 +1736,10 @@ export class Store {
    */
   saveProjectState(state: ProjectState, joinedAt: (sessionId: string) => number): void {
     const { project } = state;
+    if (state.design)
+      this.db
+        .prepare('INSERT OR REPLACE INTO project_designs (project_id, body) VALUES (?,?)')
+        .run(project.id, JSON.stringify(state.design));
     this.db
       .prepare(
         `INSERT INTO projects (id, name, summary, owner_id, created_at, updated_at)
@@ -1779,7 +1791,12 @@ export class Store {
 
   /** Deletes the rows that the log of the project builds. The log and the pending changes stay. */
   deleteProjectRows(projectId: string): void {
-    for (const table of ['project_steps', 'project_sessions', 'project_repositories'])
+    for (const table of [
+      'project_steps',
+      'project_sessions',
+      'project_repositories',
+      'project_designs',
+    ])
       this.db.prepare(`DELETE FROM ${table} WHERE project_id = ?`).run(projectId);
     this.db.prepare('DELETE FROM projects WHERE id = ?').run(projectId);
   }
@@ -1787,6 +1804,8 @@ export class Store {
   /** Erases the project including the log that could otherwise restore it. */
   deleteProject(projectId: string): void {
     this.transaction(() => {
+      this.db.prepare('DELETE FROM project_updates WHERE project_id = ?').run(projectId);
+      this.db.prepare('DELETE FROM project_discussions WHERE project_id = ?').run(projectId);
       this.db.prepare('DELETE FROM project_pending_changes WHERE project_id = ?').run(projectId);
       this.db.prepare('DELETE FROM project_events WHERE project_id = ?').run(projectId);
       this.deleteProjectRows(projectId);

@@ -1,3 +1,4 @@
+import { reviewRequest } from './agents/design-tools.ts';
 import { realPathOrSame } from './fs/folders.ts';
 import { installGitHooks } from './worktrees/hooks.ts';
 import { existsSync, unwatchFile, watchFile } from 'node:fs';
@@ -175,6 +176,7 @@ export class Daemon {
     this.projects = new ProjectService({
       store: this.store,
       identity: loadIdentity(this.store, this.paths.stateDir),
+      stateDir: this.paths.stateDir,
       sessions: this.sessions,
       notify: (topic) => this.notifier.changed(topic),
     });
@@ -358,6 +360,7 @@ export class Daemon {
       WAIT_CHECK_MS,
     );
     this.waitTimer.unref();
+    this.projects.start();
     this.changeNotes.start();
     if (this.pollHosts) {
       this.reviews.start();
@@ -397,6 +400,7 @@ export class Daemon {
         await polling;
         await this.host.killAll();
         await this.server.close();
+        await this.projects.stop();
         this.store.db.close();
       } finally {
         this.markStopped();
@@ -515,6 +519,7 @@ export class Daemon {
       // An interrupt, another turn or a replacement terminal makes this answer stale.
       if (this.pendingStops.get(session.id) !== event || agentRun() !== run) return null;
       if (!reminder && !warning && !ci) {
+        this.projects.discussionEnded(session.id);
         this.checkoutWatch.turnEnded(session.id);
         return null;
       }
@@ -702,6 +707,12 @@ export class Daemon {
       'reviews.updateComment': (params) => this.reviewSessions.updateComment(params),
       'reviews.propose': ({ sessionId }) => this.reviewSessions.propose(sessionId),
       'reviews.submit': (params) => this.reviewSessions.submit(params),
+      'projects.review': ({ projectId, command }) => {
+        this.projects.review(projectId, reviewRequest.parse(command));
+        return null;
+      },
+      'projects.share': (params) => this.projects.share(params, null),
+      'projects.file': (params) => this.projects.readFile(params),
       'projects.list': () => this.projects.list(),
       'projects.get': ({ projectId }) => this.projects.get(projectId),
       'projects.create': (params) => this.projects.create(params),

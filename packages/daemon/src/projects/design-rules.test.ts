@@ -1,0 +1,666 @@
+import {
+  emptyProjectDesign,
+  RpcError,
+  type DesignCommand,
+  type DesignLinks,
+  type ProjectView,
+  type ReviewProposal,
+} from '@sessionhub/protocol';
+import { describe, expect, it } from 'vitest';
+import { applyDesignCommand } from './design-rules.ts';
+import { reconcileDesignPlan } from './design-plan.ts';
+
+const view: ProjectView = {
+  project: {
+    id: 'p',
+    name: 'Cache',
+    summary: 'Operator',
+    ownerId: 'owner',
+    createdAt: 0,
+    updatedAt: 0,
+  },
+  sessionIds: ['controller', 'guide', 'upgrade', 'planning'],
+  steps: [
+    {
+      id: '1',
+      title: 'Reconcile',
+      state: 'doing',
+      sessionId: 'controller',
+      links: [{ kind: 'artifact', artifactId: 7 }],
+    },
+    { id: '2', title: 'Guide', state: 'next', sessionId: 'guide', links: [] },
+    { id: '3', title: 'Verify upgrades', state: 'next', sessionId: 'upgrade', links: [] },
+  ],
+  repositories: [],
+  pending: [],
+};
+const owner = { memberId: 'owner', sessionId: null, changeId: '42', at: 101 };
+const author = { ...owner, sessionId: 'planning', changeId: '40', at: 100 };
+const links = (...sectionIds: string[]): DesignLinks => ({
+  sectionIds,
+  decisionIds: [],
+  files: [],
+});
+const api = { title: 'API', body: 'Rolling', notes: '', global: false };
+const reconcile = { ...api, title: 'Controller', body: 'Always roll' };
+const publish: Extract<DesignCommand, { kind: 'publish' }> = {
+  kind: 'publish',
+  requestId: 'first',
+  summary: 'New summary',
+  steps: [],
+  sections: [
+    { ...api, id: 'api' },
+    { ...reconcile, id: 'controller' },
+  ],
+  phases: [
+    { id: 'build', title: 'Build', stepIds: ['1'], links: links('controller') },
+    { id: 'docs', title: 'Docs', stepIds: ['2', '3'], links: links() },
+  ],
+  links: [{ stepId: '2', links: links('api'), reason: 'Write the reference' }],
+};
+
+function published() {
+  const { design } = applyDesignCommand(view, emptyProjectDesign(), publish, author);
+  const apiId = design.sections[0]!.id;
+  const controllerId = design.sections[1]!.id;
+  const proposal: ReviewProposal = {
+    title: 'Opt in',
+    reason: 'Avoid restarts',
+    alternatives: '',
+    consequences: '',
+    sections: [
+      { ...api, sectionId: apiId, baseRevision: 1, body: 'Manual' },
+      { ...reconcile, sectionId: controllerId, baseRevision: 1, body: 'Wait' },
+    ],
+    plan: [],
+    links: [],
+  };
+  return { design, proposal, apiId, controllerId };
+}
+
+function pending(patch: Partial<ReviewProposal> = {}) {
+  const initial = published();
+  const proposal = { ...initial.proposal, ...patch };
+  const { design } = applyDesignCommand(
+    view,
+    initial.design,
+    { kind: 'propose', proposal },
+    author,
+  );
+  return { ...initial, proposal, design, decisionId: design.decisions[0]!.id, revision: 1 };
+}
+
+const accept = { kind: 'accept', decisionId: '001', revision: 1 } as const;
+
+describe('first design', () => {
+  it('keeps an existing plan and notifies newly linked work without inventing a decision', () => {
+    const { design, changes, alerts } = applyDesignCommand(
+      view,
+      emptyProjectDesign(),
+      publish,
+      author,
+    );
+    expect(changes).toEqual([]);
+    expect(design.decisions).toEqual([]);
+    expect(design.phases[0]!.links.sectionIds).toEqual([design.sections[1]!.id]);
+    expect(alerts).toMatchObject({
+      guide: { stepIds: ['2'], sections: [{ before: null, after: { title: 'API' } }] },
+      controller: { stepIds: ['1'], sections: [{ before: null, after: { title: 'Controller' } }] },
+    });
+    expect(alerts.guide?.decisionId).toBeUndefined();
+    expect(alerts.upgrade).toBeUndefined();
+  });
+
+  it('resolves submission aliases and publishes new work in order', () => {
+    const { design, changes } = applyDesignCommand(
+      { ...view, steps: [], project: { ...view.project, summary: '' } },
+      emptyProjectDesign(),
+      { ...publish, steps: view.steps, phases: [] },
+      author,
+    );
+    const ids = design.phases[0]!.stepIds;
+    expect(ids).toHaveLength(3);
+    expect(ids[0]).not.toBe('1');
+    expect(changes).toMatchObject([
+      { kind: 'summary', text: 'New summary' },
+      { kind: 'add', title: 'Reconcile', id: ids[0], after: null },
+      { kind: 'add', title: 'Guide', id: ids[1], after: ids[0] },
+      { kind: 'add', title: 'Verify upgrades', id: ids[2], after: ids[1] },
+    ]);
+    expect(design.links[0]?.stepId).toBe(ids[1]);
+  });
+
+  it('allows only an exact retry, without repeating publication alerts', () => {
+    const { design } = published();
+    expect(applyDesignCommand(view, design, publish, author)).toEqual({
+      design,
+      changes: [],
+      alerts: {},
+    });
+    for (const patch of [{ requestId: 'another' }, { summary: 'Different' }])
+      expect(() => applyDesignCommand(view, design, { ...publish, ...patch }, author)).toThrow(
+        RpcError,
+      );
+  });
+
+  it.each([
+    { steps: [{ id: 'extra', title: 'Append' }] },
+    { phases: [{ ...publish.phases[0]!, stepIds: ['2', '1', '3'] }] },
+    { links: [{ stepId: 'missing', links: links('api'), reason: 'Test' }] },
+    { links: [{ stepId: '1', links: links('missing'), reason: 'Test' }] },
+    {
+      links: [
+        {
+          stepId: '1',
+          links: { ...links(), files: [{ fileId: 'missing', version: 1 }] },
+          reason: 'Test',
+        },
+      ],
+    },
+    { links: [{ stepId: '1', links: links('api'), reason: ' ' }] },
+    { sections: [publish.sections[0]!, publish.sections[0]!] },
+  ])('refuses invalid publication %j', (patch) => {
+    expect(() =>
+      applyDesignCommand(view, emptyProjectDesign(), { ...publish, ...patch }, author),
+    ).toThrow(RpcError);
+  });
+});
+
+describe('review', () => {
+  it('keeps pending edits private to review and matches direct and inherited links', () => {
+    const { design, proposal } = published();
+    const result = applyDesignCommand(view, design, { kind: 'propose', proposal }, author);
+    expect(result.alerts).toEqual({});
+    expect(result.design.sections[0]?.body).toBe('Rolling');
+    expect(result.design.decisions[0]?.affected.sort()).toEqual(['controller', 'guide']);
+    const { alerts, design: accepted } = applyDesignCommand(view, result.design, accept, owner);
+    expect(Object.keys(alerts).sort()).toEqual(['controller', 'guide']);
+    expect(alerts.guide).toMatchObject({
+      changeId: '42',
+      decisionId: '001',
+      reason: 'Avoid restarts',
+      stepIds: ['2'],
+      sections: [
+        { before: { revision: 1, body: 'Rolling' }, after: { revision: 2, body: 'Manual' } },
+      ],
+    });
+    expect(alerts.controller?.sections).toMatchObject([{ after: { body: 'Wait' } }]);
+    expect(accepted.sections[1]).toMatchObject({ decisionId: '001', history: [{ revision: 1 }] });
+    expect(accepted.decisions[0]).toMatchObject({
+      status: 'accepted',
+      outcome: { at: 101, memberId: 'owner' },
+    });
+    expect(() => applyDesignCommand(view, accepted, accept, owner)).toThrow(RpcError);
+  });
+
+  it('preserves the reviewed diff when a clarification updates only notes', () => {
+    const { design, apiId } = pending();
+    const accepted = applyDesignCommand(view, design, accept, owner).design;
+    const clarify = {
+      kind: 'clarify',
+      sectionId: apiId,
+      baseRevision: 2,
+      notes: 'An example',
+      reason: 'Explain',
+    } as const;
+    const result = applyDesignCommand(view, accepted, clarify, author);
+    expect(result.alerts).toEqual({});
+    expect(result.design.sections[0]).toMatchObject({
+      body: 'Manual',
+      revision: 3,
+      notes: 'An example',
+    });
+    expect(result.design.decisions[0]?.after.sections[0]).toMatchObject({
+      body: 'Manual',
+      revision: 2,
+      notes: '',
+    });
+    expect(() => applyDesignCommand(view, result.design, clarify, author)).toThrow(RpcError);
+  });
+
+  it('ties discussion to the reviewed revision even if the answer arrives after revision', () => {
+    const { design, proposal, decisionId, revision } = pending();
+    const ref = { decisionId, revision };
+    const comment = { ...ref, kind: 'comment', text: 'Legacy?', askAgent: true } as const;
+    const question = applyDesignCommand(view, design, comment, owner).design;
+    const revise = {
+      ...ref,
+      kind: 'revise',
+      proposal: { ...proposal, reason: 'Keep legacy' },
+    } as const;
+    expect(() =>
+      applyDesignCommand(view, question, revise, { ...author, sessionId: 'guide' }),
+    ).toThrow(RpcError);
+    const revised = applyDesignCommand(view, question, revise, author).design;
+    expect(() => applyDesignCommand(view, revised, accept, owner)).toThrow(RpcError);
+    const reply = applyDesignCommand(
+      view,
+      revised,
+      { ...ref, kind: 'comment', text: 'Wait', replyTo: '42' },
+      author,
+    );
+    expect(reply.design.decisions[0]).toMatchObject({
+      revision: 2,
+      history: [{ proposal: { reason: 'Avoid restarts' } }],
+      comments: [
+        { revision: 1, agentStatus: 'answered' },
+        { revision: 1, replyTo: '42' },
+      ],
+    });
+    expect(reply.alerts).toEqual({});
+  });
+
+  it('records a rejection once with an optional comment and no published edits', () => {
+    const { design } = pending();
+    expect(() => applyDesignCommand(view, design, accept, author)).toThrow(RpcError);
+    const result = applyDesignCommand(
+      view,
+      design,
+      { ...accept, kind: 'reject', text: 'Needs tests' },
+      owner,
+    );
+    expect(result.design.decisions[0]).toMatchObject({
+      status: 'rejected',
+      comments: [{ text: 'Needs tests', outcome: 'rejected' }],
+    });
+    expect(result.design.sections).toEqual(design.sections);
+    expect(result.design.links).toEqual(design.links);
+    expect(result.alerts).toEqual({});
+    expect(() => applyDesignCommand(view, result.design, accept, owner)).toThrow(RpcError);
+  });
+
+  it('permits a correction only against an accepted rule in the same section', () => {
+    const { design, proposal, apiId } = pending();
+    const correction = {
+      kind: 'correct',
+      decisionId: '001',
+      reason: 'Align the example with Manual',
+      section: {
+        ...proposal.sections[0]!,
+        baseRevision: 2,
+        body: 'Manual, even for an empty policy',
+      },
+    } as const;
+    expect(() => applyDesignCommand(view, design, correction, author)).toThrow(RpcError);
+    const accepted = applyDesignCommand(view, design, accept, owner).design;
+    const draft = applyDesignCommand(view, accepted, correction, author);
+    expect(draft.design.sections[0]?.revision).toBe(2);
+    expect(draft.design.decisions[1]).toMatchObject({
+      kind: 'correction',
+      proposal: { amends: '001' },
+    });
+    const confirm = { ...accept, decisionId: '002' };
+    const changed = applyDesignCommand(
+      view,
+      draft.design,
+      { kind: 'clarify', sectionId: apiId, baseRevision: 2, notes: 'Notes', reason: 'Explain' },
+      author,
+    );
+    expect(() => applyDesignCommand(view, changed.design, confirm, owner)).toThrow(
+      expect.objectContaining({ code: 'stale' }),
+    );
+    const fixed = applyDesignCommand(view, draft.design, confirm, owner);
+    expect(fixed.design.sections[0]).toMatchObject({
+      revision: 3,
+      decisionId: '002',
+      body: correction.section.body,
+    });
+    expect(Object.keys(fixed.alerts)).toEqual(['guide']);
+  });
+
+  it('alerts all sessions on a shared principle and includes each edit only once', () => {
+    const { proposal } = published();
+    const { design } = pending({ sections: [{ ...proposal.sections[0]!, global: true }] });
+    const { alerts } = applyDesignCommand(view, design, accept, owner);
+    expect(Object.keys(alerts).sort()).toEqual([...view.sessionIds].sort());
+    expect(alerts.guide?.sections).toHaveLength(1);
+    expect(alerts.planning?.sections).toMatchObject([{ after: { body: 'Manual' } }]);
+  });
+
+  it('does not lose an old dependency when removing its link and reassigning the step', () => {
+    const { design } = pending({
+      links: [{ stepId: '2', links: links(), reason: 'Transfer to migration team' }],
+      plan: [{ kind: 'assign', stepId: '2', sessionId: 'upgrade' }],
+    });
+    const result = applyDesignCommand(view, design, { ...accept, text: 'Proceed' }, owner);
+    expect(result.alerts.guide?.sections).toMatchObject([{ after: { title: 'API' } }]);
+    expect(result.alerts.upgrade?.stepIds).toEqual(['2']);
+    expect(result.design.links[0]?.links.decisionIds).toEqual(['001']);
+    expect(result.design.decisions[0]?.comments).toMatchObject([
+      { outcome: 'accepted', text: 'Proceed' },
+    ]);
+  });
+
+  it('resolves new steps and rejects changed ownership but preserves newer progress', () => {
+    const { apiId } = published();
+    const { design } = pending({
+      plan: [
+        { kind: 'add', id: 'admit', after: '1', title: 'Admission', sessionId: 'controller' },
+        { kind: 'rename', stepId: '2', title: 'Manual guide' },
+      ],
+      links: [{ stepId: 'admit', links: links(apiId), reason: 'Validate the default' }],
+    });
+    const reassigned = structuredClone(view);
+    reassigned.steps[1]!.sessionId = 'upgrade';
+    expect(() => applyDesignCommand(reassigned, design, accept, owner)).toThrow(
+      expect.objectContaining({ code: 'stale' }),
+    );
+    const progressed = structuredClone(view);
+    progressed.steps[1]!.state = 'done';
+    const result = applyDesignCommand(progressed, design, accept, owner);
+    const admission = result.design.phases[0]!.stepIds[1];
+    expect(result.changes).toMatchObject([
+      { kind: 'add', id: admission },
+      { kind: 'rename', stepId: '2' },
+    ]);
+    expect(result.alerts.controller?.stepIds).toEqual(['1', admission]);
+    expect(result.alerts.controller?.sections).toHaveLength(2);
+    expect(result.design.links.find((link) => link.stepId === admission)?.links).toMatchObject({
+      sectionIds: [apiId],
+      decisionIds: ['001'],
+    });
+  });
+
+  it.each<Partial<ReviewProposal>>([
+    { plan: [{ kind: 'assign', stepId: '1', sessionId: 'elsewhere' }] },
+    { plan: [{ kind: 'rename', stepId: 'missing', title: 'Unknown' }] },
+    { links: [{ stepId: '1', links: { ...links(), decisionIds: ['999'] }, reason: 'Test' }] },
+    { amends: 'missing' },
+  ])('validates every target in a multi-edit proposal %j', (patch) => {
+    expect(() => pending(patch)).toThrow(RpcError);
+  });
+});
+
+it('moves inherited dependencies with ordinary plan edits and drops removed steps', () => {
+  const { design } = published();
+  const next = reconcileDesignPlan(design, view.steps, [
+    { kind: 'move', stepId: '3', after: '1' },
+    { kind: 'remove', stepId: '2' },
+  ]);
+  expect(next.phases[0]?.stepIds).toEqual(['1', '3']);
+  expect(next.links).toEqual([]);
+  expect(design.links).toHaveLength(1);
+});
+
+it('includes broad dependants in amendments but keeps the response focused on this revision', () => {
+  const { design, proposal } = pending({
+    plan: [{ kind: 'rename', stepId: '3', title: 'Verify upgrades and policy' }],
+  });
+  const first = applyDesignCommand(view, design, accept, owner);
+  const updated = structuredClone(view);
+  updated.steps[2]!.title = 'Verify upgrades and policy';
+  const amend: ReviewProposal = {
+    ...proposal,
+    plan: [],
+    amends: '001',
+    sections: [{ ...proposal.sections[0]!, baseRevision: 2, body: 'Manual for new caches' }],
+  };
+  const draft = applyDesignCommand(
+    updated,
+    first.design,
+    { kind: 'propose', proposal: amend },
+    author,
+  );
+  const result = applyDesignCommand(updated, draft.design, { ...accept, decisionId: '002' }, owner);
+  expect(Object.keys(result.alerts).sort()).toEqual(['guide', 'upgrade']);
+  expect(result.alerts.upgrade).toMatchObject({
+    amends: '001',
+    stepIds: ['3'],
+    sections: [
+      {
+        before: { revision: 2, body: 'Manual', history: [] },
+        after: { revision: 3, body: 'Manual for new caches', history: [] },
+      },
+    ],
+  });
+  expect(result.design.sections[0]?.history.map((item) => item.body)).toEqual([
+    'Rolling',
+    'Manual',
+  ]);
+  expect(result.design.decisions[0]?.after.sections[0]?.body).toBe('Manual');
+});
+
+it('flags an ownership change in a phase whose dependencies are under review', () => {
+  const { design, apiId } = published();
+  const phases = structuredClone(design.phases);
+  phases[0]!.links = links(apiId);
+  const draft = pending({ phases, sections: [] });
+  const reassigned = structuredClone(view);
+  reassigned.steps[0]!.sessionId = 'guide';
+  expect(() => applyDesignCommand(reassigned, draft.design, accept, owner)).toThrow(
+    expect.objectContaining({ code: 'stale' }),
+  );
+});
+
+it('cannot expand the scope of a rule through a correction', () => {
+  const { design, proposal } = pending();
+  const accepted = applyDesignCommand(view, design, accept, owner).design;
+  expect(() =>
+    applyDesignCommand(
+      view,
+      accepted,
+      {
+        kind: 'correct',
+        decisionId: '001',
+        reason: 'Widen to every project session',
+        section: { ...proposal.sections[0]!, baseRevision: 2, global: true },
+      },
+      author,
+    ),
+  ).toThrow(RpcError);
+});
+
+it('rejects a section edit that leaves the published text and scope unchanged', () => {
+  const { design, proposal } = published();
+  expect(() =>
+    applyDesignCommand(
+      view,
+      design,
+      {
+        kind: 'propose',
+        proposal: {
+          ...proposal,
+          sections: [{ ...proposal.sections[0]!, body: 'Rolling' }],
+        },
+      },
+      author,
+    ),
+  ).toThrow(RpcError);
+});
+
+it('comments may point to a changed phase but not an unrelated step in the same snapshot', () => {
+  const { design, apiId } = published();
+  const phases = structuredClone(design.phases);
+  phases[0]!.links = links(apiId);
+  const draft = pending({ phases, sections: [] });
+  const command = {
+    kind: 'comment',
+    decisionId: '001',
+    revision: 1,
+    text: 'What about legacy caches?',
+  } as const;
+  const commented = applyDesignCommand(
+    view,
+    draft.design,
+    { ...command, editId: phases[0]!.id },
+    owner,
+  );
+  expect(commented.design.decisions[0]?.comments[0]?.editId).toBe(phases[0]!.id);
+  expect(() => applyDesignCommand(view, draft.design, { ...command, editId: '3' }, owner)).toThrow(
+    RpcError,
+  );
+});
+
+it('refuses to amend a rule without naming a section it governs', () => {
+  const { design, proposal } = pending();
+  const accepted = applyDesignCommand(view, design, accept, owner).design;
+  expect(() =>
+    applyDesignCommand(
+      view,
+      accepted,
+      {
+        kind: 'propose',
+        proposal: {
+          ...proposal,
+          amends: '001',
+          sections: [{ ...api, sectionId: 'unrelated', baseRevision: 0 }],
+        },
+      },
+      author,
+    ),
+  ).toThrow(RpcError);
+});
+
+it('warns broad dependants of a replacement chain even when the intermediate decision has no step edits', () => {
+  const { design, proposal } = pending({
+    plan: [{ kind: 'rename', stepId: '3', title: 'Verify upgrades and policy' }],
+  });
+  const initial = applyDesignCommand(view, design, accept, owner).design;
+  const replace = {
+    ...proposal,
+    plan: [],
+    replaces: '001',
+    sections: proposal.sections.map((s) => ({ ...s, baseRevision: 2, body: 'Paused' })),
+  };
+  const draft = applyDesignCommand(view, initial, { kind: 'propose', proposal: replace }, author);
+  const replaced = applyDesignCommand(view, draft.design, { ...accept, decisionId: '002' }, owner);
+  const amend = {
+    ...proposal,
+    plan: [],
+    amends: '002',
+    sections: [{ ...proposal.sections[0]!, baseRevision: 3, body: 'Resumable' }],
+  };
+  const revised = applyDesignCommand(
+    view,
+    replaced.design,
+    { kind: 'propose', proposal: amend },
+    author,
+  );
+  const latest = applyDesignCommand(view, revised.design, { ...accept, decisionId: '003' }, owner);
+  expect(latest.alerts.upgrade?.sections).toMatchObject([{ after: { body: 'Resumable' } }]);
+  expect(latest.alerts.controller).toBeUndefined();
+});
+
+describe('reviewing plan dependencies', () => {
+  it.each<ReviewProposal['plan'][number]>([
+    { kind: 'add', title: 'Validate', sessionId: 'guide', after: null },
+    { kind: 'move', stepId: '3', after: null },
+  ])('requires a new review when the first phase changes before $kind', (change) => {
+    const { design, apiId, proposal } = pending({ sections: [], plan: [change] });
+    const phases = structuredClone(design.phases);
+    phases[0]!.links = links(apiId);
+    const other = applyDesignCommand(
+      view,
+      design,
+      { kind: 'propose', proposal: { ...proposal, plan: [], phases } },
+      author,
+    );
+    const updated = applyDesignCommand(
+      view,
+      other.design,
+      { ...accept, decisionId: '002' },
+      owner,
+    ).design;
+    expect(() => applyDesignCommand(view, updated, accept, owner)).toThrow(
+      expect.objectContaining({ code: 'stale' }),
+    );
+  });
+
+  it.each(['direct', 'inherited', 'phase'])(
+    'checks the revision of each new %s dependency',
+    (kind) => {
+      const { apiId, controllerId, design } = published();
+      const phases = structuredClone(design.phases);
+      phases[1]!.links = links(controllerId);
+      const patch: Partial<ReviewProposal> =
+        kind === 'direct'
+          ? {
+              links: [
+                { stepId: '2', reason: 'Document behavior', links: links(apiId, controllerId) },
+              ],
+            }
+          : kind === 'inherited'
+            ? { plan: [{ kind: 'move', stepId: '3', after: '1' }] }
+            : { phases };
+      const draft = pending({ sections: [], ...patch }).design;
+      const updated = applyDesignCommand(
+        view,
+        draft,
+        {
+          kind: 'clarify',
+          sectionId: controllerId,
+          baseRevision: 1,
+          notes: 'New guidance',
+          reason: 'Explain',
+        },
+        author,
+      ).design;
+      expect(() => applyDesignCommand(view, updated, accept, owner)).toThrow(
+        expect.objectContaining({ code: 'stale' }),
+      );
+      const unrelated = applyDesignCommand(
+        view,
+        draft,
+        {
+          kind: 'clarify',
+          sectionId: apiId,
+          baseRevision: 1,
+          notes: 'Unrelated',
+          reason: 'Explain',
+        },
+        author,
+      ).design;
+      expect(applyDesignCommand(view, unrelated, accept, owner).design.decisions[0]?.status).toBe(
+        'accepted',
+      );
+    },
+  );
+
+  it('distinguishes positions in a same-phase move', () => {
+    const { design } = pending({ sections: [], plan: [{ kind: 'move', stepId: '2', after: '3' }] });
+    const { alerts } = applyDesignCommand(view, design, accept, owner);
+    const phaseId = design.phases[1]!.id;
+    expect(alerts.guide?.steps).toMatchObject([
+      {
+        beforeContext: { phaseId, position: 2 },
+        afterContext: { phaseId, position: 3 },
+      },
+    ]);
+  });
+
+  it('includes the old and new dependencies and the exact inherited file version', () => {
+    const { design, apiId, controllerId, proposal } = published();
+    const pin = { fileId: 'sketch', version: 2 };
+    design.files.push({
+      id: 'sketch',
+      version: 2,
+      name: 'Sketch',
+      digest: 'digest',
+      size: 10,
+      at: 1,
+      memberId: 'owner',
+      sessionId: null,
+    });
+    design.phases[1]!.links.files = [pin];
+    const draft = applyDesignCommand(
+      view,
+      design,
+      {
+        kind: 'propose',
+        proposal: {
+          ...proposal,
+          sections: [],
+          links: [{ stepId: '2', reason: 'Swap', links: links(controllerId) }],
+        },
+      },
+      author,
+    );
+    const { alerts } = applyDesignCommand(view, draft.design, accept, owner);
+    expect(alerts.guide?.steps).toMatchObject([
+      {
+        beforeContext: { links: { sectionIds: [apiId], files: [pin] } },
+        afterContext: { links: { sectionIds: [controllerId], files: [pin], decisionIds: ['001'] } },
+      },
+    ]);
+  });
+});

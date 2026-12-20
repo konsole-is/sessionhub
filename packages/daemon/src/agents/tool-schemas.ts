@@ -1,3 +1,4 @@
+import { designTools, designDescriptions } from './design-tools.ts';
 import { z } from 'zod';
 import { PROJECT_RULE } from '@sessionhub/protocol';
 import { hostLinks } from '../hosts/links.ts';
@@ -142,6 +143,7 @@ export const toolSchemas = {
         'Optional Mermaid source. Draw one only when a flow is hard to see in the code. Leave it out to keep the current diagram; an empty string removes it.',
       ),
   }),
+  ...designTools,
   read_project: z.object({}),
   propose_plan_change: z.object({
     changes: z
@@ -405,6 +407,7 @@ export const toolSchemas = {
 export type ToolName = keyof typeof toolSchemas;
 
 export const toolDescriptions: Record<ToolName, string> = {
+  ...designDescriptions,
   read_status:
     'Read the summary, phases and diagram that the sessionhub overview shows now, in the shape that report_status takes, to change them with report_status. reportedAt is the time of that report, and parent and children are the sessions that send_to_session reaches; report_status ignores them.',
   report_status:

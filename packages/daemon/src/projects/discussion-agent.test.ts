@@ -1,0 +1,117 @@
+import { describe, expect, it, vi } from 'vitest';
+import { sessionRecord, memoryStore } from '../../test/helpers.ts';
+import { ProjectService } from './project-service.ts';
+import type { SessionService } from '../sessions/session-service.ts';
+import { reviewRequest } from '../agents/design-tools.ts';
+import { asksAgent } from './discussion-agent.ts';
+
+describe('decision questions', () => {
+  it('ignores quoted, code and indirect mentions', () => {
+    for (const line of [
+      '> @agent help',
+      'mail@agent.test',
+      '`@agent`',
+      '~~~yaml\n@agent\n~~~',
+      '@agent2',
+      '    @agent',
+      '"@agent"',
+    ])
+      expect(asksAgent(line)).toBe(false);
+    expect(asksAgent('What happens here, @agent?')).toBe(true);
+  });
+
+  it('starts on demand without assigning project work and posts exactly one answer', async () => {
+    const store = memoryStore();
+    const create = vi.fn(
+      async (
+        _params: unknown,
+        _source: string,
+        options: { beforeLaunch: (record: { id: string }) => Promise<void> },
+      ) => {
+        const agent = sessionRecord({ id: 'private' });
+        store.insertSession(agent);
+        await options.beforeLaunch(agent);
+      },
+    );
+    const deliverToAgent = vi.fn(async () => true);
+    const sessions = {
+      create,
+      deliverToAgent,
+      refreshAgents: async () => {},
+      takesMessage: () => true,
+    } as unknown as SessionService;
+    const service = new ProjectService({
+      store,
+      sessions,
+      identity: { memberId: 'member', deviceSeed: Buffer.alloc(32), devicePublicKey: '00' },
+      notify: () => {},
+    });
+    const id = service.create({ name: 'Cache' }).id;
+    service.review(id, {
+      kind: 'publish',
+      requestId: 'first',
+      summary: 'Caches',
+      sections: [{ id: 'a', title: 'API', notes: '', body: 'Rolling', global: true }],
+      links: [],
+      steps: [],
+      phases: [],
+    });
+    const section = service.get(id).design!.sections[0]!;
+    const decision = service.review(id, {
+      kind: 'propose',
+      proposal: {
+        title: 'Opt in',
+        reason: 'Upgrades',
+        alternatives: 'auto',
+        consequences: 'controlled',
+        sections: [
+          {
+            sectionId: section.id,
+            baseRevision: 1,
+            title: section.title,
+            body: 'Manual',
+            global: true,
+            notes: '',
+          },
+        ],
+        links: [],
+        plan: [],
+      },
+    })!;
+    const comment = { kind: 'comment', decisionId: decision.id, revision: 1 } as const;
+    for (const text of ['A simple comment', 'She wrote "ask @agent why"', '    @agent check']) {
+      service.review(id, reviewRequest.parse({ ...comment, text }));
+    }
+    await service.discussions.stop();
+    expect(create).not.toHaveBeenCalled();
+    const request = service
+      .review(id, { ...comment, text: '@agent check upgrades' })!
+      .comments.at(-1)!;
+    await service.discussions.stop();
+    expect(create).toHaveBeenCalledOnce();
+    expect(service.get(id).sessionIds).toEqual([]);
+    expect(() =>
+      service.request(
+        id,
+        { kind: 'joinSession', sessionId: 'private' },
+        { sessionId: null, confirmed: [] },
+      ),
+    ).toThrow(/discussion/i);
+    expect(service.discussions.of('private')?.decisionId).toBe(decision.id);
+    const answer = { ...comment, text: '@agent consider stored policies', replyTo: request.id };
+    service.review(id, answer, 'private');
+    expect(() => service.review(id, answer, 'private')).toThrow();
+    expect(() => service.review(id, { ...comment, kind: 'accept' }, 'private')).toThrow();
+    service.review(id, { ...comment, text: '@agent why?' });
+    await service.discussions.stop();
+    expect(create).toHaveBeenCalledOnce();
+    expect(deliverToAgent).toHaveBeenCalledOnce();
+    service.rebuild(id);
+    expect(service.get(id).design!.decisions[0]!.comments).toHaveLength(6);
+    service.discussionEnded('private');
+    service.start();
+    expect(service.get(id).design!.decisions[0]!.comments.at(-1)?.agentStatus).toBe('failed');
+    expect(deliverToAgent).toHaveBeenCalledOnce();
+    store.db.close();
+  });
+});

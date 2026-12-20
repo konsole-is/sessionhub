@@ -1,3 +1,4 @@
+import type { DesignCommand, ProjectFile } from './project-design.ts';
 import type { Config } from './config.ts';
 import type {
   ChangesView,
@@ -379,6 +380,21 @@ export interface Methods {
   'reviews.submit': {
     params: { sessionId: string; event: ReviewEvent; body: string; head: string };
     result: { submitted: number };
+  };
+  'projects.review': {
+    params: {
+      projectId: string;
+      command: DesignCommand | { kind: 'retry'; decisionId: string; commentId: string };
+    };
+    result: null;
+  };
+  'projects.file': {
+    params: { projectId: string; fileId: string; version: number };
+    result: { content: string };
+  };
+  'projects.share': {
+    params: { projectId: string; path: string; fileId?: string; expectedVersion?: number };
+    result: ProjectFile;
   };
   'projects.list': { params: Record<string, never>; result: Project[] };
   'projects.get': { params: { projectId: string }; result: ProjectView };

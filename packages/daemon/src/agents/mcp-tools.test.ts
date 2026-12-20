@@ -1782,6 +1782,11 @@ describe('project tools', () => {
     const read = JSON.parse(await tools.call(as('b'), 'read_project', {}));
     expect(read).toEqual({
       project: { name: 'Export', summary: 'CSV export' },
+      design: [],
+      decisions: [],
+      phases: [],
+      shared_files: [],
+      unread_changes: [],
       steps: [
         {
           id: stepId,
@@ -2027,5 +2032,65 @@ describe('project tools', () => {
     projects.changePlan({ projectId, changes: [{ kind: 'summary', text: 'New' }], sessionId: 'a' });
     const answer = await tools.call(as('b'), 'report_status', { summary: 'Export' });
     expect(answer.split('\n').at(-1)).toBe(PROJECT_CHANGED_NOTE);
+  });
+});
+
+describe('project design across sessions', () => {
+  function projectSetup() {
+    const { store, projects, tools } = setup();
+    const id = projects.create({ name: 'Cache operator' }).id;
+    for (const sessionId of ['api', 'docs', 'other', 'outside']) {
+      store.insertSession(sessionRecord({ id: sessionId }));
+      if (sessionId !== 'outside') projects.addSession(id, sessionId);
+    }
+    const call = (sessionEnv: string, name: string, args: unknown = {}) =>
+      tools.call({ sessionEnv, parentPid: 0 }, name, args);
+    return { store, projects, id, call };
+  }
+  const first = {
+    request_id: 'initial',
+    summary: 'Manage caches',
+    sections: [{ id: 'api', title: 'CacheCluster API', body: 'Rolling' }],
+    steps: [{ id: 'guide', title: 'Guide', session_id: 'docs' }],
+    links: [{ step_id: 'guide', section_ids: ['api'], reason: 'Document defaults' }],
+  };
+  it('keeps accepted edits, targeted reads and a discussion across rebuilds', async () => {
+    const { call, projects, id } = projectSetup();
+    await expect(call('outside', 'publish_project', first)).rejects.toThrow();
+    await call('api', 'publish_project', first);
+    await call('api', 'publish_project', first);
+    const step = projects.get(id).steps[0]!;
+    const section = projects.get(id).design!.sections[0]!;
+    const context = JSON.parse(await call('docs', 'read_step', { step_id: step.id }));
+    expect(context.sections[0].body).toBe('Rolling');
+    await call('api', 'propose_decision', {
+      title: 'Opt in',
+      reason: 'Avoid restarts',
+      alternatives: 'Auto',
+      consequences: 'Manual upgrades',
+      sections: [
+        { section_id: section.id, base_revision: 1, title: section.title, body: 'Manual' },
+      ],
+    });
+    const decision = projects.get(id).design!.decisions[0]!;
+    await call('docs', 'comment_on_decision', {
+      decision_id: decision.id,
+      revision: 1,
+      text: 'Check upgrades',
+    });
+    expect(projects.get(id).design!.sections[0]!.body).toBe('Rolling');
+    projects.review(id, { kind: 'accept', decisionId: decision.id, revision: 1, text: 'Ship' });
+    const before = projects.get(id);
+    projects.rebuild(id);
+    expect(projects.get(id)).toEqual(before);
+    expect(before.design!.sections[0]!.body).toBe('Manual');
+    const changeId = before.design!.decisions[0]!.outcome!.changeId;
+    const overview = JSON.parse(await call('docs', 'read_project'));
+    expect(overview.unread_changes).toContain(changeId);
+    await expect(call('other', 'read_change', { change_id: changeId })).rejects.toThrow();
+    const change = JSON.parse(await call('docs', 'read_change', { change_id: changeId }));
+    expect(change.sections[0].before.body).toBe('Rolling');
+    expect(change.sections[0].after.body).toBe('Manual');
+    expect(JSON.parse(await call('docs', 'read_project')).unread_changes).not.toContain(changeId);
   });
 });

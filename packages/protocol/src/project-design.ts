@@ -1,0 +1,161 @@
+import type { PlanChange, ProjectStep } from './model.ts';
+
+export interface ProjectFile {
+  id: string;
+  version: number;
+  name: string;
+  size: number;
+  digest: string;
+  memberId: string;
+  sessionId: string | null;
+  at: number;
+}
+
+export interface DesignLinks {
+  sectionIds: string[];
+  decisionIds: string[];
+  files: { fileId: string; version: number }[];
+}
+export interface DesignPhase {
+  id: string;
+  title: string;
+  stepIds: string[];
+  links: DesignLinks;
+}
+export interface DesignText {
+  title: string;
+  body: string;
+  notes: string;
+  global: boolean;
+}
+export interface DesignRevision extends DesignText {
+  revision: number;
+  reason: string;
+  decisionId: string | null;
+  at: number;
+  memberId: string;
+  sessionId: string | null;
+}
+export interface DesignSection extends DesignRevision {
+  id: string;
+  history: DesignRevision[];
+}
+export interface SectionEdit extends DesignText {
+  sectionId: string;
+  baseRevision: number;
+}
+export interface StepLinks {
+  stepId: string;
+  links: DesignLinks;
+  reason: string;
+}
+export interface ReviewProposal {
+  title: string;
+  reason: string;
+  alternatives: string;
+  consequences: string;
+  amends?: string;
+  replaces?: string;
+  sections: SectionEdit[];
+  plan: (PlanChange & { id?: string })[];
+  phases?: DesignPhase[];
+  links: StepLinks[];
+  global?: boolean;
+}
+export interface ReviewSnapshot {
+  sections: DesignSection[];
+  steps: ProjectStep[];
+  phases: DesignPhase[];
+  links: StepLinks[];
+  summary: string;
+}
+export interface DecisionRevision {
+  dependencyRevisions?: Record<string, number>;
+  revision: number;
+  proposal: ReviewProposal;
+  before: ReviewSnapshot;
+  after: ReviewSnapshot;
+  affected: string[];
+  at: number;
+}
+export interface DecisionComment {
+  id: string;
+  revision: number;
+  at: number;
+  text: string;
+  memberId: string;
+  sessionId: string | null;
+  outcome?: 'accepted' | 'rejected';
+  askAgent?: boolean;
+  agentStatus?: 'pending' | 'failed' | 'answered';
+  replyTo?: string;
+  editId?: string;
+}
+export interface ProjectDecision extends DecisionRevision {
+  id: string;
+  kind: 'decision' | 'correction';
+  status: 'pending' | 'accepted' | 'rejected';
+  outcome?: { memberId: string; at: number; changeId: string };
+  memberId: string;
+  sessionId: string | null;
+  history: DecisionRevision[];
+  comments: DecisionComment[];
+}
+export interface ProjectDesign {
+  publicationId?: string;
+  publicationDigest?: string;
+  sections: DesignSection[];
+  decisions: ProjectDecision[];
+  phases: DesignPhase[];
+  links: StepLinks[];
+  files: ProjectFile[];
+}
+export function emptyProjectDesign(): ProjectDesign {
+  return { sections: [], decisions: [], phases: [], links: [], files: [] };
+}
+export type DesignCommand =
+  | {
+      kind: 'publish';
+      requestId: string;
+      summary: string;
+      steps: { id: string; title: string; sessionId?: string | null }[];
+      phases: DesignPhase[];
+      sections: (DesignText & { id: string })[];
+      links: StepLinks[];
+    }
+  | { kind: 'clarify'; sectionId: string; baseRevision: number; notes: string; reason: string }
+  | { kind: 'propose'; proposal: ReviewProposal }
+  | { kind: 'correct'; decisionId: string; reason: string; section: SectionEdit }
+  | { kind: 'revise'; decisionId: string; revision: number; proposal: ReviewProposal }
+  | {
+      kind: 'comment';
+      decisionId: string;
+      revision: number;
+      text: string;
+      askAgent?: boolean;
+      replyTo?: string;
+      editId?: string;
+    }
+  | { kind: 'accept' | 'reject'; decisionId: string; revision: number; text?: string };
+export interface FocusedChange {
+  changeId: string;
+  decisionId?: string;
+  reason: string;
+  stepIds: string[];
+  sections: { before: DesignSection | null; after: DesignSection }[];
+  steps: {
+    before: ProjectStep | null;
+    after: ProjectStep | null;
+    beforeContext?: StepContext | null;
+    afterContext?: StepContext | null;
+  }[];
+  links: StepLinks[];
+  amends?: string;
+  replaces?: string;
+  phases?: DesignPhase[];
+}
+export interface StepContext {
+  position: number;
+  phaseId?: string;
+  links: DesignLinks;
+}

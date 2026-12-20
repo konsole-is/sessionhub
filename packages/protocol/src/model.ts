@@ -1,3 +1,4 @@
+import type { ProjectDesign } from './project-design.ts';
 export type SessionState =
   | 'starting'
   | 'working'
@@ -235,6 +236,7 @@ export interface PendingPlanChange {
 }
 
 export interface ProjectView {
+  design?: ProjectDesign;
   project: Project;
   /** In plan order. */
   steps: ProjectStep[];

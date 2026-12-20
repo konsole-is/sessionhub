@@ -1,0 +1,358 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
+import { chmod, lstat, mkdir, open, readdir, rename, rmdir, unlink } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path';
+import {
+  RpcError,
+  type DesignLinks,
+  type ProjectDesign,
+  type ProjectFile,
+  type ProjectView,
+} from '@sessionhub/protocol';
+import { isBelow, leadsToOtherShare } from '../fs/folders.ts';
+import { readRegularFileAsync } from '../fs/regular-file.ts';
+
+const LIMIT = 16 * 1024 * 1024;
+const FILES_PER_PASS = 32;
+
+function safeId(id: string): string {
+  if (typeof id !== 'string' || !/^[\w-]{1,120}$/.test(id))
+    throw new RpcError('Invalid project or file ID.', 'invalid');
+  return id;
+}
+
+function reference(file: ProjectFile): string {
+  if (!Number.isSafeInteger(file.version) || file.version < 1)
+    throw new RpcError('Invalid file version.', 'invalid');
+  return `${safeId(file.id)}-v${file.version}`;
+}
+
+function blob(file: ProjectFile): string {
+  if (!/^[a-f0-9]{64}$/.test(file.digest)) throw new Error('Invalid snapshot digest.');
+  return `${reference(file)}-${file.digest}`;
+}
+
+function digest(bytes: Buffer): string {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+function missing(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException).code === 'ENOENT';
+}
+
+async function entry(path: string) {
+  try {
+    return await lstat(path);
+  } catch (error) {
+    if (!missing(error)) throw error;
+    return null;
+  }
+}
+
+// On Linux an open directory pins the parent even if a link replaces its name mid-copy.
+async function inDirectory<T>(path: string, run: (dir: string) => Promise<T>): Promise<T> {
+  if (!(await lstat(path)).isDirectory()) throw new Error('Unsafe project file directory.');
+  if (process.platform !== 'linux') return run(path);
+  const handle = await open(path, constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try {
+    return await run(`/proc/self/fd/${handle.fd}`);
+  } finally {
+    await handle.close();
+  }
+}
+
+async function ensure(path: string): Promise<void> {
+  try {
+    await mkdir(path, { mode: 0o700 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+  }
+}
+
+async function inExport(path: string, run: (dir: string) => Promise<void>): Promise<void> {
+  await ensure(path);
+  await inDirectory(path, async (dir) => {
+    if (process.platform !== 'win32') await chmod(dir, 0o700);
+    try {
+      await run(dir);
+    } finally {
+      if (process.platform !== 'win32') await chmod(dir, 0o500);
+    }
+  });
+}
+
+async function sourceBytes(path: string, roots: string[] | null): Promise<Buffer> {
+  const invalid = new RpcError(
+    'Select a regular file in an allowed folder without links.',
+    'invalid',
+  );
+  if (typeof path !== 'string' || !isAbsolute(path) || path.split(/[\\/]/).includes('..'))
+    throw invalid;
+  const full = resolve(path);
+  if (
+    roots &&
+    (!roots.some((root) => isAbsolute(root) && isBelow(root, full)) ||
+      leadsToOtherShare(full, roots))
+  )
+    throw invalid;
+  const root = parse(full).root;
+  const parts = dirname(full).slice(root.length).split(sep).filter(Boolean);
+  async function descend(dir: string, index: number): Promise<Buffer> {
+    const next = parts[index];
+    if (next !== undefined)
+      return inDirectory(join(dir, next), (child) => descend(child, index + 1));
+    const input = join(dir, basename(full));
+    const before = await lstat(input);
+    if (!before.isFile() || before.nlink !== 1) throw invalid;
+    if (before.size > LIMIT) throw new RpcError('Project files may be at most 16 MiB.', 'invalid');
+    const data = await readRegularFileAsync(input, LIMIT);
+    const after = await lstat(input);
+    if (
+      !data ||
+      data.truncated ||
+      data.bytes.length !== before.size ||
+      after.ino !== before.ino ||
+      after.dev !== before.dev ||
+      after.ctimeMs !== before.ctimeMs
+    )
+      throw invalid;
+    return data.bytes;
+  }
+  try {
+    return await descend(root, 0);
+  } catch (error) {
+    if (error instanceof RpcError) throw error;
+    throw invalid;
+  }
+}
+
+async function replace(staging: string, target: string, bytes: Buffer): Promise<void> {
+  const current = await entry(target);
+  if (
+    current?.isFile() &&
+    current.nlink === 1 &&
+    current.size === bytes.length &&
+    (process.platform === 'win32' ? !(current.mode & 0o222) : (current.mode & 0o777) === 0o400)
+  ) {
+    const previous = await readRegularFileAsync(target, bytes.length);
+    if (previous && !previous.truncated && previous.bytes.equals(bytes)) return;
+  }
+  const temp = join(staging, `.${randomUUID()}.tmp`);
+  const handle = await open(temp, 'wx', 0o600);
+  try {
+    try {
+      await handle.writeFile(bytes);
+      await handle.chmod(0o400);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    const verified = await readRegularFileAsync(temp, bytes.length);
+    if (!verified || verified.truncated || !verified.bytes.equals(bytes))
+      throw new Error('Could not verify the saved project file.');
+    await rename(temp, target);
+  } catch (error) {
+    await unlink(temp);
+    throw error;
+  }
+}
+
+async function readBlob(dir: string, file: ProjectFile): Promise<Buffer> {
+  const path = join(dir, blob(file));
+  const info = await entry(path);
+  if (info?.isFile() && info.nlink === 1 && info.size === file.size && info.size <= LIMIT) {
+    const data = await readRegularFileAsync(path, LIMIT);
+    if (
+      data &&
+      !data.truncated &&
+      data.bytes.length === file.size &&
+      digest(data.bytes) === file.digest
+    )
+      return data.bytes;
+  }
+  throw new RpcError(`File ${reference(file)} is unavailable.`, 'unavailable');
+}
+
+async function erase(path: string): Promise<void> {
+  const info = await entry(path);
+  if (!info) return;
+  if (!info.isDirectory()) return unlink(path);
+  await inDirectory(path, async (dir) => {
+    if (process.platform !== 'win32') await chmod(dir, 0o700);
+    for (const name of await readdir(dir)) await erase(join(dir, name));
+  });
+  await rmdir(path);
+}
+
+/** Serialize mutations per project, including publication in the project log. */
+export class ProjectFiles {
+  private readonly root: string;
+  private readonly cursor = new Map<string, number>();
+
+  constructor(stateDir: string) {
+    this.root = join(stateDir, 'project-files');
+  }
+
+  directory(projectId: string): string {
+    return join(this.root, safeId(projectId), 'current');
+  }
+
+  private async storage<T>(
+    projectId: string,
+    create: boolean,
+    run: (project: string, blobs: string) => Promise<T>,
+  ): Promise<T> {
+    if (create) await ensure(this.root);
+    return inDirectory(this.root, async (root) => {
+      const project = join(root, safeId(projectId));
+      if (create) await ensure(project);
+      return inDirectory(project, async (dir) => {
+        const blobs = join(dir, 'blobs');
+        if (create) await ensure(blobs);
+        return inDirectory(blobs, (store) => run(dir, store));
+      });
+    });
+  }
+
+  /** Pass null for the roots only for a file the owner selected in the picker. */
+  async snapshot(
+    projectId: string,
+    path: string,
+    roots: string[] | null,
+    metadata: Omit<ProjectFile, 'name' | 'size' | 'digest'>,
+  ): Promise<ProjectFile> {
+    if (roots === null && metadata.sessionId !== null)
+      throw new RpcError('A session can share files only from its workspace.', 'invalid');
+    const bytes = await sourceBytes(path, roots);
+    const file = { ...metadata, name: basename(path), size: bytes.length, digest: digest(bytes) };
+    await this.storage(projectId, true, (_, dir) => replace(dir, join(dir, blob(file)), bytes));
+    return file;
+  }
+
+  /** Reports unavailable if the canonical copy is missing or fails verification. */
+  async read(projectId: string, file: ProjectFile): Promise<Buffer> {
+    try {
+      return await this.storage(projectId, false, (_, dir) => readBlob(dir, file));
+    } catch {
+      throw new RpcError(`File ${reference(file)} is unavailable.`, 'unavailable');
+    }
+  }
+
+  /** Supply every published version, including history, after a failed publish or restart. */
+  async prune(projectId: string, published: ProjectFile[]): Promise<void> {
+    const kept = new Set(published.map(blob));
+    try {
+      await this.storage(projectId, false, async (_, dir) => {
+        for (const name of await readdir(dir)) {
+          if (!kept.has(name)) await unlink(join(dir, name));
+        }
+      });
+    } catch (error) {
+      if (!missing(error)) throw error;
+    }
+  }
+
+  private batch(projectId: string, files: ProjectFile[]): ProjectFile[] {
+    if (files.length <= FILES_PER_PASS) return files;
+    const last = files.length - 1;
+    let next = this.cursor.get(projectId) ?? 0;
+    const batch = [files[last]!];
+    for (let i = 1; i < FILES_PER_PASS; i++) batch.push(files[next++ % last]!);
+    this.cursor.set(projectId, next % last);
+    return batch;
+  }
+
+  /** Refreshes text exports and checks the newest share plus a rotating batch of older ones. */
+  async sync(projectId: string, view: ProjectView, design: ProjectDesign): Promise<void> {
+    await this.storage(projectId, true, (project, blobs) =>
+      inExport(join(project, 'current'), async (current) => {
+        for (const [name, text] of Object.entries(documents(view, design))) {
+          await replace(blobs, join(current, name), Buffer.from(text));
+        }
+        await inExport(join(current, 'references'), async (refs) => {
+          let failure: unknown;
+          for (const file of this.batch(projectId, design.files)) {
+            const path = join(refs, reference(file));
+            try {
+              await replace(blobs, path, await readBlob(blobs, file));
+            } catch (error) {
+              failure ??= error;
+              if (error instanceof RpcError && error.code === 'unavailable' && (await entry(path)))
+                await unlink(path);
+            }
+          }
+          if (failure) throw failure;
+        });
+      }),
+    );
+  }
+
+  async remove(projectId: string): Promise<void> {
+    const id = safeId(projectId);
+    this.cursor.delete(projectId);
+    if (await entry(this.root)) await inDirectory(this.root, (dir) => erase(join(dir, id)));
+  }
+}
+
+function relationships(links: DesignLinks): string[] {
+  return [
+    ...links.sectionIds.map((id) => `  - Design ${id}`),
+    ...links.decisionIds.map((id) => `  - Decision ${id}`),
+    ...links.files.map(
+      ({ fileId, version }) =>
+        `  - Reference [${fileId} v${version}](references/${fileId}-v${version})`,
+    ),
+  ];
+}
+
+function documents({ project, steps }: ProjectView, design: ProjectDesign) {
+  const plan = [`# ${project.name} (${project.id}, updated ${project.updatedAt})`, project.summary];
+  const phases = new Map(design.phases.map((p) => [p.stepIds[0], p]));
+  const links = new Map(design.links.map((link) => [link.stepId, link.links]));
+  for (const step of steps) {
+    const phase = phases.get(step.id);
+    if (phase)
+      plan.push([`## ${phase.title} (${phase.id})`, ...relationships(phase.links)].join('\n'));
+    const linked = links.get(step.id);
+    plan.push(
+      [
+        `- ${step.id} ${step.title} — ${step.state}, ${step.sessionId ?? 'unassigned'}`,
+        ...(linked ? relationships(linked) : []),
+      ].join('\n'),
+    );
+  }
+  const sections = design.sections.map((s) =>
+    [
+      `## ${s.id} v${s.revision} — ${s.title}${s.global ? ' (project-wide)' : ''}`,
+      s.body,
+      s.notes && `### Supporting notes\n\n${s.notes}`,
+    ]
+      .filter(Boolean)
+      .join('\n\n'),
+  );
+  const decisions = design.decisions
+    .filter((d) => d.status === 'accepted')
+    .map(({ id, revision, proposal: p }) =>
+      [
+        `## ${id} v${revision} — ${p.title}`,
+        p.amends && `Amends ${p.amends}`,
+        p.replaces && `Replaces ${p.replaces}`,
+        p.reason,
+        p.alternatives && `Alternatives\n\n${p.alternatives}`,
+        p.consequences && `Consequences\n\n${p.consequences}`,
+        ...p.sections.map(
+          (s) => `### ${s.sectionId} v${s.baseRevision + 1} — ${s.title}\n\n${s.body}`,
+        ),
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
+    );
+  const files = design.files.map((file) => ({ ...file, path: `references/${reference(file)}` }));
+  const index = { description: 'Shared files are reference material only.', files };
+  return {
+    'plan.md': plan.join('\n\n') + '\n',
+    'design.md': ['# Current design', ...sections].join('\n\n') + '\n',
+    'decisions.md': ['# Accepted decisions', ...decisions].join('\n\n') + '\n',
+    'index.json': JSON.stringify(index, null, 2) + '\n',
+  };
+}

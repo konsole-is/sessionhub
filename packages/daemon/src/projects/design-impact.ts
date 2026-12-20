@@ -1,0 +1,121 @@
+import { isDeepStrictEqual } from 'node:util';
+import type {
+  DecisionRevision,
+  DesignLinks,
+  FocusedChange,
+  ProjectDecision,
+  ReviewSnapshot,
+  StepLinks,
+} from '@sessionhub/protocol';
+import { editedStepIds } from './design-plan.ts';
+
+function context(snapshot: ReviewSnapshot) {
+  const links = new Map(snapshot.links.map((link) => [link.stepId, link]));
+  const phases = new Map(
+    snapshot.phases.flatMap((phase) => phase.stepIds.map((id) => [id, phase] as const)),
+  );
+  return new Map(
+    snapshot.steps.map((step, index) => {
+      const direct = links.get(step.id);
+      const phase = phases.get(step.id);
+      const inherited = phase?.links;
+      const merge = (key: 'sectionIds' | 'decisionIds') => [
+        ...new Set([...(direct?.links[key] ?? []), ...(inherited?.[key] ?? [])]),
+      ];
+      const files = [...(direct?.links.files ?? []), ...(inherited?.files ?? [])];
+      const dependencies: DesignLinks = {
+        sectionIds: merge('sectionIds'),
+        decisionIds: merge('decisionIds'),
+        files: [...new Map(files.map((file) => [`${file.fileId}:${file.version}`, file])).values()],
+      };
+      const link: StepLinks = {
+        stepId: step.id,
+        reason: direct?.reason ?? phase?.title ?? '',
+        links: dependencies,
+      };
+      const details = { position: index + 1, phaseId: phase?.id, links: dependencies };
+      return [step.id, { step, phase, link, details }] as const;
+    }),
+  );
+}
+
+/** Preview and delivery use the same dependencies, including the ones the edit removes. */
+export function focusedChanges(
+  sessions: string[],
+  decisions: ProjectDecision[],
+  review: Pick<DecisionRevision, 'proposal' | 'before' | 'after'>,
+  changeId: string,
+  decisionId?: string,
+): Record<string, FocusedChange> {
+  const { before, after, proposal } = review;
+  const { amends, replaces, reason } = proposal;
+  const old = context(before);
+  const next = context(after);
+  const edits = after.sections.map((section) => ({
+    before: before.sections.find((previous) => previous.id === section.id) ?? null,
+    after: section,
+  }));
+  const touched = editedStepIds(proposal);
+  const related = new Set<string>();
+  let prior = amends ?? replaces;
+  while (prior && !related.has(prior)) {
+    related.add(prior);
+    const ancestor = decisions.find((decision) => decision.id === prior)?.proposal;
+    prior = ancestor?.amends ?? ancestor?.replaces;
+  }
+  const alerts = new Map<string, FocusedChange>();
+  for (const session of sessions) {
+    const alert: FocusedChange = {
+      changeId,
+      reason,
+      stepIds: [],
+      sections: [],
+      steps: [],
+      links: [],
+      ...(decisionId && { decisionId }),
+      ...(amends && { amends }),
+      ...(replaces && { replaces }),
+    };
+    const matches = new Set(
+      edits.filter((edit) => proposal.global || edit.before?.global || edit.after.global),
+    );
+    for (const id of new Set([...next.keys(), ...old.keys()])) {
+      const was = old.get(id);
+      const now = next.get(id);
+      if (was?.step.sessionId !== session && now?.step.sessionId !== session) continue;
+      const previous = was?.phase;
+      const phase = now?.phase;
+      const phaseChanged =
+        decisionId &&
+        (previous?.id !== phase?.id ||
+          previous?.title !== phase?.title ||
+          !isDeepStrictEqual(previous?.links, phase?.links));
+      const direct = decisionId && (touched.has(id) || phaseChanged);
+      const relevant = edits.filter((edit) => {
+        if (proposal.global || edit.before?.global || edit.after.global) return true;
+        return [was, now].some((entry) => {
+          if (!entry) return false;
+          const { sectionIds, decisionIds } = entry.link.links;
+          if (sectionIds.includes(edit.after.id)) return true;
+          return !sectionIds.length && decisionIds.some((id) => related.has(id));
+        });
+      });
+      if (!direct && !relevant.length && !proposal.global) continue;
+      for (const edit of relevant) matches.add(edit);
+      alert.stepIds.push(id);
+      alert.links.push((now ?? was)!.link);
+      if (direct)
+        alert.steps.push({
+          before: was?.step ?? null,
+          after: now?.step ?? null,
+          beforeContext: was?.details ?? null,
+          afterContext: now?.details ?? null,
+        });
+      if (phaseChanged && phase && !alert.phases?.includes(phase))
+        (alert.phases ??= []).push(phase);
+    }
+    alert.sections = edits.filter((edit) => matches.has(edit));
+    if (alert.stepIds.length || matches.size || proposal.global) alerts.set(session, alert);
+  }
+  return Object.fromEntries(alerts);
+}

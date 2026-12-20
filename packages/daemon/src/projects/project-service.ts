@@ -1,7 +1,15 @@
+import { isDeepStrictEqual } from 'node:util';
+import { applyDesignCommand } from './design-rules.ts';
+import { ProjectMirror } from './project-mirror.ts';
+import { ProjectUpdates } from './project-updates.ts';
+import { asksAgent, DiscussionAgent } from './discussion-agent.ts';
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import type {
   ParamsOf,
+  DesignCommand,
+  ProjectDesign,
+  ProjectFile,
   PendingPlanChange,
   PlanChange,
   PlanChangeResult,
@@ -9,6 +17,7 @@ import type {
   ProjectView,
 } from '@sessionhub/protocol';
 import {
+  emptyProjectDesign,
   changeAnswerMessage,
   phaseLinks,
   PROJECT_CHANGED_NOTE,
@@ -40,6 +49,7 @@ export interface ProjectServiceOptions {
   sessions: SessionService;
   notify: (topic: 'projects' | 'sessions') => void;
   now?: () => number;
+  stateDir?: string;
 }
 
 /**
@@ -58,12 +68,171 @@ export class ProjectService {
   /** The time of the last change note to each session. */
   private readonly noteAt = new Map<string, number>();
 
+  readonly mirror?: ProjectMirror;
+  readonly updates: ProjectUpdates;
+  readonly discussions: DiscussionAgent;
+  private readonly lastUpdates = new Map<string, string>();
   constructor(options: ProjectServiceOptions) {
+    this.updates = new ProjectUpdates(options.store);
+    this.discussions = new DiscussionAgent(options.store, options.sessions, (id, d, c) =>
+      this.agentStatus(id, d, c, 'failed'),
+    );
+    if (options.stateDir)
+      this.mirror = new ProjectMirror(options.stateDir, options.store, (id) => this.get(id));
     this.store = options.store;
     this.identity = options.identity;
     this.sessions = options.sessions;
     this.notify = options.notify;
     this.now = options.now ?? Date.now;
+  }
+
+  start() {
+    this.mirror?.start();
+    for (const project of this.list()) {
+      for (const decision of this.store.projectDesign(project.id)?.decisions ?? []) {
+        for (const c of decision.comments) {
+          if (c.agentStatus === 'pending')
+            this.agentStatus(project.id, decision.id, c.id, 'failed');
+        }
+      }
+    }
+  }
+
+  discussionEnded(sessionId: string) {
+    this.discussions.end(sessionId);
+  }
+
+  async stop() {
+    await this.discussions.stop();
+    await this.mirror?.stop();
+  }
+
+  private owner(id: string) {
+    const view = this.get(id);
+    if (view.project.ownerId !== this.identity.memberId)
+      throw new RpcError('Only the owner can do this', 'not_owner');
+    return view;
+  }
+
+  share(params: ParamsOf<'projects.share'>, sessionId: string | null) {
+    if (!this.mirror) throw new RpcError('No file store', 'unavailable');
+    const id = params.projectId;
+    this.owner(id);
+    return this.mirror.share(params, sessionId, (file: ProjectFile) => {
+      this.store.transaction(() =>
+        this.append(this.loadState(id), id, { kind: 'file.shared', file }, sessionId),
+      );
+      this.notify('projects');
+    });
+  }
+
+  readFile(params: ParamsOf<'projects.file'>) {
+    this.owner(params.projectId);
+    if (!this.mirror) throw new RpcError('No file store', 'unavailable');
+    return this.mirror.read(params);
+  }
+
+  private agentStatus(
+    id: string,
+    decisionId: string,
+    commentId: string,
+    status: 'pending' | 'failed',
+  ) {
+    const { decision, question } = this.store.transaction(() => {
+      const view = this.owner(id);
+      const decision = view.design?.decisions.find((d) => d.id === decisionId);
+      const question = decision?.comments.find((c) => c.id === commentId);
+      if (
+        !decision ||
+        !question ||
+        !question.askAgent ||
+        question.agentStatus !== (status === 'pending' ? 'failed' : 'pending')
+      ) {
+        if (status === 'failed') return {};
+        throw new RpcError('Question is not awaiting retry', 'stale');
+      }
+      question.agentStatus = status;
+      this.append(
+        this.loadState(id),
+        id,
+        { kind: 'design.changed', patch: { decisions: [decision] }, changes: [] },
+        null,
+      );
+      return { decision, question };
+    });
+    this.notify('projects');
+    if (status === 'pending' && decision && question) this.discussions.ask(id, decision, question);
+  }
+
+  review(
+    id: string,
+    input: ParamsOf<'projects.review'>['command'] | DesignCommand,
+    sessionId: string | null = null,
+  ) {
+    if (input.kind === 'retry') {
+      if (sessionId !== null) throw new RpcError('Only the owner can retry', 'invalid');
+      this.agentStatus(id, input.decisionId, input.commentId, 'pending');
+      return;
+    }
+    const command =
+      input.kind === 'comment'
+        ? { ...input, askAgent: sessionId === null && (input.askAgent || asksAgent(input.text)) }
+        : input;
+    const result = this.store.transaction(() => {
+      const view = this.owner(id);
+      const discussion = sessionId === null ? undefined : this.discussions.of(sessionId);
+      if (sessionId !== null) {
+        if (this.store.getSession(sessionId)?.state === 'archived')
+          throw new RpcError('Session was archived', 'invalid');
+        if (discussion) {
+          if (
+            discussion.projectId !== id ||
+            command.kind !== 'comment' ||
+            command.decisionId !== discussion.decisionId ||
+            !command.replyTo
+          )
+            throw new RpcError('Only an answer to this decision is allowed', 'invalid');
+          view.sessionIds.push(sessionId);
+        } else if (
+          !view.sessionIds.includes(sessionId) ||
+          command.kind === 'accept' ||
+          command.kind === 'reject' ||
+          (command.kind === 'comment' && command.replyTo)
+        ) {
+          throw new RpcError('Not allowed for this session', 'invalid');
+        }
+      }
+      const design = view.design ?? emptyProjectDesign();
+      const seq = this.store.lastProjectSeq(id) + 1;
+      const {
+        design: next,
+        changes,
+        alerts,
+      } = applyDesignCommand(view, design, command, {
+        memberId: this.identity.memberId,
+        sessionId,
+        at: this.now(),
+        changeId: String(seq),
+      });
+      if (isDeepStrictEqual(next, design) && !changes.length) return;
+      const patch: Partial<ProjectDesign> = {};
+      if (next.publicationId !== design.publicationId) {
+        patch.publicationId = next.publicationId;
+        patch.publicationDigest = next.publicationDigest;
+      }
+      if (!isDeepStrictEqual(next.sections, design.sections)) patch.sections = next.sections;
+      if (!isDeepStrictEqual(next.phases, design.phases)) patch.phases = next.phases;
+      if (!isDeepStrictEqual(next.links, design.links)) patch.links = next.links;
+      const decisions = next.decisions.filter((d, i) => !isDeepStrictEqual(d, design.decisions[i]));
+      if (decisions.length) patch.decisions = decisions;
+      this.append(this.loadState(id), id, { kind: 'design.changed', patch, changes }, sessionId);
+      this.updates.add(id, alerts);
+      return decisions[0];
+    });
+    this.notify('projects');
+    if (result && command.kind === 'comment' && command.askAgent)
+      this.discussions.ask(id, result, result.comments.at(-1)!);
+    return result;
   }
 
   /** The id of the project that the session is in, or null. */
@@ -139,6 +308,7 @@ export class ProjectService {
    * changes before this returns, and the promise settles when the answers are sent.
    */
   sessionArchived(sessionId: string): Promise<void> {
+    this.discussionEnded(sessionId);
     const projectId = this.store.projectOfSession(sessionId);
     if (projectId === null) return Promise.resolve();
     return this.tellDropped(this.leave(projectId, sessionId));
@@ -168,6 +338,8 @@ export class ProjectService {
    * `in_other_project`. Fails with `not_found` for an unknown project.
    */
   request(projectId: string, request: ProjectRequest, actor: Omit<Actor, 'memberId'>): Decision {
+    if (request.kind === 'joinSession' && this.discussions.of(request.sessionId))
+      throw new RpcError('A discussion session cannot own project work.', 'invalid');
     const decision = this.store.transaction(() => {
       const state = this.loadState(projectId);
       const decision =
@@ -180,7 +352,11 @@ export class ProjectService {
     if (decision.kind === 'allow') {
       if (request.kind === 'changePlan') this.markChanged(projectId, actor.sessionId);
       // A session outside the project cannot read it, and must not carry the mark to another.
-      if (request.kind === 'leaveSession') this.changed.delete(request.sessionId);
+      if (request.kind === 'leaveSession') {
+        this.changed.delete(request.sessionId);
+        this.updates.leave(request.sessionId);
+        this.lastUpdates.delete(request.sessionId);
+      }
       this.notify('projects');
       if (request.kind === 'joinSession' || request.kind === 'leaveSession')
         this.notify('sessions');
@@ -195,6 +371,7 @@ export class ProjectService {
       throw new RpcError('Only the owner can delete this project.', 'not_owner');
     const pending = this.store.pendingChanges(projectId);
     this.store.deleteProject(projectId);
+    await this.mirror?.remove(projectId);
     for (const id of sessionIds) {
       this.changed.delete(id);
       this.noteAt.delete(id);
@@ -325,16 +502,34 @@ export class ProjectService {
 
   /** The sessions whose project changed since their last read. */
   changedSessions(): string[] {
-    return [...this.changed];
+    return [...new Set([...this.changed, ...this.updates.due()])];
   }
 
-  /**
-   * The change note for the session at the time `at`, when its project changed since its
-   * last read and no note went to it in the last minute, else null. Taking the note clears the
-   * mark, so that one change gives one note.
-   */
+  peekNote(sessionId: string): string | null {
+    const update = this.updates.next(sessionId);
+    if (!update) return this.changed.has(sessionId) ? PROJECT_CHANGED_NOTE : null;
+    const source = update.decisionId ? 'Decision ' + update.decisionId : 'Project design';
+    return (
+      source +
+      ' affects your work. Call read_change({change_id: "' +
+      update.changeId +
+      '"}) before continuing.'
+    );
+  }
+
   takeNote(sessionId: string, at: number): string | null {
-    if (!this.changed.has(sessionId) || at < this.noteDueAt(sessionId)) return null;
+    if (at < this.noteDueAt(sessionId)) return null;
+    const note = this.peekNote(sessionId);
+    if (!note) return null;
+    const update = this.updates.next(sessionId);
+    if (update) {
+      this.updates.setDelivered(sessionId, update.changeId, true);
+      this.lastUpdates.set(sessionId, update.changeId);
+      this.noteAt.set(sessionId, at);
+      this.notify('projects');
+      return note;
+    }
+    this.lastUpdates.delete(sessionId);
     this.changed.delete(sessionId);
     this.noteAt.set(sessionId, at);
     return PROJECT_CHANGED_NOTE;
@@ -342,7 +537,9 @@ export class ProjectService {
 
   /** Makes a note that was taken due again, because it did not reach the agent. */
   returnNote(sessionId: string): void {
-    this.changed.add(sessionId);
+    const id = this.lastUpdates.get(sessionId);
+    if (id) this.updates.setDelivered(sessionId, id, false);
+    else this.changed.add(sessionId);
     this.noteAt.delete(sessionId);
   }
 
@@ -468,6 +665,7 @@ export class ProjectService {
       steps: this.store.projectSteps(projectId),
       sessionIds: this.store.sessionsOfProject(projectId),
       repositories: this.store.projectRepositories(projectId),
+      design: this.store.projectDesign(projectId),
     };
   }
 
@@ -489,6 +687,7 @@ export class ProjectService {
     this.store.insertProjectEvent(event);
     const next = applyEvent(state, event)!;
     this.store.saveProjectState(next, () => event.at);
+    if (next.design) this.mirror?.schedule(projectId);
     return next;
   }
 }

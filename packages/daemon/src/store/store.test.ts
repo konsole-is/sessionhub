@@ -43,6 +43,7 @@ function toVersion3(db: Database): void {
 /** Drops the tables of the projects. */
 function dropProjectTables(db: Database): void {
   db.exec(`
+    DROP TABLE project_designs; DROP TABLE project_updates; DROP TABLE project_discussions;
     DROP TABLE projects;
     DROP TABLE project_events;
     DROP TABLE project_steps;
@@ -306,9 +307,12 @@ describe('Store', () => {
     texts.forEach((text, at) => old.addActivity('a', text, 'info', at));
     const version = (old.db.prepare('PRAGMA user_version').get() as { user_version: number })
       .user_version;
+    old.db.exec(
+      'DROP TABLE project_designs; DROP TABLE project_updates; DROP TABLE project_discussions;',
+    );
     old.db
       .exec(`ALTER TABLE sessions DROP COLUMN uses_codex; DROP TABLE artifact_requests; ALTER TABLE activity DROP COLUMN kind;
-       PRAGMA user_version = ${version - 3};`);
+       PRAGMA user_version = ${version - 4};`);
     old.db.close();
     const store = new Store(openDatabase(file));
     const entries = store.activityOf(['a']).reverse();
@@ -739,7 +743,7 @@ describe('Store projects', () => {
     dropProjectTables(fresh.db);
     fresh.db
       .exec(`ALTER TABLE sessions DROP COLUMN uses_codex; DROP TABLE artifact_requests; ALTER TABLE activity DROP COLUMN kind;
-       PRAGMA user_version = ${version - 4}`);
+       PRAGMA user_version = ${version - 5}`);
     fresh.db.close();
     const store = new Store(openDatabase(file));
     expect(store.getSession('a')).not.toBeNull();

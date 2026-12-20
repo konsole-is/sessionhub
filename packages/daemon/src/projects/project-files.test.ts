@@ -1,0 +1,325 @@
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  truncateSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { emptyProjectDesign, type ProjectDecision, type ProjectView } from '@sessionhub/protocol';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { windowsLacks } from '../../../../test/platform.ts';
+import { ProjectFiles } from './project-files.ts';
+
+const author = { memberId: 'owner', sessionId: 'session', at: 1 };
+const metadata = { ...author, id: 'sketch', version: 1 };
+const view: ProjectView = {
+  project: {
+    id: 'p',
+    name: 'Cache',
+    summary: 'Ship the API',
+    ownerId: 'owner',
+    createdAt: 1,
+    updatedAt: 2,
+  },
+  steps: [{ id: '12', title: 'Update the guide', state: 'doing', sessionId: 'session', links: [] }],
+  sessionIds: ['session'],
+  repositories: [],
+  pending: [],
+};
+
+describe('ProjectFiles', () => {
+  let state: string;
+  let workspace: string;
+  let source: string;
+  let files: ProjectFiles;
+  let current: string;
+
+  beforeEach(() => {
+    state = realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-snapshot-')));
+    workspace = join(state, 'session');
+    mkdirSync(workspace);
+    source = join(workspace, 'draft.md');
+    writeFileSync(source, 'abc');
+    files = new ProjectFiles(state);
+    current = files.directory('p');
+  });
+
+  afterEach(async () => {
+    await files.remove('p');
+    rmSync(state, { recursive: true, force: true });
+  });
+
+  const share = () => files.snapshot('p', source, [workspace], metadata);
+
+  it('keeps verified versions and distinct shares after the session folder disappears', async () => {
+    const first = await share();
+    expect(first).toEqual({
+      ...metadata,
+      name: 'draft.md',
+      size: 3,
+      digest: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+    });
+    writeFileSync(source, 'later');
+    const second = await files.snapshot('p', source, [workspace], { ...metadata, version: 2 });
+    writeFileSync(source, Buffer.of(0, 255));
+    const other = await files.snapshot('p', source, [workspace], { ...metadata, id: 'other' });
+    rmSync(workspace, { recursive: true });
+    const reopened = new ProjectFiles(state);
+    expect(await reopened.read('p', first)).toEqual(Buffer.from('abc'));
+    expect(await reopened.read('p', second)).toEqual(Buffer.from('later'));
+    expect(await reopened.read('p', other)).toEqual(Buffer.of(0, 255));
+  });
+
+  it('refuses workspace escapes, directories, missing paths, and relative paths', async () => {
+    const outside = join(state, 'session-2');
+    writeFileSync(outside, 'private');
+    for (const path of [outside, workspace, join(workspace, 'gone'), 'draft.md']) {
+      await expect(files.snapshot('p', path, [workspace], metadata)).rejects.toMatchObject({
+        code: 'invalid',
+      });
+    }
+    await expect(files.snapshot('p', source, [], metadata)).rejects.toThrow();
+    await expect(files.snapshot('p', outside, null, metadata)).rejects.toMatchObject({
+      code: 'invalid',
+    });
+    const picked = await files.snapshot('p', outside, null, { ...metadata, sessionId: null });
+    expect(await files.read('p', picked)).toEqual(Buffer.from('private'));
+  });
+
+  it('rejects links at any level, including links inside the workspace', async () => {
+    const folder = join(workspace, 'sub');
+    mkdirSync(folder);
+    writeFileSync(join(folder, 'draft.md'), 'inside');
+    symlinkSync(folder, join(workspace, 'link'), 'junction');
+    await expect(
+      files.snapshot('p', join(workspace, 'link', 'draft.md'), [workspace], metadata),
+    ).rejects.toMatchObject({ code: 'invalid' });
+    symlinkSync(folder, join(workspace, 'folder'), 'junction');
+    await expect(
+      files.snapshot('p', join(workspace, 'folder'), null, { ...metadata, sessionId: null }),
+    ).rejects.toThrow();
+  });
+
+  it.skipIf(windowsLacks('file modes'))('rejects file links and special files', async () => {
+    const alias = join(workspace, 'alias');
+    symlinkSync(source, alias);
+    for (const path of [alias, '/dev/null']) {
+      await expect(
+        files.snapshot('p', path, null, { ...metadata, sessionId: null }),
+      ).rejects.toMatchObject({ code: 'invalid' });
+    }
+  });
+
+  it('rejects traversal in project and snapshot identities', async () => {
+    await expect(files.remove('../session')).rejects.toThrow();
+    await expect(
+      files.snapshot('p', source, [workspace], { ...metadata, id: '../sketch' }),
+    ).rejects.toMatchObject({ code: 'invalid' });
+    expect(readFileSync(source, 'utf8')).toBe('abc');
+  });
+
+  it('limits each snapshot to 16 MiB', async () => {
+    truncateSync(source, 16 * 1024 * 1024 + 1);
+    await expect(share()).rejects.toThrow(/16 MiB/);
+    truncateSync(source, 16 * 1024 * 1024);
+    expect((await share()).size).toBe(16 * 1024 * 1024);
+  });
+
+  it('keeps the original and the other project when deleting all project copies', async () => {
+    const one = await share();
+    const other = await files.snapshot('q', source, [workspace], metadata);
+    await files.sync('p', view, { ...emptyProjectDesign(), files: [one] });
+    await files.remove('p');
+    expect(existsSync(current)).toBe(false);
+    await expect(files.read('p', one)).rejects.toMatchObject({ code: 'unavailable' });
+    expect(await files.read('q', other)).toEqual(Buffer.from('abc'));
+    expect(readFileSync(source, 'utf8')).toBe('abc');
+  });
+
+  it('prunes abandoned writes while retaining earlier published versions', async () => {
+    const published = await share();
+    const abandoned = await files.snapshot('p', source, [workspace], { ...metadata, version: 2 });
+    await files.prune('p', [published]);
+    expect(await files.read('p', published)).toEqual(Buffer.from('abc'));
+    await expect(files.read('p', abandoned)).rejects.toMatchObject({ code: 'unavailable' });
+  });
+
+  it('does not trust an altered snapshot even when its size still matches', async () => {
+    const file = await share();
+    unlinkSync(source);
+    const copies = readdirSync(state, { recursive: true, withFileTypes: true }).filter((entry) =>
+      entry.isFile(),
+    );
+    expect(copies).toHaveLength(1);
+    const saved = join(copies[0]!.parentPath, copies[0]!.name);
+    chmodSync(saved, 0o600);
+    writeFileSync(saved, 'xyz');
+    await expect(files.read('p', file)).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(
+      files.sync('p', view, { ...emptyProjectDesign(), files: [file] }),
+    ).rejects.toMatchObject({ code: 'unavailable' });
+    expect(existsSync(join(current, 'references', 'sketch-v1'))).toBe(false);
+  });
+
+  it('exports searchable revisions and accepted choices without drafts or source paths', async () => {
+    const design = emptyProjectDesign();
+    design.files = [await share()];
+    design.links = [
+      {
+        stepId: '12',
+        reason: 'Generate the reference',
+        links: {
+          sectionIds: ['api'],
+          decisionIds: ['017'],
+          files: [{ fileId: 'sketch', version: 1 }],
+        },
+      },
+    ];
+    design.sections = [
+      {
+        ...author,
+        id: 'api',
+        title: 'Cache API',
+        body: 'Default to Manual',
+        notes: 'Example',
+        global: true,
+        revision: 5,
+        reason: 'Safety',
+        decisionId: '017',
+        history: [],
+      },
+    ];
+    const snapshot = { sections: [], steps: [], summary: '', phases: [], links: [] };
+    const accepted: ProjectDecision = {
+      ...author,
+      id: '017',
+      kind: 'decision',
+      status: 'accepted',
+      revision: 2,
+      before: snapshot,
+      after: snapshot,
+      affected: [],
+      history: [],
+      comments: [],
+      proposal: {
+        title: 'Change default',
+        reason: 'Prevent restarts',
+        alternatives: '',
+        consequences: '',
+        sections: [],
+        plan: [],
+        links: [],
+      },
+    };
+    design.decisions = [accepted, { ...accepted, id: '018', status: 'pending' }];
+    await files.sync('p', view, design);
+    const read = (file: string) => readFileSync(join(current, file), 'utf8');
+    expect(read('plan.md')).toMatch(/12.*Update the guide/);
+    expect(read('plan.md')).toContain('api');
+    expect(read('plan.md')).toContain('017');
+    expect(read('plan.md')).toContain('sketch-v1');
+    expect(read('design.md')).toMatch(/api.*5[\s\S]*Default to Manual/);
+    expect(read('decisions.md')).toMatch(/017.*2[\s\S]*Prevent restarts/);
+    expect(read('decisions.md')).not.toContain('018');
+    expect(read('index.json')).not.toContain(workspace);
+    expect(JSON.parse(read('index.json')).files).toMatchObject([
+      { id: 'sketch', version: 1, name: 'draft.md', path: 'references/sketch-v1' },
+    ]);
+    expect(read('references/sketch-v1')).toBe('abc');
+  });
+
+  it('repairs missing and altered exports without importing them into trusted reads', async () => {
+    const file = await share();
+    const design = { ...emptyProjectDesign(), files: [file] };
+    await files.sync('p', view, design);
+    const copy = join(current, 'references', 'sketch-v1');
+    chmodSync(copy, 0o600);
+    writeFileSync(copy, 'bad');
+    chmodSync(current, 0o700);
+    unlinkSync(join(current, 'design.md'));
+    expect(await files.read('p', file)).toEqual(Buffer.from('abc'));
+    await new ProjectFiles(state).sync('p', view, design);
+    expect(readFileSync(copy, 'utf8')).toBe('abc');
+    expect(existsSync(join(current, 'design.md'))).toBe(true);
+    if (!windowsLacks('file modes')) {
+      expect(statSync(copy).mode & 0o222).toBe(0);
+      expect(statSync(current).mode & 0o277).toBe(0);
+      expect(statSync(join(current, 'references')).mode & 0o277).toBe(0);
+    }
+    await files.prune('p', []);
+    await expect(files.sync('p', view, design)).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(files.read('p', file)).rejects.toMatchObject({ code: 'unavailable' });
+  });
+
+  it('makes the latest share searchable while rotating through old files', async () => {
+    const design = emptyProjectDesign();
+    for (let version = 1; version <= 40; version++) {
+      design.files.push(await files.snapshot('p', source, [workspace], { ...metadata, version }));
+    }
+    await files.sync('p', view, design);
+    const refs = join(current, 'references');
+    expect(readFileSync(join(refs, 'sketch-v40'), 'utf8')).toBe('abc');
+    expect(readdirSync(refs).length).toBeLessThan(40);
+    await files.sync('p', view, design);
+    expect(readdirSync(refs)).toHaveLength(40);
+  });
+
+  it('leaves no staging files after a failed export and recovers on retry', async () => {
+    const design = emptyProjectDesign();
+    await files.sync('p', view, design);
+    const plan = join(current, 'plan.md');
+    chmodSync(current, 0o700);
+    unlinkSync(plan);
+    mkdirSync(plan);
+    await expect(files.sync('p', view, design)).rejects.toThrow();
+    expect(
+      readdirSync(state, { recursive: true }).some((name) => String(name).endsWith('.tmp')),
+    ).toBe(false);
+    chmodSync(current, 0o700);
+    rmSync(plan, { recursive: true });
+    await files.sync('p', view, design);
+    expect(readFileSync(plan, 'utf8')).toContain('Ship the API');
+  });
+
+  it.skipIf(windowsLacks('file modes'))(
+    'repairs a link in place without touching its target',
+    async () => {
+      const design = { ...emptyProjectDesign(), files: [await share()] };
+      await files.sync('p', view, design);
+      const copy = join(current, 'references', 'sketch-v1');
+      writeFileSync(source, 'private');
+      chmodSync(join(current, 'references'), 0o700);
+      unlinkSync(copy);
+      symlinkSync(source, copy);
+      await files.sync('p', view, design);
+      expect(readFileSync(source, 'utf8')).toBe('private');
+      expect(readFileSync(copy, 'utf8')).toBe('abc');
+    },
+  );
+
+  it('never writes or deletes through a substituted directory', async () => {
+    const file = await share();
+    await files.sync('p', view, emptyProjectDesign());
+    const references = join(current, 'references');
+    chmodSync(current, 0o700);
+    rmSync(references, { recursive: true, force: true });
+    symlinkSync(workspace, references, 'junction');
+    const outside = join(workspace, 'sketch-v1');
+    writeFileSync(outside, 'private');
+    await expect(
+      files.sync('p', view, { ...emptyProjectDesign(), files: [file] }),
+    ).rejects.toThrow();
+    await files.remove('p');
+    expect(readFileSync(outside, 'utf8')).toBe('private');
+  });
+});
