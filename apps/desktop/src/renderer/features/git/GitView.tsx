@@ -52,7 +52,9 @@ export function GitView({
   const { data: sessions } = useSessions();
   const [filter, setFilter] = useState<GitFilter>('all');
   const [sessionFilter, setSessionFilter] = useState<string | null>(null);
-  const [selection, setSelection] = useState<{ key: string; target?: GitTarget } | null>(null);
+  const [selection, setSelection] = useState<{ key: string | null; target?: GitTarget } | null>(
+    null,
+  );
   const setSelectedKey = (key: string) => setSelection({ key });
   const selectedKey = selection?.key;
   const activeTarget = selection?.target === target ? target : null;
@@ -113,6 +115,9 @@ export function GitView({
     (activeTarget?.entry
       ? null
       : (items.find((item) => item.key === openedKey) ?? shown[0] ?? null));
+  if (view && !isFetching && activeTarget?.entry && !selected && selectedKey !== null) {
+    setSelection({ key: null, target: activeTarget });
+  }
   if (selected && selected.key !== openedKey) setOpenedKey(selected.key);
   const chooseFilter = (next: GitFilter) => {
     setFilter(next);
@@ -248,7 +253,7 @@ export function GitView({
         data-part
         data-part-self
       >
-        {view && !isFetching && activeTarget?.entry && !selected ? (
+        {activeTarget?.entry && selectedKey === null ? (
           <p role="status" className={styles.empty}>
             This pull request or issue is unavailable.
           </p>
