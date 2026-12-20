@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
   phaseLinks,
   type Artifact,
@@ -36,8 +36,10 @@ export function Phases({
   phases,
   links = {},
   stepTitles,
+  revealStep,
 }: {
   phases: Phase[];
+  revealStep?: { id: string } | undefined;
   links?: PhaseLinkContext;
   stepTitles?: ReadonlyMap<string, string> | undefined;
 }) {
@@ -45,6 +47,24 @@ export function Phases({
   const keys = phaseKeys(phases);
   const list = useRef<HTMLOListElement>(null);
   useArrowList(list, { items: '[data-phase-control]' });
+  const [revealed, setRevealed] = useState<typeof revealStep>();
+  if (revealStep && revealStep !== revealed) {
+    setRevealed(revealStep);
+    const index = phases.findIndex((phase) =>
+      phase.items?.some((item) => item.stepId === revealStep.id),
+    );
+    if (index >= 0) setChosen(new Map(chosen).set(keys[index]!, true));
+  }
+  useEffect(() => {
+    if (!revealStep) return;
+    const target = Array.from(
+      list.current?.querySelectorAll<HTMLElement>('[data-step-id]') ?? [],
+    ).find((row) => row.dataset.stepId === revealStep.id);
+    if (!target) return;
+    target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'center' });
+  }, [revealStep]);
   return (
     <ol ref={list} className={styles.phases}>
       {phases.map((phase, index) => {
@@ -162,7 +182,7 @@ export function PhaseItemRow({
   label?: ReactNode;
 }) {
   return (
-    <li className={styles.phaseItem} data-state={item.state}>
+    <li className={styles.phaseItem} data-state={item.state} data-step-id={item.stepId}>
       <span className={styles.phaseItemMark} aria-hidden="true" />
       <div>
         {item.title}
@@ -213,6 +233,8 @@ export function itemCount(items: PhaseItem[]): string {
 
 /** What the labels of the links need from the session: states, artifacts and where to open them. */
 export interface PhaseLinkContext {
+  renderLinks?: (links: PhaseLink[], context: PhaseLinkContext) => ReactNode;
+  gitRepositories?: ReadonlyMap<string, string>;
   /** The state of each pull request and issue that the session tracks, by its URL. */
   states?: ReadonlyMap<string, string>;
   artifacts?: Artifact[];
@@ -288,20 +310,23 @@ function short(text: string, length = 32): string {
  * panel, a file in the Changes tab. Shift and a click open it in the browser, as a web page
  * always opens.
  */
-function LinkLabels({ step, context }: { step: PhaseItem; context: PhaseLinkContext }) {
+export function LinkLabels({ step, context }: { step: PhaseItem; context: PhaseLinkContext }) {
   const links = phaseLinks(step);
   if (links.length === 0) return null;
-  return (
-    <>
-      {links.map((link, index) => (
-        <LinkLabel key={index} link={link} context={context} />
-      ))}
-    </>
-  );
+  if (context.renderLinks) return context.renderLinks(links, context);
+  return links.map((link, index) => <LinkLabel key={index} link={link} context={context} />);
 }
 
 /** One link as a label that opens it, as LinkLabels shows each. */
-export function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLinkContext }) {
+export function LinkLabel({
+  link,
+  context,
+  fullTitle = false,
+}: {
+  link: PhaseLink;
+  context: PhaseLinkContext;
+  fullTitle?: boolean;
+}) {
   let icon: IconName;
   let text: string;
   let href: string | undefined;
@@ -314,7 +339,8 @@ export function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLi
     case 'issue': {
       const { url } = link;
       icon = link.kind === 'pr' ? 'pullRequest' : 'issue';
-      text = link.number > 0 ? `#${link.number}` : hostName(url);
+      const repository = context.gitRepositories?.get(url) ?? '';
+      text = link.number > 0 ? `${repository}#${link.number}` : hostName(url);
       href = url;
       state = context.states?.get(url);
       const onOpen = context.onOpenGitItem;
@@ -327,7 +353,7 @@ export function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLi
       const artifact = context.artifacts?.find((candidate) => candidate.id === link.artifactId);
       if (!artifact) return null;
       icon = 'document';
-      text = short(artifact.title);
+      text = fullTitle ? artifact.title : short(artifact.title);
       href = artifact.url ?? undefined;
       state = artifact.pr?.state;
       const onShow = context.onShowArtifact;
@@ -339,7 +365,7 @@ export function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLi
     case 'file': {
       const { path } = link;
       icon = 'file';
-      text = short(basename(path));
+      text = fullTitle ? basename(path) : short(basename(path));
       const onOpen = context.onOpenFile;
       inApp = onOpen ? () => onOpen(path) : undefined;
       title = path;

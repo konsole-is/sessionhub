@@ -27,13 +27,21 @@ const components: Components = {
  * a `<details>` block folds and no script, style or event handler runs. Images show their
  * alt text, so the text never loads anything into the app.
  */
-export function Markdown({ text, className }: { text: string; className?: string }) {
+export function Markdown({
+  text,
+  className,
+  pre,
+}: {
+  text: string;
+  className?: string;
+  pre?: Components['pre'];
+}) {
   return (
     <div className={`${styles.markdown} ${className ?? ''}`}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[rehypeRaw, rehypeSanitize]}
-        components={components}
+        components={pre ? { ...components, pre } : components}
       >
         {text}
       </ReactMarkdown>

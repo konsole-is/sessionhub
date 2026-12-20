@@ -1,4 +1,12 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from 'react';
 import type { HostItem, HostItemLink, Thread } from '@sessionhub/protocol';
 import { bridge, request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
@@ -37,7 +45,9 @@ export function GitItem({
   onShowSession,
   threads,
   target,
+  stateDetails,
 }: {
+  stateDetails?: ReactNode;
   item: HostItem;
   /** The session that the item comes from, when it is not the session of the tab. */
   source?: { id: string; title: string } | null;
@@ -55,6 +65,7 @@ export function GitItem({
   onOpenInChanges?: (prUrl: string, hostThreadId: string) => void;
 }) {
   const prefix = useId();
+  const [showDetails, setShowDetails] = useState(false);
   const tabs = itemTabs(item);
   const [chosen, setChosen] = useState<ItemTab>('summary');
   const [conversationFilter, setConversationFilter] = useState<ConversationFilter>('all');
@@ -85,6 +96,7 @@ export function GitItem({
   const tab = tabs.includes(chosen) ? chosen : 'summary';
   const notice = banner(item);
   const state = itemState(item);
+  const splitMeta = !!stateDetails || !!(source && item.pullRequest);
   const links = item.pullRequest?.issues ?? [];
 
   /** Opens a linked item in the tab when the list has it, else, or with Shift, in the browser. */
@@ -123,31 +135,64 @@ export function GitItem({
           <span className={styles.muted}>#{item.number}</span>
         </h2>
         <p className={styles.meta}>
-          <span className={styles.state} data-state={state}>
-            {stateLabels[state]}
-          </span>{' '}
+          {!stateDetails && (
+            <span className={styles.state} data-state={state}>
+              {stateLabels[state]}{' '}
+            </span>
+          )}
           {item.repo}
           {item.pullRequest &&
             ` · ${item.pullRequest.headRefName} into ${item.pullRequest.baseRefName}`}
-          {item.fetchedAt && ` · read ${when(item.fetchedAt)}`}
           {item.linkedOnly && ' · linked from a pull request'}
-          {source && (
-            <>
-              {' · from session '}
-              {onShowSession ? (
-                <button
-                  type="button"
-                  className={styles.sessionLink}
-                  onClick={() => onShowSession(source.id)}
-                >
-                  {source.title}
-                </button>
-              ) : (
-                source.title
-              )}
-            </>
-          )}
+          <span className={splitMeta ? styles.origin : undefined}>
+            {source && (
+              <>
+                {splitMeta ? 'from session ' : ' · from session '}
+                {onShowSession ? (
+                  <button
+                    type="button"
+                    className={styles.sessionLink}
+                    onClick={() => onShowSession(source.id)}
+                  >
+                    {source.title}
+                  </button>
+                ) : (
+                  source.title
+                )}
+              </>
+            )}
+            {item.fetchedAt && (
+              <>
+                {source || !stateDetails ? ' ' : ''}
+                <span className={styles.readTime}>
+                  {source || !stateDetails ? '· read ' : 'Read '}
+                  {when(item.fetchedAt)}
+                </span>
+              </>
+            )}
+          </span>
         </p>
+        {stateDetails && (
+          <>
+            <button
+              type="button"
+              className={styles.state + ' ' + styles.stateToggle}
+              data-state={state}
+              aria-expanded={showDetails}
+              aria-controls={prefix + '-state'}
+              onClick={() => setShowDetails(!showDetails)}
+            >
+              {stateLabels[state]}
+              <span>
+                {showDetails ? 'Hide' : 'Show'} {state === 'draft' ? 'reason' : 'details'}
+                <Icon name="chevron" size={11} />
+              </span>
+            </button>
+            <div className={styles.stateDetails} id={prefix + '-state'} hidden={!showDetails}>
+              {stateDetails}
+            </div>
+          </>
+        )}
         {links.length > 0 && (
           <p className={styles.chips}>
             {links.map((link) => (

@@ -128,6 +128,51 @@
   color: var(--text-dim);
 }
 
+.readTime {
+  white-space: nowrap;
+}
+.origin {
+  display: block;
+  margin-top: var(--space-1);
+}
+.origin::first-letter {
+  text-transform: uppercase;
+}
+.stateToggle {
+  display: block;
+  margin-top: var(--space-2);
+  cursor: pointer;
+  background: none;
+  border: none;
+  padding: 0;
+  white-space: nowrap;
+}
+.stateToggle span {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: var(--space-2);
+  color: var(--accent);
+  font-size: var(--text-sm);
+}
+.stateToggle:hover span {
+  text-decoration: underline;
+}
+.stateToggle svg {
+  vertical-align: middle;
+}
+.stateToggle[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.stateDetails {
+  margin-top: var(--space-3);
+  border-left: 2px solid var(--border);
+  padding: 2px 0 2px var(--space-3);
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
 .state[data-state='open'] {
   color: var(--done);
 }
