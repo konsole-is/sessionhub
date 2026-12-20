@@ -2426,6 +2426,34 @@ describe('daemon over its socket', () => {
       expect(await messages()).toHaveLength(0);
     });
 
+    it.each([
+      ['claude', true],
+      ['claude', false],
+      ['codex', true],
+      ['codex', false],
+    ] as const)(
+      'checks a saved partial %s check-in against the current shell (current: %s)',
+      async (agent, current) => {
+        const { session } = await recover('idle', agent);
+        const pid = current ? agentChain(session.id).ancestors[1]! : process.pid;
+        const event = hookEvent(
+          'SessionStart',
+          { session_id: 'original', source: 'resume' },
+          {
+            agent,
+            sessionEnv: session.id,
+            ancestors: [pid],
+            ancestorNames: [''],
+          },
+        );
+        writeFileSync(paths.spool, JSON.stringify(event) + '\n');
+        await waitFor(() => !existsSync(paths.spool) && !existsSync(paths.spool + '.reading'));
+        const resumed = daemon.sessions.get(session.id);
+        expect(resumed.hooksSeen).toBe(current);
+        expect(ciDelivery(resumed, 'failed', 'idle')).toBe(current ? 'send' : 'keep');
+      },
+    );
+
     it('keeps the Claude identity when a resumed conversation changes ID with partial ancestry', async () => {
       const { session } = await recover('idle');
       const chain = agentChain(session.id);
