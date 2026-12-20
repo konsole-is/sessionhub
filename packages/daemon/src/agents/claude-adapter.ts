@@ -478,7 +478,10 @@ export class ClaudeAdapter {
     if (delayed && (event.event === 'UserPromptSubmit' || endsTurn)) {
       if (event.at <= (saved.boundaryAt ?? -Infinity)) return null;
       saved.pending = saved.pending?.filter(([, tool]) => tool.at >= event.at);
-      if (saved.pending?.length || (saved.noticeAt ?? -Infinity) >= event.at) {
+      if (
+        saved.pending?.length ||
+        (session.state === 'needs_you' && (saved.noticeAt ?? -Infinity) >= event.at)
+      ) {
         if (saved.pending?.length) this.pendingTools.set(session.id, new Map(saved.pending));
         else this.pendingTools.delete(session.id);
         this.saveHooks(

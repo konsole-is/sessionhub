@@ -2845,6 +2845,19 @@ describe('daemon over its socket', () => {
       },
     );
 
+    it.each(['Stop', 'Interrupt'])(
+      'honors a spooled %s before a resolved permission notice',
+      async (event) => {
+        const { hook, messages } = await recover('working', 'claude', [{ event, at: 200 }], {}, [
+          { event: 'UserPromptSubmit', at: 100 },
+          { event: 'Notification', notice: 'permission_prompt', at: 300, toolId: 'late' },
+          { event: 'PostToolUse', at: 400, toolId: 'late' },
+        ]);
+        await hook('SessionStart', 'original');
+        expect(await messages()).toHaveLength(0);
+      },
+    );
+
     it('resumes a tool that started live after Stop and finished during replay', async () => {
       const { hook, messages } = await recover(
         'working',

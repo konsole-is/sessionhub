@@ -94,6 +94,8 @@ describe('DraftTracker', () => {
     '\x1bb',
     '\x1bf',
     '\x1b[1;5~',
+    '\x1b[5~',
+    '\x1b[6~',
   ])('does not count cursor movement %j on an empty line as a submission', (key) => {
     const drafts = new DraftTracker();
     drafts.typed('t', key);

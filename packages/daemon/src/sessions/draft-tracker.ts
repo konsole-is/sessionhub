@@ -25,7 +25,8 @@ const CURSOR_SHORTCUTS = new Set(['\x01', '\x02', '\x05', '\x06', '\x1bb', '\x1b
 function movesCursor(key: string): boolean {
   return (
     CURSOR_SHORTCUTS.has(key) ||
-    (key.startsWith('\x1b') && /^(?:O[CDFH]|\[[\d;]*[CDFH]|\[[1478](?:;\d+)?~)$/.test(key.slice(1)))
+    (key.startsWith('\x1b') &&
+      /^(?:O[CDFH]|\[[\d;]*[CDFH]|\[[145678](?:;\d+)?~)$/.test(key.slice(1)))
   );
 }
 
