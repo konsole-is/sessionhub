@@ -1,73 +1,40 @@
 import { closeSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
-import { basename, extname } from 'node:path';
+import { basename, dirname, extname } from 'node:path';
+import { launchEditor } from '@sessionhub/daemon/editor';
+import { usesDesktopViewer } from '../shared/viewer.ts';
 
-/**
- * Extensions of plain documents, images, media and data files. The default app of each
- * shows the file and runs nothing. Source code is left out: macOS can open a `.py` or
- * `.sh` file in an app that runs it. So are HTML, SVG, XML and EPUB, whose scripts a
- * browser can run.
- */
-const PLAIN_FILES = new Set([
-  // Text and data
-  '.txt',
-  '.md',
-  '.markdown',
-  '.log',
-  '.json',
-  '.jsonl',
-  '.yaml',
-  '.yml',
-  '.toml',
-  '.csv',
-  '.tsv',
-  '.diff',
-  '.patch',
-  '.lcov',
-  // Documents
-  '.pdf',
-  '.rtf',
-  '.odt',
-  '.ods',
-  '.odp',
-  '.docx',
-  '.xlsx',
-  '.pptx',
-  // Images
-  '.png',
-  '.jpg',
-  '.jpeg',
-  '.gif',
-  '.webp',
-  '.bmp',
-  '.tif',
-  '.tiff',
-  '.ico',
-  '.heic',
-  '.avif',
-  // Audio and video
-  '.mp3',
-  '.wav',
-  '.ogg',
-  '.flac',
-  '.m4a',
-  '.mp4',
-  '.mov',
-  '.webm',
-  '.mkv',
+// Source files go only to the configured editor. A desktop association can run a script.
+const EDITOR_EXTENSIONS = new Set(
+  `txt md markdown mdx rst adoc log json jsonc jsonl yaml yml toml csv tsv diff patch lcov
+   ini cfg conf properties env sql graphql proto tf lock gitignore gitattributes editorconfig
+   ts mts cts tsx js mjs cjs jsx go mod sum py pyi rs java kt kts rb sh bash zsh fish ps1
+   css scss sass less html htm xml c h cc cpp cxx hpp cs php swift lua vue svelte tpl
+   dart ex exs erl fs scala groovy pl r jl zig hs clj vim tex`.split(/\s+/),
+);
+const EDITOR_NAMES = new Set([
+  'readme',
+  'license',
+  'changelog',
+  'authors',
+  'contributing',
+  'makefile',
+  'dockerfile',
+  'gemfile',
+  'rakefile',
+  'justfile',
+  'procfile',
 ]);
 
 export interface OpenTarget {
-  action: 'open' | 'reveal';
+  action: 'open' | 'edit' | 'reveal';
   /** The path with every symlink resolved: the path that the action was judged on. */
   path: string;
 }
 
 /**
- * How the app opens a path that the renderer asks for. `open` hands it to the desktop's
- * default app: a plain document, image, media or data file without an execute bit, or a
- * folder whose name has no extension, and whose content does not start with `<`.
- * `reveal` shows it in its folder, for every other path, such as a launcher, an app
- * bundle or a program. Null for a path that does not exist.
+ * Text and source files open in the configured editor. Plain media, documents and
+ * folders use the desktop viewer. Reveal other paths in their folder. A missing
+ * path has no target.
  */
 export function openTarget(path: string): OpenTarget | null {
   let real: string;
@@ -86,7 +53,7 @@ export function openTarget(path: string): OpenTarget | null {
 /**
  * Whether the file starts with `<` after a byte order mark and white space. Without GNOME
  * or KDE, xdg-open can choose the app by content, and a browser runs the scripts of
- * HTML in a `.txt` file.
+ * HTML in a mislabeled document.
  */
 function looksLikeMarkup(path: string): boolean {
   const head = Buffer.alloc(512);
@@ -123,5 +90,20 @@ function actionFor(
   // A macOS bundle, such as an .app or a .prefPane, is a folder with an extension.
   if (isDirectory) return extname(basename(path)) ? 'reveal' : 'open';
   if (!isFile || (mode & 0o111) !== 0) return 'reveal';
-  return PLAIN_FILES.has(extname(path).toLowerCase()) ? 'open' : 'reveal';
+  const name = basename(path).toLowerCase();
+  if (
+    EDITOR_NAMES.has(name) ||
+    (name.includes('.') && EDITOR_EXTENSIONS.has(name.slice(name.lastIndexOf('.') + 1)))
+  )
+    return 'edit';
+  return usesDesktopViewer(path) ? 'open' : 'reveal';
+}
+
+export async function openInEditor(
+  editor: string,
+  path: string,
+  pathReady: Promise<void>,
+): Promise<void> {
+  await pathReady;
+  await launchEditor(editor, path, 1, dirname(path), process.env);
 }

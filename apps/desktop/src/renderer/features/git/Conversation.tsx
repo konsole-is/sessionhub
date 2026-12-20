@@ -168,6 +168,11 @@ function Entry({
       <header className={styles.entryHead}>
         {label && <Badge tone={label === 'Auto-fixed' ? 'accent' : 'danger'}>{label}</Badge>}
         <span className={styles.entryTitle}>{entryHeading(entry)}</span>
+        {thread && onOpenInChanges && (
+          <Button size="sm" onClick={() => onOpenInChanges(item.url, thread.id)}>
+            View in Changes
+          </Button>
+        )}
         <AutoFixNote thread={chat} />
         {thread?.resolved && <span className={styles.muted}>Resolved</span>}
         {thread?.outdated && <span className={styles.muted}>Outdated</span>}
@@ -242,11 +247,6 @@ function Entry({
             }
           >
             Mark as read
-          </Button>
-        )}
-        {thread && onOpenInChanges && (
-          <Button size="sm" onClick={() => onOpenInChanges(item.url, thread.id)}>
-            Open in Changes
           </Button>
         )}
       </div>

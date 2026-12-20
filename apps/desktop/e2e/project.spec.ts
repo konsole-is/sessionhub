@@ -9,6 +9,7 @@ import {
   startTestDaemon,
   type TestDaemon,
 } from '../../../test/e2e/harness.ts';
+import { shellQuote } from '@sessionhub/protocol/node';
 import { slashed } from '../../../test/platform.ts';
 import { launchApp, type TestApp } from './app.ts';
 
@@ -250,3 +251,59 @@ test('command edits wait for Save and only apply after confirmation in Sessionhu
   }
   await expect.poll(readCommand).toBe(changed);
 });
+
+test('selected terminal text stays visible above the highlight', async () => {
+  await startScriptSession(daemon, { cwd: gitRepo(daemon, 'terminal') });
+  app = await launchApp(daemon);
+  const terminal = app.window.getByRole('region', { name: 'Agent terminal' });
+  await terminal.getByText('fake agent ready', { exact: true }).dblclick({ force: true });
+  await expectReadableSelection(app.window);
+});
+
+test('a full-screen terminal still receives the wheel and allows local selection after trimming', async () => {
+  test.skip(process.platform === 'win32', 'ConPTY translates mouse events into console input.');
+  const script = join(daemon.home, 'mouse.cjs');
+  writeFileSync(
+    script,
+    String.raw`
+    process.stdin.setRawMode(true);
+    process.stdout.write('\x1b[?1049h\x1b[?1003h\x1b[?1006h');
+    process.stdout.write('x'.repeat(2_100_000));
+    process.stdout.write('\x1b[2J\x1b[Hfake agent ready');
+    process.stdin.on('data', data => {
+      if (data.toString().includes('\x1b[<64;')) process.stdout.write('\r\nwheel received');
+    });
+  `,
+  );
+  const config = await daemon.client.request('config.get', {});
+  const command = [process.execPath, script].map(shellQuote).join(' ');
+  await daemon.client.request('config.set', {
+    config: { ...config, agents: { script: { command, resume: null } } },
+  });
+  await startScriptSession(daemon, { cwd: gitRepo(daemon, 'full-screen') });
+  app = await launchApp(daemon);
+  const { window } = app;
+  const terminal = window.getByRole('region', { name: 'Agent terminal' });
+  const ready = terminal.getByText('fake agent ready', { exact: true });
+  await ready.hover({ force: true });
+  await window.mouse.wheel(0, -120);
+  await expect(terminal.getByText('wheel received')).toBeVisible();
+  await ready.dblclick({
+    force: true,
+    modifiers: [process.platform === 'darwin' ? 'Alt' : 'Shift'],
+  });
+  await expectReadableSelection(window);
+});
+
+async function expectReadableSelection(window: Page) {
+  const terminal = window.getByRole('region', { name: 'Agent terminal' });
+  const highlight = terminal.locator('.xterm-selection > div:visible').first();
+  await expect(highlight).toBeVisible();
+  const clip = (await highlight.boundingBox())!;
+  const selected = await window.screenshot({ clip });
+  const withoutText = await window.screenshot({
+    clip,
+    style: '.xterm-rows span { color: transparent !important; }',
+  });
+  expect(selected.equals(withoutText)).toBe(false);
+}

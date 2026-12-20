@@ -130,7 +130,7 @@ function Provider({
   const summaryId = useId();
   const bodyId = useId();
   return (
-    <div className={styles.provider}>
+    <div>
       <button
         type="button"
         className={styles.providerHead}

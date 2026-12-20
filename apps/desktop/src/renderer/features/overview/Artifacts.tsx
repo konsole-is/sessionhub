@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Artifact, ArtifactRequest } from '@sessionhub/protocol';
+import { pathBelow, type Artifact, type ArtifactRequest, type Session } from '@sessionhub/protocol';
+import { usesDesktopViewer } from '../../../shared/viewer.ts';
 import { bridge, request } from '../../api/bridge.ts';
 import { useKeyedAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
@@ -24,11 +25,6 @@ const kindLabel: Record<Artifact['kind'], string> = {
   file: 'File',
   other: 'Link',
 };
-
-function open(artifact: Artifact): void {
-  if (artifact.url) void bridge().openUrl(artifact.url);
-  else if (artifact.path) void bridge().openPath(artifact.path);
-}
 
 /** A request to show an artifact, with a new nonce for each request. */
 export interface ArtifactFocus {
@@ -88,6 +84,8 @@ function RequestNote({
  */
 export function Artifacts({
   artifacts,
+  session,
+  onOpenFile,
   onOpenThreads,
   focus = null,
   onFocused,
@@ -95,6 +93,8 @@ export function Artifacts({
   visible = true,
 }: {
   artifacts: Artifact[];
+  session?: Session;
+  onOpenFile?: ((path: string) => void) | undefined;
   onOpenThreads: (prUrl: string) => void;
   /** An artifact to show and focus, such as one that a phase links to. */
   focus?: ArtifactFocus | null;
@@ -105,6 +105,37 @@ export function Artifacts({
   /** False while the list is mounted in a part of the window that does not show. */
   visible?: boolean;
 }) {
+  const pending = useRef(0);
+  useEffect(
+    () => () => {
+      pending.current++;
+    },
+    [visible, session?.id],
+  );
+  async function open({ url, path, savedCopy }: Artifact) {
+    const click = ++pending.current;
+    if (url) return bridge().openUrl(url);
+    if (!path) return;
+    if (session && !session.review && !savedCopy && onOpenFile) {
+      const result = await request('files.locate', { sessionId: session.id, paths: [path] }).catch(
+        () => undefined,
+      );
+      if (click !== pending.current) return;
+      const location = result?.[0];
+      if (location) {
+        if (usesDesktopViewer(location.path)) return bridge().openPath(path);
+        return onOpenFile(`${location.root}/${location.path}`);
+      }
+      if (
+        !result &&
+        !usesDesktopViewer(path) &&
+        [session.cwd, ...session.workspaces].some((root) => pathBelow(root, path) !== null)
+      )
+        return onOpenFile(path);
+    }
+    return bridge().openPath(path);
+  }
+
   const [filter, setFilter] = useState<ArtifactFilter>(readFilter);
   const choose = (next: ArtifactFilter) => {
     setFilter(next);
@@ -126,13 +157,15 @@ export function Artifacts({
       setFilter('all');
   }
   const list = useRef<HTMLUListElement>(null);
+  const scrolled = useRef<number | null>(null);
   const firstAsked = asked?.artifactIds[0];
   useEffect(() => {
     // An element that does not show cannot scroll, so the scroll waits for the list to show.
-    if (!visible || asked?.id === undefined) return;
-    list.current
-      ?.querySelector(`[data-artifact="${firstAsked}"]`)
-      ?.scrollIntoView?.({ block: 'nearest' });
+    if (!visible || asked?.id === undefined || asked.id === scrolled.current) return;
+    const item = list.current?.querySelector(`[data-artifact="${firstAsked}"]`);
+    if (!item) return;
+    item.scrollIntoView?.({ block: 'nearest' });
+    scrolled.current = asked.id;
   }, [visible, asked?.id, firstAsked]);
   // Down and Up move between the links of the artifacts and their thread buttons.
   useArrowList(list, { items: '[data-artifact-link]' });
@@ -182,7 +215,7 @@ export function Artifacts({
                     data-artifact-link
                     onClick={(event) => {
                       event.preventDefault();
-                      open(artifact);
+                      void open(artifact);
                     }}
                   >
                     {artifact.title}

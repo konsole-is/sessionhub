@@ -2,15 +2,16 @@ import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { windowsLacks } from '../../../../test/platform.ts';
-import { openTarget } from './open-path.ts';
+import { openInEditor, openTarget } from './open-path.ts';
 
 const openAction = (path: string) => openTarget(path)?.action ?? 'missing';
 
@@ -30,8 +31,25 @@ function folder(name: string): string {
 }
 
 describe('openAction', () => {
-  it('opens plain documents, images and data files, and a plain folder', () => {
-    for (const name of ['report.md', 'Notes.PDF', 'chart.png', 'data.json', 'clip.mp4'])
+  it('opens text, source code and extensionless project documents in the editor', () => {
+    for (const name of [
+      'report.MD',
+      'notes.markdown',
+      'README',
+      'LICENSE',
+      'Makefile',
+      'data.json',
+      'setup.sh',
+      'tool.py',
+      'app.tsx',
+      'page.html',
+      'feed.xml',
+    ])
+      expect(openAction(file(name))).toBe('edit');
+  });
+
+  it('opens documents, images, media and a plain folder with the desktop', () => {
+    for (const name of ['Notes.PDF', 'chart.png', 'clip.mp4'])
       expect(openAction(file(name))).toBe('open');
     expect(openAction(folder('results'))).toBe('open');
   });
@@ -48,7 +66,6 @@ describe('openAction', () => {
     for (const name of [
       'start.desktop',
       'run.command',
-      'setup.sh',
       'link.fileloc',
       'page.webloc',
       'site.inetloc',
@@ -58,26 +75,21 @@ describe('openAction', () => {
       'app.lnk',
       'app.flatpakref',
       'app.deb',
-      'tool.py',
-      'page.html',
-      'page.htm',
       'image.svg',
-      'feed.xml',
       'book.epub',
-      'README',
     ])
       expect(openAction(file(name))).toBe('reveal');
   });
 
-  it('reveals a plain file whose content starts with <, after a BOM and white space', () => {
-    expect(openAction(file('page.txt', 0o644, '<!DOCTYPE html><script></script>'))).toBe('reveal');
-    expect(openAction(file('bom.txt', 0o644, '\uFEFF\n  <html></html>'))).toBe('reveal');
+  it('reveals a viewer file whose content starts with <, after a BOM and white space', () => {
+    expect(openAction(file('page.pdf', 0o644, '<!DOCTYPE html><script></script>'))).toBe('reveal');
+    expect(openAction(file('bom.pdf', 0o644, '\uFEFF\n  <html></html>'))).toBe('reveal');
     const utf16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(' <html>', 'utf16le')]);
-    expect(openAction(file('wide.txt', 0o644, utf16))).toBe('reveal');
+    expect(openAction(file('wide.pdf', 0o644, utf16))).toBe('reveal');
     const big = Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from('\0<\0h\0', 'latin1')]);
-    expect(openAction(file('big.txt', 0o644, big))).toBe('reveal');
-    expect(openAction(file('empty.txt', 0o644, ''))).toBe('open');
-    expect(openAction(file('math.txt', 0o644, '1 < 2'))).toBe('open');
+    expect(openAction(file('big.pdf', 0o644, big))).toBe('reveal');
+    expect(openAction(file('empty.pdf', 0o644, ''))).toBe('open');
+    expect(openAction(file('math.pdf', 0o644, '1 < 2'))).toBe('open');
   });
 
   it('reveals a folder with an extension, such as an app bundle', () => {
@@ -92,10 +104,28 @@ describe('openAction', () => {
     const docLink = join(dir, 'doc-link.app');
     const doc = file('plain.md');
     symlinkSync(doc, docLink);
-    expect(openTarget(docLink)).toEqual({ action: 'open', path: realpathSync(doc) });
+    expect(openTarget(docLink)).toEqual({ action: 'edit', path: realpathSync(doc) });
   });
 
   it('reports a path that does not exist', () => {
     expect(openAction(join(dir, 'gone.txt'))).toBe('missing');
   });
 });
+
+it.skipIf(process.platform === 'win32')(
+  'waits for the login PATH when the daemon already has the editor setting',
+  async () => {
+    const path = file('early click.md');
+    file('test-editor', 0o755, '#!/bin/sh\nprintf "%s" "$1" > opened\n');
+    vi.stubEnv('PATH', folder('initial-bin'));
+    try {
+      const pathReady = Promise.resolve().then(() => {
+        vi.stubEnv('PATH', dir);
+      });
+      await openInEditor('test-editor {file}', path, pathReady);
+      await vi.waitFor(() => expect(readFileSync(join(dir, 'opened'), 'utf8')).toBe(path));
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+);

@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { installBridge } from '../../test/bridge.ts';
@@ -145,11 +145,11 @@ describe('SessionView', () => {
     it('shows a Review tab in place of Changes, and no Git tab', () => {
       reviewBridge();
       renderWithQueries(view('terminal', vi.fn(), reviewSession));
-      expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
-        'Terminal',
-        'Overview',
-        'Review',
-      ]);
+      expect(
+        within(screen.getByRole('tablist', { name: 'Session views' }))
+          .getAllByRole('tab')
+          .map((tab) => tab.textContent),
+      ).toEqual(['Terminal', 'Overview', 'Review']);
     });
 
     it('opens the review view on a click on Review', async () => {
@@ -160,6 +160,8 @@ describe('SessionView', () => {
       expect(onTab).toHaveBeenLastCalledWith('review');
       rerender(view('review', onTab, reviewSession));
       expect(await screen.findByRole('region', { name: 'Review' })).toBeInTheDocument();
+      expect(screen.queryByRole('tablist', { name: 'Side column' })).toBeNull();
+      expect(screen.queryByRole('button', { name: /session panel/ })).toBeNull();
     });
 
     it('passes a file link on to the review view', async () => {

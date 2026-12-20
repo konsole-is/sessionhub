@@ -3,26 +3,30 @@ import { nextSide, shownSide, sidesOf, type Side } from './side.ts';
 
 describe('sidesOf', () => {
   it.each<[string, Parameters<typeof sidesOf>[0], Side[]]>([
-    ['nothing for the activity alone', { phases: false, artifacts: 0, shells: 0 }, []],
+    [
+      'activity and worktrees from the start',
+      { phases: false, artifacts: 0, shells: 0 },
+      ['activity', 'worktrees'],
+    ],
     [
       'the activity beside the phases',
       { phases: true, artifacts: 0, shells: 0 },
-      ['phases', 'activity'],
+      ['phases', 'activity', 'worktrees'],
     ],
     [
       'the activity beside the artifacts',
       { phases: false, artifacts: 2, shells: 0 },
-      ['artifacts', 'activity'],
+      ['artifacts', 'activity', 'worktrees'],
     ],
     [
       'the activity beside the shells',
       { phases: false, artifacts: 0, shells: 1 },
-      ['activity', 'shells'],
+      ['activity', 'worktrees', 'shells'],
     ],
     [
       'every side, in the order of the tabs',
       { phases: true, artifacts: 1, shells: 1 },
-      ['phases', 'artifacts', 'activity', 'shells'],
+      ['phases', 'artifacts', 'activity', 'worktrees', 'shells'],
     ],
   ])('offers %s', (_, content, sides) => {
     expect(sidesOf(content)).toEqual(sides);

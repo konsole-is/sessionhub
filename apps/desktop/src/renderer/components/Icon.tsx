@@ -79,6 +79,12 @@ const paths = {
   back: <path d="M10 3.5L5.5 8l4.5 4.5" />,
   external: <path d="M9 3h4v4M13 3L7.5 8.5M11.5 9.5V13H3V4.5h3.5" />,
   check: <path d="M3 8.5l3 3 7-7" />,
+  panelOpen: (
+    <>
+      <rect x="2.5" y="3" width="11" height="10" rx="1.5" />
+      <path d="M9 3h4v10H9z" fill="currentColor" />
+    </>
+  ),
   panel: (
     <>
       <rect x="2.5" y="3" width="11" height="10" rx="1.5" />

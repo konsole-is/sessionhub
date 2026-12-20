@@ -315,6 +315,11 @@ section > .navBranch {
   background: var(--bg);
 }
 
+.preview {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .filePath {
   color: var(--text);
   font-size: var(--text-md);

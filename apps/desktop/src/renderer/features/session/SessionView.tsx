@@ -1,12 +1,13 @@
 import { useId, useRef, useState, type Ref } from 'react';
 import type { Session } from '@sessionhub/protocol';
+import { IconButton } from '../../components/Button.tsx';
+import { Icon } from '../../components/Icon.tsx';
 import { useGit } from '../../api/queries.ts';
 import { ChangesView } from '../changes/ChangesView.tsx';
 import { GitView } from '../git/GitView.tsx';
 import type { GitTarget } from '../git/target.ts';
 import { waitingCount } from '../git/git.ts';
 import type { ThreadFocus } from '../changes/focus.ts';
-import { Overview } from '../overview/Overview.tsx';
 import { ReviewView } from '../reviews/ReviewView.tsx';
 import type { Placement } from '../terminal/placement.ts';
 import type { SideChoice } from '../terminal/side.ts';
@@ -71,9 +72,8 @@ interface SessionViewProps {
   side: SideChoice | null;
   onSide: (choice: SideChoice) => void;
   sideActions?: Ref<SideActions>;
-  /** The request of the agent that the Overview opened last, kept while the view closes. */
-  overviewRequest?: number | null;
-  onOverviewRequest?: (requestId: number) => void;
+  minimized?: boolean;
+  onMinimized?: (minimized: boolean) => void;
   /** Whether the prompt bar of the session is open, and how to open or close it. */
   promptsOpen?: boolean;
   onPrompts?: (open: boolean, refocus: boolean) => void;
@@ -104,18 +104,19 @@ export function SessionView({
   side,
   onSide,
   sideActions,
-  overviewRequest = null,
-  onOverviewRequest,
+  minimized = false,
+  onMinimized,
   promptsOpen,
   onPrompts,
   onOpenPromptSettings,
 }: SessionViewProps) {
   const isReview = Boolean(session.review);
   const tab = shownTabOf(asked, isReview);
+  const workspace = tab === 'terminal' || tab === 'overview';
   const prefix = useId();
   const shortcuts = useShortcuts();
   const tabId = (id: Tab) => `${prefix}-tab-${id}`;
-  const panelId = (id: Tab) => `${prefix}-panel-${id}`;
+  const panelId = (id: Tab) => `${prefix}-panel-${id === 'overview' ? 'terminal' : id}`;
   // Changes loads on its first visit, then stays mounted like the terminal.
   const [changesOpened, setChangesOpened] = useState(tab === 'changes');
   if (tab === 'changes' && !changesOpened) setChangesOpened(true);
@@ -158,42 +159,56 @@ export function SessionView({
         actions={actions}
         onOpenSettings={onOpenSettings}
       />
-      <div
-        ref={tabRow}
-        className={styles.tabs}
-        aria-label="Session views"
-        role="tablist"
-        onBlur={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget)) setRovingTab(tab);
-        }}
-      >
-        {(isReview ? reviewTabs : tabs).map((item) => (
-          <button
-            key={item.id}
-            id={tabId(item.id)}
-            type="button"
-            role="tab"
-            aria-selected={tab === item.id}
-            aria-controls={panelId(item.id)}
-            tabIndex={rovingTab === item.id ? 0 : -1}
-            title={shortcuts.label(item.shortcut) || undefined}
-            onClick={() => onTab(item.id)}
-            onFocus={() => setRovingTab(item.id)}
+      <div className={styles.tabBar}>
+        <div
+          ref={tabRow}
+          className={styles.tabs}
+          aria-label="Session views"
+          role="tablist"
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setRovingTab(tab);
+          }}
+        >
+          {(isReview ? reviewTabs : tabs).map((item) => (
+            <button
+              key={item.id}
+              id={tabId(item.id)}
+              type="button"
+              role="tab"
+              aria-selected={tab === item.id}
+              aria-controls={panelId(item.id)}
+              tabIndex={rovingTab === item.id ? 0 : -1}
+              title={shortcuts.label(item.shortcut) || undefined}
+              onClick={() => onTab(item.id)}
+              onFocus={() => setRovingTab(item.id)}
+            >
+              {item.label}
+              {item.id === 'git' && waiting > 0 && (
+                <span
+                  className={styles.waitDot}
+                  role="img"
+                  aria-label={`${waiting} ${waiting === 1 ? 'thing waits' : 'things wait'} for you`}
+                />
+              )}
+            </button>
+          ))}
+        </div>
+        {workspace && (
+          <IconButton
+            label={minimized ? 'Show session panel' : 'Minimize session panel'}
+            aria-expanded={!minimized}
+            onClick={() => onMinimized?.(!minimized)}
           >
-            {item.label}
-            {item.id === 'git' && waiting > 0 && (
-              <span
-                className={styles.waitDot}
-                role="img"
-                aria-label={`${waiting} ${waiting === 1 ? 'thing waits' : 'things wait'} for you`}
-              />
-            )}
-          </button>
-        ))}
+            <Icon name={minimized ? 'panel' : 'panelOpen'} />
+          </IconButton>
+        )}
       </div>
       <div className={styles.content}>
         {/* The terminal stays mounted, so switching tabs keeps its screen and scroll position. */}
-        <div {...panel('terminal')}>
+        <div
+          {...panel(tab === 'overview' ? 'overview' : 'terminal')}
+          ref={tab === 'overview' ? openPanel : undefined}
+        >
           <TerminalView
             session={session}
             connectionEpoch={connectionEpoch}
@@ -202,7 +217,12 @@ export function SessionView({
             side={side}
             onSide={onSide}
             sideActions={sideActions}
-            visible={tab === 'terminal'}
+            visible={workspace}
+            minimized={minimized}
+            onRestore={() => onMinimized?.(false)}
+            {...(tab === 'overview'
+              ? { overviewPanel: { onShowSession, onShowTerminal: () => onTab('terminal') } }
+              : {})}
             onOpenThreads={onOpenThreads}
             {...(promptsOpen !== undefined ? { promptsOpen } : {})}
             {...(onPrompts ? { onPrompts } : {})}
@@ -210,19 +230,6 @@ export function SessionView({
             {...(onOpenGitItem ? { onOpenGitItem } : {})}
             {...(onOpenFile ? { onOpenFile } : {})}
           />
-        </div>
-        <div {...panel('overview')} ref={tab === 'overview' ? openPanel : undefined}>
-          {tab === 'overview' && (
-            <Overview
-              sessionId={session.id}
-              onShowSession={onShowSession}
-              onOpenThreads={onOpenThreads}
-              {...(onOpenGitItem ? { onOpenGitItem } : {})}
-              {...(onOpenFile ? { onOpenFile } : {})}
-              openedRequest={overviewRequest}
-              {...(onOverviewRequest ? { onOpenedRequest: onOverviewRequest } : {})}
-            />
-          )}
         </div>
         {isReview ? (
           // The review stays mounted, as Changes does, so drafts in progress survive.
