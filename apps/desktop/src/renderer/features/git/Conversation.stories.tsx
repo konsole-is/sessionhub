@@ -1,4 +1,4 @@
-import { useId, useState, type ComponentProps } from 'react';
+import { useEffect, useRef, useId, useState, type ComponentProps } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import type {
@@ -7,6 +7,9 @@ import type {
   HostComment,
   HostReviewThread,
 } from '@sessionhub/protocol';
+import { defaultConfig } from '@sessionhub/protocol';
+import { SpeechControls } from '../speech/SpeechControls.tsx';
+import { SpeechContext, WAVE_BARS, type SpeechView } from '../speech/useSpeech.tsx';
 import { Button } from '../../components/Button.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { when } from '../../components/format.ts';
@@ -547,18 +550,18 @@ function Row({
                   </p>
                 )}
                 {chat.map((text, i) => (
-                  <p key={i}>
-                    <b>You</b> · {text}
+                  <p className={styles.outgoing} key={i}>
+                    {text}
                   </p>
                 ))}
               </>
             )}
-            <form
+            <ChatBox
               key={channel}
-              onSubmit={(event) => {
-                event.preventDefault();
-                const text = String(new FormData(event.currentTarget).get('message')).trim();
-                if (!text) return;
+              privateChat={privateChat}
+              text={draft[channel]}
+              onChange={(text) => setDraft((current) => ({ ...current, [channel]: text }))}
+              onSend={(text) => {
                 if (privateChat) {
                   setChat([...chat, text]);
                   if (entry.question) decide('read');
@@ -566,35 +569,134 @@ function Row({
                   setReplies([...replies, text]);
                   setPanel('');
                 }
-                setDraft({ ...draft, [channel]: '' });
               }}
-            >
-              <textarea
-                name="message"
-                rows={2}
-                required
-                aria-label={privateChat ? 'Private message to Codex' : 'Public GitHub reply'}
-                placeholder={privateChat ? 'Message Codex privately…' : 'Reply publicly on GitHub…'}
-                value={draft[channel]}
-                onChange={(event) => setDraft({ ...draft, [channel]: event.target.value })}
-              />
-              <div className={styles.send}>
-                <small>
-                  {privateChat
-                    ? 'Only you and Codex can see this.'
-                    : 'Everyone on the pull request can see this.'}
-                </small>
-                <Button type="submit" disabled={!draft[channel].trim()} variant="primary">
-                  {privateChat ? 'Send privately' : 'Reply on GitHub'} · Preview
-                </Button>
-              </div>
-            </form>
+            />
           </div>
         </div>
       )}
     </article>
   );
 }
+function ChatBox({
+  privateChat,
+  text,
+  onChange,
+  onSend,
+}: {
+  privateChat: boolean;
+  text: string;
+  onChange: (text: string) => void;
+  onSend: (text: string) => void;
+}) {
+  const input = useRef<HTMLTextAreaElement>(null);
+  const [view, setView] = useState<SpeechView>({ phase: 'idle' });
+  const busy = view.phase !== 'idle';
+  const canSend = !busy && !!text.trim();
+  const label = privateChat ? 'Send privately' : 'Reply on GitHub';
+
+  useEffect(() => {
+    if (view.phase !== 'listening') return;
+    const start = performance.now();
+    const timer = window.setInterval(() => {
+      const elapsed = performance.now() - start;
+      const level = Math.abs(Math.sin(elapsed / 370) * Math.cos(elapsed / 86));
+      setView((current) =>
+        current.phase === 'listening'
+          ? {
+              phase: 'listening',
+              seconds: Math.floor(elapsed / 1000),
+              levels: [...current.levels, level].slice(-WAVE_BARS),
+            }
+          : current,
+      );
+    }, 50);
+    return () => window.clearInterval(timer);
+  }, [view.phase]);
+
+  useEffect(() => {
+    if (view.phase !== 'transcribing') return;
+    const timer = window.setTimeout(() => {
+      const sample = privateChat
+        ? 'Please check this change and run the tests.'
+        : 'Thanks for the review. I’ll check this today.';
+      onChange(text.trimEnd() ? text.trimEnd() + ' ' + sample : sample);
+      setView({ phase: 'idle' });
+      input.current?.focus();
+    }, 850);
+    return () => window.clearTimeout(timer);
+  }, [view.phase, privateChat, text, onChange]);
+
+  const talk = () => {
+    if (view.phase === 'listening') setView({ phase: 'transcribing', levels: view.levels });
+    else if (view.phase === 'idle') setView({ phase: 'listening', levels: [], seconds: 0 });
+    else return false;
+    return true;
+  };
+  const cancel = () => setView({ phase: 'idle' });
+  return (
+    <>
+      <form
+        className={styles.chatBox}
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!canSend) return;
+          onSend(text.trim());
+          onChange('');
+          input.current?.focus();
+        }}
+      >
+        <textarea
+          ref={input}
+          rows={1}
+          aria-label={privateChat ? 'Private message to Codex' : 'Public GitHub reply'}
+          placeholder={privateChat ? 'Message Codex privately…' : 'Reply publicly on GitHub…'}
+          readOnly={busy}
+          value={text}
+          onChange={(event) => onChange(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              event.currentTarget.form?.requestSubmit();
+            }
+            if (event.key === 'Escape') cancel();
+          }}
+        />
+        <div className={styles.tools}>
+          {busy && (
+            <button
+              type="button"
+              className={styles.cancel}
+              aria-label="Cancel dictation"
+              onClick={cancel}
+            >
+              <Icon name="close" />
+            </button>
+          )}
+          <SpeechContext value={{ sessionId: 's1', view, talk, dismiss: cancel }}>
+            <SpeechControls sessionId="s1" />
+          </SpeechContext>
+          <button
+            type="submit"
+            className={styles.send}
+            disabled={!canSend}
+            aria-label={label}
+            title={label}
+          >
+            <Icon name="send" size={16} />
+          </button>
+        </div>
+      </form>
+      <small className={styles.hint}>
+        {busy
+          ? 'Voice preview · Sample audio and transcript'
+          : privateChat
+            ? 'Only you and Codex can see this.'
+            : 'Everyone on the pull request can see this.'}
+      </small>
+    </>
+  );
+}
+
 const meta = {
   title: 'Git/Conversation',
   component: GitView,
@@ -613,6 +715,7 @@ const meta = {
   parameters: {
     bridge: {
       handlers: {
+        'config.get': () => defaultConfig(),
         'sessions.list': () => [session({ id: 's1', title: 'Session completion' })],
         'git.get': (): View => ({
           items: [
