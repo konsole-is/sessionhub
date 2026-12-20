@@ -207,6 +207,8 @@ sessionhub refuses "done" while a phase or step of your last report_status is no
 while a folder of the session has uncommitted files or committed changes that have not landed,
 or until every pull request of the session has merged. If sessionhub cannot identify a
 base for committed work, restore the base or confirm the merged head before retrying.
+Committed changes must land even if you list the folder under \`left_out\`.
+If the work stays local, use \`waiting_for: "nothing"\` for Idle.
 For work that the refusal gives a key for,
 finish the work or list it under \`left_out\` with \`refers_to\` set to the text of the refusal.
 The session shows "Done" with your report until a new prompt starts the next turn.

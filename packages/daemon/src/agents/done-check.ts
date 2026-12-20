@@ -56,11 +56,12 @@ export async function findDoneBlockers(
   const roots = new Set(gitRoots);
   const results = await inBatches(folders, async (root) => {
     try {
-      const files = await uncommittedFilesOrFail(root, GIT_TIMEOUT_MS);
       const committed =
         roots.has(root) &&
         !session.review &&
-        (await changes.committedWork(session.id, root, await states, files.length > 0));
+        (await changes.committedWork(session.id, root, await states));
+      if (committed === 'outstanding' || committed === 'unknown-base') return { committed };
+      const files = await uncommittedFilesOrFail(root, GIT_TIMEOUT_MS);
       return { files, committed };
     } catch {
       return null;
@@ -73,13 +74,7 @@ export async function findDoneBlockers(
   }));
   folders.forEach((root, index) => {
     const result = results[index];
-    if (!result || unreadable.has(root))
-      items.push({
-        key: root,
-        why: `sessionhub could not read the git status of ${root}.`,
-        open: true,
-      });
-    else if (result.committed === 'unknown-base')
+    if (result?.committed === 'unknown-base')
       items.push({
         key: root,
         why: `sessionhub could not identify a base branch for ${root} to check its commits.`,
@@ -87,10 +82,18 @@ export async function findDoneBlockers(
           'Fetch the base branch and its history or configure origin/HEAD, then retry.',
         open: true,
       });
-    else if (result.committed === 'outstanding')
+    else if (result?.committed === 'outstanding')
       items.push({
         key: root,
         why: `${root} has committed changes that have not landed.`,
+        requiredAction:
+          'Those changes must land before Done. If the work stays local, use waiting_for "nothing" for Idle.',
+        open: true,
+      });
+    else if (!result?.files || unreadable.has(root))
+      items.push({
+        key: root,
+        why: `sessionhub could not read the git status of ${root}.`,
         open: true,
       });
     else if (result.files.length > 0)

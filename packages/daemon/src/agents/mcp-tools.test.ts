@@ -1307,11 +1307,44 @@ describe('end_turn done', () => {
     expect(store.getSession('a')!.done).not.toBeNull();
   });
 
+  it.each(['clean', 'unstaged', 'staged', 'unreadable index'])(
+    'allows Idle but refuses Done when left_out names a folder with unlanded commits (%s)',
+    async (state) => {
+      const { store, tools } = setup();
+      const { dir, git } = committedWork();
+      if (state === 'unstaged' || state === 'staged')
+        writeFileSync(join(dir, 'base.txt'), 'base\n');
+      if (state === 'staged') git(dir, 'add', 'base.txt');
+      if (state === 'unreadable index') writeFileSync(join(dir, '.git', 'index'), 'broken');
+      store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+      const left_out = [{ item: 'Publish', reason: 'Local work only', refers_to: dir }];
+      await expect(tools.call(caller, 'end_turn', { ...report, left_out })).rejects.toThrow(
+        'committed changes',
+      );
+      expect(store.getSession('a')!.done).toBeNull();
+      expect(await tools.call(caller, 'end_turn', { waiting_for: 'nothing' })).toContain('idle');
+    },
+  );
+
+  it('checks commits in additional workspaces even when left_out lists every folder', async () => {
+    const { store, tools } = setup();
+    const cwd = repo();
+    const { dir } = committedWork();
+    store.insertSession(sessionRecord({ id: 'a', cwd, workspaces: [dir] }));
+    const left_out = [{ item: 'Publish', reason: 'Local work only', refers_to: [cwd, dir] }];
+    await expect(tools.call(caller, 'end_turn', { ...report, left_out })).rejects.toThrow(
+      `${dir} has committed changes`,
+    );
+  });
+
   it('refuses done for committed changes until they land on the base branch', async () => {
     const { store, tools } = setup();
     const { dir, git } = committedWork();
     store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
-    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow(`refers_to "${dir}"`);
+    const refused = tools.call(caller, 'end_turn', report);
+    await expect(refused).rejects.toThrow(`${dir} has committed changes`);
+    await expect(refused).rejects.toThrow('waiting_for "nothing"');
+    await expect(refused).rejects.not.toThrow('refers_to');
     expect(store.getSession('a')!.done).toBeNull();
     git(dir, 'checkout', '-q', 'main');
     git(dir, 'merge', '--squash', 'feat/a');
