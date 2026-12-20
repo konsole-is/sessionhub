@@ -171,6 +171,22 @@ describe('Artifacts with a request of the agent', () => {
     expect(screen.queryByText('Opened')).toBeNull();
   });
 
+  it('remembers a middle-clicked URL and ignores right-clicks and file placeholders', async () => {
+    const user = userEvent.setup();
+    const list = <Artifacts artifacts={artifacts} onOpenThreads={vi.fn()} asked={asked} />;
+    const first = render(list);
+    const url = screen.getByRole('link', { name: 'app #3' });
+    const file = screen.getByRole('link', { name: 'plan.md' });
+    await user.pointer({ target: url, keys: '[MouseRight]' });
+    await user.pointer({ target: file, keys: '[MouseMiddle]' });
+    expect(screen.queryByText('Opened')).toBeNull();
+    await user.pointer({ target: url, keys: '[MouseMiddle]' });
+    expect(screen.getByText('Opened').closest('li')).toHaveTextContent('app #3');
+    first.unmount();
+    render(list);
+    expect(screen.getByText('Opened').closest('li')).toHaveTextContent('app #3');
+  });
+
   it('scrolls to the first artifact once the list shows, and not again for the same request', () => {
     const scrolled: Element[] = [];
     Element.prototype.scrollIntoView = function () {

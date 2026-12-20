@@ -159,6 +159,13 @@ export function Artifacts({
     if (asked.artifactIds.some((id) => !shown.some((artifact) => artifact.id === id)))
       setFilter('all');
   }
+  function markOpened(id: number) {
+    if (!asked?.artifactIds.includes(id) || opened.includes(id)) return;
+    const next = [...opened, id];
+    setOpened(next);
+    localStorage.setItem(openedKey, [asked.id, ...next].join(','));
+  }
+
   const list = useRef<HTMLUListElement>(null);
   const scrolled = useRef<number | null>(null);
   const firstAsked = asked?.artifactIds[0];
@@ -219,14 +226,10 @@ export function Artifacts({
                     onClick={(event) => {
                       event.preventDefault();
                       void open(artifact);
-                      if (
-                        asked?.artifactIds.includes(artifact.id) &&
-                        !opened.includes(artifact.id)
-                      ) {
-                        const next = [...opened, artifact.id];
-                        setOpened(next);
-                        localStorage.setItem(openedKey, [asked.id, ...next].join(','));
-                      }
+                      markOpened(artifact.id);
+                    }}
+                    onAuxClick={(event) => {
+                      if (event.button === 1 && artifact.url) markOpened(artifact.id);
                     }}
                   >
                     {artifact.title}
