@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import type { ProjectFile } from '@sessionhub/protocol';
 import { dialogOrInboxOpen } from './components/Dialog.tsx';
 import type { RepositorySelection } from './features/terminal/Repositories.tsx';
 import type { Side } from './features/terminal/side.ts';
@@ -29,6 +30,7 @@ type Route = {
 type Detail =
   | {
       kind: 'project';
+      file: ProjectFile | undefined;
       tab: 'Overview' | 'Design' | 'Decisions';
       section: string | null;
       review: { id: string; revision: number } | null;

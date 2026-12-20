@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -10,6 +11,7 @@ import {
 import { Button } from '../../components/Button.tsx';
 import { dialogOpen } from '../../components/Dialog.tsx';
 import { Icon } from '../../components/Icon.tsx';
+import { NavigationContext } from '../../navigation.ts';
 import { DesignMarkdown } from './DesignMarkdown.tsx';
 import styles from './ProjectFilePage.module.css';
 
@@ -46,6 +48,7 @@ export function useFilePage() {
 }
 
 export function useDetailKeys(onClose?: () => void) {
+  const navigation = useContext(NavigationContext);
   const scroll = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     scroll.current?.focus({ preventScroll: true });
@@ -66,13 +69,13 @@ export function useDetailKeys(onClose?: () => void) {
           event.target.closest('input, textarea, [contenteditable], [role="textbox"]'))
       )
         return;
-      if (event.shiftKey ? event.key !== 'Backspace' : event.key !== 'Escape') return;
+      if (event.shiftKey ? navigation || event.key !== 'Backspace' : event.key !== 'Escape') return;
       event.preventDefault();
       if (!event.repeat) close();
     }
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  }, [onClose, navigation]);
   return scroll;
 }
 

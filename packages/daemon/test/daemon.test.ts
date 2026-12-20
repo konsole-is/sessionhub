@@ -841,59 +841,86 @@ describe('daemon over its socket', () => {
     ).rejects.toThrow(/untrusted/);
   });
 
-  it('makes an interrupted decision question available for retry', async () => {
-    const { id: projectId } = await client.request('projects.create', { name: 'Cache' });
-    await client.request('sessions.create', { cwd: repo, projectId });
-    daemon.projects.review(projectId, {
-      kind: 'publish',
-      requestId: 'first',
-      summary: 'Cache',
-      steps: [],
-      phases: [],
-      links: [],
-      sections: [{ id: 'api', title: 'API', body: 'Rolling', notes: '', global: true }],
-    });
-    const decision = daemon.projects.review(projectId, {
-      kind: 'propose',
-      proposal: {
-        title: 'Explain defaults',
-        reason: 'Clarity',
-        consequences: '',
-        alternatives: '',
-        plan: [{ kind: 'summary', text: 'Cache API' }],
-        sections: [],
+  it.each(['interrupt', 'restart'])(
+    'makes a decision question retryable after %s',
+    async (action) => {
+      const { id: projectId } = await client.request('projects.create', { name: 'Cache' });
+      await client.request('sessions.create', { cwd: repo, projectId });
+      daemon.projects.review(projectId, {
+        kind: 'publish',
+        requestId: 'first',
+        summary: 'Cache',
+        steps: [],
+        phases: [],
         links: [],
-      },
-    })!;
-    await client.request('projects.review', {
-      projectId,
-      command: {
-        kind: 'comment',
-        decisionId: decision.id,
-        revision: 1,
-        text: '@agent Why?',
-      },
-    });
-    await daemon.projects.discussions.stop();
-    const agent = daemon.sessions
-      .list()
-      .find((s) => s.title === 'Discuss decision ' + decision.id)!;
-    await waitFor(() => daemon.sessions.agentRunning(agent.id));
-    const status = () =>
-      daemon.projects.get(projectId).design!.decisions[0]!.comments[0]!.agentStatus;
-    expect(status()).toBe('pending');
-    daemon.store.updateSession(agent.id, {
-      agent: 'codex',
-      usesCodex: true,
-      agentSessionId: 'native',
-    });
-    await client.request(
-      'hooks.event',
-      hookEvent('Interrupt', { session_id: 'native' }, { agent: 'codex', sessionEnv: agent.id }),
-    );
-    expect(status()).toBe('failed');
-    await client.request('projects.delete', { projectId });
-  });
+        sections: [{ id: 'api', title: 'API', body: 'Rolling', notes: '', global: true }],
+      });
+      const decision = daemon.projects.review(projectId, {
+        kind: 'propose',
+        proposal: {
+          title: 'Explain defaults',
+          reason: 'Clarity',
+          consequences: '',
+          alternatives: '',
+          plan: [{ kind: 'summary', text: 'Cache API' }],
+          sections: [],
+          links: [],
+        },
+      })!;
+      await client.request('projects.review', {
+        projectId,
+        command: {
+          kind: 'comment',
+          decisionId: decision.id,
+          revision: 1,
+          text: '@agent Why?',
+        },
+      });
+      await daemon.projects.discussions.stop();
+      const agent = daemon.sessions
+        .list()
+        .find((s) => s.title === 'Discuss decision ' + decision.id)!;
+      await waitFor(() => daemon.sessions.agentRunning(agent.id));
+      const status = () =>
+        daemon.projects.get(projectId).design!.decisions[0]!.comments[0]!.agentStatus;
+      expect(status()).toBe('pending');
+      daemon.store.updateSession(agent.id, {
+        agent: 'codex',
+        usesCodex: true,
+        agentSessionId: 'native',
+      });
+      if (action === 'restart') {
+        daemon.store.updateSession(agent.id, { state: 'working' });
+        expect(daemon.sessions.recoverAfterStart().has(agent.id)).toBe(false);
+        await restartDaemon();
+        expect(daemon.sessions.get(agent.id).state).toBe('ended');
+      } else
+        await client.request(
+          'hooks.event',
+          hookEvent(
+            'Interrupt',
+            { session_id: 'native' },
+            { agent: 'codex', sessionEnv: agent.id },
+          ),
+        );
+      expect(status()).toBe('failed');
+      const question = daemon.projects.get(projectId).design!.decisions[0]!.comments[0]!;
+      expect(() =>
+        daemon.projects.review(
+          projectId,
+          {
+            kind: 'comment',
+            decisionId: decision.id,
+            revision: 1,
+            text: 'Late reply',
+            replyTo: question.id,
+          },
+          agent.id,
+        ),
+      ).toThrow();
+      await client.request('projects.delete', { projectId });
+    },
+  );
 
   it('invalidates an outstanding completion check on Codex interruption', async () => {
     const { session } = await startSession();

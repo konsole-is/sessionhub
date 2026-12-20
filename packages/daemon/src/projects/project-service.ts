@@ -245,6 +245,15 @@ export class ProjectService {
     return this.store.projects();
   }
 
+  publication(projectId: string): ProjectView {
+    let state: ProjectState | null = null;
+    for (const event of this.store.projectEvents(projectId)) {
+      state = applyEvent(state, event);
+      if (state?.design?.publicationId) return { ...state, pending: [] };
+    }
+    throw new RpcError('No published design.', 'not_found');
+  }
+
   /** Fails with `not_found` for an unknown project. `sessionIds` leaves out archived sessions. */
   get(projectId: string): ProjectView {
     const state = this.loadState(projectId);
@@ -370,7 +379,10 @@ export class ProjectService {
     if (project.ownerId !== this.identity.memberId)
       throw new RpcError('Only the owner can delete this project.', 'not_owner');
     const pending = this.store.pendingChanges(projectId);
-    this.store.deleteProject(projectId);
+    this.store.transaction(() => {
+      this.mirror?.markRemoved(projectId);
+      this.store.deleteProject(projectId);
+    });
     this.discussions.forget(projectId);
     await this.mirror?.remove(projectId);
     for (const id of sessionIds) {

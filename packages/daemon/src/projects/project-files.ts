@@ -301,16 +301,15 @@ export class ProjectFiles {
     );
   }
 
-  async remove(projectId: string): Promise<void> {
+  async remove(projectId: string, token: string = randomUUID()): Promise<void> {
     const id = safeId(projectId);
     this.cursor.delete(projectId);
     this.verified.delete(projectId);
     if (!(await entry(this.root))) return;
     await inDirectory(this.root, async (dir) => {
       const path = join(dir, id);
-      if (!(await entry(path))) return;
-      const detached = join(dir, '.removing-' + randomUUID());
-      await rename(path, detached);
+      const detached = join(dir, '.removing-' + safeId(token));
+      if (await entry(path)) await rename(path, detached);
       await erase(detached);
     });
   }

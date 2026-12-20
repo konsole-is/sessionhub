@@ -34,6 +34,8 @@ The desktop still uses project-specific file and link components. When integrati
 
 Review base `128807b7ed90b7f9c0bb8bf425ab620f6abd8acb`. Round one addressed eight findings about replacement scope, changed recipients, historical approval, directory removal, reference availability, discussion interruption, queued questions and the desktop review protocol. No declines.
 
+Round two addressed stale dependencies, discussion restart, returning from a file, superseding assignments, durable cleanup retries, publication receipts and same-name repositories. No declines.
+
 ## Pending snapshot
 
 The branch includes main through `a8c5e938` (#335), whose tree matches the integrated `b8da3af9`. The project views now render Markdown changes, reuse session phase controls and link filtered Git results to their sessions. #333 was open at the start of review.

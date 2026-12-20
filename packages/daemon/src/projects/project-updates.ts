@@ -56,7 +56,7 @@ export class ProjectUpdates {
     if (!row) throw new RpcError('No such change for this session', 'not_found');
     const change = JSON.parse(String(row.body)) as FocusedChange;
     const sections = new Set(change.sections.map((s) => s.after.id));
-    const steps = new Set(change.steps.map((s) => s.after?.id ?? s.before?.id));
+    const steps = new Set(change.stepIds);
     const later = db
       .prepare(
         'SELECT body FROM project_updates WHERE project_id=? AND session_id=? AND seq>? ORDER BY seq',

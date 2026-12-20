@@ -431,7 +431,10 @@ export class McpTools {
         name as keyof typeof designTools,
         parsed.data as never,
       );
-      const note = name === 'read_change' ? null : this.projects.takeNote(session.id, Date.now());
+      const note =
+        name === 'read_change' || name === 'publish_project'
+          ? null
+          : this.projects.takeNote(session.id, Date.now());
       const wire = wireKeys(data);
       return JSON.stringify(note ? { ...(wire as object), notice: note } : wire, null, 2);
     }
@@ -448,7 +451,8 @@ export class McpTools {
 
   private async designTool(session: SessionRecord, name: keyof typeof designTools, args: never) {
     const id = this.projectIdOf(session);
-    const reader = new DesignReader(this.projects.get(id));
+    const view = this.projects.get(id);
+    const reader = new DesignReader(view);
     const a = args as {
       step_id: string;
       section_id: string;
@@ -485,7 +489,10 @@ export class McpTools {
             status: result.status,
             affected: result.affected,
           };
-        return new DesignReader(this.projects.get(id)).overview();
+        const published = name === 'publish_project' && view.design?.publicationId;
+        return new DesignReader(
+          published ? this.projects.publication(id) : this.projects.get(id),
+        ).overview();
       }
     }
   }

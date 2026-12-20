@@ -1743,10 +1743,10 @@ export class SessionService {
         if (session.needsReopen) this.store.updateSession(session.id, { needsReopen: false });
         continue;
       }
-      if (session.done) {
+      if (session.done || this.projects?.discussions.of(session.id)) {
         this.store.updateSession(session.id, {
           state: 'ended',
-          endedAt: session.done.at,
+          endedAt: session.done?.at ?? Date.now(),
           needsReopen: false,
           attention: null,
         });

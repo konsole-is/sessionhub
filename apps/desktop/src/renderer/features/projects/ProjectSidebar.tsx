@@ -60,20 +60,18 @@ export function ProjectRepos({
   onOpenSession: (id: string) => void;
 }) {
   const selection = useState<RepositorySelection>({ filter: 'all', expanded: [] });
+  const ambiguous = (name: string) => repositories.filter((r) => r.name === name).length > 1;
   const unlisted = repositories.filter(
-    (r) => !git.items.some((item) => item.repo.split('/').at(-1) === r.name),
+    (r) => ambiguous(r.name) || !git.items.some((item) => item.repo.split('/').at(-1) === r.name),
   );
   const local = unlisted.length ? (
     <ul className={view.repositories}>
       {unlisted.map((r) => (
         <li key={r.path} title={r.path}>
-          <span className={view.repository}>{r.name}</span>
+          <span className={view.repository}>{ambiguous(r.name) ? r.path : r.name}</span>
           {sessions
             .filter(
-              (s) =>
-                s.cwd === r.path ||
-                (s.repository?.name === r.name &&
-                  repositories.filter((other) => other.name === r.name).length === 1),
+              (s) => s.cwd === r.path || (s.repository?.name === r.name && !ambiguous(r.name)),
             )
             .map((s) => (
               <button key={s.id} className={styles.link} onClick={() => onOpenSession(s.id)}>

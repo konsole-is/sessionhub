@@ -2471,6 +2471,44 @@ describe('project design across sessions', () => {
     steps: [{ id: 'guide', title: 'Guide', session_id: 'docs' }],
     links: [{ step_id: 'guide', section_ids: ['api'], reason: 'Document defaults' }],
   };
+  it('returns the original publication receipt after later edits and rebuild', async () => {
+    const { call, projects, id } = projectSetup();
+    const receipt = await call('api', 'publish_project', first);
+    const section = projects.get(id).design!.sections[0]!;
+    await call('api', 'clarify_design', {
+      section_id: section.id,
+      base_revision: 1,
+      notes: 'Example',
+      reason: 'Explain',
+    });
+    projects.rebuild(id);
+    expect(await call('api', 'publish_project', first)).toEqual(receipt);
+    expect(projects.get(id).design!.sections[0]!.revision).toBe(2);
+  });
+
+  it('reports a superseding reassignment when reading a section-only update', async () => {
+    const { call, projects, id } = projectSetup();
+    await call('api', 'publish_project', first);
+    const change_id = JSON.parse(await call('docs', 'read_project')).unread_changes[0];
+    const stepId = projects.get(id).steps[0]!.id;
+    const decision = projects.review(id, {
+      kind: 'propose',
+      proposal: {
+        title: 'Transfer',
+        reason: 'Handoff',
+        alternatives: '',
+        consequences: '',
+        sections: [],
+        links: [],
+        plan: [{ kind: 'assign', stepId, sessionId: 'other' }],
+      },
+    })!;
+    const approved = projects.review(id, { kind: 'accept', decisionId: decision.id, revision: 1 })!;
+    const update = JSON.parse(await call('docs', 'read_change', { change_id }));
+    expect(update.superseded_by).toEqual([
+      { change_id: approved.outcome!.changeId, section_ids: [], step_ids: [stepId] },
+    ]);
+  });
   it('stops sharing project data with an archived discussion session', async () => {
     const { call, store, id } = projectSetup();
     await call('api', 'publish_project', first);

@@ -284,6 +284,12 @@ test('accept a decision once and read the changed requirement from the guide ses
     await view.getByRole('tab', { name: /Artifacts/ }).click();
     await view.getByRole('button', { name: /sketch.md · v1/ }).click();
     await expect(app.window.getByText('Original cache sketch')).toBeVisible();
+    await app.window.keyboard.press('Shift+Backspace');
+    await expect(app.window.getByRole('main', { name: 'File reader' })).toBeHidden();
+    const shared = view.getByRole('button', { name: /sketch.md · v1/ });
+    await expect(shared).toBeFocused();
+    await shared.click();
+    await expect(app.window.getByText('Original cache sketch')).toBeVisible();
     await app.window.getByRole('button', { name: 'Close file' }).click();
     await view.getByRole('button', { name: /Make rolling updates opt-in/ }).click();
     await expect(view.getByText('Do existing caches keep their saved policy?')).toBeVisible();

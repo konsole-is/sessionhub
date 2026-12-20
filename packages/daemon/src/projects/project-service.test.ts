@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -70,6 +70,37 @@ describe('ProjectService', () => {
     expect(service.changedSessions()).toEqual([]);
     expect(topics).toEqual(['projects', 'sessions']);
     await expect(service.deleteProject(projectId)).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('finishes deletion and retries failed file cleanup on restart', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'sessionhub-cleanup-'));
+    const create = () =>
+      new ProjectService({
+        store,
+        identity,
+        sessions: {} as SessionService,
+        notify: (topic) => topics.push(topic),
+        stateDir,
+      });
+    const first = create();
+    const project = first.create({ name: 'Cache' });
+    const root = join(stateDir, 'project-files');
+    const folder = join(root, project.id);
+    mkdirSync(folder, { recursive: true });
+    renameSync(root, root + '-offline');
+    writeFileSync(root, 'temporarily inaccessible');
+    topics.length = 0;
+    await first.deleteProject(project.id);
+    expect(first.list()).toEqual([]);
+    expect(topics).toEqual(['projects', 'sessions']);
+    await first.stop();
+    rmSync(root);
+    renameSync(root + '-offline', root);
+    const next = create();
+    next.start();
+    await next.stop();
+    expect(existsSync(folder)).toBe(false);
+    rmSync(stateDir, { recursive: true });
   });
 
   it('keeps the project when another member tries to delete it', async () => {

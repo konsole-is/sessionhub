@@ -11,6 +11,8 @@ import {
 import type { Store } from '../store/store.ts';
 import { ProjectFiles } from './project-files.ts';
 
+const cleanupPrefix = 'project-cleanup:';
+
 export class ProjectMirror {
   private readonly files: ProjectFiles;
   private readonly store: Store;
@@ -44,6 +46,14 @@ export class ProjectMirror {
   start() {
     const refresh = () => {
       for (const p of this.store.projects()) this.schedule(p.id);
+      const pending = this.store.db
+        .prepare('SELECT name FROM daemon_values WHERE name GLOB ?')
+        .all(cleanupPrefix + '*');
+      for (const row of pending) {
+        const id = String(row.name).slice(cleanupPrefix.length);
+        if (!this.jobs.has(id) && (this.failures.get(id)?.next ?? 0) <= Date.now())
+          void this.remove(id);
+      }
     };
     refresh();
     this.timer = setInterval(refresh, 30_000);
@@ -70,13 +80,15 @@ export class ProjectMirror {
       }
       if (view.design) await this.files.sync(id, view, design);
       this.failures.delete(id);
-    }).catch((err: unknown) => {
-      const previous = this.failures.get(id);
-      if (!previous)
-        process.stderr.write('Project file sync failed for ' + id + ': ' + String(err) + '\n');
-      const delay = Math.min(300_000, (previous?.delay ?? 15000) * 2);
-      this.failures.set(id, { delay, next: Date.now() + delay });
-    });
+    }).catch((err: unknown) => this.backoff(id, 'sync', err));
+  }
+
+  private backoff(id: string, action: string, error: unknown) {
+    const previous = this.failures.get(id);
+    if (!previous)
+      process.stderr.write(`Project file ${action} failed for ${id}: ${String(error)}\n`);
+    const delay = Math.min(300_000, (previous?.delay ?? 15000) * 2);
+    this.failures.set(id, { delay, next: Date.now() + delay });
   }
 
   share(
@@ -135,11 +147,22 @@ export class ProjectMirror {
     throw new RpcError('Only UTF-8 text files can be previewed.', 'invalid');
   }
 
+  markRemoved(id: string) {
+    this.store.setValue(cleanupPrefix + id, randomUUID());
+  }
+
   remove(id: string) {
     return this.queue(id, async () => {
       this.initialized.delete(id);
-      this.failures.delete(id);
-      await this.files.remove(id);
+      const token = this.store.value(cleanupPrefix + id);
+      if (!token || this.store.project(id)) return;
+      try {
+        await this.files.remove(id, token);
+        this.store.setValue(cleanupPrefix + id, null);
+        this.failures.delete(id);
+      } catch (error) {
+        this.backoff(id, 'cleanup', error);
+      }
     });
   }
 }

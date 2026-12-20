@@ -76,12 +76,17 @@ export function ProjectView({
   const [widths, setWidths] = useSavedSizes('sessionhub.projectWidths', 2, defaults);
   const [side, setSide] = useState<'artifacts' | 'activity' | null>(null);
   const primary = tab === 'Overview' ? 'repositories' : tab === 'Design' ? 'references' : 'impact';
-  const remember = useNavigationDetail({ kind: 'project', tab, section, review, side }, (saved) => {
-    setTab(saved.tab);
-    setSection(saved.section);
-    setReview(saved.review);
-    setSide(saved.side);
-  });
+  const remember = useNavigationDetail(
+    { kind: 'project', tab, section, review, side, file },
+    (saved) => {
+      setTab(saved.tab);
+      setSection(saved.section);
+      setReview(saved.review);
+      setSide(saved.side);
+      if (saved.file) openFile(saved.file);
+      else close();
+    },
+  );
   const switchTab = (next: Tab) => {
     if (next === tab) return;
     remember?.();
@@ -133,7 +138,10 @@ export function ProjectView({
     projectId,
     design,
     sessionName,
-    openFile,
+    openFile: (value) => {
+      if (!file) remember?.();
+      openFile(value);
+    },
     author: ({ memberId, sessionId }) => {
       const who = memberId === project.ownerId ? 'You' : memberId;
       return sessionId ? who + ' · ' + sessionName(sessionId) : who;

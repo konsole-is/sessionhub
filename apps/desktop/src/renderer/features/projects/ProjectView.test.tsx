@@ -93,6 +93,27 @@ describe('ProjectView', () => {
     expect(onOpenSession).toHaveBeenCalledWith(id);
   });
 
+  it('keeps same-name project checkouts visible when one has a pull request', async () => {
+    show({
+      'projects.get': () =>
+        heldPlan({
+          repositories: [
+            { name: 'widgets', path: '/work/acme/widgets' },
+            { name: 'widgets', path: '/work/other/widgets' },
+          ],
+        }),
+      'sessions.list': () => sessions,
+      'git.get': ({ sessionId }) => ({
+        items: sessionId === 's1' ? [prItem(71)] : [],
+        hosts: [],
+        threads: [],
+      }),
+    });
+    const panel = within(await screen.findByRole('region', { name: 'Repositories' }));
+    expect(await panel.findByRole('link', { name: /#71/ })).toBeVisible();
+    expect(panel.getByText('/work/other/widgets')).toBeVisible();
+  });
+
   it('offers only the sessions of the project in the assign menu', async () => {
     show({ 'projects.get': () => heldPlan() });
     const menu = await screen.findByRole('combobox', { name: 'Session of "Export command"' });

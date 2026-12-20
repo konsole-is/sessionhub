@@ -329,11 +329,7 @@ function addComment(
     invalid('Only the owner can request an answer.');
   const question = decision.comments.find((comment) => comment.id === replyTo);
   if (replyTo) {
-    if (
-      !question?.askAgent ||
-      question.revision !== revision ||
-      question.agentStatus === 'answered'
-    )
+    if (!question?.askAgent || question.revision !== revision || question.agentStatus !== 'pending')
       invalid('No unanswered question for this revision.');
   } else if (decision.revision !== revision) stale(`Decision ${decision.id}`);
   const target =
@@ -532,7 +528,9 @@ export function applyDesignCommand(
     if (
       !expected ||
       !actual ||
-      !isDeepStrictEqual(new Set(expected.stepIds), new Set(actual.stepIds))
+      !isDeepStrictEqual(new Set(expected.stepIds), new Set(actual.stepIds)) ||
+      !isDeepStrictEqual(new Set(expected.links), new Set(actual.links)) ||
+      !isDeepStrictEqual(expected.sections, actual.sections)
     )
       stale(`Affected steps for session ${id}`);
   }

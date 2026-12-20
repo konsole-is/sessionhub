@@ -168,6 +168,34 @@ describe('first design', () => {
 });
 
 describe('review', () => {
+  it('requires review again when a step now depends on another edited section', () => {
+    const { design, proposal, controllerId } = pending();
+    const changed = applyDesignCommand(
+      view,
+      design,
+      {
+        kind: 'propose',
+        proposal: {
+          ...proposal,
+          sections: [],
+          links: [
+            { stepId: '2', links: links(controllerId), reason: 'Write about reconciliation' },
+          ],
+        },
+      },
+      author,
+    );
+    const current = applyDesignCommand(
+      view,
+      changed.design,
+      { ...accept, decisionId: '002' },
+      owner,
+    ).design;
+    expect(() => applyDesignCommand(view, current, accept, owner)).toThrow(
+      expect.objectContaining({ code: 'stale' }),
+    );
+  });
+
   it('requires an amendment when the proposal keeps part of the old decision', () => {
     const { design, proposal } = pending();
     const initial = applyDesignCommand(view, design, accept, owner).design;
