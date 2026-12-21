@@ -5,6 +5,16 @@ export function reviewReference(slug: string, number: number): string {
   return `[sessionhub review · ${slug} #${number}]`;
 }
 
+/** The skill that a review session loads before anything else. The daemon installs it. */
+export const REVIEW_SKILL_NAME = 'sessionhub-review';
+
+/** The short form of the review skill, for an agent that takes no skills. */
+export const REVIEW_RULE =
+  'The summary of report_status explains the pull request, not your work: what it does and why, ' +
+  'how its parts fit together, and the risks and open questions that remain. ' +
+  'When new commits arrive, say in the summary what they changed. ' +
+  'Answer in chat about the pull request too, not about the steps that you took.';
+
 function reference(pr: ReviewPullRequest): string {
   return reviewReference(pr.slug, pr.number);
 }
@@ -20,10 +30,12 @@ export function reviewStartPrompt(pr: ReviewPullRequest, instructions: string): 
     `(${pr.url}), which merges ${pr.headRefName} into ${pr.baseRefName}.`,
     'Your worktree is at the head commit of the pull request.',
     '',
+    `Load the ${REVIEW_SKILL_NAME} skill now and follow it. Without skills: ${REVIEW_RULE}`,
+    '',
     'You read the code and answer the owner. Do not change files, commit or push.',
     '',
     'First, call explain_changes to group the files of the pull request into reviewable changes,',
-    'with a short note for each group.',
+    'with a short note for each group. Then report the summary of the pull request with report_status.',
     '',
     'A message that starts with [sessionhub comment N ...] is a private question of the owner',
     'about lines of the pull request. Answer it with reply_to_comment.',
@@ -76,6 +88,7 @@ export function reviewNewHeadMessage(
   return [
     `${reference(pr)} New commits arrived: the head moved from ${oldHead} to ${newHead}.`,
     `Run git checkout --detach ${newHead} in your worktree, then call explain_changes again`,
-    'for the files of the pull request at the new head.',
+    'for the files of the pull request at the new head. Then update the summary of report_status:',
+    'say what the new commits change in the pull request, not what you did.',
   ].join('\n');
 }

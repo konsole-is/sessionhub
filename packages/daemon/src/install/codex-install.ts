@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { expandHome } from '../config.ts';
 import { CODEX_HOOK_EVENTS } from '../agents/codex-events.ts';
 import { PROJECT_SKILL_MARKDOWN, PROJECT_SKILL_NAME } from '../agents/project-skill.ts';
+import { REVIEW_SKILL_MARKDOWN, REVIEW_SKILL_NAME } from '../agents/review-skill.ts';
 import { SKILL_MARKDOWN, SKILL_NAME } from '../agents/skill.ts';
 import { writeAtomically } from '../fs/atomic-write.ts';
 import { realPath, realPathOrSame } from '../fs/folders.ts';
@@ -17,6 +18,7 @@ import { realPath, realPathOrSame } from '../fs/folders.ts';
 const skills = [
   [SKILL_NAME, SKILL_MARKDOWN],
   [PROJECT_SKILL_NAME, PROJECT_SKILL_MARKDOWN],
+  [REVIEW_SKILL_NAME, REVIEW_SKILL_MARKDOWN],
 ] as const;
 
 const matcher = z.looseObject({

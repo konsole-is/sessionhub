@@ -113,6 +113,7 @@ it('keeps skills for another home and leaves edited components alone', () => {
   expect(readFileSync(skill, 'utf8')).toBe('mine');
   expect(readFileSync(config, 'utf8')).toBe(edited);
   expect(existsSync(join(home, '.agents/skills/sessionhub-project/SKILL.md'))).toBe(false);
+  expect(existsSync(join(home, '.agents/skills/sessionhub-review/SKILL.md'))).toBe(false);
 });
 
 it('detects disabled discovery and hooks without changing the user settings', () => {

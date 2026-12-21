@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { HostReviewThread, ReviewPullRequest } from './model.ts';
 import {
+  REVIEW_RULE,
+  REVIEW_SKILL_NAME,
   reviewNewHeadMessage,
   reviewProposeMessage,
   reviewReference,
@@ -63,6 +65,19 @@ describe('review messages', () => {
     expect(prompt).toContain('propose_review_comments');
     expect(prompt).toContain('[sessionhub comment N');
     expect(prompt).toMatch(/do not change files, commit or push/i);
+  });
+
+  it('start prompt loads the review skill, with the short rule for agents without skills', () => {
+    const prompt = reviewStartPrompt(pr, '');
+    expect(prompt).toContain(`Load the ${REVIEW_SKILL_NAME} skill now`);
+    expect(prompt).toContain(REVIEW_RULE);
+    expect(prompt).toContain('report_status');
+  });
+
+  it('new head message asks for the summary of what the new commits change', () => {
+    const message = reviewNewHeadMessage(pr, 'a'.repeat(40), 'b'.repeat(40));
+    expect(message).toContain('update the summary of report_status');
+    expect(message).toContain('not what you did');
   });
 
   it("start prompt ends with the owner's instructions", () => {
