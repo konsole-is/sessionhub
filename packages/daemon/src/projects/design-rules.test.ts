@@ -914,6 +914,41 @@ it('warns broad dependants of a replacement chain even when the intermediate dec
 });
 
 describe('reviewing plan dependencies', () => {
+  it('keeps unrelated amendments out of a section-specific decision link', () => {
+    const { design, proposal, apiId } = pending();
+    const accepted = applyDesignCommand(view, design, accept, owner).design;
+    const link = {
+      ...proposal,
+      sections: [],
+      links: [{ stepId: '3', reason: 'API', links: { ...links(apiId), decisionIds: ['001'] } }],
+    };
+    const draft = applyDesignCommand(view, accepted, { kind: 'propose', proposal: link }, author);
+    const amendment = applyDesignCommand(
+      view,
+      draft.design,
+      {
+        kind: 'propose',
+        proposal: {
+          ...proposal,
+          amends: '001',
+          sections: [{ ...proposal.sections[1]!, baseRevision: 2, body: 'Paused' }],
+        },
+      },
+      author,
+    );
+    const updated = applyDesignCommand(
+      view,
+      amendment.design,
+      { ...accept, decisionId: '003' },
+      owner,
+    ).design;
+    const fresh = applyDesignCommand(view, updated, { kind: 'propose', proposal: link }, author);
+    expect(Object.values(fresh.design.decisions.at(-1)!.decisionTargets!)).toEqual([['001']]);
+    const approved = applyDesignCommand(view, updated, { ...accept, decisionId: '002' }, owner);
+    const reader = new DesignReader({ ...view, design: approved.design });
+    expect(reader.step('3').decisions.map((d) => d.id)).toEqual(['001', '002']);
+  });
+
   it.each(['step', 'phase'])(
     'checks the current decision before removing a %s dependency',
     (target) => {

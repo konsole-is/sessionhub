@@ -7,6 +7,7 @@ import type {
   ReviewSnapshot,
   DesignLinks,
 } from '@sessionhub/protocol';
+import { decisionLinkKey } from '@sessionhub/protocol';
 import { number, stepCount, type ProjectContext } from './ProjectLinks.tsx';
 import { align, diffLines } from './reviewDiff.ts';
 import styles from './ProjectReview.module.css';
@@ -52,10 +53,12 @@ function phases(snapshot: ReviewSnapshot): DesignPhase[] {
 function LinkChanges({
   context,
   links,
+  inherited = [],
   revision,
 }: {
   context: ProjectContext;
   links: DesignLinks;
+  inherited?: string[] | undefined;
   revision: DecisionRevision;
 }) {
   const { design } = context;
@@ -103,7 +106,10 @@ function LinkChanges({
         );
       })}
       {links.decisionIds.flatMap((id) =>
-        (revision.decisionTargets?.[id] ?? [id]).map((target) => {
+        (
+          revision.decisionTargets?.[decisionLinkKey(id, [...links.sectionIds, ...inherited])] ??
+          revision.decisionTargets?.[id] ?? [id]
+        ).map((target) => {
           const d = design.decisions.find((choice) => choice.id === target);
           return (
             d && (
@@ -183,7 +189,14 @@ function Phase({
       <div>
         {entry.step.title} ·{' '}
         {entry.step.sessionId ? context.sessionName(entry.step.sessionId) : 'Unassigned'}
-        {entry.links && <LinkChanges links={entry.links} revision={revision} context={context} />}
+        {entry.links && (
+          <LinkChanges
+            links={entry.links}
+            inherited={(sign === '-' ? prior : next)?.links.sectionIds}
+            revision={revision}
+            context={context}
+          />
+        )}
         {entry.reason && <small>{entry.reason}</small>}
       </div>
     </li>

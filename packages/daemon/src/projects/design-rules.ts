@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import {
   decisionDependencies,
+  decisionLinkKey,
+  stepDesign,
   RpcError,
   type DecisionComment,
   type DecisionRevision,
@@ -248,22 +250,48 @@ function reviewedDependencies(
   purpose: 'display' | 'validate',
 ) {
   const changed = new Set<string>();
-  const choices = new Set<string>();
+  const choices = new Map<string, string[]>();
   const targets = decisionDependencies(design.decisions);
   const replaced = new Map(
     design.decisions
       .filter((d) => d.status === 'accepted' && d.proposal.replaces)
       .map((d) => [d.proposal.replaces, d.id]),
   );
+  function pin(id: string, links: DesignLinks) {
+    const key = decisionLinkKey(id, links.sectionIds);
+    if (choices.has(key)) return;
+    const applicable = stepDesign(design, {
+      sectionIds: links.sectionIds,
+      decisionIds: [id],
+    }).decisions;
+    const ids = targets([id])
+      .filter((d) => applicable.includes(d))
+      .map((d) => d.id);
+    if (ids.length) choices.set(key, ids);
+  }
+  function direct(snapshot: ReviewSnapshot) {
+    return snapshot.links.map(({ stepId, links }) => {
+      const phase = snapshot.phases.find((p) => p.stepIds.includes(stepId));
+      return {
+        stepId,
+        links: { ...links, sectionIds: [...links.sectionIds, ...(phase?.links.sectionIds ?? [])] },
+      };
+    });
+  }
   function collect(links: DesignLinks, previous?: DesignLinks) {
     for (const id of links.sectionIds) if (!previous?.sectionIds.includes(id)) changed.add(id);
     for (const id of previous?.sectionIds ?? [])
       if (!links.sectionIds.includes(id)) changed.add(id);
-    for (const id of previous?.decisionIds ?? [])
-      if (!links.decisionIds.includes(id)) choices.add(id);
+    const scopeChanged = previous && !isDeepStrictEqual(links.sectionIds, previous.sectionIds);
+    if (previous)
+      for (const id of previous.decisionIds)
+        if (scopeChanged || !links.decisionIds.includes(id)) pin(id, previous);
     for (const id of links.decisionIds) {
-      if (previous?.decisionIds.includes(id)) continue;
-      choices.add(id);
+      if (previous?.decisionIds.includes(id)) {
+        if (scopeChanged) pin(id, links);
+        continue;
+      }
+      pin(id, links);
       const successor = replaced.get(id);
       if (successor)
         throw new RpcError(
@@ -272,14 +300,15 @@ function reviewedDependencies(
         );
     }
   }
-  const priorLinks = new Map(before.links.map((link) => [link.stepId, link.links]));
-  for (const { stepId, links } of after.links) {
+  const previousSteps = direct(before);
+  const priorLinks = new Map(previousSteps.map((link) => [link.stepId, link.links]));
+  for (const { stepId, links } of direct(after)) {
     collect(links, priorLinks.get(stepId));
     priorLinks.delete(stepId);
   }
   function removed(links: DesignLinks) {
     for (const id of links.sectionIds) changed.add(id);
-    for (const id of links.decisionIds) choices.add(id);
+    for (const id of links.decisionIds) pin(id, links);
   }
   for (const links of priorLinks.values()) removed(links);
   for (const phase of after.phases) {
@@ -294,9 +323,9 @@ function reviewedDependencies(
     if (!next || phase.stepIds.some((id) => !next.stepIds.includes(id))) removed(phase.links);
   }
   if (purpose === 'display') {
-    for (const { links } of [...before.phases, ...before.links]) {
+    for (const { links } of [...before.phases, ...previousSteps]) {
       for (const id of links.sectionIds) changed.add(id);
-      for (const id of links.decisionIds) choices.add(id);
+      for (const id of links.decisionIds) pin(id, links);
     }
   }
   const dependencyRevisions = Object.fromEntries(
@@ -304,11 +333,7 @@ function reviewedDependencies(
       .filter((section) => changed.has(section.id))
       .map(({ id, revision }) => [id, revision]),
   );
-  const decisionTargets = Object.fromEntries(
-    [...choices]
-      .map((id) => [id, targets([id]).map((d) => d.id)] as const)
-      .filter(([, ids]) => ids.length),
-  );
+  const decisionTargets = Object.fromEntries(choices);
   return { dependencyRevisions, decisionTargets };
 }
 

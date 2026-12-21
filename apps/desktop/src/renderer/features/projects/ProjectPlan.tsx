@@ -103,8 +103,14 @@ export function ProjectPlan({
                 position={phase ? position + 1 : undefined}
                 links={renderLinks?.(step)}
                 step={step}
-                // A step moves up behind the one two rows above it, and to the top from the second row.
-                above={index === 0 ? undefined : (steps[index - 2]?.id ?? null)}
+                // Moving after a predecessor in another phase would also change the inherited links.
+                moveUp={
+                  index === 0
+                    ? undefined
+                    : phase && position === 1 && index > 1
+                      ? { kind: 'move', stepId: rows[0]!.step.id, after: step.id }
+                      : { kind: 'move', stepId: step.id, after: steps[index - 2]?.id ?? null }
+                }
                 below={steps[index + 1]?.id}
                 sessions={sessions}
                 onChange={onChange}
@@ -155,7 +161,7 @@ function StepRow({
   position,
   links,
   step,
-  above,
+  moveUp,
   below,
   sessions,
   onChange,
@@ -166,8 +172,7 @@ function StepRow({
   position: number | undefined;
   links: ReactNode;
   step: ProjectStep;
-  /** The `after` of a move up: undefined for the first step. */
-  above: string | null | undefined;
+  moveUp: Extract<PlanChange, { kind: 'move' }> | undefined;
   /** The step below, or undefined for the last step. */
   below: string | undefined;
   sessions: Session[];
@@ -278,11 +283,8 @@ function StepRow({
           </Button>
           <IconButton
             label={`Move ${name} up`}
-            disabled={busy || above === undefined}
-            onClick={() =>
-              above !== undefined &&
-              void onChange([{ kind: 'move', stepId: step.id, after: above }])
-            }
+            disabled={busy || !moveUp}
+            onClick={() => moveUp && void onChange([moveUp])}
           >
             <Icon name="up" size={14} />
           </IconButton>

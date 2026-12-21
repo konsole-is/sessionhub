@@ -66,6 +66,8 @@ Round sixteen reviewed `ab037509`. Draft text and the selected change now surviv
 
 Round seventeen reviewed `97717669`. Preserve the remaining local copy of an unavailable snapshot outside search, pin effective decision targets in plan reviews and restore expanded phases on Back. No declines.
 
+Round eighteen reviewed `d8f3106d`. Swapping the first two steps of a later phase preserves the phase. The review limits amendments to the sections that the link covers. No declines.
+
 ## Pending snapshot
 
 The branch includes main through `21c2917e` (#342). Continue independent local review against `21c2917e95b5accf0b65437e7033f9c9c15bb3e5`. Open a single PR to main after a clean round. GitHub requests Copilot automatically on push. Use Sessionhub for CI and review delivery. Finish the Copilot loop on the final head and merge once review and checks are clean.

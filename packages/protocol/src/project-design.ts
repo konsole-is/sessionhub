@@ -163,6 +163,10 @@ export interface StepContext {
   links: DesignLinks;
 }
 
+export function decisionLinkKey(id: string, sectionIds: string[]) {
+  return sectionIds.length ? JSON.stringify([id, ...[...new Set(sectionIds)].sort()]) : id;
+}
+
 export function broadDecisionIds(
   decisions: ProjectDecision[],
   links: Pick<DesignLinks, 'sectionIds' | 'decisionIds'>,
