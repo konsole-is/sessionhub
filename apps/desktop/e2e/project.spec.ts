@@ -260,6 +260,44 @@ test('selected terminal text stays visible above the highlight', async () => {
   await expectReadableSelection(app.window);
 });
 
+test('a short Claude conversation stays just above the fixed prompt', async () => {
+  test.skip(process.platform === 'win32', 'The fake Claude program uses a Unix executable script.');
+  const script = join(daemon.home, 'claude');
+  writeFileSync(
+    script,
+    String.raw`#!/usr/bin/env node
+    process.stdin.resume();
+    process.stdout.write('\x1b[?1049h');
+    function draw() {
+      process.stdout.write('\x1b[2J\x1b[Hfake agent ready\x1b[999;1H\x1b[3A────\r\n❯\u00a0draft\r\n────');
+    }
+    process.stdout.on('resize', draw);
+    draw();
+  `,
+    { mode: 0o755 },
+  );
+  const config = await daemon.client.request('config.get', {});
+  const command = shellQuote(script);
+  await daemon.client.request('config.set', {
+    config: { ...config, agents: { script: { command, resume: null } } },
+  });
+  await startScriptSession(daemon, { cwd: gitRepo(daemon, 'claude-layout') });
+  app = await launchApp(daemon);
+  const terminal = app.window.getByRole('region', { name: 'Agent terminal' });
+  const welcome = terminal.getByText('fake agent ready', { exact: true });
+  const prompt = terminal.getByText(/draft/);
+  await expect(prompt).toBeVisible();
+  const position = async () => {
+    const top = (await welcome.boundingBox())!;
+    const input = (await prompt.boundingBox())!;
+    return { top: top.y, input: input.y, distance: Math.round((input.y - top.y) / top.height) };
+  };
+  await expect.poll(position).toMatchObject({ distance: 3 });
+  const before = await position();
+  await prompt.hover({ force: true });
+  expect(await position()).toEqual(before);
+});
+
 test('a full-screen terminal still receives the wheel and allows local selection after trimming', async () => {
   test.skip(process.platform === 'win32', 'ConPTY translates mouse events into console input.');
   const script = join(daemon.home, 'mouse.cjs');
