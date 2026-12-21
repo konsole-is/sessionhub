@@ -49,6 +49,7 @@ interface PendingTool {
   answered?: boolean;
   displayed?: boolean;
   requestKeys?: string[];
+  promptKeys?: string[];
   hook?: string;
   toolName?: string;
   ambiguous?: boolean;
@@ -818,12 +819,10 @@ export class ClaudeAdapter {
     const prompts = new Map<string, string | null>();
     for (const [id, tool] of this.pendingTools.get(sessionId) ?? []) {
       if (tool.answered) continue;
-      if (id === null && tool.attentionKind === 'permission') {
-        for (const key of tool.requestKeys ?? []) prompts.set(key, null);
-        continue;
+      const preview = tool.attentionKind === null ? (tool.attention ?? '') : null;
+      for (const key of tool.promptKeys ?? [tool.requestKeys?.[0] ?? id]) {
+        if (key) prompts.set(key, preview);
       }
-      const key = tool.requestKeys?.[0] ?? id;
-      if (key) prompts.set(key, tool.attentionKind === null ? (tool.attention ?? '') : null);
     }
     return prompts;
   }
@@ -894,12 +893,10 @@ export class ClaudeAdapter {
     }
     const previous = pending.get(previousId);
     const sameCall = previous?.hook === 'PreToolUse' && event.event === 'PermissionRequest';
-    const anonymousPermissions =
-      toolId === null &&
-      previous?.hook === 'PermissionRequest' &&
-      event.event === 'PermissionRequest';
     const ambiguous =
       previous?.ambiguous || (!!previous && !toolId?.startsWith('tool:') && !sameCall);
+    // Calls that share an anonymous dialog still need separate alerts. A paired hook adds none.
+    const promptKeys = previous?.promptKeys ?? previous?.requestKeys?.slice(0, 1) ?? [];
     pending.delete(previousId);
     for (const tool of pending.values()) tool.displayed = false;
     pending.set(toolId, {
@@ -907,9 +904,8 @@ export class ClaudeAdapter {
       questionId: questionId === 'question' ? previous?.questionId : (questionId ?? undefined),
       displayed: true,
       requestKeys:
-        (sameCall || anonymousPermissions) && previous.requestKeys
-          ? [...previous.requestKeys, requestKey]
-          : [requestKey],
+        sameCall && previous.requestKeys ? [...previous.requestKeys, requestKey] : [requestKey],
+      ...(ambiguous && { promptKeys: sameCall ? promptKeys : [...promptKeys, requestKey] }),
       hook: event.event,
       attention,
       attentionKind,

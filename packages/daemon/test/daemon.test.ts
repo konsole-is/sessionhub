@@ -265,6 +265,18 @@ describe('daemon over its socket', () => {
     },
   );
 
+  it('alerts for both anonymous questions but not their paired permission hooks', async () => {
+    const { session } = await startSession();
+    const alerts: SessionAlert[] = [];
+    client.on('session.alert', (alert) => alerts.push(alert));
+    const question = { tool_name: 'AskUserQuestion' };
+    let at = Date.now();
+    for (const event of ['PreToolUse', 'PermissionRequest', 'PreToolUse', 'PermissionRequest']) {
+      daemon.claude.handle(hookEvent(event, question, { sessionEnv: session.id, at: at++ }));
+    }
+    await vi.waitFor(() => expect(alerts).toHaveLength(2));
+  });
+
   it('keeps the original question alert when a permission temporarily covers it', async () => {
     const { session } = await startSession();
     const prompts: string[] = [];

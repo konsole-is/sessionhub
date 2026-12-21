@@ -2097,6 +2097,10 @@ describe('App alerts', () => {
     );
     expect(screen.getByRole('heading', { name: 'Fix login' })).toBeVisible();
     expect(alerts.mark).toHaveBeenCalledWith(['question'], true);
+    const prompt = screen.getByRole('region', { name: 'Needs you' });
+    prompt.scrollIntoView = vi.fn();
+    act(() => alerts.open({ kind: 'session', sessionId: 's2' }, 'question'));
+    await waitFor(() => expect(prompt.scrollIntoView).toHaveBeenCalled());
   });
 
   it('leaves a session alert unread when the overview fails to load', async () => {

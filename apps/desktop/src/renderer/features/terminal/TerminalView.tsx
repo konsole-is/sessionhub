@@ -313,10 +313,6 @@ export function TerminalView({
   const titles = new Map(shells.map((shell) => [shell.id, shell.title]));
 
   const overview = useOverview(session.id);
-  const onOverviewResult = overviewPanel?.onResult;
-  useEffect(() => {
-    if (!overview.isFetching && !overview.isPending) onOverviewResult?.(overview.isSuccess);
-  }, [onOverviewResult, overview.isFetching, overview.isPending, overview.isSuccess]);
   const gitItems = useGit(session.id).data?.items;
   const phases = overview.data?.status?.phases ?? [];
   // A failed read of the overview counts as no phases, so the shells show as before.
@@ -609,6 +605,7 @@ export function TerminalView({
         <div className={styles.column} style={mainWidth}>
           <Overview
             sessionId={session.id}
+            onResult={overviewPanel.onResult}
             onShowSession={overviewPanel.onShowSession}
             phasesInPanel={!minimized && sideShown === 'phases' && !session.projectId}
             onShowArtifact={showArtifact}

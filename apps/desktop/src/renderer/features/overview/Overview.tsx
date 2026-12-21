@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef, type Ref } from 'react';
 import type { Session } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useGit, useOverview } from '../../api/queries.ts';
@@ -18,6 +18,7 @@ import styles from './Overview.module.css';
 
 interface OverviewProps {
   sessionId: string;
+  onResult?: ((loaded: boolean) => void) | undefined;
   phasesInPanel?: boolean;
   onShowSession: (sessionId: string) => void;
   onShowArtifact?: (id: number) => void;
@@ -32,7 +33,15 @@ function reportedAt(at: number, now: number): string {
   return age === 'now' ? 'reported just now' : `reported ${age} ago`;
 }
 
-function Attention({ session, canAnswer }: { session: Session; canAnswer: boolean }) {
+function Attention({
+  session,
+  canAnswer,
+  ref,
+}: {
+  session: Session;
+  canAnswer: boolean;
+  ref: Ref<HTMLElement>;
+}) {
   const action = useAction();
   if (session.state !== 'needs_you' || !session.attention) return null;
   // An older daemon sends no attentionKind, and its permission prompts start with "Wants to ".
@@ -54,7 +63,7 @@ function Attention({ session, canAnswer }: { session: Session; canAnswer: boolea
         );
     });
   return (
-    <section className={styles.attention} aria-label="Needs you">
+    <section ref={ref} className={styles.attention} aria-label="Needs you">
       <p>{session.attention}</p>
       {options.length > 0 && !session.outside && (
         <div className={styles.actions}>
@@ -104,13 +113,20 @@ function Waiting({ session, now }: { session: Session; now: number }) {
 /** What the session did, what comes next, and what it produced. */
 export function Overview({
   sessionId,
+  onResult,
   phasesInPanel = false,
   onShowSession,
   onShowArtifact,
   onOpenGitItem,
   onOpenFile,
 }: OverviewProps) {
-  const { data: overview, error } = useOverview(sessionId);
+  const { data: overview, error, isFetching, isPending, isSuccess } = useOverview(sessionId);
+  const prompt = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!onResult || isFetching || isPending) return;
+    if (isSuccess) prompt.current?.scrollIntoView?.({ block: 'nearest' });
+    onResult(isSuccess);
+  }, [onResult, isFetching, isPending, isSuccess]);
   const { data: git } = useGit(sessionId);
   const now = useNow();
   const phasesRef = useRef<HTMLElement>(null);
@@ -139,6 +155,7 @@ export function Overview({
       )}
       {/* A new prompt gets a fresh Attention, without the error of the last answer. */}
       <Attention
+        ref={prompt}
         canAnswer={overview.canAnswerPermission ?? session.agent !== 'codex'}
         key={session.state === 'needs_you' ? (session.attention ?? '') : ''}
         session={session}
