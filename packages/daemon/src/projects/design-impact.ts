@@ -100,7 +100,8 @@ export function focusedChanges(
         (previous?.id !== phase?.id ||
           previous?.title !== phase?.title ||
           !isDeepStrictEqual(previous?.links, phase?.links));
-      const direct = decisionId && (touched.has(id) || phaseChanged);
+      const direct =
+        touched.has(id) || phaseChanged || (!decisionId && !!now?.link.links.files.length);
       const dependencies = [was, now].flatMap((entry) => (entry ? [entry.link.links] : []));
       const broad =
         related.size > 0 &&

@@ -182,27 +182,44 @@ export class DesignReader {
   }
 
   search(query: string) {
-    const results: { kind: string; id: string; excerpt: string }[] = [];
-    function add(kind: string, id: string, value: string) {
+    type Source = {
+      revision?: number;
+      commentId?: string;
+      revisionStatus?: 'current' | 'superseded';
+    };
+    const results: ({ kind: string; id: string; excerpt: string } & Source)[] = [];
+    function add(kind: string, id: string, value: string, source: Source = {}) {
       const i = value.toLowerCase().indexOf(query.toLowerCase());
       if (i !== -1 && results.length < 30)
-        results.push({ kind, id, excerpt: value.slice(Math.max(0, i - 60), i + 140) });
+        results.push({ kind, id, ...source, excerpt: value.slice(Math.max(0, i - 60), i + 140) });
     }
     for (const p of this.design.phases) add('phase', p.id, p.title);
     for (const step of this.view.steps) add('step', step.id, step.title);
-    for (const s of this.design.sections) add('design', s.id, [s.title, s.body, s.notes].join(' '));
+    for (const s of this.design.sections)
+      add('design', s.id, [s.title, s.body].join(' '), { revision: s.revision });
+    const replaced = new Set(
+      this.design.decisions.filter((d) => d.status === 'accepted').map((d) => d.proposal.replaces),
+    );
     for (const d of this.design.decisions)
       add(
-        'decision (' + d.status + ')',
+        d.kind + ' (' + (replaced.has(d.id) ? 'superseded' : d.status) + ')',
         d.id,
-        [
-          d.proposal.title,
-          d.proposal.reason,
-          d.proposal.consequences,
-          ...d.comments.map((c) => c.text),
-        ].join(' '),
+        [d.proposal.title, d.proposal.reason, d.proposal.consequences].join(' '),
+        { revision: d.revision },
       );
+    for (const s of this.design.sections)
+      add('supporting notes', s.id, s.notes, { revision: s.revision });
     for (const f of this.design.files) add('reference v' + f.version, f.id, f.name);
+    for (const d of this.design.decisions) {
+      add('alternative', d.id, d.proposal.alternatives, { revision: d.revision });
+      for (const comment of d.comments)
+        add('comment', d.id, comment.text, {
+          revision: comment.revision,
+          commentId: comment.id,
+          revisionStatus:
+            comment.revision === d.revision && !replaced.has(d.id) ? 'current' : 'superseded',
+        });
+    }
     return results;
   }
 }

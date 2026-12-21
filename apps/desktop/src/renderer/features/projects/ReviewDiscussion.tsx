@@ -37,7 +37,7 @@ export function Discussion({
   const action = useAction();
   const { projectId } = context;
   const decisionId = decision.id;
-  const text = draft.text.trim();
+  const text = draft.text.trim() ? draft.text : '';
   const current = decision.revision === shown;
   function send(command: ParamsOf<'projects.review'>['command']) {
     void action.run(async () => {

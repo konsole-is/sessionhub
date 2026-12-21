@@ -429,10 +429,13 @@ describe('Project review', () => {
   });
 
   it.each(['Accept', 'Reject'])(
-    'records %s with a single trimmed comment on the displayed revision',
+    'records %s with one comment and preserves Markdown code indentation',
     async (action) => {
       const { user, request } = await open({ 'projects.review': () => null });
-      await user.type(screen.getByRole('textbox', { name: 'Discussion comment' }), ' Why now? ');
+      const field = screen.getByRole('textbox', { name: 'Discussion comment' });
+      await user.type(field, '    ');
+      expect(button(action)).toBeEnabled();
+      await user.type(field, '@agent example');
       await user.click(button('Back to diff'));
       await user.click(button(action + ' with comment'));
       expect(request).toHaveBeenCalledWith('projects.review', {
@@ -441,7 +444,7 @@ describe('Project review', () => {
           kind: action.toLowerCase(),
           decisionId: '003',
           revision: 1,
-          text: 'Why now?',
+          text: '    @agent example',
         },
       });
     },

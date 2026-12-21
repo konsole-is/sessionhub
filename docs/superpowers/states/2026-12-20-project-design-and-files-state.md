@@ -54,6 +54,8 @@ Round ten reviewed `186ec265`. Three fixes cover parent segments in shared file 
 
 Round eleven reviewed `519b046d`. Four fixes cover HTML examples in mentions, unchanged links in historical reviews, files outside the published index and direct mentions in outcome comments. No declines.
 
+Round twelve reviewed `ffd15ad6`. Four fixes cover Markdown indentation in outcome comments, publication notices for new assignments, search result sources and invalidation of altered references between repair batches. No declines.
+
 ## Pending snapshot
 
 The branch includes main through `0ea211f2` (#338). Continue independent local review against `0ea211f2efcb6f1869abc02ef35991b254c742ff`. Open a single PR to main after a clean round. GitHub requests Copilot automatically on push. Use Sessionhub for CI and review delivery. Finish the Copilot loop on the final head and merge once review and checks are clean.

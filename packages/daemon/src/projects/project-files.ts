@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import {
+  type BigIntStats,
   constants,
   lstatSync,
   readdirSync,
@@ -24,6 +25,13 @@ import { readRegularFileAsync } from '../fs/regular-file.ts';
 
 const LIMIT = 16 * 1024 * 1024;
 const FILES_PER_PASS = 32;
+type VerifiedCopy = { digest: string; stamp: string };
+
+function stamp(info: BigIntStats) {
+  return [info.dev, info.ino, info.mode, info.nlink, info.size, info.mtimeNs, info.ctimeNs].join(
+    '/',
+  );
+}
 const exportsInCurrent = new Set([
   'plan.md',
   'design.md',
@@ -254,7 +262,7 @@ async function erase(path: string): Promise<void> {
 export class ProjectFiles {
   private readonly root: string;
   private readonly cursor = new Map<string, number>();
-  private readonly verified = new Map<string, Map<string, string>>();
+  private readonly verified = new Map<string, Map<string, VerifiedCopy>>();
 
   constructor(stateDir: string) {
     this.root = join(stateDir, 'project-files');
@@ -275,9 +283,9 @@ export class ProjectFiles {
       const entries = readdirSync(references);
       if (entries.length !== verified.size) return;
       for (const name of entries) {
-        if (!verified.has(name)) return;
-        const info = lstatSync(join(references, name));
-        if (!info.isFile() || info.nlink !== 1) return;
+        const info = lstatSync(join(references, name), { bigint: true });
+        if (!info.isFile() || info.nlink !== 1n || stamp(info) !== verified.get(name)?.stamp)
+          return;
       }
       for (const name of exportsInCurrent) {
         if (name === 'references') continue;
@@ -383,7 +391,7 @@ export class ProjectFiles {
         for (const [name, text] of Object.entries(documents(view, design))) {
           await replace(blobs, join(current, name), Buffer.from(text));
         }
-        const verified = this.verified.get(projectId) ?? new Map<string, string>();
+        const verified = this.verified.get(projectId) ?? new Map<string, VerifiedCopy>();
         this.verified.set(projectId, verified);
         let failure: unknown;
         await inExport(join(current, 'references'), async (refs) => {
@@ -394,12 +402,21 @@ export class ProjectFiles {
             if (!expected.has(item.name)) await setAside(refs, item.name);
             else if (item.isFile()) present.add(item.name);
           }
-          for (const name of verified.keys()) if (!present.has(name)) verified.delete(name);
+          for (const [name, copy] of verified) {
+            if (
+              !present.has(name) ||
+              stamp(await lstat(join(refs, name), { bigint: true })) !== copy.stamp
+            )
+              verified.delete(name);
+          }
           for (const file of this.batch(projectId, design.files)) {
             const path = join(refs, reference(file));
             try {
               await replace(blobs, path, await readBlob(blobs, file));
-              verified.set(reference(file), file.digest);
+              const info = await lstat(path, { bigint: true });
+              if (!info.isFile() || info.nlink !== 1n || info.size !== BigInt(file.size))
+                throw new Error('Project reference changed during verification.');
+              verified.set(reference(file), { digest: file.digest, stamp: stamp(info) });
             } catch (error) {
               verified.delete(reference(file));
               failure ??= error;
@@ -409,7 +426,7 @@ export class ProjectFiles {
           }
         });
         const files = design.files
-          .filter((file) => verified.get(reference(file)) === file.digest)
+          .filter((file) => verified.get(reference(file))?.digest === file.digest)
           .map((file) => ({ ...file, path: `references/${reference(file)}` }));
         const index = { description: 'Shared files are reference material only.', files };
         await replace(
@@ -422,7 +439,8 @@ export class ProjectFiles {
     );
     const verified = this.verified.get(projectId);
     return (
-      remaining >= 0 && design.files.every((file) => verified?.get(reference(file)) === file.digest)
+      remaining >= 0 &&
+      design.files.every((file) => verified?.get(reference(file))?.digest === file.digest)
     );
   }
 

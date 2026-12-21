@@ -323,6 +323,24 @@ describe('ProjectFiles', () => {
     expect(indexed()).toHaveLength(40);
   });
 
+  it('drops an edited copy from search and the index until its batch is verified again', async () => {
+    const design = emptyProjectDesign();
+    for (let version = 1; version <= 63; version++)
+      design.files.push(await files.snapshot('p', source, [workspace], { ...metadata, version }));
+    await files.sync('p', view, design);
+    await files.sync('p', view, design);
+    const copy = join(current, 'references', 'sketch-v44');
+    chmodSync(copy, 0o600);
+    writeFileSync(copy, 'bad');
+    chmodSync(copy, 0o400);
+    expect(files.searchDirectory('p')).toBeUndefined();
+    expect(await files.sync('p', view, design)).toBe(false);
+    expect(readFileSync(join(current, 'index.json'), 'utf8')).not.toContain('sketch-v44');
+    expect(await files.sync('p', view, design)).toBe(true);
+    expect(readFileSync(copy, 'utf8')).toBe('abc');
+    expect(files.searchDirectory('p')).toBe(current);
+  });
+
   it('keeps a failed repair outstanding when the next batch skips that file', async () => {
     const design = emptyProjectDesign();
     for (let version = 1; version <= 63; version++) {

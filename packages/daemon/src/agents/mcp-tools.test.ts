@@ -2677,6 +2677,57 @@ describe('project design across sessions', () => {
     expect(projects.get(id).design!.sections[0]!.revision).toBe(2);
   });
 
+  it('distinguishes notes and earlier discussion from current requirements in search', async () => {
+    const { call, id, projects } = projectSetup();
+    await call('api', 'publish_project', first);
+    const section = projects.get(id).design!.sections[0]!;
+    await call('api', 'clarify_design', {
+      section_id: section.id,
+      base_revision: 1,
+      reason: 'Explain',
+      notes: 'Sample only',
+    });
+    const proposal = {
+      title: 'Update policy',
+      reason: 'Avoid restarts',
+      alternatives: 'Rolling',
+      consequences: 'Opt in',
+      sections: [
+        {
+          section_id: section.id,
+          base_revision: 2,
+          title: section.title,
+          body: 'Manual',
+          notes: 'Sample only',
+        },
+      ],
+    };
+    const { decision_id } = JSON.parse(await call('api', 'propose_decision', proposal));
+    await call('docs', 'comment_on_decision', {
+      decision_id,
+      revision: 1,
+      text: 'Discarded suggestion',
+    });
+    await call('api', 'revise_decision', {
+      decision_id,
+      revision: 1,
+      proposal: { ...proposal, title: 'New policy' },
+    });
+    projects.review(id, { kind: 'accept', decisionId: decision_id, revision: 2 });
+    const find = async (query: string) =>
+      JSON.parse(await call('docs', 'search_project', { query })).matches;
+    expect(await find('Discarded')).toMatchObject([
+      { kind: 'comment', id: decision_id, revision: 1, revision_status: 'superseded' },
+    ]);
+    expect(await find('Sample only')).toMatchObject([
+      { kind: 'supporting notes', id: section.id, revision: 3 },
+    ]);
+    expect(await find('Manual')).toMatchObject([{ kind: 'design', id: section.id, revision: 3 }]);
+    expect(await find('New policy')).toMatchObject([
+      { kind: 'decision (accepted)', id: decision_id, revision: 2 },
+    ]);
+  });
+
   it('distinguishes direct links from shared phase rules when editing step links', async () => {
     const { call, projects, id } = projectSetup();
     await call('api', 'publish_project', {

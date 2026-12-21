@@ -113,7 +113,7 @@ describe('first design', () => {
   });
 
   it('resolves submission aliases and publishes new work in order', () => {
-    const { design, changes } = applyDesignCommand(
+    const { design, changes, alerts } = applyDesignCommand(
       { ...view, steps: [], project: { ...view.project, summary: '' } },
       emptyProjectDesign(),
       { ...publish, steps: view.steps, phases: [] },
@@ -129,6 +129,17 @@ describe('first design', () => {
       { kind: 'add', title: 'Verify upgrades', id: ids[2], after: ids[1] },
     ]);
     expect(design.links[0]?.stepId).toBe(ids[1]);
+    expect(alerts.guide?.steps).toMatchObject([
+      { after: { id: ids[1], title: 'Guide', sessionId: 'guide' } },
+    ]);
+    expect(alerts.upgrade).toMatchObject({
+      stepIds: [ids[2]],
+      sections: [],
+      steps: [
+        { before: null, after: { id: ids[2], title: 'Verify upgrades', sessionId: 'upgrade' } },
+      ],
+    });
+    expect(alerts.planning).toBeUndefined();
   });
 
   it('allows only an exact retry, without repeating publication alerts', () => {
