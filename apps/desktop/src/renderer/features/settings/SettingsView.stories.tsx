@@ -16,6 +16,10 @@ const config = (): Config => {
     ...base,
     roots: ['~/Documents', '~/work'],
     pinned: ['~/Documents/widgets-api'],
+    prompts: [
+      { name: 'Ship it', text: 'Merge when the checks pass and the review is clean.' },
+      { name: 'Review loop', text: 'Run the review loop until nothing new comes back.' },
+    ],
     worktrees: {
       ...base.worktrees,
       repositories: {

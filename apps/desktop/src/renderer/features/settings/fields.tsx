@@ -92,7 +92,8 @@ export function SettingRow({
 /**
  * A text field saves on Enter and either on blur or with a Save button. Escape undoes an edit that
  * is not saved yet, and then stops there. A save that the owner cancels puts the saved value
- * back. A refused value stays in the field, next to the reason.
+ * back. A refused value stays in the field, next to the reason. `wide` puts the field under its
+ * label at the width of the row, for a row narrower than the field.
  */
 export function TextSetting({
   label,
@@ -105,6 +106,7 @@ export function TextSetting({
   readOnly,
   explicitSave = false,
   faded,
+  wide,
 }: {
   label: string;
   value: string;
@@ -116,6 +118,7 @@ export function TextSetting({
   readOnly?: boolean;
   explicitSave?: boolean;
   faded?: boolean;
+  wide?: boolean;
 }) {
   const id = useId();
   const [draft, setDraft] = useState(value);
@@ -143,6 +146,7 @@ export function TextSetting({
       hint={hint}
       error={error}
       faded={faded}
+      wide={wide}
       {...description}
     >
       <div className={explicitSave ? styles.textField : undefined}>
