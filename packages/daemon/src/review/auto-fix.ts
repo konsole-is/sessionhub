@@ -33,7 +33,8 @@ export interface AutoFixOptions {
 /**
  * Sends new review feedback to the owning session while auto-fix is on. It looks again
  * whenever the Git data or a session changes, so that a new read, the end of an agent's
- * turn and a change of the setting all count. An entry that waited when auto-fix was turned
+ * turn and a change of the setting all count. The owner's reply on the code host to a question
+ * of the session goes to the session too. An entry that waited when auto-fix was turned
  * on is never sent. A session whose agent does not run keeps its entries until it runs.
  */
 export class AutoFix {
@@ -114,7 +115,11 @@ export class AutoFix {
         const sent = threads.sendAutoFix(
           sessionId,
           withItems,
-          withOpenQuestion(settings.instructions, session),
+          withOpenQuestion(
+            settings.instructions,
+            session,
+            groups.some(({ entries }) => entries.some((entry) => entry.answer)),
+          ),
         );
         for (const key of sent.keys()) reviews.touch(key);
       } catch (error) {

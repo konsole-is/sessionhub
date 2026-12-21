@@ -77,7 +77,7 @@ export function stateOf(node: StateNode): PullRequestState {
 
 const page = 'pageInfo { hasNextPage endCursor }';
 const threadFields = `id isResolved isOutdated path line startLine
-  comments(first: 50) { ${page} nodes { ${commentFields} } }
+  comments(first: 50) { ${page} nodes { ${commentFields} state } }
   reviewOf: comments(first: 1) { nodes { pullRequestReview { id } } }`;
 
 const fields = `
@@ -278,7 +278,7 @@ export async function fetchRemainingPages(
     while (comments?.hasNextPage && comments.endCursor) {
       const data = (await graphql(
         `query($id: ID!, $after: String!) { node(id: $id) { ... on PullRequestReviewThread {
-          comments(first: 100, after: $after) { ${page} nodes { ${commentFields} } } } } }`,
+          comments(first: 100, after: $after) { ${page} nodes { ${commentFields} state } } } } }`,
         { id: thread.id, after: comments.endCursor },
       )) as { node: { comments: ThreadNode['comments'] } | null };
       if (!data.node) break;

@@ -184,6 +184,18 @@ describe('toSnapshot detail', () => {
     });
   });
 
+  it('marks only a comment of a review that is not submitted as pending', () => {
+    const node = prNode() as PullRequestNode;
+    const [thread] = node.reviewThreads!.nodes;
+    const [first] = thread!.comments.nodes;
+    thread!.comments.nodes = [
+      { ...first!, state: 'SUBMITTED' },
+      { ...first!, id: 'C2', state: 'PENDING' },
+    ];
+    const { comments } = toSnapshot(node, 1).detail.threads[0]!;
+    expect(comments.map((comment) => comment.pending ?? false)).toEqual([false, true]);
+  });
+
   it('counts the approvals and takes the most approvals that a rule or a ruleset requires', () => {
     expect(detail()).toMatchObject({
       reviewDecision: 'review_required',
