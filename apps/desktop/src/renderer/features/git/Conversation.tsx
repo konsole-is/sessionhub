@@ -260,8 +260,12 @@ function Row({
   const auto = entry.autoFixed;
   const history = askedThread(chats, item, entry);
   const note = history?.messages.findLast(isAutoFixNote);
-  // A later poll can import a reply written before auto-fix ran. Local IDs preserve arrival order.
-  const mirrored = note && history?.messages.findLast((m) => m.author === 'host' && m.id < note.id);
+  // For older notes, local IDs distinguish late imports from comments known at send time.
+  const mirrored =
+    note &&
+    history?.messages.findLast((m) =>
+      note.quoteId !== undefined ? m.id === note.quoteId : m.author === 'host' && m.id < note.id,
+    );
   const sentCommentId =
     mirrored?.hostId ??
     (note && (messages.findLast((m) => m.createdAt <= note.at) ?? messages[0])?.id);

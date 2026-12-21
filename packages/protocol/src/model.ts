@@ -818,7 +818,7 @@ export interface Message {
   postedToHost: boolean;
   /** The code host's ID for the mirrored comment, when available. */
   hostId?: string;
-  /** The host revision that a private question or an agent reply refers to. */
+  /** The host message that a question, auto-fix note or agent reply refers to. */
   quoteId?: number;
   privateReplyPending?: boolean;
   /** The reply came from the agent's transcript, not from reply_to_comment. */

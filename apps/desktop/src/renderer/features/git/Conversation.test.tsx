@@ -651,6 +651,22 @@ describe('The private chat with the session', () => {
     );
   });
 
+  it('uses the quoted comment even when a newer comment was already mirrored', async () => {
+    const host = asked('T1').messages[0]!;
+    const messages = [
+      { ...host, id: 1, hostId: 'C1' },
+      { ...host, id: 2, hostId: 'C2' },
+      { ...note, quoteId: 1 },
+    ];
+    show(item(), {}, vi.fn(), [asked('T1', { messages })]);
+    await openConversation();
+    const box = entry('src/export.ts lines 10-12');
+    await openChat(box);
+    expect(box).toHaveTextContent(
+      /Name the constant\.\s*Auto-fix sent this to Claude ·.*Which one\?/,
+    );
+  });
+
   it('shows the auto-fix note above the reply tabs for a standalone comment', async () => {
     const chat = asked('IC_1', {}, 'comment');
     show(item(), {}, vi.fn(), [{ ...chat, messages: [...chat.messages, note] }]);
