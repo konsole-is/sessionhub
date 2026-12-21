@@ -30,7 +30,7 @@ make electron    # download the Electron binary when it is missing (make dev and
 make punctuation-model # download the punctuation model that the app ships (make dev, make start and make dist run it)
 ```
 
-A pull request that changes the packaging, the launcher or the bundled CLI also runs `.github/workflows/package.yml`, which packages the app for Linux and Windows and tests the packages.
+Pull requests that change the packaging, launcher, bundled CLI or workspace packages run `.github/workflows/package.yml`. It tests the packaged app on Linux, Windows and Apple silicon Macs. The smoke test shares a file through the packaged daemon, checks that it repairs an edited read-only copy and verifies that deleting the project removes its files. The release workflow also tests the Intel Mac build under Rosetta 2.
 
 Use the Node.js and pnpm versions in `.tool-versions`. Node.js runs the TypeScript sources of the packages directly, so the daemon and the command line tool have no build step. `tsconfig.base.json` sets erasable syntax only: do not use enums, namespaces or constructor parameter properties. Imports name the `.ts` file.
 
