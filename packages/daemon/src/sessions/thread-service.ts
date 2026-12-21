@@ -352,9 +352,24 @@ export class ThreadService {
           const quote = this.entryText(item, entry);
           if (entry.kind === 'comment' || entry.kind === 'review')
             this.refreshQuote(threadId, quote);
-          parts.push({ entry, block: formatComment(this.get(threadId), '', quote) });
+          const thread = this.get(threadId);
+          parts.push({ entry, block: formatComment(thread, '', quote) });
+          // The pull request snapshot can reach auto-fix before its comments reach the thread.
+          const quoteId = quote.hostId
+            ? (thread.messages.find((m) => m.hostId === quote.hostId)?.id ??
+              this.store.addMessage({
+                threadId,
+                author: 'host',
+                authorName: quote.author,
+                body: quote.text,
+                at: quote.at,
+                posted: true,
+                hostId: quote.hostId,
+              }))
+            : undefined;
           this.store.addMessage({
             threadId,
+            quoteId,
             author: 'you',
             authorName: AUTO_FIX_AUTHOR,
             body: `Auto-fix sent this to ${agent}.`,
@@ -465,7 +480,7 @@ export class ThreadService {
   private entryText(
     item: HostItem,
     entry: { kind: AskParams['entry']['kind']; id: string; threadId?: string | null },
-  ): { author: string; text: string; at: number } {
+  ): { author: string; text: string; at: number; hostId?: string } {
     const detail = item.pullRequest ?? item.issue;
     if (entry.kind === 'thread') {
       // The waiting entry of a thread is its last comment.
@@ -473,7 +488,12 @@ export class ThreadService {
       const comment = thread?.comments.find((c) => c.id === entry.id) ?? thread?.comments.at(-1);
       if (!comment)
         throw new RpcError('this review thread is not on the pull request', 'not_found');
-      return { author: comment.author.login, text: comment.body, at: comment.createdAt };
+      return {
+        author: comment.author.login,
+        text: comment.body,
+        at: comment.createdAt,
+        hostId: comment.id,
+      };
     }
     if (entry.kind === 'conflict')
       return {

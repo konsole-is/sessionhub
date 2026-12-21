@@ -9,6 +9,11 @@ export const SKILL_NAME = 'sessionhub';
 export const PRIVATE_COMMENT_RULE =
   'A negative comment id means a private discussion. Keep the minus sign when you answer with reply_to_comment. Do not change code, push, post or resolve anything in response. Only the owner can close the discussion.';
 
+export const IDLE_RULE =
+  'If you only answered a question, investigated a problem or suggested next steps, use waiting_for "nothing" for Idle.';
+
+export const END_TURN_CHOICES = `Use waiting_for "answer" with your question when you need the owner to reply, and give options when a short answer is enough. Use "external" with waiting_on when you will wake up automatically after outside work finishes. ${IDLE_RULE} Use "done" with your report only after you have completed all the requested work. Otherwise use "nothing".`;
+
 export const SKILL_MARKDOWN = `---
 name: sessionhub
 description: Use when you call a sessionhub MCP tool (read_status, report_status, explain_changes, link_tests, report_coverage, add_artifact, show_artifacts, reply_to_comment, ask_owner, propose_review_comments, spawn_session, send_to_session, declare_workspace, name_session, end_turn), when a message starts with [sessionhub comment N ...] or [sessionhub message from session ...], when you invite the owner to try previews or review work in a sessionhub session, or before you push a branch whose name starts with session/.
@@ -202,8 +207,12 @@ runs out, the session shows that it needs the owner. When your instructions say 
 sessionhub watches CI, do not watch it yourself, and do not renew a wait on CI. If a turn
 ends without the call, sessionhub reminds you once.
 
-When you finished all the work that you were asked for, end the turn with
-\`waiting_for: "done"\`. Give \`delivered\`: each item that you were asked for, with what
+${IDLE_RULE}
+For example, if the owner asks for suggestions and you reproduce a bug and
+recommend a fix, leave the session Idle even if you answered the question fully.
+
+Use \`waiting_for: "done"\` only after you have completed all the requested work.
+Give \`delivered\`: each item that you were asked for, with what
 you delivered and optional \`links\` to pull requests, issues or files. Give \`left_out\`:
 each item that you did not deliver, with the \`reason\`, such as "dropped on the owner's
 call" or "moved to issue #180". Give a short \`summary\`. Only "done" takes these fields.

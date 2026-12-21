@@ -630,35 +630,6 @@ section > .navBranch {
   }
 }
 
-.replyComing {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: var(--space-1) 0 var(--space-2);
-  color: var(--text-dim);
-  font-size: var(--text-sm);
-}
-
-.replyComingDot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--agent);
-  animation: reply-coming 1.6s ease-in-out infinite;
-}
-
-@keyframes reply-coming {
-  50% {
-    opacity: 0.3;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .replyComingDot {
-    animation: none;
-  }
-}
-
 /* Tests */
 
 .tests {

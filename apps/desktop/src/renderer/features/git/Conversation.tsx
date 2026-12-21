@@ -1,5 +1,11 @@
 import { useId, useRef, useState, type KeyboardEvent } from 'react';
-import type { HostItem, Thread } from '@sessionhub/protocol';
+import {
+  isAutoFixNote,
+  type HostComment,
+  type HostItem,
+  type Message,
+  type Thread,
+} from '@sessionhub/protocol';
 import { AutoFixNote, SessionChat, askedThread, chatAttention } from './SessionChat.tsx';
 import { request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
@@ -24,6 +30,39 @@ import { step } from './git.ts';
 import gitStyles from './Git.module.css';
 
 const filters = Object.keys(conversationFilterLabels) as ConversationFilter[];
+
+function previewText(markdown: string) {
+  let text = markdown.trim();
+  while (text.startsWith('<!--')) {
+    const end = text.indexOf('-->', 4);
+    if (end === -1) break;
+    text = text.slice(end + 3).trimStart();
+  }
+  const [opening = '', more] = text.split(/\r\n|[\r\n]/, 2);
+  const title = opening.replace(/^#{1,6}[ \t]+/, '');
+  return more === undefined ? title : title + '…';
+}
+
+function sentReviewComment(comments: HostComment[], note: Message, history: Message[]) {
+  if (note.quoteId !== undefined) {
+    const sent = history.find((m) => m.id === note.quoteId);
+    return comments.find((comment) => comment.id === sent?.hostId);
+  }
+  // Older daemons could import a reply after sending it and retain it after deletion.
+  const candidates = comments.filter((comment) => comment.createdAt <= note.at);
+  const [only] = candidates;
+  if (!only || candidates.length !== 1) return undefined;
+  const mirrors = history.filter((m) => m.author === 'host' && m.at <= note.at);
+  if (mirrors.length > 1) return undefined;
+  const [mirrored] = mirrors;
+  if (!mirrored) return only;
+  if (mirrored.hostId) return only.id === mirrored.hostId ? only : undefined;
+  return only.createdAt === mirrored.at &&
+    only.author.login === mirrored.authorName &&
+    only.body === mirrored.body
+    ? only
+    : undefined;
+}
 
 function groupByReview(entries: ConversationEntry[]) {
   const groups = new Map<string, ConversationEntry[]>();
@@ -247,6 +286,26 @@ function Row({
 
   const auto = entry.autoFixed;
   const history = askedThread(chats, item, entry);
+  const note = history?.messages.findLast(isAutoFixNote);
+  const sentComment =
+    note && thread && history ? sentReviewComment(messages, note, history.messages) : undefined;
+  let subject = 'this';
+  if (thread) {
+    if (!sentComment) subject = 'a comment in this thread';
+    else if (sentComment.editedAt && note) {
+      // The host can edit a comment before we send our cached copy of it.
+      subject = sentComment.editedAt > note.at ? 'an earlier version' : 'a version of this comment';
+    }
+  } else if (note) {
+    const sent = history?.messages.findLast((m) => m.author === 'host' && m.id < note.id);
+    const current = entry.kind === 'review' ? entry.review.body : messages[0]?.body;
+    if (sent && sent.body !== current) subject = 'an earlier version';
+  }
+  const autoFixNote = note && (
+    <div className={styles.autoFixNote}>
+      <AutoFixNote note={note} subject={subject} />
+    </div>
+  );
   const replyId =
     history?.messages.findLast((m) => m.author === 'agent' && !m.postedToHost)?.id ?? 0;
   const { question, waitingId } = entry;
@@ -291,10 +350,8 @@ function Row({
   const path = thread?.path ?? '';
   const review = entry.kind === 'review' ? entry.review : null;
   const first = review ?? messages[0];
-  const body =
-    (review?.body ?? (messages[0] ? commentBody(messages[0]) : '')).trim() || entryHeading(entry);
-  const [opening, more] = body.split(/\r\n|[\r\n]/, 2);
-  const preview = more === undefined ? opening : opening + '…';
+  const body = review?.body ?? (messages[0] ? commentBody(messages[0]) : '');
+  const preview = previewText(body) || entryHeading(entry);
   const waiting = !!entry.waitingId;
   const action =
     auto && !waiting
@@ -431,7 +488,8 @@ function Row({
         <div className={styles.detail} hidden={!expanded}>
           {!thread && (
             <div className={styles.discussion}>
-              <Markdown text={review?.body ?? (messages[0] ? commentBody(messages[0]) : '')} />
+              <Markdown text={body} />
+              {autoFixNote}
             </div>
           )}
           <ErrorText error={requestAction.error} />
@@ -505,8 +563,10 @@ function Row({
                   {m.editedAt && ' · edited'}
                 </small>
                 {m.body.trim() ? <Markdown text={commentBody(m)} /> : <p>No text.</p>}
+                {m === sentComment && autoFixNote}
               </section>
             ))}
+          {thread && !sentComment && autoFixNote}
           <div className={styles.tabs} role="tablist" aria-label="Reply destination">
             {(['chat', 'reply'] as const).map((id) => (
               <button
@@ -550,7 +610,6 @@ function Row({
             className={styles.composer}
           >
             <div hidden={!privateChat}>
-              <AutoFixNote thread={history} />
               <SessionChat
                 item={item}
                 sessionId={sessionId}

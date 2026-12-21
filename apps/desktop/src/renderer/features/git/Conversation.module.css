@@ -170,6 +170,13 @@
 .discussion {
   max-width: 96ch;
   margin: 14px 0;
+  outline-offset: 5px;
+}
+.autoFixNote {
+  margin-top: 10px;
+}
+.autoFixNote > span {
+  white-space: normal;
 }
 .conversation b {
   font-weight: 600;

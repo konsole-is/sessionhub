@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import type { Server, Socket } from 'node:net';
@@ -296,6 +297,55 @@ describe('sessionhub mcp', () => {
 });
 
 describe('sessionhub daemon', () => {
+  it.runIf(process.platform === 'win32')(
+    'waits for the daemon to release the database before reporting a stop',
+    () => {
+      const env = isolatedEnv();
+      const closed = join(env.HOME!, 'closed');
+      const cliEnv = withCli(
+        env,
+        `import { DatabaseSync } from 'node:sqlite';
+        import { writeFileSync } from 'node:fs';
+        const close = DatabaseSync.prototype.close;
+        DatabaseSync.prototype.close = function () {
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1200);
+          close.call(this);
+          writeFileSync(${JSON.stringify(closed)}, '');
+        };`,
+      );
+      const cli = (action: string) =>
+        spawnSync(process.execPath, [bin, 'daemon', action], { env: cliEnv, timeout: 20_000 });
+      try {
+        expect(cli('start').status).toBe(0);
+      } finally {
+        expect(cli('stop').status).toBe(0);
+      }
+      expect(existsSync(closed)).toBe(true);
+      rmSync(resolvePaths(env).stateDir, { recursive: true });
+    },
+  );
+
+  it.runIf(process.platform === 'win32')(
+    'fails when the pipe closes but the daemon stays alive',
+    async () => {
+      const env = isolatedEnv();
+      const server = await fakeDaemon(env, ({ method }) => {
+        if (method === 'hello') return { version: '0.1.0', pid: process.pid, features: [] };
+        server.close();
+        return null;
+      });
+      try {
+        const child = spawn(process.execPath, [bin, 'daemon', 'stop'], { env, timeout: 20_000 });
+        let error = '';
+        child.stderr.on('data', (chunk: Buffer) => (error += chunk.toString()));
+        expect(await new Promise((resolve) => child.on('close', resolve))).toBe(1);
+        expect(error).toContain('The daemon did not stop.');
+      } finally {
+        if (server.listening) server.close();
+      }
+    },
+  );
+
   it('starts one daemon, reports a failed request in one line, and stops', () => {
     const env = isolatedEnv();
     const cli = (...args: string[]) =>

@@ -71,6 +71,7 @@ export const OneSession: Story = {
 };
 
 const reviewer = { login: 'copilot-pull-request-reviewer', bot: true };
+const at = (minute: number) => new Date().setHours(11, minute, 0, 0);
 const reviewThread = {
   id: 'T1',
   path: 'src/session-queue.ts',
@@ -84,7 +85,7 @@ const reviewThread = {
       id: 'C1',
       author: reviewer,
       body: 'Recheck stop eligibility inside the session queue.',
-      createdAt: 1_000,
+      createdAt: at(15),
       editedAt: null,
     },
   ],
@@ -96,8 +97,8 @@ const fixedItem = prItem(221, {
   pullRequest: pullRequestDetail({ threads: [reviewThread] }),
   waiting: [waitingComment()],
   autoFixed: [
-    { id: 'C1', threadId: 'T1', at: 1_100 },
-    { id: 'C9', threadId: 'T9', at: 1_200 },
+    { id: 'C1', threadId: 'T1', at: at(25) },
+    { id: 'C9', threadId: 'T9', at: at(26) },
   ],
 });
 
@@ -119,7 +120,7 @@ const fixedView = (): GitViewData => ({
           author: 'you',
           authorName: 'Auto-fix',
           body: 'Auto-fix sent this to Claude.',
-          at: 1_050,
+          at: at(18),
           postedToHost: false,
           fromTranscript: false,
         },
@@ -129,7 +130,7 @@ const fixedView = (): GitViewData => ({
           author: 'agent',
           authorName: 'Claude',
           body: 'The one open issue of this review is fixed in bbb621b.',
-          at: 1_100,
+          at: at(25),
           postedToHost: true,
           fromTranscript: false,
         },
@@ -170,7 +171,7 @@ const askedThread = {
       id: 'C2',
       author: reviewer,
       body: 'Clear stops every session in the column, including ones that just started working.',
-      createdAt: 900,
+      createdAt: at(16),
       editedAt: null,
     },
   ],
@@ -179,19 +180,31 @@ const askedThread = {
 /** One entry where the session asks the owner, one that the session fixed on its own. */
 const mixedItem = prItem(221, {
   title: 'feat(desktop): move a session to Done as soon as its agent says it is done',
-  pullRequest: pullRequestDetail({ threads: [askedThread, reviewThread] }),
+  fetchedAt: at(26),
+  pullRequest: pullRequestDetail({
+    reviews: [
+      {
+        id: 'R1',
+        author: reviewer,
+        state: 'commented',
+        body: '<!-- ccr-overview-v2 -->\n\n## Session cleanup\n\nTwo issues need attention.',
+        submittedAt: at(16),
+      },
+    ],
+    threads: [askedThread, reviewThread].map((thread) => ({ ...thread, reviewId: 'R1' })),
+  }),
   waiting: [
     {
       kind: 'thread',
       id: 'C2',
       threadId: 'T2',
       author: reviewer,
-      at: 1_150,
+      at: at(25),
       question: QUESTION,
       discussion: true,
     },
   ],
-  autoFixed: [{ id: 'C1', threadId: 'T1', at: 1_100 }],
+  autoFixed: [{ id: 'C1', threadId: 'T1', at: at(25) }],
 });
 
 const chatOn = (threadId: string, id: number, messages: Array<[string, string]>) =>
@@ -204,7 +217,7 @@ const chatOn = (threadId: string, id: number, messages: Array<[string, string]>)
       author: who === 'Claude' ? 'agent' : 'you',
       authorName: who,
       body,
-      at: 1_050 + index * 50,
+      at: at(18 + index * 7),
       postedToHost: false,
       fromTranscript: false,
     })),
