@@ -86,6 +86,8 @@ Round twenty-six reviewed `48c5f3b0`. Use the Markdown parser to detect hidden c
 
 Round twenty-seven reviewed `0ea156ff`. Outcome comments can reference a specific edit. The review shows removed phase reasons even without links, and the daemon refuses proposals whose review would be empty. No declines.
 
+Round twenty-eight reviewed `2209e3af`. Reading a withdrawn requirement identifies the later decision that restored it. No declines.
+
 ## Pending snapshot
 
 The branch includes main through `aef38be3` (#346). Continue independent local review against `aef38be33cf64972ae45415ee77617aa93d70b9d`. Open a single PR to main after a clean round. GitHub requests Copilot automatically on push. Use Sessionhub for CI and review delivery. Finish the Copilot loop on the final head and merge once review and checks are clean.

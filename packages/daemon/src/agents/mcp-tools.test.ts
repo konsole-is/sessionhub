@@ -2937,6 +2937,20 @@ describe('project design across sessions', () => {
     const end = JSON.parse(await call('other', 'read_change', { change_id: later }));
     expect(end.sections).toEqual([]);
     expect(end.ends_global_scope).toBe(true);
+    const restored = projects.review(id, {
+      kind: 'propose',
+      proposal: {
+        ...proposal,
+        global: true,
+        amends: replacement.id,
+        sections: [edit(4, 'Manual for every cache')],
+      },
+    })!;
+    const latest = approve(restored.id);
+    const withdrawal = JSON.parse(await call('other', 'read_change', { change_id: later }));
+    expect(withdrawal.superseded_by).toMatchObject([
+      { change_id: latest, section_ids: [sectionId] },
+    ]);
   });
 
   it('shows later summary changes when a session reads an earlier one', async () => {

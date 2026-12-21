@@ -1,6 +1,10 @@
 import { RpcError, type FocusedChange } from '@sessionhub/protocol';
 import type { Store } from '../store/store.ts';
 
+function affectedSections(change: FocusedChange) {
+  return [...change.sections.map((s) => s.after.id), ...(change.withdrawnSectionIds ?? [])];
+}
+
 export class ProjectUpdates {
   private readonly store: Store;
   constructor(store: Store) {
@@ -55,7 +59,7 @@ export class ProjectUpdates {
       .get(projectId, sessionId, changeId);
     if (!row) throw new RpcError('No such change for this session', 'not_found');
     const change = JSON.parse(String(row.body)) as FocusedChange;
-    const sections = new Set(change.sections.map((s) => s.after.id));
+    const sections = new Set(affectedSections(change));
     const steps = new Set(change.stepIds);
     const later = db
       .prepare(
@@ -64,10 +68,7 @@ export class ProjectUpdates {
       .all(projectId, sessionId, changeId);
     const supersededBy = later.flatMap((r) => {
       const next = JSON.parse(String(r.body)) as FocusedChange;
-      const sectionIds = [
-        ...next.sections.map((s) => s.after.id),
-        ...(next.withdrawnSectionIds ?? []),
-      ].filter((id) => sections.has(id));
+      const sectionIds = affectedSections(next).filter((id) => sections.has(id));
       const stepIds = next.steps
         .map((s) => s.after?.id ?? s.before?.id)
         .filter((id) => id && steps.has(id));
