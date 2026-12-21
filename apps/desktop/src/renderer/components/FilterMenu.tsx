@@ -10,10 +10,10 @@ export interface FilterOption {
 }
 
 /**
- * A button that opens a menu to filter a list by one value. The button shows `label`, and
- * the chosen entry after it while `value` is not null. Opening the menu puts the focus on
- * the chosen entry. In the menu, Up and Down move, Home and End go to the first and the
- * last entry, and Enter picks. A pick and Escape close the menu and give the focus back to
+ * A button that opens a menu to filter a list by one value. The button shows the filter
+ * label until a choice replaces it. Its accessible name keeps the label with the choice.
+ * Opening the menu focuses the chosen entry. Up and Down move between entries. Home and End
+ * go to the first and last entries. Enter picks. A pick and Escape return focus to
  * the button. A click outside, and a focus that moves out, close it. In a view with parts,
  * the menu is a part of its own.
  */
@@ -40,6 +40,7 @@ export function FilterMenu({
     ...(menu.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]') ?? []),
   ];
   const chosen = options.find((option) => option.id === value && value !== null);
+  const selection = chosen ? `${label}: ${chosen.label}` : undefined;
 
   useEffect(() => {
     if (!open) return;
@@ -94,15 +95,17 @@ export function FilterMenu({
         type="button"
         className={styles.button}
         data-set={chosen ? true : undefined}
+        aria-label={selection}
+        title={selection}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         onClick={() => setOpen(!open)}
       >
-        <span className={styles.buttonLabel}>{chosen ? `${label}: ${chosen.label}` : label}</span>{' '}
-        <span className={styles.arrow} aria-hidden="true">
-          ▾
-        </span>
+        <span className={styles.buttonLabel}>{chosen?.label ?? label}</span>
+        <svg className={styles.arrow} width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+          <path d="m3 4.5 3 3 3-3" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        </svg>
       </button>
       {open && (
         <div ref={menu} id={menuId} role="menu" aria-label={title} className={styles.menu}>

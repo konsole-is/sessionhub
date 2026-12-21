@@ -8,26 +8,30 @@
 .button {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  justify-content: space-between;
+  gap: var(--space-2);
   min-width: 0;
-  max-width: 100%;
-  height: 28px;
+  width: 100%;
+  height: 30px;
   padding: 0 var(--space-2);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: none;
-  color: var(--text-muted);
+  background: var(--surface);
+  color: var(--text-soft);
   font: inherit;
   font-size: var(--text-sm);
   cursor: pointer;
 }
 
-.button[aria-expanded='true'] {
+.button:hover {
+  border-color: var(--border-strong);
   background: var(--surface-hover);
 }
 
-.button[data-set] {
+.button[data-set],
+.button[aria-expanded='true'] {
   border-color: var(--accent-line);
+  background: var(--accent-tint);
   color: var(--accent);
 }
 
@@ -40,7 +44,11 @@
 
 .arrow {
   flex: none;
-  color: var(--text-dim);
+  opacity: 0.8;
+}
+
+.button[aria-expanded='true'] .arrow {
+  transform: rotate(180deg);
 }
 
 .menu {
@@ -67,6 +75,7 @@
 
 .option {
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--space-2);
   min-height: 32px;
@@ -96,9 +105,7 @@
 .optionLabel {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .count {
