@@ -28,7 +28,7 @@ The walkthrough uses scripted agents and an isolated profile. On-demand discussi
 
 Local merge `659d5b08` includes the session repository work from #335 through `b8da3af9`. Check for subsequent changes before integrating with main. Projects use the session sidebar and repository list. Phase links and repository entries use Git state colors. The Project Navigation stories exercise the real Overview, Design and Decisions views with sample data. Try searching the lists, switching items with the arrow keys and returning with Shift+Backspace in Electron.
 
-The desktop still uses project-specific file and link components. When integrating #333, check the file reader, grouped links and repository panel together. Keep the shared opened-artifact state in one place.
+The integration of #333 and #338 in `0b50e868` shares FileReader, StepLinkRow and PhaseLinkRows with ordinary sessions. The repository and artifacts panels share opened.ts. The project keeps its version selector and author information.
 
 ## Local review
 
@@ -42,8 +42,8 @@ Round four reviewed `b182c497`. Five fixes cover stale links to replaced decisio
 
 Round five reviewed `483cacab`. Six fixes cover decision scope across unrelated sections, removing a project-wide rule, plan-only supersession, Markdown block quotes, historical dependency previews and locating large or binary file snapshots. No declines.
 
+Round six reviewed `096be1c3`. Four fixes cover correction IDs used as dependencies, links from changed phases to their decisions, missing discussion workspaces and retry delays when a repair batch skips a missing reference. No declines.
+
 ## Pending snapshot
 
-The branch includes main through `c66d8ca0` (#334). The project views now render Markdown changes, reuse session phase controls and link filtered Git results to their sessions. #333 was open at the start of review.
-
-Continue independent local review against `c66d8ca030e56a10aebe3b7bf47369eb3bf35835`. Open a single PR to main after a clean round. GitHub requests Copilot automatically on push. Use Sessionhub for CI and review delivery. Finish the Copilot loop on the final head and merge once review and checks are clean.
+The branch includes main through `0ea211f2` (#338). Continue independent local review against `0ea211f2efcb6f1869abc02ef35991b254c742ff`. Open a single PR to main after a clean round. GitHub requests Copilot automatically on push. Use Sessionhub for CI and review delivery. Finish the Copilot loop on the final head and merge once review and checks are clean.

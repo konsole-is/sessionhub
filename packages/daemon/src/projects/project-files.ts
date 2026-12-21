@@ -275,8 +275,8 @@ export class ProjectFiles {
     return batch;
   }
 
-  /** Refreshes text exports and checks the newest share plus a rotating batch of older ones. */
-  async sync(projectId: string, view: ProjectView, design: ProjectDesign): Promise<void> {
+  /** Returns false while any published reference still awaits verification. */
+  async sync(projectId: string, view: ProjectView, design: ProjectDesign): Promise<boolean> {
     await this.storage(projectId, true, (project, blobs) =>
       inExport(join(project, 'current'), async (current) => {
         for (const [name, text] of Object.entries(documents(view, design))) {
@@ -319,6 +319,8 @@ export class ProjectFiles {
         if (failure) throw failure;
       }),
     );
+    const verified = this.verified.get(projectId);
+    return design.files.every((file) => verified?.has(blob(file)));
   }
 
   async remove(projectId: string, token: string = randomUUID()): Promise<void> {

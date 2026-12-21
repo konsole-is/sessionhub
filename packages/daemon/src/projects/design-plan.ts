@@ -72,9 +72,13 @@ function validateLinks(links: DesignLinks, design: ProjectDesign, decisionId?: s
   );
   for (const id of links.sectionIds)
     if (!design.sections.some((section) => section.id === id)) invalid(`Unknown section ${id}.`);
-  for (const id of links.decisionIds)
-    if (id !== decisionId && !design.decisions.some((d) => d.id === id && d.status === 'accepted'))
-      invalid(`Unknown accepted decision ${id}.`);
+  for (const id of links.decisionIds) {
+    if (id === decisionId) continue;
+    const target = design.decisions.find((d) => d.id === id);
+    if (target?.status !== 'accepted') invalid(`Unknown accepted decision ${id}.`);
+    if (target.kind === 'correction')
+      invalid(`Correction ${id} records a fix. Link to decision ${target.proposal.amends}.`);
+  }
   for (const { fileId, version } of links.files)
     if (!design.files.some((file) => file.id === fileId && file.version === version))
       invalid(`Unknown file ${fileId} version ${version}.`);
@@ -208,7 +212,19 @@ export function reviewLinks(
   const links = new Map(plan.links.map((link) => [link.stepId, link]));
   for (const link of proposal.links) links.set(link.stepId, link);
   if (!decisionId) return [...links.values()];
-  for (const stepId of editedStepIds(proposal)) {
+  const affected = editedStepIds(proposal);
+  for (const phase of proposal.phases ?? []) {
+    const previous = plan.phases.find((p) => p.id === phase.id);
+    for (const id of phase.stepIds) {
+      if (
+        !previous?.stepIds.includes(id) ||
+        previous.title !== phase.title ||
+        !isDeepStrictEqual(previous.links, phase.links)
+      )
+        affected.add(id);
+    }
+  }
+  for (const stepId of affected) {
     if (!steps.some((step) => step.id === stepId)) continue;
     const link = links.get(stepId) ?? { stepId, reason: proposal.reason, links: emptyLinks() };
     const decisionIds = [...new Set([...link.links.decisionIds, decisionId])];

@@ -1,6 +1,7 @@
-import { fromMarkdown } from 'mdast-util-from-markdown';
+import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { fromMarkdown } from 'mdast-util-from-markdown';
 import { RpcError, type DecisionComment, type ProjectDecision } from '@sessionhub/protocol';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { Store } from '../store/store.ts';
@@ -24,6 +25,14 @@ export function asksAgent(text: string) {
       ' ',
     );
   return /(?:^|\s)@agent(?=\s|[,.!?;:]|$)/i.test(unquoted);
+}
+
+function availableFolder(path: string | undefined): path is string {
+  try {
+    return !!path && statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 export class DiscussionAgent {
@@ -121,8 +130,8 @@ export class DiscussionAgent {
         question.id +
         '. Only the posted reply is shared. Then end the turn.',
     ].join(' ');
-    if (session && session.state !== 'archived') {
-      const reopening = session.state === 'ended' || session.needsReopen;
+    const reopening = session && (session.state === 'ended' || session.needsReopen);
+    if (session && session.state !== 'archived' && (!reopening || availableFolder(session.cwd))) {
       if (reopening) await this.sessions.reopen(session.id);
       await this.sessions.refreshAgents();
       if (reopening || session.state === 'starting') {
@@ -158,7 +167,7 @@ export class DiscussionAgent {
       this.store
         .sessionsOfProject(projectId)
         .map((id) => this.store.getSession(id)?.cwd)
-        .find(Boolean) ?? homedir();
+        .find(availableFolder) ?? homedir();
     await this.sessions.create(
       { cwd, title: 'Discuss decision ' + decision.id, prompt, inMainCheckout: true },
       'owner',

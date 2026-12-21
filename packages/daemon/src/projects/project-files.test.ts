@@ -296,6 +296,18 @@ describe('ProjectFiles', () => {
     expect(indexed()).toHaveLength(40);
   });
 
+  it('keeps a failed repair outstanding when the next batch skips that file', async () => {
+    const design = emptyProjectDesign();
+    for (let version = 1; version <= 63; version++) {
+      design.files.push(await files.snapshot('p', source, [workspace], { ...metadata, version }));
+    }
+    await files.prune('p', design.files.slice(1));
+    await expect(files.sync('p', view, design)).rejects.toMatchObject({ code: 'unavailable' });
+    expect(await files.sync('p', view, design)).toBe(false);
+    await share();
+    expect(await files.sync('p', view, design)).toBe(true);
+  });
+
   it('leaves no staging files after a failed export and recovers on retry', async () => {
     const design = emptyProjectDesign();
     await files.sync('p', view, design);

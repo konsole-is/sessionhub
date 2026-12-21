@@ -411,6 +411,22 @@ describe('review', () => {
       body: correction.section.body,
     });
     expect(Object.keys(fixed.alerts)).toEqual(['guide']);
+    const dependency = {
+      stepId: '3',
+      links: { ...links(), decisionIds: ['002'] },
+      reason: 'Follow the policy',
+    };
+    expect(() =>
+      applyDesignCommand(
+        view,
+        fixed.design,
+        {
+          kind: 'propose',
+          proposal: { ...proposal, sections: [], links: [dependency] },
+        },
+        author,
+      ),
+    ).toThrow(/correction 002.*decision 001/i);
   });
 
   it('alerts all sessions on a shared principle and includes each edit only once', () => {
@@ -795,6 +811,18 @@ it('warns broad dependants of a replacement chain even when the intermediate dec
 });
 
 describe('reviewing plan dependencies', () => {
+  it('links every step that inherits a changed phase dependency to the rationale', () => {
+    const { design, controllerId } = published();
+    const phases = structuredClone(design.phases);
+    phases[1]!.links = links(controllerId);
+    const draft = pending({ sections: [], phases });
+    const approved = applyDesignCommand(view, draft.design, accept, owner);
+    const reader = new DesignReader({ ...view, design: approved.design });
+    expect(reader.step('1').decisions).toEqual([]);
+    for (const id of ['2', '3'])
+      expect(reader.step(id).decisions.map((d) => d.id)).toEqual(['001']);
+  });
+
   it.each(['step', 'phase'])(
     'requires fresh review if a proposed %s link now points to a replaced decision',
     (target) => {

@@ -44,6 +44,7 @@ describe('decision questions', () => {
         options: { beforeLaunch: (record: { id: string }) => Promise<void> },
       ) => {
         const agent = sessionRecord({ id: 'private' });
+        agent.cwd = process.cwd();
         store.insertSession(agent);
         await options.beforeLaunch(agent);
       },
@@ -109,12 +110,19 @@ describe('decision questions', () => {
     }
     await service.discussions.stop();
     expect(create).not.toHaveBeenCalled();
+    store.insertSession(
+      sessionRecord({ id: 'removed', cwd: process.cwd() + '/missing-checkout', state: 'ended' }),
+    );
+    store.insertSession(sessionRecord({ id: 'available', cwd: process.cwd() }));
+    for (const sessionId of ['removed', 'available'])
+      service.request(id, { kind: 'joinSession', sessionId }, { sessionId: null, confirmed: [] });
     const request = service
       .review(id, { ...comment, text: '@agent check upgrades' })!
       .comments.at(-1)!;
     await service.discussions.stop();
     expect(create).toHaveBeenCalledOnce();
-    expect(service.get(id).sessionIds).toEqual([]);
+    expect(create.mock.calls[0]?.[0]).toMatchObject({ cwd: process.cwd() });
+    expect(service.get(id).sessionIds).not.toContain('private');
     expect(() =>
       service.request(
         id,

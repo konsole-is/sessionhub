@@ -79,8 +79,7 @@ export class ProjectMirror {
         await this.files.prune(id, design.files);
         this.initialized.add(id);
       }
-      if (view.design) await this.files.sync(id, view, design);
-      this.failures.delete(id);
+      if (!view.design || (await this.files.sync(id, view, design))) this.failures.delete(id);
     }).catch((err: unknown) => this.backoff(id, 'sync', err));
   }
 
