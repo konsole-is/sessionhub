@@ -2261,7 +2261,7 @@ describe('propose_review_comments', () => {
   });
 
   it('stores the overall comment and verdict, alone or with comments, in place of the earlier one', async () => {
-    const { store, tools, cleanup } = reviewSetup();
+    const { store, repo, tools, cleanup } = reviewSetup();
     try {
       const reply = await tools.call(caller, 'propose_review_comments', {
         review: { body: 'Two concerns about restores.', verdict: 'request_changes' },
@@ -2270,6 +2270,7 @@ describe('propose_review_comments', () => {
       expect(store.review('r')!.proposedReview).toMatchObject({
         body: 'Two concerns about restores.',
         event: 'request_changes',
+        head: repo.head,
       });
       await tools.call(caller, 'propose_review_comments', {
         comments: [{ path: 'changed.txt', line: 2, body: 'Fine.' }],

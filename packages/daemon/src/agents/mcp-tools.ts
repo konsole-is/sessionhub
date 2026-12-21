@@ -61,7 +61,7 @@ export interface McpToolsOptions {
     sessionId: string,
     rows: ProposalRow[],
     overall: ProposedReview | null,
-  ) => Promise<void>;
+  ) => Promise<boolean>;
 }
 
 const MAX_COVERAGE_BYTES = 16 * 1024 * 1024;

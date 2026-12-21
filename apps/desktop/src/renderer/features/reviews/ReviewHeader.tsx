@@ -41,6 +41,12 @@ export function ReviewHeader({ view }: { view: ReviewView }) {
       setFromProposal(true);
     }
   }
+  // New commits retract the proposal: an untouched copy would approve code nobody reviewed.
+  if (!proposal && fromProposal) {
+    setBody('');
+    setEvent('comment');
+    setFromProposal(false);
+  }
   const propose = useAction();
   const submit = useAction();
   const [submitError, setSubmitError] = useState<string | null>(null);

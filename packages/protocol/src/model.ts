@@ -1059,7 +1059,10 @@ export interface ReviewView {
   proposedOnce: boolean;
   /** True when the owner has a review on GitHub that is not submitted. Submit then fails. */
   pendingReview: boolean;
-  /** The overall text and verdict that the review session proposes for the next Submit. */
+  /**
+   * The overall text and verdict that the review session proposes for the next Submit. Null when
+   * the pinned head is not the commit that the proposal reviewed.
+   */
   proposedReview?: ProposedReview | null;
 }
 
@@ -1069,6 +1072,8 @@ export interface ProposedReview {
   body: string;
   event: ReviewEvent;
   at: number;
+  /** The commit that the review session reviewed. */
+  head: string;
 }
 
 /** A pull request that the owner can start a review of. */

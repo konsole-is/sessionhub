@@ -133,7 +133,7 @@ describe('ReviewView header', () => {
   });
 
   const proposal = (body: string, at: number) => ({
-    proposedReview: { body, event: 'request_changes' as const, at },
+    proposedReview: { body, event: 'request_changes' as const, at, head: '0123456789abcdef' },
   });
 
   it('fills the review text and the verdict from the proposal of the review session, and sends them', async () => {
@@ -178,6 +178,17 @@ describe('ReviewView header', () => {
     await client.invalidateQueries();
     await waitFor(() => expect(client.isFetching()).toBe(0));
     expect(text).toHaveValue('My own words');
+    expect(screen.getByRole('combobox', { name: 'Verdict' })).toHaveValue('comment');
+  });
+
+  it('empties an untouched proposal once new commits retract it', async () => {
+    bridge(reviewView(proposal('Approve.', 1)));
+    const { client } = show();
+    const text = await screen.findByRole('textbox', { name: 'Review text' });
+    await waitFor(() => expect(text).toHaveValue('Approve.'));
+    bridge(reviewView({ proposedReview: null }));
+    await client.invalidateQueries();
+    await waitFor(() => expect(text).toHaveValue(''));
     expect(screen.getByRole('combobox', { name: 'Verdict' })).toHaveValue('comment');
   });
 
