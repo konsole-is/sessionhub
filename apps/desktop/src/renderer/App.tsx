@@ -118,9 +118,7 @@ export function App() {
   const [focus, setFocus] = useState<{ sessionId: string; focus: ThreadFocus } | null>(null);
   const clearFocus = useCallback(() => setFocus(null), []);
   // The entry that the Git tab of a session opens, such as that of a clicked notification.
-  const [gitTarget, setGitTarget] = useState<
-    ({ sessionId: string; recordOrigin?: () => void } & GitTarget) | null
-  >(null);
+  const [gitTarget, setGitTarget] = useState<({ sessionId: string } & GitTarget) | null>(null);
   // The shell placement of each session, so a session that opens again keeps its tabs.
   const [placements, setPlacements] = useState<Record<string, Placement>>({});
   const placeShellsOf = useCallback(
@@ -257,6 +255,7 @@ export function App() {
     fromTab: Tab;
     nonce: number;
   } | null>(null);
+  const [openedNotice, setOpenedNotice] = useState<typeof pendingNotice>(null);
   const cancelOpen = useRef<(() => void) | undefined>(undefined);
   const openNotice = useCallback(
     (source: NoticeSource, noticeId: string) => {
@@ -301,24 +300,29 @@ export function App() {
       if (reader.file) dismissFile();
       setView('session');
       setSelectedId(source.sessionId);
-      setTab('git');
-      setGitTarget({
-        recordOrigin: pendingNotice.recordOrigin,
-        sessionId: source.sessionId,
-        key: source.key,
-        entry: source.entry,
-        onOpened: () => {
-          bridge().alerts.mark([noticeId], true);
-          setGitTarget(null);
-        },
-        nonce: pendingNotice.nonce,
-      });
+      setOpenedNotice(pendingNotice);
+      if (source.kind === 'session') setTab('overview');
+      else {
+        setTab('git');
+        setGitTarget({
+          sessionId: source.sessionId,
+          key: source.key,
+          entry: source.entry,
+          onOpened: () => {
+            bridge().alerts.mark([noticeId], true);
+            setGitTarget(null);
+          },
+          nonce: pendingNotice.nonce,
+        });
+      }
     }
   }
 
   useLayoutEffect(() => {
-    gitTarget?.recordOrigin?.();
-  }, [gitTarget]);
+    openedNotice?.recordOrigin();
+    if (openedNotice?.source.kind === 'session')
+      bridge().alerts.mark([openedNotice.noticeId], true);
+  }, [openedNotice]);
 
   const zones = useZoneRegistry();
   // A terminal zone in a hidden tab gets the focus once its tab shows.

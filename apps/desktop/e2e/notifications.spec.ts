@@ -1,9 +1,59 @@
 import { mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { gitRepo, startScriptSession, startTestDaemon } from '../../../test/e2e/harness.ts';
+import {
+  agentScript,
+  gitRepo,
+  startScriptSession,
+  startTestDaemon,
+} from '../../../test/e2e/harness.ts';
 import { Inbox } from '../src/main/inbox.ts';
 import { launchApp, type TestApp } from './app.ts';
+
+test('a session question reaches the bell and opens its answer buttons', async () => {
+  const daemon = await startTestDaemon();
+  let app: TestApp | undefined;
+  try {
+    const session = await startScriptSession(daemon, {
+      cwd: gitRepo(daemon, 'widgets'),
+      title: 'Search',
+    });
+    app = await launchApp(daemon);
+    const page = app.window;
+    await expect(page.getByRole('heading', { name: 'Search' })).toBeVisible();
+    const hook = (event: string, payload: Record<string, unknown>) =>
+      daemon.client.request('hooks.event', {
+        agent: 'claude',
+        event,
+        payload,
+        sessionEnv: session.id,
+        configDir: null,
+        ancestors: [],
+        at: Date.now(),
+      });
+    await hook('UserPromptSubmit', { prompt: 'Improve search' });
+    const agent = await agentScript(daemon, session.id);
+    try {
+      await agent.call('end_turn', {
+        waiting_for: 'answer',
+        question: 'Include archived sessions?',
+        options: ['Include archives', 'Active only'],
+      });
+      await hook('Stop', { stop_hook_active: true });
+    } finally {
+      await agent.close();
+    }
+    await page.getByRole('button', { name: 'Notifications, 1 unread' }).click();
+    const panel = page.getByRole('dialog', { name: 'Notifications' });
+    await panel.getByRole('button', { name: /Include archived sessions/ }).click();
+    const prompt = page.getByRole('region', { name: 'Needs you' });
+    await expect(prompt.getByRole('button', { name: 'Include archives' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Notifications, 0 unread' })).toBeVisible();
+  } finally {
+    await app?.close();
+    await daemon.stop();
+  }
+});
 
 test('notification history and read state survive closing the desktop app', async () => {
   const daemon = await startTestDaemon();

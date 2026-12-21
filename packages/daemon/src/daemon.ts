@@ -112,6 +112,7 @@ export class Daemon {
   private readonly autoFix: AutoFix;
   private readonly ciSender: CiSender;
   private readonly alerts: Alerts;
+  private prompts: Map<string, string> | undefined;
   readonly changes: ChangesService;
   readonly reviews: ReviewService;
   readonly reviewSessions: ReviewSessionService;
@@ -335,7 +336,10 @@ export class Daemon {
     });
     this.server = new SocketServer(this.handlers());
 
-    this.notifier.on('changed', (event) => this.server.broadcast('changed', event));
+    this.notifier.on('changed', (event) => {
+      this.server.broadcast('changed', event);
+      if (event.topic === 'sessions' && this.prompts && !this.stopping) this.alertPrompts();
+    });
     this.host.on('data', (terminalId, data, start) =>
       this.server.sendToAttached(terminalId, 'terminal.data', { terminalId, data, start }),
     );
@@ -355,6 +359,7 @@ export class Daemon {
       if (this.sessions.isCodexSession(session) && session.needsReopen)
         collectTranscriptReplies(this.store, session, null, 'codex');
     }
+    this.alertPrompts();
     this.resuming = this.sessions.resumeAfterStart(interrupted);
     this.spoolTimer = setInterval(() => void this.drainSpool(), this.spoolDrainMs);
     this.spoolTimer.unref();
@@ -377,6 +382,24 @@ export class Daemon {
       this.alerts.start();
     }
     watchFile(this.paths.config, { interval: 1000 }, this.onConfigFileChange);
+  }
+
+  /** Remember existing prompts at startup and while alerts are off so they never replay. */
+  private alertPrompts(): void {
+    const previous = this.prompts;
+    this.prompts = new Map();
+    for (const session of this.store.sessionPrompts()) {
+      const { id, title, attention, attentionKind, attentionOptions } = session;
+      const prompt = JSON.stringify([attentionKind, attention, attentionOptions]);
+      this.prompts.set(id, prompt);
+      if (!previous || previous.get(id) === prompt || !this.config.reviews.notifications.enabled)
+        continue;
+      this.server.broadcast('session.alert', {
+        sessionId: id,
+        title: `${title} needs you`,
+        body: attention || 'Check the session terminal.',
+      });
+    }
   }
 
   /** Reads the configuration file again. A file that does not parse leaves the current configuration. */

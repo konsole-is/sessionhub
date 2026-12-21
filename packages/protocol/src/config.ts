@@ -58,8 +58,8 @@ const defaultNotifications = {
 };
 
 /**
- * Desktop notifications of review feedback. With auto-fix off, each new entry that waits for
- * the owner notifies; with auto-fix on, only a question of a session does.
+ * Desktop notifications for session prompts and review feedback. Auto-fix limits review
+ * alerts to questions.
  */
 const notificationsSchema = z
   .object({

@@ -2076,8 +2076,28 @@ describe('App push to talk', () => {
   });
 });
 
-describe('App review alerts', () => {
+describe('App alerts', () => {
   beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+
+  it('opens the question in its session overview and marks the alert read', async () => {
+    const waiting = session({
+      id: 's2',
+      title: 'Fix login',
+      state: 'needs_you',
+      attentionKind: 'question',
+      attention: 'Which branch?',
+    });
+    const { alerts } = setup([session({ id: 's1' }), waiting], {
+      'overview.get': () => overviewOf({ session: waiting }),
+    });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    act(() => alerts.open({ kind: 'session', sessionId: 's2' }, 'question'));
+    expect(await screen.findByRole('region', { name: 'Needs you' })).toHaveTextContent(
+      'Which branch?',
+    );
+    expect(screen.getByRole('heading', { name: 'Fix login' })).toBeVisible();
+    expect(alerts.mark).toHaveBeenCalledWith(['question'], true);
+  });
 
   it('tells the main process which session it shows', async () => {
     const { alerts } = setup([session({ id: 's1' }), session({ id: 's2', title: 'Fix login' })]);

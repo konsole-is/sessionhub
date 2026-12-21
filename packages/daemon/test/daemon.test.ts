@@ -20,6 +20,7 @@ import {
   PROJECT_RULE,
   type Config,
   type RpcClient,
+  type SessionAlert,
 } from '@sessionhub/protocol';
 import { connectToDaemon, requireProof, resolvePaths, type Paths } from '@sessionhub/protocol/node';
 import { messageRule } from '../src/agents/message-label.ts';
@@ -168,6 +169,65 @@ describe('daemon over its socket', () => {
   afterEach(async () => {
     client.close();
     await daemon.stop();
+  });
+
+  it('alerts the desktop when a turn ends with a question even without a code host', async () => {
+    const { session } = await startSession();
+    const alerts: SessionAlert[] = [];
+    client.on('session.alert', (alert) => alerts.push(alert));
+    const env = { sessionEnv: session.id };
+    await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Ship' }, env));
+    await client.request('mcp.call', {
+      caller: { ...env, parentPid: 0 },
+      tool: 'end_turn',
+      args: { waiting_for: 'answer', question: 'Which branch?' },
+    });
+    await client.request('hooks.event', hookEvent('Stop', { stop_hook_active: true }, env));
+    const [waiting] = await client.request('sessions.list', {});
+    expect(waiting).toMatchObject({ state: 'needs_you', attention: 'Which branch?' });
+    await vi.waitFor(() =>
+      expect(alerts).toEqual([
+        {
+          sessionId: session.id,
+          title: expect.stringContaining(waiting!.title),
+          body: 'Which branch?',
+        },
+      ]),
+    );
+  });
+
+  it('alerts once per prompt and again after the session resumes, leaving reviews to Git', async () => {
+    const { session } = await startSession();
+    const prompts: string[] = [];
+    client.on('session.alert', ({ body }) => prompts.push(body));
+    const change = async (patch: Partial<ReturnType<typeof sessionRecord>>) => {
+      daemon.store.updateSession(session.id, patch);
+      daemon.notifier.emit('changed', { topic: 'sessions', sessionId: null });
+      await client.request('sessions.list', {});
+    };
+    await change({ state: 'needs_you', attentionKind: 'review', attention: 'New comment' });
+    await change({ attentionKind: 'permission', attention: 'Run tests?' });
+    await change({ title: 'Renamed' });
+    await change({ attentionKind: 'question', attention: 'Push?' });
+    await change({ state: 'working', attention: null });
+    await change({ state: 'needs_you', attentionKind: 'question', attention: 'Push?' });
+    expect(prompts).toEqual(['Run tests?', 'Push?', 'Push?']);
+  });
+
+  it('does not replay a prompt that arrived with notifications disabled', async () => {
+    const { session } = await startSession();
+    const { reviews } = await client.request('config.get', {});
+    const prompts: string[] = [];
+    client.on('session.alert', ({ body }) => prompts.push(body));
+    await setConfig({
+      reviews: { ...reviews, notifications: { ...reviews.notifications, enabled: false } },
+    });
+    daemon.store.updateSession(session.id, { state: 'needs_you', attention: 'Continue?' });
+    daemon.notifier.emit('changed', { topic: 'sessions', sessionId: null });
+    await setConfig({ reviews });
+    daemon.notifier.emit('changed', { topic: 'sessions', sessionId: null });
+    await client.request('sessions.list', {});
+    expect(prompts).toEqual([]);
   });
 
   it('starts an agent in a terminal and streams its output to an attached client', async () => {
