@@ -59,6 +59,7 @@ export function PromptsSection({
           <TextSetting
             label={`Name of prompt ${index + 1}`}
             value={prompt.name}
+            wide
             readOnly={reshaping}
             onSave={(name) =>
               change((list) => {
