@@ -71,6 +71,13 @@ const notificationsSchema = z
   })
   .default(() => ({ ...defaultNotifications }));
 
+const previousAgentInstructions = [
+  'You run inside sessionhub, a desktop app in which the owner follows the work of each session.',
+  'Keep that view current with the sessionhub MCP tools, as the sessionhub skill describes:',
+  'report your status, explain the files you change, and add the pull requests and issues you open.',
+  'Where these instructions and your global instructions disagree, follow these instructions.',
+].join(' ');
+
 const previousAutoFixRule = [
   'sessionhub watches the pull requests and issues of this session, and sends new review feedback',
   'to this session as messages that start with [sessionhub comment N ...].',
@@ -181,7 +188,10 @@ export const configSchema = z.preprocess(
      * The instructions that each agent session gets in its system prompt when sessionhub starts
      * or reopens it, for agents that can take them.
      */
-    agentInstructions: z.string().default(DEFAULT_AGENT_INSTRUCTIONS),
+    agentInstructions: z
+      .string()
+      .overwrite((text) => (text === previousAgentInstructions ? DEFAULT_AGENT_INSTRUCTIONS : text))
+      .default(DEFAULT_AGENT_INSTRUCTIONS),
     /** `{file}` and `{line}` are replaced. */
     editor: z.string().default('code -g {file}:{line}'),
     /** `{dir}` is replaced. */
