@@ -13,6 +13,7 @@ import {
 import { windowsLacks } from '../../../../test/platform.ts';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
 import { ChangesService } from '../changes/changes-service.ts';
+import * as gitModule from '../git/git.ts';
 import { GithubHost } from '../hosts/github/github-host.ts';
 import { HostRegistry } from '../hosts/registry.ts';
 import { ReviewService } from '../review/review-service.ts';
@@ -1307,11 +1308,137 @@ describe('end_turn done', () => {
     expect(store.getSession('a')!.done).not.toBeNull();
   });
 
+  it.each(['clean', 'unstaged', 'staged', 'unreadable index'])(
+    'allows Idle but refuses Done when left_out names a folder with unlanded commits (%s)',
+    async (state) => {
+      const { store, tools } = setup();
+      const { dir, git } = committedWork();
+      if (state === 'unstaged' || state === 'staged')
+        writeFileSync(join(dir, 'base.txt'), 'base\n');
+      if (state === 'staged') git(dir, 'add', 'base.txt');
+      if (state === 'unreadable index') writeFileSync(join(dir, '.git', 'index'), 'broken');
+      store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+      const left_out = [{ item: 'Publish', reason: 'Local work only', refers_to: dir }];
+      await expect(tools.call(caller, 'end_turn', { ...report, left_out })).rejects.toThrow(
+        'committed changes',
+      );
+      expect(store.getSession('a')!.done).toBeNull();
+      expect(await tools.call(caller, 'end_turn', { waiting_for: 'nothing' })).toContain('idle');
+    },
+  );
+
+  it('checks commits in additional workspaces even when left_out lists every folder', async () => {
+    const { store, tools } = setup();
+    const cwd = repo();
+    const { dir } = committedWork();
+    store.insertSession(sessionRecord({ id: 'a', cwd, workspaces: [dir] }));
+    const left_out = [{ item: 'Publish', reason: 'Local work only', refers_to: [cwd, dir] }];
+    await expect(tools.call(caller, 'end_turn', { ...report, left_out })).rejects.toThrow(
+      `${dir} has committed changes`,
+    );
+  });
+
+  it('refuses Done when left_out names a checkout with an unreadable HEAD', async () => {
+    const { store, tools } = setup();
+    const { dir } = committedWork();
+    writeFileSync(join(dir, '.git', 'HEAD'), 'broken');
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    const left_out = [{ item: 'Publish', reason: 'Local work only', refers_to: dir }];
+    await expect(tools.call(caller, 'end_turn', { ...report, left_out })).rejects.toThrow(
+      'could not read the git status',
+    );
+    expect(store.getSession('a')!.done).toBeNull();
+  });
+
+  it('refuses Done when Git cannot compare the commits in a folder listed in left_out', async () => {
+    const { store, tools } = setup();
+    const { dir, git } = committedWork();
+    git(dir, 'config', 'diff.orderFile', join(dir, 'missing-order-file'));
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    const left_out = [{ item: 'Publish', reason: 'Local work only', refers_to: dir }];
+    await expect(tools.call(caller, 'end_turn', { ...report, left_out })).rejects.toThrow(
+      'could not check committed changes',
+    );
+    expect(store.getSession('a')!.done).toBeNull();
+  });
+
+  it('refuses Done if a commit moves staged changes into history during the check', async () => {
+    const { store, tools } = setup();
+    const { dir, git } = testRepo();
+    git(dir, 'checkout', '-qb', 'feat/a');
+    writeFileSync(join(dir, 'base.txt'), 'changed\n');
+    git(dir, 'add', 'base.txt');
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
+    const changes = tools['changes'];
+    const compare = changes.committedWork.bind(changes);
+    vi.spyOn(changes, 'committedWork').mockImplementationOnce(async (...args) => {
+      const result = await compare(...args);
+      git(dir, 'commit', '-qm', 'change');
+      return result;
+    });
+    const left_out = [{ item: 'Publish', reason: 'Local work only', refers_to: dir }];
+    await expect(tools.call(caller, 'end_turn', { ...report, left_out })).rejects.toThrow(
+      'committed changes',
+    );
+    expect(store.getSession('a')!.done).toBeNull();
+  });
+
+  it('refuses Done when a comparison misses the HEAD of an additional workspace', async () => {
+    const { store, tools } = setup();
+    const { dir } = committedWork();
+    store.insertSession(sessionRecord({ id: 'a', cwd: repo(), workspaces: [dir] }));
+    vi.spyOn(tools['changes'], 'committedWork').mockResolvedValue('no-head');
+    const left_out = [{ item: 'Publish', reason: 'Local work only', refers_to: dir }];
+    await expect(tools.call(caller, 'end_turn', { ...report, left_out })).rejects.toThrow(
+      `could not check committed changes in ${dir}`,
+    );
+    expect(store.getSession('a')!.done).toBeNull();
+  });
+
+  it('rechecks the first checkout after a commit during the second workspace check', async () => {
+    const { store, tools } = setup();
+    const { dir, git } = testRepo();
+    const other = testRepo().dir;
+    git(dir, 'checkout', '-qb', 'feat/a');
+    writeFileSync(join(dir, 'base.txt'), 'changed\n');
+    git(dir, 'add', 'base.txt');
+    store.insertSession(sessionRecord({ id: 'a', cwd: dir, workspaces: [other] }));
+    const checked = Promise.withResolvers<void>();
+    const readStatus = gitModule.uncommittedFilesOrFail;
+    const status = vi
+      .spyOn(gitModule, 'uncommittedFilesOrFail')
+      .mockImplementation(async (root) => {
+        if (root === other) {
+          await checked.promise;
+          git(dir, 'commit', '-qm', 'change');
+        }
+        const files = await readStatus(root);
+        if (root === dir) setImmediate(checked.resolve);
+        return files;
+      });
+    const head = vi
+      .spyOn(gitModule, 'headCommit')
+      .mockImplementation(async (root) => git(root, 'rev-parse', 'HEAD'));
+    try {
+      const left_out = [{ item: 'Publish', reason: 'Local work only', refers_to: dir }];
+      await expect(tools.call(caller, 'end_turn', { ...report, left_out })).rejects.toThrow(
+        `could not check committed changes in ${dir}`,
+      );
+      expect(store.getSession('a')!.done).toBeNull();
+    } finally {
+      head.mockRestore();
+      status.mockRestore();
+    }
+  });
+
   it('refuses done for committed changes until they land on the base branch', async () => {
     const { store, tools } = setup();
     const { dir, git } = committedWork();
     store.insertSession(sessionRecord({ id: 'a', cwd: dir }));
-    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow(`refers_to "${dir}"`);
+    const refused = tools.call(caller, 'end_turn', report);
+    await expect(refused).rejects.toThrow(`${dir} has committed changes`);
+    await expect(refused).rejects.toThrow('waiting_for "nothing"');
+    await expect(refused).rejects.not.toThrow('refers_to');
     expect(store.getSession('a')!.done).toBeNull();
     git(dir, 'checkout', '-q', 'main');
     git(dir, 'merge', '--squash', 'feat/a');

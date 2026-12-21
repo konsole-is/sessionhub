@@ -36,7 +36,7 @@ import { gitTestEnv } from '../src/worktrees/test-repo.ts';
 import { FakeCodeHost, prRead } from './fake-code-host.ts';
 import { writeProgram } from './fake-program.ts';
 import { fakeAgent, fakeAgentCommand, fakeCodex, oneLine, sessionRecord } from './helpers.ts';
-import { waitFor } from './review-daemon.ts';
+import { fakeClaude, waitFor } from './review-daemon.ts';
 import { SUBMIT_DELAY_MS } from '../src/sessions/session-service.ts';
 
 /** Waits while the daemon reads the files of the session at the start of a turn. */
@@ -327,6 +327,120 @@ describe('daemon over its socket', () => {
   });
 
   describe('CI results in hook answers', () => {
+    /** A review starts a turn while one check has failed and the other still runs. */
+    const reviewDuringCi = async () => {
+      const host = new FakeCodeHost();
+      await restartDaemon(undefined, { hosts: new HostRegistry([host]) });
+      const config = await client.request('config.get', {});
+      await setConfig({
+        agents: { fake: { command: fakeClaude(home), resume: null } },
+        hosts: { github: { ...config.hosts.github, enabled: true } },
+        reviews: { ...config.reviews, autoFix: true },
+      });
+      const { session, terminal } = await startSession();
+      const env = { sessionEnv: session.id };
+      const prompt = (prompt: string) =>
+        client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt }, env));
+      const endTurn = () =>
+        client.request('mcp.call', {
+          caller: { ...env, parentPid: 0 },
+          tool: 'end_turn',
+          args: { waiting_for: 'external', waiting_on: 'CI on #5' },
+        });
+      const stop = () =>
+        client.request('hooks.event', hookEvent('Stop', { stop_hook_active: true }, env));
+      const output = () => oneLine(daemon.host.buffer(terminal.id));
+      const url = 'https://github.com/acme/widgets/pull/5';
+      daemon.store.addArtifact(session.id, { kind: 'pr', title: '#5', url });
+      const read = prRead({ body: '' });
+      read.detail.checks = [
+        { name: 'Windows', state: 'failed', url: null },
+        { name: 'concurrent-exits', state: 'running', url: null },
+      ];
+      host.answer = () => read;
+      const refresh = async () => {
+        await daemon.reviews.poll(true);
+        await daemon['autoFix'].run();
+        await daemon['ciSender'].run();
+      };
+      await prompt('Push');
+      await endTurn();
+      await stop();
+      await refresh();
+      const review = async (id: number, body: string) => {
+        read.detail.comments.push({
+          id: `IC_new_${id}`,
+          author: { login: 'erin', bot: false },
+          body,
+          createdAt: Date.now() + 1000,
+          editedAt: null,
+        });
+        await refresh();
+        await waitFor(() => output().split('got: Auto-fix')[id]?.includes(body) === true);
+        expect(daemon.sessions.get(session.id).state).toBe('waiting');
+        await prompt(`[sessionhub comment ${id}] ${body}`);
+      };
+      await review(1, 'Check the timeout.');
+      expect(output()).not.toContain('[sessionhub checks');
+      expect(daemon.reviews.ciRunning(session.id)).toBe(true);
+      const finish = async () => {
+        read.detail.checks[1]!.state = 'passed';
+        await refresh();
+        expect(daemon.store.ciResult('github:acme/widgets#5')).toBeNull();
+        await refresh();
+      };
+      return { session, review, endTurn, stop, output, finish };
+    };
+
+    it('sends the final failure when the review turn renews the wait before CI finishes', async () => {
+      const { endTurn, stop, finish, output } = await reviewDuringCi();
+      await endTurn();
+      await stop();
+      await finish();
+      await waitFor(() => output().split('got: CI results')[1]?.includes('Windows') === true);
+      expect(output()).toContain('[sessionhub checks · acme/widgets #5 · c3] 1 of 2 checks failed');
+    });
+
+    it('keeps the final failure when another review starts before the Stop answer', async () => {
+      const { session, review, endTurn, stop, finish } = await reviewDuringCi();
+      await endTurn();
+      await finish();
+      vi.spyOn(daemon['checkoutWatch'], 'check').mockImplementationOnce(async () => {
+        await review(2, 'Check the retry too.');
+        return null;
+      });
+      expect(await stop()).toBeNull();
+      expect(daemon.store.ciResult('github:acme/widgets#5')?.status).toBe('due');
+      const answer = await afterTool(session.id);
+      expect(answer?.stdout).toContain(
+        '[sessionhub checks · acme/widgets #5 · c3] 1 of 2 checks failed',
+      );
+      expect(await afterTool(session.id)).toBeNull();
+    });
+
+    it('holds the final failure until the newer Stop can answer', async () => {
+      const { review, endTurn, stop, finish } = await reviewDuringCi();
+      await endTurn();
+      await finish();
+      const first = Promise.withResolvers<null>();
+      const second = Promise.withResolvers<null>();
+      const check = vi.spyOn(daemon['checkoutWatch'], 'check').mockReturnValueOnce(first.promise);
+      const stale = stop();
+      await waitFor(() => check.mock.calls.length === 1);
+      await review(2, 'Check the retry too.');
+      await endTurn();
+      check.mockClear().mockReturnValueOnce(second.promise);
+      const current = stop();
+      await waitFor(() => check.mock.calls.length === 1);
+      first.resolve(null);
+      expect(await stale).toBeNull();
+      const sender = daemon['ciSender'];
+      await waitFor(() => !sender['running']);
+      await sender.run();
+      second.resolve(null);
+      expect((await current)?.stdout).toContain('[sessionhub checks · acme/widgets #5 · c3]');
+    });
+
     /** Makes the CI sender give `text` to each hook, and records what each hook asked for. */
     const ciNotes = (text: string | null) => {
       const asked: Array<[string, boolean]> = [];
