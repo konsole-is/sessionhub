@@ -1135,7 +1135,7 @@ describe('ClaudeAdapter', () => {
     expect(store.getSession('hosted')).toMatchObject({ state: 'idle', done });
   });
 
-  it('links pull requests that gh pr create opened, issues and Claude artifacts, once each', () => {
+  it('links the new pull request and Claude artifact once and skips the issue mentioned alongside them', () => {
     const { store, adapter } = setup();
     store.insertSession(sessionRecord({ id: 'hosted' }));
     const event = {
@@ -1155,9 +1155,96 @@ describe('ClaudeAdapter', () => {
         .sort(),
     ).toEqual([
       ['claude', 'Claude artifact'],
-      ['issue', 'app #3'],
       ['pr', 'app #7'],
     ]);
+  });
+
+  describe('issue tracking', () => {
+    const issue = (number: number) => `https://github.com/acme/app/issues/${number}`;
+
+    function session() {
+      const { store, adapter } = setup();
+      store.insertSession(sessionRecord({ id: 'hosted' }));
+      const call = (tool_name: string, tool_input: unknown, tool_response: unknown) =>
+        adapter.handle(
+          hook('PostToolUse', { tool_name, tool_input, tool_response }, { sessionEnv: 'hosted' }),
+        );
+      return {
+        call,
+        bash: (command: string, stdout: string) => call('Bash', { command }, { stdout }),
+        tracked: () => store.trackedItems().map((entry) => entry.url),
+      };
+    }
+
+    it('ignores issue links in searches, command arguments, logs and read-only API responses', () => {
+      const { call, bash, tracked } = session();
+      call('mcp__github__search_issues', {}, { issues: [{ url: issue(1) }, { url: issue(2) }] });
+      bash(`gh issue view ${issue(3)}`, 'Title');
+      bash('cat test.log', `GitHub update of ${issue(4)} failed`);
+      bash(
+        'gh api -X GET repos/acme/app/issues -f state=open',
+        JSON.stringify([{ html_url: issue(5) }]),
+      );
+      expect(tracked()).toEqual([]);
+    });
+
+    it('tracks only the new issue from gh issue create', () => {
+      const { bash, tracked } = session();
+      bash(`gh issue create --body "See ${issue(1)}"`, `Warning about ${issue(2)}\n${issue(3)}\n`);
+      expect(tracked()).toEqual([issue(3)]);
+    });
+
+    it('recognizes a successful Codex shell creation and ignores failed commands', () => {
+      const { call, tracked } = session();
+      const command = { cmd: 'gh issue create --title Fix' };
+      call('exec_command', command, { exit_code: 0, output: issue(1) });
+      call('exec_command', command, { exit_code: 1, output: issue(2) });
+      expect(tracked()).toEqual([issue(1)]);
+    });
+
+    it('tracks the issue returned by a POST to the issues endpoint, ignoring links in its body', () => {
+      const { bash, tracked } = session();
+      bash(
+        'gh api repos/acme/app/issues -f title=Fix',
+        JSON.stringify({
+          html_url: issue(6),
+          body: issue(7),
+        }),
+      );
+      bash('gh api -X POST /repos/acme/app/issues --input issue.json --jq .html_url', issue(8));
+      bash('gh api -X POST repos/acme/app/issues/8/comments -f body=Hi', issue(9));
+      expect(tracked()).toEqual([issue(6), issue(8)]);
+    });
+
+    it('tracks only the returned issue from GitHub creation tools', () => {
+      const { call, tracked } = session();
+      call('mcp__github__create_issue', { body: issue(1) }, [
+        { type: 'text', text: JSON.stringify({ html_url: issue(2), body: issue(1) }) },
+      ]);
+      call(
+        'mcp__codex_apps__github_create_issue',
+        {},
+        { structuredContent: { url: issue(3), body: issue(1) } },
+      );
+      call('mcp__github__issue_write', { method: 'create' }, { url: issue(4) });
+      call('mcp__github__issue_write', { method: 'update' }, { url: issue(5) });
+      expect(tracked()).toEqual([issue(2), issue(3), issue(4)]);
+    });
+
+    it('ignores errors and ambiguous output from issue creation', () => {
+      const { call, bash, tracked } = session();
+      bash('gh issue create --title Fix', `Already exists at ${issue(1)}`);
+      bash('gh issue list && gh issue create --title Fix', `${issue(2)}\n${issue(3)}`);
+      call('mcp__github__create_issue', {}, { isError: true, content: [{ text: issue(4) }] });
+      expect(tracked()).toEqual([]);
+    });
+
+    it('does not attribute a previous issue query to a creation with no result', () => {
+      const { bash, tracked } = session();
+      bash('gh issue view 1 --json url --jq .url; gh issue create --title Fix', issue(1));
+      bash('cd app && gh issue create --title Fix', issue(2));
+      expect(tracked()).toEqual([issue(2)]);
+    });
   });
 
   it('does not add a pull request as an artifact of a review session', () => {

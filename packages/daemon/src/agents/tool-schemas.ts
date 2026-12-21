@@ -423,7 +423,7 @@ export const toolDescriptions: Record<ToolName, string> = {
   link_tests: 'Link a test file to the code it covers, with one line per new test.',
   report_coverage: 'Give sessionhub a coverage report from the full test suite.',
   add_artifact:
-    'List a pull request, issue, document, preview or other result in the overview. Register each missing preview URL or file you invite the owner to try. To request review now, follow with show_artifacts.',
+    'Register a result of this session. Use kind "pr" or "issue" with a title and full URL to track a new or existing item in the Repositories side panel and Git tab of a regular session. Skip links you only read for context. Register each document and each missing preview URL or file you invite the owner to try. To request review now, follow with show_artifacts.',
   show_artifacts:
     'Open the artifact list and highlight the items you ask the owner to review now, including previews to try or compare. Register any missing URLs or files with add_artifact first. Before ending the turn, call show_artifacts once for the whole set, starting point first, with a short note on what to check. For more than ten items, show ten at a time and wait for a reply between groups. Skip incidental links and work that can wait. The request stays visible until the owner marks it as read or a new call replaces it.',
   reply_to_comment: 'Answer a comment that starts with [sessionhub comment N ...].',
@@ -450,7 +450,7 @@ export const serverInstructions = [
   `- For [sessionhub comment N ...], N is the comment id. ${PRIVATE_COMMENT_RULE} For a positive id, handle the review comment and answer with reply_to_comment. When review feedback needs the decision of the owner, call ask_owner instead.`,
   '- A message that starts with [sessionhub message from session ...] comes from your parent or child session. Do the work it asks for. When it waits for an answer, answer with send_to_session.',
   '- Only in a review session, propose review comments with propose_review_comments, and only when the owner asks for them.',
-  '- Call add_artifact for each pull request or issue you open and each document you write for the owner. When you invite the owner to try, inspect, compare or review previews now, register each missing preview URL or file with add_artifact.',
+  '- Call add_artifact for each pull request or issue you create. To track an existing one, use the same tool with kind "pr" or "issue", its title and full URL. Skip links you only read for context. Also register each document you write for the owner and each missing preview URL or file you invite them to try, inspect, compare or review.',
   '- Registration and links in chat or phase details do not request review. For review now, including previews or a plan to approve, call show_artifacts once before ending the turn with the whole set, starting point first, and a short note on what to check. For more than ten items, show ten at a time and wait for a reply between groups. Skip incidental links and work that can wait.',
   `- When read_status shows a project, follow the ${PROJECT_SKILL_NAME} skill, or without skills: ${PROJECT_RULE}`,
   '- When you know what the session is about, call name_session once with a short title for its task. It keeps a title that the owner chose.',
