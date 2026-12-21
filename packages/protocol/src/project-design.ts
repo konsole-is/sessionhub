@@ -170,6 +170,8 @@ export interface FocusedChange {
 export interface StepContext {
   position: number;
   phaseId?: string;
+  phaseTitle?: string;
+  phaseReason?: string;
   links: DesignLinks;
   sources?: FocusedChange['links'];
 }

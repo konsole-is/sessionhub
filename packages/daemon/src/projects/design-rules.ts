@@ -452,6 +452,7 @@ function addComment(
     const previous = target.before.phases.find((phase) => phase.id === editId);
     const next = target.after.phases.find((phase) => phase.id === editId);
     if (
+      !(editId === 'summary' && target.before.summary !== target.after.summary) &&
       !target.after.sections.some((section) => section.id === editId) &&
       !editedStepIds(target.proposal).has(editId) &&
       isDeepStrictEqual(previous, next)

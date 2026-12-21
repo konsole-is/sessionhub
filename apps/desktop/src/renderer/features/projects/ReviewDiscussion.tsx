@@ -177,6 +177,7 @@ export function Discussion({
 
 function commentTargets(revision: DecisionRevision) {
   const targets = new Map(revision.after.sections.map((section) => [section.id, section.title]));
+  if (revision.before.summary !== revision.after.summary) targets.set('summary', 'Project summary');
   const steps = [...revision.after.steps, ...revision.before.steps];
   const changed = revision.proposal.plan.flatMap((change) => {
     if (change.kind === 'summary') return [];

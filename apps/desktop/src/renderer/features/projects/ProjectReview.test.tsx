@@ -136,23 +136,36 @@ describe('Project review', () => {
     expect(screen.queryByText('Applies to linked work')).not.toBeInTheDocument();
   });
 
-  it('shows a change from project-wide to linked work even when section flags stay the same', async () => {
-    const original: ProjectDecision = {
-      ...pending,
-      id: '001',
-      status: 'accepted',
-      proposal: { ...pending.proposal, title: 'Original format', global: true },
-    };
-    const replacement = { ...pending, proposal: { ...pending.proposal, replaces: '001' } };
-    await open({
-      'projects.get': () =>
-        projectView({
-          steps: [step],
-          design: { ...before, decisions: [original, replacement], files: [file] },
-        }),
-    });
-    expect(screen.getByText('Decision 001 · Project-wide → Linked work only')).toBeVisible();
-  });
+  it.each([true, false])(
+    'distinguishes a narrower decision from section scope (global %s)',
+    async (global) => {
+      const original: ProjectDecision = {
+        ...pending,
+        id: '001',
+        status: 'accepted',
+        proposal: { ...pending.proposal, title: 'Original format', global: true },
+      };
+      const replacement = {
+        ...pending,
+        proposal: { ...pending.proposal, replaces: '001' },
+        before: { ...before, sections: [{ ...section, global }] },
+        after: { ...pending.after, sections: [{ ...next, global }] },
+      };
+      await open({
+        'projects.get': () =>
+          projectView({
+            steps: [step],
+            design: { ...before, decisions: [original, replacement], files: [file] },
+          }),
+      });
+      expect(
+        screen.getByText(
+          'Replaces project-wide decision 001. This decision applies to linked work.',
+        ),
+      ).toBeVisible();
+      expect(Boolean(screen.queryByText('This section remains project-wide.'))).toBe(global);
+    },
+  );
 
   it('shows a requirement from a project-wide decision on unlinked work', async () => {
     const accepted: ProjectDecision = {
@@ -220,6 +233,29 @@ describe('Project review', () => {
     expect(screen.getByText('Prepare for release').closest('[data-sign]')).toHaveAttribute(
       'data-sign',
       '-',
+    );
+  });
+
+  it('can attach a comment to the summary when a decision also changes a section', async () => {
+    const { user, request } = await open(
+      { 'projects.review': () => null },
+      {
+        ...pending,
+        proposal: { ...pending.proposal, plan: [{ kind: 'summary', text: 'Exports' }] },
+        after: { ...pending.after, summary: 'Exports' },
+      },
+    );
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'Comment on' }),
+      'Project summary',
+    );
+    await user.type(screen.getByRole('textbox', { name: 'Discussion comment' }), 'Mention backups');
+    await user.click(button('Comment'));
+    expect(request).toHaveBeenCalledWith(
+      'projects.review',
+      expect.objectContaining({
+        command: expect.objectContaining({ kind: 'comment', editId: 'summary' }),
+      }),
     );
   });
 

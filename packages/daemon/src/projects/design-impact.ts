@@ -40,7 +40,13 @@ function context(snapshot: ReviewSnapshot) {
           reason: phase.reason ?? '',
           links: inherited,
         });
-      const details = { position: index + 1, phaseId: phase?.id, links: dependencies };
+      const details = {
+        position: index + 1,
+        phaseId: phase?.id,
+        phaseTitle: phase?.title,
+        phaseReason: phase?.reason,
+        links: dependencies,
+      };
       return [step.id, { step, phase, sources, details }] as const;
     }),
   );

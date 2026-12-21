@@ -98,7 +98,11 @@ export const designTools = {
     revision,
     text: markdown,
     reply_to: id.optional(),
-    edit_id: id.optional(),
+    edit_id: id
+      .optional()
+      .describe(
+        'ID of a changed section, phase or step, or "summary" for an edited project summary.',
+      ),
   }),
   share_project_file: z.strictObject({
     path: z.string().min(1).max(4096),

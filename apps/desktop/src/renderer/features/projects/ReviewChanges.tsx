@@ -270,6 +270,9 @@ export function ReviewChanges({
                   : 'Project-wide flag removed from this section'}
               </p>
             )}
+            {old?.global && section.global && !proposal.global && (
+              <p>This section remains project-wide.</p>
+            )}
             <Diff before={old?.body ?? ''} after={section.body} />
             {old?.notes !== section.notes && (
               <>

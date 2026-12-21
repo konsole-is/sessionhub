@@ -923,6 +923,31 @@ it.each([
   },
 );
 
+it('includes both phase names when a phase without dependencies is renamed', () => {
+  const phases = published().design.phases;
+  phases[1]!.title = 'Reference';
+  const draft = pending({ phases, sections: [] });
+  const { alerts } = applyDesignCommand(view, draft.design, accept, owner);
+  expect(alerts.upgrade!.steps[0]).toMatchObject({
+    beforeContext: { phaseTitle: 'Docs' },
+    afterContext: { phaseTitle: 'Reference' },
+  });
+});
+
+it('accepts a summary comment only for a revision that changes the summary', () => {
+  const comment = {
+    kind: 'comment',
+    decisionId: '001',
+    revision: 1,
+    text: 'Explain upgrades',
+    editId: 'summary',
+  } as const;
+  expect(() => applyDesignCommand(view, pending().design, comment, author)).toThrow(/Unknown edit/);
+  const { design } = pending({ plan: [{ kind: 'summary', text: 'Upgrade caches' }] });
+  const result = applyDesignCommand(view, design, comment, author);
+  expect(result.design.decisions[0]?.comments[0]?.editId).toBe('summary');
+});
+
 it('comments may point to a changed phase but not an unrelated step in the same snapshot', () => {
   const { design, apiId } = published();
   const phases = structuredClone(design.phases);
