@@ -1,3 +1,5 @@
+import { parseArgs } from 'node:util';
+import { bashCommands } from '@sessionhub/protocol';
 import { hostLinks, parseItemLink, pullRequestUrlsIn } from '../hosts/links.ts';
 
 type ItemKind = 'pr' | 'issue';
@@ -63,73 +65,92 @@ function createdUrlIn(value: unknown, kind: ItemKind, depth = 0): string | null 
   return createdUrlIn(fields.structuredContent ?? fields.content ?? fields.stdout, kind, depth + 1);
 }
 
-function postedItem(segment: string): ItemKind | null {
-  if (!/^\s*(?:\w+=\S*\s+)*gh\s+api\b/.test(segment)) return null;
-  const endpoint = segment.match(/\brepos\/[\w.-]+\/[\w.-]+\/(pulls|issues)\/?(?=['"\s]|$)/)?.[1];
-  if (!endpoint) return null;
-  const method = segment.match(/(?:-X|--method)[\s=]*['"]?(\w+)/i)?.[1];
+function apiCreation(args: string[]) {
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args,
+      allowPositionals: true,
+      options: {
+        method: { type: 'string', short: 'X' },
+        field: { type: 'string', short: 'F' },
+        'raw-field': { type: 'string', short: 'f' },
+        input: { type: 'string' },
+        jq: { type: 'string', short: 'q' },
+        header: { type: 'string', short: 'H' },
+        hostname: { type: 'string' },
+        cache: { type: 'string' },
+        preview: { type: 'string', short: 'p' },
+        include: { type: 'boolean', short: 'i' },
+        verbose: { type: 'boolean' },
+      },
+    });
+  } catch {
+    return null;
+  }
+  const { values, positionals } = parsed;
+  if (positionals.length !== 1 || (values.jq && values.jq !== '.html_url')) return null;
   // gh api sends a POST when the command gives fields, unless it names another method.
-  const posts = method
-    ? method.toUpperCase() === 'POST'
-    : /\s(?:-f|-F|--field|--raw-field|--input)\b/.test(segment);
-  if (!posts) return null;
-  return endpoint === 'pulls' ? 'pr' : 'issue';
+  const fields = values.field ?? values['raw-field'] ?? values.input;
+  if (values.method ? values.method.toUpperCase() !== 'POST' : !fields) return null;
+  const path = positionals[0]!.match(
+    /^\/?repos\/(?:[\w.-]+|\{owner\})\/(?:[\w.-]+|\{repo\})\/(pulls|issues)\/?$/,
+  );
+  if (!path) return null;
+  return path[1] === 'pulls' ? 'post-pr' : 'post-issue';
 }
 
-function shellSegments(command: string): string[] {
-  return command
+function operation(words: string[]) {
+  let i = 0;
+  while (/^\w+=/.test(words[i] ?? '')) i++;
+  const program = words[i++];
+  if (program === 'cd' || (program === 'set' && words[i]?.startsWith('-'))) return 'setup';
+  if (program === 'jq' && ['-r .html_url', '.html_url'].includes(words.slice(i).join(' ')))
+    return 'html-url';
+  if (program !== 'gh') return null;
+  const skipRepo = () => {
+    if (words[i] === '-R' || words[i] === '--repo') i += 2;
+    else if (/^(?:-R.+|--repo=)/.test(words[i] ?? '')) i++;
+  };
+  skipRepo();
+  const verb = words[i++];
+  if (verb === 'api') return apiCreation(words.slice(i));
+  skipRepo();
+  return (verb === 'pr' || verb === 'issue') && words[i] === 'create' ? verb : null;
+}
+
+function shellUrls(command: string, response: unknown, stdout: unknown) {
+  const script = command
     .replace(/<<-?[ \t]*['"]?(\w+)['"]?([^\n]*)\n[\s\S]*?^\t*\1[ \t]*$/gm, '$2')
-    .replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, (value) => value.replace(/[;|&\n]/g, ' '))
-    .split(/\|\||&&|[;|\n]/)
-    .map((segment) => segment.trim())
-    .filter(Boolean);
-}
-
-const createPr = /^(?:\w+=\S*\s+)*gh\s+pr\s+create\b/;
-const createIssue = /^(?:\w+=\S*\s+)*gh\s+issue\s+create\b/;
-
-function shellPullRequest(segments: string[], text: string, response: unknown): string | null {
-  const index = segments.findIndex((segment) => createPr.test(segment));
-  if (index === -1)
-    return segments.some((segment) => postedItem(segment) === 'pr')
-      ? createdUrlIn(response, 'pr')
-      : null;
+    .replace(/^[ \t]*cat[ \t]*>[^;|&\n]+/gm, '');
+  const actions = bashCommands(script).map(operation);
+  const urls: (string | null)[] = [];
+  const text = typeof stdout === 'string' ? stdout : flattenToText(response);
   // gh prints the new URL on its own line.
-  const bare =
-    index === 0 &&
-    text
-      .split('\n')
-      .map((line) => line.trim())
-      .find((line) => bareLink(line, 'pr'));
-  if (bare) return bare;
-  const urls = new Set(pullRequestUrlsIn(text));
-  return urls.size === 1 ? [...urls][0]! : null;
-}
+  const lines = text.split('\n').map((line) => line.trim());
+  const pr = actions.indexOf('pr');
+  if (pr !== -1) {
+    const bare = pr === 0 && lines.find((line) => bareLink(line, 'pr'));
+    if (bare) urls.push(bare);
+    else {
+      const links = new Set(pullRequestUrlsIn(text));
+      if (links.size === 1) urls.push(...links);
+    }
+  } else if (actions.includes('post-pr')) urls.push(createdUrlIn(response, 'pr'));
 
-function shellIssue(segments: string[], text: string, response: unknown): string | null {
   // Hooks give us one output for the whole command. A query can print a valid
   // issue URL even when creation fails.
-  const commands = segments.filter(
-    (segment) => !/^(?:cd\s+|set\s+-|cat\s*>)/.test(segment) && !createPr.test(segment),
-  );
-  const [first, filter] = commands;
-  if (!first || commands.length > 2) return null;
-  if (createIssue.test(first)) {
-    if (filter) return null;
-    const urls = text
-      .split('\n')
-      .map((line) => line.trim())
-      .filter((line) => bareLink(line, 'issue'));
-    return urls.length === 1 ? urls[0]! : null;
+  const remaining = actions.filter((action) => action !== 'setup' && action !== 'pr');
+  if (remaining.length && remaining.every((action) => action === 'issue')) {
+    const issues = lines.filter((line) => bareLink(line, 'issue'));
+    if (issues.length === remaining.length) urls.push(...issues);
+  } else if (
+    remaining[0] === 'post-issue' &&
+    (remaining.length === 1 || (remaining.length === 2 && remaining[1] === 'html-url'))
+  ) {
+    urls.push(createdUrlIn(response, 'issue'));
   }
-  if (postedItem(first) !== 'issue') return null;
-  if (filter && !/^jq\s+(?:-r\s+)?['"]?\.html_url['"]?$/.test(filter)) return null;
-  if (
-    /\s(?:--template|-t|--jq|-q)\b/.test(first) &&
-    !/\s(?:--jq|-q)[=\s]+['"]?\.html_url['"]?(?:\s|$)/.test(first)
-  )
-    return null;
-  return createdUrlIn(response, 'issue');
+  return urls;
 }
 
 /** Items opened by the call, excluding results we cannot attribute to creation. */
@@ -150,11 +171,8 @@ export function createdItems(
   const command = tool === 'Bash' ? args?.command : tool === 'exec_command' ? args?.cmd : undefined;
   const urls: (string | null)[] = [];
   if (typeof command === 'string') {
-    if (!/\bgh\s+(?:api|pr|issue)\b/.test(command)) return [];
-    const segments = shellSegments(command);
-    const output = result?.output ?? response;
-    const text = typeof result?.stdout === 'string' ? result.stdout : flattenToText(output);
-    urls.push(shellPullRequest(segments, text, output), shellIssue(segments, text, output));
+    if (!/\bgh\s/.test(command)) return [];
+    urls.push(...shellUrls(command, result?.output ?? response, result?.stdout));
   } else if (/^mcp__.+__create_pull_request$/.test(tool ?? '')) {
     urls.push(createdUrlIn(response, 'pr'));
   } else if (

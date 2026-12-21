@@ -187,12 +187,26 @@ function shellWord(line: string, start: number, shell: string) {
   return { word, end: i };
 }
 
+/** Arguments of simple Bash commands, without redirects or expansion. Omit heredoc bodies first. */
+export function bashCommands(command: string): string[][] {
+  const commands: string[][] = [];
+  let start = 0;
+  while (start < command.length) {
+    const { words, stop } = shellWords(command, 'bash', undefined, start);
+    if (words.length) commands.push(words);
+    const end = command[stop] === '#' ? command.indexOf('\n', stop) : stop;
+    if (end === -1) break;
+    start = end + 1;
+  }
+  return commands;
+}
+
 /** Shell words without redirects. After the executable, `--` ends the options. */
-function shellWords(command: string, shell: string, argumentsAt?: number) {
+function shellWords(command: string, shell: string, argumentsAt?: number, start?: number) {
   const words: string[] = [];
   const spans: Span[] = [];
   let target = false;
-  let i = argumentsAt ?? /^[ \t\n]*/.exec(command)![0].length;
+  let i = argumentsAt ?? start ?? /^[ \t\n]*/.exec(command)![0].length;
   let insertion = i;
   while (i < command.length) {
     const char = command[i]!;
@@ -225,7 +239,7 @@ function shellWords(command: string, shell: string, argumentsAt?: number) {
     insertion = end;
     target = false;
   }
-  return { words, spans, end: insertion };
+  return { words, spans, end: insertion, stop: i };
 }
 
 function agentCommand(command: string, agent: string, variable: string, shell: string) {

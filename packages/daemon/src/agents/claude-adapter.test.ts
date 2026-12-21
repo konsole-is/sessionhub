@@ -1274,6 +1274,36 @@ describe('ClaudeAdapter', () => {
       bash(`${post} | jq -r .html_url`, issue(2));
       expect(tracked()).toEqual([issue(2)]);
     });
+
+    it('recognizes continued commands and repository options', () => {
+      const { bash, tracked } = session();
+      bash('gh issue create \\\n  --title Fix \\\n  --body text', issue(1));
+      bash('gh -R acme/app issue create -t Fix -b text', issue(2));
+      bash(
+        'gh api repos/{owner}/{repo}/issues -f title=Fix',
+        JSON.stringify({ html_url: issue(3) }),
+      );
+      expect(tracked()).toEqual([issue(1), issue(2), issue(3)]);
+    });
+
+    it('keeps API endpoints and methods separate from field values', () => {
+      const { bash, tracked } = session();
+      bash(
+        "gh api repos/acme/app/issues/77/comments -f body='Try GET /repos/acme/app/issues'",
+        JSON.stringify({ html_url: issue(77) + '#issuecomment-1' }),
+      );
+      bash(
+        "gh api repos/acme/app/issues -f title='Try -X GET here'",
+        JSON.stringify({ html_url: issue(2) }),
+      );
+      expect(tracked()).toEqual([issue(2)]);
+    });
+
+    it('tracks both issue URLs when a shell call creates two issues', () => {
+      const { bash, tracked } = session();
+      bash('gh issue create -t A -b x && gh issue create -t B -b y', `${issue(1)}\n${issue(2)}`);
+      expect(tracked()).toEqual([issue(1), issue(2)]);
+    });
   });
 
   it('does not add a pull request as an artifact of a review session', () => {

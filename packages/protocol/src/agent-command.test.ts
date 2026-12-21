@@ -1,5 +1,15 @@
 import { expect, it } from 'vitest';
-import { addAgentArguments, claudeCommand, codexCommand } from './agent-command.ts';
+import { addAgentArguments, bashCommands, claudeCommand, codexCommand } from './agent-command.ts';
+
+it('keeps shell separators in arguments and skips comments between commands', () => {
+  expect(
+    bashCommands("echo 'a;b' && gh api \\\n  -f 'title=x | y' # ignore; this\ncd app"),
+  ).toEqual([
+    ['echo', 'a;b'],
+    ['gh', 'api', '-f', 'title=x | y'],
+    ['cd', 'app'],
+  ]);
+});
 
 it('reads an escaped space in an assigned Codex home', () => {
   expect(codexCommand('CODEX_HOME=/tmp/work\\ profile codex')).toEqual({
