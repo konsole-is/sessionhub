@@ -20,6 +20,8 @@ import { emptyProjectDesign, type ProjectDecision, type ProjectView } from '@ses
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as regular from '../fs/regular-file.ts';
 import { windowsLacks } from '../../../../test/platform.ts';
+import { memoryStore } from '../../test/helpers.ts';
+import { ProjectMirror } from './project-mirror.ts';
 import { ProjectFiles } from './project-files.ts';
 
 const author = { memberId: 'owner', sessionId: 'session', at: 1 };
@@ -295,6 +297,29 @@ describe('ProjectFiles', () => {
       .map((name) => join(project, name, 'unlisted.md'))
       .find(existsSync);
     expect(readFileSync(saved!, 'utf8')).toBe('An unsaved draft');
+  });
+
+  it('reports a partial directory until every repair batch has run', async () => {
+    const store = memoryStore();
+    const design = emptyProjectDesign();
+    const project = { ...view, sessionIds: [], steps: [], design };
+    const mirror = new ProjectMirror(state, store, () => project);
+    try {
+      for (let version = 1; version <= 40; version++)
+        design.files.push(await files.snapshot('p', source, [workspace], { ...metadata, version }));
+      store.saveProjectState(project, () => 1);
+      mirror.schedule('p');
+      await vi.waitFor(() => expect(mirror.searchLocation('p')).toHaveProperty('directory'));
+      expect(mirror.searchLocation('p')).toEqual({
+        directory: current,
+        directory_status: 'partial',
+      });
+      mirror.schedule('p');
+      await vi.waitFor(() => expect(mirror.searchLocation('p')).toEqual({ directory: current }));
+    } finally {
+      await mirror.stop();
+      store.db.close();
+    }
   });
 
   it('makes the latest share searchable while rotating through old files', async () => {

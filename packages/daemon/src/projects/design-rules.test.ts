@@ -914,6 +914,56 @@ it('warns broad dependants of a replacement chain even when the intermediate dec
 });
 
 describe('reviewing plan dependencies', () => {
+  it('checks amendments when a direct edit broadens a decision inherited from the phase', () => {
+    const { design, proposal } = pending();
+    const first = applyDesignCommand(view, design, accept, owner).design;
+    const phases = structuredClone(first.phases);
+    phases[1]!.links.decisionIds = ['001'];
+    const withPhase = applyDesignCommand(
+      view,
+      first,
+      { kind: 'propose', proposal: { ...proposal, sections: [], phases } },
+      author,
+    );
+    const linked = applyDesignCommand(
+      view,
+      withPhase.design,
+      { ...accept, decisionId: '002' },
+      owner,
+    ).design;
+    const previous = linked.links.find((l) => l.stepId === '2')!;
+    const expand = {
+      ...proposal,
+      sections: [],
+      links: [{ ...previous, links: { ...previous.links, sectionIds: [] } }],
+    };
+    const draft = applyDesignCommand(view, linked, { kind: 'propose', proposal: expand }, author);
+    const amendment = applyDesignCommand(
+      view,
+      draft.design,
+      {
+        kind: 'propose',
+        proposal: {
+          ...proposal,
+          amends: '001',
+          sections: [{ ...proposal.sections[1]!, baseRevision: 2, body: 'Paused' }],
+        },
+      },
+      author,
+    );
+    const updated = applyDesignCommand(
+      view,
+      amendment.design,
+      { ...accept, decisionId: '004' },
+      owner,
+    ).design;
+    const reader = new DesignReader({ ...view, design: updated });
+    expect(reader.step('2').decisions.map((d) => d.id)).not.toContain('004');
+    expect(() =>
+      applyDesignCommand(view, updated, { ...accept, decisionId: '003' }, owner),
+    ).toThrow(/Linked decisions/);
+  });
+
   it('keeps unrelated amendments out of a section-specific decision link', () => {
     const { design, proposal, apiId } = pending();
     const accepted = applyDesignCommand(view, design, accept, owner).design;

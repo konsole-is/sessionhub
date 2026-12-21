@@ -107,7 +107,7 @@ export function ProjectPlan({
                 moveUp={
                   index === 0
                     ? undefined
-                    : phase && position === 1 && index > 1
+                    : phase && position === 1
                       ? { kind: 'move', stepId: rows[0]!.step.id, after: step.id }
                       : { kind: 'move', stepId: step.id, after: steps[index - 2]?.id ?? null }
                 }

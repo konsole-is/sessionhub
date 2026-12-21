@@ -160,26 +160,29 @@ describe('ProjectPlan', () => {
     expect(onChange).toHaveBeenCalledWith([{ kind: 'remove', stepId: 'b' }]);
   });
 
-  it('moves the second step up without crossing the phase boundary', async () => {
-    const links = { sectionIds: [], decisionIds: [], files: [] };
-    const user = userEvent.setup();
-    const onChange = vi.fn(async () => true);
-    render(
-      <ProjectPlan
-        phases={[
-          { id: 'api', title: 'Define API', stepIds: ['a'], links },
-          { id: 'build', title: 'Implement', stepIds: ['b', 'c', 'd'], links },
-        ]}
-        steps={steps}
-        sessions={sessions}
-        onOpenSession={vi.fn()}
-        onChange={onChange}
-      />,
-    );
-    await user.click(screen.getByRole('button', { name: 'Step actions for "Export button"' }));
-    await user.click(screen.getByRole('button', { name: 'Move "Export button" up' }));
-    expect(onChange).toHaveBeenCalledWith([{ kind: 'move', stepId: 'b', after: 'c' }]);
-  });
+  it.each([true, false])(
+    'moves the second step up without crossing the phase boundary (empty first phase %s)',
+    async (empty) => {
+      const links = { sectionIds: [], decisionIds: [], files: [] };
+      const user = userEvent.setup();
+      const onChange = vi.fn(async () => true);
+      render(
+        <ProjectPlan
+          phases={[
+            { id: 'api', title: 'Define API', stepIds: empty ? [] : ['a'], links },
+            { id: 'build', title: 'Implement', stepIds: ['b', 'c', 'd'], links },
+          ]}
+          steps={empty ? steps.slice(1) : steps}
+          sessions={sessions}
+          onOpenSession={vi.fn()}
+          onChange={onChange}
+        />,
+      );
+      await user.click(screen.getByRole('button', { name: 'Step actions for "Export button"' }));
+      await user.click(screen.getByRole('button', { name: 'Move "Export button" up' }));
+      expect(onChange).toHaveBeenCalledWith([{ kind: 'move', stepId: 'b', after: 'c' }]);
+    },
+  );
 
   it('moves a step up after the step two above it, and the second step to the top', async () => {
     const { onChange, user } = show();

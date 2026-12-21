@@ -269,13 +269,19 @@ function reviewedDependencies(
       .map((d) => d.id);
     if (ids.length) choices.set(key, ids);
   }
-  function direct(snapshot: ReviewSnapshot) {
-    return snapshot.links.map(({ stepId, links }) => {
-      const phase = snapshot.phases.find((p) => p.stepIds.includes(stepId));
-      return {
-        stepId,
-        links: { ...links, sectionIds: [...links.sectionIds, ...(phase?.links.sectionIds ?? [])] },
+  function effective(snapshot: ReviewSnapshot) {
+    const inherited = new Map(
+      snapshot.phases.flatMap((phase) => phase.stepIds.map((id) => [id, phase.links] as const)),
+    );
+    const direct = new Map(snapshot.links.map((link) => [link.stepId, link.links]));
+    return snapshot.steps.map(({ id: stepId }) => {
+      const sources = [direct.get(stepId), inherited.get(stepId)];
+      const links: DesignLinks = {
+        sectionIds: [...new Set(sources.flatMap((source) => source?.sectionIds ?? []))],
+        decisionIds: [...new Set(sources.flatMap((source) => source?.decisionIds ?? []))],
+        files: sources.flatMap((source) => source?.files ?? []),
       };
+      return { stepId, links };
     });
   }
   function collect(links: DesignLinks, previous?: DesignLinks) {
@@ -300,9 +306,9 @@ function reviewedDependencies(
         );
     }
   }
-  const previousSteps = direct(before);
+  const previousSteps = effective(before);
   const priorLinks = new Map(previousSteps.map((link) => [link.stepId, link.links]));
-  for (const { stepId, links } of direct(after)) {
+  for (const { stepId, links } of effective(after)) {
     collect(links, priorLinks.get(stepId));
     priorLinks.delete(stepId);
   }
