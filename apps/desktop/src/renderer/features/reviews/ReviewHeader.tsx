@@ -57,6 +57,7 @@ export function ReviewHeader({ view }: { view: ReviewView }) {
   const files = view.workspace.diff.length;
 
   const send = () => {
+    const sent = seenProposal;
     setSubmitError(null);
     void submit
       .run(async () => {
@@ -81,6 +82,8 @@ export function ReviewHeader({ view }: { view: ReviewView }) {
         setBody('');
         setFromProposal(false);
         setEdited(false);
+        // A proposal that arrived during the Submit fills the box again.
+        setSeenProposal((seen) => (seen === sent ? seen : null));
       });
   };
 

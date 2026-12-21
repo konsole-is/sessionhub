@@ -167,6 +167,37 @@ describe('ReviewView header', () => {
     });
   });
 
+  it('fills the box with a proposal that arrived while a Submit went out', async () => {
+    let finish!: (value: { submitted: number }) => void;
+    bridge(reviewView(proposal('Two concerns.', 1)), {
+      'reviews.submit': () => new Promise((resolve) => (finish = resolve)),
+    });
+    const { client } = show();
+    const text = await screen.findByRole('textbox', { name: 'Review text' });
+    await waitFor(() => expect(text).toHaveValue('Two concerns.'));
+    await userEvent.setup().click(screen.getByRole('button', { name: /^Submit review/ }));
+    bridge(reviewView(proposal('One concern left.', 2)), {
+      'reviews.submit': () => ({ submitted: 0 }),
+    });
+    await client.invalidateQueries();
+    await waitFor(() => expect(text).toHaveValue('One concern left.'));
+    finish({ submitted: 0 });
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Verdict' })).toBeEnabled());
+    expect(text).toHaveValue('One concern left.');
+    expect(screen.getByRole('combobox', { name: 'Verdict' })).toHaveValue('request_changes');
+  });
+
+  it('empties the box after a Submit of the proposal that it holds', async () => {
+    bridge(reviewView(proposal('Two concerns.', 1)), {
+      'reviews.submit': () => ({ submitted: 0 }),
+    });
+    show();
+    const text = await screen.findByRole('textbox', { name: 'Review text' });
+    await waitFor(() => expect(text).toHaveValue('Two concerns.'));
+    await userEvent.setup().click(screen.getByRole('button', { name: /^Submit review/ }));
+    await waitFor(() => expect(text).toHaveValue(''));
+  });
+
   it('replaces an untouched proposal with a newer one', async () => {
     bridge(reviewView(proposal('Two concerns.', 1)));
     const { client } = show();
