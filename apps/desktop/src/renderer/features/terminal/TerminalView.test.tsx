@@ -42,6 +42,8 @@ vi.mock('@xterm/xterm', () => ({
           return agentScreen.rows.length;
         },
         viewportY: 0,
+        baseY: 0,
+        cursorY: 0,
         getLine: (y: number) => ({
           translateToString: () => agentScreen.rows[y],
           getCell: () => ({ isBgDefault: () => true }),
@@ -54,12 +56,24 @@ vi.mock('@xterm/xterm', () => ({
     get rows() {
       return agentScreen.rows.length;
     }
-    onWriteParsed() {
+    parsed = () => {};
+    onWriteParsed(listener: () => void) {
+      this.parsed = listener;
       return { dispose() {} };
+    }
+    rendered = () => {};
+    onRender(listener: () => void) {
+      this.rendered = listener;
     }
     loadAddon() {}
     textarea: HTMLTextAreaElement | null = null;
+    rowsElement = document.createElement('div');
     open(element: HTMLElement) {
+      const screen = document.createElement('div');
+      screen.className = 'xterm-screen';
+      this.rowsElement.className = 'xterm-rows';
+      screen.append(this.rowsElement);
+      element.append(screen);
       this.textarea = document.createElement('textarea');
       this.textarea.className = 'xterm-helper-textarea';
       element.append(this.textarea);
@@ -76,7 +90,17 @@ vi.mock('@xterm/xterm', () => ({
     hasSelection() {
       return false;
     }
-    write() {}
+    write() {
+      this.parsed();
+      // A hidden terminal can parse its saved output before xterm creates the rows.
+      this.rowsElement.replaceChildren();
+      for (const text of agentScreen.rows) {
+        const row = document.createElement('div');
+        row.textContent = text;
+        this.rowsElement.append(row);
+      }
+      this.rendered();
+    }
     dispose() {}
   },
 }));
@@ -218,12 +242,53 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(1000);
 });
 afterEach(() => {
+  agentScreen.rows = [];
   agentScreen.type = 'alternate';
   agentScreen.scrollToLine.mockClear();
   agentScreen.scrollToBottom.mockClear();
   vi.restoreAllMocks();
   localStorage.clear();
 });
+
+it('keeps a short Claude conversation at the bottom without moving the shell', async () => {
+  agentScreen.type = 'normal';
+  agentScreen.rows = ['❯\u00a0', 'footer', '', ''];
+  setup(1);
+  const shell = await screen.findByRole('group', { name: 'Shells' });
+  const terminal = (region: HTMLElement) => region.querySelector<HTMLElement>('.xterm-screen')!;
+  await waitFor(() => expect(terminal(agentRegion()).style.translate).toBe('0px 50%'));
+  expect(terminal(shell).style.translate).toBe('');
+});
+
+it.each([
+  ['  ◐ medium · /effort', ''],
+  ['  ❯ /help', '/hel'],
+])('keeps "%s" with the fixed Claude prompt on the alternate screen', async (footer, draft) => {
+  agentScreen.rows = ['Welcome', '', '', '', footer, '────', `❯\u00a0${draft}`, '────'];
+  setup(0);
+  const welcome = await screen.findByText('Welcome');
+  const display = welcome.closest<HTMLElement>('.xterm-screen')!;
+  await waitFor(() => expect(display.style.getPropertyValue('--claude-gap')).toBe('25%'));
+  expect(screen.getByText(footer.trim())).toHaveAttribute('data-claude-footer');
+});
+
+it.each(['removed', 'codex'])(
+  'uses the running Claude command for the %s profile',
+  async (profile) => {
+    agentScreen.rows = ['Welcome', '', '', '', '────', '❯\u00a0', '────'];
+    installBridge({
+      'config.get': () => defaultConfig(),
+      'terminals.list': () => [terminal({ usesClaude: true })],
+      'terminals.attach': () => ({ buffer: '', end: 0 }),
+      'terminals.detach': () => null,
+    });
+    renderWithQueries(<Harness profile={profile} />);
+    const welcome = await screen.findByText('Welcome');
+    expect(
+      welcome.closest<HTMLElement>('.xterm-screen')!.style.getPropertyValue('--claude-gap'),
+    ).not.toBe('');
+  },
+);
 
 it('points named Codex profiles without events to hook approval', async () => {
   const config = defaultConfig();

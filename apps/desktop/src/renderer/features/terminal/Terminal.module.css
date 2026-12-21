@@ -338,6 +338,42 @@
   display: none;
 }
 
+/* xterm measures mouse positions from the screen. Move that origin with the
+   conversation, but leave it in place over Claude's fixed input and menu. */
+.host :global(.xterm-screen:has([data-claude-footer])) {
+  --screen-shift: var(--claude-gap);
+  translate: 0 var(--screen-shift);
+
+  &:has(
+    [data-claude-footer]:hover,
+    [data-claude-footer] ~ div:hover,
+    :global(.xterm-helpers):hover
+  ) {
+    --screen-shift: 0%;
+  }
+
+  :global(.xterm-helpers) {
+    top: calc(-1 * var(--screen-shift));
+  }
+
+  /* xterm colors the selected cells too. Its separate rectangle spans the hidden gap. */
+  :global(.xterm-selection) {
+    display: none;
+  }
+
+  :global(.xterm-rows) {
+    position: relative;
+    height: 100%;
+    top: calc(var(--claude-gap) - var(--screen-shift));
+  }
+
+  :is([data-claude-footer], [data-claude-footer] ~ div) {
+    position: relative;
+    top: calc(-1 * var(--claude-gap));
+    pointer-events: auto;
+  }
+}
+
 .notice {
   max-width: 520px;
   padding: var(--space-5);

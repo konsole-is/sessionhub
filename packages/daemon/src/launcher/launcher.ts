@@ -201,11 +201,12 @@ export class Launcher {
       .map((path) => ({ name: basename(path), path, found: found.has(path) }));
   }
 
-  /** Only Settings needs the provider. Review sessions can skip the Git calls. */
+  /** Settings gets a display label for the parent folder and, when available, the provider. */
   async settingsRepositories(): Promise<RepositoryRow[]> {
     const rows = await this.repositories();
     await Promise.all(
       rows.map(async (row) => {
+        row.parentLabel = display(dirname(row.path));
         if (!row.found) return;
         const provider = await this.providerFor(row.path);
         if (provider) row.provider = provider;

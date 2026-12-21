@@ -31,6 +31,12 @@ describe('PromptsSection', () => {
     expect(screen.getByText(/opens the prompt bar/)).toHaveTextContent('Alt P');
   });
 
+  it('fits the name field to its narrow column instead of aligning it to the right', async () => {
+    await setup();
+    const name = screen.getByRole('textbox', { name: 'Name of prompt 1' });
+    expect(name.closest('[data-setting]')!.className).toMatch(/wide/);
+  });
+
   it('saves a changed name when the field loses the focus', async () => {
     const { saveConfig, user } = await setup();
     const name = screen.getByRole('textbox', { name: 'Name of prompt 1' });

@@ -10,6 +10,7 @@ import { useFocusZone } from '../../keys/FocusZones.tsx';
 import { platform } from '../../platform.ts';
 import { token } from '../../styles/tokens.ts';
 import { countCellsAsAgents } from './cell-widths.ts';
+import { claudeGap } from './claude-gap.ts';
 import { cellText } from './file-links.ts';
 import {
   jumpToMessage,
@@ -31,8 +32,8 @@ export interface TerminalPaneProps {
   connectionEpoch: number;
   /** Focuses the terminal when it opens, and when it opens again on a new setting. */
   autoFocus?: boolean;
-  /** Keeps a short Codex conversation at the bottom of the normal screen. */
-  alignBottom?: boolean;
+  /** Keeps short conversations at the bottom, including Claude's full-screen view. */
+  alignBottom?: 'claude' | 'codex';
   /** The focus zone of the terminal, for the keys that move the focus. */
   zone?: Zone;
   /** Turns the paths that the terminal shows into links. Without it, the terminal shows no links. */
@@ -116,13 +117,38 @@ function historyScreen(term: Terminal, terminalId: string, stop: AbortController
   };
 }
 
-// Inline Codex draws a footer below the cursor. Move the screen as a whole so mouse
-// coordinates stay aligned and no blank lines enter scrollback.
-function alignCodex(term: Terminal, host: HTMLElement) {
+// Move the display without adding blank lines to scrollback. Both agents can draw
+// a footer below the cursor.
+function alignConversation(term: Terminal, host: HTMLElement, agent: 'claude' | 'codex') {
   const screen = host.querySelector<HTMLElement>('.xterm-screen');
   if (!screen) return;
-  const align = () => {
+  // xterm treats clicks above the shifted screen as clicks on its first row.
+  term.element?.addEventListener(
+    'mousedown',
+    (event) => {
+      if (event.clientY >= screen.getBoundingClientRect().top) return;
+      event.preventDefault();
+      event.stopPropagation();
+      term.focus();
+    },
+    true,
+  );
+  const rows = screen.querySelector('.xterm-rows');
+  let footer: Element | undefined;
+  term.onRender(() => {
     const buffer = term.buffer.active;
+    const layout =
+      agent === 'claude' && buffer.type === 'alternate'
+        ? claudeGap(term.rows, (y) => buffer.getLine(y)?.translateToString(true) ?? '')
+        : undefined;
+    const next = layout && rows?.children[layout.footer];
+    if (footer !== next) {
+      footer?.removeAttribute('data-claude-footer');
+      footer = next;
+      footer?.setAttribute('data-claude-footer', '');
+    }
+    if (layout) screen.style.setProperty('--claude-gap', `${(layout.gap * 100) / term.rows}%`);
+    else if (agent === 'claude') screen.style.removeProperty('--claude-gap');
     let used = term.rows;
     if (buffer.type === 'normal' && buffer.baseY === 0) {
       while (used > buffer.cursorY + 1 && !buffer.getLine(used - 1)?.translateToString(true)) {
@@ -130,9 +156,7 @@ function alignCodex(term: Terminal, host: HTMLElement) {
       }
     }
     screen.style.translate = used < term.rows ? `0 ${((term.rows - used) * 100) / term.rows}%` : '';
-  };
-  term.onWriteParsed(align);
-  term.onResize(align);
+  });
 }
 
 /** One terminal of the daemon, shown with xterm.js. */
@@ -143,7 +167,7 @@ export function TerminalPane({
   rightClick,
   connectionEpoch,
   autoFocus = false,
-  alignBottom = false,
+  alignBottom,
   zone,
   fileLinks,
   ref,
@@ -264,7 +288,7 @@ export function TerminalPane({
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(element);
-    if (alignBottom) alignCodex(term, element);
+    if (alignBottom) alignConversation(term, element, alignBottom);
     terminal.current = term;
     const linkProvider = term.registerLinkProvider({
       provideLinks(y, callback) {

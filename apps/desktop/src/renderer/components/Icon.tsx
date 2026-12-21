@@ -75,6 +75,7 @@ const paths = {
     </>
   ),
   file: <path d="M4 2.5h5l3 3v8H4zM9 2.5v3h3" />,
+  folder: <path d="M1.5 3h5l1.5 2h6.5v8h-13z" />,
   document: <path d="M4 2.5h8v11H4zM6 6h4M6 8.5h4M6 11h2.5" />,
   back: <path d="M10 3.5L5.5 8l4.5 4.5" />,
   external: <path d="M9 3h4v4M13 3L7.5 8.5M11.5 9.5V13H3V4.5h3.5" />,

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
   agentScript,
   gitRepo,
@@ -372,6 +372,77 @@ test('selected terminal text stays visible above the highlight', async () => {
   await expectReadableSelection(app.window);
 });
 
+test('a short Claude conversation stays just above the fixed prompt', async () => {
+  test.skip(process.platform === 'win32', 'The fake Claude program uses a Unix executable script.');
+  const script = join(daemon.home, 'claude');
+  writeFileSync(
+    script,
+    String.raw`#!/usr/bin/env node
+    const fs = require('node:fs');
+    process.stdin.setRawMode(true);
+    process.stdin.on('data', data => fs.appendFileSync(process.argv[1] + '.input', data));
+    process.stdout.write('\x1b[?1049h\x1b[?1000h\x1b[?1006h');
+    function draw() {
+      process.stdout.write('\x1b[2J\x1b[Hfake agent ready\x1b[999;1H\x1b[3A────\r\n❯\u00a0draft\r\n────');
+    }
+    process.stdout.on('resize', draw);
+    draw();
+  `,
+    { mode: 0o755 },
+  );
+  const config = await daemon.client.request('config.get', {});
+  const command = shellQuote(script);
+  await daemon.client.request('config.set', {
+    config: { ...config, agents: { script: { command, resume: null } } },
+  });
+  await startScriptSession(daemon, { cwd: gitRepo(daemon, 'claude-layout') });
+  app = await launchApp(daemon);
+  const terminal = app.window.getByRole('region', { name: 'Agent terminal' });
+  const welcome = terminal.getByText('fake agent ready', { exact: true });
+  const prompt = terminal.getByText(/draft/);
+  const display = terminal.locator('.xterm');
+  await expect(prompt).toBeVisible();
+  const position = async () => {
+    const top = (await welcome.boundingBox())!;
+    const input = (await prompt.boundingBox())!;
+    const pane = (await display.boundingBox())!;
+    return {
+      top: top.y,
+      input: input.y,
+      distance: Math.round((input.y - top.y) / top.height),
+      below: Math.round((pane.y + pane.height - input.y - input.height) / input.height),
+    };
+  };
+  const layout = { distance: 3, below: 2 };
+  await expect.poll(position).toMatchObject(layout);
+  const before = await position();
+  await prompt.hover({ force: true });
+  const after = await position();
+  expect(after).toMatchObject(layout);
+  expect(after.top).toBeCloseTo(before.top, 0);
+  expect(after.input).toBeCloseTo(before.input, 0);
+  const pane = (await display.boundingBox())!;
+  await app.window.mouse.dblclick(pane.x + 12, pane.y + 12);
+  await app.window.mouse.click(pane.x + pane.width - 3, pane.y + 12);
+  await prompt.click({ force: true });
+  const input = () =>
+    existsSync(script + '.input') ? readFileSync(script + '.input', 'utf8') : '';
+  const promptRow = (await display.locator('.xterm-rows > div').count()) - 2;
+  await expect.poll(input).toContain(`;${promptRow}M`);
+  expect(input()).not.toContain(';1M');
+  await welcome.dblclick({
+    force: true,
+    modifiers: [process.platform === 'darwin' ? 'Alt' : 'Shift'],
+  });
+  await prompt.hover({ force: true });
+  const selected = display.locator('.xterm-rows .xterm-decoration-top').first();
+  await expect(selected).toBeVisible();
+  await expect(selected).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  expect((await selected.boundingBox())!.y).toBeCloseTo(before.top, 0);
+  await expect(display.locator('.xterm-selection > div:visible')).toHaveCount(0);
+  await expectReadableSelection(app.window, selected);
+});
+
 test('a full-screen terminal still receives the wheel and allows local selection after trimming', async () => {
   test.skip(process.platform === 'win32', 'ConPTY translates mouse events into console input.');
   const script = join(daemon.home, 'mouse.cjs');
@@ -407,9 +478,9 @@ test('a full-screen terminal still receives the wheel and allows local selection
   await expectReadableSelection(window);
 });
 
-async function expectReadableSelection(window: Page) {
+async function expectReadableSelection(window: Page, cells?: Locator) {
   const terminal = window.getByRole('region', { name: 'Agent terminal' });
-  const highlight = terminal.locator('.xterm-selection > div:visible').first();
+  const highlight = cells ?? terminal.locator('.xterm-selection > div:visible').first();
   await expect(highlight).toBeVisible();
   const clip = (await highlight.boundingBox())!;
   const selected = await window.screenshot({ clip });

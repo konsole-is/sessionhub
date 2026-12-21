@@ -286,8 +286,9 @@ export async function repoRoot(dir: string): Promise<string | null> {
 }
 
 /**
- * The repository of `dir`: the folder of its main checkout and, when `dir` is in a linked
- * worktree, the top folder of that worktree. Null outside a repository.
+ * `worktree` is the current checkout when it differs from `main`, or null otherwise.
+ * For a git folder outside the checkout, `main` can be the git folder itself.
+ * Null outside a repository.
  */
 export async function repository(
   dir: string,
@@ -311,6 +312,11 @@ export async function repository(
  * git cannot read.
  */
 export async function isSeparateMainCheckout(dir: string): Promise<boolean> {
+  const info = await checkoutInfo(dir);
+  return !!info && !info.linked && !info.submodule;
+}
+
+async function checkoutInfo(dir: string) {
   const output = await tryGit(dir, [
     'rev-parse',
     '--path-format=absolute',
@@ -319,7 +325,33 @@ export async function isSeparateMainCheckout(dir: string): Promise<boolean> {
     '--show-superproject-working-tree',
   ]);
   const [gitDir, common, superproject] = output?.split('\n') ?? [];
-  return !!gitDir && gitDir === common && !superproject;
+  if (!gitDir || !common) return null;
+  return { common: pathFromGit(common), linked: gitDir !== common, submodule: !!superproject };
+}
+
+/**
+ * Repository paths for the sidebar and project, or null if the initial lookup fails.
+ * When present, `submoduleGitDir` identifies a saved git folder the project can replace.
+ */
+export async function repositoryForGrouping(
+  dir: string,
+): Promise<{ main: string; worktree: string | null; submoduleGitDir?: string } | null> {
+  const found = await repository(dir);
+  if (!found?.worktree) return found;
+  const info = await checkoutInfo(found.worktree);
+  if (!info) return null;
+  if (!info.linked) {
+    const checkout = { main: found.worktree, worktree: null };
+    return info.submodule && info.common === found.main
+      ? { ...checkout, submoduleGitDir: info.common }
+      : checkout;
+  }
+  if (info.common !== found.main) return found;
+  const main = await repoRoot(info.common);
+  if (!main) return found;
+  const primary = await checkoutInfo(main);
+  if (!primary?.submodule || primary.linked || primary.common !== info.common) return found;
+  return { main, worktree: found.worktree, submoduleGitDir: info.common };
 }
 
 /** The default branch of the remote, such as `origin/main`, or a local main or master. */

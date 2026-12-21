@@ -16,6 +16,7 @@ import type {
 import {
   agentInstructionsText,
   addAgentArguments,
+  claudeCommand,
   codexCommand,
   RpcError,
   resolveWorktreeSettings,
@@ -302,13 +303,10 @@ export class SessionService {
     this.shellStateDir =
       options.shellStateDir ?? join(tmpdir(), `sessionhub-shells-${process.pid}`);
     this.cliCommand = options.cliCommand ?? { command: 'sessionhub', args: [] };
-    this.repositories = new RepositoryNames(
-      (cwd) => {
-        this.notifier.changed('sessions');
-        this.sawRepository(cwd);
-      },
-      (folder) => this.repositoryOf(folder),
-    );
+    this.repositories = new RepositoryNames((cwd) => {
+      this.notifier.changed('sessions');
+      this.sawRepository(cwd);
+    });
     this.host.on('exit', (terminalId) => this.onTerminalExit(terminalId));
   }
 
@@ -317,9 +315,9 @@ export class SessionService {
     this.projects = projects;
   }
 
-  /** The path of the main checkout of `cwd`, null outside a repository, or undefined while git has not answered yet. */
-  mainCheckout(cwd: string): string | null | undefined {
-    return this.repositories.mainCheckout(cwd);
+  /** Checkout paths for the project, null outside a repository, or undefined until git answers. */
+  repositoryPaths(cwd: string) {
+    return this.repositories.paths(cwd);
   }
 
   /** Lets the next lookup of `cwd` ask git again when git found no repository there, such as before a `git init`. */
@@ -1135,8 +1133,8 @@ export class SessionService {
   }
 
   /**
-   * The repository of the folder `folder`, as git.ts's repository() gives it, except that a
-   * main checkout whose git folder is elsewhere is a main checkout and not a linked worktree.
+   * Sessions in a submodule with an external git folder stay in place like those in
+   * a linked worktree, even when main checkouts start sessions in new worktrees.
    */
   private async repositoryOf(
     folder: string,
@@ -1159,7 +1157,13 @@ export class SessionService {
   terminals(sessionId: string): Terminal[] {
     return this.store.terminalsOf(sessionId).map((terminal) => {
       const history = this.histories.get(terminal.id);
-      return { ...terminal, alive: this.host.isAlive(terminal.id), ...(history && { history }) };
+      const launch = this.launches.get(terminal.id);
+      return {
+        ...terminal,
+        alive: this.host.isAlive(terminal.id),
+        ...(launch && { usesClaude: claudeCommand(launch.command, launch.shell).matches }),
+        ...(history && { history }),
+      };
     });
   }
 

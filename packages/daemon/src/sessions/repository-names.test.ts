@@ -27,18 +27,23 @@ describe('RepositoryNames', () => {
     expect(names.get('/home/test/notes')).toBeNull();
   });
 
-  it('gives the path of the main checkout, and names the folder when it is known', async () => {
+  it('shares the checkout and submodule git folder with the project after one lookup', async () => {
     const lookup = vi.fn(async () => ({
       main: '/home/test/widgets-api',
-      worktree: '/home/test/widgets-api-fix',
+      worktree: null,
+      submoduleGitDir: '/home/test/.git/modules/api',
     }));
     const onFound = vi.fn();
     const names = new RepositoryNames(onFound, lookup);
-    const cwd = '/home/test/widgets-api-fix';
-    expect(names.mainCheckout(cwd)).toBeUndefined();
+    const cwd = '/home/test/widgets-api/src';
+    expect(names.paths(cwd)).toBeUndefined();
     expect(names.get(cwd)).toBeUndefined();
     await vi.waitFor(() => expect(onFound).toHaveBeenCalledWith(cwd));
-    expect(names.mainCheckout(cwd)).toBe('/home/test/widgets-api');
+    expect(names.paths(cwd)).toMatchObject({
+      main: '/home/test/widgets-api',
+      submoduleGitDir: '/home/test/.git/modules/api',
+    });
+    expect(names.get(cwd)).toEqual({ name: 'widgets-api', worktree: null });
     expect(lookup).toHaveBeenCalledTimes(1);
   });
 });

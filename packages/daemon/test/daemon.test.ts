@@ -1173,6 +1173,16 @@ describe('daemon over its socket', () => {
     expect((await client.request('overview.get', { sessionId })).artifactRequest).toBeNull();
   });
 
+  it('keeps the identity of a running Claude terminal after a profile edit', async () => {
+    const { agents } = await client.request('config.get', {});
+    const command = fakeClaude(home);
+    await setConfig({ agents: { ...agents, fake: { ...agents.fake!, command } } });
+    const { id: sessionId } = await client.request('sessions.create', { cwd: repo });
+    await setConfig({ agents });
+    const [agent] = await client.request('terminals.list', { sessionId });
+    expect(agent?.usesClaude).toBe(true);
+  });
+
   it('tells how to move through the history of an agent that it knows, and not of a shell', async () => {
     const marks = async (sessionId: string) =>
       (await client.request('terminals.list', { sessionId })).map(({ kind, history }) => [
