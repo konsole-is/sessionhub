@@ -658,6 +658,9 @@ describe('review', () => {
   });
 
   it.each<Partial<ReviewProposal>>([
+    { plan: [{ kind: 'assign', stepId: '3', sessionId: 'upgrade' }] },
+    { plan: [{ kind: 'rename', stepId: '3', title: 'Verify upgrades' }] },
+    { plan: [{ kind: 'move', stepId: '3', after: '3' }] },
     { plan: [{ kind: 'assign', stepId: '1', sessionId: 'elsewhere' }] },
     { plan: [{ kind: 'rename', stepId: 'missing', title: 'Unknown' }] },
     { links: [{ stepId: '1', links: { ...links(), decisionIds: ['999'] }, reason: 'Test' }] },

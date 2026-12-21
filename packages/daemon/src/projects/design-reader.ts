@@ -1,5 +1,6 @@
 import {
   RpcError,
+  type DesignLinks,
   type DesignSection,
   type ProjectDecision,
   type ProjectView,
@@ -10,6 +11,10 @@ import {
   supersededDecisionIds,
 } from '@sessionhub/protocol';
 import { emptyLinks } from './design-plan.ts';
+
+function proposalLinks<T extends { links: DesignLinks }>({ links, ...row }: T) {
+  return { ...row, ...links };
+}
 
 function current({ history, ...section }: DesignSection) {
   return {
@@ -187,6 +192,11 @@ export class DesignReader {
       comments: d.comments,
       status: selected === d ? d.status : 'superseded',
       ...selected,
+      proposal: {
+        ...selected.proposal,
+        links: selected.proposal.links.map(proposalLinks),
+        phases: selected.proposal.phases?.map(proposalLinks),
+      },
       history: d.history.map((r) => ({ revision: r.revision, at: r.at })),
       currentRevision: d.revision,
       ...(selected === d &&

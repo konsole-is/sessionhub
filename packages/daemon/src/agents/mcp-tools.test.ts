@@ -2787,6 +2787,44 @@ describe('project design across sessions', () => {
     ]);
   });
 
+  it('revises the proposal returned by read_decision with phase and step links intact', async () => {
+    const { call, id, projects } = projectSetup();
+    await call('api', 'publish_project', first);
+    const view = projects.get(id);
+    const step_id = view.steps[0]!.id;
+    const section_ids = [view.design!.sections[0]!.id];
+    const draft = JSON.parse(
+      await call('api', 'propose_decision', {
+        title: 'Document policy',
+        reason: 'Explain defaults',
+        alternatives: 'Omit examples',
+        consequences: 'Test the examples',
+        phases: [
+          {
+            id: view.design!.phases[0]!.id,
+            title: 'Docs',
+            step_ids: [step_id],
+            section_ids,
+            reason: 'Follow policy',
+          },
+        ],
+        links: [{ step_id, section_ids, reason: 'Explain the API default' }],
+      }),
+    );
+    const decision_id = draft.decision_id;
+    const original = JSON.parse(await call('api', 'read_decision', { decision_id }));
+    await call('api', 'revise_decision', {
+      decision_id,
+      revision: original.revision,
+      proposal: { ...original.proposal, reason: 'Explain the opt-in rule' },
+    });
+    const revised = JSON.parse(await call('api', 'read_decision', { decision_id }));
+    expect(revised.revision).toBe(2);
+    expect(revised.proposal).toEqual({ ...original.proposal, reason: 'Explain the opt-in rule' });
+    expect(revised.after.phases).toEqual(original.after.phases);
+    expect(revised.after.links).toEqual(original.after.links);
+  });
+
   it('keeps phase and step reasons separate in a focused change', async () => {
     const { call, projects, id } = projectSetup();
     const phase = { id: 'build', title: 'Build', step_ids: ['guide'], section_ids: ['api'] };
