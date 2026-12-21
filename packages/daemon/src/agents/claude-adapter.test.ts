@@ -1304,6 +1304,32 @@ describe('ClaudeAdapter', () => {
       bash('gh issue create -t A -b x && gh issue create -t B -b y', `${issue(1)}\n${issue(2)}`);
       expect(tracked()).toEqual([issue(1), issue(2)]);
     });
+
+    it('recognizes a creation after assigning the issue body to a variable', () => {
+      const { bash, tracked } = session();
+      bash(`body='Login is disabled'\ngh issue create -t Login -b "$body"`, issue(1));
+      expect(tracked()).toEqual([issue(1)]);
+    });
+
+    it('accepts API templates for the new URL and skips templates for the body', () => {
+      const { bash, tracked } = session();
+      const pr = 'https://github.com/acme/app/pull/42';
+      bash("gh api repos/acme/app/pulls --input pr.json --template '{{.html_url}}'", pr);
+      bash("gh api repos/acme/app/issues -f title=Fix -t '{{ .html_url }}'", issue(2));
+      bash("gh api repos/acme/app/issues -f title=Fix -t '{{.body}}'", issue(3));
+      expect(tracked().sort()).toEqual([issue(2), pr]);
+    });
+
+    it('ignores a pull request printed by a fallback after creation fails', () => {
+      const { call, tracked } = session();
+      const cmd = 'gh -R acme/app pr create --fill || gh -R acme/app pr view --json url -q .url';
+      call(
+        'exec_command',
+        { cmd },
+        { exit_code: 0, output: 'https://github.com/acme/app/pull/42' },
+      );
+      expect(tracked()).toEqual([]);
+    });
   });
 
   it('does not add a pull request as an artifact of a review session', () => {

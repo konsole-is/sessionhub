@@ -77,6 +77,7 @@ function apiCreation(args: string[]) {
         'raw-field': { type: 'string', short: 'f' },
         input: { type: 'string' },
         jq: { type: 'string', short: 'q' },
+        template: { type: 'string', short: 't' },
         header: { type: 'string', short: 'H' },
         hostname: { type: 'string' },
         cache: { type: 'string' },
@@ -90,6 +91,7 @@ function apiCreation(args: string[]) {
   }
   const { values, positionals } = parsed;
   if (positionals.length !== 1 || (values.jq && values.jq !== '.html_url')) return null;
+  if (values.template && !/^\{\{\s*\.html_url\s*\}\}$/.test(values.template.trim())) return null;
   // gh api sends a POST when the command gives fields, unless it names another method.
   const fields = values.field ?? values['raw-field'] ?? values.input;
   if (values.method ? values.method.toUpperCase() !== 'POST' : !fields) return null;
@@ -103,6 +105,7 @@ function apiCreation(args: string[]) {
 function operation(words: string[]) {
   let i = 0;
   while (/^\w+=/.test(words[i] ?? '')) i++;
+  if (i === words.length) return 'setup';
   const program = words[i++];
   if (program === 'cd' || (program === 'set' && words[i]?.startsWith('-'))) return 'setup';
   if (program === 'jq' && ['-r .html_url', '.html_url'].includes(words.slice(i).join(' ')))
@@ -124,6 +127,8 @@ function shellUrls(command: string, response: unknown, stdout: unknown) {
     .replace(/<<-?[ \t]*['"]?(\w+)['"]?([^\n]*)\n[\s\S]*?^\t*\1[ \t]*$/gm, '$2')
     .replace(/^[ \t]*cat[ \t]*>[^;|&\n]+/gm, '');
   const actions = bashCommands(script).map(operation);
+  // A fallback can succeed and print an existing item's URL after creation fails.
+  if (actions.includes(null) && script.includes('||')) return [];
   const urls: (string | null)[] = [];
   const text = typeof stdout === 'string' ? stdout : flattenToText(response);
   // gh prints the new URL on its own line.
