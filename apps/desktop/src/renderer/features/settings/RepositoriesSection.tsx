@@ -1,5 +1,12 @@
 import { useState } from 'react';
-import { sessionWorktreePath, type Config, type RepositoryRow } from '@sessionhub/protocol';
+import {
+  isWindowsPath,
+  normalizeAbsolutePath,
+  sessionWorktreePath,
+  splitPath,
+  type Config,
+  type RepositoryRow,
+} from '@sessionhub/protocol';
 import { useRepositories } from '../../api/queries.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { Button } from '../../components/Button.tsx';
@@ -21,10 +28,16 @@ const patternsList = (text: string) =>
     .map((pattern) => pattern.trim())
     .filter(Boolean);
 
+function parentFolder(path: string) {
+  const { parent } = splitPath(path);
+  return isWindowsPath(path)
+    ? normalizeAbsolutePath(parent, true).replaceAll('/', '\\')
+    : parent || '/';
+}
+
 /**
- * The Repositories section: whether new sessions start in a session worktree, where the
- * worktree goes, and which ignored files sessionhub copies into it, globally and for each
- * repository.
+ * This section edits global worktree settings and per-repository overrides for starting
+ * sessions in a worktree and copying ignored files.
  */
 export function RepositoriesSection({ config, save, errors }: SectionProps) {
   const repositories = useRepositories();
@@ -50,6 +63,10 @@ export function RepositoriesSection({ config, save, errors }: SectionProps) {
   const rows = (repositories.data ?? []).filter(
     (row) => row.found || Object.hasOwn(worktrees.repositories, row.path),
   );
+  const folders = Map.groupBy(rows, ({ path }) => {
+    const parent = parentFolder(path);
+    return isWindowsPath(path) ? parent.toLowerCase() : parent;
+  });
   return (
     <>
       <SettingsGroup id="worktrees">
@@ -78,7 +95,7 @@ export function RepositoriesSection({ config, save, errors }: SectionProps) {
           onSave={(text) => setWorktrees('copyFiles', patternsList(text))}
         />
       </SettingsGroup>
-      <SettingsGroup id="each-repository">
+      <SettingsGroup id="each-repository" card={rows.length === 0}>
         {repositories.error && <ErrorText error={repositories.error.message} />}
         {repositories.isPending && (
           <p className={`${styles.hint} ${styles.cardNote}`}>Looking for repositories</p>
@@ -88,16 +105,39 @@ export function RepositoriesSection({ config, save, errors }: SectionProps) {
             No repositories in the folders that the launcher searches.
           </p>
         )}
-        {rows.map((row) => (
-          <Repository
-            key={row.path}
-            row={row}
-            entry={worktrees.repositories[row.path]}
-            globalOn={worktrees.startSessionsInWorktree}
-            errors={errors}
-            setEntry={(field, change) => setEntry(row.path, field, change)}
-          />
-        ))}
+        {Array.from(folders, ([key, siblings]) => {
+          const grouped = siblings.length > 1;
+          const parent = parentFolder(siblings[0]!.path);
+          const label = siblings[0]!.parentLabel ?? parent;
+          return (
+            <div
+              key={key}
+              className={styles.card}
+              role={grouped ? 'group' : undefined}
+              aria-label={grouped ? label : undefined}
+            >
+              {grouped && (
+                <h4 className={styles.repositoryFolder} title={parent}>
+                  <Icon name="folder" size={15} />
+                  {label}
+                </h4>
+              )}
+              <div className={grouped ? styles.siblings : undefined}>
+                {siblings.map((row) => (
+                  <Repository
+                    key={row.path}
+                    row={row}
+                    grouped={grouped}
+                    entry={worktrees.repositories[row.path]}
+                    globalOn={worktrees.startSessionsInWorktree}
+                    errors={errors}
+                    setEntry={(field, change) => setEntry(row.path, field, change)}
+                  />
+                ))}
+              </div>
+            </div>
+          );
+        })}
       </SettingsGroup>
     </>
   );
@@ -114,12 +154,14 @@ const providers = {
 
 function Repository({
   row,
+  grouped,
   entry,
   globalOn,
   errors,
   setEntry,
 }: {
   row: RepositoryRow;
+  grouped: boolean;
   entry: Entry | undefined;
   globalOn: boolean;
   errors: SectionProps['errors'];
@@ -156,9 +198,11 @@ function Repository({
             <strong>{row.name}</strong>
             {row.provider === 'local' && <span className={styles.localOnly}>{provider.label}</span>}
           </span>
-          <span className={styles.path} title={row.path}>
-            {row.path}
-          </span>
+          {(!grouped || expanded) && (
+            <span className={styles.path} title={row.path}>
+              {row.path}
+            </span>
+          )}
         </span>
         <span className={styles.repositoryStatus}>
           {!row.found && <span>Repository not found</span>}

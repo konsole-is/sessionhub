@@ -439,6 +439,44 @@
   flex: 1;
 }
 
+.repositoryFolder {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
+  background: var(--surface-raised);
+  color: var(--text);
+  font: 600 var(--text-md) / 18px var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.repositoryFolder svg {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.siblings {
+  position: relative;
+}
+
+.siblings::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto var(--space-3) 23px;
+  border-left: 1px solid var(--border-strong);
+  pointer-events: none;
+}
+
+.siblings > * + * {
+  border-top: 1px solid var(--surface-hover);
+}
+
+.siblings .repositorySummary {
+  min-height: 40px;
+  padding: var(--space-2) var(--space-4) var(--space-2) 40px;
+}
+
 .repositorySummary {
   display: flex;
   align-items: center;

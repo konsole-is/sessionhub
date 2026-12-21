@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { defaultConfig, type Config, type RepositoryRow } from '@sessionhub/protocol';
+import { defaultConfig, splitPath, type Config, type RepositoryRow } from '@sessionhub/protocol';
 import type { StoryBridgeOptions } from '../../stories/storyBridge.ts';
 import {
   claudeConnected,
@@ -118,6 +118,34 @@ export const ReviewsWithInstructions: Story = {
 };
 
 export const Repositories: Story = { args: { initialSection: 'repositories' } };
+
+const groupedRepositories: RepositoryRow[] = [
+  { name: 'dotfiles', path: '/home/owner/personal/dotfiles', found: true, provider: 'github' },
+  ...repositories,
+  { name: 'design', path: '/home/owner/work/client/design', found: true, provider: 'github' },
+  { name: 'widgets-ui', path: '/home/owner/Documents/widgets-ui', found: true, provider: 'github' },
+  { name: 'services', path: '/home/owner/work/client/services', found: true, provider: 'github' },
+];
+
+export const RepositoriesGrouped: Story = {
+  name: 'Repositories by folder',
+  args: { initialSection: 'repositories' },
+  parameters: {
+    bridge: daemon({
+      handlers: {
+        'repositories.list': () =>
+          groupedRepositories.map((row) => ({
+            ...row,
+            parentLabel: splitPath(row.path).parent.replace('/home/owner', '~'),
+          })),
+      },
+    }),
+  },
+  play: async ({ canvas }) => {
+    await canvas.findByText('widgets-api');
+    canvas.getByRole('region', { name: 'Each repository' }).scrollIntoView();
+  },
+};
 
 export const Prompts: Story = { args: { initialSection: 'prompts' } };
 
