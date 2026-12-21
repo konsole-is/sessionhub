@@ -137,6 +137,35 @@ describe('SessionHeader', () => {
     });
   });
 
+  it('starts on Cancel and archives only when Enter selects Archive', async () => {
+    const { request } = installBridge({ 'sessions.archive': () => null });
+    const user = userEvent.setup();
+    renderWithQueries(
+      <SessionHeader
+        session={session({ state: 'working' })}
+        childCount={0}
+        runningBelow={0}
+        shell={shell()}
+        onOpenSettings={vi.fn()}
+      />,
+    );
+    await choose(user, 'Archive');
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    await user.keyboard('{ArrowRight}');
+    expect(dialog.getByRole('button', { name: 'Archive' })).toHaveFocus();
+    await user.keyboard('{ArrowLeft}{Enter}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(request).not.toHaveBeenCalledWith('sessions.archive', expect.anything());
+
+    await choose(user, 'Archive');
+    await user.keyboard('{ArrowRight}{Enter}');
+    expect(request).toHaveBeenCalledWith('sessions.archive', {
+      sessionId: 's1',
+      running: 'archive',
+    });
+  });
+
   describe('with sessions below that still run', () => {
     const header = (runningBelow: number) => (
       <SessionHeader
@@ -149,6 +178,28 @@ describe('SessionHeader', () => {
     );
     const keep = 'Keep them running. They stay in the sidebar without this session.';
     const stop = 'Stop and archive them too.';
+
+    it('changes the running session option with Up and Down without moving the action focus', async () => {
+      const { request } = installBridge({ 'sessions.archive': () => null });
+      renderWithQueries(header(2));
+      const user = userEvent.setup();
+      await choose(user, 'Archive');
+      const dialog = within(screen.getByRole('dialog'));
+      const keepRunning = await dialog.findByRole('radio', { name: keep });
+      const stopRunning = dialog.getByRole('radio', { name: stop });
+      await user.keyboard('{ArrowDown}');
+      expect(stopRunning).toBeChecked();
+      expect(dialog.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+      await user.keyboard('{ArrowRight}{ArrowUp}');
+      expect(keepRunning).toBeChecked();
+      expect(dialog.getByRole('button', { name: 'Archive' })).toHaveFocus();
+      expect(request).not.toHaveBeenCalledWith('sessions.archive', expect.anything());
+      await user.keyboard('{ArrowDown}{Enter}');
+      expect(request).toHaveBeenCalledWith('sessions.archive', {
+        sessionId: 's1',
+        running: 'archive',
+      });
+    });
 
     it('says how many run and offers to keep them, which is the default', async () => {
       installBridge();

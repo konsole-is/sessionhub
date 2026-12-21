@@ -165,10 +165,3 @@
 .setup p[role='alert'] {
   color: var(--danger);
 }
-
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--space-2);
-}

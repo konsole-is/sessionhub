@@ -5,7 +5,7 @@ import { request } from '../../api/bridge.ts';
 import { keys } from '../../api/queries.ts';
 import { AgentIcon } from '../../components/AgentIcon.tsx';
 import { Button } from '../../components/Button.tsx';
-import { Dialog } from '../../components/Dialog.tsx';
+import { Dialog, DialogActions } from '../../components/Dialog.tsx';
 import { agentLabel, integrationState, missingParts } from '../install/integrations.ts';
 import type { StartRequest } from './starts.ts';
 import styles from './Launcher.module.css';
@@ -86,7 +86,7 @@ export function SetupDialog({ start, status, error, onCancel, onStart }: SetupPr
         {status?.configDir && status.agent === 'codex' && !status.hooks && (
           <p>Codex then asks you to review the SessionHub hooks. Approve them in /hooks.</p>
         )}
-        <div ref={controls} className={styles.actions}>
+        <DialogActions ref={controls}>
           <Button variant="ghost" disabled={busy} onClick={onCancel}>
             Cancel
           </Button>
@@ -102,7 +102,7 @@ export function SetupDialog({ start, status, error, onCancel, onStart }: SetupPr
                   : 'Connect and start'}
             </Button>
           )}
-        </div>
+        </DialogActions>
       </section>
     </Dialog>
   );

@@ -39,16 +39,20 @@ function confirmationPage(changes: CommandChange[]) {
   pre { margin:4px 0 12px; background:#0e0e10; padding:9px 12px; border-radius:6px;
     white-space:pre-wrap; overflow-wrap:anywhere; font:13px/1.5 monospace }
   .new { color:#b8cfff; background:#202839 }
-  footer { display:flex; justify-content:flex-end; gap:10px; border-top:1px solid #34343b }
-  button { padding:6px 18px; border:1px solid #44444b; border-radius:6px; cursor:pointer;
+  footer { display:flex; align-items:center; justify-content:flex-end; gap:12px;
+    background:#121215; border-top:1px solid #2a2a2f }
+  footer span { margin-right:auto; font-size:12px; color:#a0a0a8 }
+  @media (max-width:400px) { footer span { display:none } }
+  button { min-width:84px; padding:6px 18px; border:1px solid #44444b; border-radius:6px; cursor:pointer;
     background:#1a1a1d; color:#ededf0; font:inherit }
-  button:last-child { background:#8fb4ff; color:#09090a }
+  button:last-child { background:#202839; color:#8fb4ff; border-color:#384860 }
   button:hover { filter:brightness(1.2) }
   button:focus-visible { outline:2px solid #8fb4ff; outline-offset:3px }
 </style>
 <header><h1>${title}</h1>Sessionhub runs these commands as programs. Only save commands you trust.</header>
 <main tabindex="0">${rows}</main>
 <footer>
+  <span>← → Choose &nbsp; ↵ Select</span>
   <button id="cancel" autofocus>Cancel</button>
   <button id="save">Save</button>
 </footer></html>`;

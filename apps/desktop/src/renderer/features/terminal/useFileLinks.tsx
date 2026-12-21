@@ -1,14 +1,11 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ChangesView, FileLocation } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { changesQuery } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
-import { Button } from '../../components/Button.tsx';
-import { Dialog } from '../../components/Dialog.tsx';
-import { ErrorText } from '../../components/ErrorText.tsx';
+import { ConfirmDialog } from '../../components/ConfirmDialog.tsx';
 import { findPaths, pathOfFileUrl } from './file-links.ts';
-import styles from './Terminal.module.css';
 import { isWindows } from '../../platform.ts';
 
 /** A file of the session that a terminal names. */
@@ -160,39 +157,27 @@ function OpenInEditorDialog({
   onClose: () => void;
 }) {
   const open = useAction();
-  const titleId = useId();
-  const title = `Open ${link.path} in your editor?`;
   return (
-    <Dialog label={title} describedBy={titleId} onClose={onClose} busy={open.busy} width={440}>
-      <div className={styles.confirm}>
-        <h2 id={titleId} className={styles.confirmTitle}>
-          {title}
-        </h2>
-        <ErrorText error={open.error} />
-        <div className={styles.confirmActions}>
-          <Button variant="ghost" aria-disabled={open.busy} onClick={() => !open.busy && onClose()}>
-            Cancel
-          </Button>
-          <Button
-            variant="primary"
-            aria-disabled={open.busy}
-            onClick={() =>
-              void open
-                .run(() =>
-                  request('files.openInEditor', {
-                    sessionId,
-                    root: link.root,
-                    path: link.path,
-                    line: link.line ?? 1,
-                  }),
-                )
-                .then((ok) => ok && onClose())
-            }
-          >
-            Open
-          </Button>
-        </div>
-      </div>
-    </Dialog>
+    <ConfirmDialog
+      title={`Open ${link.path} in your editor?`}
+      icon="external"
+      variant="primary"
+      confirm="Open"
+      busy={open.busy}
+      error={open.error}
+      onClose={onClose}
+      onConfirm={() =>
+        void open
+          .run(() =>
+            request('files.openInEditor', {
+              sessionId,
+              root: link.root,
+              path: link.path,
+              line: link.line ?? 1,
+            }),
+          )
+          .then((ok) => ok && onClose())
+      }
+    />
   );
 }
