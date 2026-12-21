@@ -38,6 +38,7 @@ function load() {
     next: kernel32.func('bool __stdcall Process32NextW(intptr, _Inout_ PROCESSENTRY32W*)'),
     close: kernel32.func('bool __stdcall CloseHandle(intptr)'),
     open: kernel32.func('intptr __stdcall OpenProcess(uint32, bool, uint32)'),
+    wait: kernel32.func('uint32 __stdcall WaitForSingleObject(intptr, uint32)'),
     read: kernel32.func(
       'bool __stdcall ReadProcessMemory(intptr, uint64, _Out_ uint8*, uintptr, void*)',
     ),
@@ -85,6 +86,19 @@ export function windowsProcesses(): WindowsProcess[] {
 const PROCESS_TERMINATE = 0x1;
 const PROCESS_SET_QUOTA = 0x100;
 const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+const SYNCHRONIZE = 0x100000;
+const WAIT_OBJECT_0 = 0;
+
+/** Pins the process id until disposal. The wait blocks and succeeds only when the process exits. */
+export function windowsProcessExit(pid: number) {
+  const { open, wait, close } = (api ??= load());
+  const handle = open(SYNCHRONIZE, false, pid) as number;
+  if (!handle) throw new Error(`Windows could not open process ${pid} to wait for its exit`);
+  return {
+    wait: (timeoutMs: number) => wait(handle, timeoutMs) === WAIT_OBJECT_0,
+    [Symbol.dispose]: () => void close(handle),
+  };
+}
 
 /** A group of programs: those that were added, and every program that one of them starts. */
 export interface WindowsJob {

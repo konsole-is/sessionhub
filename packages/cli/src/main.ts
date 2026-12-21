@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { integrationConfigured, type RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths, type Paths } from '@sessionhub/protocol/node';
+import { windowsProcessExit } from '@sessionhub/protocol/windows';
 import { chooseInstall, codexReminder, interactive, prepareSession } from './commands/setup.ts';
 import { cliCommand, ensureDaemon, startDaemon } from './daemon-control.ts';
 
@@ -162,10 +163,21 @@ async function daemonCommand(action: string | undefined): Promise<number> {
         process.stdout.write('The daemon does not run.\n');
         return 0;
       }
-      // The daemon can end before its answer arrives.
-      await client.request('daemon.stop', {}).catch(() => {});
-      client.close();
-      if (!(await stopsAnswering(paths, 10_000))) {
+      let stopped: boolean;
+      try {
+        // The named pipe closes before SQLite releases its files. Take a handle while
+        // the daemon still answers so a later process cannot reuse its id.
+        using daemon =
+          process.platform === 'win32'
+            ? windowsProcessExit((await client.request('hello', { client: 'cli' })).pid)
+            : null;
+        // The daemon can end before its answer arrives.
+        await client.request('daemon.stop', {}).catch(() => {});
+        stopped = daemon ? daemon.wait(10_000) : await stopsAnswering(paths, 10_000);
+      } finally {
+        client.close();
+      }
+      if (!stopped) {
         process.stderr.write('The daemon did not stop.\n');
         return 1;
       }
