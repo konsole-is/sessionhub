@@ -70,6 +70,8 @@ Round eighteen reviewed `d8f3106d`. Swapping the first two steps of a later phas
 
 Round nineteen reviewed `5a1f9939`. Include inherited decisions in dependency checks when the scope changes. Preserve group membership after a preceding phase empties. Report incomplete repair batches as partial. No declines.
 
+Round twenty reviewed `120f2f82`. Replace read-only files on Windows through a checked handle, validate direct links even when inherited and keep upward moves in the adjacent phase. Linux tests simulate Windows rename restrictions. No declines.
+
 ## Pending snapshot
 
 The branch includes main through `21c2917e` (#342). Continue independent local review against `21c2917e95b5accf0b65437e7033f9c9c15bb3e5`. Open a single PR to main after a clean round. GitHub requests Copilot automatically on push. Use Sessionhub for CI and review delivery. Finish the Copilot loop on the final head and merge once review and checks are clean.

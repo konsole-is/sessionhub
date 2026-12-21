@@ -914,6 +914,33 @@ it('warns broad dependants of a replacement chain even when the intermediate dec
 });
 
 describe('reviewing plan dependencies', () => {
+  it('requires fresh review for a new direct link already inherited from the phase', () => {
+    const { design, proposal, apiId } = published();
+    design.phases[1]!.links = links(apiId);
+    const draft = applyDesignCommand(
+      view,
+      design,
+      {
+        kind: 'propose',
+        proposal: {
+          ...proposal,
+          sections: [],
+          links: [{ stepId: '3', links: links(apiId), reason: 'Keep API after a move' }],
+        },
+      },
+      author,
+    );
+    const updated = applyDesignCommand(
+      view,
+      draft.design,
+      { kind: 'clarify', sectionId: apiId, baseRevision: 1, reason: 'Example', notes: 'Sample' },
+      author,
+    );
+    expect(() => applyDesignCommand(view, updated.design, accept, owner)).toThrow(
+      expect.objectContaining({ code: 'stale' }),
+    );
+  });
+
   it('checks amendments when a direct edit broadens a decision inherited from the phase', () => {
     const { design, proposal } = pending();
     const first = applyDesignCommand(view, design, accept, owner).design;

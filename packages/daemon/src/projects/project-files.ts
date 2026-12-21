@@ -4,6 +4,10 @@ import {
   type BigIntStats,
   constants,
   lstatSync,
+  fstatSync,
+  openSync,
+  closeSync,
+  fchmodSync,
   readdirSync,
   renameSync,
   unlinkSync,
@@ -117,7 +121,25 @@ async function move(from: string, to: string) {
   const check = checkDirectory.getStore();
   if (!check) return rename(from, to);
   check();
-  renameSync(from, to);
+  const old =
+    process.platform === 'win32' && lstatSync(to, { throwIfNoEntry: false, bigint: true });
+  if (!old || !old.isFile() || old.nlink !== 1n || old.mode & 0o222n) return renameSync(from, to);
+  // Windows cannot replace a read-only target. Only change the verified handle.
+  const fd = openSync(to, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    if (stamp(fstatSync(fd, { bigint: true })) !== stamp(old))
+      throw new Error('Project file changed during replacement.');
+    fchmodSync(fd, 0o600);
+    try {
+      check();
+      renameSync(from, to);
+    } catch (error) {
+      fchmodSync(fd, 0o400);
+      throw error;
+    }
+  } finally {
+    closeSync(fd);
+  }
 }
 
 async function discard(path: string, directory = false) {

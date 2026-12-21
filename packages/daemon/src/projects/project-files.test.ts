@@ -24,6 +24,8 @@ import { memoryStore } from '../../test/helpers.ts';
 import { ProjectMirror } from './project-mirror.ts';
 import { ProjectFiles } from './project-files.ts';
 
+vi.mock(import('node:fs'), async (original) => ({ ...(await original()) }));
+
 const author = { memberId: 'owner', sessionId: 'session', at: 1 };
 const metadata = { ...author, id: 'sketch', version: 1 };
 const view: ProjectView = {
@@ -470,6 +472,30 @@ describe('ProjectFiles', () => {
       expect(readFileSync(copy, 'utf8')).toBe('abc');
     },
   );
+
+  it('replaces read-only exports on Windows and leaves the replacement read-only', async () => {
+    const platform = process.platform;
+    const fs = await import('node:fs');
+    const rename = fs.renameSync;
+    const spy = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (existsSync(to) && !(statSync(to).mode & 0o222))
+        throw Object.assign(new Error('Read-only target'), { code: 'EPERM' });
+      rename(from, to);
+    });
+    try {
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      const design = emptyProjectDesign();
+      await files.sync('p', view, design);
+      const updated = { ...view, project: { ...view.project, summary: 'Updated' } };
+      await files.sync('p', updated, design);
+      const path = join(current, 'plan.md');
+      expect(readFileSync(path, 'utf8')).toContain('Updated');
+      expect(statSync(path).mode & 0o222).toBe(0);
+    } finally {
+      spy.mockRestore();
+      Object.defineProperty(process, 'platform', { value: platform });
+    }
+  });
 
   it('refuses a directory swapped while the export is being prepared without Linux descriptors', async () => {
     const platform = process.platform;

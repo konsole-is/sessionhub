@@ -71,6 +71,19 @@ export function ProjectPlan({
   const byStep = new Map(
     phases.flatMap((phase) => phase.stepIds.map((id) => [id, phase] as const)),
   );
+  function moveUp(index: number): PlanChange[] {
+    const above = steps[index - 1];
+    if (!above) return [];
+    const step = steps[index]!;
+    const prior = byStep.get(above.id);
+    // A move inherits the phase of its predecessor, even at a phase boundary.
+    if (prior && prior.stepIds[0] === above.id) {
+      const swap: PlanChange = { kind: 'move', stepId: above.id, after: step.id };
+      if (prior === byStep.get(step.id)) return [swap];
+      return [{ kind: 'move', stepId: step.id, after: above.id }, swap];
+    }
+    return [{ kind: 'move', stepId: step.id, after: steps[index - 2]?.id ?? null }];
+  }
   const groups = Map.groupBy(
     steps.map((step, index) => ({ step, index })),
     ({ step }) => byStep.get(step.id),
@@ -103,14 +116,7 @@ export function ProjectPlan({
                 position={phase ? position + 1 : undefined}
                 links={renderLinks?.(step)}
                 step={step}
-                // Moving after a predecessor in another phase would also change the inherited links.
-                moveUp={
-                  index === 0
-                    ? undefined
-                    : phase && position === 1
-                      ? { kind: 'move', stepId: rows[0]!.step.id, after: step.id }
-                      : { kind: 'move', stepId: step.id, after: steps[index - 2]?.id ?? null }
-                }
+                moveUp={moveUp(index)}
                 below={steps[index + 1]?.id}
                 sessions={sessions}
                 onChange={onChange}
@@ -172,7 +178,7 @@ function StepRow({
   position: number | undefined;
   links: ReactNode;
   step: ProjectStep;
-  moveUp: Extract<PlanChange, { kind: 'move' }> | undefined;
+  moveUp: PlanChange[];
   /** The step below, or undefined for the last step. */
   below: string | undefined;
   sessions: Session[];
@@ -283,8 +289,8 @@ function StepRow({
           </Button>
           <IconButton
             label={`Move ${name} up`}
-            disabled={busy || !moveUp}
-            onClick={() => moveUp && void onChange([moveUp])}
+            disabled={busy || !moveUp.length}
+            onClick={() => void onChange(moveUp)}
           >
             <Icon name="up" size={14} />
           </IconButton>

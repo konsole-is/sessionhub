@@ -22,6 +22,7 @@ import { applyChange, type AppliedPlanChange, type ProjectState } from './projec
 import { focusedChanges } from './design-impact.ts';
 import {
   editedStepIds,
+  emptyLinks,
   invalid,
   reconcileDesignPlan,
   resolveProposal,
@@ -274,30 +275,37 @@ function reviewedDependencies(
       snapshot.phases.flatMap((phase) => phase.stepIds.map((id) => [id, phase.links] as const)),
     );
     const direct = new Map(snapshot.links.map((link) => [link.stepId, link.links]));
-    return snapshot.steps.map(({ id: stepId }) => {
+    const scopes = new Map<string, DesignLinks>();
+    for (const { id: stepId } of snapshot.steps) {
       const sources = [direct.get(stepId), inherited.get(stepId)];
       const links: DesignLinks = {
         sectionIds: [...new Set(sources.flatMap((source) => source?.sectionIds ?? []))],
         decisionIds: [...new Set(sources.flatMap((source) => source?.decisionIds ?? []))],
         files: sources.flatMap((source) => source?.files ?? []),
       };
-      return { stepId, links };
-    });
+      scopes.set(stepId, links);
+    }
+    return { direct, scopes };
   }
-  function collect(links: DesignLinks, previous?: DesignLinks) {
+  function collect(
+    links: DesignLinks,
+    previous?: DesignLinks,
+    scope = links,
+    priorScope = previous,
+  ) {
     for (const id of links.sectionIds) if (!previous?.sectionIds.includes(id)) changed.add(id);
     for (const id of previous?.sectionIds ?? [])
       if (!links.sectionIds.includes(id)) changed.add(id);
     const scopeChanged = previous && !isDeepStrictEqual(links.sectionIds, previous.sectionIds);
     if (previous)
       for (const id of previous.decisionIds)
-        if (scopeChanged || !links.decisionIds.includes(id)) pin(id, previous);
+        if (scopeChanged || !links.decisionIds.includes(id)) pin(id, priorScope ?? previous);
     for (const id of links.decisionIds) {
       if (previous?.decisionIds.includes(id)) {
-        if (scopeChanged) pin(id, links);
+        if (scopeChanged) pin(id, scope);
         continue;
       }
-      pin(id, links);
+      pin(id, scope);
       const successor = replaced.get(id);
       if (successor)
         throw new RpcError(
@@ -306,17 +314,18 @@ function reviewedDependencies(
         );
     }
   }
-  const previousSteps = effective(before);
-  const priorLinks = new Map(previousSteps.map((link) => [link.stepId, link.links]));
-  for (const { stepId, links } of effective(after)) {
-    collect(links, priorLinks.get(stepId));
-    priorLinks.delete(stepId);
+  const previous = effective(before);
+  const next = effective(after);
+  for (const id of new Set([...previous.scopes.keys(), ...next.scopes.keys()])) {
+    const prior = previous.scopes.get(id);
+    const scope = next.scopes.get(id);
+    collect(next.direct.get(id) ?? emptyLinks(), previous.direct.get(id), scope, prior);
+    collect(scope ?? emptyLinks(), prior);
   }
   function removed(links: DesignLinks) {
     for (const id of links.sectionIds) changed.add(id);
     for (const id of links.decisionIds) pin(id, links);
   }
-  for (const links of priorLinks.values()) removed(links);
   for (const phase of after.phases) {
     const previous = before.phases.find((p) => p.id === phase.id);
     const members = new Set(previous?.stepIds);
@@ -329,7 +338,7 @@ function reviewedDependencies(
     if (!next || phase.stepIds.some((id) => !next.stepIds.includes(id))) removed(phase.links);
   }
   if (purpose === 'display') {
-    for (const { links } of [...before.phases, ...previousSteps]) {
+    for (const links of [...before.phases.map((p) => p.links), ...previous.scopes.values()]) {
       for (const id of links.sectionIds) changed.add(id);
       for (const id of links.decisionIds) pin(id, links);
     }

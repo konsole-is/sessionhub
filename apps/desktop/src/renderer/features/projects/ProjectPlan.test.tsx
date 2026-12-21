@@ -160,6 +160,31 @@ describe('ProjectPlan', () => {
     expect(onChange).toHaveBeenCalledWith([{ kind: 'remove', stepId: 'b' }]);
   });
 
+  it('moves a step up into the adjacent single-step phase without skipping it', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn(async () => true);
+    render(
+      <ProjectPlan
+        phases={steps.map((step) => ({
+          id: step.id,
+          title: step.id,
+          stepIds: [step.id],
+          links: { sectionIds: [], decisionIds: [], files: [] },
+        }))}
+        steps={steps}
+        sessions={sessions}
+        onOpenSession={vi.fn()}
+        onChange={onChange}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Step actions for "Export button"' }));
+    await user.click(screen.getByRole('button', { name: 'Move "Export button" up' }));
+    expect(onChange).toHaveBeenCalledWith([
+      { kind: 'move', stepId: 'c', after: 'b' },
+      { kind: 'move', stepId: 'b', after: 'c' },
+    ]);
+  });
+
   it.each([true, false])(
     'moves the second step up without crossing the phase boundary (empty first phase %s)',
     async (empty) => {
