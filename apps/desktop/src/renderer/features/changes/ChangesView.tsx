@@ -20,7 +20,7 @@ import { findFocusedThread, type ThreadFocus } from './focus.ts';
 import { ThreadBlock } from './ThreadBlock.tsx';
 import { fileKey, noThreads, ViewerContext } from './threads.ts';
 import styles from './Changes.module.css';
-import { isWindowsPath, pathBelow } from '@sessionhub/protocol';
+import { isWindowsPath, normalizeAbsolutePath, pathBelow } from '@sessionhub/protocol';
 
 interface Located {
   workspace: Workspace;
@@ -38,22 +38,6 @@ function locate(view: View, ref: FileRef | null): Located | null {
     }
   }
   return null;
-}
-
-function normalizeAbsolutePath(path: string): string {
-  const windows = isWindowsPath(path);
-  const plain = windows ? path.replaceAll('\\', '/') : path;
-  const parts = plain.split('/').filter(Boolean);
-  let root = '';
-  if (windows) {
-    root = plain.startsWith('//') ? '//' + parts.splice(0, 2).join('/') : parts.shift()!;
-  }
-  const names: string[] = [];
-  for (const part of parts) {
-    if (part === '..') names.pop();
-    else if (part !== '.') names.push(part);
-  }
-  return root + '/' + names.join('/');
 }
 
 function relativePath(root: string, path: string): string {

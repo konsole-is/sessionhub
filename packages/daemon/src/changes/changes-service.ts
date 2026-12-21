@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer';
 import { existsSync, lstatSync, readlinkSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import type {
@@ -416,7 +417,12 @@ export class ChangesService {
   }
 
   /** Reads a regular file in one of the session's folders, also through a symlink inside it. */
-  async readFile(session: SessionRecord, root: string, path: string): Promise<string> {
+  async readFile(
+    session: SessionRecord,
+    root: string,
+    path: string,
+    requireUtf8 = false,
+  ): Promise<string> {
     const full = await this.resolveFile(session, root, path);
     const target = realPathOrNull(full);
     const folder = realPathOrNull(root);
@@ -425,6 +431,8 @@ export class ChangesService {
     const start = await readRegularFileAsync(target, MAX_READ_BYTES);
     if (!start) throw new RpcError(`cannot read ${path}`, 'not_found');
     if (start.truncated) throw new RpcError(`${path} is too large to show`, 'too_large');
+    if (requireUtf8 && !isUtf8(start.bytes))
+      throw new RpcError('Preview requires a UTF-8 text file.', 'invalid');
     return start.bytes.toString('utf8');
   }
 

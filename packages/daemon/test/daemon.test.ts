@@ -243,6 +243,43 @@ describe('daemon over its socket', () => {
     ).rejects.toMatchObject({ code: 'not_found' });
   });
 
+  it('reads a temporary Markdown copy only by its session and artifact id', async () => {
+    const { id: sessionId } = await client.request('sessions.create', { cwd: repo });
+    const file = join(home, 'proposal.md');
+    writeFileSync(file, '# Proposal');
+    await client.request(
+      'hooks.event',
+      hookEvent(
+        'PostToolUse',
+        { tool_name: 'Write', tool_input: { file_path: file } },
+        { sessionEnv: sessionId },
+      ),
+    );
+    const { artifacts } = await client.request('overview.get', { sessionId });
+    const { id } = artifacts.find((a) => a.savedCopy)!;
+    rmSync(file);
+    const linked = process.platform === 'win32' ? file.toUpperCase().replaceAll('\\', '/') : file;
+    await client.request('mcp.call', {
+      caller: { sessionEnv: sessionId, parentPid: 0 },
+      tool: 'report_status',
+      args: {
+        summary: 'Ready',
+        phases: [{ title: 'Proposal', state: 'done', links: [linked, join(repo, 'proposal.md')] }],
+      },
+    });
+    const overview = await client.request('overview.get', { sessionId });
+    expect(overview.status?.phases[0]?.links).toEqual([
+      { kind: 'artifact', artifactId: id },
+      { kind: 'file', path: join(repo, 'proposal.md') },
+    ]);
+    expect(await client.request('artifacts.readCopy', { sessionId, id })).toEqual({
+      content: '# Proposal',
+    });
+    await expect(client.request('artifacts.readCopy', { sessionId: 'other', id })).rejects.toThrow(
+      'No saved copy',
+    );
+  });
+
   it('locates artifact paths from the session without a terminal id', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     expect(
@@ -1296,6 +1333,15 @@ describe('daemon over its socket', () => {
       path: 'restore.go',
     });
     expect(content).toContain('func restore()');
+  });
+
+  it('distinguishes invalid UTF-8 from a literal replacement character for previews', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    const params = { sessionId: session.id, root: repo, path: 'log.txt', requireUtf8: true };
+    writeFileSync(join(repo, params.path), Buffer.from([255]));
+    await expect(client.request('files.read', params)).rejects.toThrow('UTF-8');
+    writeFileSync(join(repo, params.path), '�');
+    expect(await client.request('files.read', params)).toEqual({ content: '�' });
   });
 
   it('reads files only inside the folders of the session', async () => {

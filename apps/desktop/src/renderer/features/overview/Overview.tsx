@@ -118,6 +118,8 @@ export function Overview({
   if (!overview) return null;
   const { session, status, lastMessage, children, artifacts } = overview;
   const links = phaseLinkContext(artifacts, git?.items ?? [], {
+    cwd: session.cwd,
+    asked: overview.artifactRequest,
     onOpenGitItem,
     onOpenFile,
     onShowArtifact,

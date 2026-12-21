@@ -1,6 +1,7 @@
 import {
   Fragment,
   useCallback,
+  useContext,
   useEffect,
   useImperativeHandle,
   useRef,
@@ -20,6 +21,7 @@ import { Icon } from '../../components/Icon.tsx';
 import { useFocusZone, useZones } from '../../keys/FocusZones.tsx';
 import { useParts } from '../../keys/useParts.ts';
 import { Overview } from '../overview/Overview.tsx';
+import { SharedFileContext } from '../overview/FilePage.tsx';
 import type { ArtifactFocus } from '../overview/Artifacts.tsx';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { isTextField, shellTabStep } from '../../shortcuts.ts';
@@ -329,6 +331,7 @@ export function TerminalView({
     shells: shells.length,
   });
   const sideShown = shownSide(choice?.side ?? null, sides);
+  const reading = !!useContext(SharedFileContext)?.file;
   const asked = overview.data?.artifactRequest?.id;
   // Until the overview loads, the request that was open before the view closed stays known.
   const opened = asked ?? choice?.request ?? null;
@@ -394,8 +397,8 @@ export function TerminalView({
     if (!listed) return;
     const before = shellCount.current;
     shellCount.current = shells.length;
-    if (!minimized && before !== null && shells.length > before) choose('shells');
-  }, [listed, shells.length, choose, minimized]);
+    if (!reading && !minimized && before !== null && shells.length > before) choose('shells');
+  }, [listed, shells.length, choose, minimized, reading]);
 
   const layout = useRef<HTMLDivElement>(null);
   const zones = useZones();
@@ -404,8 +407,10 @@ export function TerminalView({
     const inColumn = layout.current
       ?.querySelector('[data-session-side]')
       ?.contains(document.activeElement);
-    choose(minimized || inColumn || (visible && dialogOpen()) ? sideShown : requestedSide);
-  }, [sideShown, asked, choice?.request, choose, minimized, visible, requestedSide]);
+    choose(
+      reading || minimized || inColumn || (visible && dialogOpen()) ? sideShown : requestedSide,
+    );
+  }, [sideShown, asked, choice?.request, choose, minimized, visible, reading, requestedSide]);
 
   // A shell that closes with the focus in it leaves the focus on no control: it goes to the
   // next tab of its row, else to the row above, else to the agent terminal.
@@ -628,6 +633,8 @@ export function TerminalView({
             gitArtifacts={gitArtifacts}
             onShowSession={onShowSession}
             links={phaseLinkContext(overview.data?.artifacts ?? [], gitItems ?? [], {
+              cwd: session.cwd,
+              asked: overview.data?.artifactRequest,
               onOpenGitItem,
               onOpenFile,
               onShowArtifact: showArtifact,

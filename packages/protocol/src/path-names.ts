@@ -28,3 +28,32 @@ export function pathBelow(root: string, path: string): string | null {
   const start = plain(root).replace(/\/+$/, '') + '/';
   return compared(path).startsWith(compared(start)) ? plain(path).slice(start.length) : null;
 }
+
+export function normalizeAbsolutePath(path: string, windows = isWindowsPath(path)): string {
+  const plain = windows ? path.replaceAll('\\', '/') : path;
+  const parts = plain.split('/').filter(Boolean);
+  let root = '';
+  if (windows) {
+    root = plain.startsWith('//') ? '//' + parts.splice(0, 2).join('/') : parts.shift()!;
+  }
+  const names: string[] = [];
+  for (const part of parts) {
+    if (part === '..') names.pop();
+    else if (part !== '.') names.push(part);
+  }
+  return root + '/' + names.join('/');
+}
+
+export function sessionPathKey(cwd: string, path: string): string {
+  const windows = isWindowsPath(cwd);
+  const plain = windows ? path.replaceAll('\\', '/') : path;
+  let absolute = plain;
+  if (windows && plain.startsWith('/') && !plain.startsWith('//')) {
+    const root = cwd.replaceAll('\\', '/').match(/^(?:[a-z]:|\/\/[^/]+\/[^/]+)/i);
+    absolute = (root?.[0] ?? '') + plain;
+  } else if (!plain.startsWith('/') && !(windows && isWindowsPath(plain))) {
+    absolute = cwd + '/' + plain;
+  }
+  const result = normalizeAbsolutePath(absolute, windows);
+  return windows ? result.toLowerCase() : result;
+}

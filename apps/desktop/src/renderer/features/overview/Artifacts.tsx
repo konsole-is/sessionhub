@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useOpenedArtifacts } from './opened.ts';
+import { SharedFileContext } from './FilePage.tsx';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { pathBelow, type Artifact, type ArtifactRequest, type Session } from '@sessionhub/protocol';
 import { usesDesktopViewer } from '../../../shared/viewer.ts';
 import { bridge, request } from '../../api/bridge.ts';
@@ -41,26 +43,7 @@ function readFilter(): ArtifactFilter {
 
 export type OtherRequested = { count: number; label: string; open: () => void };
 
-export function useOpenedArtifacts(asked: ArtifactRequest | null) {
-  const [opened, setOpened] = useState<number[]>([]);
-  const openedKey = `sessionhub.openedArtifacts.${asked?.sessionId}`;
-  const [seen, setSeen] = useState<number | null>(null);
-  if (asked && seen !== asked.id) {
-    setSeen(asked.id);
-    const [requestId, ...ids] = (localStorage.getItem(openedKey) ?? '').split(',').map(Number);
-    setOpened(requestId === asked.id ? ids : []);
-  }
-  function markOpened(...ids: number[]) {
-    if (!asked) return;
-    const added = ids.filter((id) => asked.artifactIds.includes(id) && !opened.includes(id));
-    if (!added.length) return;
-    const next = [...opened, ...added];
-    setOpened(next);
-    localStorage.setItem(openedKey, [asked.id, ...next].join(','));
-  }
-
-  return { opened, markOpened };
-}
+export { useOpenedArtifacts };
 
 export function ReviewBadges({
   includeState = true,
@@ -154,6 +137,7 @@ export function useArtifactOpener(
   session?: Session,
   onOpenFile?: (path: string) => void,
 ) {
+  const reader = useContext(SharedFileContext);
   const pending = useRef(0);
   useEffect(
     () => () => {
@@ -161,8 +145,10 @@ export function useArtifactOpener(
     },
     [visible, session?.id],
   );
-  async function open({ url, path, savedCopy }: Artifact) {
+  async function open(artifact: Artifact) {
     const click = ++pending.current;
+    const { url, path, savedCopy } = artifact;
+    if (reader && artifact.kind === 'file' && path) return reader.open(artifact);
     if (url) return bridge().openUrl(url);
     if (!path) return;
     if (session && !session.review && !savedCopy && onOpenFile) {

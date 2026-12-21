@@ -8,6 +8,8 @@ import {
   type ReactNode,
 } from 'react';
 import {
+  sessionPathKey,
+  type ArtifactRequest,
   phaseLinks,
   type Artifact,
   type HostItem,
@@ -15,10 +17,13 @@ import {
   type PhaseItem,
   type PhaseLink,
 } from '@sessionhub/protocol';
+import { markArtifactOpened } from './opened.ts';
 import { bridge } from '../../api/bridge.ts';
 import { Icon, type IconName } from '../../components/Icon.tsx';
 import { useArrowList } from '../../keys/useArrowList.ts';
 import { itemState } from '../git/git.ts';
+import { StepLinkRow } from './StepLinkRow.tsx';
+import { SharedFileContext } from './FilePage.tsx';
 import styles from './Overview.module.css';
 import { basename } from '../../components/format.ts';
 
@@ -73,7 +78,10 @@ export function Phases({
             compact={compact}
             phaseKey={key}
             phase={phase}
-            links={links}
+            links={{
+              ...links,
+              preservePhaseExpansion: () => setChosen(new Map(chosen).set(key, open)),
+            }}
             stepTitles={stepTitles}
             open={open}
             onToggle={() => setChosen(new Map(chosen).set(key, !open))}
@@ -89,11 +97,15 @@ export function Phases({
  * removed above it. Two phases with one title stay apart by how many came before.
  */
 export function phaseKeys(phases: Phase[]): string[] {
+  return occurrenceKeys(phases.map((phase) => phase.title));
+}
+
+function occurrenceKeys(names: string[]) {
   const seen = new Map<string, number>();
-  return phases.map((phase) => {
-    const count = seen.get(phase.title) ?? 0;
-    seen.set(phase.title, count + 1);
-    return `${count}:${phase.title}`;
+  return names.map((name) => {
+    const count = seen.get(name) ?? 0;
+    seen.set(name, count + 1);
+    return `${count}:${name}`;
   });
 }
 
@@ -143,6 +155,7 @@ function PhaseRow({
   onToggle: () => void;
 }) {
   const items = phase.items ?? [];
+  const itemKeys = occurrenceKeys(items.map((item) => item.title));
   const listId = useId();
   const done = items.filter((item) => item.state === 'done').length;
   const title = compact ? (
@@ -167,7 +180,6 @@ function PhaseRow({
         {items.length === 0 ? (
           <div className={styles.phaseTitle}>
             {compact ? <div className={styles.phaseSummary}>{title}</div> : title}
-            <LinkLabels step={phase} context={links} />
             <StepLabel stepId={phase.stepId} stepTitles={stepTitles} outside />
           </div>
         ) : (
@@ -205,16 +217,16 @@ function PhaseRow({
                 <div style={{ width: (done / items.length) * 100 + '%' }} />
               </div>
             )}
-            <LinkLabels step={phase} context={links} />
             <StepLabel stepId={phase.stepId} stepTitles={stepTitles} outside />
           </>
         )}
+        <LinkLabels step={phase} context={links} />
         {phase.note && <div className={styles.muted}>{phase.note}</div>}
         {items.length > 0 && open && (
           <ol id={listId} className={styles.phaseItems}>
             {items.map((item, index) => (
               <PhaseItemRow
-                key={`${index}:${item.title}`}
+                key={itemKeys[index]}
                 compact={compact}
                 item={item}
                 links={links}
@@ -228,7 +240,7 @@ function PhaseRow({
   );
 }
 
-/** One step of a phase, as a row of a list of steps. `label` shows after its links. */
+/** One step of a phase, as a row of a list of steps. `label` follows the title. */
 export function PhaseItemRow({
   compact = false,
   item,
@@ -254,9 +266,9 @@ export function PhaseItemRow({
         {(item.state === 'waiting' || (!compact && item.state === 'doing')) && (
           <span className={styles.muted}> · {phaseLabel[item.state]}</span>
         )}
-        <LinkLabels step={item} context={links} />
         {label}
         <StepLabel stepId={item.stepId} stepTitles={stepTitles} />
+        <LinkLabels step={item} context={links} />
         {item.note && <div className={styles.muted}>{item.note}</div>}
       </div>
     </li>
@@ -298,6 +310,9 @@ export function itemCount(items: PhaseItem[]): string {
 
 /** What the labels of the links need from the session: states, artifacts and where to open them. */
 export interface PhaseLinkContext {
+  preservePhaseExpansion?: () => void;
+  cwd?: string;
+  asked?: ArtifactRequest | null;
   /** The state of each pull request and issue that the session tracks, by its URL. */
   states?: ReadonlyMap<string, string>;
   artifacts?: Artifact[];
@@ -319,10 +334,13 @@ export function phaseLinkContext(
   artifacts: Artifact[],
   gitItems: HostItem[],
   handlers: {
-    [K in 'onOpenGitItem' | 'onOpenFile' | 'onShowArtifact']?: PhaseLinkContext[K] | undefined;
+    [K in 'asked' | 'cwd' | 'onOpenGitItem' | 'onOpenFile' | 'onShowArtifact']?:
+      PhaseLinkContext[K] | undefined;
   },
 ): PhaseLinkContext {
   return {
+    asked: handlers.asked ?? null,
+    ...(handlers.cwd ? { cwd: handlers.cwd } : {}),
     states: itemStates(artifacts, gitItems),
     artifacts,
     gitUrls: new Set(gitItems.map((item) => item.url)),
@@ -362,31 +380,62 @@ function hostName(url: string): string {
   }
 }
 
-/** Text that shows in full, or its start with an ellipsis. */
-function short(text: string, length = 32): string {
-  return text.length > length ? `${text.slice(0, length - 1)}…` : text;
-}
+const labels = {
+  pr: 'Pull requests',
+  issue: 'Issues',
+  web: 'External links',
+  file: 'Files',
+  claude: 'Artifacts',
+  other: 'External links',
+};
 
-/**
- * The links of a phase or a step as labels after its title. A click opens the link in the
- * app where it can: a pull request or an issue in the Git tab, an artifact in the side
- * panel, a file in the Changes tab. Shift and a click open it in the browser, as a web page
- * always opens.
- */
 function LinkLabels({ step, context }: { step: PhaseItem; context: PhaseLinkContext }) {
-  const links = phaseLinks(step);
-  if (links.length === 0) return null;
-  return (
-    <>
-      {links.map((link, index) => (
-        <LinkLabel key={index} link={link} context={context} />
-      ))}
-    </>
-  );
+  const rows = new Map<string, PhaseLink[]>();
+  for (const link of phaseLinks(step)) {
+    const kind =
+      link.kind === 'artifact'
+        ? context.artifacts?.find((a) => a.id === link.artifactId)?.kind
+        : link.kind;
+    if (!kind) continue;
+    const label = labels[kind];
+    const row = rows.get(label) ?? [];
+    row.push(link);
+    rows.set(label, row);
+  }
+  return Array.from(rows, ([label, links]) => {
+    const keys = occurrenceKeys(
+      links.map((link) => {
+        const target =
+          link.kind === 'artifact' ? link.artifactId : link.kind === 'file' ? link.path : link.url;
+        return link.kind + ':' + target;
+      }),
+    );
+    return (
+      <StepLinkRow label={label} key={label}>
+        {links.map((link, index) => (
+          <LinkLabel key={keys[index]} link={link} context={context} />
+        ))}
+      </StepLinkRow>
+    );
+  });
 }
 
-/** One link as a label that opens it, as LinkLabels shows each. */
+function repository(url: string) {
+  try {
+    return new URL(url).pathname.split('/').slice(1, 3).join('/');
+  } catch {
+    return hostName(url);
+  }
+}
+
 export function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLinkContext }) {
+  const reader = useContext(SharedFileContext);
+  function openShared(file: Artifact, external = false) {
+    markArtifactOpened(context.asked, file.id);
+    if (external) return openArtifact(file);
+    context.preservePhaseExpansion?.();
+    reader?.open(file);
+  }
   let icon: IconName;
   let text: string;
   let href: string | undefined;
@@ -399,7 +448,7 @@ export function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLi
     case 'issue': {
       const { url } = link;
       icon = link.kind === 'pr' ? 'pullRequest' : 'issue';
-      text = link.number > 0 ? `#${link.number}` : hostName(url);
+      text = link.number > 0 ? `${repository(url)}#${link.number}` : hostName(url);
       href = url;
       state = context.states?.get(url);
       const onOpen = context.onOpenGitItem;
@@ -412,28 +461,44 @@ export function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLi
       const artifact = context.artifacts?.find((candidate) => candidate.id === link.artifactId);
       if (!artifact) return null;
       icon = 'document';
-      text = short(artifact.title);
+      text = artifact.title;
       href = artifact.url ?? undefined;
       state = artifact.pr?.state;
       const onShow = context.onShowArtifact;
       inApp = onShow ? () => onShow(artifact.id) : undefined;
       outside = artifact.url || artifact.path ? () => openArtifact(artifact) : undefined;
-      title = artifact.title;
+      title = artifact.path ?? artifact.title;
+      if (reader && artifact.path && artifact.kind === 'file') {
+        inApp = () => openShared(artifact);
+        outside = () => openShared(artifact, true);
+      }
       break;
     }
     case 'file': {
       const { path } = link;
       icon = 'file';
-      text = short(basename(path));
+      text = basename(path);
       const onOpen = context.onOpenFile;
       inApp = onOpen ? () => onOpen(path) : undefined;
       title = path;
+      const { cwd } = context;
+      const target = cwd ? sessionPathKey(cwd, path) : path;
+      const matches =
+        context.artifacts?.filter(
+          (a) =>
+            a.kind === 'file' && a.path && (cwd ? sessionPathKey(cwd, a.path) : a.path) === target,
+        ) ?? [];
+      const shared = matches.find((a) => context.asked?.artifactIds.includes(a.id)) ?? matches[0];
+      if (shared && reader) {
+        inApp = () => openShared(shared);
+        outside = () => openShared(shared, true);
+      }
       break;
     }
     case 'web': {
       const { url } = link;
       icon = 'external';
-      text = short(hostName(url));
+      text = hostName(url);
       href = url;
       outside = () => void bridge().openUrl(url);
       title = url;

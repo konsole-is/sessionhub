@@ -1,5 +1,6 @@
 import { CODEX_HOOK_EVENTS, codexTask } from './codex-events.ts';
 import { isReviewSession } from '../review-sessions/is-review-session.ts';
+import { savedCopySuffix } from './phase-links.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, relative, isAbsolute, resolve } from 'node:path';
@@ -1195,8 +1196,7 @@ export class ClaudeAdapter {
         try {
           makePrivateDir(this.savedCopiesDir);
           // One copy per source file: two files with one name do not overwrite each other.
-          const source = createHash('sha256').update(path).digest('hex').slice(0, 12);
-          savedPath = join(this.savedCopiesDir, `${session.id}-${source}-${basename(path)}`);
+          savedPath = join(this.savedCopiesDir, `${session.id}-${savedCopySuffix(path)}`);
           writeFileSync(savedPath, start.bytes, { mode: 0o600 });
           chmodSync(savedPath, 0o600);
           savedCopy = true;

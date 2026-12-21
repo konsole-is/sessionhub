@@ -2100,6 +2100,49 @@ describe('App review alerts', () => {
   } as const;
   const withReply = prItem(5, { pullRequest: pullRequestDetail({ comments: [reply] }) });
 
+  it('reveals a clicked notification while reading a delivered saved copy', async () => {
+    const file: Artifact = {
+      ...pr,
+      title: 'Plan.md',
+      path: '/saved/Plan.md',
+      savedCopy: true,
+      kind: 'file',
+      url: null,
+      pr: null,
+    };
+    const owner = session({
+      id: 's1',
+      done: {
+        delivered: [
+          { item: 'Plan', delivered: 'Ready', links: [{ kind: 'artifact', artifactId: file.id }] },
+        ],
+        leftOut: [],
+        summary: 'Complete',
+        at: 1,
+        clearedAt: null,
+      },
+    });
+    const { alerts } = setup([owner], {
+      'overview.get': () => overviewOf({ session: owner, artifacts: [file] }),
+      'artifacts.readCopy': () => ({ content: '# Saved plan' }),
+      'git.get': () => ({ items: [withReply], hosts: [], threads: [] }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Overview' }));
+    await user.click(
+      within(await screen.findByRole('region', { name: 'Done' })).getByRole('link', {
+        name: 'Plan.md',
+      }),
+    );
+    await screen.findByRole('heading', { name: 'Saved plan' });
+    act(() => alerts.open(source, 'reading'));
+    await waitFor(() => expect(screen.getByText(reply.body)).toBeVisible());
+    expect(screen.queryByRole('main', { name: 'File reader' })).toBeNull();
+    expect(alerts.mark).toHaveBeenCalledWith(['reading'], true);
+    press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+    expect(await screen.findByRole('region', { name: 'Done' })).toBeVisible();
+  });
+
   it('opens a notification clicked before the session list arrives', async () => {
     const sessions = Promise.withResolvers<Session[]>();
     const { alerts } = setup([], {
@@ -3326,39 +3369,88 @@ describe('shared session panel', () => {
 });
 
 describe('App requests of the agent', () => {
-  it.each(['Terminal', 'Overview'])('opens a worktree artifact from %s in Changes', async (tab) => {
-    localStorage.setItem('sessionhub.lastSession', 's1');
+  it.each(['Terminal', 'Overview'])(
+    'reads a shared file from %s and returns focus',
+    async (tab) => {
+      localStorage.setItem('sessionhub.lastSession', 's1');
+      const file: Artifact = {
+        ...pr,
+        kind: 'file',
+        title: 'Design',
+        path: '/work/widgets-api/design.md',
+        url: null,
+        pr: null,
+      };
+      setup([session({ id: 's1' })], {
+        'overview.get': () => overviewOf({ artifacts: [file] }),
+        'files.locate': () => [{ root: '/work/widgets-api', path: 'design.md' }],
+        'files.read': () => ({
+          content:
+            '# Shared design\n## Layout\n<details><summary>More</summary><h2>Notes</h2></details>',
+        }),
+      });
+      const external = vi.spyOn(window.sessionhub!, 'openPath');
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('tab', { name: tab }));
+      await user.click(await screen.findByRole('link', { name: 'Design' }));
+      expect(external).not.toHaveBeenCalled();
+      expect(await screen.findByRole('heading', { name: 'Shared design' })).toBeVisible();
+      await user.click(screen.getByRole('button', { name: 'Notes' }));
+      expect(screen.getByRole('heading', { name: 'Notes' }).closest('details')).toHaveAttribute(
+        'open',
+      );
+      expect(screen.getByRole('heading', { name: 'Notes' })).toHaveFocus();
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.getByRole('link', { name: 'Design' })).toHaveFocus());
+    },
+  );
+
+  it.each([
+    ['binary', 'a\0b', /UTF-8/],
+    ['oversized', 'x'.repeat(512001), /too large/],
+  ] as const)('offers external open for a %s file', async (_, content, message) => {
     const file: Artifact = {
       ...pr,
       kind: 'file',
-      title: 'Design',
-      path: '/work/widgets-api/design.md',
+      title: 'Report',
+      path: '/work/widgets-api/report.txt',
       url: null,
       pr: null,
     };
-    setup([session({ id: 's1' })], {
+    setup([session()], {
       'overview.get': () => overviewOf({ artifacts: [file] }),
-      'files.locate': () => [{ root: '/work/widgets-api', path: 'design.md' }],
-      'changes.get': () =>
-        changesView({
-          workspaces: [
-            workspace({ changes: [change([changeFile(), changeFile({ path: 'design.md' })])] }),
-          ],
-        }),
-      'files.read': () => ({ content: fileContent }),
+      'files.locate': () => [{ root: '/work/widgets-api', path: 'report.txt' }],
+      'files.read': () => ({ content }),
     });
-    const external = vi.spyOn(window.sessionhub!, 'openPath');
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole('tab', { name: tab }));
-    await user.click(await screen.findByRole('link', { name: 'Design' }));
-    expect(external).not.toHaveBeenCalled();
-    expect(await screen.findByRole('tab', { name: /Changes/, selected: true })).toBeInTheDocument();
-    expect(
-      await screen.findByRole('button', { name: /design\.md/, current: true }),
-    ).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('link', { name: 'Report' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(screen.getByRole('button', { name: 'Open externally' })).toBeVisible();
   });
 
-  it('shows an unchanged artifact from a child worktree in Changes', async () => {
+  it('keeps the session accessible when Markdown nesting exceeds the parser limit', async () => {
+    const file: Artifact = {
+      ...pr,
+      kind: 'file',
+      path: '/work/widgets-api/deep.md',
+      title: 'Deep notes',
+      pr: null,
+      url: null,
+    };
+    const content = '<div>'.repeat(5000) + 'Notes' + '</div>'.repeat(5000);
+    setup([session()], {
+      'overview.get': () => overviewOf({ artifacts: [file] }),
+      'files.locate': () => [{ root: '/work/widgets-api', path: 'deep.md' }],
+      'files.read': () => ({ content }),
+    });
+    const user = userEvent.setup();
+    const link = await screen.findByRole('link', { name: 'Deep notes' });
+    await user.click(link);
+    await screen.findByText(/Notes/, { selector: 'pre' });
+    await user.click(screen.getByRole('button', { name: /Close file/ }));
+    await waitFor(() => expect(link).toHaveFocus());
+  });
+
+  it('reads an unchanged artifact from a child worktree', async () => {
     localStorage.setItem('sessionhub.lastSession', 's1');
     const file: Artifact = {
       ...pr,
@@ -3371,25 +3463,17 @@ describe('App requests of the agent', () => {
     };
     setup([session({ id: 's1' })], {
       'overview.get': () => overviewOf({ artifacts: [file] }),
-      'changes.get': () =>
-        changesView({
-          workspaces: [
-            workspace(),
-            workspace({ root: '/work/child', sessionId: 'child', changes: [] }),
-          ],
-        }),
       'files.locate': () => [{ root: '/work/child', path: 'README' }],
-      'files.read': ({ root, path }) => ({ content: root + '/' + path + ' contents' }),
+      'files.read': ({ root, path }) => ({ content: root + '/' + path + ' contents �' }),
     });
     const external = vi.spyOn(window.sessionhub!, 'openPath');
     await userEvent.click(await screen.findByRole('link', { name: 'Read me' }));
-    expect(await screen.findByRole('tab', { name: 'Changes', selected: true })).toBeVisible();
-    expect(await screen.findByText('/work/child/README contents')).toBeVisible();
+    expect(await screen.findByText('/work/child/README contents �')).toBeVisible();
     expect(external).not.toHaveBeenCalled();
   });
 
   it.each(['/work/widgets-api-other/design.md', '/work/widgets-api/reports/external.md'])(
-    'opens %s externally when its target is outside the session',
+    'offers external open for unavailable %s',
     async (path) => {
       localStorage.setItem('sessionhub.lastSession', 's1');
       const file: Artifact = { ...pr, kind: 'file', title: 'Design', path, url: null, pr: null };
@@ -3401,6 +3485,8 @@ describe('App requests of the agent', () => {
       const user = userEvent.setup();
       await user.click(await screen.findByRole('tab', { name: 'Overview' }));
       await user.click(await screen.findByRole('link', { name: 'Design' }));
+      expect(await screen.findByText(/unavailable/i)).toBeVisible();
+      await user.click(screen.getByRole('button', { name: 'Open externally' }));
       await waitFor(() => expect(external).toHaveBeenCalledWith(path));
     },
   );
@@ -3498,6 +3584,216 @@ describe('App phase links', () => {
     },
   );
 
+  it.each([
+    ['/work/repo', 'docs/../design.md', '/work/repo/design.md'],
+    ['/work/repo', '../reports/design.md', '/work/reports/design.md'],
+    ['/work/widgets-api', 'docs//draft/.././design.md', '/work/widgets-api/docs/design.md'],
+    ['C:\\work\\widgets', 'c:/WORK/widgets/DOCS/./Design.md', 'C:\\work\\widgets\\docs\\design.md'],
+    ['C:\\work\\widgets', '.\\docs\\draft\\..\\Design.md', 'C:\\work\\widgets\\docs\\design.md'],
+  ])(
+    'prefers the requested parent over a newer child for an equivalent shared path in %s from %s and records Opened',
+    async (cwd, path, stored) => {
+      const file: Artifact = {
+        ...pr,
+        kind: 'file',
+        path: stored,
+        title: 'Design',
+        pr: null,
+        url: null,
+      };
+      const sibling = path.startsWith('../');
+      const root = sibling ? '/work/reports' : cwd;
+      const owner = session({ cwd, workspaces: [root] });
+      setup([owner], {
+        'overview.get': () => ({
+          ...withLinks([{ kind: 'file', path }]),
+          session: owner,
+          artifacts: [
+            { ...file, id: 2, sessionId: 's2', createdAt: 2, title: 'Child design' },
+            file,
+          ],
+          artifactRequest: {
+            id: 123,
+            sessionId: 's1',
+            artifactIds: [file.id],
+            note: 'Read.',
+            at: 1,
+          },
+        }),
+        'files.locate': ({ paths }) =>
+          paths[0] === stored
+            ? [{ root, path: stored.slice(root.length + 1).replaceAll('\\', '/') }]
+            : [null],
+        'files.read': () => ({ content: '# Design notes' }),
+      });
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('tab', { name: /Phases/ }));
+      await user.click(await screen.findByRole('link', { name: /design\.md/i }));
+      await screen.findByRole('heading', { name: 'Design notes' });
+      await user.keyboard('{Escape}');
+      await user.click(screen.getByRole('tab', { name: /Artifacts/ }));
+      expect(screen.getByText('Opened')).toBeVisible();
+    },
+  );
+
+  it('follows local fragments within the shared document', async () => {
+    const file: Artifact = {
+      ...pr,
+      kind: 'file',
+      path: '/work/widgets-api/docs/design.md',
+      title: 'Design',
+      pr: null,
+      url: null,
+    };
+    setup([session()], {
+      'overview.get': () => overviewOf({ artifacts: [file] }),
+      'files.locate': () => [{ root: '/work/widgets-api', path: 'docs/design.md' }],
+      'files.read': () => ({
+        content: [
+          '[Jump](#caf%C3%A9-notes-1) [Details](#inside) [Missing](#missing) [Web](https://example.com/#test)',
+          '[By ID](#recovery) [By name](#setup)',
+          '## Café notes',
+          '## Café notes',
+          '<details><summary>More</summary><h2 id="inside">Details here</h2></details>',
+          '<a id="recovery" href="https://example.com">Recovery target</a> <a name="setup">Setup target</a>',
+        ].join('\n\n'),
+      }),
+    });
+    const open = vi.spyOn(window.sessionhub!, 'openUrl');
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('link', { name: 'Design' }));
+    await user.click(await screen.findByRole('link', { name: 'Jump' }));
+    const headings = screen.getAllByRole('heading', { name: 'Café notes' });
+    expect(headings[0]).toHaveAttribute('id', 'user-content-café-notes');
+    expect(headings[1]).toHaveAttribute('id', 'user-content-café-notes-1');
+    expect(headings[1]).toHaveFocus();
+    await user.click(screen.getByRole('link', { name: 'Details' }));
+    expect(screen.getByRole('heading', { name: 'Details here' })).toHaveFocus();
+    await user.click(screen.getByRole('link', { name: 'By ID' }));
+    expect(screen.getByText('Recovery target')).toHaveFocus();
+    expect(screen.getByText('Recovery target').tabIndex).toBe(0);
+    await user.click(screen.getByRole('link', { name: 'By name' }));
+    expect(screen.getByText('Setup target')).toHaveFocus();
+    await user.click(screen.getByRole('link', { name: 'Missing' }));
+    expect(open).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('link', { name: 'Web' }));
+    expect(open).toHaveBeenCalledWith('https://example.com/#test');
+  });
+
+  it('returns to the step when its phase finishes while reading', async () => {
+    const file: Artifact = {
+      ...pr,
+      kind: 'file',
+      path: '/work/widgets-api/design.md',
+      title: 'Design',
+      pr: null,
+      url: null,
+    };
+    const report = (state: 'doing' | 'done') =>
+      overviewOf({
+        artifacts: [file],
+        status: {
+          summary: 'Working.',
+          at: 1,
+          diagram: null,
+          phases: [
+            {
+              title: 'Publish',
+              state,
+              items: [
+                {
+                  title: 'Export',
+                  state,
+                  links: (state === 'done' ? ['summary.md', 'design.md'] : ['design.md']).map(
+                    (path) => ({ kind: 'file' as const, path }),
+                  ),
+                },
+              ],
+            },
+          ],
+        },
+      });
+    let overview = report('doing');
+    const { client } = setup([session()], {
+      'overview.get': () => overview,
+      'files.locate': () => [{ root: '/work/widgets-api', path: 'design.md' }],
+      'files.read': () => ({ content: '# Design notes' }),
+    });
+    const user = userEvent.setup();
+    const link = await screen.findByRole('link', { name: 'design.md' });
+    await user.click(link);
+    await screen.findByRole('heading', { name: 'Design notes' });
+    overview = report('done');
+    await act(() => client.invalidateQueries({ queryKey: keys.overview('s1') }));
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(link).toHaveFocus());
+  });
+
+  it('marks a requested file opened from a phase with Shift-click', async () => {
+    const file: Artifact = {
+      ...pr,
+      kind: 'file',
+      path: '/work/widgets-api/design.md',
+      title: 'Design',
+      pr: null,
+      url: null,
+    };
+    setup([session()], {
+      'overview.get': () => ({
+        ...withLinks([{ kind: 'artifact', artifactId: file.id }]),
+        artifacts: [file],
+        artifactRequest: { id: 99, sessionId: 's1', artifactIds: [file.id], note: 'Read.', at: 1 },
+      }),
+    });
+    const external = vi.spyOn(window.sessionhub!, 'openPath');
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: /Phases/ }));
+    await user.keyboard('{Shift>}');
+    await user.click(await screen.findByRole('link', { name: 'Design' }));
+    await user.keyboard('{/Shift}');
+    expect(external).toHaveBeenCalledWith(file.path);
+    await user.click(screen.getByRole('tab', { name: /Artifacts/ }));
+    expect(screen.getByText('Opened')).toBeVisible();
+  });
+
+  it('keeps the Phases panel when a request arrives while reading', async () => {
+    const file: Artifact = {
+      ...pr,
+      kind: 'file',
+      path: '/work/widgets-api/design.md',
+      title: 'Design',
+      pr: null,
+      url: null,
+    };
+    let overview = { ...withLinks([{ kind: 'artifact', artifactId: file.id }]), artifacts: [file] };
+    const { client } = setup([session()], {
+      'overview.get': () => overview,
+      'files.locate': () => [{ root: '/work/widgets-api', path: 'design.md' }],
+      'files.read': () => ({ content: '# Design notes' }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: /Phases/ }));
+    const link = await screen.findByRole('link', { name: 'Design' });
+    await user.click(link);
+    await screen.findByRole('heading', { name: 'Design notes' });
+    overview = {
+      ...overview,
+      artifactRequest: {
+        id: 1,
+        sessionId: 's1',
+        artifactIds: [file.id],
+        note: 'Please check.',
+        at: 1,
+      },
+    };
+    await act(() => client.invalidateQueries({ queryKey: keys.overview('s1') }));
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(link).toHaveFocus());
+    expect(screen.getByRole('tab', { name: /Phases/ })).toHaveAttribute('aria-selected', 'true');
+    await user.click(screen.getByRole('tab', { name: /Artifacts/ }));
+    expect(await screen.findByText('Please check.')).toBeVisible();
+  });
+
   it('restores the filtered issue after visiting Repositories from a phase PR', async () => {
     setup([session()], {
       'overview.get': () => withLinks([{ kind: 'artifact', artifactId: pr.id }]),
@@ -3590,12 +3886,12 @@ describe('App phase links', () => {
     });
     const user = userEvent.setup();
     await user.click(await screen.findByRole('tab', { name: 'Overview' }));
-    (await screen.findByRole('link', { name: '#7' })).focus();
+    (await screen.findByRole('link', { name: /#7$/ })).focus();
     press({ code: 'Comma', key: ',', ctrlKey: true });
     await screen.findByRole('heading', { name: 'Settings' });
     client.removeQueries({ queryKey: ['overview', 's1'] });
     press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
-    const link = await screen.findByRole('link', { name: '#7' });
+    const link = await screen.findByRole('link', { name: /#7$/ });
     await waitFor(() => expect(link).toHaveFocus());
   });
 
@@ -3610,7 +3906,7 @@ describe('App phase links', () => {
     });
     const user = userEvent.setup();
     await user.click(await screen.findByRole('tab', { name: 'Overview' }));
-    const link = await screen.findByRole('link', { name: '#7' });
+    const link = await screen.findByRole('link', { name: /#7$/ });
     document.querySelector<HTMLElement>('[data-main-scroller]')!.scrollTop = 90;
     await user.click(link);
     await screen.findByRole('heading', { name: /Retry restores/ });
@@ -3621,7 +3917,7 @@ describe('App phase links', () => {
     fireEvent.keyDown(window, { ...back, repeat: true });
     expect(screen.getByRole('tab', { name: 'Git' })).toHaveAttribute('aria-selected', 'true');
     press(back);
-    const restored = await screen.findByRole('link', { name: '#7' });
+    const restored = await screen.findByRole('link', { name: /#7$/ });
     await waitFor(() => expect(restored).toHaveFocus());
     expect(document.querySelector('[data-main-scroller]')!.scrollTop).toBe(90);
     press(back);
@@ -3637,7 +3933,7 @@ describe('App phase links', () => {
     });
     const user = userEvent.setup();
     await user.click(await screen.findByRole('tab', { name: 'Overview' }));
-    await user.click(await screen.findByRole('link', { name: '#7' }));
+    await user.click(await screen.findByRole('link', { name: /#7$/ }));
     expect(screen.getByRole('tab', { name: 'Git' })).toHaveAttribute('aria-selected', 'true');
     expect(await screen.findByRole('heading', { name: /Retry restores/ })).toBeInTheDocument();
   });
@@ -4038,29 +4334,50 @@ describe('App projects', () => {
     expect(screen.getByRole('button', { name: /^Session export/ })).toHaveFocus();
   });
 
-  it('opens the session that holds a step from the plan of the project view', async () => {
-    localStorage.setItem('sessionhub.lastSession', 's2');
-    setup(
-      [
-        session({ id: 's1', title: 'Export API', projectId: 'p1' }),
-        session({ id: 's2', title: 'Plain work', projectId: null, createdAt: 1 }),
-      ],
-      {
-        'projects.list': () => [projectView().project],
-        'projects.get': () =>
-          projectView({
-            sessionIds: ['s1'],
-            steps: [projectStep({ id: 'st1', title: 'Export command', sessionId: 's1' })],
-          }),
-      },
-    );
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole('button', { name: /^Session export/ }));
-    const plan = await screen.findByRole('region', { name: 'Plan' });
-    await user.click(within(plan).getByRole('button', { name: 'Export API' }));
-    expect(await screen.findByRole('heading', { name: 'Export API' })).toBeInTheDocument();
-    expect(screen.queryByRole('region', { name: 'Session export' })).not.toBeInTheDocument();
-  });
+  it.each(['session button', 'file artifact'])(
+    'opens the holder session from a project step %s',
+    async (entry) => {
+      const file: Artifact = {
+        ...pr,
+        kind: 'file',
+        path: '/work/design.md',
+        title: 'Design',
+        pr: null,
+        url: null,
+      };
+      localStorage.setItem('sessionhub.lastSession', 's2');
+      setup(
+        [
+          session({ id: 's1', title: 'Export API', projectId: 'p1' }),
+          session({ id: 's2', title: 'Plain work', projectId: null, createdAt: 1 }),
+        ],
+        {
+          'overview.get': () => overviewOf({ artifacts: [file] }),
+          'projects.list': () => [projectView().project],
+          'projects.get': () =>
+            projectView({
+              sessionIds: ['s1'],
+              steps: [
+                projectStep({
+                  id: 'st1',
+                  title: 'Export command',
+                  sessionId: 's1',
+                  links: [{ kind: 'artifact', artifactId: file.id }],
+                }),
+              ],
+            }),
+        },
+      );
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('button', { name: /^Session export/ }));
+      const plan = await screen.findByRole('region', { name: 'Plan' });
+      if (entry === 'file artifact')
+        await user.click(await within(plan).findByRole('link', { name: 'Design' }));
+      else await user.click(within(plan).getByRole('button', { name: 'Export API' }));
+      expect(await screen.findByRole('heading', { name: 'Export API' })).toBeInTheDocument();
+      expect(screen.queryByRole('region', { name: 'Session export' })).not.toBeInTheDocument();
+    },
+  );
 
   it('opens the session that was open before with Ctrl+Tab from the project view', async () => {
     localStorage.setItem('sessionhub.lastSession', 's2');

@@ -7,9 +7,11 @@ import styles from './Markdown.module.css';
 
 const components: Components = {
   // A link opens in the browser, never in the app's window.
-  a: ({ href, children }) => (
+  a: ({ href, id, node, children }) => (
     <a
       href={href}
+      id={id}
+      {...(typeof node?.properties.name === 'string' && { name: node.properties.name })}
       onClick={(event) => {
         event.preventDefault();
         if (href) void bridge().openUrl(href);
@@ -27,13 +29,21 @@ const components: Components = {
  * a `<details>` block folds and no script, style or event handler runs. Images show their
  * alt text, so the text never loads anything into the app.
  */
-export function Markdown({ text, className }: { text: string; className?: string }) {
+export function Markdown({
+  text,
+  className,
+  pre,
+}: {
+  text: string;
+  className?: string;
+  pre?: Components['pre'];
+}) {
   return (
     <div className={`${styles.markdown} ${className ?? ''}`}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[rehypeRaw, rehypeSanitize]}
-        components={components}
+        components={pre ? { ...components, pre } : components}
       >
         {text}
       </ReactMarkdown>

@@ -44,3 +44,7 @@
   color: var(--accent-hover);
   text-decoration: underline;
 }
+
+.body[hidden] {
+  display: none;
+}
