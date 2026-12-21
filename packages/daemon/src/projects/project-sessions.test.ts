@@ -65,6 +65,28 @@ describe('sessions in a project', () => {
   const kinds = (projectId: string) =>
     daemon.store.projectEvents(projectId).map((event) => event.body.kind);
 
+  function submodule() {
+    const checkout = join(repo, 'vendor', 'gadgets');
+    execFileSync(
+      'git',
+      [
+        '-c',
+        'protocol.file.allow=always',
+        'submodule',
+        'add',
+        '-q',
+        '--name',
+        'parts',
+        repo,
+        'vendor/gadgets',
+      ],
+      { cwd: repo },
+    );
+    const cwd = join(checkout, 'src');
+    mkdirSync(cwd);
+    return { checkout, cwd, gitDir: join(repo, '.git', 'modules', 'parts') };
+  }
+
   const phases: Phase[] = [
     {
       title: 'A',
@@ -157,6 +179,83 @@ describe('sessions in a project', () => {
       { name: 'widgets', path: repo },
     ]);
     expect(first.cwd).toBe(repo);
+  });
+
+  it('keeps a session inside a submodule and shows its checkout in the sidebar and project', async () => {
+    const { checkout, cwd } = submodule();
+    const config = await client.request('config.get', {});
+    config.worktrees.startSessionsInWorktree = true;
+    await client.request('config.set', { config });
+    const session = await client.request('sessions.create', { cwd });
+    expect(session.cwd).toBe(cwd);
+    await waitFor(() => daemon.sessions.list()[0]?.repository !== undefined);
+    expect((await listed(session.id)).repository).toEqual({ name: 'gadgets', worktree: null });
+    const project = await client.request('projects.create', { name: 'Export' });
+    await client.request('projects.addSession', { projectId: project.id, sessionId: session.id });
+    expect((await client.request('projects.get', { projectId: project.id })).repositories).toEqual([
+      { name: 'gadgets', path: checkout },
+    ]);
+  });
+
+  it('repairs a saved submodule git folder and keeps the repair when the project is rebuilt', async () => {
+    const { checkout, cwd, gitDir } = submodule();
+    const project = daemon.projects.create({ name: 'Export' });
+    daemon.projects.request(
+      project.id,
+      { kind: 'addRepository', name: 'parts', path: gitDir },
+      { sessionId: null, confirmed: [] },
+    );
+    await client.request('sessions.create', { cwd, projectId: project.id });
+    await waitFor(() => daemon.sessions.list()[0]?.repository !== undefined);
+    const expected = [{ name: 'gadgets', path: checkout }];
+    expect(daemon.projects.get(project.id).repositories).toEqual(expected);
+    daemon.projects.rebuild(project.id);
+    expect(daemon.projects.get(project.id).repositories).toEqual(expected);
+  });
+
+  it('groups a linked worktree under its main checkout and keeps the worktree name', async () => {
+    const cwd = join(realpathSync(home), 'linked');
+    execFileSync('git', ['worktree', 'add', '-q', '--detach', cwd], { cwd: repo });
+    const project = daemon.projects.create({ name: 'Export' });
+    const session = await client.request('sessions.create', { cwd, projectId: project.id });
+    await waitFor(() => kinds(project.id).includes('repository.added'));
+    expect((await listed(session.id)).repository).toEqual({ name: 'widgets', worktree: 'linked' });
+    expect(daemon.projects.get(project.id).repositories).toEqual([{ name: 'widgets', path: repo }]);
+  });
+
+  it('keeps the submodule checkout when a linked worktree joins its project', async () => {
+    const { checkout, cwd } = submodule();
+    const linked = join(realpathSync(home), 'linked');
+    execFileSync('git', ['worktree', 'add', '-q', '--detach', linked], { cwd: checkout });
+    const project = daemon.projects.create({ name: 'Export' });
+    await client.request('sessions.create', { cwd, projectId: project.id });
+    await waitFor(() => kinds(project.id).includes('repository.added'));
+    const session = await client.request('sessions.create', { cwd: linked, projectId: project.id });
+    await waitFor(
+      () => daemon.sessions.list().find((s) => s.id === session.id)?.repository !== undefined,
+    );
+    expect(daemon.projects.get(project.id).repositories).toEqual([
+      { name: 'gadgets', path: checkout },
+    ]);
+    expect((await listed(session.id)).repository).toEqual({ name: 'gadgets', worktree: 'linked' });
+  });
+
+  it('keeps a real checkout when a submodule points to its .git directory', async () => {
+    const other = join(realpathSync(home), 'other');
+    gitRepo(other);
+    const cwd = join(repo, 'alias');
+    mkdirSync(cwd);
+    writeFileSync(join(cwd, '.git'), `gitdir: ${join(other, '.git')}\n`);
+    execFileSync('git', ['add', 'alias'], { cwd: repo, stdio: 'ignore' });
+    const project = daemon.projects.create({ name: 'Export' });
+    await client.request('sessions.create', { cwd: other, projectId: project.id });
+    await waitFor(() => kinds(project.id).includes('repository.added'));
+    await client.request('sessions.create', { cwd, projectId: project.id });
+    await waitFor(() => daemon.sessions.list().every((s) => s.repository !== undefined));
+    expect(daemon.projects.get(project.id).repositories).toEqual([
+      { name: 'other', path: other },
+      { name: 'alias', path: cwd },
+    ]);
   });
 
   it('adds the checkout, not its git folder, for a checkout whose git folder is elsewhere', async () => {

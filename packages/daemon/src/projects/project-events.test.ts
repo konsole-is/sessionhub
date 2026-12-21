@@ -176,6 +176,25 @@ describe('applyEvent', () => {
     expect(state?.repositories).toEqual([{ name: 'widgets', path: '/src/widgets' }]);
   });
 
+  it('drops only the stale git folder when the checkout is already listed', () => {
+    const state = fold(
+      made,
+      { kind: 'repository.added', name: 'app', path: '/app' },
+      { kind: 'repository.added', name: 'old', path: '/app/.git/modules/old' },
+      { kind: 'repository.added', name: 'lib', path: '/app/lib' },
+      {
+        kind: 'repository.added',
+        name: 'lib',
+        path: '/app/lib',
+        replaces: '/app/.git/modules/old',
+      },
+    );
+    expect(state?.repositories).toEqual([
+      { name: 'app', path: '/app' },
+      { name: 'lib', path: '/app/lib' },
+    ]);
+  });
+
   it('leaves the state unchanged for an event of a kind it does not know', () => {
     const before = fold(made, add('a', null));
     const unknown = { kind: 'decision.accepted', choice: 2 } as unknown as ProjectEventBody;

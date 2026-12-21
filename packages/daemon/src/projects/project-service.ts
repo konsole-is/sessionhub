@@ -145,7 +145,7 @@ export class ProjectService {
   }
 
   /**
-   * Adds the main checkout of the session's folder to its project, once. Does nothing for a
+   * Adds the checkout once, replacing a saved submodule git folder. Does nothing for a
    * session outside a project or a repository, and while git has not answered yet: the
    * sessions call it again when git answers.
    */
@@ -153,12 +153,18 @@ export class ProjectService {
     const session = this.store.getSession(sessionId);
     const projectId = this.store.projectOfSession(sessionId);
     if (!session || projectId === null) return;
-    const main = this.sessions.mainCheckout(session.cwd);
-    if (!main) return;
-    if (this.store.projectRepositories(projectId).some((repository) => repository.path === main))
-      return;
+    const found = this.sessions.repositoryPaths(session.cwd);
+    if (!found) return;
+    const { main, submoduleGitDir } = found;
+    const repositories = this.store.projectRepositories(projectId);
+    const replaces = repositories.find((repo) => repo.path === submoduleGitDir)?.path;
+    if (!replaces && repositories.some((repo) => repo.path === main)) return;
     allowed(
-      this.request(projectId, { kind: 'addRepository', name: basename(main), path: main }, APP),
+      this.request(
+        projectId,
+        { kind: 'addRepository', name: basename(main), path: main, replaces },
+        APP,
+      ),
     );
   }
 
@@ -525,7 +531,7 @@ function eventBody(request: ProjectRequest): ProjectEventBody {
     case 'leaveSession':
       return { kind: 'session.left', sessionId: request.sessionId };
     case 'addRepository':
-      return { kind: 'repository.added', name: request.name, path: request.path };
+      return { ...request, kind: 'repository.added' };
     case 'reportStep':
       return {
         kind: 'step.reported',
