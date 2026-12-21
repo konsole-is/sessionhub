@@ -110,6 +110,8 @@ Round thirty-eight reviewed `6da6bad6`. Distinguish the scope of a replacement d
 
 Round thirty-nine reviewed `0cc49aa9`. Removed links show the original design title and still jump to the diff. The desktop and daemon use the same list of comment targets, including phases that change position. No declines.
 
+Round forty reviewed `0c0da7e7`. Save each section's effective scope in the reviewed revision and reuse it in the diff and the agent's update. Exercise continuing a discussion after archiving its private session. No declines.
+
 ## Pending snapshot
 
 The branch includes main through `72587c78` (#350). Continue independent local review against `72587c78e8fc34a5c5a71f3d1914ade02cca1066`. Open a single PR to main after a clean round. GitHub requests Copilot automatically on push. Use Sessionhub for CI and review delivery. Finish the Copilot loop on the final head and merge once review and checks are clean.

@@ -131,7 +131,8 @@ describe('decision questions', () => {
         _source: string,
         options: { beforeLaunch: (record: { id: string }) => Promise<void> },
       ) => {
-        const agent = sessionRecord({ id: 'private', hooksSeen: true });
+        const id = store.getSession('private') ? 'replacement' : 'private';
+        const agent = sessionRecord({ id, hooksSeen: true });
         agent.cwd = process.cwd();
         store.insertSession(agent);
         await options.beforeLaunch(agent);
@@ -310,6 +311,24 @@ describe('decision questions', () => {
       await service.discussions.stop();
       expect(deliverToAgent).toHaveBeenCalledTimes(7);
       expect(service.discussions.activeQuestion(id, decision.id)).toBe(followUp.id);
+      service.review(id, { ...comment, text: 'Manual upgrades', replyTo: followUp.id }, 'private');
+      store.updateSession('private', { state: 'archived' });
+      const question = service
+        .review(id, { ...comment, text: '@agent what about existing caches?' })!
+        .comments.at(-1)!;
+      await service.discussions.stop();
+      expect(create).toHaveBeenCalledTimes(2);
+      expect(service.discussions.of('private')).toBeUndefined();
+      const answered = service.review(
+        id,
+        { ...comment, text: 'Keep rolling', replyTo: question.id },
+        'replacement',
+      )!;
+      expect(answered.comments.slice(-3)).toMatchObject([
+        { sessionId: 'private', text: 'Manual upgrades' },
+        { id: question.id, agentStatus: 'answered' },
+        { sessionId: 'replacement', replyTo: question.id },
+      ]);
     } finally {
       await service.stop();
       vi.useRealTimers();

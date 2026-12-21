@@ -823,6 +823,58 @@ it('explains effective scope in focused changes and unlinked step reads', () => 
   expect(step.decisions).toMatchObject([{ id: '001', global: true }]);
 });
 
+it('preserves inherited project scope when replacing only the latest amendment', () => {
+  const { proposal } = published();
+  const edit = proposal.sections[0]!;
+  const { design } = pending({ global: true, sections: [edit] });
+  const first = applyDesignCommand(view, design, accept, owner).design;
+  const amendment = applyDesignCommand(
+    view,
+    first,
+    {
+      kind: 'propose',
+      proposal: {
+        ...proposal,
+        global: true,
+        amends: '001',
+        sections: [{ ...edit, baseRevision: 2, body: 'Paused' }],
+      },
+    },
+    author,
+  );
+  const second = applyDesignCommand(
+    view,
+    amendment.design,
+    { ...accept, decisionId: '002' },
+    owner,
+  ).design;
+  const replacement = applyDesignCommand(
+    view,
+    second,
+    {
+      kind: 'propose',
+      proposal: {
+        ...proposal,
+        replaces: '002',
+        sections: [{ ...edit, baseRevision: 3, body: 'Manual' }],
+      },
+    },
+    author,
+  );
+  const reviewed = replacement.design.decisions.at(-1)!;
+  expect(reviewed.after.sections[0]).toMatchObject({ global: false, projectWide: true });
+  const result = applyDesignCommand(
+    view,
+    replacement.design,
+    { ...accept, decisionId: '003' },
+    owner,
+  );
+  expect(result.alerts.upgrade?.sections[0]).toEqual({
+    before: reviewed.before.sections[0],
+    after: reviewed.after.sections[0],
+  });
+});
+
 it.each(['Paused', 'Manual'])(
   'tells all sessions when a replacement ends a project-wide rule with %s',
   (body) => {

@@ -167,6 +167,18 @@ describe('Project review', () => {
     },
   );
 
+  it('shows inherited section scope from the reviewed revision after a later decision', async () => {
+    await open(
+      {},
+      {
+        ...pending,
+        before: { ...before, sections: [{ ...section, projectWide: true }] },
+        after: { ...pending.after, sections: [{ ...next, projectWide: true }] },
+      },
+    );
+    expect(screen.getByText('This section remains project-wide.')).toBeVisible();
+  });
+
   it('shows a requirement from a project-wide decision on unlinked work', async () => {
     const accepted: ProjectDecision = {
       ...pending,

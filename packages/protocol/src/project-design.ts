@@ -64,7 +64,7 @@ export interface ReviewProposal {
   global?: boolean;
 }
 export interface ReviewSnapshot {
-  sections: DesignSection[];
+  sections: (DesignSection & { projectWide?: boolean })[];
   steps: ProjectStep[];
   phases: DesignPhase[];
   links: StepLinks[];

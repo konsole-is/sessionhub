@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { broadDecisionIds, projectWideSectionIds } from '@sessionhub/protocol';
+import { broadDecisionIds } from '@sessionhub/protocol';
 import type {
   DecisionRevision,
   DesignLinks,
@@ -62,8 +62,6 @@ export function focusedChanges(
 ): Record<string, FocusedChange> {
   const { before, after, proposal } = review;
   const { amends, replaces, reason } = proposal;
-  const shared = projectWideSectionIds(decisions, replaces);
-  const previouslyShared = replaces ? projectWideSectionIds(decisions) : shared;
   const priorRule = decisions.find((d) => d.id === replaces);
   const endsGlobalScope = !proposal.global && priorRule?.proposal.global;
   const old = context(before);
@@ -71,10 +69,10 @@ export function focusedChanges(
   const edits = after.sections.map((section) => {
     const old = before.sections.find((previous) => previous.id === section.id);
     return {
-      before: old ? { ...old, projectWide: old.global || previouslyShared.has(old.id) } : null,
+      before: old ? { ...old, projectWide: old.projectWide ?? old.global } : null,
       after: {
         ...section,
-        projectWide: !!proposal.global || section.global || shared.has(section.id),
+        projectWide: section.projectWide ?? (!!proposal.global || section.global),
       },
     };
   });

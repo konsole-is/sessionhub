@@ -4,6 +4,7 @@ import {
   commentTargets,
   decisionDependencies,
   decisionLinkKey,
+  projectWideSectionIds,
   stepDesign,
   RpcError,
   type DecisionComment,
@@ -180,18 +181,28 @@ function preview(
     links: reviewLinks(updated, plan.steps, proposal, decisionId),
   };
   validatePlan(next, plan.steps, decisionId);
-  const snapshot = (section: DesignSection): DesignSection => ({ ...section, history: [] });
+  const shared = projectWideSectionIds(design.decisions);
+  const remaining = proposal.replaces
+    ? projectWideSectionIds(design.decisions, proposal.replaces)
+    : shared;
+  const snapshot = (section: DesignSection, projectWide: boolean) => ({
+    ...section,
+    history: [],
+    projectWide: section.global || projectWide,
+  });
   const before = {
     sections: design.sections
       .filter((section) => edited.some((edit) => edit.id === section.id))
-      .map(snapshot),
+      .map((section) => snapshot(section, shared.has(section.id))),
     steps: view.steps,
     phases: design.phases,
     links: design.links,
     summary: view.project.summary,
   };
   const after = {
-    sections: edited.map(snapshot),
+    sections: edited.map((section) =>
+      snapshot(section, !!proposal.global || remaining.has(section.id)),
+    ),
     steps: plan.steps,
     phases: next.phases,
     links: next.links,
