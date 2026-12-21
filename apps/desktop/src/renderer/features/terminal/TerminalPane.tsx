@@ -122,9 +122,12 @@ function claudeGap(term: Terminal) {
   const line = (y: number) => buffer.getLine(y)?.translateToString(true) ?? '';
   for (let y = term.rows - 1; y >= 2; y--) {
     if (!line(y).startsWith('❯\u00a0') || !/^─+$/.test(line(y - 1))) continue;
-    // Claude indents the effort indicator and completion menu above the input box.
+    // Replies can have the same indentation as the effort indicator and command menu.
     let footer = y - 1;
-    while (footer > 0 && /^ {2,}\S/.test(line(footer - 1))) footer--;
+    if (line(footer - 1).endsWith(' · /effort')) footer--;
+    else if (line(y).startsWith('❯\u00a0/')) {
+      while (footer > 0 && /^ {2}[❯ ] \//.test(line(footer - 1))) footer--;
+    }
     let start = footer;
     while (start > 0 && !line(start - 1).trim()) start--;
     if (start > 0 && footer - start > 1) return { footer, gap: footer - start - 1 };

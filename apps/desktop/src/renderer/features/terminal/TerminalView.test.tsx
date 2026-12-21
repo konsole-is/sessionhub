@@ -253,22 +253,37 @@ it('keeps a short Claude conversation at the bottom without moving the shell', a
   expect(terminal(shell).style.translate).toBe('');
 });
 
-it('closes the gap above the fixed Claude prompt on the alternate screen', async () => {
-  agentScreen.rows = ['Welcome', '', '', '', '  ◐ medium', '────', '❯\u00a0', '────'];
+it.each([
+  ['  ◐ medium · /effort', ''],
+  ['  ❯ /help', '/hel'],
+])('keeps "%s" with the fixed Claude prompt on the alternate screen', async (footer, draft) => {
+  agentScreen.rows = ['Welcome', '', '', '', footer, '────', `❯\u00a0${draft}`, '────'];
   setup(0);
   const welcome = await screen.findByText('Welcome');
   const display = welcome.closest<HTMLElement>('.xterm-screen')!;
   await waitFor(() => expect(display.style.getPropertyValue('--claude-gap')).toBe('25%'));
-  expect(screen.getByText('◐ medium')).toHaveAttribute('data-claude-footer');
+  expect(screen.getByText(footer.trim())).toHaveAttribute('data-claude-footer');
 });
 
-it('preserves blank lines inside a Claude conversation that reaches the prompt', async () => {
-  agentScreen.rows = ['Welcome', '', '', 'Last reply', '  ◐ medium', '────', '❯\u00a0', '────'];
-  setup(0);
-  const welcome = await screen.findByText('Welcome');
-  const display = welcome.closest<HTMLElement>('.xterm-screen')!;
-  expect(display.style.getPropertyValue('--claude-gap')).toBe('');
-});
+it.each(['Last reply', '  continued'])(
+  'preserves blank lines before "%s" in Claude',
+  async (reply) => {
+    agentScreen.rows = [
+      'Welcome',
+      '',
+      '',
+      reply,
+      '  ◐ medium · /effort',
+      '────',
+      '❯\u00a0',
+      '────',
+    ];
+    setup(0);
+    const welcome = await screen.findByText('Welcome');
+    const display = welcome.closest<HTMLElement>('.xterm-screen')!;
+    expect(display.style.getPropertyValue('--claude-gap')).toBe('');
+  },
+);
 
 it('points named Codex profiles without events to hook approval', async () => {
   const config = defaultConfig();

@@ -356,6 +356,11 @@
     top: calc(-1 * var(--screen-shift));
   }
 
+  /* xterm colors the selected cells too. Its separate rectangle spans the hidden gap. */
+  :global(.xterm-selection) {
+    display: none;
+  }
+
   :global(.xterm-rows) {
     position: relative;
     height: 100%;
