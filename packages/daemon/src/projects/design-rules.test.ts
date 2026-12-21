@@ -948,6 +948,28 @@ it('accepts a summary comment only for a revision that changes the summary', () 
   expect(result.design.decisions[0]?.comments[0]?.editId).toBe('summary');
 });
 
+it('allows a comment on a phase that only changed position', () => {
+  const { design, proposal } = published();
+  const empty = { id: 'later', title: 'Launch', stepIds: [], links: links() };
+  design.phases.push(empty);
+  const phases = [empty, ...design.phases.slice(0, -1)];
+  const draft = applyDesignCommand(
+    view,
+    design,
+    { kind: 'propose', proposal: { ...proposal, phases, sections: [] } },
+    author,
+  );
+  const comment = {
+    kind: 'comment',
+    decisionId: '001',
+    revision: 1,
+    text: 'Launch first?',
+    editId: empty.id,
+  } as const;
+  const result = applyDesignCommand(view, draft.design, comment, owner);
+  expect(result.design.decisions[0]?.comments[0]?.editId).toBe(empty.id);
+});
+
 it('comments may point to a changed phase but not an unrelated step in the same snapshot', () => {
   const { design, apiId } = published();
   const phases = structuredClone(design.phases);

@@ -287,6 +287,38 @@ describe('Project review', () => {
     });
   });
 
+  it('uses the original section name for removed phase and step links', async () => {
+    const updated = { ...next, title: 'Public format' };
+    const phase = { ...before.phases[0]!, links: { ...before.phases[0]!.links, sectionIds: [] } };
+    const { user } = await open(
+      {},
+      {
+        ...pending,
+        before: { ...before, links: [link] },
+        after: { ...pending.after, sections: [updated], links: [], phases: [phase] },
+      },
+    );
+    const removed = screen.getAllByRole('button', { name: 'Design · Output format' });
+    expect(removed).toHaveLength(2);
+    await user.click(removed[0]!);
+    expect(document.getElementById('review-section-schema')).toHaveFocus();
+  });
+
+  it('offers moved phases as comment targets even when their fields stay the same', async () => {
+    const empty = { ...before.phases[0]!, id: 'later', title: 'Launch', stepIds: [] };
+    const phases = [empty, ...before.phases];
+    await open(
+      {},
+      {
+        ...pending,
+        before: { ...before, phases: [...before.phases, empty] },
+        after: { ...pending.after, phases },
+        proposal: { ...pending.proposal, phases },
+      },
+    );
+    expect(screen.getByRole('option', { name: 'Launch' })).toHaveValue('later');
+  });
+
   it('shows the reviewed version in a link-only decision after the design changes', async () => {
     const reviewed = { ...section, title: 'Earlier specification', body: 'Previously required' };
     const current = { ...next, title: 'New specification', history: [reviewed] };

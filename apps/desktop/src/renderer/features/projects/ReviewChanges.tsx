@@ -57,17 +57,20 @@ function LinkChanges({
   links,
   inherited = [],
   revision,
+  removed = false,
 }: {
   context: ProjectContext;
   links: DesignLinks;
   inherited?: string[] | undefined;
   revision: DecisionRevision;
+  removed?: boolean;
 }) {
   const { design } = context;
+  const snapshot = removed ? revision.before : revision.after;
   return (
     <div className={styles.row}>
       {links.sectionIds.map((id) => {
-        const changed = revision.after.sections.find((s) => s.id === id);
+        const changed = snapshot.sections.find((s) => s.id === id);
         const section = changed ?? design.sections.find((s) => s.id === id);
         const pinned = revision.dependencyRevisions?.[id];
         if (!changed && pinned && section?.revision !== pinned) {
@@ -198,6 +201,7 @@ function Phase({
         {entry.links && (
           <LinkChanges
             links={entry.links}
+            removed={sign === '-'}
             inherited={(sign === '-' ? prior : next)?.links.sectionIds}
             revision={revision}
             context={context}
@@ -217,7 +221,7 @@ function Phase({
       {prior && changedLinks && (prior.reason || hadLinks) && (
         <div data-sign="-">
           − {hadLinks ? 'Phase links' : 'Phase reason'}
-          <LinkChanges context={context} links={prior.links} revision={revision} />
+          <LinkChanges context={context} links={prior.links} revision={revision} removed />
           {prior.reason && <small>{prior.reason}</small>}
         </div>
       )}

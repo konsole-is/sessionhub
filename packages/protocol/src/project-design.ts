@@ -176,6 +176,30 @@ export interface StepContext {
   sources?: FocusedChange['links'];
 }
 
+export function commentTargets(revision: DecisionRevision) {
+  const targets = new Map(revision.after.sections.map((section) => [section.id, section.title]));
+  if (revision.before.summary !== revision.after.summary) targets.set('summary', 'Project summary');
+  const steps = [...revision.after.steps, ...revision.before.steps];
+  const changed = revision.proposal.plan.flatMap((change) => {
+    if (change.kind === 'summary') return [];
+    if (change.kind === 'add') return change.id ? [change.id] : [];
+    return [change.stepId];
+  });
+  for (const id of [...changed, ...revision.proposal.links.map((item) => item.stepId)]) {
+    const step = steps.find((item) => item.id === id);
+    if (step) targets.set(id, step.title);
+  }
+  const remaining = new Set(revision.before.phases.map((phase) => phase.id));
+  for (const [index, phase] of revision.after.phases.entries()) {
+    if (JSON.stringify(revision.before.phases[index]) !== JSON.stringify(phase))
+      targets.set(phase.id, phase.title);
+    remaining.delete(phase.id);
+  }
+  for (const phase of revision.before.phases)
+    if (remaining.has(phase.id)) targets.set(phase.id, phase.title);
+  return targets;
+}
+
 export function decisionLinkKey(id: string, sectionIds: string[]) {
   return sectionIds.length ? JSON.stringify([id, ...[...new Set(sectionIds)].sort()]) : id;
 }

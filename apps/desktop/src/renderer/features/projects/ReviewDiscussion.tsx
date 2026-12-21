@@ -1,6 +1,11 @@
 import { useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { DecisionRevision, ParamsOf, ProjectDecision } from '@sessionhub/protocol';
+import {
+  commentTargets,
+  type DecisionRevision,
+  type ParamsOf,
+  type ProjectDecision,
+} from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { keys } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
@@ -173,27 +178,4 @@ export function Discussion({
       </form>
     </>
   );
-}
-
-function commentTargets(revision: DecisionRevision) {
-  const targets = new Map(revision.after.sections.map((section) => [section.id, section.title]));
-  if (revision.before.summary !== revision.after.summary) targets.set('summary', 'Project summary');
-  const steps = [...revision.after.steps, ...revision.before.steps];
-  const changed = revision.proposal.plan.flatMap((change) => {
-    if (change.kind === 'summary') return [];
-    if (change.kind === 'add') return change.id ? [change.id] : [];
-    return [change.stepId];
-  });
-  for (const id of [...changed, ...revision.proposal.links.map((item) => item.stepId)]) {
-    const step = steps.find((item) => item.id === id);
-    if (step) targets.set(id, step.title);
-  }
-  const prior = new Map(revision.before.phases.map((phase) => [phase.id, phase]));
-  for (const phase of revision.after.phases) {
-    if (JSON.stringify(prior.get(phase.id)) !== JSON.stringify(phase))
-      targets.set(phase.id, phase.title);
-    prior.delete(phase.id);
-  }
-  for (const phase of prior.values()) targets.set(phase.id, phase.title);
-  return targets;
 }
