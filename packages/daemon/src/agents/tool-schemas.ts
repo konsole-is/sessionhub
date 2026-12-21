@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { PROJECT_RULE } from '@sessionhub/protocol';
 import { hostLinks } from '../hosts/links.ts';
-import { PRIVATE_COMMENT_RULE } from './skill.ts';
+import { END_TURN_CHOICES, IDLE_RULE, PRIVATE_COMMENT_RULE } from './skill.ts';
 import { PROJECT_SKILL_NAME } from './project-skill.ts';
 
 /**
@@ -319,11 +319,7 @@ export const toolSchemas = {
       .describe('A few words that name the task of the session, such as "Retry failed restores".'),
   }),
   end_turn: z.object({
-    waiting_for: z
-      .enum(['answer', 'nothing', 'external', 'done'])
-      .describe(
-        '"answer" when the turn ends with a question to the owner and you wait for the reply, "external" when you watch work outside the session and wake up when it finishes, such as a CI run, "done" when you finished all the work that you were asked for, "nothing" otherwise.',
-      ),
+    waiting_for: z.enum(['answer', 'nothing', 'external', 'done']).describe(END_TURN_CHOICES),
     question: z
       .string()
       .trim()
@@ -442,8 +438,7 @@ export const toolDescriptions: Record<ToolName, string> = {
   declare_workspace: 'Tell sessionhub about another folder this session changes.',
   name_session:
     'Give the session a short title that names its task, once you know what the session is about. The title stays when the owner named the session.',
-  end_turn:
-    'Call it last in every turn. Say whether you wait for an answer from the owner, watch outside work, finished all the work, or wait for nothing. When the turn ends, the session shows "Needs you" with the question, "Waiting" with the work, "Done" with your report, or "Idle". Use "done" only when you delivered everything that you were asked for: give delivered, left_out and summary, which only "done" takes. sessionhub refuses "done" while a phase or step of your last report_status is not done, while a folder of the session has uncommitted files or committed changes that have not landed, or until every pull request of the session has merged. If sessionhub cannot identify a base for committed work, restore the base or confirm the merged head before retrying. Committed changes must land even if you list the folder under left_out. If the work stays local, use waiting_for "nothing" for Idle. For work with a key in the refusal, finish the work or list it under left_out with why and with refers_to as the refusal names it. A pull request must merge even if you list it under left_out. When the owner must merge it, use "answer" and ask. A new prompt ends the done state. If a short answer is enough, give options with the question: the owner then answers with a button. A wait on outside work lasts one hour: to keep it, end a later turn with "external" again before the hour ends. When your instructions say that sessionhub watches CI, do not watch it yourself, and do not renew a wait on CI.',
+  end_turn: `Call it last in every turn. When the turn ends, "answer" shows "Needs you" with the question, "external" shows "Waiting" with the work, "nothing" shows "Idle" and "done" shows "Done" with your report. ${IDLE_RULE} Use "done" only after you have completed all the requested work. Give delivered, left_out and summary only with "done". sessionhub refuses "done" while a phase or step of your last report_status is not done, while a folder of the session has uncommitted files or committed changes that have not landed, or until every pull request of the session has merged. If sessionhub cannot identify a base for committed work, restore the base or confirm the merged head before retrying. Committed changes must land even if you list the folder under left_out. If the work stays local, use waiting_for "nothing" for Idle. For work with a key in the refusal, finish the work or list it under left_out with why and with refers_to as the refusal names it. A pull request must merge even if you list it under left_out. When the owner must merge it, use "answer" and ask. A new prompt ends the done state. If a short answer is enough, give options with the question: the owner then answers with a button. A wait on outside work lasts one hour: to keep it, end a later turn with "external" again before the hour ends. When your instructions say that sessionhub watches CI, do not watch it yourself, and do not renew a wait on CI.`,
 };
 
 export const serverInstructions = [
@@ -460,5 +455,5 @@ export const serverInstructions = [
   `- When read_status shows a project, follow the ${PROJECT_SKILL_NAME} skill, or without skills: ${PROJECT_RULE}`,
   '- When you know what the session is about, call name_session once with a short title for its task. It keeps a title that the owner chose.',
   '- When the session runs in a git worktree on a session/ branch, work in that worktree, not in the main checkout. Rename the branch with git branch -m before the first push, to a name that fits the task and the conventions of the repository.',
-  '- End every turn with end_turn: waiting_for "answer" with your question when you wait for the owner, and options when a short answer is enough, "external" with what you watch when you wake up by yourself after outside work, "done" with your report when you finished all the work that you were asked for, else "nothing".',
+  `- End every turn with end_turn. ${END_TURN_CHOICES}`,
 ].join('\n');

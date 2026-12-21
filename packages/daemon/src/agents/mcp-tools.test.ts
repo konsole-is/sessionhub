@@ -27,6 +27,7 @@ import { McpTools, type McpToolsOptions } from './mcp-tools.ts';
 import { PROJECT_SKILL_NAME } from './project-skill.ts';
 import { SKILL_MARKDOWN } from './skill.ts';
 import { serverInstructions, toolDescriptions, toolSchemas } from './tool-schemas.ts';
+import { END_TURN_CHOICES } from './turn-reports.ts';
 
 function setup(options: Pick<McpToolsOptions, 'pullRequestStates'> = {}) {
   const store = memoryStore();
@@ -970,6 +971,20 @@ describe('McpTools send_to_session', () => {
     ).rejects.toMatchObject({ code: 'invalid' });
     expect(send).not.toHaveBeenCalled();
   });
+});
+
+it('tells agents to leave a session idle after questions or exploration alone', () => {
+  for (const guidance of [
+    SKILL_MARKDOWN.split('## end_turn')[1],
+    serverInstructions,
+    toolDescriptions.end_turn,
+    toolSchemas.end_turn.shape.waiting_for.description,
+    END_TURN_CHOICES,
+  ]) {
+    expect(guidance).toContain(
+      'If you only answered a question, investigated a problem or suggested next steps, use waiting_for "nothing" for Idle.',
+    );
+  }
 });
 
 describe('guidance on CI', () => {
