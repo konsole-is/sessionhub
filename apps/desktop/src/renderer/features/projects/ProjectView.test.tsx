@@ -167,6 +167,39 @@ describe('ProjectView', () => {
     expect(onOpenSession).toHaveBeenCalledWith('s2');
   });
 
+  it('opens each linked worktree under its own same-name checkout', async () => {
+    const repositories = ['acme', 'other'].map((owner) => ({
+      name: 'widgets',
+      path: '/work/' + owner + '/widgets',
+    }));
+    const members = repositories.map((repo, i) =>
+      session({
+        id: 's' + (i + 1),
+        title: 'Work ' + i,
+        projectId: 'p1',
+        cwd: '/trees/' + i + '/fix/src',
+        repository: { ...repo, worktree: 'fix' },
+      }),
+    );
+    installBridge({
+      'projects.get': () => heldPlan({ repositories }),
+      'sessions.list': () => members,
+    });
+    const onOpenSession = vi.fn();
+    renderWithQueries(
+      <ProjectView projectId="p1" sessions={members} onOpenSession={onOpenSession} />,
+    );
+    const panel = within(await screen.findByRole('region', { name: 'Repositories' }));
+    const user = userEvent.setup();
+    for (const [i, repo] of repositories.entries()) {
+      const row = within(panel.getByTitle(repo.path));
+      const button = row.getByRole('button');
+      expect(button).toHaveTextContent(members[i]!.title);
+      await user.click(button);
+      expect(onOpenSession).toHaveBeenLastCalledWith(members[i]!.id);
+    }
+  });
+
   it('keeps same-name project checkouts visible when one has a pull request', async () => {
     show({
       'projects.get': () =>

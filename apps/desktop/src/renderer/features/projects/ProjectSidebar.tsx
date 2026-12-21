@@ -66,9 +66,10 @@ export function ProjectRepos({
             {ambiguous(r.name) || trackedNames.has(r.name.toLowerCase()) ? r.path : r.name}
           </span>
           {sessions
-            .filter(
-              (s) => s.cwd === r.path || (s.repository?.name === r.name && !ambiguous(r.name)),
-            )
+            .filter((s) => {
+              if (s.repository?.path) return s.repository.path === r.path;
+              return s.cwd === r.path || (s.repository?.name === r.name && !ambiguous(r.name));
+            })
             .map((s) => (
               <button key={s.id} className={styles.link} onClick={() => onOpenSession(s.id)}>
                 {s.title}
