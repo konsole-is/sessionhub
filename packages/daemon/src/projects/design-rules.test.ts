@@ -650,6 +650,21 @@ it('keeps a phase decision broad when a step also names an unrelated section', (
   expect(result.alerts.guide?.stepIds).toEqual(['2']);
   const reader = new DesignReader({ ...view, design: result.design });
   expect(reader.step('2').decisions.map((d) => d.id)).toEqual(['002']);
+  const rename = applyDesignCommand(
+    view,
+    result.design,
+    {
+      kind: 'propose',
+      proposal: {
+        ...proposal,
+        sections: [],
+        plan: [{ kind: 'rename', stepId: '2', title: 'New guide' }],
+      },
+    },
+    author,
+  );
+  const approved = applyDesignCommand(view, rename.design, { ...accept, decisionId: '003' }, owner);
+  expect(approved.design.decisions.at(-1)?.decisionTargets?.['001']).toEqual(['002']);
 });
 
 it('tells all sessions when a replacement ends a project-wide rule', () => {

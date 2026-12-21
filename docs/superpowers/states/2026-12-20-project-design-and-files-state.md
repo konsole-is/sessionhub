@@ -64,6 +64,8 @@ Round fifteen reviewed `e37badd2`. Four fixes cover revealing the verified refer
 
 Round sixteen reviewed `ab037509`. Draft text and the selected change now survive returning from a session. A missing file version leaves verified files searchable. Discussion events only log changed comments and project overview reads fetch writer IDs without parsing the event history. No declines.
 
+Round seventeen reviewed `97717669`. Preserve the remaining local copy of an unavailable snapshot outside search, pin effective decision targets in plan reviews and restore expanded phases on Back. No declines.
+
 ## Pending snapshot
 
 The branch includes main through `21c2917e` (#342). Continue independent local review against `21c2917e95b5accf0b65437e7033f9c9c15bb3e5`. Open a single PR to main after a clean round. GitHub requests Copilot automatically on push. Use Sessionhub for CI and review delivery. Finish the Copilot loop on the final head and merge once review and checks are clean.

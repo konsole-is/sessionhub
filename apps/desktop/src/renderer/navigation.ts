@@ -34,6 +34,7 @@ type Route = {
 type Detail =
   | {
       kind: 'project';
+      phases: [string, boolean][];
       file: ProjectFile | undefined;
       tab: 'Overview' | 'Design' | 'Decisions';
       section: string | null;

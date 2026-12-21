@@ -263,6 +263,13 @@ describe('ProjectFiles', () => {
     await files.prune('p', []);
     await expect(files.sync('p', view, design)).rejects.toMatchObject({ code: 'unavailable' });
     await expect(files.read('p', file)).rejects.toMatchObject({ code: 'unavailable' });
+    expect(existsSync(copy)).toBe(false);
+    const project = join(state, 'project-files', 'p');
+    const saved = readdirSync(project)
+      .filter((name) => name.startsWith('recovered-'))
+      .map((name) => join(project, name, 'sketch-v1'));
+    expect(saved).toHaveLength(1);
+    expect(readFileSync(saved[0]!, 'utf8')).toBe('abc');
     expect(JSON.parse(readFileSync(join(current, 'index.json'), 'utf8')).files).toEqual([]);
   });
 

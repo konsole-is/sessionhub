@@ -441,7 +441,7 @@ export class ProjectFiles {
               verified.delete(reference(file));
               failure ??= error;
               if (error instanceof RpcError && error.code === 'unavailable' && (await entry(path)))
-                await discard(path);
+                await setAside(refs, reference(file));
             }
           }
         });

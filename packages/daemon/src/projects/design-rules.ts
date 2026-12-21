@@ -294,8 +294,10 @@ function reviewedDependencies(
     if (!next || phase.stepIds.some((id) => !next.stepIds.includes(id))) removed(phase.links);
   }
   if (purpose === 'display') {
-    for (const { links } of [...before.phases, ...before.links])
+    for (const { links } of [...before.phases, ...before.links]) {
       for (const id of links.sectionIds) changed.add(id);
+      for (const id of links.decisionIds) choices.add(id);
+    }
   }
   const dependencyRevisions = Object.fromEntries(
     design.sections
@@ -318,8 +320,8 @@ function checkTargets(view: ProjectView, design: ProjectDesign, decision: Projec
     decision.after,
     'validate',
   );
-  if (!isDeepStrictEqual(decisionTargets, decision.decisionTargets ?? {}))
-    stale('Linked decisions');
+  for (const [id, targets] of Object.entries(decisionTargets))
+    if (!isDeepStrictEqual(targets, decision.decisionTargets?.[id])) stale('Linked decisions');
   for (const [id, revision] of Object.entries(currentRevisions))
     if (decision.dependencyRevisions?.[id] !== revision) stale(`Section ${id}`);
   if (proposal.phases && !isDeepStrictEqual(before.phases, design.phases)) stale('Plan phases');

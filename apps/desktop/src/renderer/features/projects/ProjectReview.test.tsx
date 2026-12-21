@@ -1,3 +1,4 @@
+import type { ContextType } from 'react';
 import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -7,6 +8,7 @@ import type {
   ProjectFile,
   ReviewSnapshot,
 } from '@sessionhub/protocol';
+import { NavigationContext } from '../../navigation.ts';
 import { invalidateTopic, keys } from '../../api/queries.ts';
 import { installBridge } from '../../test/bridge.ts';
 import { projectStep, projectView, session } from '../../test/fixtures.ts';
@@ -295,6 +297,45 @@ describe('Project review', () => {
     await user.click(button(/Write the docs/));
     expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
     expect(plan.getByText('Write the docs')).toBeVisible();
+  });
+
+  it('restores a manually expanded completed phase when Back remounts the project', async () => {
+    const data = projectView({
+      steps: [
+        { ...step, state: 'done' },
+        projectStep({ id: 'b', title: 'Publish', state: 'done' }),
+      ],
+      design: {
+        ...before,
+        phases: [
+          before.phases[0]!,
+          { ...before.phases[0]!, id: 'two', title: 'Ship', stepIds: ['b'] },
+        ],
+        decisions: [],
+        files: [],
+      },
+    });
+    installBridge({ 'projects.get': () => data });
+    const register = vi.fn<NonNullable<ContextType<typeof NavigationContext>>['register']>(
+      () => null,
+    );
+    const view = (
+      <NavigationContext
+        value={{ register, remember: vi.fn(), restoringRepositoryItem: undefined }}
+      >
+        <ProjectView projectId="p1" sessions={[]} onOpenSession={vi.fn()} />
+      </NavigationContext>
+    );
+    const { rerender } = renderWithQueries(view);
+    const phase = () => screen.findByRole('button', { name: /Release/ });
+    expect(await phase()).toHaveAttribute('aria-expanded', 'false');
+    await userEvent.setup().click(await phase());
+    expect(await phase()).toHaveAttribute('aria-expanded', 'true');
+    const saved = register.mock.lastCall;
+    rerender(<div>Session</div>);
+    register.mockReturnValueOnce(saved![0]);
+    rerender(view);
+    expect(await phase()).toHaveAttribute('aria-expanded', 'true');
   });
 
   it('returns to a shared file link after its phase finishes while reading', async () => {

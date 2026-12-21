@@ -77,9 +77,10 @@ export function ProjectView({
   const [side, setSide] = useState<'artifacts' | 'activity' | null>(null);
   const primary = tab === 'Overview' ? 'repositories' : tab === 'Design' ? 'references' : 'impact';
   const remember = useNavigationDetail(
-    { kind: 'project', tab, section, review, side, file },
+    { kind: 'project', tab, section, review, side, file, phases: [...phaseChoices] },
     (saved) => {
       setTab(saved.tab);
+      setPhaseChoices(new Map(saved.phases));
       setSection(saved.section);
       setReview(saved.review);
       setSide(saved.side);
