@@ -40,16 +40,27 @@ describe('decision questions', () => {
     expect(asksAgent('She wrote “first\n@agent check.”\n@agent, please verify.')).toBe(true);
   });
 
-  it.each(['accept', 'reject'] as const)(
-    'starts one turn for a direct mention on %s and none on replay',
-    async (kind) => {
+  it.each([
+    ['accept', 'offline'],
+    ['reject', 'offline'],
+    ['accept', 'agent missing'],
+  ] as const)(
+    'starts one turn for a direct mention on %s and none on replay (%s)',
+    async (kind, failure) => {
       const store = memoryStore();
       const create = vi.fn(async () => {
-        throw new Error('Offline');
+        if (failure === 'offline') throw new Error('Offline');
+        const agent = sessionRecord({ id: 'private', state: 'starting' });
+        store.insertSession(agent);
+        return agent;
+      });
+      const agentRunning = vi.fn(() => false);
+      const refreshAgents = vi.fn(async () => {
+        if (agentRunning.mock.calls.length) store.updateSession('private', { state: 'ended' });
       });
       const service = new ProjectService({
         store,
-        sessions: { create } as unknown as SessionService,
+        sessions: { create, refreshAgents, agentRunning } as unknown as SessionService,
         identity: { memberId: 'member', deviceSeed: Buffer.alloc(32), devicePublicKey: '00' },
         notify: () => {},
       });
@@ -83,6 +94,7 @@ describe('decision questions', () => {
       };
       service.review(id, outcome);
       await service.discussions.stop();
+      if (failure === 'agent missing') expect(agentRunning).toHaveBeenCalledWith('private');
       expect(create).toHaveBeenCalledOnce();
       service.rebuild(id);
       expect(() => service.review(id, outcome)).toThrow();
@@ -112,6 +124,7 @@ describe('decision questions', () => {
         agent.cwd = process.cwd();
         store.insertSession(agent);
         await options.beforeLaunch(agent);
+        return agent;
       },
     );
     const agentRunning = vi.fn(() => true);
@@ -128,6 +141,7 @@ describe('decision questions', () => {
       create,
       tracksTurns,
       agentRunning,
+      agentProcessRunning: agentRunning,
       reopen,
       deliverToAgent,
       refreshAgents: async () => {},

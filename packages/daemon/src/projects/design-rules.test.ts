@@ -1107,6 +1107,27 @@ describe('reviewing plan dependencies', () => {
     ]);
   });
 
+  it('lists only the latest shares while a step keeps its pinned version', () => {
+    const { design } = published();
+    const first = {
+      id: 'sketch',
+      version: 1,
+      name: 'Sketch',
+      digest: 'first',
+      size: 10,
+      at: 1,
+      memberId: 'owner',
+      sessionId: null,
+    };
+    const other = { ...first, id: 'other' };
+    const latest = { ...first, version: 2, digest: 'second' };
+    design.files.push(first, other, latest);
+    design.phases[1]!.links.files = [{ fileId: first.id, version: 1 }];
+    const reader = new DesignReader({ ...view, design });
+    expect(reader.overview().sharedFiles).toEqual([latest, other]);
+    expect(reader.step('2').files).toEqual([first]);
+  });
+
   it('includes the old and new dependencies and the exact inherited file version', () => {
     const { design, apiId, controllerId, proposal } = published();
     const pin = { fileId: 'sketch', version: 2 };

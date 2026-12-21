@@ -341,6 +341,24 @@ describe('ProjectFiles', () => {
     expect(files.searchDirectory('p')).toBe(current);
   });
 
+  it.each(['design.md', 'plan.md', 'decisions.md', 'index.json'])(
+    'withholds search after editing %s until repair',
+    async (name) => {
+      const design = emptyProjectDesign();
+      await files.sync('p', view, design);
+      const path = join(current, name);
+      const original = readFileSync(path);
+      expect(files.searchDirectory('p')).toBe(current);
+      chmodSync(path, 0o600);
+      writeFileSync(path, Buffer.alloc(original.length, 65));
+      chmodSync(path, 0o400);
+      expect(files.searchDirectory('p')).toBeUndefined();
+      await files.sync('p', view, design);
+      expect(files.searchDirectory('p')).toBe(current);
+      expect(readFileSync(path)).toEqual(original);
+    },
+  );
+
   it('keeps a failed repair outstanding when the next batch skips that file', async () => {
     const design = emptyProjectDesign();
     for (let version = 1; version <= 63; version++) {

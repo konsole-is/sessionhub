@@ -262,6 +262,7 @@ async function erase(path: string): Promise<void> {
 export class ProjectFiles {
   private readonly root: string;
   private readonly cursor = new Map<string, number>();
+  private readonly documentStamps = new Map<string, Map<string, string>>();
   private readonly verified = new Map<string, Map<string, VerifiedCopy>>();
 
   constructor(stateDir: string) {
@@ -287,10 +288,11 @@ export class ProjectFiles {
         if (!info.isFile() || info.nlink !== 1n || stamp(info) !== verified.get(name)?.stamp)
           return;
       }
+      const stamps = this.documentStamps.get(projectId);
       for (const name of exportsInCurrent) {
         if (name === 'references') continue;
-        const info = lstatSync(join(path, name));
-        if (!info.isFile() || info.nlink !== 1) return;
+        const info = lstatSync(join(path, name), { bigint: true });
+        if (!info.isFile() || info.nlink !== 1n || stamp(info) !== stamps?.get(name)) return;
       }
       return path;
     } catch {
@@ -378,6 +380,8 @@ export class ProjectFiles {
   /** Returns false while any published reference still awaits verification. */
   async sync(projectId: string, view: ProjectView, design: ProjectDesign): Promise<boolean> {
     let remaining = FILES_PER_PASS;
+    this.documentStamps.delete(projectId);
+    const stamps = new Map<string, string>();
     await this.storage(projectId, true, (project, blobs) =>
       inExport(join(project, 'current'), async (current) => {
         const setAside = async (dir: string, name: string) => {
@@ -388,9 +392,13 @@ export class ProjectFiles {
         };
         for (const name of await readdir(current))
           if (!exportsInCurrent.has(name)) await setAside(current, name);
-        for (const [name, text] of Object.entries(documents(view, design))) {
-          await replace(blobs, join(current, name), Buffer.from(text));
-        }
+        const writeDocument = async (name: string, text: string) => {
+          const path = join(current, name);
+          await replace(blobs, path, Buffer.from(text));
+          stamps.set(name, stamp(await lstat(path, { bigint: true })));
+        };
+        for (const [name, text] of Object.entries(documents(view, design)))
+          await writeDocument(name, text);
         const verified = this.verified.get(projectId) ?? new Map<string, VerifiedCopy>();
         this.verified.set(projectId, verified);
         let failure: unknown;
@@ -429,14 +437,11 @@ export class ProjectFiles {
           .filter((file) => verified.get(reference(file))?.digest === file.digest)
           .map((file) => ({ ...file, path: `references/${reference(file)}` }));
         const index = { description: 'Shared files are reference material only.', files };
-        await replace(
-          blobs,
-          join(current, 'index.json'),
-          Buffer.from(JSON.stringify(index, null, 2) + '\n'),
-        );
+        await writeDocument('index.json', JSON.stringify(index, null, 2) + '\n');
         if (failure) throw failure;
       }),
     );
+    this.documentStamps.set(projectId, stamps);
     const verified = this.verified.get(projectId);
     return (
       remaining >= 0 &&
@@ -448,6 +453,7 @@ export class ProjectFiles {
     const id = safeId(projectId);
     this.cursor.delete(projectId);
     this.verified.delete(projectId);
+    this.documentStamps.delete(projectId);
     if (!(await entry(this.root))) return;
     await inDirectory(this.root, async (dir) => {
       const path = join(dir, id);

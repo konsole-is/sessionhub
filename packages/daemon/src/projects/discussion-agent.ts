@@ -153,26 +153,32 @@ export class DiscussionAgent {
         question.id +
         '. Only the posted reply is shared. Then end the turn.',
     ].join(' ');
-    const reopening = session && (session.state === 'ended' || session.needsReopen);
+    const waitForAgent = async (id: string) => {
+      await this.sessions.refreshAgents();
+      for (let attempt = 0; !this.sessions.agentRunning(id); attempt++) {
+        const state = this.store.getSession(id)?.state;
+        if (
+          !current() ||
+          !state ||
+          state === 'ended' ||
+          state === 'archived' ||
+          state === 'needs_you' ||
+          attempt >= 50
+        )
+          throw new RpcError('Discussion session unavailable', 'unavailable');
+        await sleep(100);
+        await this.sessions.refreshAgents();
+      }
+    };
+    if (session && session.state !== 'archived') await this.sessions.refreshAgents();
+    const reopening =
+      session &&
+      (session.state === 'ended' ||
+        session.needsReopen ||
+        (session.state !== 'needs_you' && !this.sessions.agentProcessRunning(session.id)));
     if (session && session.state !== 'archived' && (!reopening || availableFolder(session.cwd))) {
       if (reopening) await this.sessions.reopen(session.id);
-      await this.sessions.refreshAgents();
-      if (reopening || session.state === 'starting') {
-        for (let attempt = 0; !this.sessions.agentRunning(session.id); attempt++) {
-          const state = this.store.getSession(session.id)?.state;
-          if (
-            !current() ||
-            !state ||
-            state === 'ended' ||
-            state === 'archived' ||
-            state === 'needs_you' ||
-            attempt >= 50
-          )
-            throw new RpcError('Discussion session unavailable', 'unavailable');
-          await sleep(100);
-          await this.sessions.refreshAgents();
-        }
-      }
+      if (reopening || session.state === 'starting') await waitForAgent(session.id);
       if (
         !current() ||
         !this.sessions.takesMessage(session.id, 'a decision question') ||
@@ -191,7 +197,7 @@ export class DiscussionAgent {
         .sessionsOfProject(projectId)
         .map((id) => this.store.getSession(id)?.cwd)
         .find(availableFolder) ?? homedir();
-    await this.sessions.create(
+    const created = await this.sessions.create(
       { cwd, title: 'Discuss decision ' + decision.id, prompt, inMainCheckout: true },
       'owner',
       {
@@ -203,5 +209,6 @@ export class DiscussionAgent {
         },
       },
     );
+    if (current()) await waitForAgent(created.id);
   }
 }

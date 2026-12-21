@@ -50,6 +50,9 @@ export class DesignReader {
   overview() {
     const { sections, decisions, phases, files } = this.design;
     const shared = projectWideSectionIds(decisions);
+    const latest = new Map<string, (typeof files)[number]>();
+    for (const file of files)
+      if ((latest.get(file.id)?.version ?? 0) < file.version) latest.set(file.id, file);
     return {
       phases,
       design: sections.map(({ id, title, revision, global }) => ({
@@ -66,7 +69,7 @@ export class DesignReader {
         status: d.status,
         revision: d.revision,
       })),
-      sharedFiles: files,
+      sharedFiles: [...latest.values()],
     };
   }
 
