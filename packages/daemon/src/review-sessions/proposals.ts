@@ -30,9 +30,9 @@ export type ProposalRow = Omit<ReviewCommentRecord, 'id' | 'createdAt' | 'update
 /**
  * Stores with `record`, as proposals of the agent, the comments of `proposals` that it does not
  * refuse, and the overall comment and verdict in place of the earlier ones. `record` answers
- * whether it kept the overall comment, which it keeps only at the pinned head. Without `record`,
- * it stores them at once, the overall comment only at the pinned head. Answers with the count
- * and with one line for each comment that it refused. Rejects with `invalid` for a session without a review, for a call with neither
+ * whether it kept the overall comment. Without `record`, it stores them at once, the overall
+ * comment only at the pinned diff. Answers with the count and with one line for each comment that
+ * it refused. Rejects with `invalid` for a session without a review, for a call with neither
  * comments nor an overall comment, and for a worktree whose HEAD is no pinned head of the review.
  */
 export async function proposeComments(
@@ -92,14 +92,15 @@ export async function proposeComments(
       : overall?.verdict;
   const proposed: ProposedReview | null =
     overall && verdict
-      ? { body: overall.body, event: verdict, at: Date.now(), head: commit }
+      ? { body: overall.body, event: verdict, at: Date.now(), head: commit, base: review.base }
       : null;
   let kept: boolean;
   if (record) {
     kept = rows.length > 0 || proposed ? await record(session.id, rows, proposed) : false;
   } else {
     for (const row of rows) store.insertReviewComment(session.id, row);
-    kept = proposed !== null && proposed.head === review.head;
+    const pinned = store.review(session.id);
+    kept = proposed !== null && proposed.head === pinned?.head && proposed.base === pinned.base;
     if (kept) store.updateReview(session.id, { proposedReview: proposed });
     if (rows.length > 0 || proposed) notifier.changed('reviews', session.id);
   }
@@ -108,7 +109,7 @@ export async function proposeComments(
     ...(overall && kept ? ['Recorded the overall comment and verdict.'] : []),
     ...(overall && !kept
       ? [
-          `The overall comment and verdict were not recorded: new commits arrived, and the pull request is now at ${store.review(session.id)?.head ?? review.head}. Review them, then propose the overall comment again.`,
+          'The overall comment and verdict were not recorded: the diff of the pull request changed. Review the new diff, then propose the overall comment again.',
         ]
       : []),
     ...(overall && kept && verdict !== overall.verdict

@@ -133,7 +133,13 @@ describe('ReviewView header', () => {
   });
 
   const proposal = (body: string, at: number) => ({
-    proposedReview: { body, event: 'request_changes' as const, at, head: '0123456789abcdef' },
+    proposedReview: {
+      body,
+      event: 'request_changes' as const,
+      at,
+      head: '0123456789abcdef',
+      base: 'fedcba9876543210',
+    },
   });
 
   it('fills the review text and the verdict from the proposal of the review session, and sends them', async () => {

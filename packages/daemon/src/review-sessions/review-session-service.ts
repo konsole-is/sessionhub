@@ -379,7 +379,10 @@ export class ReviewSessionService {
         .map(publicComment),
       proposedOnce: review.proposedOnce,
       pendingReview: review.pendingReview,
-      proposedReview: review.proposedReview?.head === review.head ? review.proposedReview : null,
+      proposedReview:
+        review.proposedReview?.head === review.head && review.proposedReview.base === review.base
+          ? review.proposedReview
+          : null,
     };
   }
 
@@ -783,7 +786,7 @@ export class ReviewSessionService {
   /**
    * Stores the proposals `rows` of the agent of the review session `sessionId`, and `overall` in
    * place of the proposed overall comment, in a turn of the review, after a Submit that runs.
-   * Answers whether it kept `overall`: it keeps it only when `overall` reviewed the pinned head.
+   * Answers whether it kept `overall`: it keeps it only when `overall` reviewed the pinned diff.
    * A proposal written at an earlier pinned head moves to the pinned head in the same turn, or
    * turns outdated, as `moveToHead` says.
    */
@@ -795,7 +798,7 @@ export class ReviewSessionService {
     return this.inTurn(sessionId, async () => {
       for (const row of rows) this.store.insertReviewComment(sessionId, row);
       const review = this.reviewOf(sessionId);
-      const kept = overall !== null && overall.head === review.head;
+      const kept = overall !== null && overall.head === review.head && overall.base === review.base;
       if (kept) this.store.updateReview(sessionId, { proposedReview: overall });
       if (this.behindHead(review)) await this.moveNow(review);
       // The agent checked the lines before this turn, against a diff that can be gone.

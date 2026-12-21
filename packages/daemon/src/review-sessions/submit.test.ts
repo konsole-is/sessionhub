@@ -37,6 +37,7 @@ describe('reviews.submit', manyGitCommands, () => {
       head: env.repo.head,
       ...patch,
     });
+  const pinnedBase = () => env.daemon.store.review(session.id)!.base;
   const states = () => env.daemon.store.reviewComments(session.id).map((each) => each.state);
 
   it('sends every draft that is not outdated in one review at the pinned head', async () => {
@@ -81,6 +82,7 @@ describe('reviews.submit', manyGitCommands, () => {
       event: 'request_changes' as const,
       at: 9,
       head: env.repo.head,
+      base: pinnedBase(),
     };
     env.daemon.store.updateReview(session.id, { proposedReview });
     const before = await env.client.request('reviews.get', { sessionId: session.id });
@@ -96,6 +98,7 @@ describe('reviews.submit', manyGitCommands, () => {
       event: 'comment' as const,
       at: 9,
       head: env.repo.head,
+      base: pinnedBase(),
     };
     env.daemon.store.updateReview(session.id, { proposedReview });
     env.host.submitFail = new Error('GitHub is down');
@@ -110,6 +113,7 @@ describe('reviews.submit', manyGitCommands, () => {
         event: 'comment',
         at: 1,
         head: env.repo.head,
+        base: pinnedBase(),
       },
     });
     let open!: () => void;
@@ -121,6 +125,7 @@ describe('reviews.submit', manyGitCommands, () => {
       event: 'request_changes' as const,
       at: 2,
       head: env.repo.head,
+      base: pinnedBase(),
     };
     const proposing = env.daemon.reviewSessions.storeProposals(session.id, [], next);
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -130,13 +135,21 @@ describe('reviews.submit', manyGitCommands, () => {
     expect(env.daemon.store.review(session.id)!.proposedReview).toEqual(next);
   });
 
-  it('refuses an overall comment that reviewed an earlier head, and hides one after new commits', async () => {
-    const stale = { body: 'Approve.', event: 'approve' as const, at: 1, head: env.repo.mergeBase };
-    expect(await env.daemon.reviewSessions.storeProposals(session.id, [], stale)).toBe(false);
-    expect(env.daemon.store.review(session.id)!.proposedReview).toBeNull();
-    env.daemon.store.updateReview(session.id, { proposedReview: stale });
-    const view = await env.client.request('reviews.get', { sessionId: session.id });
-    expect(view.proposedReview).toBeNull();
+  it('refuses an overall comment that reviewed another diff, and hides one after the diff changes', async () => {
+    const proposal = { body: 'Approve.', event: 'approve' as const, at: 1 };
+    const atHead = { ...proposal, head: env.repo.head, base: pinnedBase() };
+    for (const stale of [
+      { ...atHead, head: env.repo.mergeBase },
+      { ...atHead, base: 'c'.repeat(40) },
+    ]) {
+      expect(await env.daemon.reviewSessions.storeProposals(session.id, [], stale)).toBe(false);
+      expect(env.daemon.store.review(session.id)!.proposedReview).toBeNull();
+      env.daemon.store.updateReview(session.id, { proposedReview: stale });
+      const view = await env.client.request('reviews.get', { sessionId: session.id });
+      expect(view.proposedReview).toBeNull();
+      env.daemon.store.updateReview(session.id, { proposedReview: null });
+    }
+    expect(await env.daemon.reviewSessions.storeProposals(session.id, [], atHead)).toBe(true);
   });
 
   it('refuses a head that is not the pinned head with outdated, before it calls the host', async () => {

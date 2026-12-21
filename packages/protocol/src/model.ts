@@ -1061,7 +1061,7 @@ export interface ReviewView {
   pendingReview: boolean;
   /**
    * The overall text and verdict that the review session proposes for the next Submit. Null when
-   * the pinned head is not the commit that the proposal reviewed.
+   * the pinned diff is not the diff that the proposal reviewed.
    */
   proposedReview?: ProposedReview | null;
 }
@@ -1074,6 +1074,8 @@ export interface ProposedReview {
   at: number;
   /** The commit that the review session reviewed. */
   head: string;
+  /** The base of the diff that the review session reviewed. */
+  base: string;
 }
 
 /** A pull request that the owner can start a review of. */
