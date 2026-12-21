@@ -31,8 +31,8 @@ export interface TerminalPaneProps {
   connectionEpoch: number;
   /** Focuses the terminal when it opens, and when it opens again on a new setting. */
   autoFocus?: boolean;
-  /** Keeps a short Codex conversation at the bottom of the normal screen. */
-  alignBottom?: boolean;
+  /** Keeps short conversations at the bottom, including Claude's full-screen view. */
+  alignBottom?: 'claude' | 'codex';
   /** The focus zone of the terminal, for the keys that move the focus. */
   zone?: Zone;
   /** Turns the paths that the terminal shows into links. Without it, the terminal shows no links. */
@@ -116,13 +116,40 @@ function historyScreen(term: Terminal, terminalId: string, stop: AbortController
   };
 }
 
-// Inline Codex draws a footer below the cursor. Move the screen as a whole so mouse
-// coordinates stay aligned and no blank lines enter scrollback.
-function alignCodex(term: Terminal, host: HTMLElement) {
+// Claude separates the draft from sent messages with a non-breaking space after the sign.
+function claudeGap(term: Terminal) {
+  const buffer = term.buffer.active;
+  const line = (y: number) => buffer.getLine(y)?.translateToString(true) ?? '';
+  for (let y = term.rows - 1; y >= 2; y--) {
+    if (!line(y).startsWith('❯\u00a0') || !/^─+$/.test(line(y - 1))) continue;
+    // Claude indents the effort indicator and completion menu above the input box.
+    let footer = y - 1;
+    while (footer > 0 && /^ {2,}\S/.test(line(footer - 1))) footer--;
+    let start = footer;
+    while (start > 0 && !line(start - 1).trim()) start--;
+    if (start > 0 && footer - start > 1) return { footer, gap: footer - start - 1 };
+    break;
+  }
+}
+
+// Move the display without adding blank lines to scrollback. Both agents can draw
+// a footer below the cursor.
+function alignConversation(term: Terminal, host: HTMLElement, agent: 'claude' | 'codex') {
   const screen = host.querySelector<HTMLElement>('.xterm-screen');
   if (!screen) return;
+  const rows = screen.querySelector('.xterm-rows');
+  let footer: Element | undefined;
   const align = () => {
     const buffer = term.buffer.active;
+    const layout = agent === 'claude' && buffer.type === 'alternate' ? claudeGap(term) : undefined;
+    const next = layout && rows?.children[layout.footer];
+    if (footer !== next) {
+      footer?.removeAttribute('data-claude-footer');
+      footer = next;
+      footer?.setAttribute('data-claude-footer', '');
+    }
+    if (layout) screen.style.setProperty('--claude-gap', `${(layout.gap * 100) / term.rows}%`);
+    else if (agent === 'claude') screen.style.removeProperty('--claude-gap');
     let used = term.rows;
     if (buffer.type === 'normal' && buffer.baseY === 0) {
       while (used > buffer.cursorY + 1 && !buffer.getLine(used - 1)?.translateToString(true)) {
@@ -143,7 +170,7 @@ export function TerminalPane({
   rightClick,
   connectionEpoch,
   autoFocus = false,
-  alignBottom = false,
+  alignBottom,
   zone,
   fileLinks,
   ref,
@@ -264,7 +291,7 @@ export function TerminalPane({
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(element);
-    if (alignBottom) alignCodex(term, element);
+    if (alignBottom) alignConversation(term, element, alignBottom);
     terminal.current = term;
     const linkProvider = term.registerLinkProvider({
       provideLinks(y, callback) {

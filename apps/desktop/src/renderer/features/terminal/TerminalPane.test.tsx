@@ -135,7 +135,7 @@ describe('TerminalPane', () => {
         scrollback={100}
         rightClick="paste"
         connectionEpoch={1}
-        alignBottom
+        alignBottom="codex"
       />,
     );
     const term = terminals.at(-1)!;

@@ -42,6 +42,8 @@ vi.mock('@xterm/xterm', () => ({
           return agentScreen.rows.length;
         },
         viewportY: 0,
+        baseY: 0,
+        cursorY: 0,
         getLine: (y: number) => ({
           translateToString: () => agentScreen.rows[y],
           getCell: () => ({ isBgDefault: () => true }),
@@ -54,12 +56,25 @@ vi.mock('@xterm/xterm', () => ({
     get rows() {
       return agentScreen.rows.length;
     }
-    onWriteParsed() {
+    parsed = () => {};
+    onWriteParsed(listener: () => void) {
+      this.parsed = listener;
       return { dispose() {} };
     }
     loadAddon() {}
     textarea: HTMLTextAreaElement | null = null;
     open(element: HTMLElement) {
+      const screen = document.createElement('div');
+      screen.className = 'xterm-screen';
+      const rows = document.createElement('div');
+      rows.className = 'xterm-rows';
+      for (const text of agentScreen.rows) {
+        const row = document.createElement('div');
+        row.textContent = text;
+        rows.append(row);
+      }
+      screen.append(rows);
+      element.append(screen);
       this.textarea = document.createElement('textarea');
       this.textarea.className = 'xterm-helper-textarea';
       element.append(this.textarea);
@@ -76,7 +91,9 @@ vi.mock('@xterm/xterm', () => ({
     hasSelection() {
       return false;
     }
-    write() {}
+    write() {
+      this.parsed();
+    }
     dispose() {}
   },
 }));
@@ -218,11 +235,39 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(1000);
 });
 afterEach(() => {
+  agentScreen.rows = [];
   agentScreen.type = 'alternate';
   agentScreen.scrollToLine.mockClear();
   agentScreen.scrollToBottom.mockClear();
   vi.restoreAllMocks();
   localStorage.clear();
+});
+
+it('keeps a short Claude conversation at the bottom without moving the shell', async () => {
+  agentScreen.type = 'normal';
+  agentScreen.rows = ['❯\u00a0', 'footer', '', ''];
+  setup(1);
+  const shell = await screen.findByRole('group', { name: 'Shells' });
+  const terminal = (region: HTMLElement) => region.querySelector<HTMLElement>('.xterm-screen')!;
+  await waitFor(() => expect(terminal(agentRegion()).style.translate).toBe('0px 50%'));
+  expect(terminal(shell).style.translate).toBe('');
+});
+
+it('closes the gap above the fixed Claude prompt on the alternate screen', async () => {
+  agentScreen.rows = ['Welcome', '', '', '', '  ◐ medium', '────', '❯\u00a0', '────'];
+  setup(0);
+  const welcome = await screen.findByText('Welcome');
+  const display = welcome.closest<HTMLElement>('.xterm-screen')!;
+  await waitFor(() => expect(display.style.getPropertyValue('--claude-gap')).toBe('25%'));
+  expect(screen.getByText('◐ medium')).toHaveAttribute('data-claude-footer');
+});
+
+it('preserves blank lines inside a Claude conversation that reaches the prompt', async () => {
+  agentScreen.rows = ['Welcome', '', '', 'Last reply', '  ◐ medium', '────', '❯\u00a0', '────'];
+  setup(0);
+  const welcome = await screen.findByText('Welcome');
+  const display = welcome.closest<HTMLElement>('.xterm-screen')!;
+  expect(display.style.getPropertyValue('--claude-gap')).toBe('');
 });
 
 it('points named Codex profiles without events to hook approval', async () => {

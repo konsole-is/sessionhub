@@ -9,7 +9,7 @@ import {
   type KeyboardEvent,
   type Ref,
 } from 'react';
-import { codexCommand, type Session } from '@sessionhub/protocol';
+import { claudeCommand, codexCommand, type Session } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useConfig, useGit, useOverview, useTerminals } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
@@ -518,10 +518,10 @@ export function TerminalView({
       <ErrorText error={action.error} />
     </div>
   );
+  const command = config?.agents[session.agent]?.command;
   const usesCodex =
-    session.usesCodex ??
-    (session.agent === 'codex' ||
-      codexCommand(config?.agents[session.agent]?.command ?? '').matches);
+    session.usesCodex ?? (session.agent === 'codex' || codexCommand(command ?? '').matches);
+  const usesClaude = claudeCommand(command ?? session.agent).matches;
 
   const mainWidth = { flexGrow: minimized ? 1 : widths[0] };
   const workspace = (
@@ -535,7 +535,7 @@ export function TerminalView({
         {outside || (
           <>
             <header ref={agentBar} className={styles.bar}>
-              <AgentIcon agent={session.agent} command={config?.agents[session.agent]?.command} />
+              <AgentIcon agent={session.agent} command={command} />
               <span>{session.agent}</span>
               {agent && !session.hooksSeen && usesCodex && (
                 <span role="status">No hook events yet. Check /hooks.</span>
@@ -554,7 +554,7 @@ export function TerminalView({
                   key={agent.id}
                   ref={agentPane}
                   terminalId={agent.id}
-                  alignBottom={usesCodex}
+                  alignBottom={usesCodex ? 'codex' : usesClaude ? 'claude' : undefined}
                   zone={{ kind: 'agent' }}
                   autoFocus
                   {...settings}
