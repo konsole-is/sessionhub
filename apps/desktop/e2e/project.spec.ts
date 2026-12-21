@@ -351,8 +351,9 @@ test('a full-screen terminal still receives the wheel and allows local selection
     String.raw`
     process.stdin.setRawMode(true);
     process.stdout.write('\x1b[?1049h\x1b[?1003h\x1b[?1006h');
-    process.stdout.write('x'.repeat(2_100_000));
-    process.stdout.write('\x1b[2J\x1b[Hfake agent ready');
+    process.stdout.write('\x1b[4;1H› prompt');
+    process.stdout.write('\x1b[1;1Hworking'.repeat(165_000));
+    process.stdout.write('\x1b[Hfake agent ready');
     process.stdin.on('data', data => {
       if (data.toString().includes('\x1b[<64;')) process.stdout.write('\r\nwheel received');
     });
@@ -368,6 +369,7 @@ test('a full-screen terminal still receives the wheel and allows local selection
   const { window } = app;
   const terminal = window.getByRole('region', { name: 'Agent terminal' });
   const ready = terminal.getByText('fake agent ready', { exact: true });
+  await expect(terminal.getByText('› prompt', { exact: true })).toBeVisible();
   await ready.hover({ force: true });
   await window.mouse.wheel(0, -120);
   await expect(terminal.getByText('wheel received')).toBeVisible();

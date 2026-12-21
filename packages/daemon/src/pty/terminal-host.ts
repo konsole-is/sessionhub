@@ -101,7 +101,7 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     const exited = new Promise<void>((resolve) => (markExited = resolve));
     const entry: Running = {
       process: child,
-      scrollback: new Scrollback(),
+      scrollback: new Scrollback(undefined, child),
       stateFile: options.stateFile ?? null,
       exited,
       programs: windows ? programsOfNewest(`SESSIONHUB_TERMINAL=${mark}`) : null,
@@ -145,7 +145,9 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
 
   resize(id: string, cols: number, rows: number): void {
     const entry = this.running.get(id);
-    if (entry && cols > 0 && rows > 0) entry.process.resize(Math.floor(cols), Math.floor(rows));
+    if (!entry || !(cols >= 1 && rows >= 1)) return;
+    entry.process.resize(Math.floor(cols), Math.floor(rows));
+    entry.scrollback.resize(entry.process.cols, entry.process.rows);
   }
 
   buffer(id: string): string {
@@ -156,15 +158,17 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
    * The buffer, the position of its end, and the size that the output was drawn for, for a
    * client that attaches. The size is absent when the terminal does not run.
    */
-  snapshot(id: string): { buffer: string; end: number; cols?: number; rows?: number } {
+  async snapshot(
+    id: string,
+  ): Promise<{ buffer: string; end: number; cols?: number; rows?: number }> {
     const entry = this.running.get(id);
     if (!entry) return { buffer: '', end: 0 };
     const { scrollback, process } = entry;
     return {
-      buffer: scrollback.replay(),
       end: scrollback.end,
       cols: process.cols,
       rows: process.rows,
+      buffer: await scrollback.replay(),
     };
   }
 

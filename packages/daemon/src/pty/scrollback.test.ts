@@ -1,3 +1,4 @@
+import xterm from '@xterm/headless';
 import { describe, expect, it } from 'vitest';
 import { Scrollback, stripAnsi } from './scrollback.ts';
 
@@ -35,20 +36,58 @@ describe('Scrollback', () => {
     expect(scrollback.text()).toBe('one\r\ntwothree\r\n');
   });
 
-  it('replays a screen switch split at the cut without repeating the retained text', () => {
+  it('replays a screen switch split at the cut without repeating the retained text', async () => {
     const scrollback = new Scrollback(9);
     scrollback.append('old\x1b[?10');
     scrollback.append('49houtput');
-    expect(scrollback.replay()).toBe('\x1b[?1049houtput');
+    expect(await scrollback.replay()).toBe('\x1b[?1049houtput');
     expect(scrollback.text()).toBe('49houtput');
   });
 
-  it('restores only the last mouse protocol and clears modes on terminal reset', () => {
+  it('keeps successive snapshots separate across a resize and a split cursor move', async () => {
+    const scrollback = new Scrollback(20);
+    scrollback.append('\x1b[?1049h\x1b[3;1H› old\x1b[3;');
+    scrollback.append('3Hnew');
+    const before = scrollback.replay();
+    scrollback.resize(155, 57);
+    scrollback.append('\x1b[54;1H› draft\x1b[3;3Hdone');
+    scrollback.append('\x1b[54;8H!');
+    const after = scrollback.replay();
+    scrollback.append('\x1b[?1049l');
+    scrollback.append('back at the shell');
+    const terminal = new xterm.Terminal({ cols: 120, rows: 32, allowProposedApi: true });
+    const render = (data: string) => new Promise<void>((resolve) => terminal.write(data, resolve));
+    await render(await before);
+    expect(terminal.buffer.active.getLine(2)?.translateToString(true)).toBe('› new');
+    terminal.reset();
+    terminal.resize(155, 57);
+    await render(await after);
+    expect(terminal.buffer.active.getLine(2)?.translateToString(true)).toBe('› done');
+    expect(terminal.buffer.active.getLine(53)?.translateToString(true)).toBe('› draft!');
+    expect(await scrollback.replay()).toBe('back at the shell');
+    terminal.dispose();
+  });
+
+  it('restores only the last mouse protocol and clears modes on terminal reset', async () => {
     const scrollback = new Scrollback(6);
     scrollback.append('\x1b[?1000;1006h\x1b[?1003h\noutput');
-    expect(scrollback.replay()).toBe('\x1b[?1003h\x1b[?1006houtput');
+    expect(await scrollback.replay()).toBe('\x1b[?1003h\x1b[?1006houtput');
     scrollback.append('\x1bccleared');
-    expect(scrollback.replay()).toBe('leared');
+    expect(await scrollback.replay()).toBe('leared');
+  });
+
+  it('resumes the output stream once a large burst of full-screen edits drains', async () => {
+    const events: string[] = [];
+    const scrollback = new Scrollback(20, {
+      cols: 80,
+      rows: 24,
+      pause: () => events.push('pause'),
+      resume: () => events.push('resume'),
+    });
+    scrollback.append('\x1b[?1049h' + '\x1b[Hedit'.repeat(160_000));
+    scrollback.append('\x1b[Hdone');
+    await scrollback.replay();
+    expect(events).toEqual(['pause', 'resume']);
   });
 
   it('gives the last lines of the screen without escape sequences', () => {
