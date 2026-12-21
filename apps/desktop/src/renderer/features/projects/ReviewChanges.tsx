@@ -122,7 +122,7 @@ function LinkChanges({
                 onClick={() => context.openDecision(d)}
               >
                 Decision {id}
-                {target !== id && ' → ' + target}
+                {target !== id && (d.kind === 'correction' ? ' → Correction ' : ' → ') + target}
               </button>
             )
           );

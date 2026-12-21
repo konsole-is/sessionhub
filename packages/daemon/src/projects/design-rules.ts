@@ -252,7 +252,7 @@ function reviewedDependencies(
 ) {
   const changed = new Set<string>();
   const choices = new Map<string, string[]>();
-  const targets = decisionDependencies(design.decisions);
+  const targets = decisionDependencies(design);
   const replaced = new Map(
     design.decisions
       .filter((d) => d.status === 'accepted' && d.proposal.replaces)

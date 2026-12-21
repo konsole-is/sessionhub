@@ -76,6 +76,8 @@ Round twenty-one reviewed `ffd5434d`. Show the source diff when Markdown can hid
 
 Round twenty-two reviewed `462b429c`. Keep the launching phase open when using Back from a file, even if it finished during the read. Require a reason on linked phases and keep step and phase reasons distinct in focused changes. No declines. Integrated main through #346 and preserved both Git item imports.
 
+Round twenty-three reviewed `5ebb3745`. A confirmed correction now invalidates an older proposal to link to the whole decision. A fresh review and the implementing session both see the applicable correction. No declines.
+
 ## Pending snapshot
 
 The branch includes main through `aef38be3` (#346). Continue independent local review against `aef38be33cf64972ae45415ee77617aa93d70b9d`. Open a single PR to main after a clean round. GitHub requests Copilot automatically on push. Use Sessionhub for CI and review delivery. Finish the Copilot loop on the final head and merge once review and checks are clean.

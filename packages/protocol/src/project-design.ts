@@ -181,8 +181,11 @@ export function broadDecisionIds(
   });
 }
 
-export function decisionDependencies(decisions: ProjectDecision[]) {
-  const accepted = decisions.filter((d) => d.status === 'accepted' && d.kind === 'decision');
+export function decisionDependencies(design: ProjectDesign) {
+  const current = new Set(design.sections.map((s) => s.decisionId));
+  const accepted = design.decisions.filter(
+    (d) => d.status === 'accepted' && (d.kind === 'decision' || current.has(d.id)),
+  );
   const replaced = new Set<string>();
   const successors = new Map<string, string[]>();
   for (const d of accepted) {
@@ -228,7 +231,7 @@ export function stepDesign(
     )
       relevant.add(d.id);
   }
-  const decisions = decisionDependencies(design.decisions)(
+  const decisions = decisionDependencies(design)(
     broadDecisionIds(design.decisions, links),
     relevant,
   );

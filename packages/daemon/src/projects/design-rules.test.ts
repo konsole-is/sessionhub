@@ -446,6 +446,55 @@ describe('review', () => {
     ).toThrow(/correction 002.*decision 001/i);
   });
 
+  it('requires fresh review of a broad decision link after a correction', () => {
+    const { design, proposal } = pending();
+    const accepted = applyDesignCommand(view, design, accept, owner).design;
+    const link: DesignCommand = {
+      kind: 'propose',
+      proposal: {
+        ...proposal,
+        sections: [],
+        links: [
+          { stepId: '3', reason: 'Check the policy', links: { ...links(), decisionIds: ['001'] } },
+        ],
+      },
+    };
+    const draft = applyDesignCommand(view, accepted, link, author);
+    const correction = applyDesignCommand(
+      view,
+      draft.design,
+      {
+        kind: 'correct',
+        decisionId: '001',
+        reason: 'Explain the empty policy',
+        section: { ...proposal.sections[0]!, baseRevision: 2, body: 'Manual even when empty' },
+      },
+      author,
+    );
+    const fixed = applyDesignCommand(
+      view,
+      correction.design,
+      { ...accept, decisionId: '003' },
+      owner,
+    ).design;
+    expect(() => applyDesignCommand(view, fixed, { ...accept, decisionId: '002' }, owner)).toThrow(
+      /Linked decisions/,
+    );
+    const fresh = applyDesignCommand(view, fixed, link, author);
+    expect(fresh.design.decisions.at(-1)?.decisionTargets?.['001']).toEqual(['001', '003']);
+    const approved = applyDesignCommand(
+      view,
+      fresh.design,
+      { ...accept, decisionId: '004' },
+      owner,
+    );
+    const reader = new DesignReader({ ...view, design: approved.design });
+    expect(reader.step('3').decisions).toContainEqual(
+      expect.objectContaining({ id: '003', kind: 'correction', amends: '001' }),
+    );
+    expect(reader.step('1').decisions.map((d) => d.id)).not.toContain('003');
+  });
+
   it('delivers corrections to everyone covered by the original project-wide choice', () => {
     const { design, proposal } = pending({ global: true });
     const accepted = applyDesignCommand(view, design, accept, owner).design;
