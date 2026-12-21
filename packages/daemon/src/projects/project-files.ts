@@ -323,8 +323,15 @@ async function createTemp(dir: string, name: string) {
   };
 }
 
-async function replace(staging: string, target: string, bytes: Buffer) {
-  if (await entry(target)) {
+async function recoverEntry(project: string, path: string) {
+  const saved = join(project, 'recovered-' + randomUUID());
+  await ensure(saved);
+  await inDirectory(saved, (destination) => move(path, join(destination, basename(path))));
+}
+
+async function replace(staging: string, target: string, bytes: Buffer, recoveryRoot?: string) {
+  const existing = await entry(target);
+  if (existing?.isFile()) {
     const current = await verifiedStamp(target, bytes);
     if (current) return current;
   }
@@ -342,6 +349,7 @@ async function replace(staging: string, target: string, bytes: Buffer) {
     const verified = await readRegularFileAsync(temp, bytes.length);
     if (!verified || verified.truncated || !verified.bytes.equals(bytes))
       throw new Error('Could not verify the saved project file.');
+    if (recoveryRoot && existing?.isDirectory()) await recoverEntry(recoveryRoot, target);
     await move(temp, target);
     published = true;
     const saved = await verifiedStamp(target, bytes);
@@ -469,7 +477,9 @@ export class ProjectFiles {
     const name = reference(file);
     await this.storage(projectId, false, (project, blobs) =>
       inExport(join(project, 'current'), (current) =>
-        inExport(join(current, 'references'), (refs) => replace(blobs, join(refs, name), bytes)),
+        inExport(join(current, 'references'), (refs) =>
+          replace(blobs, join(refs, name), bytes, project),
+        ),
       ),
     );
     return join(this.directory(projectId), 'references', name);
@@ -509,15 +519,13 @@ export class ProjectFiles {
       inExport(join(project, 'current'), async (current) => {
         const setAside = async (dir: string, name: string) => {
           if (remaining-- <= 0) return;
-          const saved = join(project, 'recovered-' + randomUUID());
-          await ensure(saved);
-          await inDirectory(saved, (destination) => move(join(dir, name), join(destination, name)));
+          await recoverEntry(project, join(dir, name));
         };
         for (const name of await readdir(current))
           if (!exportsInCurrent.has(name)) await setAside(current, name);
         const writeDocument = async (name: string, text: string) => {
           const path = join(current, name);
-          stamps.set(name, await replace(blobs, path, Buffer.from(text)));
+          stamps.set(name, await replace(blobs, path, Buffer.from(text), project));
         };
         for (const [name, text] of Object.entries(documents(view, design)))
           await writeDocument(name, text);
@@ -541,7 +549,7 @@ export class ProjectFiles {
           for (const file of this.batch(projectId, design.files)) {
             const path = join(refs, reference(file));
             try {
-              const copy = await replace(blobs, path, await readBlob(blobs, file));
+              const copy = await replace(blobs, path, await readBlob(blobs, file), project);
               verified.set(reference(file), { digest: file.digest, stamp: copy });
             } catch (error) {
               verified.delete(reference(file));

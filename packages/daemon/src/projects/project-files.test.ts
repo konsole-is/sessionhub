@@ -444,19 +444,62 @@ describe('ProjectFiles', () => {
     expect(await files.sync('p', view, design)).toBe(true);
   });
 
+  it.each(['plan.md', 'index.json', 'sketch-v1'])(
+    'preserves a directory blocking %s and restores search from trusted content',
+    async (name) => {
+      const design = { ...emptyProjectDesign(), files: [await share()] };
+      await files.sync('p', view, design);
+      const parent = name === 'sketch-v1' ? join(current, 'references') : current;
+      const path = join(parent, name);
+      const original = readFileSync(path);
+      chmodSync(parent, 0o700);
+      chmodSync(path, 0o600);
+      unlinkSync(path);
+      mkdirSync(path);
+      writeFileSync(join(path, 'draft.md'), 'Keep this draft');
+      expect(files.searchDirectory('p')).toBeUndefined();
+
+      expect(await files.sync('p', view, design)).toBe(true);
+      expect(files.searchDirectory('p')).toBe(current);
+      expect(readFileSync(path)).toEqual(original);
+      expect(statSync(path).mode & 0o222).toBe(0);
+      const project = join(state, 'project-files', 'p');
+      const saved = readdirSync(project).filter((entry) => entry.startsWith('recovered-'));
+      expect(saved).toHaveLength(1);
+      expect(readFileSync(join(project, saved[0]!, name, 'draft.md'), 'utf8')).toBe(
+        'Keep this draft',
+      );
+    },
+  );
+
+  it('restores a requested reference blocked by a directory before the next repair pass', async () => {
+    const file = await share();
+    const path = join(current, 'references', 'sketch-v1');
+    mkdirSync(path, { recursive: true });
+    expect(await files.restoreReference('p', file, await files.read('p', file))).toBe(path);
+    expect(readFileSync(path, 'utf8')).toBe('abc');
+  });
+
   it('leaves no staging files after a failed export and recovers on retry', async () => {
     const design = emptyProjectDesign();
     await files.sync('p', view, design);
     const plan = join(current, 'plan.md');
     chmodSync(current, 0o700);
     unlinkSync(plan);
-    mkdirSync(plan);
-    await expect(files.sync('p', view, design)).rejects.toThrow();
+    const read = regular.readRegularFileAsync;
+    const spy = vi
+      .spyOn(regular, 'readRegularFileAsync')
+      .mockImplementation(async (path, limit, options) =>
+        path.endsWith('.tmp') ? null : read(path, limit, options),
+      );
+    try {
+      await expect(files.sync('p', view, design)).rejects.toThrow('Could not verify');
+    } finally {
+      spy.mockRestore();
+    }
     expect(
       readdirSync(state, { recursive: true }).some((name) => String(name).endsWith('.tmp')),
     ).toBe(false);
-    chmodSync(current, 0o700);
-    rmSync(plan, { recursive: true });
     await files.sync('p', view, design);
     expect(readFileSync(plan, 'utf8')).toContain('Ship the API');
   });
