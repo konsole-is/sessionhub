@@ -633,9 +633,14 @@ describe('The private chat with the session', () => {
     expect(within(box).getByText(/Auto-fix sent this to Claude ·/)).toBeVisible();
   });
 
-  it.each([true, false])(
-    'avoids guessing which reply was sent when an older note predates a late import (host IDs available: %s)',
-    async (hasIds) => {
+  it.each([
+    [true, true],
+    [false, true],
+    [true, false],
+    [false, false],
+  ])(
+    'avoids guessing which reply an older note refers to after a late import (host IDs available: %s, reply still visible: %s)',
+    async (hasIds, visible) => {
       const mirrored = thread.comments.map((comment, index) => ({
         ...asked('T1').messages[0]!,
         id: index === 0 ? 1 : 5,
@@ -644,7 +649,9 @@ describe('The private chat with the session', () => {
         at: comment.createdAt,
         body: comment.body,
       }));
-      show(item(), {}, vi.fn(), [asked('T1', { messages: [...mirrored, { ...note, at: 35 }] })]);
+      const current = visible ? thread : { ...thread, comments: thread.comments.slice(0, 1) };
+      const chat = asked('T1', { messages: [...mirrored, { ...note, at: 35 }] });
+      show(item({ pullRequest: pullRequestDetail({ threads: [current] }) }), {}, vi.fn(), [chat]);
       await openConversation();
       const box = entry('src/export.ts lines 10-12');
       await openChat(box);

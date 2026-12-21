@@ -43,13 +43,18 @@ function previewText(markdown: string) {
   return more === undefined ? title : title + '…';
 }
 
-function sentReviewComment(comments: HostComment[], note: Message, mirrored: Message | undefined) {
-  if (note.quoteId !== undefined)
-    return comments.find((comment) => comment.id === mirrored?.hostId);
-  // An older daemon could send a reply before it appeared in the local thread.
+function sentReviewComment(comments: HostComment[], note: Message, history: Message[]) {
+  if (note.quoteId !== undefined) {
+    const sent = history.find((m) => m.id === note.quoteId);
+    return comments.find((comment) => comment.id === sent?.hostId);
+  }
+  // Older daemons could import a reply after sending it and retain it after deletion.
   const candidates = comments.filter((comment) => comment.createdAt <= note.at);
   const [only] = candidates;
   if (!only || candidates.length !== 1) return undefined;
+  const mirrors = history.filter((m) => m.author === 'host' && m.at <= note.at);
+  if (mirrors.length > 1) return undefined;
+  const [mirrored] = mirrors;
   if (!mirrored) return only;
   if (mirrored.hostId) return only.id === mirrored.hostId ? only : undefined;
   return only.createdAt === mirrored.at &&
@@ -282,13 +287,8 @@ function Row({
   const auto = entry.autoFixed;
   const history = askedThread(chats, item, entry);
   const note = history?.messages.findLast(isAutoFixNote);
-  // For older notes, local IDs distinguish late imports from comments known at send time.
-  const mirrored =
-    note &&
-    history?.messages.findLast((m) =>
-      note.quoteId !== undefined ? m.id === note.quoteId : m.author === 'host' && m.id < note.id,
-    );
-  const sentComment = note && thread ? sentReviewComment(messages, note, mirrored) : undefined;
+  const sentComment =
+    note && thread && history ? sentReviewComment(messages, note, history.messages) : undefined;
   let subject = 'this';
   if (thread) {
     if (!sentComment) subject = 'a comment in this thread';
@@ -296,11 +296,10 @@ function Row({
       // The host can edit a comment before we send our cached copy of it.
       subject = sentComment.editedAt > note.at ? 'an earlier version' : 'a version of this comment';
     }
-  } else if (
-    mirrored &&
-    mirrored.body !== (entry.kind === 'review' ? entry.review.body : messages[0]?.body)
-  ) {
-    subject = 'an earlier version';
+  } else if (note) {
+    const sent = history?.messages.findLast((m) => m.author === 'host' && m.id < note.id);
+    const current = entry.kind === 'review' ? entry.review.body : messages[0]?.body;
+    if (sent && sent.body !== current) subject = 'an earlier version';
   }
   const autoFixNote = note && (
     <div className={styles.autoFixNote}>
