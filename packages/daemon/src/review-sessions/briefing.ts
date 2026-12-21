@@ -42,3 +42,31 @@ export function toBriefing(args: BriefingArgs): Briefing {
     openQuestions: points(args.open_questions),
   };
 }
+
+function pointsArgs(section: BriefingPoints): PointsArgs {
+  return {
+    points: section.points.map(({ text, lines }) => ({
+      text,
+      ...(lines
+        ? {
+            path: lines.path,
+            ...(lines.fromLine !== undefined ? { from_line: lines.fromLine } : {}),
+            line: lines.line,
+          }
+        : {}),
+    })),
+    sources: section.sources,
+  };
+}
+
+/** The stored `briefing`, in the shape that report_status takes. */
+export function toBriefingArgs(briefing: Briefing): BriefingArgs {
+  return {
+    background: briefing.background,
+    bigger_picture: briefing.biggerPicture,
+    intent: briefing.intent,
+    how_it_works: briefing.howItWorks,
+    consequences: pointsArgs(briefing.consequences),
+    open_questions: pointsArgs(briefing.openQuestions),
+  };
+}

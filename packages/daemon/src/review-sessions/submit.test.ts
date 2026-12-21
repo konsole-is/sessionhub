@@ -93,6 +93,23 @@ describe('reviews.submit', manyGitCommands, () => {
     expect(env.daemon.store.review(session.id)!.proposedReview).toEqual(proposedReview);
   });
 
+  it('keeps an overall comment that the session proposes while a Submit goes out', async () => {
+    env.daemon.store.updateReview(session.id, {
+      proposedReview: { body: 'Sent with this Submit.', event: 'comment', at: 1 },
+    });
+    let open!: () => void;
+    env.host.submitGate = new Promise((resolve) => (open = resolve));
+    const first = submit();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const next = { body: 'One more concern.', event: 'request_changes' as const, at: 2 };
+    const proposing = env.daemon.reviewSessions.storeProposals(session.id, [], next);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    open();
+    await first;
+    await proposing;
+    expect(env.daemon.store.review(session.id)!.proposedReview).toEqual(next);
+  });
+
   it('refuses a head that is not the pinned head with outdated, before it calls the host', async () => {
     comment();
     env.host.submitFail = new Error('the host was called');

@@ -2687,6 +2687,28 @@ describe('report_status with a briefing', () => {
     });
   });
 
+  it('reads the stored briefing back in the shape that report_status takes', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'r' }));
+    store.insertReview(reviewRecord({ sessionId: 'r' }));
+    await tools.call(caller, 'report_status', { summary: 'First.', briefing });
+    const stored = store.getStatus('r')!.briefing;
+    const read = JSON.parse(await tools.call(caller, 'read_status', {})) as { briefing: unknown };
+    expect(read.briefing).toEqual({
+      ...briefing,
+      consequences: {
+        points: [
+          { text: 'Restores depend on snapshot names.', path: 'restore.go', from_line: 4, line: 9 },
+          { text: 'Migrations start later.' },
+          { text: 'A wrong range keeps its last line.', path: 'restore.go', line: 9 },
+        ],
+        sources: [{ label: 'code' }],
+      },
+    });
+    await tools.call(caller, 'report_status', { summary: 'Second.', briefing: read.briefing });
+    expect(store.getStatus('r')!.briefing).toEqual(stored);
+  });
+
   it('records the rest of the report of another session, and says that the briefing was not recorded', async () => {
     const { store, tools } = setup();
     store.insertSession(sessionRecord({ id: 'r' }));

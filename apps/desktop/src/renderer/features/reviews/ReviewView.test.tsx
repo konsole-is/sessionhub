@@ -180,6 +180,30 @@ describe('ReviewView header', () => {
     expect(text).toHaveValue('My own words');
     expect(screen.getByRole('combobox', { name: 'Verdict' })).toHaveValue('comment');
   });
+
+  it('keeps a verdict that the owner chose without text when a proposal arrives', async () => {
+    bridge(reviewView());
+    const { client } = show();
+    const verdict = await screen.findByRole('combobox', { name: 'Verdict' });
+    await userEvent.setup().selectOptions(verdict, 'approve');
+    bridge(reviewView(proposal('Two concerns.', 1)));
+    await client.invalidateQueries();
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(verdict).toHaveValue('approve');
+    expect(screen.getByRole('textbox', { name: 'Review text' })).toHaveValue('');
+  });
+
+  it('keeps a proposal that the owner cleared when a newer one arrives', async () => {
+    bridge(reviewView(proposal('Two concerns.', 1)));
+    const { client } = show();
+    const text = await screen.findByRole('textbox', { name: 'Review text' });
+    await waitFor(() => expect(text).toHaveValue('Two concerns.'));
+    await userEvent.setup().clear(text);
+    bridge(reviewView(proposal('One concern left.', 2)));
+    await client.invalidateQueries();
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(text).toHaveValue('');
+  });
 });
 
 describe('ReviewView files', () => {

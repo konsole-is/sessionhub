@@ -4,6 +4,7 @@ import type {
   BriefingPoint,
   BriefingSource,
 } from '@sessionhub/protocol';
+import { bridge } from '../../api/bridge.ts';
 import { Markdown } from './Markdown.tsx';
 import styles from './Briefing.module.css';
 
@@ -54,7 +55,16 @@ function Sources({ sources }: { sources: BriefingSource[] }) {
       <span>From</span>
       {sources.map((source) =>
         source.url ? (
-          <a key={source.label} className={styles.source} href={source.url}>
+          <a
+            key={source.label}
+            className={styles.source}
+            href={source.url}
+            onClick={(event) => {
+              // The app's window never navigates: a link opens in the browser.
+              event.preventDefault();
+              void bridge().openUrl(source.url!);
+            }}
+          >
             {source.label}
           </a>
         ) : (

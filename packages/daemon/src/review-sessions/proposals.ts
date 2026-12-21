@@ -1,4 +1,4 @@
-import { RpcError, type ReviewEvent } from '@sessionhub/protocol';
+import { RpcError, type ProposedReview, type ReviewEvent } from '@sessionhub/protocol';
 import { mergeBase, tryGit } from '../git/git.ts';
 import type { Notifier } from '../notifier.ts';
 import type { ReviewCommentRecord, SessionRecord, Store } from '../store/store.ts';
@@ -29,8 +29,8 @@ export type ProposalRow = Omit<ReviewCommentRecord, 'id' | 'createdAt' | 'update
 
 /**
  * Stores with `record`, as proposals of the agent, the comments of `proposals` that it does not
- * refuse. Without `record`, it stores them at once. Stores the overall comment and verdict in
- * place of the earlier ones. Answers with the count and with one line for each comment that it
+ * refuse, and the overall comment and verdict in place of the earlier ones. Without `record`, it
+ * stores them at once. Answers with the count and with one line for each comment that it
  * refused. Rejects with `invalid` for a session without a review, for a call with neither
  * comments nor an overall comment, and for a worktree whose HEAD is no pinned head of the review.
  */
@@ -39,7 +39,11 @@ export async function proposeComments(
   notifier: Notifier,
   session: SessionRecord,
   proposals: Proposals,
-  record?: (sessionId: string, rows: ProposalRow[]) => Promise<void>,
+  record?: (
+    sessionId: string,
+    rows: ProposalRow[],
+    overall: ProposedReview | null,
+  ) => Promise<void>,
 ): Promise<string> {
   const { comments, review: overall } = proposals;
   const review = store.review(session.id);
@@ -81,19 +85,19 @@ export async function proposeComments(
       writtenAt: commit,
     });
   });
-  if (rows.length > 0) {
-    if (record) await record(session.id, rows);
-    else for (const row of rows) store.insertReviewComment(session.id, row);
-  }
   const verdict =
     overall && review.isOwn && overall.verdict !== 'comment'
       ? ('comment' as const)
       : overall?.verdict;
-  if (overall && verdict)
-    store.updateReview(session.id, {
-      proposedReview: { body: overall.body, event: verdict, at: Date.now() },
-    });
-  if ((rows.length > 0 && !record) || overall) notifier.changed('reviews', session.id);
+  const proposed: ProposedReview | null =
+    overall && verdict ? { body: overall.body, event: verdict, at: Date.now() } : null;
+  if (record) {
+    if (rows.length > 0 || proposed) await record(session.id, rows, proposed);
+  } else {
+    for (const row of rows) store.insertReviewComment(session.id, row);
+    if (proposed) store.updateReview(session.id, { proposedReview: proposed });
+    if (rows.length > 0 || proposed) notifier.changed('reviews', session.id);
+  }
   return [
     `Recorded ${rows.length} proposals.`,
     ...(overall ? ['Recorded the overall comment and verdict.'] : []),

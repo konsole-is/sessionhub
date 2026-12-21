@@ -2,6 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { backupBriefing } from '../../stories/fixtures.ts';
+import { installBridge } from '../../test/bridge.ts';
 import { Briefing } from './Briefing.tsx';
 
 const sections = () =>
@@ -42,6 +43,14 @@ describe('Briefing', () => {
       'href',
       'https://github.com/acme/operator/issues/17100',
     );
+  });
+
+  it('opens a source in the browser', async () => {
+    installBridge();
+    const openUrl = vi.spyOn(window.sessionhub!, 'openUrl');
+    render(<Briefing briefing={backupBriefing} />);
+    await userEvent.click(screen.getByRole('link', { name: 'Epic #17100' }));
+    expect(openUrl).toHaveBeenCalledWith('https://github.com/acme/operator/issues/17100');
   });
 
   it('opens the changed lines of a point, and names them on hover', async () => {

@@ -500,7 +500,7 @@ export type ToolName = keyof typeof toolSchemas;
 
 export const toolDescriptions: Record<ToolName, string> = {
   read_status:
-    'Read the summary, phases and diagram that the sessionhub overview shows now, in the shape that report_status takes, to change them with report_status. reportedAt is the time of that report, and parent and children are the sessions that send_to_session reaches; report_status ignores them.',
+    'Read the summary, phases, diagram and, in a review session, briefing that the sessionhub overview shows now, in the shape that report_status takes, to change them with report_status. reportedAt is the time of that report, and parent and children are the sessions that send_to_session reaches; report_status ignores them.',
   report_status:
     'Use the overview summary to explain what the whole session was about and why. Group related work under a few goals using nested steps. Reuse one phase and update its note across review rounds and CI runs. Call it before you start a phase or step, with that phase or step as doing, and when a turn ends with progress. It replaces the summary and phases, so call read_status first. In a project session, give each phase or step that works on a project step its step_id: the step then follows the state and links of the phases that link it, and a free step becomes yours.',
   read_project:

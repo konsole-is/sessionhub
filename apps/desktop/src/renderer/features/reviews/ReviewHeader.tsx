@@ -30,11 +30,12 @@ export function ReviewHeader({ view }: { view: ReviewView }) {
   // The time of the last proposal that the box saw, and whether the box still holds it as is.
   const [seenProposal, setSeenProposal] = useState<number | null>(null);
   const [fromProposal, setFromProposal] = useState(false);
+  const [edited, setEdited] = useState(false);
   const proposal = view.proposedReview ?? null;
   if (proposal && proposal.at !== seenProposal) {
     setSeenProposal(proposal.at);
-    // A new proposal never replaces text that the owner wrote.
-    if (body.trim() === '' || fromProposal) {
+    // A new proposal never replaces a text or a verdict that the owner chose.
+    if (!edited) {
       setBody(proposal.body);
       setEvent(proposal.event);
       setFromProposal(true);
@@ -72,6 +73,7 @@ export function ReviewHeader({ view }: { view: ReviewView }) {
         if (!ok) return;
         setBody('');
         setFromProposal(false);
+        setEdited(false);
       });
   };
 
@@ -114,6 +116,7 @@ export function ReviewHeader({ view }: { view: ReviewView }) {
           onChange={(change) => {
             setEvent(change.target.value as ReviewEvent);
             setFromProposal(false);
+            setEdited(true);
           }}
         >
           {offered.map((verdict) => (
@@ -132,6 +135,7 @@ export function ReviewHeader({ view }: { view: ReviewView }) {
           onChange={(change) => {
             setBody(change.target.value);
             setFromProposal(false);
+            setEdited(true);
           }}
         />
         <Button

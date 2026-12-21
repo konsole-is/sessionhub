@@ -7,6 +7,7 @@ import type {
   PendingPlanChange,
   PhaseItem,
   PhaseState,
+  ProposedReview,
 } from '@sessionhub/protocol';
 import { firstPullRequest, phaseLinks, RpcError, stopText } from '@sessionhub/protocol';
 import type { ChangesService } from '../changes/changes-service.ts';
@@ -20,7 +21,7 @@ import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../n
 import { PROMPT_LIMIT_BYTES, type SessionService } from '../sessions/session-service.ts';
 import type { ThreadService } from '../sessions/thread-service.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
-import { toBriefing } from '../review-sessions/briefing.ts';
+import { toBriefing, toBriefingArgs } from '../review-sessions/briefing.ts';
 import { isReviewSession } from '../review-sessions/is-review-session.ts';
 import { proposeComments, type ProposalRow } from '../review-sessions/proposals.ts';
 import type { ProjectService } from '../projects/project-service.ts';
@@ -56,7 +57,11 @@ export interface McpToolsOptions {
    * Stores the proposals of a review session in order with the other changes of its review.
    * Without it, `propose_review_comments` stores them at once.
    */
-  storeProposals?: (sessionId: string, rows: ProposalRow[]) => Promise<void>;
+  storeProposals?: (
+    sessionId: string,
+    rows: ProposalRow[],
+    overall: ProposedReview | null,
+  ) => Promise<void>;
 }
 
 const MAX_COVERAGE_BYTES = 16 * 1024 * 1024;
@@ -497,6 +502,7 @@ export class McpTools {
           ...(phase.items ? { items: phase.items.map((item) => toolStep(item, artifacts)) } : {}),
         })),
         ...(status.diagram === null ? {} : { diagram: status.diagram }),
+        ...(status.briefing ? { briefing: toBriefingArgs(status.briefing) } : {}),
         reportedAt: new Date(status.at).toISOString(),
         ...family,
       },

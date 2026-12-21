@@ -2,6 +2,7 @@ import { basename } from 'node:path';
 import type {
   DiffFile,
   ParamsOf,
+  ProposedReview,
   RepositoryRow,
   ResultOf,
   ReviewComment,
@@ -780,13 +781,19 @@ export class ReviewSessionService {
   }
 
   /**
-   * Stores the proposals `rows` of the agent of the review session `sessionId` in a turn of the
-   * review. A proposal written at an earlier pinned head moves to the pinned head in the same
-   * turn, or turns outdated, as `moveToHead` says.
+   * Stores the proposals `rows` of the agent of the review session `sessionId`, and `overall` in
+   * place of the proposed overall comment, in a turn of the review, after a Submit that runs.
+   * A proposal written at an earlier pinned head moves to the pinned head in the same turn, or
+   * turns outdated, as `moveToHead` says.
    */
-  storeProposals(sessionId: string, rows: ProposalRow[]): Promise<void> {
+  storeProposals(
+    sessionId: string,
+    rows: ProposalRow[],
+    overall: ProposedReview | null = null,
+  ): Promise<void> {
     return this.inTurn(sessionId, async () => {
       for (const row of rows) this.store.insertReviewComment(sessionId, row);
+      if (overall) this.store.updateReview(sessionId, { proposedReview: overall });
       const review = this.reviewOf(sessionId);
       if (this.behindHead(review)) await this.moveNow(review);
       // The agent checked the lines before this turn, against a diff that can be gone.
