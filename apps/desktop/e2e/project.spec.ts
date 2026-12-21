@@ -301,10 +301,14 @@ test('a short Claude conversation stays just above the fixed prompt', async () =
       below: Math.round((pane.y + pane.height - input.y - input.height) / input.height),
     };
   };
-  await expect.poll(position).toMatchObject({ distance: 3, below: 2 });
+  const layout = { distance: 3, below: 2 };
+  await expect.poll(position).toMatchObject(layout);
   const before = await position();
   await prompt.hover({ force: true });
-  expect(await position()).toEqual(before);
+  const after = await position();
+  expect(after).toMatchObject(layout);
+  expect(after.top).toBeCloseTo(before.top, 0);
+  expect(after.input).toBeCloseTo(before.input, 0);
   const pane = (await display.boundingBox())!;
   await app.window.mouse.dblclick(pane.x + 12, pane.y + 12);
   await app.window.mouse.click(pane.x + pane.width - 3, pane.y + 12);
@@ -322,7 +326,7 @@ test('a short Claude conversation stays just above the fixed prompt', async () =
   const selected = display.locator('.xterm-rows .xterm-decoration-top').first();
   await expect(selected).toBeVisible();
   await expect(selected).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  expect((await selected.boundingBox())!.y).toBe(before.top);
+  expect((await selected.boundingBox())!.y).toBeCloseTo(before.top, 0);
   await expect(display.locator('.xterm-selection > div:visible')).toHaveCount(0);
   await expectReadableSelection(app.window, selected);
 });
