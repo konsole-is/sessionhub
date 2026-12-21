@@ -2910,12 +2910,28 @@ describe('project design across sessions', () => {
       reason: 'Explain omission',
       section: edit(2, 'Manual if omitted'),
     })!;
+    projects.review(id, {
+      kind: 'comment',
+      decisionId: correction.id,
+      revision: 1,
+      text: 'Check omission',
+    });
     const change_id = approve(correction.id);
+    const search = async () =>
+      JSON.parse(await call('docs', 'search_project', { query: 'omission' })).matches;
+    expect(await search()).toMatchObject([
+      { kind: 'correction (accepted)' },
+      { kind: 'comment', revision_status: 'current' },
+    ]);
     const replacement = projects.review(id, {
       kind: 'propose',
       proposal: { ...proposal, replaces: rule.id, sections: [edit(3, 'Manual for new caches')] },
     })!;
     const later = approve(replacement.id);
+    expect(await search()).toMatchObject([
+      { kind: 'correction (superseded)' },
+      { kind: 'comment', revision_status: 'superseded' },
+    ]);
     const update = JSON.parse(await call('other', 'read_change', { change_id }));
     expect(update.superseded_by).toMatchObject([{ change_id: later, section_ids: [sectionId] }]);
     const end = JSON.parse(await call('other', 'read_change', { change_id: later }));

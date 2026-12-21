@@ -182,15 +182,22 @@ export function broadDecisionIds(
   });
 }
 
-export function decisionDependencies(design: ProjectDesign) {
+export function supersededDecisionIds(design: ProjectDesign) {
   const current = new Set(design.sections.map((s) => s.decisionId));
-  const accepted = design.decisions.filter(
-    (d) => d.status === 'accepted' && (d.kind === 'decision' || current.has(d.id)),
-  );
   const replaced = new Set<string>();
+  for (const d of design.decisions) {
+    if (d.status !== 'accepted') continue;
+    if (d.proposal.replaces) replaced.add(d.proposal.replaces);
+    if (d.kind === 'correction' && !current.has(d.id)) replaced.add(d.id);
+  }
+  return replaced;
+}
+
+export function decisionDependencies(design: ProjectDesign) {
+  const accepted = design.decisions.filter((d) => d.status === 'accepted');
+  const replaced = supersededDecisionIds(design);
   const successors = new Map<string, string[]>();
   for (const d of accepted) {
-    if (d.proposal.replaces) replaced.add(d.proposal.replaces);
     const prior = d.proposal.amends ?? d.proposal.replaces;
     if (prior) {
       const children = successors.get(prior) ?? [];

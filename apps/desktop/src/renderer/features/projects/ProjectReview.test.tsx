@@ -136,6 +136,24 @@ describe('Project review', () => {
     expect(screen.queryByText('Applies to linked work')).not.toBeInTheDocument();
   });
 
+  it('shows a change from project-wide to linked work even when section flags stay the same', async () => {
+    const original: ProjectDecision = {
+      ...pending,
+      id: '001',
+      status: 'accepted',
+      proposal: { ...pending.proposal, title: 'Original format', global: true },
+    };
+    const replacement = { ...pending, proposal: { ...pending.proposal, replaces: '001' } };
+    await open({
+      'projects.get': () =>
+        projectView({
+          steps: [step],
+          design: { ...before, decisions: [original, replacement], files: [file] },
+        }),
+    });
+    expect(screen.getByText('Decision 001 · Project-wide → Linked work only')).toBeVisible();
+  });
+
   it('shows a requirement from a project-wide decision on unlinked work', async () => {
     const accepted: ProjectDecision = {
       ...pending,

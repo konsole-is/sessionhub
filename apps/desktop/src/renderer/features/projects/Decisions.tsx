@@ -219,6 +219,10 @@ export function Decisions({
           </>
         )}
         {proposal.global && <p>Applies project-wide</p>}
+        {!proposal.global &&
+          context.design.decisions.find((d) => d.id === proposal.replaces)?.proposal.global && (
+            <p>Decision {proposal.replaces} · Project-wide → Linked work only</p>
+          )}
         <ReviewChanges revision={revision} context={context} />
       </section>
       <section className={styles.block} aria-label="Decision discussion" data-part>

@@ -7,6 +7,7 @@ import {
   emptyProjectDesign,
   projectWideSectionIds,
   stepDesign,
+  supersededDecisionIds,
 } from '@sessionhub/protocol';
 import { emptyLinks } from './design-plan.ts';
 
@@ -215,9 +216,7 @@ export class DesignReader {
     for (const step of this.view.steps) add('step', step.id, step.title);
     for (const s of this.design.sections)
       add('design', s.id, [s.title, s.body].join(' '), { revision: s.revision });
-    const replaced = new Set(
-      this.design.decisions.filter((d) => d.status === 'accepted').map((d) => d.proposal.replaces),
-    );
+    const replaced = supersededDecisionIds(this.design);
     for (const d of this.design.decisions)
       add(
         d.kind + ' (' + (replaced.has(d.id) ? 'superseded' : d.status) + ')',
