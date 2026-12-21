@@ -818,6 +818,10 @@ export class ClaudeAdapter {
     const prompts = new Map<string, string | null>();
     for (const [id, tool] of this.pendingTools.get(sessionId) ?? []) {
       if (tool.answered) continue;
+      if (id === null && tool.attentionKind === 'permission') {
+        for (const key of tool.requestKeys ?? []) prompts.set(key, null);
+        continue;
+      }
       const key = tool.requestKeys?.[0] ?? id;
       if (key) prompts.set(key, tool.attentionKind === null ? (tool.attention ?? '') : null);
     }
@@ -890,6 +894,10 @@ export class ClaudeAdapter {
     }
     const previous = pending.get(previousId);
     const sameCall = previous?.hook === 'PreToolUse' && event.event === 'PermissionRequest';
+    const anonymousPermissions =
+      toolId === null &&
+      previous?.hook === 'PermissionRequest' &&
+      event.event === 'PermissionRequest';
     const ambiguous =
       previous?.ambiguous || (!!previous && !toolId?.startsWith('tool:') && !sameCall);
     pending.delete(previousId);
@@ -899,7 +907,9 @@ export class ClaudeAdapter {
       questionId: questionId === 'question' ? previous?.questionId : (questionId ?? undefined),
       displayed: true,
       requestKeys:
-        sameCall && previous.requestKeys ? [...previous.requestKeys, requestKey] : [requestKey],
+        (sameCall || anonymousPermissions) && previous.requestKeys
+          ? [...previous.requestKeys, requestKey]
+          : [requestKey],
       hook: event.event,
       attention,
       attentionKind,

@@ -245,21 +245,25 @@ describe('daemon over its socket', () => {
     expect(alerts).toHaveLength(3);
   });
 
-  it('alerts for both permissions when two requests arrive in the same tick', async () => {
-    const { session } = await startSession();
-    const alerts: SessionAlert[] = [];
-    client.on('session.alert', (alert) => alerts.push(alert));
-    for (const id of ['one', 'two']) {
-      daemon.claude.handle(
-        hookEvent(
-          'PermissionRequest',
-          { tool_name: 'Edit', tool_use_id: id },
-          { sessionEnv: session.id },
-        ),
-      );
-    }
-    await vi.waitFor(() => expect(alerts).toHaveLength(2));
-  });
+  it.each([true, false])(
+    'alerts for both permissions in one tick (tool IDs: %s)',
+    async (identified) => {
+      const { session } = await startSession();
+      const alerts: SessionAlert[] = [];
+      client.on('session.alert', (alert) => alerts.push(alert));
+      const at = Date.now();
+      for (const index of [0, 1]) {
+        daemon.claude.handle(
+          hookEvent(
+            'PermissionRequest',
+            { tool_name: 'Edit', tool_use_id: identified ? String(index) : undefined },
+            { sessionEnv: session.id, at: at + index },
+          ),
+        );
+      }
+      await vi.waitFor(() => expect(alerts).toHaveLength(2));
+    },
+  );
 
   it('keeps the original question alert when a permission temporarily covers it', async () => {
     const { session } = await startSession();
