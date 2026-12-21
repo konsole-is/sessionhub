@@ -108,13 +108,41 @@ describe('Launcher', () => {
 });
 
 describe('Launcher.repositories', () => {
+  it('shortens the parent label under home and keeps the checkout path for settings', async () => {
+    const home = tree();
+    for (const name of ['HOME', 'USERPROFILE']) vi.stubEnv(name, home);
+    try {
+      const current = defaultConfig();
+      const path = join(home, 'work', 'missing');
+      const launcher = new Launcher(() => ({
+        ...current,
+        roots: [],
+        worktrees: {
+          ...current.worktrees,
+          repositories: { [path]: { startSessionsInWorktree: false } },
+        },
+      }));
+      expect(await launcher.settingsRepositories()).toEqual([
+        { name: 'missing', path, found: false, parentLabel: join('~', 'work') },
+      ]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('reports local only when Git confirms there are no remotes', async () => {
     const { home, dir } = testRepo();
     mkdirSync(join(home, 'broken', '.git'), { recursive: true });
     const launcher = new Launcher(() => ({ ...defaultConfig(), roots: [home] }));
     expect(await launcher.settingsRepositories()).toEqual([
-      { name: 'broken', path: join(home, 'broken'), found: true },
-      { name: 'widgets', path: dir, found: true, provider: 'local' },
+      { name: 'broken', path: join(home, 'broken'), found: true, parentLabel: expect.any(String) },
+      {
+        name: 'widgets',
+        path: dir,
+        found: true,
+        provider: 'local',
+        parentLabel: expect.any(String),
+      },
     ]);
   });
 
@@ -169,7 +197,13 @@ describe('Launcher.repositories', () => {
     expect((await launcher.settingsRepositories())[0]?.provider).toBe('github');
     git(dir, 'remote', 'add', 'origin', 'https://owner:secret@example.com/widgets.git');
     expect(await launcher.settingsRepositories()).toEqual([
-      { name: 'widgets', path: dir, found: true, provider: 'other' },
+      {
+        name: 'widgets',
+        path: dir,
+        found: true,
+        provider: 'other',
+        parentLabel: expect.any(String),
+      },
     ]);
   });
 

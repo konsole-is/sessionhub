@@ -23,10 +23,10 @@ const rows: RepositoryRow[] = [
   { name: 'widgets', path: widgets, found: true, provider: 'local' },
 ];
 
-const setup = async (current = config()) => {
+const setup = async (current = config(), repositories = rows) => {
   const bridge = installBridge({
     'config.get': () => current,
-    'repositories.list': () => rows,
+    'repositories.list': () => repositories,
   });
   renderWithQueries(<SettingsView onClose={() => {}} />);
   const user = userEvent.setup();
@@ -44,6 +44,56 @@ const openRow = async (user: ReturnType<typeof userEvent.setup>, name: string) =
 };
 
 describe('RepositoriesSection', () => {
+  it('groups only immediate siblings and saves a same-named checkout by full path', async () => {
+    const { user, saved } = await setup(config(), [
+      { name: 'api', path: '/work/api', found: true },
+      { name: 'api', path: '/work/client/api', found: true, parentLabel: '~/client' },
+      { name: 'web', path: '/work/client/web', found: true, parentLabel: '~/client' },
+      { name: 'mobile', path: '/work/mobile', found: true },
+    ]);
+    const work = within(await row('/work'));
+    const client = within(await row('~/client'));
+    expect(work.getByRole('group', { name: 'mobile' })).toBeVisible();
+    expect(work.queryByRole('group', { name: 'web' })).toBeNull();
+    expect(client.getByRole('group', { name: 'web' })).toBeVisible();
+    expect(client.queryByRole('group', { name: 'mobile' })).toBeNull();
+    const api = within(client.getByRole('group', { name: 'api' }));
+    expect(api.queryByText('/work/client/api')).toBeNull();
+    await user.click(api.getByRole('button', { expanded: false }));
+    expect(api.getByText('/work/client/api')).toBeVisible();
+    await user.selectOptions(api.getByRole('combobox'), 'Off');
+    expect(saved().repositories).toEqual({
+      '/work/client/api': { startSessionsInWorktree: false },
+    });
+  });
+
+  it('shows the remaining path without a folder after removing a missing sibling', async () => {
+    const { user } = await setup(config({ [notes]: { startSessionsInWorktree: false } }));
+    const folder = await row('/home/owner/Documents');
+    expect(within(folder).getByText('Repository not found')).toBeVisible();
+    const widgetRow = await openRow(user, 'widgets');
+    const missing = await openRow(user, 'notes');
+    await user.click(within(missing).getByRole('button', { name: 'Remove the settings of notes' }));
+    expect(screen.queryByRole('group', { name: '/home/owner/Documents' })).toBeNull();
+    expect(within(widgetRow).getByRole('button', { expanded: true })).toBeVisible();
+    await user.click(within(widgetRow).getByRole('button', { expanded: true }));
+    expect(within(widgetRow).getByText(widgets)).toBeVisible();
+  });
+
+  it('groups Windows paths from older daemons by their whole parent path', async () => {
+    const folder = 'C:\\work\\client';
+    await setup(config(), [
+      { name: 'api', path: folder + '\\api', found: true },
+      { name: 'web', path: folder + '\\web', found: true },
+      { name: 'tools', path: 'D:\\work\\client\\tools', found: true },
+    ]);
+    const client = within(await row(folder));
+    expect(client.getByText('api')).toBeVisible();
+    expect(client.getByText('web')).toBeVisible();
+    expect(client.queryByText('tools')).toBeNull();
+    expect(screen.getByText('D:\\work\\client\\tools')).toBeVisible();
+  });
+
   it('warns about unsupported providers without flagging GitHub or local repositories', async () => {
     await setup();
     for (const [name, provider] of [

@@ -888,6 +888,8 @@ export interface RepositoryRow {
   name: string;
   /** The real path of the main checkout, the key of its entry in `worktrees.repositories`. */
   path: string;
+  /** The parent folder for display, with ~ for home. Older daemons omit it. */
+  parentLabel?: string;
   /**
    * False for a repository that the launcher's scan does not find, and that is in the list
    * only because it has an entry in the configuration.
