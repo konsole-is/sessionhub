@@ -76,7 +76,7 @@ describe('review messages', () => {
 
   it('new head message asks for the summary of what the new commits change', () => {
     const message = reviewNewHeadMessage(pr, 'a'.repeat(40), 'b'.repeat(40));
-    expect(message).toContain('update the summary of report_status');
+    expect(message).toContain('send the briefing again and update the');
     expect(message).toContain('not what you did');
   });
 

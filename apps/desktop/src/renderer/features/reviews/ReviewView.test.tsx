@@ -131,6 +131,55 @@ describe('ReviewView header', () => {
     await client.invalidateQueries();
     expect(await screen.findByRole('button', { name: 'Propose again' })).toBeInTheDocument();
   });
+
+  const proposal = (body: string, at: number) => ({
+    proposedReview: { body, event: 'request_changes' as const, at },
+  });
+
+  it('fills the review text and the verdict from the proposal of the review session, and sends them', async () => {
+    const { request } = bridge(reviewView(proposal('Two concerns.', 1)), {
+      'reviews.submit': () => ({ submitted: 0 }),
+    });
+    show();
+    expect(await screen.findByRole('textbox', { name: 'Review text' })).toHaveValue(
+      'Two concerns.',
+    );
+    expect(screen.getByRole('combobox', { name: 'Verdict' })).toHaveValue('request_changes');
+    expect(
+      screen.getByText(
+        'The review session proposed this text and verdict. Edit them before you submit.',
+      ),
+    ).toBeVisible();
+    await userEvent.setup().click(screen.getByRole('button', { name: /^Submit review/ }));
+    expect(request).toHaveBeenCalledWith('reviews.submit', {
+      sessionId: 's1',
+      event: 'request_changes',
+      body: 'Two concerns.',
+      head: '0123456789abcdef',
+    });
+  });
+
+  it('replaces an untouched proposal with a newer one', async () => {
+    bridge(reviewView(proposal('Two concerns.', 1)));
+    const { client } = show();
+    const text = await screen.findByRole('textbox', { name: 'Review text' });
+    bridge(reviewView(proposal('One concern left.', 2)));
+    await client.invalidateQueries();
+    await waitFor(() => expect(text).toHaveValue('One concern left.'));
+  });
+
+  it('keeps the text that the owner wrote when a proposal arrives', async () => {
+    bridge(reviewView());
+    const { client } = show();
+    const user = userEvent.setup();
+    const text = await screen.findByRole('textbox', { name: 'Review text' });
+    await user.type(text, 'My own words');
+    bridge(reviewView(proposal('Two concerns.', 1)));
+    await client.invalidateQueries();
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(text).toHaveValue('My own words');
+    expect(screen.getByRole('combobox', { name: 'Verdict' })).toHaveValue('comment');
+  });
 });
 
 describe('ReviewView files', () => {

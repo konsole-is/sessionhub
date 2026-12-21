@@ -20,6 +20,8 @@ import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../n
 import { PROMPT_LIMIT_BYTES, type SessionService } from '../sessions/session-service.ts';
 import type { ThreadService } from '../sessions/thread-service.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
+import { toBriefing } from '../review-sessions/briefing.ts';
+import { isReviewSession } from '../review-sessions/is-review-session.ts';
 import { proposeComments, type ProposalRow } from '../review-sessions/proposals.ts';
 import type { ProjectService } from '../projects/project-service.ts';
 import { linkPhases } from '../projects/step-links.ts';
@@ -457,7 +459,7 @@ export class McpTools {
           this.store,
           this.notifier,
           session,
-          (args as z.infer<typeof toolSchemas.propose_review_comments>).comments,
+          args as z.infer<typeof toolSchemas.propose_review_comments>,
           this.storeProposals,
         );
       case 'ask_owner':
@@ -516,7 +518,9 @@ export class McpTools {
     const history = keepPhaseHistory(previous?.phases ?? [], reported);
     const kept = history.kept;
     const { phases, refused } = linkPhases(this.projects, this.store, session, history.phases);
-    this.store.setStatus(session.id, args.summary, phases, args.diagram ?? null);
+    const review = isReviewSession(this.store, session.id);
+    const briefing = args.briefing && review ? toBriefing(args.briefing) : null;
+    this.store.setStatus(session.id, args.summary, phases, args.diagram ?? null, briefing);
     overviewChanged(this.notifier, this.store, session.id);
     // Open work that the done report does not account for ends the done state.
     const current = this.store.getSession(session.id);
@@ -561,6 +565,11 @@ export class McpTools {
       ...(unlinked.length > 0
         ? [
             `No phase or step links these pull requests of the session: ${unlinked.join(', ')}. Put each in the links of the phase or step that holds the work.`,
+          ]
+        : []),
+      ...(args.briefing && !review
+        ? [
+            'The briefing was not recorded: only a review session reports one. Put what matters in the summary.',
           ]
         : []),
       ...refused,

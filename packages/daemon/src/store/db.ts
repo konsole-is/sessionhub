@@ -379,6 +379,8 @@ const migrations: string[] = [
     at INTEGER NOT NULL,
     PRIMARY KEY (session_id, request_key)
   ) WITHOUT ROWID;`,
+  `ALTER TABLE status_reports ADD COLUMN briefing TEXT;
+  ALTER TABLE reviews ADD COLUMN proposed_review TEXT;`,
 ];
 
 export type Database = DatabaseSync;

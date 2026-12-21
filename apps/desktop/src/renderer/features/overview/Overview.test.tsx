@@ -10,6 +10,8 @@ import { claimMove } from '../../keys/FocusZones.tsx';
 import { installBridge } from '../../test/bridge.ts';
 import { pendingChange, projectView, session, touch } from '../../test/fixtures.ts';
 import { renderWithQueries } from '../../test/render.tsx';
+import { backupBriefing } from '../../stories/fixtures.ts';
+import { Overview } from './Overview.tsx';
 
 const overview = (patch: Partial<OverviewData> = {}): OverviewData => ({
   session: session(),
@@ -649,5 +651,45 @@ describe('Overview of a project session', () => {
     show();
     await screen.findByText('Working on it');
     expect(request.mock.calls.map(([method]) => method)).not.toContain('projects.get');
+  });
+});
+
+describe('Overview of a review session', () => {
+  const reviewed = overview({
+    status: {
+      summary: 'Checks a backup before a restore uses it.',
+      phases: [{ title: 'Review #6505', state: 'doing' }],
+      diagram: null,
+      briefing: backupBriefing,
+      at: 1,
+    },
+  });
+
+  it('shows the briefing after the summary and before the phases', async () => {
+    installBridge({ 'overview.get': () => reviewed });
+    renderWithQueries(<Overview sessionId="s1" onShowSession={vi.fn()} />);
+    const briefing = await screen.findByRole('region', { name: 'Briefing' });
+    const summary = screen.getByRole('region', { name: 'Summary' });
+    const phases = screen.getByRole('region', { name: 'Phases' });
+    expect(summary.compareDocumentPosition(briefing)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(briefing.compareDocumentPosition(phases)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it('opens the first changed line of a point in the review', async () => {
+    installBridge({ 'overview.get': () => reviewed });
+    const onOpenFile = vi.fn();
+    renderWithQueries(<Overview sessionId="s1" onShowSession={vi.fn()} onOpenFile={onOpenFile} />);
+    const [first] = await screen.findAllByRole('button', { name: 'Show the change' });
+    await userEvent.setup().click(first!);
+    expect(onOpenFile).toHaveBeenCalledWith('pkg/backup/restore.go', 104);
+  });
+
+  it('shows no briefing for a session that reports none', async () => {
+    installBridge({
+      'overview.get': () => overview({ status: { ...reviewed.status!, briefing: null } }),
+    });
+    renderWithQueries(<Overview sessionId="s1" onShowSession={vi.fn()} />);
+    await screen.findByRole('region', { name: 'Summary' });
+    expect(screen.queryByRole('region', { name: 'Briefing' })).toBeNull();
   });
 });

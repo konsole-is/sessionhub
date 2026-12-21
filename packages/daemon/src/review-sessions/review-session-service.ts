@@ -269,6 +269,7 @@ export class ReviewSessionService {
               reviewedHead: null,
               proposedOnce: false,
               pendingReview: false,
+              proposedReview: null,
               hostThreads: [],
               createdAt: Date.now(),
             });
@@ -377,6 +378,7 @@ export class ReviewSessionService {
         .map(publicComment),
       proposedOnce: review.proposedOnce,
       pendingReview: review.pendingReview,
+      proposedReview: review.proposedReview,
     };
   }
 
@@ -726,7 +728,12 @@ export class ReviewSessionService {
     });
     // The turn kept every comment as it was read, so these are the bodies that went out.
     for (const draft of drafts) this.store.updateReviewComment(draft.id, { state: 'submitted' });
-    this.store.updateReview(sessionId, { reviewedHead: review.head, pendingReview: false });
+    // The proposed overall comment went out, as is or as the owner changed it.
+    this.store.updateReview(sessionId, {
+      reviewedHead: review.head,
+      pendingReview: false,
+      proposedReview: null,
+    });
     this.notifier.changed('reviews', sessionId);
     return { submitted: drafts.length };
   }

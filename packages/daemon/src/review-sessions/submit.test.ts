@@ -75,6 +75,24 @@ describe('reviews.submit', manyGitCommands, () => {
     expect(view.pendingReview).toBe(false);
   });
 
+  it('shows the proposed overall comment in the view until a Submit sends a review', async () => {
+    const proposedReview = { body: 'Two concerns.', event: 'request_changes' as const, at: 9 };
+    env.daemon.store.updateReview(session.id, { proposedReview });
+    const before = await env.client.request('reviews.get', { sessionId: session.id });
+    expect(before.proposedReview).toEqual(proposedReview);
+    await submit();
+    const after = await env.client.request('reviews.get', { sessionId: session.id });
+    expect(after.proposedReview).toBeNull();
+  });
+
+  it('keeps the proposed overall comment when the Submit fails', async () => {
+    const proposedReview = { body: 'Two concerns.', event: 'comment' as const, at: 9 };
+    env.daemon.store.updateReview(session.id, { proposedReview });
+    env.host.submitFail = new Error('GitHub is down');
+    await expect(submit()).rejects.toThrow('GitHub is down');
+    expect(env.daemon.store.review(session.id)!.proposedReview).toEqual(proposedReview);
+  });
+
   it('refuses a head that is not the pinned head with outdated, before it calls the host', async () => {
     comment();
     env.host.submitFail = new Error('the host was called');

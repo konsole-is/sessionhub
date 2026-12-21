@@ -27,6 +27,19 @@ export function ReviewHeader({ view }: { view: ReviewView }) {
   const pr = view.pullRequest;
   const [event, setEvent] = useState<ReviewEvent>('comment');
   const [body, setBody] = useState('');
+  // The time of the last proposal that the box saw, and whether the box still holds it as is.
+  const [seenProposal, setSeenProposal] = useState<number | null>(null);
+  const [fromProposal, setFromProposal] = useState(false);
+  const proposal = view.proposedReview ?? null;
+  if (proposal && proposal.at !== seenProposal) {
+    setSeenProposal(proposal.at);
+    // A new proposal never replaces text that the owner wrote.
+    if (body.trim() === '' || fromProposal) {
+      setBody(proposal.body);
+      setEvent(proposal.event);
+      setFromProposal(true);
+    }
+  }
   const propose = useAction();
   const submit = useAction();
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -55,7 +68,11 @@ export function ReviewHeader({ view }: { view: ReviewView }) {
           throw failure;
         }
       })
-      .then((ok) => ok && setBody(''));
+      .then((ok) => {
+        if (!ok) return;
+        setBody('');
+        setFromProposal(false);
+      });
   };
 
   return (
@@ -94,7 +111,10 @@ export function ReviewHeader({ view }: { view: ReviewView }) {
         <select
           aria-label="Verdict"
           value={chosen}
-          onChange={(change) => setEvent(change.target.value as ReviewEvent)}
+          onChange={(change) => {
+            setEvent(change.target.value as ReviewEvent);
+            setFromProposal(false);
+          }}
         >
           {offered.map((verdict) => (
             <option key={verdict.event} value={verdict.event}>
@@ -105,10 +125,14 @@ export function ReviewHeader({ view }: { view: ReviewView }) {
         <textarea
           aria-label="Review text"
           placeholder="Review text (optional)"
-          rows={1}
+          rows={fromProposal ? 4 : 1}
           className={styles.reviewText}
+          data-proposed={fromProposal || undefined}
           value={body}
-          onChange={(change) => setBody(change.target.value)}
+          onChange={(change) => {
+            setBody(change.target.value);
+            setFromProposal(false);
+          }}
         />
         <Button
           size="sm"
@@ -120,6 +144,11 @@ export function ReviewHeader({ view }: { view: ReviewView }) {
           Submit review · {plural(count, 'comment')}
         </Button>
       </div>
+      {fromProposal && (
+        <p className={styles.muted}>
+          The review session proposed this text and verdict. Edit them before you submit.
+        </p>
+      )}
       {ended && (
         <p className={styles.muted}>This pull request is {pr.state}. You cannot submit a review.</p>
       )}
