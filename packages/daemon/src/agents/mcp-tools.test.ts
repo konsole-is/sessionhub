@@ -2879,6 +2879,50 @@ describe('project design across sessions', () => {
     expect(updated.direct_links.decision_ids).toEqual([draft.decision_id]);
   });
 
+  it('points from a correction to the change that ended its project-wide scope', async () => {
+    const { call, projects, id } = projectSetup();
+    await call('api', 'publish_project', first);
+    const sectionId = projects.get(id).design!.sections[0]!.id;
+    const edit = (baseRevision: number, body: string) => ({
+      sectionId,
+      baseRevision,
+      body,
+      title: 'CacheCluster API',
+      notes: '',
+      global: false,
+    });
+    const approve = (decisionId: string) =>
+      projects.review(id, { kind: 'accept', decisionId, revision: 1 })!.outcome!.changeId;
+    const proposal = {
+      title: 'Use manual upgrades',
+      reason: 'Reduce disruption',
+      alternatives: 'Rolling',
+      consequences: 'Wait for approval',
+      sections: [edit(1, 'Manual')],
+      links: [],
+      plan: [],
+    };
+    const rule = projects.review(id, { kind: 'propose', proposal: { ...proposal, global: true } })!;
+    approve(rule.id);
+    const correction = projects.review(id, {
+      kind: 'correct',
+      decisionId: rule.id,
+      reason: 'Explain omission',
+      section: edit(2, 'Manual if omitted'),
+    })!;
+    const change_id = approve(correction.id);
+    const replacement = projects.review(id, {
+      kind: 'propose',
+      proposal: { ...proposal, replaces: rule.id, sections: [edit(3, 'Manual for new caches')] },
+    })!;
+    const later = approve(replacement.id);
+    const update = JSON.parse(await call('other', 'read_change', { change_id }));
+    expect(update.superseded_by).toMatchObject([{ change_id: later, section_ids: [sectionId] }]);
+    const end = JSON.parse(await call('other', 'read_change', { change_id: later }));
+    expect(end.sections).toEqual([]);
+    expect(end.ends_global_scope).toBe(true);
+  });
+
   it('shows later summary changes when a session reads an earlier one', async () => {
     const { call, projects, id } = projectSetup();
     await call('api', 'publish_project', first);

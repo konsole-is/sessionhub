@@ -141,6 +141,7 @@ export type DesignCommand =
   | { kind: 'accept' | 'reject'; decisionId: string; revision: number; text?: string };
 export interface FocusedChange {
   endsGlobalScope?: boolean;
+  withdrawnSectionIds?: string[];
   summary?: { before: string; after: string };
   changeId: string;
   decisionId?: string;

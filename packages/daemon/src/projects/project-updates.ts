@@ -64,7 +64,10 @@ export class ProjectUpdates {
       .all(projectId, sessionId, changeId);
     const supersededBy = later.flatMap((r) => {
       const next = JSON.parse(String(r.body)) as FocusedChange;
-      const sectionIds = next.sections.map((s) => s.after.id).filter((id) => sections.has(id));
+      const sectionIds = [
+        ...next.sections.map((s) => s.after.id),
+        ...(next.withdrawnSectionIds ?? []),
+      ].filter((id) => sections.has(id));
       const stepIds = next.steps
         .map((s) => s.after?.id ?? s.before?.id)
         .filter((id) => id && steps.has(id));

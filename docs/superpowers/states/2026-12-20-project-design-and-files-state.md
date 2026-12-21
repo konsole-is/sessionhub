@@ -78,6 +78,8 @@ Round twenty-two reviewed `462b429c`. Keep the launching phase open when using B
 
 Round twenty-three reviewed `5ebb3745`. A confirmed correction now invalidates an older proposal to link to the whole decision. A fresh review and the implementing session both see the applicable correction. No declines.
 
+Round twenty-four reviewed `febd83ca`. Reading an old correction identifies the change that withdrew the shared rule. Encoded quotation marks protect quoted mentions and escaped mentions stay inert. No declines.
+
 ## Pending snapshot
 
 The branch includes main through `aef38be3` (#346). Continue independent local review against `aef38be33cf64972ae45415ee77617aa93d70b9d`. Open a single PR to main after a clean round. GitHub requests Copilot automatically on push. Use Sessionhub for CI and review delivery. Finish the Copilot loop on the final head and merge once review and checks are clean.

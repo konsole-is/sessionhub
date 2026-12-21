@@ -24,11 +24,11 @@ export function asksAgent(text: string) {
         else if (excluded.at(-1) === name) excluded.pop();
       }
     }
-    if (!excluded.length && node.type === 'text' && node.position)
-      prose.push(text.slice(node.position.start.offset, node.position.end.offset));
+    if (!excluded.length && node.type === 'text') prose.push(node.value);
     if ('children' in node) for (const child of node.children) visit(child);
   }
-  visit(fromMarkdown(text));
+  const literalMentions = text.replace(/\\@|&(?:commat|#0*64|#x0*40);/gi, '＠');
+  visit(fromMarkdown(literalMentions));
   const unquoted = prose
     .join('\n')
     .replace(

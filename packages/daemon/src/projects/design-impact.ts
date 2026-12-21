@@ -57,8 +57,8 @@ export function focusedChanges(
   const { before, after, proposal } = review;
   const { amends, replaces, reason } = proposal;
   const shared = projectWideSectionIds(decisions, replaces);
-  const endsGlobalScope =
-    !proposal.global && replaces && decisions.find((d) => d.id === replaces)?.proposal.global;
+  const priorRule = decisions.find((d) => d.id === replaces);
+  const endsGlobalScope = !proposal.global && priorRule?.proposal.global;
   const old = context(before);
   const next = context(after);
   const edits = after.sections.map((section) => ({
@@ -136,6 +136,11 @@ export function focusedChanges(
         (alert.phases ??= []).push(phase);
     }
     alert.sections = edits.filter((edit) => matches.has(edit));
+    if (endsGlobalScope) {
+      const current = new Set(alert.sections.map((edit) => edit.after.id));
+      const withdrawn = priorRule.after.sections.map((s) => s.id).filter((id) => !current.has(id));
+      if (withdrawn.length) alert.withdrawnSectionIds = withdrawn;
+    }
     if (
       alert.stepIds.length ||
       matches.size ||
