@@ -780,10 +780,9 @@ export class ReviewService {
           (entry.answer !== undefined ||
             !this.store.hasDiscussion(member.key, entry.threadId ?? entry.id)),
       );
-      const bySession = Map.groupBy(fresh, ({ answer }) =>
-        answer?.sessionId && member.sessions.has(answer.sessionId)
-          ? answer.sessionId
-          : member.ownerSessionId,
+      const bySession = Map.groupBy(
+        fresh,
+        ({ answer }) => answer?.sessionId ?? member.ownerSessionId,
       );
       for (const [id, entries] of bySession)
         due.set(id, [...(due.get(id) ?? []), { key: member.key, entries }]);

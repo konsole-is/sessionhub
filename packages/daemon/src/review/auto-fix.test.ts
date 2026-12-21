@@ -970,8 +970,10 @@ describe('AutoFix', () => {
   });
 
   describe('a reply of the owner on the code host to a question of the session', () => {
-    const own = (id: string, body: string, at = Date.now()): HostComment => ({
+    /** A comment of the owner at the time `at`, by default in the second after now. */
+    const own = (id: string, body: string, at = Date.now() + 1000): HostComment => ({
       ...comment(id, 'Owner', body),
+      // The host gives times in whole seconds.
       createdAt: Math.floor(at / 1000) * 1000,
     });
     /** Session A asked about the thread T_a. `reply` reads that thread with `comments` added. */
@@ -1043,7 +1045,9 @@ describe('AutoFix', () => {
     it('reaches the session also when the owner closed the question before the next read', async () => {
       const { reply, got, waits, reviews } = await asked();
       const answer = own('C_1', 'Log only.');
+      vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5000);
       reviews.resolveDiscussion(KEY, 'T_a');
+      vi.restoreAllMocks();
       expect(waits()).toBe(false);
       await reply([answer]);
       await got('Log only.');
@@ -1160,6 +1164,28 @@ describe('AutoFix', () => {
       await reply([own('C_1', 'Log only.')]);
       await got('Log only.');
       expect(waits()).toBe(true);
+    });
+
+    it('is not a comment from earlier in the second of the question', async () => {
+      const { reply, waits, reviews, store } = await asked();
+      const { from } = store.answerableQuestions().get(KEY)!.get('T_a')!;
+      await reply([own('C_1', 'Good catch.', from - 1)]);
+      expect(reviews.autoFixDue().size).toBe(0);
+      expect(waits()).toBe(true);
+    });
+
+    it('waits for the session that asked when that session is archived', async () => {
+      const { reply, reviews, store, threadId } = await asked();
+      store.insertSession(sessionRecord({ id: 'B', cwd: '/nowhere', state: 'idle' }));
+      store.addArtifact('B', { kind: 'pr', title: '#5', url: PR });
+      const { host } = store.getThread(threadId)!;
+      const copy = { root: '/r', path: 'src/export.ts', fromLine: 3, toLine: 3, host: host! };
+      store.createThread({ ...copy, sessionId: 'B' });
+      store.updateSession('A', { state: 'archived' });
+      await reply([own('C_1', 'Log only.')]);
+      expect(reviews.autoFixDue().has('B')).toBe(false);
+      const { waiting } = reviews.gitView('B').items[0]!;
+      expect(waiting.find((entry) => entry.threadId === 'T_a')?.question).toBeDefined();
     });
 
     it('is not a comment from before the question', async () => {

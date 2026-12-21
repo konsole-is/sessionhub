@@ -84,12 +84,10 @@ export function hostAnswers(
   return detail.threads.flatMap((thread) => {
     const question = questions.get(thread.id);
     if (!question) return [];
-    // The host gives times in whole seconds.
-    const from = Math.floor(question.from / 1000) * 1000;
     const answers = thread.comments.filter(
       (comment) =>
         comment.author.login.toLowerCase() === viewer.toLowerCase() &&
-        comment.createdAt >= from &&
+        comment.createdAt >= question.from &&
         (question.closedAt === null || comment.createdAt <= question.closedAt) &&
         !comment.pending &&
         !posted(thread.id, comment),
