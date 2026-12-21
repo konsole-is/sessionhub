@@ -27,10 +27,8 @@ const patternsList = (text: string) =>
     .filter(Boolean);
 
 /**
- * The Repositories section: whether new sessions start in a session worktree, where the
- * worktree goes, and which ignored files sessionhub copies into it, globally and for each
- * repository. Repositories with the same immediate parent share a folder heading. Only
- * standalone and expanded rows show the full checkout path.
+ * This section edits global worktree settings and per-repository overrides for starting
+ * sessions in a worktree and copying ignored files.
  */
 export function RepositoriesSection({ config, save, errors }: SectionProps) {
   const repositories = useRepositories();
@@ -56,7 +54,11 @@ export function RepositoriesSection({ config, save, errors }: SectionProps) {
   const rows = (repositories.data ?? []).filter(
     (row) => row.found || Object.hasOwn(worktrees.repositories, row.path),
   );
-  const folders = Map.groupBy(rows, (row) => splitPath(row.path).parent || '/');
+  const folders = Map.groupBy(rows, ({ path }) => {
+    const { parent } = splitPath(path);
+    if (/^[a-z]:$/i.test(parent)) return path.slice(0, 3);
+    return parent || '/';
+  });
   return (
     <>
       <SettingsGroup id="worktrees">

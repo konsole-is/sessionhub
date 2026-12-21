@@ -94,6 +94,15 @@ describe('RepositoriesSection', () => {
     expect(screen.getByText('D:\\work\\client\\tools')).toBeVisible();
   });
 
+  it('keeps the separator in a drive root heading and its tooltip', async () => {
+    await setup(config(), [
+      { name: 'api', path: 'C:\\api', found: true },
+      { name: 'web', path: 'C:\\web', found: true },
+    ]);
+    const heading = await screen.findByRole('heading', { name: 'C:\\' });
+    expect(heading).toHaveAttribute('title', 'C:\\');
+  });
+
   it('warns about unsupported providers without flagging GitHub or local repositories', async () => {
     await setup();
     for (const [name, provider] of [
