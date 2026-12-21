@@ -913,16 +913,16 @@ export class ClaudeAdapter {
     const sameCall = previous?.hook === 'PreToolUse' && event.event === 'PermissionRequest';
     const storedQuestionId =
       questionId === 'question' ? previous?.questionId : (questionId ?? undefined);
-    const redisplayed =
-      toolId?.startsWith('tool:') &&
+    const unchanged =
       previous?.attentionKind === attentionKind &&
       !previous.answered &&
       previous.questionId === storedQuestionId &&
       previous.attention === attention;
+    const redisplayed = toolId?.startsWith('tool:') && unchanged;
     const ambiguous =
       previous?.ambiguous || (!!previous && !toolId?.startsWith('tool:') && !sameCall);
     // Several anonymous questions can arrive before their permission hooks.
-    const prompts = ((ambiguous || sameCall) && previous?.prompts) || [];
+    const prompts = ambiguous || (sameCall && unchanged) ? (previous?.prompts ?? []) : [];
     const paired = event.event === 'PermissionRequest' && prompts.find((p) => p.awaitingPermission);
     if (paired) paired.awaitingPermission = false;
     else

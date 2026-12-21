@@ -454,6 +454,35 @@ describe('daemon over its socket', () => {
     );
   });
 
+  it.each([false, true])(
+    'alerts with the revised question when the hooks differ (first alert delivered: %s)',
+    async (delivered) => {
+      const { session } = await startSession();
+      const prompts: string[] = [];
+      client.on('session.alert', ({ body }) => prompts.push(body));
+      const ask = (event: string, question: string) =>
+        daemon.claude.handle(
+          hookEvent(
+            event,
+            {
+              tool_name: 'AskUserQuestion',
+              tool_use_id: 'first',
+              tool_input: { questions: [{ question }] },
+            },
+            { sessionEnv: session.id },
+          ),
+        );
+      ask('PreToolUse', 'Deploy?');
+      if (delivered) await vi.waitFor(() => expect(prompts).toEqual(['Asks: Deploy?']));
+      ask('PermissionRequest', 'Retry?');
+      const expected = delivered ? ['Asks: Deploy?', 'Asks: Retry?'] : ['Asks: Retry?'];
+      await vi.waitFor(() => expect(prompts).toEqual(expected));
+      ask('PermissionRequest', 'Retry?');
+      await client.request('sessions.list', {});
+      expect(prompts).toEqual(expected);
+    },
+  );
+
   it('starts an agent in a terminal and streams its output to an attached client', async () => {
     const session = await client.request('sessions.create', { cwd: repo, title: 'Restore loop' });
     expect(session).toMatchObject({
