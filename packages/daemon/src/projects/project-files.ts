@@ -520,12 +520,12 @@ function relationships(links: DesignLinks): string[] {
 
 function documents({ project, steps }: ProjectView, design: ProjectDesign) {
   const plan = [`# ${project.name} (${project.id}, updated ${project.updatedAt})`, project.summary];
-  const phases = new Map(design.phases.map((p) => [p.stepIds[0], p]));
+  const remaining = new Map(steps.map((step) => [step.id, step]));
   const links = new Map(design.links.map((link) => [link.stepId, link.links]));
-  for (const step of steps) {
-    const phase = phases.get(step.id);
-    if (phase)
-      plan.push([`## ${phase.title} (${phase.id})`, ...relationships(phase.links)].join('\n'));
+  function appendStep(id: string) {
+    const step = remaining.get(id);
+    if (!step) return;
+    remaining.delete(id);
     const linked = links.get(step.id);
     plan.push(
       [
@@ -534,6 +534,11 @@ function documents({ project, steps }: ProjectView, design: ProjectDesign) {
       ].join('\n'),
     );
   }
+  for (const phase of design.phases) {
+    plan.push([`## ${phase.title} (${phase.id})`, ...relationships(phase.links)].join('\n'));
+    for (const id of phase.stepIds) appendStep(id);
+  }
+  for (const id of remaining.keys()) appendStep(id);
   const shared = projectWideSectionIds(design.decisions);
   const sections = design.sections.map((s) =>
     [

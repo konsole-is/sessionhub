@@ -457,6 +457,39 @@ describe('Project review', () => {
     }
   });
 
+  it('shows the source when Markdown would discard a changed cell', async () => {
+    const body = '| Field | Value |\n| --- | --- |\n| Default | Manual | except upgrades |';
+    await open(
+      {},
+      {
+        ...pending,
+        before: { ...before, sections: [{ ...section, body }] },
+        after: {
+          ...pending.after,
+          sections: [{ ...next, body: body.replace('except', 'including') }],
+        },
+      },
+    );
+    const panel = screen.getByRole('tabpanel', { name: 'Decisions' });
+    expect(panel).toHaveTextContent('- | Default | Manual | except upgrades |');
+    expect(panel).toHaveTextContent('+ | Default | Manual | including upgrades |');
+  });
+
+  it('shows the title and requirements of an empty phase', async () => {
+    const phase = { ...before.phases[0]!, stepIds: [] };
+    const { user } = show({
+      'projects.get': () =>
+        projectView({
+          steps: [],
+          design: { ...before, phases: [phase], decisions: [], files: [file] },
+        }),
+    });
+    const plan = within(await screen.findByRole('region', { name: 'Plan' }));
+    expect(plan.getByText('Release')).toBeVisible();
+    await user.click(plan.getByRole('button', { name: 'Output format · v1' }));
+    expect(screen.getByRole('tab', { name: 'Design' })).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('renders lists, code samples and discussion as sanitized Markdown', async () => {
     const body =
       '### Examples\n\n1. Keep `name`\n2. **Replace**\n\n- old\n- stable\n\n~~~yaml\ncount: 1\n~~~';

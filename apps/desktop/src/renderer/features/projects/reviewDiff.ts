@@ -38,7 +38,8 @@ export function align(before: string[], after: string[]): Pair[] {
   return result;
 }
 
-function tableKeys(lines: string[]) {
+function tables(lines: string[]) {
+  let ambiguous = false;
   const keys = lines.map((line) => 'line:' + line);
   const cells = (row: string) =>
     row
@@ -71,17 +72,21 @@ function tableKeys(lines: string[]) {
     ) {
       for (let row = start; row < end; row++)
         keys[row] = JSON.stringify([header, fields[row - start]]);
-    }
+    } else ambiguous = true;
     i = end - 1;
   }
-  return keys;
+  return { keys, ambiguous };
+}
+
+export function needsSource(value: string) {
+  return /<[/!?a-z]|\]\(|^\s*\[.*?\]:/im.test(value) || tables(value.split('\n')).ambiguous;
 }
 
 /** Preserve every line and its indentation. A unique first column identifies a Markdown table row. */
 export function diffLines(before: string, after: string): string[] {
   const a = before ? before.split('\n') : [];
   const b = after ? after.split('\n') : [];
-  return align(tableKeys(a), tableKeys(b)).flatMap(([i, j]) => {
+  return align(tables(a).keys, tables(b).keys).flatMap(([i, j]) => {
     if (i === null) return ['+ ' + b[j!]];
     if (j === null) return ['- ' + a[i]];
     return a[i] === b[j] ? ['  ' + a[i]] : ['- ' + a[i], '+ ' + b[j]];

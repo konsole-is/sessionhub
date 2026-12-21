@@ -2661,6 +2661,14 @@ describe('project design across sessions', () => {
         expect(index.files).toHaveLength(1);
         expect(readFileSync(join(result.directory, index.files[0].path), 'utf8')).toBe('New');
       });
+      writeFileSync(path, 'Newest');
+      await projects.share({ projectId: id, path, fileId: original.id, expectedVersion: 2 }, 'api');
+      await vi.waitFor(async () => {
+        const result = JSON.parse(await call('docs', 'read_project'));
+        expect(result.directory_status).toBe('partial');
+        const index = JSON.parse(readFileSync(join(result.directory, 'index.json'), 'utf8'));
+        expect(index.files.map((file: { version: number }) => file.version)).toEqual([2, 3]);
+      });
     } finally {
       await projects.stop();
       await projects.deleteProject(id);

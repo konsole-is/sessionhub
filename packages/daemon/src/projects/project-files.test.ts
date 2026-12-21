@@ -228,10 +228,14 @@ describe('ProjectFiles', () => {
         links: [],
       },
     };
+    design.phases = [
+      { id: 'future', title: 'Future work', stepIds: [], links: design.links[0]!.links },
+    ];
     design.decisions = [accepted, { ...accepted, id: '018', status: 'pending' }];
     await files.sync('p', view, design);
     const read = (file: string) => readFileSync(join(current, file), 'utf8');
     expect(read('plan.md')).toMatch(/12.*Update the guide/);
+    expect(read('plan.md')).toMatch(/## Future work \(future\)\s+- Design api/);
     expect(read('plan.md')).toContain('api');
     expect(read('plan.md')).toContain('017');
     expect(read('plan.md')).toContain('sketch-v1');

@@ -9,11 +9,13 @@ import type {
 } from '@sessionhub/protocol';
 import { decisionLinkKey } from '@sessionhub/protocol';
 import { number, stepCount, type ProjectContext } from './ProjectLinks.tsx';
-import { align, diffLines } from './reviewDiff.ts';
+import { align, diffLines, needsSource } from './reviewDiff.ts';
 import styles from './ProjectReview.module.css';
 
 const Diff = memo(function Diff({ before, after }: { before: string; after: string }) {
-  const [source, setSource] = useState(false);
+  const [source, setSource] = useState(
+    () => before !== after && (needsSource(before) || needsSource(after)),
+  );
   return (
     <div className={styles.diff}>
       <button className={styles.link} type="button" onClick={() => setSource(!source)}>

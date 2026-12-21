@@ -32,7 +32,7 @@ export function asksAgent(text: string) {
   const unquoted = prose
     .join('\n')
     .replace(
-      /"[^"]*"|“[^”]*”|‘.*?’(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])'.*?'(?![\p{L}\p{N}])/gsu,
+      /"[^"]*"|«[^»]*»|»[^«]*«|‹[^›]*›|›[^‹]*‹|„[^“”]*[“”]|‚[^‘’]*[‘’]|「[^」]*」|『[^』]*』|“[^”]*”|‘.*?’(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])'.*?'(?![\p{L}\p{N}])/gsu,
       ' ',
     );
   return /(?:^|\s)@agent(?=\s|[,.!?;:]|$)/i.test(unquoted);

@@ -20,7 +20,10 @@ export class ProjectMirror {
   private readonly view: (id: string) => ProjectView;
   private readonly jobs = new Map<string, Promise<unknown>>();
   private readonly scheduled = new Set<string>();
-  private readonly failures = new Map<string, { delay: number; next: number }>();
+  private readonly failures = new Map<
+    string,
+    { delay: number; next: number; missingFile: boolean }
+  >();
   private readonly partialSeq = new Map<string, number>();
   private readonly initialized = new Set<string>();
   private timer?: NodeJS.Timeout;
@@ -74,7 +77,13 @@ export class ProjectMirror {
   }
 
   schedule(id: string) {
-    if (this.stopped || this.scheduled.has(id) || (this.failures.get(id)?.next ?? 0) > Date.now())
+    if (this.stopped || this.scheduled.has(id)) return;
+    const failure = this.failures.get(id);
+    if (
+      failure &&
+      failure.next > Date.now() &&
+      (!failure.missingFile || this.partialSeq.get(id) === this.store.lastProjectSeq(id))
+    )
       return;
     this.scheduled.add(id);
     void this.queue(id, async () => {
@@ -101,7 +110,8 @@ export class ProjectMirror {
     if (!previous)
       process.stderr.write(`Project file ${action} failed for ${id}: ${String(error)}\n`);
     const delay = Math.min(300_000, (previous?.delay ?? 15000) * 2);
-    this.failures.set(id, { delay, next: Date.now() + delay });
+    const missingFile = error instanceof RpcError && error.code === 'unavailable';
+    this.failures.set(id, { delay, next: Date.now() + delay, missingFile });
   }
 
   share(

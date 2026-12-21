@@ -38,6 +38,7 @@ interface ProjectPlanProps {
   sessions: Session[];
   git?: PhaseLinkContext;
   renderLinks?: (step: ProjectStep) => ReactNode;
+  renderEmptyPhase?: (phase: DesignPhase) => ReactNode;
   phases?: DesignPhase[];
   phaseChoices?: [Map<string, boolean>, (choices: Map<string, boolean>) => void];
   /** Gets each edit as the one plan change that makes it, and resolves false when it failed. */
@@ -58,6 +59,7 @@ export function ProjectPlan({
   onChange,
   git,
   renderLinks,
+  renderEmptyPhase,
   phases = [],
   phaseChoices,
   busy = false,
@@ -84,10 +86,14 @@ export function ProjectPlan({
     }
     return [{ kind: 'move', stepId: step.id, after: steps[index - 2]?.id ?? null }];
   }
-  const groups = Map.groupBy(
+  const grouped = Map.groupBy(
     steps.map((step, index) => ({ step, index })),
     ({ step }) => byStep.get(step.id),
   );
+  const groups: typeof grouped = new Map(
+    phases.map((phase) => [phase, grouped.get(phase) ?? []] as const),
+  );
+  if (grouped.has(undefined)) groups.set(undefined, grouped.get(undefined)!);
   useArrowList(list, {
     items: '[data-plan-step], [data-phase-control][aria-expanded]',
     rows: true,
@@ -104,7 +110,7 @@ export function ProjectPlan({
   };
   return (
     <>
-      {steps.length === 0 ? (
+      {groups.size === 0 ? (
         <p className={overview.empty}>The plan has no steps yet.</p>
       ) : (
         <ol ref={list} className={overview.phases} data-compact={phases.length > 0 || undefined}>
@@ -126,7 +132,7 @@ export function ProjectPlan({
             ));
             if (!phase) return children;
             const items = rows.map(({ step }) => step);
-            const state = phaseState(items);
+            const state = items.length ? phaseState(items) : 'next';
             const open =
               chosen.get(phase.id) ??
               (state === 'doing' || state === 'waiting' || groups.size === 1);
@@ -140,7 +146,14 @@ export function ProjectPlan({
                 open={open}
                 onToggle={() => setChosen(new Map(chosen).set(phase.id, !open))}
               >
-                {children}
+                {items.length ? (
+                  children
+                ) : (
+                  <>
+                    <p className={overview.muted}>No steps yet</p>
+                    {renderEmptyPhase?.(phase)}
+                  </>
+                )}
               </PhaseRow>
             );
           })}

@@ -280,6 +280,13 @@ export function ProjectView({
                         steps={steps}
                         phases={design.phases}
                         phaseChoices={[phaseChoices, setPhaseChoices]}
+                        renderEmptyPhase={(phase) => (
+                          <StepReferences
+                            context={context}
+                            links={phase.links}
+                            onNavigate={() => {}}
+                          />
+                        )}
                         renderLinks={(step) => (
                           <StepReferences
                             context={context}

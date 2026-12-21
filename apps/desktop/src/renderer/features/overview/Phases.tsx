@@ -248,6 +248,7 @@ export function PhaseRow({
         )}
         <LinkLabels step={phase} context={links} />
         {phase.note && <div className={styles.muted}>{phase.note}</div>}
+        {items.length === 0 && children}
         {items.length > 0 && open && (
           <ol id={listId} className={styles.phaseItems} aria-label={phase.title}>
             {children ??

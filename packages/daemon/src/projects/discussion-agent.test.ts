@@ -17,6 +17,8 @@ describe('decision questions', () => {
       '> @agent help',
       '> The reviewer wrote\n@agent check this',
       '> The reviewer wrote\n> please check\n@agent help',
+      'She wrote «please @agent explain this»',
+      'They said „please @agent explain this“',
       'mail@agent.test',
       '`@agent`',
       'Example: <code>@agent check this</code>',
