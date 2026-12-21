@@ -164,6 +164,10 @@
   gap: var(--space-1);
 }
 
+.body:has(.options:focus-within) + .footer .hint span:last-child {
+  display: none;
+}
+
 .hint kbd {
   display: grid;
   place-items: center;

@@ -43,6 +43,7 @@ export function RestartDialog({ onClose }: { onClose: () => void }) {
   };
   return (
     <ConfirmDialog
+      key={title}
       title={title}
       icon="restart"
       confirm={reopening ? 'Reopen all' : status.safe ? 'Restart daemon' : 'Restart anyway'}

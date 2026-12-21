@@ -201,6 +201,29 @@ describe('SessionHeader', () => {
       });
     });
 
+    it('moves from a focused radio to an action without changing the radio choice', async () => {
+      const { request } = installBridge({ 'sessions.archive': () => null });
+      renderWithQueries(header(2));
+      const user = userEvent.setup();
+      await choose(user, 'Archive');
+      const radio = await screen.findByRole('radio', { name: keep });
+      await user.click(radio);
+      await user.keyboard('{ArrowLeft}');
+      expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+      await user.tab({ shift: true });
+      expect(radio).toHaveFocus();
+      await user.keyboard('{ArrowRight}');
+      expect(
+        within(screen.getByRole('dialog')).getByRole('button', { name: 'Archive' }),
+      ).toHaveFocus();
+      expect(radio).toBeChecked();
+      await user.keyboard('{Enter}');
+      expect(request).toHaveBeenCalledWith('sessions.archive', {
+        sessionId: 's1',
+        running: 'keep',
+      });
+    });
+
     it('says how many run and offers to keep them, which is the default', async () => {
       installBridge();
       renderWithQueries(header(2));

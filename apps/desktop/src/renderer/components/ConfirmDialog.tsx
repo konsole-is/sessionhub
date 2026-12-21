@@ -1,4 +1,4 @@
-import { useId, type KeyboardEvent, type ReactNode } from 'react';
+import { useId, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { Button } from './Button.tsx';
 import { Dialog, DialogActions } from './Dialog.tsx';
 import { ErrorText } from './ErrorText.tsx';
@@ -41,6 +41,17 @@ export function ConfirmDialog<T extends string>({
   const description = useId();
   const blocked = busy || disabled;
   const group = useId();
+  const cancel = useRef<HTMLButtonElement>(null);
+  const accept = useRef<HTMLButtonElement>(null);
+  const moveFromRadio = (event: KeyboardEvent) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    if (event.defaultPrevented || event.nativeEvent.isComposing || busy) return;
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const action = event.key === 'ArrowRight' && !blocked ? accept : cancel;
+    action.current?.focus();
+  };
   const moveOption = (event: KeyboardEvent) => {
     if (!options || busy || event.defaultPrevented || event.nativeEvent.isComposing) return;
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
@@ -74,7 +85,7 @@ export function ConfirmDialog<T extends string>({
             </div>
           )}
           {options && (
-            <fieldset className={styles.options} disabled={busy}>
+            <fieldset className={styles.options} disabled={busy} onKeyDown={moveFromRadio}>
               <legend>{options.legend}</legend>
               {options.items.map(([value, label]) => (
                 <label key={value}>
@@ -117,10 +128,16 @@ export function ConfirmDialog<T extends string>({
           </span>
         </span>
         <DialogActions>
-          <Button data-dialog-focus aria-disabled={busy} onClick={() => !busy && onClose()}>
+          <Button
+            ref={cancel}
+            data-dialog-focus
+            aria-disabled={busy}
+            onClick={() => !busy && onClose()}
+          >
             Cancel
           </Button>
           <Button
+            ref={accept}
             variant={variant}
             className={styles[variant]}
             aria-disabled={blocked}
