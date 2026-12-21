@@ -739,6 +739,13 @@ export class ClaudeAdapter {
     }
     const current = this.store.getSession(session.id);
     if (!spooled && this.turnUpdated) this.newestSocketAt.set(session.id, event.at);
+    if (session.outside && this.turnUpdated) {
+      const tools = current?.state === 'needs_you' && this.pendingTools.get(session.id);
+      this.store.setValue(
+        `outsideTools:${session.id}`,
+        tools && tools.size ? JSON.stringify([...tools]) : null,
+      );
+    }
     if (
       this.turnUpdated &&
       !session.outside &&
@@ -809,6 +816,15 @@ export class ClaudeAdapter {
     const saved = savedHooks(this.store.value(`turnAt:${sessionId}`));
     if (saved?.closed === true && saved.boundaryAt === at)
       this.saveHooks(sessionId, { ...saved, closed: false });
+  }
+
+  /** Outside agents survive a daemon restart. Restore their dialogs before replaying hooks. */
+  restoreOutsidePrompts(): void {
+    for (const session of this.store.sessionPrompts()) {
+      if (!session.outside) continue;
+      const saved = this.store.value(`outsideTools:${session.id}`);
+      if (saved) this.pendingTools.set(session.id, new Map(JSON.parse(saved)));
+    }
   }
 
   /**
@@ -895,6 +911,12 @@ export class ClaudeAdapter {
     }
     const previous = pending.get(previousId);
     const sameCall = previous?.hook === 'PreToolUse' && event.event === 'PermissionRequest';
+    const redisplayed =
+      toolId?.startsWith('tool:') &&
+      attentionKind === 'permission' &&
+      previous?.attentionKind === 'permission' &&
+      !previous.answered &&
+      previous.attention === attention;
     const ambiguous =
       previous?.ambiguous || (!!previous && !toolId?.startsWith('tool:') && !sameCall);
     // Several anonymous questions can arrive before their permission hooks.
@@ -903,7 +925,7 @@ export class ClaudeAdapter {
     if (paired) paired.awaitingPermission = false;
     else
       prompts.push({
-        key: requestKey,
+        key: (redisplayed && previous.prompts?.[0]?.key) || requestKey,
         preview: attentionKind === 'permission' ? null : attention,
         awaitingPermission: event.event === 'PreToolUse',
       });

@@ -353,6 +353,7 @@ export class Daemon {
     // database, so nothing may write to it before this point.
     await this.server.listen(this.paths);
     this.startedAt = Date.now();
+    this.claude.restoreOutsidePrompts();
     await this.drainSpool(true);
     const interrupted = this.sessions.recoverAfterStart();
     for (const session of this.store.listSessions()) {

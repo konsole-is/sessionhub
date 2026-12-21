@@ -374,6 +374,52 @@ describe('daemon over its socket', () => {
     expect(prompts).toEqual([]);
   });
 
+  it('does not repeat an alert when a pending permission is redisplayed', async () => {
+    const { session } = await startSession();
+    const alerts: SessionAlert[] = [];
+    client.on('session.alert', (alert) => alerts.push(alert));
+    const tool = { tool_name: 'Edit', tool_use_id: 'edit' };
+    const hook = (event: string) =>
+      client.request('hooks.event', hookEvent(event, tool, { sessionEnv: session.id }));
+    await hook('PermissionRequest');
+    await vi.waitFor(() => expect(alerts).toHaveLength(1));
+    await hook('PermissionRequest');
+    await client.request('sessions.list', {});
+    expect(alerts).toHaveLength(1);
+    await hook('PostToolUse');
+    await hook('PermissionRequest');
+    await vi.waitFor(() => expect(alerts).toHaveLength(2));
+  });
+
+  it('does not replay an outside permission reminder after a daemon restart', async () => {
+    const alerts: SessionAlert[] = [];
+    const listen = () => client.on('session.alert', (alert) => alerts.push(alert));
+    listen();
+    const tool = { session_id: 'outside', cwd: repo, tool_name: 'Edit', tool_use_id: 'edit' };
+    const reminder = () =>
+      client.request(
+        'hooks.event',
+        hookEvent('Notification', {
+          ...tool,
+          notification_type: 'permission_prompt',
+          message: 'Allow editing?',
+        }),
+      );
+    await client.request('hooks.event', hookEvent('PermissionRequest', tool));
+    await vi.waitFor(() => expect(alerts).toHaveLength(1));
+    await reminder();
+    await restartDaemon();
+    listen();
+    await reminder();
+    await client.request('sessions.list', {});
+    expect(alerts).toHaveLength(1);
+    await client.request(
+      'hooks.event',
+      hookEvent('PermissionRequest', { ...tool, tool_use_id: 'other' }),
+    );
+    await vi.waitFor(() => expect(alerts).toHaveLength(2));
+  });
+
   it('starts an agent in a terminal and streams its output to an attached client', async () => {
     const session = await client.request('sessions.create', { cwd: repo, title: 'Restore loop' });
     expect(session).toMatchObject({
