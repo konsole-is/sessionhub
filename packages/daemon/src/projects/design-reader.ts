@@ -5,8 +5,10 @@ import {
   type ProjectView,
   type ProjectDesign,
   emptyProjectDesign,
+  projectWideSectionIds,
   stepDesign,
 } from '@sessionhub/protocol';
+import { emptyLinks } from './design-plan.ts';
 
 function current({ history, ...section }: DesignSection) {
   return {
@@ -47,9 +49,16 @@ export class DesignReader {
 
   overview() {
     const { sections, decisions, phases, files } = this.design;
+    const shared = projectWideSectionIds(decisions);
     return {
       phases,
-      design: sections.map(({ id, title, revision, global }) => ({ id, title, revision, global })),
+      design: sections.map(({ id, title, revision, global }) => ({
+        id,
+        title,
+        revision,
+        global,
+        projectWide: global || shared.has(id),
+      })),
       decisions: decisions.map((d) => ({
         id: d.id,
         title: d.proposal.title,
@@ -68,6 +77,7 @@ export class DesignReader {
     return {
       phaseId: phase?.id,
       reason: links?.reason,
+      directLinks: links?.links ?? emptyLinks(),
       sectionIds: all.flatMap((l) => l?.sectionIds ?? []),
       decisionIds: all.flatMap((l) => l?.decisionIds ?? []),
       files: all.flatMap((l) => l?.files ?? []),
@@ -77,12 +87,15 @@ export class DesignReader {
   step(stepId: string) {
     const step = this.view.steps.find((s) => s.id === stepId);
     if (!step) throw new RpcError('Unknown project step', 'not_found');
-    const { phaseId, sectionIds, decisionIds, files, reason } = this.dependencies(stepId);
+    const { phaseId, sectionIds, decisionIds, files, reason, directLinks } =
+      this.dependencies(stepId);
     const { sections, decisions: active } = stepDesign(this.design, { sectionIds, decisionIds });
+    const shared = projectWideSectionIds(this.design.decisions);
     return {
       step,
       phaseId,
       reason,
+      directLinks,
       sections: sections.map(current),
       decisions: active.map(choice),
       sessions: [
@@ -94,7 +107,9 @@ export class DesignReader {
                 (s.id === step.id ||
                   sections.some(
                     (section) =>
-                      !section.global && this.dependencies(s.id).sectionIds.includes(section.id),
+                      !section.global &&
+                      !shared.has(section.id) &&
+                      this.dependencies(s.id).sectionIds.includes(section.id),
                   )),
             )
             .map((s) => s.sessionId),
@@ -118,12 +133,14 @@ export class DesignReader {
         ? current(section)
         : section.history.find((r) => r.revision === revision);
     if (!version) throw new RpcError('Unknown design revision', 'not_found');
+    const shared = section.global || projectWideSectionIds(this.design.decisions).has(id);
     return {
       ...version,
       id,
       currentRevision: section.revision,
+      projectWide: shared,
       steps: this.view.steps
-        .filter((s) => section.global || this.dependencies(s.id).sectionIds.includes(id))
+        .filter((s) => shared || this.dependencies(s.id).sectionIds.includes(id))
         .map((s) => ({ id: s.id, title: s.title })),
       decisions: this.design.decisions
         .filter(

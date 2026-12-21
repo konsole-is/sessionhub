@@ -134,9 +134,12 @@ describe('decision questions', () => {
     ).toThrow(/discussion/i);
     expect(service.discussions.of('private')?.decisionId).toBe(decision.id);
     const answer = { ...comment, text: '@agent consider stored policies', replyTo: request.id };
-    service.review(id, { ...comment, text: '@agent why?' });
+    const queued = service.review(id, { ...comment, text: '@agent why?' })!.comments.at(-1)!;
     await service.discussions.stop();
     expect(deliverToAgent).not.toHaveBeenCalled();
+    expect(() => service.review(id, { ...answer, replyTo: queued.id }, 'private')).toThrow(
+      /active question/,
+    );
     service.review(id, answer, 'private');
     expect(() => service.review(id, answer, 'private')).toThrow();
     expect(() => service.review(id, { ...comment, kind: 'accept' }, 'private')).toThrow();

@@ -245,8 +245,12 @@ export function ReviewChanges({
               {old && old.title !== section.title && <del>{old.title} </del>}
               {section.title} · {old ? 'v' + old.revision : 'New'} → v{section.revision}
             </h3>
-            {old?.global !== section.global && (
-              <p>{section.global ? 'Applies project-wide' : 'Applies to linked work'}</p>
+            {Boolean(old?.global) !== section.global && (
+              <p>
+                {section.global
+                  ? 'Section marked project-wide'
+                  : 'Project-wide flag removed from this section'}
+              </p>
             )}
             <Diff before={old?.body ?? ''} after={section.body} />
             {old?.notes !== section.notes && (

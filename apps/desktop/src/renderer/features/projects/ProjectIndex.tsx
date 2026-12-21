@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { projectWideSectionIds } from '@sessionhub/protocol';
 import { useArrowList } from '../../keys/useArrowList.ts';
 import { useStoredWidth, WidthResizer } from '../../components/WidthResizer.tsx';
 import git from '../git/Git.module.css';
@@ -25,12 +26,13 @@ export function ProjectIndex({
     rows.current?.querySelector('[aria-current=true]')?.scrollIntoView?.({ block: 'nearest' });
   }, [selected]);
   const { design } = context;
+  const shared = projectWideSectionIds(design.decisions);
   const entries =
     tab === 'Design'
       ? design.sections.map((s) => ({
           id: s.id,
           title: s.title,
-          group: s.global ? 'Project-wide' : 'Sections',
+          group: s.global || shared.has(s.id) ? 'Project-wide' : 'Sections',
           detail: 'v' + s.revision,
           select: () => context.openSection(s.id),
         }))

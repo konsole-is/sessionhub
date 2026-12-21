@@ -121,6 +121,40 @@ async function open(handlers: Parameters<typeof installBridge>[0] = {}, decision
 }
 
 describe('Project review', () => {
+  it('keeps new sections in a project-wide decision consistent with the decision scope', async () => {
+    await open(
+      {},
+      {
+        ...pending,
+        proposal: { ...pending.proposal, global: true },
+        before: { ...before, sections: [] },
+      },
+    );
+    expect(screen.getByText('Applies project-wide')).toBeVisible();
+    expect(screen.queryByText('Applies to linked work')).not.toBeInTheDocument();
+  });
+
+  it('shows a requirement from a project-wide decision on unlinked work', async () => {
+    const accepted: ProjectDecision = {
+      ...pending,
+      status: 'accepted',
+      proposal: { ...pending.proposal, global: true },
+    };
+    const { user } = show({
+      'projects.get': () =>
+        projectView({
+          steps: [step],
+          design: { ...before, phases: [], sections: [next], decisions: [accepted], files: [] },
+        }),
+    });
+    await user.click(await screen.findByRole('tab', { name: 'Design' }));
+    expect(screen.getByText('Project-wide · v2')).toBeVisible();
+    expect(
+      within(screen.getByRole('navigation', { name: 'Design sections' })).getByText('Project-wide'),
+    ).toBeVisible();
+    expect(button('Write the docs')).toBeVisible();
+  });
+
   it('shows which decision a removed dependency covered at review time', async () => {
     const original: ProjectDecision = {
       ...pending,

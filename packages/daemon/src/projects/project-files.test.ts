@@ -193,7 +193,7 @@ describe('ProjectFiles', () => {
         title: 'Cache API',
         body: 'Default to Manual',
         notes: 'Example',
-        global: true,
+        global: false,
         revision: 5,
         reason: 'Safety',
         decisionId: '017',
@@ -208,12 +208,13 @@ describe('ProjectFiles', () => {
       status: 'accepted',
       revision: 2,
       before: snapshot,
-      after: snapshot,
+      after: { ...snapshot, sections: design.sections },
       affected: [],
       history: [],
       comments: [],
       proposal: {
         title: 'Change default',
+        global: true,
         reason: 'Prevent restarts',
         alternatives: '',
         consequences: '',
@@ -230,6 +231,7 @@ describe('ProjectFiles', () => {
     expect(read('plan.md')).toContain('017');
     expect(read('plan.md')).toContain('sketch-v1');
     expect(read('design.md')).toMatch(/api.*5[\s\S]*Default to Manual/);
+    expect(read('design.md')).toContain('Cache API (project-wide)');
     expect(read('decisions.md')).toMatch(/017.*2[\s\S]*Prevent restarts/);
     expect(read('decisions.md')).not.toContain('018');
     expect(read('index.json')).not.toContain(workspace);

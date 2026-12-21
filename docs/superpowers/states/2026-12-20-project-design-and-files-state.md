@@ -48,6 +48,8 @@ Round seven reviewed `1b3662ad`. Four fixes cover correction scope, removed link
 
 Round eight reviewed `d390e4f7`. Four fixes cover replaced decisions during link removal, follow-up questions without turn hooks, cancellation and retry of delayed notices, and withholding unsafe local search paths. No declines.
 
+Round nine reviewed `0e74f29b`. Three fixes cover direct links in step reads, current requirements from project-wide decisions, and matching a discussion reply to the active question. No declines.
+
 ## Pending snapshot
 
 The branch includes main through `0ea211f2` (#338). Continue independent local review against `0ea211f2efcb6f1869abc02ef35991b254c742ff`. Open a single PR to main after a clean round. GitHub requests Copilot automatically on push. Use Sessionhub for CI and review delivery. Finish the Copilot loop on the final head and merge once review and checks are clean.

@@ -5,6 +5,7 @@ import { chmod, lstat, mkdir, open, readdir, rename, rmdir, unlink } from 'node:
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path';
 import {
   RpcError,
+  projectWideSectionIds,
   type DesignLinks,
   type ProjectDesign,
   type ProjectFile,
@@ -429,9 +430,10 @@ function documents({ project, steps }: ProjectView, design: ProjectDesign) {
       ].join('\n'),
     );
   }
+  const shared = projectWideSectionIds(design.decisions);
   const sections = design.sections.map((s) =>
     [
-      `## ${s.id} v${s.revision} — ${s.title}${s.global ? ' (project-wide)' : ''}`,
+      `## ${s.id} v${s.revision} — ${s.title}${s.global || shared.has(s.id) ? ' (project-wide)' : ''}`,
       s.body,
       s.notes && `### Supporting notes\n\n${s.notes}`,
     ]

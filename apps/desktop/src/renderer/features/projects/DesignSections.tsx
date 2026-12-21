@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { projectWideSectionIds } from '@sessionhub/protocol';
 import type { DesignRevision, DesignSection, ProjectStep } from '@sessionhub/protocol';
 import { Button } from '../../components/Button.tsx';
 import overview from '../overview/Overview.module.css';
@@ -15,9 +16,9 @@ export function DesignReferences({
   section: DesignSection;
   steps: ProjectStep[];
 }) {
+  const shared = section.global || projectWideSectionIds(context.design.decisions).has(section.id);
   const dependent = steps.filter(
-    (step) =>
-      section.global || linksForStep(step.id, context.design).sectionIds.includes(section.id),
+    (step) => shared || linksForStep(step.id, context.design).sectionIds.includes(section.id),
   );
   const decisions = context.design.decisions.filter((d) =>
     d.after.sections.some((s) => s.id === section.id),
@@ -58,12 +59,13 @@ export function DesignSectionView({
   section: DesignSection;
 }) {
   const [expanded, setExpanded] = useState(true);
+  const shared = section.global || projectWideSectionIds(context.design.decisions).has(section.id);
   return (
     <section aria-label={section.title} tabIndex={-1} data-part className={styles.block}>
       <div className={styles.between}>
         <h2>{section.title}</h2>
         <span className={styles.label}>
-          {section.global && 'Project-wide · '}v{section.revision}
+          {shared && 'Project-wide · '}v{section.revision}
         </span>
       </div>
       {expanded ? (

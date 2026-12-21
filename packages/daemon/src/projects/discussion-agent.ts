@@ -50,12 +50,15 @@ export class DiscussionAgent {
     this.sessions = sessions;
     this.fail = fail;
   }
+  activeQuestion(projectId: string, decisionId: string) {
+    return this.active.get(projectId + '/' + decisionId);
+  }
   answered(sessionId: string, questionId: string) {
     if (this.sessions.tracksTurns(sessionId)) return;
     const discussion = this.of(sessionId);
     if (
       discussion &&
-      this.active.get(discussion.projectId + '/' + discussion.decisionId) === questionId
+      this.activeQuestion(discussion.projectId, discussion.decisionId) === questionId
     )
       this.end(sessionId);
   }

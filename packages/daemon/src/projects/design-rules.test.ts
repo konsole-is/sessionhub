@@ -446,6 +446,34 @@ describe('review', () => {
     const result = applyDesignCommand(view, draft.design, { ...accept, decisionId: '002' }, owner);
     expect(draft.design.decisions[1]?.affected).toContain('planning');
     expect(result.alerts.planning?.sections).toMatchObject([{ after: { body: 'Only Manual' } }]);
+    const reader = new DesignReader({ ...view, design: result.design });
+    expect(reader.step('3').sections.map((s) => s.body)).toContain('Only Manual');
+    expect(reader.section(proposal.sections[0]!.sectionId).steps.map((s) => s.id)).toContain('3');
+    const amendment = applyDesignCommand(
+      view,
+      result.design,
+      {
+        kind: 'propose',
+        proposal: {
+          ...proposal,
+          global: false,
+          amends: '001',
+          sections: [
+            { ...proposal.sections[0]!, baseRevision: 3, body: 'Allow Manual and Automatic' },
+          ],
+        },
+      },
+      author,
+    );
+    const approved = applyDesignCommand(
+      view,
+      amendment.design,
+      { ...accept, decisionId: '003' },
+      owner,
+    );
+    expect(approved.alerts.planning?.sections).toMatchObject([
+      { after: { body: 'Allow Manual and Automatic' } },
+    ]);
   });
 
   it('retains the revision shown when removing a section link', () => {
@@ -619,6 +647,7 @@ it('tells all sessions when a replacement ends a project-wide rule', () => {
   expect(result.alerts.controller?.sections).toEqual([]);
   expect(result.alerts.guide?.sections).toHaveLength(1);
   expect(new DesignReader({ ...view, design: result.design }).step('1').decisions).toEqual([]);
+  expect(new DesignReader({ ...view, design: result.design }).step('3').sections).toEqual([]);
 });
 
 it('flags an ownership change in a phase whose dependencies are under review', () => {

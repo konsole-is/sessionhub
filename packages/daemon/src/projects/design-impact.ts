@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { broadDecisionIds } from '@sessionhub/protocol';
+import { broadDecisionIds, projectWideSectionIds } from '@sessionhub/protocol';
 import type {
   DecisionRevision,
   DesignLinks,
@@ -50,6 +50,7 @@ export function focusedChanges(
 ): Record<string, FocusedChange> {
   const { before, after, proposal } = review;
   const { amends, replaces, reason } = proposal;
+  const shared = projectWideSectionIds(decisions, replaces);
   const endsGlobalScope =
     !proposal.global && replaces && decisions.find((d) => d.id === replaces)?.proposal.global;
   const old = context(before);
@@ -58,6 +59,10 @@ export function focusedChanges(
     before: before.sections.find((previous) => previous.id === section.id) ?? null,
     after: section,
   }));
+  const projectEdits = edits.filter(
+    (edit) =>
+      proposal.global || edit.before?.global || edit.after.global || shared.has(edit.after.id),
+  );
   const touched = editedStepIds(proposal);
   const related = new Set<string>();
   let prior = amends ?? replaces;
@@ -83,9 +88,7 @@ export function focusedChanges(
       ...(replaces && { replaces }),
       ...(endsGlobalScope && { endsGlobalScope: true }),
     };
-    const matches = new Set(
-      edits.filter((edit) => proposal.global || edit.before?.global || edit.after.global),
-    );
+    const matches = new Set(projectEdits);
     for (const id of new Set([...next.keys(), ...old.keys()])) {
       const was = old.get(id);
       const now = next.get(id);
@@ -107,9 +110,7 @@ export function focusedChanges(
       const relevant = edits.filter(
         (edit) =>
           broad ||
-          proposal.global ||
-          edit.before?.global ||
-          edit.after.global ||
+          projectEdits.includes(edit) ||
           dependencies.some((links) => links.sectionIds.includes(edit.after.id)),
       );
       if (!direct && !broad && !relevant.length && !proposal.global) continue;

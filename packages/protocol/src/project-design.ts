@@ -196,11 +196,25 @@ export function decisionDependencies(decisions: ProjectDecision[]) {
   };
 }
 
+export function projectWideSectionIds(decisions: ProjectDecision[], replacing?: string) {
+  const active = decisions.filter((d) => d.status === 'accepted' && d.kind === 'decision');
+  const replaced = new Set(active.map((d) => d.proposal.replaces));
+  if (replacing) replaced.add(replacing);
+  return new Set(
+    active.flatMap((d) =>
+      d.proposal.global && !replaced.has(d.id) ? d.after.sections.map((section) => section.id) : [],
+    ),
+  );
+}
+
 export function stepDesign(
   design: ProjectDesign,
   links: Pick<DesignLinks, 'sectionIds' | 'decisionIds'>,
 ) {
-  const sections = design.sections.filter((s) => s.global || links.sectionIds.includes(s.id));
+  const shared = projectWideSectionIds(design.decisions);
+  const sections = design.sections.filter(
+    (s) => s.global || shared.has(s.id) || links.sectionIds.includes(s.id),
+  );
   const relevant = new Set(links.decisionIds);
   for (const d of design.decisions) {
     if (

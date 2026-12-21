@@ -99,7 +99,7 @@ export const designTools = {
 };
 export const designDescriptions: Record<keyof typeof designTools, string> = {
   read_step:
-    'Before implementation read your step by stable ID, including inherited requirements, linked current design, file references and governing decisions.',
+    'Read the step by stable ID. Implement the current sections and decisions, including inherited requirements. Use direct_links to edit only the links stored on this step.',
   read_design:
     'Open one current design section and its links, or a historical revision for comparison. Current requirements govern implementation.',
   read_decision:
@@ -115,9 +115,9 @@ export const designDescriptions: Record<keyof typeof designTools, string> = {
   propose_correction:
     'Cite the accepted decision_id and supply the corrected section for one owner confirmation. Changes of intent require propose_decision.',
   propose_decision:
-    'Propose one consequential choice with rationale, alternatives and complete edits. Check affected links in both directions. Use amends for a partial change and replaces only for a full replacement. Include links with reasons. Only owner acceptance publishes these edits.',
+    'Propose one consequential choice with rationale, alternatives and complete edits. Check affected links in both directions. Use amends for a partial change and replaces only for a full replacement. Each links entry replaces that step’s direct links. Start with direct_links from read_step and give a reason. Only owner acceptance publishes these edits.',
   revise_decision:
-    'Replace your own pending proposal at the specified revision. Include all edits and links. Comments alone never change a proposal.',
+    'Replace your own pending proposal at the specified revision. Include all edits and links. Each links entry replaces that step’s direct links. Preserve direct_links from read_step unless changing them. Comments alone never change a proposal.',
   comment_on_decision:
     'Post an attributed comment on the revision you read. Discussion agents must use reply_to with the question ID. No comment approves a change or wakes an agent.',
   share_project_file:

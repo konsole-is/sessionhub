@@ -2650,6 +2650,49 @@ describe('project design across sessions', () => {
     expect(projects.get(id).design!.sections[0]!.revision).toBe(2);
   });
 
+  it('distinguishes direct links from shared phase rules when editing step links', async () => {
+    const { call, projects, id } = projectSetup();
+    await call('api', 'publish_project', {
+      ...first,
+      sections: [...first.sections, { id: 'tests', title: 'Testing', body: 'Test both defaults' }],
+      steps: [...first.steps, { id: 'verify', title: 'Check defaults', session_id: 'other' }],
+      phases: [
+        { id: 'build', title: 'Build', step_ids: ['guide', 'verify'], section_ids: ['api'] },
+      ],
+    });
+    const [guide, verify] = projects.get(id).steps;
+    const own = JSON.parse(await call('api', 'read_step', { step_id: guide!.id }));
+    const inherited = JSON.parse(await call('api', 'read_step', { step_id: verify!.id }));
+    expect(own.sections).toEqual(inherited.sections);
+    expect(own.direct_links).toEqual({
+      section_ids: [own.sections[0].id],
+      decision_ids: [],
+      files: [],
+    });
+    expect(inherited.direct_links).toEqual({ section_ids: [], decision_ids: [], files: [] });
+    const tests = projects.get(id).design!.sections[1]!.id;
+    const draft = JSON.parse(
+      await call('api', 'propose_decision', {
+        title: 'Require upgrade checks',
+        reason: 'Keep examples valid',
+        alternatives: 'Manual review',
+        consequences: 'Check the guide before release',
+        links: [
+          {
+            step_id: guide!.id,
+            reason: own.reason,
+            ...own.direct_links,
+            section_ids: [...own.direct_links.section_ids, tests],
+          },
+        ],
+      }),
+    );
+    projects.review(id, { kind: 'accept', decisionId: draft.decision_id, revision: 1 });
+    const updated = JSON.parse(await call('api', 'read_step', { step_id: guide!.id }));
+    expect(updated.direct_links.section_ids).toEqual([own.sections[0].id, tests]);
+    expect(updated.direct_links.decision_ids).toEqual([draft.decision_id]);
+  });
+
   it('shows later summary changes when a session reads an earlier one', async () => {
     const { call, projects, id } = projectSetup();
     await call('api', 'publish_project', first);

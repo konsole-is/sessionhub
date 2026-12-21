@@ -51,7 +51,7 @@ export function reconcileDesignPlan(
   return { ...design, phases, links: design.links.filter((link) => !removed.has(link.stepId)) };
 }
 
-function emptyLinks(): DesignLinks {
+export function emptyLinks(): DesignLinks {
   return { sectionIds: [], decisionIds: [], files: [] };
 }
 

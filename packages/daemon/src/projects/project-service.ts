@@ -187,9 +187,10 @@ export class ProjectService {
             discussion.projectId !== id ||
             command.kind !== 'comment' ||
             command.decisionId !== discussion.decisionId ||
-            !command.replyTo
+            !command.replyTo ||
+            command.replyTo !== this.discussions.activeQuestion(id, discussion.decisionId)
           )
-            throw new RpcError('Only an answer to this decision is allowed', 'invalid');
+            throw new RpcError('Answer only the active question on this decision.', 'invalid');
           view.sessionIds.push(sessionId);
         } else if (
           !view.sessionIds.includes(sessionId) ||
