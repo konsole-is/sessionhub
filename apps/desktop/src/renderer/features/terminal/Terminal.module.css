@@ -400,21 +400,3 @@
   white-space: nowrap;
   pointer-events: none;
 }
-
-.confirm {
-  padding: var(--space-4) var(--space-5) var(--space-5);
-  color: var(--text-soft);
-}
-
-.confirmTitle {
-  margin: 0 0 var(--space-4);
-  color: var(--text);
-  font-size: var(--text-xl);
-  font-weight: 500;
-  overflow-wrap: anywhere;
-}
-
-.confirmActions {
-  display: flex;
-  gap: var(--space-2);
-}

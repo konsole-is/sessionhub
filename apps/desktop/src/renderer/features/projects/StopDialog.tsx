@@ -1,7 +1,7 @@
 import { useId, useState, type FormEvent } from 'react';
 import { touchLine, type PendingPlanChange } from '@sessionhub/protocol';
 import { Button } from '../../components/Button.tsx';
-import { Dialog } from '../../components/Dialog.tsx';
+import { Dialog, DialogActions } from '../../components/Dialog.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import dialogs from './ProjectDialogs.module.css';
 import styles from './StopDialog.module.css';
@@ -82,14 +82,14 @@ export function StopDialog({
             onChange={(event) => setReason(event.target.value)}
           />
         </label>
-        <div className={dialogs.actions}>
+        <DialogActions>
           <Button type="submit" variant="primary" aria-disabled={blocked}>
             Confirm
           </Button>
           <Button variant="ghost" aria-disabled={busy} onClick={() => !busy && onDrop()}>
             Drop
           </Button>
-        </div>
+        </DialogActions>
         <ErrorText error={error} />
       </form>
     </Dialog>

@@ -1,6 +1,7 @@
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import { keys } from '../../api/queries.ts';
 import { installBridge } from '../../test/bridge.ts';
 import { session } from '../../test/fixtures.ts';
 import { renderWithQueries } from '../../test/render.tsx';
@@ -15,6 +16,39 @@ describe('RestartDialog', () => {
     expect(
       await screen.findByText(/Closing sessionhub never stops a session\./),
     ).toBeInTheDocument();
+  });
+
+  it('returns to Cancel if a refresh replaces Reopen all with Restart daemon', async () => {
+    const status = { safe: true, midTurn: [], live: [], needsReopen: [session()] };
+    installBridge({ 'restart.status': () => status });
+    const onClose = vi.fn();
+    const { client } = renderWithQueries(<RestartDialog onClose={onClose} />);
+    const user = userEvent.setup();
+    const reopen = await screen.findByRole('button', { name: 'Reopen all' });
+    await user.keyboard('{ArrowRight}');
+    expect(reopen).toHaveFocus();
+    client.setQueryData(keys.restart, { ...status, needsReopen: [] });
+    await screen.findByRole('button', { name: 'Restart daemon' });
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(window.sessionhub!.restartDaemon).not.toHaveBeenCalled();
+  });
+
+  it('clears the reopen error when a refresh offers a restart', async () => {
+    const status = { safe: true, midTurn: [], live: [], needsReopen: [session()] };
+    installBridge({
+      'restart.status': () => status,
+      'sessions.reopenAll': () => {
+        throw new Error('Cannot reopen this session');
+      },
+    });
+    const { client } = renderWithQueries(<RestartDialog onClose={vi.fn()} />);
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Reopen all' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Cannot reopen this session');
+    client.setQueryData(keys.restart, { ...status, needsReopen: [] });
+    await screen.findByRole('button', { name: 'Restart daemon' });
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('counts one live session in the singular', async () => {

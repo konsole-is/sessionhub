@@ -1,10 +1,10 @@
-import { useId, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import type { Worktree, WorktreeRemoval, WorktreeState } from '@sessionhub/protocol';
 import { bridge, request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Badge, type Tone } from '../../components/Badge.tsx';
 import { Button } from '../../components/Button.tsx';
-import { Dialog } from '../../components/Dialog.tsx';
+import { ConfirmDialog } from '../../components/ConfirmDialog.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { ago } from '../../components/format.ts';
 import { useNow } from '../../components/useNow.ts';
@@ -63,44 +63,26 @@ function RemoveDialog({
   onRemoved: (removal: WorktreeRemoval) => void;
 }) {
   const remove = useAction();
-  const effectId = useId();
   return (
-    <Dialog
-      label={`Remove ${worktree.name}?`}
-      describedBy={effectId}
-      onClose={onClose}
+    <ConfirmDialog
+      title={`Remove ${worktree.name}?`}
+      icon="folder"
+      confirm="Remove"
+      variant="danger"
       busy={remove.busy}
-      width={440}
+      error={remove.error}
+      onClose={onClose}
+      onConfirm={() => {
+        let removal: WorktreeRemoval | null = null;
+        void remove
+          .run(async () => {
+            removal = await request('worktrees.remove', { sessionId, path: worktree.path });
+          })
+          .then((ok) => ok && removal && onRemoved(removal));
+      }}
     >
-      <div className={styles.confirm}>
-        <h2 className={styles.confirmTitle}>Remove {worktree.name}?</h2>
-        <p id={effectId}>{removalEffect(worktree)}</p>
-        <div className={styles.confirmActions}>
-          <Button
-            variant="ghost"
-            aria-disabled={remove.busy}
-            onClick={() => !remove.busy && onClose()}
-          >
-            Cancel
-          </Button>
-          <Button
-            variant="danger"
-            aria-disabled={remove.busy}
-            onClick={() => {
-              let removal: WorktreeRemoval | null = null;
-              void remove
-                .run(async () => {
-                  removal = await request('worktrees.remove', { sessionId, path: worktree.path });
-                })
-                .then((ok) => ok && removal && onRemoved(removal));
-            }}
-          >
-            Remove
-          </Button>
-        </div>
-        <ErrorText error={remove.error} />
-      </div>
-    </Dialog>
+      <p>{removalEffect(worktree)}</p>
+    </ConfirmDialog>
   );
 }
 

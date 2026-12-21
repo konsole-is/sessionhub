@@ -1,11 +1,11 @@
-import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from 'react';
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import type { Feature, Session } from '@sessionhub/protocol';
 import { bridge, request } from '../../api/bridge.ts';
 import { useProjects, useReview } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
 import { useConnection } from '../../api/useConnection.ts';
 import { Button } from '../../components/Button.tsx';
-import { Dialog } from '../../components/Dialog.tsx';
+import { ConfirmDialog } from '../../components/ConfirmDialog.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { isLive } from '../../components/sessionState.ts';
 import { when, plural } from '../../components/format.ts';
@@ -20,7 +20,7 @@ import styles from './Session.module.css';
  * Asks before it archives the session. While sessions below it still run, it also asks
  * whether to keep them, which is the default, or to stop and archive them too.
  */
-function ArchiveDialog({
+export function ArchiveDialog({
   session,
   active,
   childCount,
@@ -34,7 +34,6 @@ function ArchiveDialog({
   onClose: () => void;
 }) {
   const archive = useAction();
-  const effectId = useId();
   const [choice, setChoice] = useState<'keep' | 'archive'>('keep');
   // Null until the main process answers. A daemon from before the choice stops the sessions
   // below whatever the app sends, so the dialog offers the choice only when the daemon keeps it.
@@ -58,14 +57,15 @@ function ArchiveDialog({
     runningBelow === 1
       ? '1 session that this session started still runs.'
       : `${runningBelow} sessions that this session started still run.`;
-  const own = active ? 'Archiving stops this session and archives it.' : 'This session ended.';
+  const own = active
+    ? 'Archiving stops this session and removes it from the sidebar.'
+    : 'This session ended.';
   // The drafts of a review session are not sent anywhere, so archiving loses them.
   const review = useReview(session.id, Boolean(session.review));
   const drafts = review.data?.comments.filter((comment) => comment.state === 'draft').length ?? 0;
   // Until the review answers, the dialog cannot tell whether drafts would be lost.
   const loading = Boolean(session.review) && review.isPending && !review.isError;
   const title = drafts > 0 ? 'Archive this review?' : `Archive ${session.title}?`;
-  const blocked = archive.busy || waits || loading;
   const effect =
     runningBelow > 0 || childCount === 0
       ? own
@@ -75,78 +75,54 @@ function ArchiveDialog({
     ['archive', 'Stop and archive them too.'],
   ] as const;
   return (
-    <Dialog label={title} describedBy={effectId} onClose={onClose} busy={archive.busy} width={440}>
-      <div className={styles.confirm}>
-        <h2 className={styles.confirmTitle}>{title}</h2>
-        {drafts > 0 && (
-          <p>
-            Its {plural(drafts, 'draft comment')} {drafts === 1 ? 'is' : 'are'} not sent and will be
-            lost.
-          </p>
-        )}
-        {session.review && review.isError && (
-          <>
-            <ErrorText error={review.error.message} />
-            <p>
-              sessionhub could not read the review. Its draft comments, if it has any, are not sent
-              and will be lost.
-            </p>
-          </>
-        )}
-        <p id={effectId}>
-          {effect} An archived session leaves the sidebar, and sessionhub cannot undo this.
+    <ConfirmDialog
+      title={title}
+      icon="archive"
+      confirm="Archive"
+      variant="danger"
+      busy={archive.busy}
+      disabled={waits || loading}
+      error={archive.error}
+      options={
+        asks ? { legend: count, items: options, value: choice, onChange: setChoice } : undefined
+      }
+      onClose={onClose}
+      onConfirm={() =>
+        void archive
+          .run(() =>
+            request('sessions.archive', {
+              sessionId: session.id,
+              running: asks ? choice : 'archive',
+            }),
+          )
+          .then((ok) => ok && onClose())
+      }
+    >
+      {drafts > 0 && (
+        <p>
+          Its {plural(drafts, 'draft comment')} {drafts === 1 ? 'is' : 'are'} not sent and will be
+          lost.
         </p>
-        {asks && (
-          <fieldset className={styles.confirmChoice} disabled={archive.busy}>
-            <legend>{count}</legend>
-            {options.map(([value, label]) => (
-              <label key={value}>
-                <input
-                  type="radio"
-                  name="running"
-                  checked={choice === value}
-                  onChange={() => setChoice(value)}
-                />
-                {label}
-              </label>
-            ))}
-          </fieldset>
-        )}
-        {runningBelow > 0 && keeps === false && (
+      )}
+      {session.review && review.isError && (
+        <>
+          <ErrorText error={review.error.message} />
           <p>
-            {count} Archiving stops and archives them too, because the daemon that runs is older
-            than the app and cannot keep them.
+            sessionhub could not read the review. Its draft comments, if it has any, are not sent
+            and will be lost.
           </p>
-        )}
-        <div className={styles.confirmActions}>
-          <Button
-            variant="ghost"
-            aria-disabled={archive.busy}
-            onClick={() => !archive.busy && onClose()}
-          >
-            Cancel
-          </Button>
-          <Button
-            variant="danger"
-            aria-disabled={blocked}
-            onClick={() =>
-              !blocked &&
-              void archive
-                .run(() =>
-                  request('sessions.archive', {
-                    sessionId: session.id,
-                    running: asks ? choice : 'archive',
-                  }),
-                )
-                .then((ok) => ok && onClose())
-            }
-          >
-            Archive
-          </Button>
-        </div>
-        <ErrorText error={archive.error} />
-      </div>
-    </Dialog>
+        </>
+      )}
+      <p>
+        {effect} {!active && 'Archiving removes it from the sidebar. '}You cannot undo this.
+      </p>
+      {runningBelow > 0 && keeps === false && (
+        <p>
+          {count} Archiving stops and archives them too, because the daemon that runs is older than
+          the app and cannot keep them.
+        </p>
+      )}
+    </ConfirmDialog>
   );
 }
 

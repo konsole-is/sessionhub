@@ -4,7 +4,8 @@ import { request } from '../../api/bridge.ts';
 import { useAction, type Action } from '../../api/useAction.ts';
 import { useRestartHint } from '../restart/hint.ts';
 import { Button } from '../../components/Button.tsx';
-import { Dialog } from '../../components/Dialog.tsx';
+import { ConfirmDialog } from '../../components/ConfirmDialog.tsx';
+import { Dialog, DialogActions } from '../../components/Dialog.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import styles from './ProjectDialogs.module.css';
 
@@ -42,50 +43,31 @@ export function DeleteProjectDialog({
   onDeleted: () => void;
 }) {
   const remove = useProjectAction('This daemon cannot delete projects yet.');
-  const description = useId();
-  const title = `Delete “${project.name}”?`;
   return (
-    <Dialog
-      label={title}
-      describedBy={description}
-      onClose={onClose}
+    <ConfirmDialog
+      title={`Delete “${project.name}”?`}
+      icon="warning"
+      confirm="Delete project"
+      variant="danger"
       busy={remove.busy}
-      width={480}
+      error={remove.error}
+      onClose={onClose}
+      onConfirm={() => {
+        void remove
+          .run(() => request('projects.delete', { projectId: project.id }))
+          .then((ok) => {
+            if (ok) onDeleted();
+          });
+      }}
     >
-      <div className={styles.body}>
-        <h2 className={styles.title}>{title}</h2>
-        <div id={description}>
-          <p>
-            This permanently deletes the project, its plan and its history. You cannot undo this.
-          </p>
-          {count > 0 && (
-            <p>
-              {count === 1 ? '1 session will' : `${count} sessions will`} move out of the project.
-              Running sessions will keep running.
-            </p>
-          )}
-        </div>
-        <ErrorText error={remove.error} />
-        <div className={styles.actions}>
-          <Button disabled={remove.busy} onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            variant="danger"
-            disabled={remove.busy}
-            onClick={() => {
-              void remove
-                .run(() => request('projects.delete', { projectId: project.id }))
-                .then((ok) => {
-                  if (ok) onDeleted();
-                });
-            }}
-          >
-            Delete project
-          </Button>
-        </div>
-      </div>
-    </Dialog>
+      <p>This permanently deletes the project, its plan and its history. You cannot undo this.</p>
+      {count > 0 && (
+        <p>
+          {count === 1 ? '1 session will' : `${count} sessions will`} move out of the project.
+          Running sessions will keep running.
+        </p>
+      )}
+    </ConfirmDialog>
   );
 }
 
@@ -128,14 +110,14 @@ export function AddToProjectDialog({
             ))}
           </select>
         </label>
-        <div className={styles.actions}>
+        <DialogActions>
           <Button variant="ghost" aria-disabled={add.busy} onClick={() => !add.busy && onClose()}>
             Cancel
           </Button>
           <Button type="submit" variant="primary" aria-disabled={add.busy || !projectId}>
             Add
           </Button>
-        </div>
+        </DialogActions>
         <ErrorText error={add.error} />
       </form>
     </Dialog>
@@ -182,7 +164,7 @@ export function NewProjectDialog({ session, onClose }: { session?: Session; onCl
             onChange={(event) => setName(event.target.value)}
           />
         </label>
-        <div className={styles.actions}>
+        <DialogActions>
           <Button
             variant="ghost"
             aria-disabled={create.busy}
@@ -193,7 +175,7 @@ export function NewProjectDialog({ session, onClose }: { session?: Session; onCl
           <Button type="submit" variant="primary" aria-disabled={blocked}>
             Create
           </Button>
-        </div>
+        </DialogActions>
         <ErrorText error={create.error} />
       </form>
     </Dialog>
