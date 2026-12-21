@@ -103,6 +103,21 @@ describe('RepositoriesSection', () => {
     expect(heading).toHaveAttribute('title', 'C:\\');
   });
 
+  it('groups equivalent Windows folders without rewriting saved override paths', async () => {
+    const path = 'c:/Work/notes';
+    const { user, saved } = await setup(config({ [path]: { copyFiles: ['.env'] } }), [
+      { name: 'widgets', path: 'C:\\work\\widgets', found: true },
+      { name: 'notes', path, found: false },
+    ]);
+    const folder = within(await row('C:\\work'));
+    expect(folder.getByText('notes')).toBeVisible();
+    const notesRow = await openRow(user, 'notes');
+    await user.selectOptions(within(notesRow).getByRole('combobox'), 'Off');
+    expect(saved().repositories).toEqual({
+      [path]: { copyFiles: ['.env'], startSessionsInWorktree: false },
+    });
+  });
+
   it('warns about unsupported providers without flagging GitHub or local repositories', async () => {
     await setup();
     for (const [name, provider] of [

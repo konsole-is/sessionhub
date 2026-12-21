@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import {
+  isWindowsPath,
+  normalizeAbsolutePath,
   sessionWorktreePath,
   splitPath,
   type Config,
@@ -25,6 +27,13 @@ const patternsList = (text: string) =>
     .split('\n')
     .map((pattern) => pattern.trim())
     .filter(Boolean);
+
+function parentFolder(path: string) {
+  const { parent } = splitPath(path);
+  return isWindowsPath(path)
+    ? normalizeAbsolutePath(parent, true).replaceAll('/', '\\')
+    : parent || '/';
+}
 
 /**
  * This section edits global worktree settings and per-repository overrides for starting
@@ -55,9 +64,8 @@ export function RepositoriesSection({ config, save, errors }: SectionProps) {
     (row) => row.found || Object.hasOwn(worktrees.repositories, row.path),
   );
   const folders = Map.groupBy(rows, ({ path }) => {
-    const { parent } = splitPath(path);
-    if (/^[a-z]:$/i.test(parent)) return path.slice(0, 3);
-    return parent || '/';
+    const parent = parentFolder(path);
+    return isWindowsPath(path) ? parent.toLowerCase() : parent;
   });
   return (
     <>
@@ -97,12 +105,13 @@ export function RepositoriesSection({ config, save, errors }: SectionProps) {
             No repositories in the folders that the launcher searches.
           </p>
         )}
-        {Array.from(folders, ([parent, siblings]) => {
+        {Array.from(folders, ([key, siblings]) => {
           const grouped = siblings.length > 1;
+          const parent = parentFolder(siblings[0]!.path);
           const label = siblings[0]!.parentLabel ?? parent;
           return (
             <div
-              key={parent}
+              key={key}
               className={styles.card}
               role={grouped ? 'group' : undefined}
               aria-label={grouped ? label : undefined}
