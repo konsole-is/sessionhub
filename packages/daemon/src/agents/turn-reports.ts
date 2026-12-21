@@ -1,6 +1,7 @@
 import { existsSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { filesCommittedSince, headCommit, uncommittedFiles } from '../git/git.ts';
+import { END_TURN_CHOICES } from './skill.ts';
 
 /** Tools of Claude Code that write the file that their `file_path` or `notebook_path` names. */
 const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
@@ -67,8 +68,7 @@ function modifiedAt(path: string): number | null {
 }
 
 /** The choices of end_turn, as a reminder names them. */
-export const END_TURN_CHOICES =
-  'waiting_for "answer" with your question when you wait for the owner, "external" with what you watch when you wake up by yourself after outside work, "done" with your report when you finished all the work that you were asked for, else "nothing".';
+export { END_TURN_CHOICES };
 
 /**
  * What the agent said with end_turn: whether it waits for an answer, on outside work, or
