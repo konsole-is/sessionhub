@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@sessionhub/protocol": "workspace:*",
+    "koffi": "3.4.1",
     "mdast-util-from-markdown": "2.1.0",
     "node-pty": "1.2.0-beta.19",
     "smol-toml": "1.4.2",

@@ -14,7 +14,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
+import * as os from 'node:os';
 import { join } from 'node:path';
 import { emptyProjectDesign, type ProjectDecision, type ProjectView } from '@sessionhub/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -24,7 +24,9 @@ import { memoryStore } from '../../test/helpers.ts';
 import { ProjectMirror } from './project-mirror.ts';
 import { ProjectFiles } from './project-files.ts';
 
+vi.mock(import('node:os'), async (original) => ({ ...(await original()) }));
 vi.mock(import('node:fs'), async (original) => ({ ...(await original()) }));
+vi.mock(import('node:fs/promises'), async (original) => ({ ...(await original()) }));
 
 const author = { memberId: 'owner', sessionId: 'session', at: 1 };
 const metadata = { ...author, id: 'sketch', version: 1 };
@@ -51,7 +53,7 @@ describe('ProjectFiles', () => {
   let current: string;
 
   beforeEach(() => {
-    state = realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-snapshot-')));
+    state = realpathSync(mkdtempSync(join(os.tmpdir(), 'sessionhub-snapshot-')));
     workspace = join(state, 'session');
     mkdirSync(workspace);
     source = join(workspace, 'draft.md');
@@ -478,13 +480,12 @@ describe('ProjectFiles', () => {
   );
 
   it('replaces read-only exports on Windows and leaves the replacement read-only', async () => {
-    const platform = process.platform;
     const fs = await import('node:fs');
     const { renameSync: rename, fchmodSync, closeSync } = fs;
     const handles = new Set<number>();
     try {
-      if (platform !== 'win32') {
-        Object.defineProperty(process, 'platform', { value: 'win32' });
+      if (process.platform !== 'win32') {
+        vi.spyOn(os, 'platform').mockReturnValue('win32');
         vi.spyOn(fs, 'fchmodSync').mockImplementation((fd, mode) => {
           fchmodSync(fd, mode);
           handles.add(fd);
@@ -508,17 +509,15 @@ describe('ProjectFiles', () => {
       expect(statSync(path).mode & 0o222).toBe(0);
     } finally {
       vi.restoreAllMocks();
-      Object.defineProperty(process, 'platform', { value: platform });
     }
   });
 
   it('keeps the previous export read-only when Windows refuses a replacement', async () => {
-    const platform = process.platform;
     const fs = await import('node:fs');
     const design = emptyProjectDesign();
     const path = join(current, 'plan.md');
     try {
-      Object.defineProperty(process, 'platform', { value: 'win32' });
+      vi.spyOn(os, 'platform').mockReturnValue('win32');
       await files.sync('p', view, design);
       const previous = readFileSync(path, 'utf8');
       vi.spyOn(fs, 'renameSync').mockImplementation(() => {
@@ -530,12 +529,53 @@ describe('ProjectFiles', () => {
       expect(statSync(path).mode & 0o222).toBe(0);
     } finally {
       vi.restoreAllMocks();
-      Object.defineProperty(process, 'platform', { value: platform });
     }
   });
 
+  it.each(['blobs', 'project'])(
+    'keeps snapshot bytes and temporary files out of a redirected %s directory',
+    async (folder) => {
+      const fs = await import('node:fs');
+      const { lstatSync } = fs;
+      const project = join(state, 'project-files', 'p');
+      const staging = join(project, 'blobs');
+      const redirected = folder === 'blobs' ? staging : project;
+      const original = redirected + '-original';
+      const outside = join(state, 'outside');
+      const store = (dir: string) => (folder === 'blobs' ? dir : join(dir, 'blobs'));
+      mkdirSync(store(outside), { recursive: true });
+      const promises = await import('node:fs/promises');
+      const { lstat } = promises;
+      let writing = false;
+      let attempted = false;
+      try {
+        if (process.platform === 'linux') vi.spyOn(os, 'platform').mockReturnValue('darwin');
+        vi.spyOn(promises, 'lstat').mockImplementation(((path, options) => {
+          if (String(path).startsWith(join(staging, 'sketch-v1-'))) writing = true;
+          return lstat(path, options);
+        }) as typeof lstat);
+        vi.spyOn(fs, 'lstatSync').mockImplementation(((path, options) => {
+          const info = lstatSync(path, options);
+          if (path === staging && writing && !attempted) {
+            attempted = true;
+            renameSync(redirected, original);
+            symlinkSync(outside, redirected, 'junction');
+          }
+          return info;
+        }) as typeof lstatSync);
+        await expect(share()).rejects.toThrow();
+        expect(attempted).toBe(true);
+        expect(existsSync(original)).toBe(process.platform !== 'win32');
+        if (process.platform !== 'win32') expect(realpathSync(redirected)).toBe(outside);
+        expect(readdirSync(store(outside))).toEqual([]);
+        expect(readdirSync(existsSync(original) ? store(original) : staging)).toEqual([]);
+      } finally {
+        vi.restoreAllMocks();
+      }
+    },
+  );
+
   it('refuses a directory swapped while the export is being prepared without Linux descriptors', async () => {
-    const platform = process.platform;
     const outside = join(workspace, 'plan.md');
     writeFileSync(outside, 'private');
     const swapped = {
@@ -550,11 +590,11 @@ describe('ProjectFiles', () => {
       },
     };
     try {
-      if (platform === 'linux') Object.defineProperty(process, 'platform', { value: 'darwin' });
+      if (process.platform === 'linux') vi.spyOn(os, 'platform').mockReturnValue('darwin');
       await expect(files.sync('p', swapped, emptyProjectDesign())).rejects.toThrow();
       expect(readFileSync(outside, 'utf8')).toBe('private');
     } finally {
-      Object.defineProperty(process, 'platform', { value: platform });
+      vi.restoreAllMocks();
       chmodSync(workspace, 0o700);
     }
   });

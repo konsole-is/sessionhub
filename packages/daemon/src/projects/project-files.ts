@@ -8,6 +8,8 @@ import {
   openSync,
   closeSync,
   fchmodSync,
+  fsync,
+  writeFile,
   readdirSync,
   renameSync,
   unlinkSync,
@@ -15,6 +17,7 @@ import {
   mkdirSync,
 } from 'node:fs';
 import { chmod, lstat, mkdir, open, readdir, rename, rmdir, unlink } from 'node:fs/promises';
+import { platform } from 'node:os';
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path';
 import {
   RpcError,
@@ -24,6 +27,8 @@ import {
   type ProjectFile,
   type ProjectView,
 } from '@sessionhub/protocol';
+import { promisify } from 'node:util';
+import { pinDirectory, type PinnedDirectory } from './project-directory.ts';
 import { isBelow, leadsToOtherShare } from '../fs/folders.ts';
 import { readRegularFileAsync } from '../fs/regular-file.ts';
 
@@ -78,24 +83,53 @@ async function entry(path: string) {
   }
 }
 
-const checkDirectory = new AsyncLocalStorage<() => void>();
+const directories = new AsyncLocalStorage<{
+  check: () => void;
+  pins: Map<string, PinnedDirectory>;
+}>();
+
+function pinned(dir: string) {
+  const scope = directories.getStore();
+  if (!scope) return;
+  const pin = scope.pins.get(dir);
+  if (!pin) throw new Error('Unpinned project file directory.');
+  return pin;
+}
 
 // On Linux an open directory pins the parent even if a link replaces its name mid-copy.
-async function inDirectory<T>(path: string, run: (dir: string) => Promise<T>): Promise<T> {
-  const initial = await lstat(path);
+async function inDirectory<T>(
+  path: string,
+  run: (dir: string) => Promise<T>,
+  managed = true,
+): Promise<T> {
+  const initial = await lstat(path, { bigint: true });
   if (!initial.isDirectory()) throw new Error('Unsafe project file directory.');
-  if (process.platform !== 'linux') {
-    const parent = checkDirectory.getStore();
+  if (platform() !== 'linux') {
+    const parent = directories.getStore();
     const check = () => {
-      parent?.();
-      const now = lstatSync(path);
+      parent?.check();
+      const now = lstatSync(path, { bigint: true });
       if (!now.isDirectory() || now.dev !== initial.dev || now.ino !== initial.ino)
         throw new Error('Project file directory changed.');
     };
-    check();
-    const result = await checkDirectory.run(check, run, path);
-    check();
-    return result;
+    const pins = new Map(parent?.pins);
+    const base = managed && parent ? pinned(dirname(path)) : undefined;
+    const pin = managed
+      ? pinDirectory(
+          path,
+          initial,
+          base?.kind === 'posix' ? { fd: base.fd, name: basename(path) } : undefined,
+        )
+      : undefined;
+    try {
+      if (pin) pins.set(path, pin);
+      check();
+      const result = await directories.run({ check, pins }, run, path);
+      check();
+      return result;
+    } finally {
+      pin?.close();
+    }
   }
   const handle = await open(path, constants.O_DIRECTORY | constants.O_NOFOLLOW);
   try {
@@ -107,10 +141,11 @@ async function inDirectory<T>(path: string, run: (dir: string) => Promise<T>): P
 
 async function ensure(path: string): Promise<void> {
   try {
-    const check = checkDirectory.getStore();
-    if (check) {
-      check();
-      mkdirSync(path, { mode: 0o700 });
+    const parent = pinned(dirname(path));
+    if (parent) {
+      directories.getStore()!.check();
+      if (parent.kind === 'posix') parent.api.mkdir(parent.fd, basename(path));
+      else mkdirSync(path, { mode: 0o700 });
     } else await mkdir(path, { mode: 0o700 });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
@@ -129,11 +164,16 @@ function setVerifiedMode(path: string, expected: BigIntStats, mode: number) {
 }
 
 async function move(from: string, to: string) {
-  const check = checkDirectory.getStore();
+  const check = directories.getStore()?.check;
   if (!check) return rename(from, to);
   check();
-  const old =
-    process.platform === 'win32' && lstatSync(to, { throwIfNoEntry: false, bigint: true });
+  const source = pinned(dirname(from));
+  const target = pinned(dirname(to));
+  if (platform() !== 'win32' && source?.kind === 'posix' && target?.kind === 'posix') {
+    source.api.rename(source.fd, basename(from), target.fd, basename(to));
+    return;
+  }
+  const old = platform() === 'win32' && lstatSync(to, { throwIfNoEntry: false, bigint: true });
   if (!old || !old.isFile() || old.nlink !== 1n || old.mode & 0o222n) return renameSync(from, to);
   // Windows requires a writable destination with no open handles during replacement.
   setVerifiedMode(to, old, 0o600);
@@ -156,25 +196,22 @@ async function move(from: string, to: string) {
 }
 
 async function discard(path: string, directory = false) {
-  const check = checkDirectory.getStore();
-  if (!check) return directory ? rmdir(path) : unlink(path);
-  check();
+  const parent = pinned(dirname(path));
+  if (!parent) return directory ? rmdir(path) : unlink(path);
+  if (parent.kind === 'posix') {
+    parent.api.unlink(parent.fd, basename(path), directory);
+    return;
+  }
+  directories.getStore()!.check();
   if (directory) rmdirSync(path);
   else unlinkSync(path);
 }
 
 async function directoryMode(dir: string, mode: number) {
-  if (process.platform === 'win32') return;
-  const check = checkDirectory.getStore();
-  if (!check) return chmod(dir, mode);
-  check();
-  const handle = await open(dir, constants.O_DIRECTORY | constants.O_NOFOLLOW);
-  try {
-    check();
-    await handle.chmod(mode);
-  } finally {
-    await handle.close();
-  }
+  if (platform() === 'win32') return;
+  const pin = pinned(dir);
+  if (!pin) return chmod(dir, mode);
+  if (pin.kind === 'posix') fchmodSync(pin.fd, mode);
 }
 
 async function inExport(path: string, run: (dir: string) => Promise<unknown>): Promise<void> {
@@ -208,7 +245,7 @@ async function sourceBytes(path: string, roots: string[] | null): Promise<Buffer
   async function descend(dir: string, index: number): Promise<Buffer> {
     const next = parts[index];
     if (next !== undefined)
-      return inDirectory(join(dir, next), (child) => descend(child, index + 1));
+      return inDirectory(join(dir, next), (child) => descend(child, index + 1), false);
     const input = join(dir, basename(full));
     const before = await lstat(input);
     if (!before.isFile() || before.nlink !== 1) throw invalid;
@@ -240,9 +277,7 @@ async function verifiedStamp(path: string, bytes: Buffer) {
     !before.isFile() ||
     before.nlink !== 1n ||
     before.size !== BigInt(bytes.length) ||
-    (process.platform === 'win32'
-      ? (before.mode & 0o222n) !== 0n
-      : (before.mode & 0o777n) !== 0o400n)
+    (platform() === 'win32' ? (before.mode & 0o222n) !== 0n : (before.mode & 0o777n) !== 0o400n)
   )
     return;
   const data = await readRegularFileAsync(path, bytes.length);
@@ -253,31 +288,67 @@ async function verifiedStamp(path: string, bytes: Buffer) {
   return verified;
 }
 
+const write = promisify(writeFile);
+const flush = promisify(fsync);
+
+async function createTemp(dir: string, name: string) {
+  const pin = pinned(dir);
+  if (!pin) {
+    const handle = await open(join(dir, name), 'wx', 0o600);
+    return {
+      writeFile: async (data: Buffer) => {
+        await handle.writeFile(data);
+        await handle.chmod(0o400);
+        await handle.sync();
+      },
+      close: () => handle.close(),
+    };
+  }
+  directories.getStore()!.check();
+  if (pin.kind === 'windows') {
+    const handle = pin.api.create(pin.handle, name);
+    return {
+      writeFile: (data: Buffer) => pin.api.write(handle, data),
+      close: () => pin.api.close(handle),
+    };
+  }
+  const fd = pin.api.create(pin.fd, name);
+  return {
+    writeFile: async (data: Buffer) => {
+      await write(fd, data);
+      fchmodSync(fd, 0o400);
+      await flush(fd);
+    },
+    close: () => closeSync(fd),
+  };
+}
+
 async function replace(staging: string, target: string, bytes: Buffer) {
   if (await entry(target)) {
     const current = await verifiedStamp(target, bytes);
     if (current) return current;
   }
-  const temp = join(staging, `.${randomUUID()}.tmp`);
-  checkDirectory.getStore()?.();
-  const handle = await open(temp, 'wx', 0o600);
+  const name = `.${randomUUID()}.tmp`;
+  const temp = join(staging, name);
+  const handle = await createTemp(staging, name);
+  let published = false;
   try {
     try {
       await handle.writeFile(bytes);
-      await handle.chmod(0o400);
-      await handle.sync();
     } finally {
       await handle.close();
     }
+    directories.getStore()?.check();
     const verified = await readRegularFileAsync(temp, bytes.length);
     if (!verified || verified.truncated || !verified.bytes.equals(bytes))
       throw new Error('Could not verify the saved project file.');
     await move(temp, target);
+    published = true;
     const saved = await verifiedStamp(target, bytes);
     if (!saved) throw new Error('Project file changed during verification.');
     return saved;
   } catch (error) {
-    await discard(temp);
+    if (!published) await discard(temp);
     throw error;
   }
 }
