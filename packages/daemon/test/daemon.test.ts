@@ -245,6 +245,45 @@ describe('daemon over its socket', () => {
     expect(alerts).toHaveLength(3);
   });
 
+  it('alerts for both permissions when two requests arrive in the same tick', async () => {
+    const { session } = await startSession();
+    const alerts: SessionAlert[] = [];
+    client.on('session.alert', (alert) => alerts.push(alert));
+    for (const id of ['one', 'two']) {
+      daemon.claude.handle(
+        hookEvent(
+          'PermissionRequest',
+          { tool_name: 'Edit', tool_use_id: id },
+          { sessionEnv: session.id },
+        ),
+      );
+    }
+    await vi.waitFor(() => expect(alerts).toHaveLength(2));
+  });
+
+  it('keeps the original question alert when a permission temporarily covers it', async () => {
+    const { session } = await startSession();
+    const prompts: string[] = [];
+    client.on('session.alert', ({ body }) => prompts.push(body));
+    const env = { sessionEnv: session.id };
+    const question = {
+      tool_name: 'AskUserQuestion',
+      tool_use_id: 'question',
+      tool_input: { questions: [{ question: 'Where next?' }] },
+    };
+    const edit = { tool_name: 'Edit', tool_use_id: 'edit' };
+    await client.request('hooks.event', hookEvent('PreToolUse', question, env));
+    await vi.waitFor(() => expect(prompts).toHaveLength(1));
+    await client.request('hooks.event', hookEvent('PermissionRequest', edit, env));
+    await vi.waitFor(() => expect(prompts).toHaveLength(2));
+    await client.request('hooks.event', hookEvent('PostToolUse', edit, env));
+    await client.request('sessions.list', {});
+    expect(prompts).toEqual([
+      expect.stringContaining('Where next?'),
+      expect.stringMatching(/permission/i),
+    ]);
+  });
+
   it('does not alert for a question when a reminder keeps the agent working', async () => {
     const { session } = await startSession();
     const prompts: string[] = [];

@@ -391,24 +391,25 @@ export class Daemon {
     for (const session of this.store.sessionPrompts()) {
       const { id, title, attention, attentionKind, attentionOptions } = session;
       if (this.pendingStops.has(id)) continue;
-      const { keys, shown: permission } = this.claude.pendingPermissions(session);
-      if (!permission || !keys.length)
-        keys.push(JSON.stringify([attentionKind, attention, attentionOptions]));
-      this.prompts.set(id, new Set(keys));
-      const before = previous?.get(id);
-      if (
-        !previous ||
-        !this.config.reviews.notifications.enabled ||
-        keys.every((key) => before?.has(key))
-      )
-        continue;
-      this.server.broadcast('session.alert', {
-        sessionId: id,
-        title: `${title} needs you`,
-        body: permission
-          ? 'The agent needs permission.'
-          : attention || 'Check the session terminal.',
-      });
+      const prompts = this.claude.pendingToolPrompts(id);
+      if (!prompts.size) {
+        const key = JSON.stringify([attentionKind, attention, attentionOptions]);
+        prompts.set(key, attentionKind === 'permission' ? null : (attention ?? ''));
+      }
+      this.prompts.set(id, new Set(prompts.keys()));
+      if (!previous || !this.config.reviews.notifications.enabled) continue;
+      const before = previous.get(id);
+      for (const [key, preview] of prompts) {
+        if (before?.has(key)) continue;
+        this.server.broadcast('session.alert', {
+          sessionId: id,
+          title: `${title} needs you`,
+          body:
+            preview === null
+              ? 'The agent needs permission.'
+              : preview || 'Check the session terminal.',
+        });
+      }
     }
   }
 
