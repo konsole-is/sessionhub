@@ -62,6 +62,7 @@ describe('ReviewView header', () => {
       event: 'approve',
       body: 'Looks good',
       head: '0123456789abcdef',
+      base: 'fedcba9876543210',
     });
   });
 
@@ -162,6 +163,7 @@ describe('ReviewView header', () => {
       event: 'request_changes',
       body: 'Two concerns.',
       head: '0123456789abcdef',
+      base: 'fedcba9876543210',
     });
   });
 

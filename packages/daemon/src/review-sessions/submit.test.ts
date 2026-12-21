@@ -159,6 +159,16 @@ describe('reviews.submit', manyGitCommands, () => {
     expect(states()).toEqual(['draft']);
   });
 
+  it('refuses a base that is not the pinned base with outdated, before it calls the host', async () => {
+    comment();
+    env.host.submitFail = new Error('the host was called');
+    await expect(submit({ base: 'c'.repeat(40) })).rejects.toMatchObject({ code: 'outdated' });
+    expect(states()).toEqual(['draft']);
+    env.host.submitFail = null;
+    await submit({ base: pinnedBase() });
+    expect(states()).toEqual(['submitted']);
+  });
+
   it('takes only a Comment review on the own pull request of the owner', async () => {
     env.daemon.store.updateReview(session.id, { isOwn: true });
     for (const event of ['approve', 'request_changes'] as const)

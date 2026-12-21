@@ -66,6 +66,7 @@ export function ReviewHeader({ view }: { view: ReviewView }) {
             event: chosen,
             body,
             head: view.head,
+            base: view.base,
           });
         } catch (failure) {
           if (failure instanceof RpcError && failure.code === 'outdated') {
