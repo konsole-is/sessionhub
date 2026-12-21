@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
-import type { HostItem, HostItemLink, Thread } from '@sessionhub/protocol';
+import { isAutoFixNote, type HostItem, type HostItemLink, type Thread } from '@sessionhub/protocol';
 import { bridge, request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
@@ -369,7 +369,7 @@ function Conflicts({
   const thread = askedThread(threads, item, entry);
   return (
     <div className={styles.panel}>
-      <AutoFixNote thread={thread} />
+      <AutoFixNote note={thread?.messages.findLast(isAutoFixNote)} />
       {item.pullRequest?.mergeable === 'conflicting' && (
         <p>
           {item.pullRequest?.headRefName} conflicts with {item.pullRequest?.baseRefName}.{' '}

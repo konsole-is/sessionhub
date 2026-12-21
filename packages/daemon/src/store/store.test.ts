@@ -228,7 +228,7 @@ describe('Store', () => {
     };
     store.addMessage(comment);
     store.addMessage(comment);
-    expect(store.getThread(threadId)!.messages).toHaveLength(1);
+    expect(store.getThread(threadId)!.messages).toMatchObject([{ hostId: 'C1' }]);
     expect(store.findHostThread('a', 'T1')).toBe(threadId);
   });
 
