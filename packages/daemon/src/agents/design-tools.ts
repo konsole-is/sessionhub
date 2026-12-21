@@ -31,7 +31,15 @@ const links = {
     .max(100)
     .default([]),
 };
-const phase = z.strictObject({ id, title, step_ids: z.array(id).max(500), ...links });
+const phase = z.strictObject({
+  id,
+  title,
+  step_ids: z.array(id).max(500),
+  reason: reason
+    .optional()
+    .describe('Required when linking design sections, decisions or files to this phase.'),
+  ...links,
+});
 const stepLinks = z.strictObject({ step_id: id, reason, ...links });
 const plan = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('summary'), text: z.string().min(1).max(2000) }),

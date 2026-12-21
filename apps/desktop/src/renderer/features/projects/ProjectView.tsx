@@ -1,4 +1,5 @@
 import { useLayoutEffect, useId, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
 import {
   emptyProjectDesign,
   type ProjectFile,
@@ -291,7 +292,7 @@ export function ProjectView({
                           <StepReferences
                             context={context}
                             links={linksForStep(step.id, design)}
-                            onNavigate={() => keepPhaseOpen(step.id)}
+                            onNavigate={() => flushSync(() => keepPhaseOpen(step.id))}
                           />
                         )}
                         sessions={members}

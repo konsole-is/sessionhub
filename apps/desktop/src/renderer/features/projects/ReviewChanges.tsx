@@ -182,7 +182,8 @@ function Phase({
     number(i + 1) + ' · ' + p.title + ' · ' + stepCount(p.stepIds.length);
   const previousTitle = prior && title(prior, from!);
   const currentTitle = next && title(next, to!);
-  const changedLinks = JSON.stringify(prior?.links) !== JSON.stringify(next?.links);
+  const changedLinks =
+    prior?.reason !== next?.reason || JSON.stringify(prior?.links) !== JSON.stringify(next?.links);
   const row = (entry: (typeof oldRows)[number], i: number, sign: string) => (
     <li key={sign + i} data-sign={sign}>
       <span>
@@ -217,11 +218,13 @@ function Phase({
           <div data-sign="-">
             − Phase links
             <LinkChanges context={context} links={prior.links} revision={revision} />
+            {prior.reason && <small>{prior.reason}</small>}
           </div>
         )}
       {next && (
         <div data-sign={changedLinks ? '+' : ' '}>
           <LinkChanges context={context} links={next.links} revision={revision} />
+          {next.reason && <small>{next.reason}</small>}
         </div>
       )}
       <ol className={styles.steps}>

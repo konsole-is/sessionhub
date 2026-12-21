@@ -74,6 +74,8 @@ Round twenty reviewed `120f2f82`. Replace read-only files on Windows through a c
 
 Round twenty-one reviewed `ffd5434d`. Show the source diff when Markdown can hide table edits. Keep empty phases and their links in the overview and local plan. Ignore quoted mentions in guillemets. Refresh healthy files during recovery when the project changes. No declines.
 
+Round twenty-two reviewed `462b429c`. Keep the launching phase open when using Back from a file, even if it finished during the read. Require a reason on linked phases and keep step and phase reasons distinct in focused changes. No declines. Integrated main through #346 and preserved both Git item imports.
+
 ## Pending snapshot
 
-The branch includes main through `21c2917e` (#342). Continue independent local review against `21c2917e95b5accf0b65437e7033f9c9c15bb3e5`. Open a single PR to main after a clean round. GitHub requests Copilot automatically on push. Use Sessionhub for CI and review delivery. Finish the Copilot loop on the final head and merge once review and checks are clean.
+The branch includes main through `aef38be3` (#346). Continue independent local review against `aef38be33cf64972ae45415ee77617aa93d70b9d`. Open a single PR to main after a clean round. GitHub requests Copilot automatically on push. Use Sessionhub for CI and review delivery. Finish the Copilot loop on the final head and merge once review and checks are clean.

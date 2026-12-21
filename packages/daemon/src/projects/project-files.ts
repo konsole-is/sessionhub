@@ -521,7 +521,7 @@ function relationships(links: DesignLinks): string[] {
 function documents({ project, steps }: ProjectView, design: ProjectDesign) {
   const plan = [`# ${project.name} (${project.id}, updated ${project.updatedAt})`, project.summary];
   const remaining = new Map(steps.map((step) => [step.id, step]));
-  const links = new Map(design.links.map((link) => [link.stepId, link.links]));
+  const links = new Map(design.links.map((link) => [link.stepId, link]));
   function appendStep(id: string) {
     const step = remaining.get(id);
     if (!step) return;
@@ -530,12 +530,18 @@ function documents({ project, steps }: ProjectView, design: ProjectDesign) {
     plan.push(
       [
         `- ${step.id} ${step.title} — ${step.state}, ${step.sessionId ?? 'unassigned'}`,
-        ...(linked ? relationships(linked) : []),
+        ...(linked ? [`  ${linked.reason}`, ...relationships(linked.links)] : []),
       ].join('\n'),
     );
   }
   for (const phase of design.phases) {
-    plan.push([`## ${phase.title} (${phase.id})`, ...relationships(phase.links)].join('\n'));
+    plan.push(
+      [
+        `## ${phase.title} (${phase.id})`,
+        ...(phase.reason ? [phase.reason] : []),
+        ...relationships(phase.links),
+      ].join('\n'),
+    );
     for (const id of phase.stepIds) appendStep(id);
   }
   for (const id of remaining.keys()) appendStep(id);

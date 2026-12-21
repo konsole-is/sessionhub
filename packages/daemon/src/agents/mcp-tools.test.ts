@@ -2787,6 +2787,49 @@ describe('project design across sessions', () => {
     ]);
   });
 
+  it('keeps phase and step reasons separate in a focused change', async () => {
+    const { call, projects, id } = projectSetup();
+    const phase = { id: 'build', title: 'Build', step_ids: ['guide'], section_ids: ['api'] };
+    const plan = {
+      ...first,
+      sections: [...first.sections, { id: 'style', title: 'Layout', body: 'Three columns' }],
+      links: [{ step_id: 'guide', section_ids: ['style'], reason: 'Compare screenshots' }],
+    };
+    await expect(call('api', 'publish_project', { ...plan, phases: [phase] })).rejects.toThrow(
+      /reason/i,
+    );
+    await call('api', 'publish_project', {
+      ...plan,
+      phases: [{ ...phase, reason: 'Use the API defaults' }],
+    });
+    const [api, style] = projects.get(id).design!.sections;
+    const step_id = projects.get(id).steps[0]!.id;
+    const step = JSON.parse(await call('docs', 'read_step', { step_id }));
+    expect(step.phase_reason).toBe('Use the API defaults');
+    expect(step.reason).toBe('Compare screenshots');
+    const draft = JSON.parse(
+      await call('api', 'propose_decision', {
+        title: 'Opt in',
+        reason: 'Avoid restarts',
+        alternatives: 'Auto',
+        consequences: 'Manual upgrades',
+        sections: [{ section_id: api!.id, base_revision: 1, title: api!.title, body: 'Manual' }],
+      }),
+    );
+    projects.review(id, { kind: 'accept', decisionId: draft.decision_id, revision: 1 });
+    const change_id = projects.get(id).design!.decisions[0]!.outcome!.changeId;
+    const change = JSON.parse(await call('docs', 'read_change', { change_id }));
+    expect(change.links).toMatchObject([
+      { step_id, reason: 'Compare screenshots', links: { section_ids: [style!.id] } },
+      {
+        step_id,
+        phase_id: step.phase_id,
+        reason: 'Use the API defaults',
+        links: { section_ids: [api!.id] },
+      },
+    ]);
+  });
+
   it('distinguishes direct links from shared phase rules when editing step links', async () => {
     const { call, projects, id } = projectSetup();
     await call('api', 'publish_project', {
@@ -2794,7 +2837,13 @@ describe('project design across sessions', () => {
       sections: [...first.sections, { id: 'tests', title: 'Testing', body: 'Test both defaults' }],
       steps: [...first.steps, { id: 'verify', title: 'Check defaults', session_id: 'other' }],
       phases: [
-        { id: 'build', title: 'Build', step_ids: ['guide', 'verify'], section_ids: ['api'] },
+        {
+          id: 'build',
+          title: 'Build',
+          reason: 'Follow the API',
+          step_ids: ['guide', 'verify'],
+          section_ids: ['api'],
+        },
       ],
     });
     const [guide, verify] = projects.get(id).steps;

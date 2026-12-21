@@ -8,7 +8,7 @@ import type {
   ProjectFile,
   ReviewSnapshot,
 } from '@sessionhub/protocol';
-import { NavigationContext } from '../../navigation.ts';
+import { NavigationContext, useNavigation } from '../../navigation.ts';
 import { invalidateTopic, keys } from '../../api/queries.ts';
 import { installBridge } from '../../test/bridge.ts';
 import { projectStep, projectView, session } from '../../test/fixtures.ts';
@@ -338,42 +338,65 @@ describe('Project review', () => {
     expect(await phase()).toHaveAttribute('aria-expanded', 'true');
   });
 
-  it('returns to a shared file link after its phase finishes while reading', async () => {
-    const first = projectStep({ ...step, state: 'doing' });
-    const second = projectStep({ id: 'b', title: 'Publish', state: 'next' });
-    const view = projectView({
-      steps: [first, second],
-      design: {
-        ...before,
-        phases: [
-          before.phases[0]!,
-          {
-            id: 'next',
-            title: 'Publish',
-            stepIds: ['b'],
-            links: { sectionIds: [], decisionIds: [], files: [] },
-          },
-        ],
-        decisions: [],
-        files: [file],
-      },
-    });
-    const { user, client } = show({
-      'projects.get': () => structuredClone(view),
-      'projects.file': () => ({ content: 'Read the guide' }),
-    });
-    const plan = within(await screen.findByRole('region', { name: 'Plan' }));
-    const source = plan.getByRole('button', { name: /draft.md/ });
-    await user.click(source);
-    expect(await screen.findByText('Read the guide')).toBeVisible();
-    first.state = 'done';
-    await act(async () => {
-      await client.invalidateQueries({ queryKey: keys.project('p1') });
-    });
-    await user.click(button(/Close file/));
-    expect(plan.getByRole('button', { name: /Release/ })).toHaveAttribute('aria-expanded', 'true');
-    expect(source).toHaveFocus();
-  });
+  it.each(['Back', 'Close file'])(
+    'returns to the shared file link after its phase finishes using %s',
+    async (action) => {
+      const first = projectStep({ ...step, state: 'doing' });
+      const second = projectStep({ id: 'b', title: 'Publish', state: 'next' });
+      const view = projectView({
+        steps: [first, second],
+        design: {
+          ...before,
+          phases: [
+            before.phases[0]!,
+            {
+              id: 'next',
+              title: 'Publish',
+              stepIds: ['b'],
+              links: { sectionIds: [], decisionIds: [], files: [] },
+            },
+          ],
+          decisions: [],
+          files: [file],
+        },
+      });
+      installBridge({
+        'projects.get': () => structuredClone(view),
+        'projects.file': () => ({ content: 'Read the guide' }),
+      });
+      function History() {
+        const { navigation, back } = useNavigation({
+          view: 'project',
+          sessionId: null,
+          projectId: 'p1',
+          tab: 'overview',
+          visibleTab: 'overview',
+        });
+        return (
+          <NavigationContext value={navigation}>
+            <button onClick={() => back(() => true)}>Back</button>
+            <ProjectView projectId="p1" sessions={[]} onOpenSession={vi.fn()} />
+          </NavigationContext>
+        );
+      }
+      const user = userEvent.setup();
+      const { client } = renderWithQueries(<History />);
+      const plan = within(await screen.findByRole('region', { name: 'Plan' }));
+      const source = plan.getByRole('button', { name: /draft.md/ });
+      await user.click(source);
+      expect(await screen.findByText('Read the guide')).toBeVisible();
+      first.state = 'done';
+      await act(async () => {
+        await client.invalidateQueries({ queryKey: keys.project('p1') });
+      });
+      await user.click(button(action === 'Back' ? action : /Close file/));
+      expect(plan.getByRole('button', { name: /Release/ })).toHaveAttribute(
+        'aria-expanded',
+        'true',
+      );
+      expect(source).toHaveFocus();
+    },
+  );
 
   it('opens a pinned shared file and restores the control that launched it', async () => {
     const { user, request } = show({

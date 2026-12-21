@@ -79,6 +79,8 @@ export class DesignReader {
     const all = [phase?.links, links?.links];
     return {
       phaseId: phase?.id,
+      phaseReason: phase?.reason,
+      phaseLinks: phase?.links,
       reason: links?.reason,
       directLinks: links?.links ?? emptyLinks(),
       sectionIds: all.flatMap((l) => l?.sectionIds ?? []),
@@ -90,13 +92,23 @@ export class DesignReader {
   step(stepId: string) {
     const step = this.view.steps.find((s) => s.id === stepId);
     if (!step) throw new RpcError('Unknown project step', 'not_found');
-    const { phaseId, sectionIds, decisionIds, files, reason, directLinks } =
-      this.dependencies(stepId);
+    const {
+      phaseId,
+      phaseReason,
+      phaseLinks,
+      sectionIds,
+      decisionIds,
+      files,
+      reason,
+      directLinks,
+    } = this.dependencies(stepId);
     const { sections, decisions: active } = stepDesign(this.design, { sectionIds, decisionIds });
     const shared = projectWideSectionIds(this.design.decisions);
     return {
       step,
       phaseId,
+      phaseReason,
+      phaseLinks,
       reason,
       directLinks,
       sections: sections.map(current),

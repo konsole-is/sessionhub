@@ -6,7 +6,6 @@ import type {
   FocusedChange,
   ProjectDecision,
   ReviewSnapshot,
-  StepLinks,
 } from '@sessionhub/protocol';
 import { editedStepIds } from './design-plan.ts';
 
@@ -29,13 +28,20 @@ function context(snapshot: ReviewSnapshot) {
         decisionIds: merge('decisionIds'),
         files: [...new Map(files.map((file) => [`${file.fileId}:${file.version}`, file])).values()],
       };
-      const link: StepLinks = {
-        stepId: step.id,
-        reason: direct?.reason ?? phase?.title ?? '',
-        links: dependencies,
-      };
+      const sources: FocusedChange['links'] = direct ? [direct] : [];
+      if (
+        phase &&
+        inherited &&
+        (inherited.sectionIds.length || inherited.decisionIds.length || inherited.files.length)
+      )
+        sources.push({
+          stepId: step.id,
+          phaseId: phase.id,
+          reason: phase.reason ?? '',
+          links: inherited,
+        });
       const details = { position: index + 1, phaseId: phase?.id, links: dependencies };
-      return [step.id, { step, phase, link, details }] as const;
+      return [step.id, { step, phase, sources, details }] as const;
     }),
   );
 }
@@ -99,10 +105,11 @@ export function focusedChanges(
         decisionId &&
         (previous?.id !== phase?.id ||
           previous?.title !== phase?.title ||
+          previous?.reason !== phase?.reason ||
           !isDeepStrictEqual(previous?.links, phase?.links));
       const direct =
-        touched.has(id) || phaseChanged || (!decisionId && !!now?.link.links.files.length);
-      const dependencies = [was, now].flatMap((entry) => (entry ? [entry.link.links] : []));
+        touched.has(id) || phaseChanged || (!decisionId && !!now?.details.links.files.length);
+      const dependencies = [was, now].flatMap((entry) => (entry ? [entry.details.links] : []));
       const broad =
         related.size > 0 &&
         dependencies.some((links) =>
@@ -117,7 +124,7 @@ export function focusedChanges(
       if (!direct && !broad && !relevant.length && !proposal.global) continue;
       for (const edit of relevant) matches.add(edit);
       alert.stepIds.push(id);
-      alert.links.push((now ?? was)!.link);
+      alert.links.push(...(now ?? was)!.sources);
       if (direct)
         alert.steps.push({
           before: was?.step ?? null,

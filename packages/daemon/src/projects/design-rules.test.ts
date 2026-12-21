@@ -54,7 +54,13 @@ const publish: Extract<DesignCommand, { kind: 'publish' }> = {
     { ...reconcile, id: 'controller' },
   ],
   phases: [
-    { id: 'build', title: 'Build', stepIds: ['1'], links: links('controller') },
+    {
+      id: 'build',
+      title: 'Build',
+      stepIds: ['1'],
+      reason: 'Implement reconciliation',
+      links: links('controller'),
+    },
     { id: 'docs', title: 'Docs', stepIds: ['2', '3'], links: links() },
   ],
   links: [{ stepId: '2', links: links('api'), reason: 'Write the reference' }],
@@ -945,6 +951,8 @@ describe('reviewing plan dependencies', () => {
     const { design, proposal } = pending();
     const first = applyDesignCommand(view, design, accept, owner).design;
     const phases = structuredClone(first.phases);
+    phases[1]!.reason = 'Document the policy';
+
     phases[1]!.links.decisionIds = ['001'];
     const withPhase = applyDesignCommand(
       view,
@@ -1092,6 +1100,7 @@ describe('reviewing plan dependencies', () => {
   it('links every step that inherits a changed phase dependency to the rationale', () => {
     const { design, controllerId } = published();
     const phases = structuredClone(design.phases);
+    phases[1]!.reason = 'Explain upgrade behavior';
     phases[1]!.links = links(controllerId);
     const draft = pending({ sections: [], phases });
     const approved = applyDesignCommand(view, draft.design, accept, owner);
@@ -1108,6 +1117,7 @@ describe('reviewing plan dependencies', () => {
       const first = applyDesignCommand(view, design, accept, owner).design;
       const dependency = { ...links(), decisionIds: ['001'] };
       const phases = structuredClone(first.phases);
+      phases[1]!.reason = 'Explain upgrade behavior';
       phases[1]!.links = dependency;
       const linkProposal = {
         ...proposal,
@@ -1179,6 +1189,7 @@ describe('reviewing plan dependencies', () => {
     (kind) => {
       const { apiId, controllerId, design } = published();
       const phases = structuredClone(design.phases);
+      phases[1]!.reason = 'Explain upgrade behavior';
       phases[1]!.links = links(controllerId);
       const patch: Partial<ReviewProposal> =
         kind === 'direct'

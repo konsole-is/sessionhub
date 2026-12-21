@@ -20,6 +20,7 @@ export interface DesignPhase {
   id: string;
   title: string;
   stepIds: string[];
+  reason?: string;
   links: DesignLinks;
 }
 export interface DesignText {
@@ -152,7 +153,7 @@ export interface FocusedChange {
     beforeContext?: StepContext | null;
     afterContext?: StepContext | null;
   }[];
-  links: StepLinks[];
+  links: (StepLinks & { phaseId?: string })[];
   amends?: string;
   replaces?: string;
   phases?: DesignPhase[];

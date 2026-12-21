@@ -120,6 +120,13 @@ export function resolveProposal(
   proposal: ReviewProposal,
   changeId: string,
 ): ReviewProposal {
+  for (const { links, reason } of proposal.phases ?? []) {
+    if (
+      (links.sectionIds.length || links.decisionIds.length || links.files.length) &&
+      !reason?.trim()
+    )
+      invalid('Give a reason for the links on each phase.');
+  }
   const aliases = (kind: string, keys: string[], existing: string[]) => {
     unique(keys, kind);
     const ids = new Map<string, string>();
@@ -219,6 +226,7 @@ export function reviewLinks(
       if (
         !previous?.stepIds.includes(id) ||
         previous.title !== phase.title ||
+        previous.reason !== phase.reason ||
         !isDeepStrictEqual(previous.links, phase.links)
       )
         affected.add(id);
