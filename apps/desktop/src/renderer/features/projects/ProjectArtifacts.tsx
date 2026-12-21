@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ProjectFile } from '@sessionhub/protocol';
-import { request } from '../../api/bridge.ts';
+import { bridge, request } from '../../api/bridge.ts';
 import { keys } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
@@ -91,6 +91,8 @@ export function SharedFile({
     gcTime: 0,
   });
   const markdown = /\.(?:md|markdown|mdx)$/i.test(file.name);
+  const content = preview.data && 'content' in preview.data ? preview.data.content : undefined;
+  const saved = preview.data && 'path' in preview.data ? preview.data : undefined;
   return (
     <ProjectFilePage
       project={project}
@@ -108,7 +110,7 @@ export function SharedFile({
           ' · ' +
           file.size.toLocaleString() +
           ' bytes',
-        body: markdown ? (preview.data?.content ?? '') : '',
+        body: markdown ? (content ?? '') : '',
       }}
     >
       {versions.length > 1 && (
@@ -132,8 +134,21 @@ export function SharedFile({
       )}
       {preview.isPending && <p>Loading file…</p>}
       {preview.error && <ErrorText error={preview.error.message} />}
-      {preview.data && !markdown && <pre className={styles.code}>{preview.data.content}</pre>}
-      {preview.data?.content === '' && <p>Empty file</p>}
+      {saved && (
+        <>
+          <p>
+            {saved.reason === 'large'
+              ? 'This file is too large to preview.'
+              : 'Only UTF-8 text files can be previewed.'}
+          </p>
+          <Button size="sm" onClick={() => void bridge().openPath(saved.path)}>
+            Show in folder
+          </Button>
+          <p className={styles.label}>{saved.path}</p>
+        </>
+      )}
+      {content && !markdown && <pre className={styles.code}>{content}</pre>}
+      {content === '' && <p>Empty file</p>}
     </ProjectFilePage>
   );
 }

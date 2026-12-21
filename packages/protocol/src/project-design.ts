@@ -138,6 +138,7 @@ export type DesignCommand =
     }
   | { kind: 'accept' | 'reject'; decisionId: string; revision: number; text?: string };
 export interface FocusedChange {
+  endsGlobalScope?: boolean;
   summary?: { before: string; after: string };
   changeId: string;
   decisionId?: string;
@@ -161,6 +162,19 @@ export interface StepContext {
   links: DesignLinks;
 }
 
+export function broadDecisionIds(
+  decisions: ProjectDecision[],
+  links: Pick<DesignLinks, 'sectionIds' | 'decisionIds'>,
+) {
+  if (!links.sectionIds.length) return links.decisionIds;
+  return links.decisionIds.filter((id) => {
+    const choice = decisions.find((d) => d.id === id);
+    return (
+      choice && !choice.after.sections.some((section) => links.sectionIds.includes(section.id))
+    );
+  });
+}
+
 export function stepDesign(
   design: ProjectDesign,
   links: Pick<DesignLinks, 'sectionIds' | 'decisionIds'>,
@@ -168,6 +182,7 @@ export function stepDesign(
   const sections = design.sections.filter((s) => s.global || links.sectionIds.includes(s.id));
   const accepted = design.decisions.filter((d) => d.status === 'accepted' && d.kind === 'decision');
   const relevant = new Set(links.decisionIds);
+  const broad = new Set(broadDecisionIds(accepted, links));
   const replaced = new Set<string>();
   const successors = new Map<string, string[]>();
   for (const d of accepted) {
@@ -178,13 +193,15 @@ export function stepDesign(
       relevant.add(d.id);
     if (d.proposal.replaces) replaced.add(d.proposal.replaces);
     const prior = d.proposal.amends ?? d.proposal.replaces;
-    if (prior && !links.sectionIds.length) {
+    if (prior) {
       const children = successors.get(prior) ?? [];
       children.push(d.id);
       successors.set(prior, children);
     }
   }
-  for (const id of relevant) for (const next of successors.get(id) ?? []) relevant.add(next);
-  const decisions = accepted.filter((d) => relevant.has(d.id) && !replaced.has(d.id));
+  for (const id of broad) for (const next of successors.get(id) ?? []) broad.add(next);
+  const decisions = accepted.filter(
+    (d) => (relevant.has(d.id) || broad.has(d.id)) && !replaced.has(d.id),
+  );
   return { sections, decisions };
 }

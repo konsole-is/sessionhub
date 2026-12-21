@@ -15,6 +15,8 @@ describe('decision questions', () => {
   it('ignores quoted, code and indirect mentions', () => {
     for (const line of [
       '> @agent help',
+      '> The reviewer wrote\n@agent check this',
+      '> The reviewer wrote\n> please check\n@agent help',
       'mail@agent.test',
       '`@agent`',
       '~~~yaml\n@agent\n~~~',
@@ -29,6 +31,7 @@ describe('decision questions', () => {
     ])
       expect(asksAgent(line)).toBe(false);
     expect(asksAgent('What happens here, @agent?')).toBe(true);
+    expect(asksAgent('> The reviewer wrote\n\n@agent check this')).toBe(true);
     expect(asksAgent('She wrote “first\n@agent check.”\n@agent, please verify.')).toBe(true);
   });
 

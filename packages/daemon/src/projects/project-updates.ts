@@ -69,8 +69,18 @@ export class ProjectUpdates {
         .map((s) => s.after?.id ?? s.before?.id)
         .filter((id) => id && steps.has(id));
       const summary = change.summary && next.summary;
-      return sectionIds.length || stepIds.length || summary
-        ? [{ changeId: next.changeId, sectionIds, stepIds, ...(summary && { summary: true }) }]
+      const replaces =
+        change.decisionId && next.replaces === change.decisionId ? next.replaces : undefined;
+      return sectionIds.length || stepIds.length || summary || replaces
+        ? [
+            {
+              changeId: next.changeId,
+              sectionIds,
+              stepIds,
+              ...(summary && { summary: true }),
+              ...(replaces && { replaces }),
+            },
+          ]
         : [];
     });
     db.prepare(

@@ -40,6 +40,8 @@ Round three reviewed `80c42d0a`. The owner approved continuing until clean. The 
 
 Round four reviewed `b182c497`. Five fixes cover stale links to replaced decisions, plan-only replacements, summary delivery without an explicit global flag, mentions inside multiline quotes or code, and missing references during a directory rebuild. No declines.
 
+Round five reviewed `483cacab`. Six fixes cover decision scope across unrelated sections, removing a project-wide rule, plan-only supersession, Markdown block quotes, historical dependency previews and locating large or binary file snapshots. No declines.
+
 ## Pending snapshot
 
 The branch includes main through `c66d8ca0` (#334). The project views now render Markdown changes, reuse session phase controls and link filtered Git results to their sessions. #333 was open at the start of review.

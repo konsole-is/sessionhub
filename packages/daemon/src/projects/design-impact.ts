@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { broadDecisionIds } from '@sessionhub/protocol';
 import type {
   DecisionRevision,
   DesignLinks,
@@ -49,6 +50,8 @@ export function focusedChanges(
 ): Record<string, FocusedChange> {
   const { before, after, proposal } = review;
   const { amends, replaces, reason } = proposal;
+  const endsGlobalScope =
+    !proposal.global && replaces && decisions.find((d) => d.id === replaces)?.proposal.global;
   const old = context(before);
   const next = context(after);
   const edits = after.sections.map((section) => ({
@@ -78,6 +81,7 @@ export function focusedChanges(
       ...(decisionId && { decisionId }),
       ...(amends && { amends }),
       ...(replaces && { replaces }),
+      ...(endsGlobalScope && { endsGlobalScope: true }),
     };
     const matches = new Set(
       edits.filter((edit) => proposal.global || edit.before?.global || edit.after.global),
@@ -95,10 +99,11 @@ export function focusedChanges(
           !isDeepStrictEqual(previous?.links, phase?.links));
       const direct = decisionId && (touched.has(id) || phaseChanged);
       const dependencies = [was, now].flatMap((entry) => (entry ? [entry.link.links] : []));
-      const broad = dependencies.some(
-        ({ sectionIds, decisionIds }) =>
-          !sectionIds.length && decisionIds.some((id) => related.has(id)),
-      );
+      const broad =
+        related.size > 0 &&
+        dependencies.some((links) =>
+          broadDecisionIds(decisions, links).some((id) => related.has(id)),
+        );
       const relevant = edits.filter(
         (edit) =>
           broad ||
@@ -122,7 +127,13 @@ export function focusedChanges(
         (alert.phases ??= []).push(phase);
     }
     alert.sections = edits.filter((edit) => matches.has(edit));
-    if (alert.stepIds.length || matches.size || proposal.global || (decisionId && alert.summary))
+    if (
+      alert.stepIds.length ||
+      matches.size ||
+      proposal.global ||
+      endsGlobalScope ||
+      (decisionId && alert.summary)
+    )
       alerts.set(session, alert);
   }
   return Object.fromEntries(alerts);

@@ -1,5 +1,9 @@
 import { useRef, useState, type ReactNode } from 'react';
-import type { DecisionRevision, ProjectDecision } from '@sessionhub/protocol';
+import {
+  broadDecisionIds,
+  type DecisionRevision,
+  type ProjectDecision,
+} from '@sessionhub/protocol';
 import { Button } from '../../components/Button.tsx';
 import overview from '../overview/Overview.module.css';
 import { ancestors, linksForStep, type ProjectContext } from './ProjectLinks.tsx';
@@ -106,8 +110,7 @@ export function DecisionImpact({
       for (const step of snapshot.steps) {
         if (step.sessionId !== sessionId) continue;
         const links = linksForStep(step.id, snapshot);
-        if (links.sectionIds.length) continue;
-        const id = links.decisionIds.find((id) => prior.has(id));
+        const id = broadDecisionIds(context.design.decisions, links).find((id) => prior.has(id));
         if (id) return <div className={styles.label}>Linked to all of decision {id}.</div>;
       }
     }

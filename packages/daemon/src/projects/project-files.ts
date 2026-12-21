@@ -239,6 +239,18 @@ export class ProjectFiles {
     }
   }
 
+  async restoreReference(projectId: string, file: ProjectFile, bytes: Buffer) {
+    if (bytes.length !== file.size || digest(bytes) !== file.digest)
+      throw new RpcError('Invalid snapshot.', 'unavailable');
+    const name = reference(file);
+    await this.storage(projectId, false, (project, blobs) =>
+      inExport(join(project, 'current'), (current) =>
+        inExport(join(current, 'references'), (refs) => replace(blobs, join(refs, name), bytes)),
+      ),
+    );
+    return join(this.directory(projectId), 'references', name);
+  }
+
   /** Supply every published version, including history, after a failed publish or restart. */
   async prune(projectId: string, published: ProjectFile[]): Promise<void> {
     const kept = new Set(published.map(blob));

@@ -1,3 +1,4 @@
+import { fromMarkdown } from 'mdast-util-from-markdown';
 import { homedir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { RpcError, type DecisionComment, type ProjectDecision } from '@sessionhub/protocol';
@@ -5,21 +6,19 @@ import type { SessionService } from '../sessions/session-service.ts';
 import type { Store } from '../store/store.ts';
 
 export function asksAgent(text: string) {
+  if (!/@agent/i.test(text)) return false;
   const prose: string[] = [];
-  let fence = '';
-  for (const line of text.split('\n')) {
-    if (/^\s*>/.test(line)) continue;
-    const marker = line.match(/^\s*(`{3,}|~{3,})/)?.[1];
-    if (marker) {
-      if (!fence) fence = marker;
-      else if (marker.startsWith(fence)) fence = '';
-      continue;
-    }
-    if (!fence && !/^(?: {4}| {0,3}\t)/.test(line)) prose.push(line);
+  function visit(
+    node: ReturnType<typeof fromMarkdown> | ReturnType<typeof fromMarkdown>['children'][number],
+  ) {
+    if (node.type === 'blockquote' || node.type === 'link' || node.type === 'linkReference') return;
+    if (node.type === 'text' && node.position)
+      prose.push(text.slice(node.position.start.offset, node.position.end.offset));
+    if ('children' in node) for (const child of node.children) visit(child);
   }
+  visit(fromMarkdown(text));
   const unquoted = prose
     .join('\n')
-    .replace(/(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/gs, ' ')
     .replace(
       /"[^"]*"|“[^”]*”|‘.*?’(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])'.*?'(?![\p{L}\p{N}])/gsu,
       ' ',

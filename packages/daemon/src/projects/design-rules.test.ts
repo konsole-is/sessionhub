@@ -525,6 +525,58 @@ it('includes broad dependants in amendments but keeps the response focused on th
   expect(result.design.decisions[0]?.after.sections[0]?.body).toBe('Manual');
 });
 
+it('keeps a phase decision broad when a step also names an unrelated section', () => {
+  const { proposal } = published();
+  const { design } = pending({ sections: [proposal.sections[1]!] });
+  const first = applyDesignCommand(view, design, accept, owner).design;
+  first.phases[1]!.links.decisionIds = ['001'];
+  const draft = applyDesignCommand(
+    view,
+    first,
+    {
+      kind: 'propose',
+      proposal: {
+        ...proposal,
+        replaces: '001',
+        sections: [{ ...proposal.sections[1]!, baseRevision: 2, body: 'Paused' }],
+      },
+    },
+    author,
+  );
+  const result = applyDesignCommand(view, draft.design, { ...accept, decisionId: '002' }, owner);
+  expect(result.alerts.guide?.stepIds).toEqual(['2']);
+  const reader = new DesignReader({ ...view, design: result.design });
+  expect(reader.step('2').decisions.map((d) => d.id)).toEqual(['002']);
+});
+
+it('tells all sessions when a replacement ends a project-wide rule', () => {
+  const { proposal } = published();
+  const { design } = pending({ global: true, sections: [proposal.sections[0]!] });
+  const first = applyDesignCommand(view, design, accept, owner).design;
+  const draft = applyDesignCommand(
+    view,
+    first,
+    {
+      kind: 'propose',
+      proposal: {
+        ...proposal,
+        replaces: '001',
+        sections: [{ ...proposal.sections[0]!, baseRevision: 2, body: 'Paused' }],
+      },
+    },
+    author,
+  );
+  const result = applyDesignCommand(view, draft.design, { ...accept, decisionId: '002' }, owner);
+  expect(result.alerts.planning).toMatchObject({
+    replaces: '001',
+    endsGlobalScope: true,
+    sections: [],
+  });
+  expect(result.alerts.controller?.sections).toEqual([]);
+  expect(result.alerts.guide?.sections).toHaveLength(1);
+  expect(new DesignReader({ ...view, design: result.design }).step('1').decisions).toEqual([]);
+});
+
 it('flags an ownership change in a phase whose dependencies are under review', () => {
   const { design, apiId } = published();
   const phases = structuredClone(design.phases);

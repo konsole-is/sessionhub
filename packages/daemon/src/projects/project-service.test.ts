@@ -1,4 +1,13 @@
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -70,6 +79,49 @@ describe('ProjectService', () => {
     expect(service.changedSessions()).toEqual([]);
     expect(topics).toEqual(['projects', 'sessions']);
     await expect(service.deleteProject(projectId)).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('identifies the decision replacing a plan-only change without overlapping edits', () => {
+    store.insertSession(sessionRecord({ id: 'b' }));
+    const { projectId } = projectWithHeldStep();
+    const message = { stepIds: ['x'], sections: [], steps: [], links: [], reason: 'Policy' };
+    service.updates.add(projectId, { b: { ...message, changeId: '1', decisionId: '001' } });
+    service.updates.add(projectId, {
+      b: { ...message, changeId: '2', decisionId: '002', replaces: '001' },
+    });
+    expect(service.updates.read(projectId, 'b', '1').supersededBy).toMatchObject([
+      { changeId: '2', replaces: '001' },
+    ]);
+  });
+
+  it('locates the verified saved version for files that cannot be previewed', async () => {
+    const stateDir = realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-share-')));
+    const local = new ProjectService({
+      store,
+      identity,
+      sessions: {} as SessionService,
+      notify: () => {},
+      stateDir,
+    });
+    const { id: projectId } = local.create({ name: 'Cache' });
+    const path = join(stateDir, 'sketch.pdf');
+    const bytes = Buffer.from([0, 255, 1]);
+    writeFileSync(path, bytes);
+    const file = await local.share({ projectId, path }, null);
+    writeFileSync(path, 'x'.repeat(512001));
+    await local.share({ projectId, path, fileId: file.id, expectedVersion: 1 }, null);
+    rmSync(path);
+    const saved = await local.readFile({ projectId, fileId: file.id, version: 1 });
+    const large = await local.readFile({ projectId, fileId: file.id, version: 2 });
+    expect(saved).toMatchObject({ reason: 'binary' });
+    expect(large).toMatchObject({ reason: 'large' });
+    if ('path' in saved && 'path' in large) {
+      expect(readFileSync(saved.path)).toEqual(bytes);
+      expect(readFileSync(large.path)).toHaveLength(512001);
+    }
+    await local.deleteProject(projectId);
+    await local.stop();
+    rmSync(stateDir, { recursive: true });
   });
 
   it('finishes deletion and retries failed file cleanup on restart', async () => {

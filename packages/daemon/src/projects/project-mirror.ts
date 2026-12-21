@@ -7,6 +7,7 @@ import {
   type ProjectFile,
   type ProjectView,
   type ParamsOf,
+  type ResultOf,
 } from '@sessionhub/protocol';
 import type { Store } from '../store/store.ts';
 import { ProjectFiles } from './project-files.ts';
@@ -131,20 +132,25 @@ export class ProjectMirror {
     });
   }
 
-  async read({ projectId, fileId, version }: ParamsOf<'projects.file'>) {
+  async read({
+    projectId,
+    fileId,
+    version,
+  }: ParamsOf<'projects.file'>): Promise<ResultOf<'projects.file'>> {
     const file = this.view(projectId).design?.files.find(
       (f) => f.id === fileId && f.version === version,
     );
     if (!file) throw new RpcError('Unknown file version', 'not_found');
     const bytes = await this.files.read(projectId, file);
     if (!this.store.project(projectId)) throw new RpcError('Project was deleted', 'not_found');
-    if (file.size > 512000)
-      throw new RpcError(
-        'File is too large to preview. Open the copy in the project directory.',
-        'invalid',
-      );
-    if (isUtf8(bytes) && !bytes.includes(0)) return { content: bytes.toString('utf8') };
-    throw new RpcError('Only UTF-8 text files can be previewed.', 'invalid');
+    if (file.size <= 512000 && isUtf8(bytes) && !bytes.includes(0))
+      return { content: bytes.toString('utf8') };
+    return this.queue(projectId, async () => {
+      if (!this.store.project(projectId)) throw new RpcError('Project was deleted', 'not_found');
+      const path = await this.files.restoreReference(projectId, file, bytes);
+      if (!this.store.project(projectId)) throw new RpcError('Project was deleted', 'not_found');
+      return { path, reason: file.size > 512000 ? ('large' as const) : ('binary' as const) };
+    });
   }
 
   markRemoved(id: string) {

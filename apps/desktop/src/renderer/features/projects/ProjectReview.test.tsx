@@ -121,6 +121,40 @@ async function open(handlers: Parameters<typeof installBridge>[0] = {}, decision
 }
 
 describe('Project review', () => {
+  it('shows the reviewed version in a link-only decision after the design changes', async () => {
+    const reviewed = { ...section, title: 'Earlier specification', body: 'Previously required' };
+    const current = { ...next, title: 'New specification', history: [reviewed] };
+    const original = { ...before, sections: [], phases: [] };
+    const decision: ProjectDecision = {
+      ...pending,
+      status: 'accepted',
+      before: original,
+      after: { ...original, links: [link] },
+      dependencyRevisions: { schema: 1 },
+      proposal: { ...pending.proposal, plan: [], sections: [] },
+    };
+    const { user } = show({
+      'projects.get': () =>
+        projectView({
+          steps: [step],
+          design: { ...before, sections: [current], decisions: [decision], files: [] },
+        }),
+    });
+    await user.click(await screen.findByRole('tab', { name: 'Decisions' }));
+    await user.click(screen.getByText('Design · Earlier specification · v1'));
+    expect(screen.getByText('Previously required')).toBeVisible();
+  });
+
+  it('reveals the saved reference when preview is unavailable', async () => {
+    const path = '/state/current/references/sketch-v1';
+    const { user } = show({ 'projects.file': () => ({ reason: 'binary', path }) });
+    const reveal = vi.spyOn(window.sessionhub!, 'openPath');
+    const plan = within(await screen.findByRole('region', { name: 'Plan' }));
+    await user.click(plan.getByRole('button', { name: /draft.md/ }));
+    await user.click(await screen.findByRole('button', { name: 'Show in folder' }));
+    expect(reveal).toHaveBeenCalledWith(path);
+  });
+
   it('links only the current decision from the plan and keeps its predecessor in history', async () => {
     const original: ProjectDecision = { ...pending, status: 'accepted' };
     const replacement: ProjectDecision = {

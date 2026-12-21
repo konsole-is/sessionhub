@@ -395,7 +395,7 @@ export interface Methods {
   };
   'projects.file': {
     params: { projectId: string; fileId: string; version: number };
-    result: { content: string };
+    result: { content: string } | { reason: 'large' | 'binary'; path: string };
   };
   'projects.share': {
     params: { projectId: string; path: string; fileId?: string; expectedVersion?: number };

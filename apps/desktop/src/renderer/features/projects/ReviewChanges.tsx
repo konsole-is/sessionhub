@@ -64,6 +64,28 @@ function LinkChanges({
       {links.sectionIds.map((id) => {
         const changed = revision.after.sections.find((s) => s.id === id);
         const section = changed ?? design.sections.find((s) => s.id === id);
+        const pinned = revision.dependencyRevisions?.[id];
+        if (!changed && pinned && section?.revision !== pinned) {
+          const reviewed = section?.history.find((item) => item.revision === pinned);
+          if (!reviewed)
+            return (
+              <span key={id}>
+                Design · {id} · v{pinned} unavailable
+              </span>
+            );
+          return (
+            <details key={id}>
+              <summary className={styles.link}>
+                Design · {reviewed.title} · v{pinned}
+              </summary>
+              <DesignMarkdown text={reviewed.body} />
+              {reviewed.notes && <DesignMarkdown text={reviewed.notes} />}
+              <button type="button" className={styles.link} onClick={() => context.openSection(id)}>
+                Open current design
+              </button>
+            </details>
+          );
+        }
         return (
           <button
             type="button"
