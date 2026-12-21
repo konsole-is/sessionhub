@@ -1188,6 +1188,14 @@ describe('AutoFix', () => {
       expect(waiting.find((entry) => entry.threadId === 'T_a')?.question).toBeDefined();
     });
 
+    it('is not sent for a question from before sessionhub recorded who asked', async () => {
+      const { reply, waits, reviews, store } = await asked();
+      store.setHostQuestion(KEY, 'T_a', 'A metric, or log only?', Date.now());
+      await reply([own('C_1', 'Log only.')]);
+      expect(reviews.autoFixDue().size).toBe(0);
+      expect(waits()).toBe(true);
+    });
+
     it('is not a comment from before the question', async () => {
       const { reply, waits, reviews } = await asked();
       await reply([own('C_1', 'Good catch.', Date.now() - 60_000)]);

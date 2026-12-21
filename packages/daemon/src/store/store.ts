@@ -63,8 +63,7 @@ export interface HostFix {
 /** A question of a session that a reply of the owner on the code host can answer. */
 export interface AnswerableQuestion {
   text: string;
-  /** The session that asked, or null for a question from before sessionhub recorded it. */
-  sessionId: string | null;
+  sessionId: string;
   /** The id of the private message that the session asked about, negative, or null. */
   privateId: number | null;
   /** The time of the first question that the owner did not answer yet. */
@@ -1072,19 +1071,19 @@ export class Store {
       .run(at, key, ref);
   }
 
-  /** The open and closed questions of the sessions, by item key and then by ref. */
+  /** The open and closed questions whose asker is known, by item key and then by ref. */
   answerableQuestions(): Map<string, Map<string, AnswerableQuestion>> {
     const questions = new Map<string, Map<string, AnswerableQuestion>>();
-    for (const row of this.db.prepare('SELECT * FROM host_questions').all() as Row[]) {
+    // A question from before the column can be private, so its answer must not start a fix.
+    for (const row of this.db
+      .prepare('SELECT * FROM host_questions WHERE session_id IS NOT NULL')
+      .all() as Row[]) {
       const key = row.key as string;
       const item = questions.get(key) ?? new Map<string, AnswerableQuestion>();
       item.set(row.ref as string, {
         text: row.question as string,
-        sessionId: str(row.session_id),
-        privateId:
-          (row.comment_id as number | null) !== null && (row.comment_id as number) < 0
-            ? (row.comment_id as number)
-            : null,
+        sessionId: row.session_id as string,
+        privateId: (row.comment_id as number) < 0 ? (row.comment_id as number) : null,
         from: (row.answers_from ?? row.asked_at) as number,
         closedAt: (row.closed_at as number | null) ?? null,
       });

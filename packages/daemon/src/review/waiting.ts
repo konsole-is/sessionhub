@@ -63,7 +63,7 @@ export interface DueEntry extends WaitingEntry {
   answer?: {
     question: string;
     text: string;
-    sessionId: string | null;
+    sessionId: string;
     /** The private message that the question is about, by its negative id. */
     privateId: number | null;
   };
