@@ -142,7 +142,7 @@ async function directoryMode(dir: string, mode: number) {
   }
 }
 
-async function inExport(path: string, run: (dir: string) => Promise<void>): Promise<void> {
+async function inExport(path: string, run: (dir: string) => Promise<unknown>): Promise<void> {
   await ensure(path);
   await inDirectory(path, async (dir) => {
     await directoryMode(dir, 0o700);
@@ -199,16 +199,29 @@ async function sourceBytes(path: string, roots: string[] | null): Promise<Buffer
   }
 }
 
-async function replace(staging: string, target: string, bytes: Buffer): Promise<void> {
-  const current = await entry(target);
+async function verifiedStamp(path: string, bytes: Buffer) {
+  const before = await lstat(path, { bigint: true });
   if (
-    current?.isFile() &&
-    current.nlink === 1 &&
-    current.size === bytes.length &&
-    (process.platform === 'win32' ? !(current.mode & 0o222) : (current.mode & 0o777) === 0o400)
-  ) {
-    const previous = await readRegularFileAsync(target, bytes.length);
-    if (previous && !previous.truncated && previous.bytes.equals(bytes)) return;
+    !before.isFile() ||
+    before.nlink !== 1n ||
+    before.size !== BigInt(bytes.length) ||
+    (process.platform === 'win32'
+      ? (before.mode & 0o222n) !== 0n
+      : (before.mode & 0o777n) !== 0o400n)
+  )
+    return;
+  const data = await readRegularFileAsync(path, bytes.length);
+  if (!data || data.truncated || !data.bytes.equals(bytes)) return;
+  const verified = stamp(before);
+  if (stamp(await lstat(path, { bigint: true })) !== verified)
+    throw new Error('Project file changed during verification.');
+  return verified;
+}
+
+async function replace(staging: string, target: string, bytes: Buffer) {
+  if (await entry(target)) {
+    const current = await verifiedStamp(target, bytes);
+    if (current) return current;
   }
   const temp = join(staging, `.${randomUUID()}.tmp`);
   checkDirectory.getStore()?.();
@@ -225,6 +238,9 @@ async function replace(staging: string, target: string, bytes: Buffer): Promise<
     if (!verified || verified.truncated || !verified.bytes.equals(bytes))
       throw new Error('Could not verify the saved project file.');
     await move(temp, target);
+    const saved = await verifiedStamp(target, bytes);
+    if (!saved) throw new Error('Project file changed during verification.');
+    return saved;
   } catch (error) {
     await discard(temp);
     throw error;
@@ -394,8 +410,7 @@ export class ProjectFiles {
           if (!exportsInCurrent.has(name)) await setAside(current, name);
         const writeDocument = async (name: string, text: string) => {
           const path = join(current, name);
-          await replace(blobs, path, Buffer.from(text));
-          stamps.set(name, stamp(await lstat(path, { bigint: true })));
+          stamps.set(name, await replace(blobs, path, Buffer.from(text)));
         };
         for (const [name, text] of Object.entries(documents(view, design)))
           await writeDocument(name, text);
@@ -420,11 +435,8 @@ export class ProjectFiles {
           for (const file of this.batch(projectId, design.files)) {
             const path = join(refs, reference(file));
             try {
-              await replace(blobs, path, await readBlob(blobs, file));
-              const info = await lstat(path, { bigint: true });
-              if (!info.isFile() || info.nlink !== 1n || info.size !== BigInt(file.size))
-                throw new Error('Project reference changed during verification.');
-              verified.set(reference(file), { digest: file.digest, stamp: stamp(info) });
+              const copy = await replace(blobs, path, await readBlob(blobs, file));
+              verified.set(reference(file), { digest: file.digest, stamp: copy });
             } catch (error) {
               verified.delete(reference(file));
               failure ??= error;

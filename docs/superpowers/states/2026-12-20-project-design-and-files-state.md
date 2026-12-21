@@ -58,6 +58,8 @@ Round twelve reviewed `ffd15ad6`. Four fixes cover Markdown indentation in outco
 
 Round thirteen reviewed `d468d656`. Three fixes cover changes to exported documents between repairs, agent startup failure on the first discussion question and listing the latest shared file while keeping older links pinned. No declines.
 
+Round fourteen reviewed `4bfa725d`. Two fixes cover a discussion process that dies after launch with its shell still open and a file changed while the daemon verifies its contents. No declines. Both comment flags relative to the original review base were introduced on main in #339 and #341. Both files are identical to the target branch.
+
 ## Pending snapshot
 
-The branch includes main through `0ea211f2` (#338). Continue independent local review against `0ea211f2efcb6f1869abc02ef35991b254c742ff`. Open a single PR to main after a clean round. GitHub requests Copilot automatically on push. Use Sessionhub for CI and review delivery. Finish the Copilot loop on the final head and merge once review and checks are clean.
+The branch includes main through `21c2917e` (#342). Continue independent local review against `21c2917e95b5accf0b65437e7033f9c9c15bb3e5`. Open a single PR to main after a clean round. GitHub requests Copilot automatically on push. Use Sessionhub for CI and review delivery. Finish the Copilot loop on the final head and merge once review and checks are clean.

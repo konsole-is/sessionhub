@@ -257,6 +257,25 @@ describe('decision questions', () => {
     service.review(id, { ...comment, text: '@agent what about new caches?' });
     await service.discussions.stop();
     expect(deliverToAgent).toHaveBeenCalledTimes(3);
-    store.db.close();
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      service.discussionEnded('private');
+      const last = service.review(id, { ...comment, text: '@agent any risks?' })!.comments.at(-1)!;
+      await vi.waitFor(() => expect(deliverToAgent).toHaveBeenCalledTimes(4));
+      agentRunning.mockReturnValue(false);
+      await vi.advanceTimersByTimeAsync(30_000);
+      const status = () =>
+        service.get(id).design!.decisions[0]!.comments.find((c) => c.id === last.id)?.agentStatus;
+      expect(status()).toBe('failed');
+      expect(store.getSession('private')?.state).toBe('idle');
+      service.review(id, { kind: 'retry', decisionId: decision.id, commentId: last.id });
+      await service.discussions.stop();
+      expect(reopen).toHaveBeenCalledTimes(2);
+      expect(status()).toBe('pending');
+    } finally {
+      await service.stop();
+      vi.useRealTimers();
+      store.db.close();
+    }
   });
 });

@@ -51,7 +51,12 @@ export class DiscussionAgent {
   private readonly sessions: SessionService;
   private readonly fail: (projectId: string, decisionId: string, commentId: string) => void;
   private readonly jobs = new Map<string, Promise<void>>();
-  private readonly active = new Map<string, string>();
+  private readonly active = new Map<
+    string,
+    { id: string; sessionId?: string; missing?: boolean }
+  >();
+  private timer?: NodeJS.Timeout;
+  private checking?: Promise<void>;
   constructor(
     store: Store,
     sessions: SessionService,
@@ -62,7 +67,7 @@ export class DiscussionAgent {
     this.fail = fail;
   }
   activeQuestion(projectId: string, decisionId: string) {
-    return this.active.get(projectId + '/' + decisionId);
+    return this.active.get(projectId + '/' + decisionId)?.id;
   }
   answered(sessionId: string, questionId: string) {
     if (this.sessions.tracksTurns(sessionId)) return;
@@ -78,7 +83,7 @@ export class DiscussionAgent {
     if (!discussion) return;
     const { projectId, decisionId } = discussion;
     const key = projectId + '/' + decisionId;
-    const questionId = this.active.get(key);
+    const questionId = this.active.get(key)?.id;
     if (!questionId) return;
     this.active.delete(key);
     const decision = this.store
@@ -102,16 +107,51 @@ export class DiscussionAgent {
     if (!row) return;
     return { projectId: String(row.project_id), decisionId: String(row.decision_id) };
   }
+  private async checkAgents() {
+    const running = [...this.active.entries()].filter(([, turn]) => turn.sessionId);
+    if (!running.length) return;
+    await this.sessions.refreshAgents();
+    for (const [key, turn] of running) {
+      if (this.active.get(key) !== turn || !turn.sessionId) continue;
+      const missing = !this.sessions.agentProcessRunning(turn.sessionId);
+      if (missing && turn.missing) this.end(turn.sessionId, true);
+      turn.missing = missing;
+    }
+  }
+
+  private watch() {
+    if (this.timer) return;
+    this.timer = setInterval(() => {
+      if (!this.active.size) {
+        clearInterval(this.timer);
+        delete this.timer;
+      } else if (!this.checking) {
+        this.checking = this.checkAgents()
+          .catch(() => {})
+          .finally(() => {
+            delete this.checking;
+          });
+      }
+    }, 5000);
+    this.timer.unref();
+  }
+
   async stop() {
-    await Promise.allSettled(this.jobs.values());
+    clearInterval(this.timer);
+    delete this.timer;
+    await Promise.allSettled([...this.jobs.values(), this.checking]);
   }
   ask(projectId: string, decision: ProjectDecision, question: DecisionComment) {
     const key = projectId + '/' + decision.id;
     if (this.active.has(key)) return;
-    this.active.set(key, question.id);
-    const run = async () => this.send(projectId, decision, question);
+    const turn: { id: string; sessionId?: string } = { id: question.id };
+    this.active.set(key, turn);
+    this.watch();
+    const run = async () => {
+      turn.sessionId = await this.send(projectId, decision, question);
+    };
     const job = (this.jobs.get(key) ?? Promise.resolve()).then(run).catch(() => {
-      if (this.active.get(key) !== question.id) return;
+      if (this.active.get(key) !== turn) return;
       this.active.delete(key);
       const current = this.store
         .projectDesign(projectId)
@@ -190,7 +230,7 @@ export class DiscussionAgent {
         ready: current,
       });
       if (!sent) throw new RpcError('Discussion session unavailable', 'unavailable');
-      return;
+      return session.id;
     }
     const cwd =
       this.store
@@ -210,5 +250,6 @@ export class DiscussionAgent {
       },
     );
     if (current()) await waitForAgent(created.id);
+    return created.id;
   }
 }

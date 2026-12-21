@@ -17,7 +17,8 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { emptyProjectDesign, type ProjectDecision, type ProjectView } from '@sessionhub/protocol';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as regular from '../fs/regular-file.ts';
 import { windowsLacks } from '../../../../test/platform.ts';
 import { ProjectFiles } from './project-files.ts';
 
@@ -356,6 +357,38 @@ describe('ProjectFiles', () => {
       await files.sync('p', view, design);
       expect(files.searchDirectory('p')).toBe(current);
       expect(readFileSync(path)).toEqual(original);
+    },
+  );
+
+  it.each(['design.md', 'sketch-v1'])(
+    'does not trust %s swapped during verification',
+    async (name) => {
+      const design = emptyProjectDesign();
+      design.files.push(await share());
+      await files.sync('p', view, design);
+      const read = regular.readRegularFileAsync;
+      let swapped = false;
+      const spy = vi
+        .spyOn(regular, 'readRegularFileAsync')
+        .mockImplementation(async (path, limit, options) => {
+          const file = await read(path, limit, options);
+          if (!swapped && path.endsWith(name) && file) {
+            swapped = true;
+            chmodSync(path, 0o600);
+            writeFileSync(path, Buffer.alloc(file.bytes.length, 65));
+            chmodSync(path, 0o400);
+          }
+          return file;
+        });
+      try {
+        await expect(files.sync('p', view, design)).rejects.toThrow(/changed/);
+        expect(swapped).toBe(true);
+        expect(files.searchDirectory('p')).toBeUndefined();
+        expect(await files.sync('p', view, design)).toBe(true);
+        expect(files.searchDirectory('p')).toBe(current);
+      } finally {
+        spy.mockRestore();
+      }
     },
   );
 
