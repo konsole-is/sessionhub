@@ -223,6 +223,41 @@ describe('sessions in a project', () => {
     expect(daemon.projects.get(project.id).repositories).toEqual([{ name: 'widgets', path: repo }]);
   });
 
+  it('keeps the submodule checkout when a linked worktree joins its project', async () => {
+    const { checkout, cwd } = submodule();
+    const linked = join(realpathSync(home), 'linked');
+    execFileSync('git', ['worktree', 'add', '-q', '--detach', linked], { cwd: checkout });
+    const project = daemon.projects.create({ name: 'Export' });
+    await client.request('sessions.create', { cwd, projectId: project.id });
+    await waitFor(() => kinds(project.id).includes('repository.added'));
+    const session = await client.request('sessions.create', { cwd: linked, projectId: project.id });
+    await waitFor(
+      () => daemon.sessions.list().find((s) => s.id === session.id)?.repository !== undefined,
+    );
+    expect(daemon.projects.get(project.id).repositories).toEqual([
+      { name: 'gadgets', path: checkout },
+    ]);
+    expect((await listed(session.id)).repository).toEqual({ name: 'gadgets', worktree: 'linked' });
+  });
+
+  it('keeps a real checkout when a submodule points to its .git directory', async () => {
+    const other = join(realpathSync(home), 'other');
+    gitRepo(other);
+    const cwd = join(repo, 'alias');
+    mkdirSync(cwd);
+    writeFileSync(join(cwd, '.git'), `gitdir: ${join(other, '.git')}\n`);
+    execFileSync('git', ['add', 'alias'], { cwd: repo, stdio: 'ignore' });
+    const project = daemon.projects.create({ name: 'Export' });
+    await client.request('sessions.create', { cwd: other, projectId: project.id });
+    await waitFor(() => kinds(project.id).includes('repository.added'));
+    await client.request('sessions.create', { cwd, projectId: project.id });
+    await waitFor(() => daemon.sessions.list().every((s) => s.repository !== undefined));
+    expect(daemon.projects.get(project.id).repositories).toEqual([
+      { name: 'other', path: other },
+      { name: 'alias', path: cwd },
+    ]);
+  });
+
   it('adds the checkout, not its git folder, for a checkout whose git folder is elsewhere', async () => {
     const checkout = join(realpathSync(home), 'gadgets');
     mkdirSync(checkout);

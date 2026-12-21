@@ -1131,8 +1131,8 @@ export class SessionService {
   }
 
   /**
-   * Session starts in a submodule stay in place like those in a linked worktree, even
-   * when the settings call for a new worktree in a main checkout.
+   * Sessions in a submodule with an external git folder stay in place like those in
+   * a linked worktree, even when main checkouts start sessions in new worktrees.
    */
   private async repositoryOf(
     folder: string,
