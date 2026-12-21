@@ -121,6 +121,34 @@ async function open(handlers: Parameters<typeof installBridge>[0] = {}, decision
 }
 
 describe('Project review', () => {
+  it('labels earlier comments with their original step and allows comments on phase edits', async () => {
+    const phase = { ...before.phases[0]!, title: 'Delivery' };
+    const latest: ProjectDecision = {
+      ...pending,
+      revision: 2,
+      history: [pending],
+      proposal: { ...pending.proposal, phases: [phase] },
+      after: { ...pending.after, phases: [phase], steps: [{ ...step, title: 'Write the guide' }] },
+      comments: [{ ...pending.comments[0]!, editId: 'a' }],
+    };
+    const { user, request } = await open({ 'projects.review': () => null }, latest);
+    const thread = within(screen.getByRole('log', { name: 'Shared comments' }));
+    expect(thread.getByText(/Document both items/)).toBeVisible();
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Comment on' }), 'p');
+    await user.type(screen.getByRole('textbox', { name: 'Discussion comment' }), 'Keep the name');
+    await user.click(button('Comment'));
+    expect(request).toHaveBeenCalledWith('projects.review', {
+      projectId: 'p1',
+      command: {
+        kind: 'comment',
+        decisionId: '003',
+        revision: 2,
+        text: 'Keep the name',
+        editId: 'p',
+      },
+    });
+  });
+
   it('shows the reviewed version in a link-only decision after the design changes', async () => {
     const reviewed = { ...section, title: 'Earlier specification', body: 'Previously required' };
     const current = { ...next, title: 'New specification', history: [reviewed] };

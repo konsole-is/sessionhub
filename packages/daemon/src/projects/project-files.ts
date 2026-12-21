@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { constants, lstatSync, renameSync, unlinkSync, rmdirSync, mkdirSync } from 'node:fs';
 import { chmod, lstat, mkdir, open, readdir, rename, rmdir, unlink } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path';
 import {
@@ -49,10 +50,25 @@ async function entry(path: string) {
   }
 }
 
+const checkDirectory = new AsyncLocalStorage<() => void>();
+
 // On Linux an open directory pins the parent even if a link replaces its name mid-copy.
 async function inDirectory<T>(path: string, run: (dir: string) => Promise<T>): Promise<T> {
-  if (!(await lstat(path)).isDirectory()) throw new Error('Unsafe project file directory.');
-  if (process.platform !== 'linux') return run(path);
+  const initial = await lstat(path);
+  if (!initial.isDirectory()) throw new Error('Unsafe project file directory.');
+  if (process.platform !== 'linux') {
+    const parent = checkDirectory.getStore();
+    const check = () => {
+      parent?.();
+      const now = lstatSync(path);
+      if (!now.isDirectory() || now.dev !== initial.dev || now.ino !== initial.ino)
+        throw new Error('Project file directory changed.');
+    };
+    check();
+    const result = await checkDirectory.run(check, run, path);
+    check();
+    return result;
+  }
   const handle = await open(path, constants.O_DIRECTORY | constants.O_NOFOLLOW);
   try {
     return await run(`/proc/self/fd/${handle.fd}`);
@@ -63,20 +79,53 @@ async function inDirectory<T>(path: string, run: (dir: string) => Promise<T>): P
 
 async function ensure(path: string): Promise<void> {
   try {
-    await mkdir(path, { mode: 0o700 });
+    const check = checkDirectory.getStore();
+    if (check) {
+      check();
+      mkdirSync(path, { mode: 0o700 });
+    } else await mkdir(path, { mode: 0o700 });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+  }
+}
+
+async function move(from: string, to: string) {
+  const check = checkDirectory.getStore();
+  if (!check) return rename(from, to);
+  check();
+  renameSync(from, to);
+}
+
+async function discard(path: string, directory = false) {
+  const check = checkDirectory.getStore();
+  if (!check) return directory ? rmdir(path) : unlink(path);
+  check();
+  if (directory) rmdirSync(path);
+  else unlinkSync(path);
+}
+
+async function directoryMode(dir: string, mode: number) {
+  if (process.platform === 'win32') return;
+  const check = checkDirectory.getStore();
+  if (!check) return chmod(dir, mode);
+  check();
+  const handle = await open(dir, constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try {
+    check();
+    await handle.chmod(mode);
+  } finally {
+    await handle.close();
   }
 }
 
 async function inExport(path: string, run: (dir: string) => Promise<void>): Promise<void> {
   await ensure(path);
   await inDirectory(path, async (dir) => {
-    if (process.platform !== 'win32') await chmod(dir, 0o700);
+    await directoryMode(dir, 0o700);
     try {
       await run(dir);
     } finally {
-      if (process.platform !== 'win32') await chmod(dir, 0o500);
+      await directoryMode(dir, 0o500);
     }
   });
 }
@@ -138,6 +187,7 @@ async function replace(staging: string, target: string, bytes: Buffer): Promise<
     if (previous && !previous.truncated && previous.bytes.equals(bytes)) return;
   }
   const temp = join(staging, `.${randomUUID()}.tmp`);
+  checkDirectory.getStore()?.();
   const handle = await open(temp, 'wx', 0o600);
   try {
     try {
@@ -150,9 +200,9 @@ async function replace(staging: string, target: string, bytes: Buffer): Promise<
     const verified = await readRegularFileAsync(temp, bytes.length);
     if (!verified || verified.truncated || !verified.bytes.equals(bytes))
       throw new Error('Could not verify the saved project file.');
-    await rename(temp, target);
+    await move(temp, target);
   } catch (error) {
-    await unlink(temp);
+    await discard(temp);
     throw error;
   }
 }
@@ -176,12 +226,12 @@ async function readBlob(dir: string, file: ProjectFile): Promise<Buffer> {
 async function erase(path: string): Promise<void> {
   const info = await entry(path);
   if (!info) return;
-  if (!info.isDirectory()) return unlink(path);
+  if (!info.isDirectory()) return discard(path);
   await inDirectory(path, async (dir) => {
-    if (process.platform !== 'win32') await chmod(dir, 0o700);
+    await directoryMode(dir, 0o700);
     for (const name of await readdir(dir)) await erase(join(dir, name));
   });
-  await rmdir(path);
+  await discard(path, true);
 }
 
 /** Serialize mutations per project, including publication in the project log. */
@@ -257,7 +307,7 @@ export class ProjectFiles {
     try {
       await this.storage(projectId, false, async (_, dir) => {
         for (const name of await readdir(dir)) {
-          if (!kept.has(name)) await unlink(join(dir, name));
+          if (!kept.has(name)) await discard(join(dir, name));
         }
       });
     } catch (error) {
@@ -303,7 +353,7 @@ export class ProjectFiles {
               verified.delete(blob(file));
               failure ??= error;
               if (error instanceof RpcError && error.code === 'unavailable' && (await entry(path)))
-                await unlink(path);
+                await discard(path);
             }
           }
         });
@@ -331,7 +381,7 @@ export class ProjectFiles {
     await inDirectory(this.root, async (dir) => {
       const path = join(dir, id);
       const detached = join(dir, '.removing-' + safeId(token));
-      if (await entry(path)) await rename(path, detached);
+      if (await entry(path)) await move(path, detached);
       await erase(detached);
     });
   }

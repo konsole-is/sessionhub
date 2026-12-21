@@ -44,6 +44,8 @@ Round five reviewed `483cacab`. Six fixes cover decision scope across unrelated 
 
 Round six reviewed `096be1c3`. Four fixes cover correction IDs used as dependencies, links from changed phases to their decisions, missing discussion workspaces and retry delays when a repair batch skips a missing reference. No declines.
 
+Round seven reviewed `1b3662ad`. Four fixes cover correction scope, removed link history, historical comment targets and directory swaps during repair. No declines.
+
 ## Pending snapshot
 
 The branch includes main through `0ea211f2` (#338). Continue independent local review against `0ea211f2efcb6f1869abc02ef35991b254c742ff`. Open a single PR to main after a clean round. GitHub requests Copilot automatically on push. Use Sessionhub for CI and review delivery. Finish the Copilot loop on the final head and merge once review and checks are clean.

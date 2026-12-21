@@ -28,6 +28,9 @@ export function Discussion({
 }) {
   const shown = revision.revision;
   const targets = commentTargets(revision);
+  const byRevision = new Map(
+    [...decision.history, decision].map((item) => [item.revision, commentTargets(item)]),
+  );
   const reference = draft.editId ? { editId: draft.editId } : {};
   const input = useRef<HTMLTextAreaElement>(null);
   const client = useQueryClient();
@@ -58,7 +61,8 @@ export function Discussion({
               {comment.outcome} · {new Date(comment.at).toLocaleString()} · Revision{' '}
               {comment.revision}
               {comment.revision !== decision.revision && ' (earlier revision)'}
-              {comment.editId && ' · ' + (targets.get(comment.editId) ?? comment.editId)}
+              {comment.editId &&
+                ' · ' + (byRevision.get(comment.revision)?.get(comment.editId) ?? comment.editId)}
             </div>
             <DesignMarkdown text={comment.text} />
             {comment.agentStatus === 'pending' && <p role="status">Your agent is answering…</p>}
@@ -179,5 +183,12 @@ function commentTargets(revision: DecisionRevision) {
     const step = steps.find((item) => item.id === id);
     if (step) targets.set(id, step.title);
   }
+  const prior = new Map(revision.before.phases.map((phase) => [phase.id, phase]));
+  for (const phase of revision.after.phases) {
+    if (JSON.stringify(prior.get(phase.id)) !== JSON.stringify(phase))
+      targets.set(phase.id, phase.title);
+    prior.delete(phase.id);
+  }
+  for (const phase of prior.values()) targets.set(phase.id, phase.title);
   return targets;
 }

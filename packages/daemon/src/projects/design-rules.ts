@@ -245,14 +245,16 @@ function reviewedDependencies(
   before: ReviewSnapshot,
   after: ReviewSnapshot,
 ): Record<string, number> {
-  const added = new Set<string>();
+  const changed = new Set<string>();
   const replaced = new Map(
     design.decisions
       .filter((d) => d.status === 'accepted' && d.proposal.replaces)
       .map((d) => [d.proposal.replaces, d.id]),
   );
   function collect(links: DesignLinks, previous?: DesignLinks) {
-    for (const id of links.sectionIds) if (!previous?.sectionIds.includes(id)) added.add(id);
+    for (const id of links.sectionIds) if (!previous?.sectionIds.includes(id)) changed.add(id);
+    for (const id of previous?.sectionIds ?? [])
+      if (!links.sectionIds.includes(id)) changed.add(id);
     for (const id of links.decisionIds) {
       if (previous?.decisionIds.includes(id)) continue;
       const successor = replaced.get(id);
@@ -266,16 +268,24 @@ function reviewedDependencies(
   const priorLinks = new Map(before.links.map((link) => [link.stepId, link.links]));
   for (const { stepId, links } of after.links) {
     collect(links, priorLinks.get(stepId));
+    priorLinks.delete(stepId);
   }
+  for (const links of priorLinks.values()) for (const id of links.sectionIds) changed.add(id);
   for (const phase of after.phases) {
     const previous = before.phases.find((p) => p.id === phase.id);
     const members = new Set(previous?.stepIds);
     const gainedStep = phase.stepIds.some((id) => !members.has(id));
-    collect(phase.links, gainedStep ? undefined : previous?.links);
+    collect(phase.links, previous?.links);
+    if (gainedStep) collect(phase.links);
+  }
+  for (const phase of before.phases) {
+    const next = after.phases.find((p) => p.id === phase.id);
+    if (!next || phase.stepIds.some((id) => !next.stepIds.includes(id)))
+      for (const id of phase.links.sectionIds) changed.add(id);
   }
   return Object.fromEntries(
     design.sections
-      .filter((section) => added.has(section.id))
+      .filter((section) => changed.has(section.id))
       .map(({ id, revision }) => [id, revision]),
   );
 }
@@ -465,6 +475,7 @@ export function applyDesignCommand(
             title: `Correct ${command.section.title}`,
             reason: command.reason,
             amends: command.decisionId,
+            ...(prior?.proposal.global && { global: true }),
             sections: [command.section],
             plan: [],
             links: [],

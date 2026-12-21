@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -340,6 +341,31 @@ describe('ProjectFiles', () => {
       expect(readFileSync(copy, 'utf8')).toBe('abc');
     },
   );
+
+  it('refuses a directory swapped while the export is being prepared without Linux descriptors', async () => {
+    const platform = process.platform;
+    const outside = join(workspace, 'plan.md');
+    writeFileSync(outside, 'private');
+    const swapped = {
+      ...view,
+      project: {
+        ...view.project,
+        get name() {
+          renameSync(current, current + '-old');
+          symlinkSync(workspace, current, 'junction');
+          return 'Changed';
+        },
+      },
+    };
+    try {
+      if (platform === 'linux') Object.defineProperty(process, 'platform', { value: 'darwin' });
+      await expect(files.sync('p', swapped, emptyProjectDesign())).rejects.toThrow();
+      expect(readFileSync(outside, 'utf8')).toBe('private');
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+      chmodSync(workspace, 0o700);
+    }
+  });
 
   it('never writes or deletes through a substituted directory', async () => {
     const file = await share();

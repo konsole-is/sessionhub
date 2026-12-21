@@ -429,6 +429,34 @@ describe('review', () => {
     ).toThrow(/correction 002.*decision 001/i);
   });
 
+  it('delivers corrections to everyone covered by the original project-wide choice', () => {
+    const { design, proposal } = pending({ global: true });
+    const accepted = applyDesignCommand(view, design, accept, owner).design;
+    const draft = applyDesignCommand(
+      view,
+      accepted,
+      {
+        kind: 'correct',
+        decisionId: '001',
+        reason: 'Correct example',
+        section: { ...proposal.sections[0]!, baseRevision: 2, body: 'Only Manual' },
+      },
+      author,
+    );
+    const result = applyDesignCommand(view, draft.design, { ...accept, decisionId: '002' }, owner);
+    expect(draft.design.decisions[1]?.affected).toContain('planning');
+    expect(result.alerts.planning?.sections).toMatchObject([{ after: { body: 'Only Manual' } }]);
+  });
+
+  it('retains the revision shown when removing a section link', () => {
+    const { design, apiId } = pending({
+      sections: [],
+      links: [{ stepId: '2', reason: 'No longer needed', links: links() }],
+    });
+    const approved = applyDesignCommand(view, design, accept, owner);
+    expect(approved.design.decisions[0]?.dependencyRevisions?.[apiId]).toBe(1);
+  });
+
   it('alerts all sessions on a shared principle and includes each edit only once', () => {
     const { proposal } = published();
     const { design } = pending({ sections: [{ ...proposal.sections[0]!, global: true }] });
