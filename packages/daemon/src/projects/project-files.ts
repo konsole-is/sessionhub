@@ -24,6 +24,13 @@ import { readRegularFileAsync } from '../fs/regular-file.ts';
 
 const LIMIT = 16 * 1024 * 1024;
 const FILES_PER_PASS = 32;
+const exportsInCurrent = new Set([
+  'plan.md',
+  'design.md',
+  'decisions.md',
+  'index.json',
+  'references',
+]);
 
 function safeId(id: string): string {
   if (typeof id !== 'string' || !/^[\w-]{1,120}$/.test(id))
@@ -247,7 +254,7 @@ async function erase(path: string): Promise<void> {
 export class ProjectFiles {
   private readonly root: string;
   private readonly cursor = new Map<string, number>();
-  private readonly verified = new Map<string, Set<string>>();
+  private readonly verified = new Map<string, Map<string, string>>();
 
   constructor(stateDir: string) {
     this.root = join(stateDir, 'project-files');
@@ -263,9 +270,17 @@ export class ProjectFiles {
       const references = join(path, 'references');
       for (const dir of [this.root, dirname(path), path, references])
         if (!lstatSync(dir).isDirectory()) return;
-      for (const item of readdirSync(references, { withFileTypes: true }))
-        if (!item.isFile()) return;
-      for (const name of ['plan.md', 'design.md', 'decisions.md', 'index.json']) {
+      const verified = this.verified.get(projectId);
+      if (!verified || readdirSync(path).some((name) => !exportsInCurrent.has(name))) return;
+      const entries = readdirSync(references);
+      if (entries.length !== verified.size) return;
+      for (const name of entries) {
+        if (!verified.has(name)) return;
+        const info = lstatSync(join(references, name));
+        if (!info.isFile() || info.nlink !== 1) return;
+      }
+      for (const name of exportsInCurrent) {
+        if (name === 'references') continue;
         const info = lstatSync(join(path, name));
         if (!info.isFile() || info.nlink !== 1) return;
       }
@@ -354,30 +369,39 @@ export class ProjectFiles {
 
   /** Returns false while any published reference still awaits verification. */
   async sync(projectId: string, view: ProjectView, design: ProjectDesign): Promise<boolean> {
+    let remaining = FILES_PER_PASS;
     await this.storage(projectId, true, (project, blobs) =>
       inExport(join(project, 'current'), async (current) => {
+        const setAside = async (dir: string, name: string) => {
+          if (remaining-- <= 0) return;
+          const saved = join(project, 'recovered-' + randomUUID());
+          await ensure(saved);
+          await inDirectory(saved, (destination) => move(join(dir, name), join(destination, name)));
+        };
+        for (const name of await readdir(current))
+          if (!exportsInCurrent.has(name)) await setAside(current, name);
         for (const [name, text] of Object.entries(documents(view, design))) {
           await replace(blobs, join(current, name), Buffer.from(text));
         }
-        const verified = this.verified.get(projectId) ?? new Set<string>();
+        const verified = this.verified.get(projectId) ?? new Map<string, string>();
         this.verified.set(projectId, verified);
         let failure: unknown;
         await inExport(join(current, 'references'), async (refs) => {
-          if (verified.size && design.files.length > FILES_PER_PASS) {
-            const entries = await readdir(refs, { withFileTypes: true });
-            const present = new Set(
-              entries.filter((item) => item.isFile()).map((item) => item.name),
-            );
-            for (const file of design.files)
-              if (!present.has(reference(file))) verified.delete(blob(file));
+          const expected = new Set(design.files.map(reference));
+          const entries = await readdir(refs, { withFileTypes: true });
+          const present = new Set<string>();
+          for (const item of entries) {
+            if (!expected.has(item.name)) await setAside(refs, item.name);
+            else if (item.isFile()) present.add(item.name);
           }
+          for (const name of verified.keys()) if (!present.has(name)) verified.delete(name);
           for (const file of this.batch(projectId, design.files)) {
             const path = join(refs, reference(file));
             try {
               await replace(blobs, path, await readBlob(blobs, file));
-              verified.add(blob(file));
+              verified.set(reference(file), file.digest);
             } catch (error) {
-              verified.delete(blob(file));
+              verified.delete(reference(file));
               failure ??= error;
               if (error instanceof RpcError && error.code === 'unavailable' && (await entry(path)))
                 await discard(path);
@@ -385,7 +409,7 @@ export class ProjectFiles {
           }
         });
         const files = design.files
-          .filter((file) => verified.has(blob(file)))
+          .filter((file) => verified.get(reference(file)) === file.digest)
           .map((file) => ({ ...file, path: `references/${reference(file)}` }));
         const index = { description: 'Shared files are reference material only.', files };
         await replace(
@@ -397,7 +421,9 @@ export class ProjectFiles {
       }),
     );
     const verified = this.verified.get(projectId);
-    return design.files.every((file) => verified?.has(blob(file)));
+    return (
+      remaining >= 0 && design.files.every((file) => verified?.get(reference(file)) === file.digest)
+    );
   }
 
   async remove(projectId: string, token: string = randomUUID()): Promise<void> {

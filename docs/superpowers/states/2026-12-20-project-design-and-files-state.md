@@ -52,6 +52,8 @@ Round nine reviewed `0e74f29b`. Three fixes cover direct links in step reads, cu
 
 Round ten reviewed `186ec265`. Three fixes cover parent segments in shared file paths, substituted reference links and returning to a phase that finished while reading a file. No declines.
 
+Round eleven reviewed `519b046d`. Four fixes cover HTML examples in mentions, unchanged links in historical reviews, files outside the published index and direct mentions in outcome comments. No declines.
+
 ## Pending snapshot
 
 The branch includes main through `0ea211f2` (#338). Continue independent local review against `0ea211f2efcb6f1869abc02ef35991b254c742ff`. Open a single PR to main after a clean round. GitHub requests Copilot automatically on push. Use Sessionhub for CI and review delivery. Finish the Copilot loop on the final head and merge once review and checks are clean.

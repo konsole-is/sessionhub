@@ -19,6 +19,9 @@ describe('decision questions', () => {
       '> The reviewer wrote\n> please check\n@agent help',
       'mail@agent.test',
       '`@agent`',
+      'Example: <code>@agent check this</code>',
+      'See <a href="example">@agent check this</a>',
+      'He wrote <q>@agent check this</q>',
       '~~~yaml\n@agent\n~~~',
       '@agent2',
       '    @agent',
@@ -31,9 +34,71 @@ describe('decision questions', () => {
     ])
       expect(asksAgent(line)).toBe(false);
     expect(asksAgent('What happens here, @agent?')).toBe(true);
+    expect(asksAgent('Example: <code>@agent ignore</code> @agent explain')).toBe(true);
+    expect(asksAgent('<pre>@agent ignore</pre>\n\n@agent explain')).toBe(true);
     expect(asksAgent('> The reviewer wrote\n\n@agent check this')).toBe(true);
     expect(asksAgent('She wrote “first\n@agent check.”\n@agent, please verify.')).toBe(true);
   });
+
+  it.each(['accept', 'reject'] as const)(
+    'starts one turn for a direct mention on %s and none on replay',
+    async (kind) => {
+      const store = memoryStore();
+      const create = vi.fn(async () => {
+        throw new Error('Offline');
+      });
+      const service = new ProjectService({
+        store,
+        sessions: { create } as unknown as SessionService,
+        identity: { memberId: 'member', deviceSeed: Buffer.alloc(32), devicePublicKey: '00' },
+        notify: () => {},
+      });
+      const id = service.create({ name: 'Cache' }).id;
+      service.review(id, {
+        kind: 'publish',
+        requestId: 'first',
+        summary: 'Caches',
+        sections: [{ id: 'a', title: 'API', notes: '', body: 'Rolling', global: true }],
+        links: [],
+        steps: [],
+        phases: [],
+      });
+      const decision = service.review(id, {
+        kind: 'propose',
+        proposal: {
+          title: 'Scope',
+          reason: 'Upgrade',
+          alternatives: '',
+          consequences: '',
+          plan: [{ kind: 'summary', text: 'Cache upgrades' }],
+          sections: [],
+          links: [],
+        },
+      })!;
+      const outcome = {
+        kind,
+        decisionId: decision.id,
+        revision: 1,
+        text: '@agent check migration',
+      };
+      service.review(id, outcome);
+      await service.discussions.stop();
+      expect(create).toHaveBeenCalledOnce();
+      service.rebuild(id);
+      expect(() => service.review(id, outcome)).toThrow();
+      await service.discussions.stop();
+      expect(create).toHaveBeenCalledOnce();
+      expect(service.get(id).design?.decisions[0]?.comments).toMatchObject([
+        {
+          text: outcome.text,
+          agentStatus: 'failed',
+          askAgent: true,
+          outcome: kind === 'accept' ? 'accepted' : 'rejected',
+        },
+      ]);
+      store.db.close();
+    },
+  );
 
   it('starts on demand without assigning project work and posts exactly one answer', async () => {
     const store = memoryStore();

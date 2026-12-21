@@ -9,11 +9,22 @@ import type { Store } from '../store/store.ts';
 export function asksAgent(text: string) {
   if (!/@agent/i.test(text)) return false;
   const prose: string[] = [];
+  const excluded: string[] = [];
   function visit(
     node: ReturnType<typeof fromMarkdown> | ReturnType<typeof fromMarkdown>['children'][number],
   ) {
     if (node.type === 'blockquote' || node.type === 'link' || node.type === 'linkReference') return;
-    if (node.type === 'text' && node.position)
+    if (node.type === 'html') {
+      const tag = /^<(\/?)(code|pre|kbd|samp|q|blockquote|a|script|style)(?=[\s>])/i.exec(
+        node.value,
+      );
+      if (tag && !node.value.slice(2).includes('</')) {
+        const name = tag[2]!.toLowerCase();
+        if (!tag[1]) excluded.push(name);
+        else if (excluded.at(-1) === name) excluded.pop();
+      }
+    }
+    if (!excluded.length && node.type === 'text' && node.position)
       prose.push(text.slice(node.position.start.offset, node.position.end.offset));
     if ('children' in node) for (const child of node.children) visit(child);
   }

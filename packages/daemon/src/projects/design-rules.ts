@@ -245,6 +245,7 @@ function reviewedDependencies(
   design: ProjectDesign,
   before: ReviewSnapshot,
   after: ReviewSnapshot,
+  purpose: 'display' | 'validate',
 ) {
   const changed = new Set<string>();
   const choices = new Set<string>();
@@ -292,6 +293,10 @@ function reviewedDependencies(
     const next = after.phases.find((p) => p.id === phase.id);
     if (!next || phase.stepIds.some((id) => !next.stepIds.includes(id))) removed(phase.links);
   }
+  if (purpose === 'display') {
+    for (const { links } of [...before.phases, ...before.links])
+      for (const id of links.sectionIds) changed.add(id);
+  }
   const dependencyRevisions = Object.fromEntries(
     design.sections
       .filter((section) => changed.has(section.id))
@@ -311,11 +316,12 @@ function checkTargets(view: ProjectView, design: ProjectDesign, decision: Projec
     design,
     before,
     decision.after,
+    'validate',
   );
   if (!isDeepStrictEqual(decisionTargets, decision.decisionTargets ?? {}))
     stale('Linked decisions');
-  for (const [id, revision] of Object.entries(decision.dependencyRevisions ?? {}))
-    if (currentRevisions[id] !== revision) stale(`Section ${id}`);
+  for (const [id, revision] of Object.entries(currentRevisions))
+    if (decision.dependencyRevisions?.[id] !== revision) stale(`Section ${id}`);
   if (proposal.phases && !isDeepStrictEqual(before.phases, design.phases)) stale('Plan phases');
   const touched = editedStepIds(proposal);
   if (proposal.phases) {
@@ -436,7 +442,7 @@ function revisionOf({
 export function applyDesignCommand(
   view: ProjectView,
   design: ProjectDesign,
-  command: DesignCommand,
+  command: DesignCommand & { askAgent?: boolean },
   actor: Author,
 ): Transition {
   if (actor.memberId !== view.project.ownerId)
@@ -527,7 +533,7 @@ export function applyDesignCommand(
       proposal,
       before,
       after,
-      ...reviewedDependencies(design, before, after),
+      ...reviewedDependencies(design, before, after, 'display'),
       affected: Object.keys(alerts),
       history: previous ? [...previous.history, revisionOf(previous)] : [],
       comments: previous?.comments ?? [],
@@ -550,6 +556,7 @@ export function applyDesignCommand(
         at,
         outcome: status,
         text: command.text,
+        ...(command.askAgent && { askAgent: true, agentStatus: 'pending' as const }),
       },
     ];
   }

@@ -485,6 +485,24 @@ describe('review', () => {
     expect(approved.design.decisions[0]?.dependencyRevisions?.[apiId]).toBe(1);
   });
 
+  it('pins unchanged links in a plan diff without blocking unrelated edits', () => {
+    const { design, apiId, controllerId } = pending({
+      sections: [],
+      plan: [{ kind: 'rename', stepId: '2', title: 'Write the guide' }],
+    });
+    const clarified = applyDesignCommand(
+      view,
+      design,
+      { kind: 'clarify', sectionId: apiId, baseRevision: 1, reason: 'Example', notes: 'Sample' },
+      author,
+    );
+    const approved = applyDesignCommand(view, clarified.design, accept, owner);
+    expect(approved.design.decisions[0]?.dependencyRevisions).toMatchObject({
+      [apiId]: 1,
+      [controllerId]: 1,
+    });
+  });
+
   it('alerts all sessions on a shared principle and includes each edit only once', () => {
     const { proposal } = published();
     const { design } = pending({ sections: [{ ...proposal.sections[0]!, global: true }] });

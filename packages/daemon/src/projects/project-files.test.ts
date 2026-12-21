@@ -265,6 +265,30 @@ describe('ProjectFiles', () => {
     expect(JSON.parse(readFileSync(join(current, 'index.json'), 'utf8')).files).toEqual([]);
   });
 
+  it('sets unexpected entries aside without following links and resumes local search', async () => {
+    const design = { ...emptyProjectDesign(), files: [await share()] };
+    await files.sync('p', view, design);
+    const refs = join(current, 'references');
+    chmodSync(current, 0o700);
+    chmodSync(refs, 0o700);
+    writeFileSync(join(refs, 'unlisted.md'), 'An unsaved draft');
+    writeFileSync(join(current, 'other.md'), 'Scratch');
+    expect(files.searchDirectory('p')).toBeUndefined();
+    symlinkSync(workspace, join(refs, 'alias'), 'junction');
+    const reopened = new ProjectFiles(state);
+    await reopened.sync('p', view, design);
+    expect(readdirSync(refs)).toEqual(['sketch-v1']);
+    expect(existsSync(join(current, 'other.md'))).toBe(false);
+    expect(reopened.searchDirectory('p')).toBe(current);
+    expect(readFileSync(source, 'utf8')).toBe('abc');
+    const project = join(state, 'project-files', 'p');
+    const saved = readdirSync(project)
+      .filter((name) => name.startsWith('recovered-'))
+      .map((name) => join(project, name, 'unlisted.md'))
+      .find(existsSync);
+    expect(readFileSync(saved!, 'utf8')).toBe('An unsaved draft');
+  });
+
   it('makes the latest share searchable while rotating through old files', async () => {
     const design = emptyProjectDesign();
     for (let version = 1; version <= 40; version++) {

@@ -172,10 +172,12 @@ export class ProjectService {
       this.agentStatus(id, input.decisionId, input.commentId, 'pending');
       return;
     }
-    const command =
-      input.kind === 'comment'
-        ? { ...input, askAgent: sessionId === null && (input.askAgent || asksAgent(input.text)) }
-        : input;
+    const askAgent =
+      sessionId === null &&
+      ((input.kind === 'comment' && input.askAgent) ||
+        ((input.kind === 'comment' || input.kind === 'accept' || input.kind === 'reject') &&
+          asksAgent(input.text ?? '')));
+    const command = askAgent ? { ...input, askAgent } : input;
     const result = this.store.transaction(() => {
       const view = this.owner(id);
       const discussion = sessionId === null ? undefined : this.discussions.of(sessionId);
@@ -229,8 +231,7 @@ export class ProjectService {
       return decisions[0];
     });
     this.notify('projects');
-    if (result && command.kind === 'comment' && command.askAgent)
-      this.discussions.ask(id, result, result.comments.at(-1)!);
+    if (result && askAgent) this.discussions.ask(id, result, result.comments.at(-1)!);
     if (result && command.kind === 'comment' && command.replyTo && sessionId)
       this.discussions.answered(sessionId, command.replyTo);
     return result;
