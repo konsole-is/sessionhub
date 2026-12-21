@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
   agentScript,
   gitRepo,
@@ -314,6 +314,17 @@ test('a short Claude conversation stays just above the fixed prompt', async () =
   const promptRow = (await display.locator('.xterm-rows > div').count()) - 2;
   await expect.poll(input).toContain(`;${promptRow}M`);
   expect(input()).not.toContain(';1M');
+  await welcome.dblclick({
+    force: true,
+    modifiers: [process.platform === 'darwin' ? 'Alt' : 'Shift'],
+  });
+  await prompt.hover({ force: true });
+  const selected = display.locator('.xterm-rows .xterm-decoration-top').first();
+  await expect(selected).toBeVisible();
+  await expect(selected).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  expect((await selected.boundingBox())!.y).toBe(before.top);
+  await expect(display.locator('.xterm-selection > div:visible')).toHaveCount(0);
+  await expectReadableSelection(app.window, selected);
 });
 
 test('a full-screen terminal still receives the wheel and allows local selection after trimming', async () => {
@@ -351,9 +362,9 @@ test('a full-screen terminal still receives the wheel and allows local selection
   await expectReadableSelection(window);
 });
 
-async function expectReadableSelection(window: Page) {
+async function expectReadableSelection(window: Page, cells?: Locator) {
   const terminal = window.getByRole('region', { name: 'Agent terminal' });
-  const highlight = terminal.locator('.xterm-selection > div:visible').first();
+  const highlight = cells ?? terminal.locator('.xterm-selection > div:visible').first();
   await expect(highlight).toBeVisible();
   const clip = (await highlight.boundingBox())!;
   const selected = await window.screenshot({ clip });

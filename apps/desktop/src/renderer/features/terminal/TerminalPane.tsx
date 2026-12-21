@@ -10,6 +10,7 @@ import { useFocusZone } from '../../keys/FocusZones.tsx';
 import { platform } from '../../platform.ts';
 import { token } from '../../styles/tokens.ts';
 import { countCellsAsAgents } from './cell-widths.ts';
+import { claudeGap } from './claude-gap.ts';
 import { cellText } from './file-links.ts';
 import {
   jumpToMessage,
@@ -116,25 +117,6 @@ function historyScreen(term: Terminal, terminalId: string, stop: AbortController
   };
 }
 
-// Claude separates the draft from sent messages with a non-breaking space after the sign.
-function claudeGap(term: Terminal) {
-  const buffer = term.buffer.active;
-  const line = (y: number) => buffer.getLine(y)?.translateToString(true) ?? '';
-  for (let y = term.rows - 1; y >= 2; y--) {
-    if (!line(y).startsWith('❯\u00a0') || !/^─+$/.test(line(y - 1))) continue;
-    // Replies can have the same indentation as the effort indicator and command menu.
-    let footer = y - 1;
-    if (line(footer - 1).endsWith(' · /effort')) footer--;
-    else if (line(y).startsWith('❯\u00a0/')) {
-      while (footer > 0 && /^ {2}[❯ ] \//.test(line(footer - 1))) footer--;
-    }
-    let start = footer;
-    while (start > 0 && !line(start - 1).trim()) start--;
-    if (start > 0 && footer - start > 1) return { footer, gap: footer - start - 1 };
-    break;
-  }
-}
-
 // Move the display without adding blank lines to scrollback. Both agents can draw
 // a footer below the cursor.
 function alignConversation(term: Terminal, host: HTMLElement, agent: 'claude' | 'codex') {
@@ -155,7 +137,10 @@ function alignConversation(term: Terminal, host: HTMLElement, agent: 'claude' | 
   let footer: Element | undefined;
   term.onRender(() => {
     const buffer = term.buffer.active;
-    const layout = agent === 'claude' && buffer.type === 'alternate' ? claudeGap(term) : undefined;
+    const layout =
+      agent === 'claude' && buffer.type === 'alternate'
+        ? claudeGap(term.rows, (y) => buffer.getLine(y)?.translateToString(true) ?? '')
+        : undefined;
     const next = layout && rows?.children[layout.footer];
     if (footer !== next) {
       footer?.removeAttribute('data-claude-footer');

@@ -554,7 +554,7 @@ export function TerminalView({
                   key={agent.id}
                   ref={agentPane}
                   terminalId={agent.id}
-                  alignBottom={usesCodex ? 'codex' : usesClaude ? 'claude' : undefined}
+                  alignBottom={usesClaude ? 'claude' : usesCodex ? 'codex' : undefined}
                   zone={{ kind: 'agent' }}
                   autoFocus
                   {...settings}

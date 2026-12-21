@@ -272,39 +272,23 @@ it.each([
   expect(screen.getByText(footer.trim())).toHaveAttribute('data-claude-footer');
 });
 
-it.each(['Last reply', '  continued'])(
-  'preserves blank lines before "%s" in Claude',
-  async (reply) => {
-    agentScreen.rows = [
-      'Welcome',
-      '',
-      '',
-      reply,
-      '  ◐ medium · /effort',
-      '────',
-      '❯\u00a0',
-      '────',
-    ];
-    setup(0);
+it.each(['removed', 'codex'])(
+  'uses the running Claude command for the %s profile',
+  async (profile) => {
+    agentScreen.rows = ['Welcome', '', '', '', '────', '❯\u00a0', '────'];
+    installBridge({
+      'config.get': () => defaultConfig(),
+      'terminals.list': () => [terminal({ usesClaude: true })],
+      'terminals.attach': () => ({ buffer: '', end: 0 }),
+      'terminals.detach': () => null,
+    });
+    renderWithQueries(<Harness profile={profile} />);
     const welcome = await screen.findByText('Welcome');
-    const display = welcome.closest<HTMLElement>('.xterm-screen')!;
-    expect(display.style.getPropertyValue('--claude-gap')).toBe('');
+    expect(
+      welcome.closest<HTMLElement>('.xterm-screen')!.style.getPropertyValue('--claude-gap'),
+    ).not.toBe('');
   },
 );
-
-it('keeps a running Claude session at the bottom after its profile is deleted', async () => {
-  agentScreen.type = 'normal';
-  agentScreen.rows = ['Welcome', '❯\u00a0', '', ''];
-  installBridge({
-    'config.get': () => defaultConfig(),
-    'terminals.list': () => [terminal({ usesClaude: true })],
-    'terminals.attach': () => ({ buffer: '', end: 0 }),
-    'terminals.detach': () => null,
-  });
-  renderWithQueries(<Harness profile="removed" />);
-  const welcome = await screen.findByText('Welcome');
-  expect(welcome.closest<HTMLElement>('.xterm-screen')!.style.translate).toBe('0px 50%');
-});
 
 it('points named Codex profiles without events to hook approval', async () => {
   const config = defaultConfig();
