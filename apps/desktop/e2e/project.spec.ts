@@ -307,6 +307,7 @@ test('a short Claude conversation stays just above the fixed prompt', async () =
   expect(await position()).toEqual(before);
   const pane = (await display.boundingBox())!;
   await app.window.mouse.dblclick(pane.x + 12, pane.y + 12);
+  await app.window.mouse.click(pane.x + pane.width - 3, pane.y + 12);
   await prompt.click({ force: true });
   const input = () =>
     existsSync(script + '.input') ? readFileSync(script + '.input', 'utf8') : '';

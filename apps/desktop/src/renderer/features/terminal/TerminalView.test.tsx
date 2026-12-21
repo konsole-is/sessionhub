@@ -61,19 +61,18 @@ vi.mock('@xterm/xterm', () => ({
       this.parsed = listener;
       return { dispose() {} };
     }
+    rendered = () => {};
+    onRender(listener: () => void) {
+      this.rendered = listener;
+    }
     loadAddon() {}
     textarea: HTMLTextAreaElement | null = null;
+    rowsElement = document.createElement('div');
     open(element: HTMLElement) {
       const screen = document.createElement('div');
       screen.className = 'xterm-screen';
-      const rows = document.createElement('div');
-      rows.className = 'xterm-rows';
-      for (const text of agentScreen.rows) {
-        const row = document.createElement('div');
-        row.textContent = text;
-        rows.append(row);
-      }
-      screen.append(rows);
+      this.rowsElement.className = 'xterm-rows';
+      screen.append(this.rowsElement);
       element.append(screen);
       this.textarea = document.createElement('textarea');
       this.textarea.className = 'xterm-helper-textarea';
@@ -93,6 +92,14 @@ vi.mock('@xterm/xterm', () => ({
     }
     write() {
       this.parsed();
+      // A hidden terminal can parse its saved output before xterm creates the rows.
+      this.rowsElement.replaceChildren();
+      for (const text of agentScreen.rows) {
+        const row = document.createElement('div');
+        row.textContent = text;
+        this.rowsElement.append(row);
+      }
+      this.rendered();
     }
     dispose() {}
   },

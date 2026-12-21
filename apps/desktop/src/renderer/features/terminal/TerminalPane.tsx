@@ -144,8 +144,7 @@ function alignConversation(term: Terminal, host: HTMLElement, agent: 'claude' | 
   term.element?.addEventListener(
     'mousedown',
     (event) => {
-      const box = screen.getBoundingClientRect();
-      if (event.clientY >= box.top || event.clientX >= box.right) return;
+      if (event.clientY >= screen.getBoundingClientRect().top) return;
       event.preventDefault();
       event.stopPropagation();
       term.focus();
@@ -154,7 +153,7 @@ function alignConversation(term: Terminal, host: HTMLElement, agent: 'claude' | 
   );
   const rows = screen.querySelector('.xterm-rows');
   let footer: Element | undefined;
-  const align = () => {
+  term.onRender(() => {
     const buffer = term.buffer.active;
     const layout = agent === 'claude' && buffer.type === 'alternate' ? claudeGap(term) : undefined;
     const next = layout && rows?.children[layout.footer];
@@ -172,9 +171,7 @@ function alignConversation(term: Terminal, host: HTMLElement, agent: 'claude' | 
       }
     }
     screen.style.translate = used < term.rows ? `0 ${((term.rows - used) * 100) / term.rows}%` : '';
-  };
-  term.onWriteParsed(align);
-  term.onResize(align);
+  });
 }
 
 /** One terminal of the daemon, shown with xterm.js. */

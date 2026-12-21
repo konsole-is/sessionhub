@@ -71,9 +71,11 @@ class FakeTerminal {
   get rows() {
     return this.lines.length;
   }
-  parsed = () => {};
-  onWriteParsed(listener: () => void) {
-    this.parsed = listener;
+  rendered = () => {};
+  onRender(listener: () => void) {
+    this.rendered = listener;
+  }
+  onWriteParsed() {
     return { dispose() {} };
   }
   loadAddon() {}
@@ -140,21 +142,21 @@ describe('TerminalPane', () => {
     );
     const term = terminals.at(-1)!;
     term.lines = ['prompt', 'footer', '', ''];
-    term.parsed();
+    term.rendered();
     expect(term.screen.style.translate).toBe('0px 50%');
     term.buffer.active.cursorY = 2;
-    term.parsed();
+    term.rendered();
     expect(term.screen.style.translate).toBe('0px 25%');
     term.lines[3] = 'more';
-    term.parsed();
+    term.rendered();
     expect(term.screen.style.translate).toBe('');
     term.lines[3] = '';
     term.switchScreen('alternate');
-    term.parsed();
+    term.rendered();
     expect(term.screen.style.translate).toBe('');
     term.switchScreen('normal');
     term.buffer.active.baseY = 10;
-    term.parsed();
+    term.rendered();
     expect(term.screen.style.translate).toBe('');
   });
 
