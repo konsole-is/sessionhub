@@ -49,7 +49,7 @@ interface PendingTool {
   answered?: boolean;
   displayed?: boolean;
   requestKeys?: string[];
-  promptKeys?: string[];
+  prompts?: { key: string; preview: string | null; awaitingPermission: boolean }[];
   hook?: string;
   toolName?: string;
   ambiguous?: boolean;
@@ -819,9 +819,11 @@ export class ClaudeAdapter {
     const prompts = new Map<string, string | null>();
     for (const [id, tool] of this.pendingTools.get(sessionId) ?? []) {
       if (tool.answered) continue;
-      const preview = tool.attentionKind === null ? (tool.attention ?? '') : null;
-      for (const key of tool.promptKeys ?? [tool.requestKeys?.[0] ?? id]) {
-        if (key) prompts.set(key, preview);
+      if (tool.prompts) {
+        for (const { key, preview } of tool.prompts) prompts.set(key, preview);
+      } else {
+        const key = tool.requestKeys?.[0] ?? id;
+        if (key) prompts.set(key, tool.attentionKind === null ? (tool.attention ?? '') : null);
       }
     }
     return prompts;
@@ -895,8 +897,16 @@ export class ClaudeAdapter {
     const sameCall = previous?.hook === 'PreToolUse' && event.event === 'PermissionRequest';
     const ambiguous =
       previous?.ambiguous || (!!previous && !toolId?.startsWith('tool:') && !sameCall);
-    // Calls that share an anonymous dialog still need separate alerts. A paired hook adds none.
-    const promptKeys = previous?.promptKeys ?? previous?.requestKeys?.slice(0, 1) ?? [];
+    // Several anonymous questions can arrive before their permission hooks.
+    const prompts = ((ambiguous || sameCall) && previous?.prompts) || [];
+    const paired = event.event === 'PermissionRequest' && prompts.find((p) => p.awaitingPermission);
+    if (paired) paired.awaitingPermission = false;
+    else
+      prompts.push({
+        key: requestKey,
+        preview: attentionKind === 'permission' ? null : attention,
+        awaitingPermission: event.event === 'PreToolUse',
+      });
     pending.delete(previousId);
     for (const tool of pending.values()) tool.displayed = false;
     pending.set(toolId, {
@@ -905,7 +915,7 @@ export class ClaudeAdapter {
       displayed: true,
       requestKeys:
         sameCall && previous.requestKeys ? [...previous.requestKeys, requestKey] : [requestKey],
-      ...(ambiguous && { promptKeys: sameCall ? promptKeys : [...promptKeys, requestKey] }),
+      prompts: prompts.slice(-TOOL_HISTORY_KEPT),
       hook: event.event,
       attention,
       attentionKind,

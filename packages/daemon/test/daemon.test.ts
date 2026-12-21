@@ -265,16 +265,35 @@ describe('daemon over its socket', () => {
     },
   );
 
-  it('alerts for both anonymous questions but not their paired permission hooks', async () => {
+  it.each([
+    { events: ['PreToolUse', 'PermissionRequest', 'PreToolUse', 'PermissionRequest'] },
+    { events: ['PreToolUse', 'PreToolUse', 'PermissionRequest', 'PermissionRequest'] },
+  ])('alerts for both anonymous questions once with $events', async ({ events }) => {
     const { session } = await startSession();
     const alerts: SessionAlert[] = [];
     client.on('session.alert', (alert) => alerts.push(alert));
     const question = { tool_name: 'AskUserQuestion' };
     let at = Date.now();
-    for (const event of ['PreToolUse', 'PermissionRequest', 'PreToolUse', 'PermissionRequest']) {
+    for (const event of events) {
       daemon.claude.handle(hookEvent(event, question, { sessionEnv: session.id, at: at++ }));
     }
     await vi.waitFor(() => expect(alerts).toHaveLength(2));
+  });
+
+  it('keeps the text of each dialog when two arrive in one tick', async () => {
+    const { session } = await startSession();
+    const prompts: string[] = [];
+    client.on('session.alert', ({ body }) => prompts.push(body));
+    for (const message of ['Choose setup', 'Choose scope']) {
+      daemon.claude.handle(
+        hookEvent(
+          'Notification',
+          { notification_type: 'elicitation_dialog', message },
+          { sessionEnv: session.id },
+        ),
+      );
+    }
+    await vi.waitFor(() => expect(prompts).toEqual(['Choose setup', 'Choose scope']));
   });
 
   it('keeps the original question alert when a permission temporarily covers it', async () => {
