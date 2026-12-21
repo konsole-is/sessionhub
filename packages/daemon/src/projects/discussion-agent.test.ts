@@ -220,6 +220,10 @@ describe('decision questions', () => {
       /active question/,
     );
     service.review(id, answer, 'private');
+    const event = JSON.stringify(store.projectEvents(id).at(-1)?.body);
+    expect(event).toContain(answer.text);
+    expect(event).not.toContain('Opt in');
+    expect(event).not.toContain(queued.text);
     expect(() => service.review(id, answer, 'private')).toThrow();
     expect(() => service.review(id, { ...comment, kind: 'accept' }, 'private')).toThrow();
     service.discussionEnded('private');

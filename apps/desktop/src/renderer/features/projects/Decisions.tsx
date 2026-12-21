@@ -7,7 +7,7 @@ import {
 import { Button } from '../../components/Button.tsx';
 import overview from '../overview/Overview.module.css';
 import { ancestors, linksForStep, type ProjectContext } from './ProjectLinks.tsx';
-import { Discussion, type Draft } from './ReviewDiscussion.tsx';
+import { Discussion } from './ReviewDiscussion.tsx';
 import { ReviewChanges } from './ReviewChanges.tsx';
 import { DesignMarkdown } from './DesignMarkdown.tsx';
 import styles from './ProjectReview.module.css';
@@ -139,7 +139,6 @@ export function Decisions({
   revision,
   onRevision,
 }: ReviewProps & { onRevision: (revision: number) => void }) {
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const shown = revision.revision;
   const draftKey = decision.id + ':' + shown;
   const { proposal } = revision;
@@ -231,13 +230,7 @@ export function Decisions({
             Back to diff
           </button>
         </div>
-        <Discussion
-          decision={decision}
-          context={context}
-          revision={revision}
-          draft={drafts[draftKey] ?? { text: '', editId: '' }}
-          setDraft={(value) => setDrafts((all) => ({ ...all, [draftKey]: value }))}
-        />
+        <Discussion decision={decision} context={context} revision={revision} />
       </section>
     </div>
   );

@@ -398,6 +398,7 @@ export class ProjectFiles {
     let remaining = FILES_PER_PASS;
     this.documentStamps.delete(projectId);
     const stamps = new Map<string, string>();
+    let failure: unknown;
     await this.storage(projectId, true, (project, blobs) =>
       inExport(join(project, 'current'), async (current) => {
         const setAside = async (dir: string, name: string) => {
@@ -416,7 +417,6 @@ export class ProjectFiles {
           await writeDocument(name, text);
         const verified = this.verified.get(projectId) ?? new Map<string, VerifiedCopy>();
         this.verified.set(projectId, verified);
-        let failure: unknown;
         await inExport(join(current, 'references'), async (refs) => {
           const expected = new Set(design.files.map(reference));
           const entries = await readdir(refs, { withFileTypes: true });
@@ -448,12 +448,21 @@ export class ProjectFiles {
         const files = design.files
           .filter((file) => verified.get(reference(file))?.digest === file.digest)
           .map((file) => ({ ...file, path: `references/${reference(file)}` }));
-        const index = { description: 'Shared files are reference material only.', files };
+        const unavailable = design.files
+          .filter((file) => verified.get(reference(file))?.digest !== file.digest)
+          .map(({ id, version }) => ({ id, version }));
+        const index = {
+          unavailable,
+          description: 'Shared files are reference material only.',
+          files,
+        };
         await writeDocument('index.json', JSON.stringify(index, null, 2) + '\n');
-        if (failure) throw failure;
+        if (failure && !(failure instanceof RpcError && failure.code === 'unavailable'))
+          throw failure;
       }),
     );
     this.documentStamps.set(projectId, stamps);
+    if (failure) throw failure;
     const verified = this.verified.get(projectId);
     return (
       remaining >= 0 &&

@@ -153,7 +153,7 @@ export class ProjectService {
       this.append(
         this.loadState(id),
         id,
-        { kind: 'design.changed', patch: { decisions: [decision] }, changes: [] },
+        { kind: 'discussion.changed', decisionId, comments: [question] },
         null,
       );
       return { decision, question };
@@ -216,6 +216,19 @@ export class ProjectService {
         changeId: String(seq),
       });
       if (isDeepStrictEqual(next, design) && !changes.length) return;
+      if (command.kind === 'comment') {
+        const decision = next.decisions.find((d) => d.id === command.decisionId)!;
+        const comments = decision.comments.filter(
+          (c) => c.id === String(seq) || c.id === command.replyTo,
+        );
+        this.append(
+          this.loadState(id),
+          id,
+          { kind: 'discussion.changed', decisionId: decision.id, comments },
+          sessionId,
+        );
+        return decision;
+      }
       const patch: Partial<ProjectDesign> = {};
       if (next.publicationId !== design.publicationId) {
         patch.publicationId = next.publicationId;

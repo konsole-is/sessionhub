@@ -21,6 +21,7 @@ export class ProjectMirror {
   private readonly jobs = new Map<string, Promise<unknown>>();
   private readonly scheduled = new Set<string>();
   private readonly failures = new Map<string, { delay: number; next: number }>();
+  private readonly syncedSeq = new Map<string, number>();
   private readonly initialized = new Set<string>();
   private timer?: NodeJS.Timeout;
   private stopped = false;
@@ -32,9 +33,12 @@ export class ProjectMirror {
   }
 
   searchLocation(projectId: string) {
-    if (this.failures.has(projectId)) return { directory_status: 'unavailable' };
     if (this.jobs.has(projectId)) return { directory_status: 'syncing' };
+    const partial = this.failures.has(projectId);
+    if (partial && this.syncedSeq.get(projectId) !== this.store.lastProjectSeq(projectId))
+      return { directory_status: 'unavailable' };
     const directory = this.files.searchDirectory(projectId);
+    if (partial && directory) return { directory, directory_status: 'partial' };
     return directory ? { directory } : { directory_status: 'unavailable' };
   }
   private queue<T>(id: string, work: () => Promise<T>): Promise<T> {
@@ -77,12 +81,18 @@ export class ProjectMirror {
       this.scheduled.delete(id);
       if (this.stopped || !this.store.project(id)) return;
       const view = this.view(id);
+      this.syncedSeq.delete(id);
+      const seq = this.store.lastProjectSeq(id);
       const design = view.design ?? emptyProjectDesign();
       if (!this.initialized.has(id)) {
         await this.files.prune(id, design.files);
         this.initialized.add(id);
       }
-      if (!view.design || (await this.files.sync(id, view, design))) this.failures.delete(id);
+      try {
+        if (!view.design || (await this.files.sync(id, view, design))) this.failures.delete(id);
+      } finally {
+        this.syncedSeq.set(id, seq);
+      }
     }).catch((err: unknown) => this.backoff(id, 'sync', err));
   }
 
@@ -164,6 +174,7 @@ export class ProjectMirror {
   remove(id: string) {
     return this.queue(id, async () => {
       this.initialized.delete(id);
+      this.syncedSeq.delete(id);
       const token = this.store.value(cleanupPrefix + id);
       if (!token || this.store.project(id)) return;
       try {

@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { DecisionRevision, ParamsOf, ProjectDecision } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
@@ -11,32 +11,36 @@ import type { ProjectContext } from './ProjectLinks.tsx';
 import styles from './ProjectReview.module.css';
 import { DesignMarkdown } from './DesignMarkdown.tsx';
 
-export type Draft = { text: string; editId: string };
+type Draft = { text: string; editId: string };
 
 export function Discussion({
   context,
   decision,
   revision,
-  draft,
-  setDraft,
 }: {
   context: ProjectContext;
   decision: ProjectDecision;
   revision: DecisionRevision;
-  draft: Draft;
-  setDraft: (value: Draft) => void;
 }) {
   const shown = revision.revision;
   const targets = commentTargets(revision);
   const byRevision = new Map(
     [...decision.history, decision].map((item) => [item.revision, commentTargets(item)]),
   );
-  const reference = draft.editId ? { editId: draft.editId } : {};
   const input = useRef<HTMLTextAreaElement>(null);
   const client = useQueryClient();
   const action = useAction();
   const { projectId } = context;
   const decisionId = decision.id;
+  const draftKey = ['project-discussion-draft', projectId, decisionId, shown];
+  const [draft, update] = useState<Draft>(
+    () => client.getQueryData<Draft>(draftKey) ?? { text: '', editId: '' },
+  );
+  function setDraft(value: Draft) {
+    update(value);
+    client.setQueryData(draftKey, value);
+  }
+  const reference = draft.editId ? { editId: draft.editId } : {};
   const text = draft.text.trim() ? draft.text : '';
   const current = decision.revision === shown;
   function send(command: ParamsOf<'projects.review'>['command']) {

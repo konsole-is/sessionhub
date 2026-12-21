@@ -1,6 +1,7 @@
 import { reconcileDesignPlan } from './design-plan.ts';
 import { emptyProjectDesign } from '@sessionhub/protocol';
 import type {
+  DecisionComment,
   PhaseLink,
   PhaseState,
   PlanChange,
@@ -15,6 +16,7 @@ import type {
 /** What one event of the log of a project says. */
 export type ProjectEventBody =
   | { kind: 'design.changed'; patch: Partial<ProjectDesign>; changes: AppliedPlanChange[] }
+  | { kind: 'discussion.changed'; decisionId: string; comments: DecisionComment[] }
   | { kind: 'file.shared'; file: ProjectFile }
   | { kind: 'project.made'; name: string; ownerId: string }
   | { kind: 'session.joined'; sessionId: string }
@@ -97,6 +99,16 @@ function applyBody(state: ProjectState, body: ProjectEventBody): ProjectState {
         ];
       }
       return { ...body.changes.reduce(applyChange, state), design };
+    }
+    case 'discussion.changed': {
+      if (!state.design) return state;
+      const decisions = state.design.decisions.map((decision) => {
+        if (decision.id !== body.decisionId) return decision;
+        const comments = new Map(decision.comments.map((c) => [c.id, c]));
+        for (const comment of body.comments) comments.set(comment.id, comment);
+        return { ...decision, comments: [...comments.values()] };
+      });
+      return { ...state, design: { ...state.design, decisions } };
     }
     case 'file.shared': {
       const current = state.design ?? emptyProjectDesign();

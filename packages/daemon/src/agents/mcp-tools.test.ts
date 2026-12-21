@@ -3,6 +3,7 @@ import {
   mkdirSync,
   mkdtempSync,
   realpathSync,
+  readFileSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -19,6 +20,7 @@ import {
   type PullRequestStatus,
 } from '@sessionhub/protocol';
 import { windowsLacks } from '../../../../test/platform.ts';
+import { ProjectFiles } from '../projects/project-files.ts';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
 import { ChangesService } from '../changes/changes-service.ts';
 import * as gitModule from '../git/git.ts';
@@ -2360,7 +2362,7 @@ describe('project tools', () => {
   });
 
   it('keeps the artifact link of a step in read_project after the step goes to another session', async () => {
-    const { tools, projects, projectId, stepId } = projectSetup();
+    const { tools, projects, projectId, stepId, store } = projectSetup();
     const doc = 'https://docs.example.com/export';
     await tools.call(as('b'), 'add_artifact', { kind: 'other', title: 'Export doc', url: doc });
     await tools.call(as('b'), 'report_status', {
@@ -2375,8 +2377,10 @@ describe('project tools', () => {
       changes: [{ kind: 'assign', stepId, sessionId: 'a' }],
       sessionId: 'b',
     });
+    const history = vi.spyOn(store, 'projectEvents');
     const read = JSON.parse(await tools.call(as('a'), 'read_project', {}));
     expect(read.steps[0]).toMatchObject({ session: 'Plan (Ana)', mine: true, links: [doc] });
+    expect(history).not.toHaveBeenCalled();
   });
 
   it('keeps the step links of a project made from a session through read_status and report_status', async () => {
@@ -2624,6 +2628,38 @@ describe('project design across sessions', () => {
       const file = projects.get(id).design!.files[0]!;
       expect(await projects.readFile({ projectId: id, fileId: file.id, version: 1 })).toEqual({
         content: 'To share',
+      });
+    } finally {
+      await projects.stop();
+      await projects.deleteProject(id);
+      store.db.close();
+      rmSync(state, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps healthy shared files searchable after losing an earlier snapshot', async () => {
+    const state = realpathSync(mkdtempSync(join(tmpdir(), 'project-partial-')));
+    const { call, projects, id, store } = projectSetup(state);
+    try {
+      const path = join(state, 'draft.md');
+      writeFileSync(path, 'Old');
+      await call('api', 'share_project_file', { path });
+      const original = projects.get(id).design!.files[0]!;
+      writeFileSync(path, 'New');
+      await projects.share({ projectId: id, path, fileId: original.id, expectedVersion: 1 }, 'api');
+      await vi.waitFor(() =>
+        expect(projects.mirror!.searchLocation(id)).toHaveProperty('directory'),
+      );
+      const latest = projects.get(id).design!.files[1]!;
+      await new ProjectFiles(state).prune(id, [latest]);
+      projects.mirror!.schedule(id);
+      await vi.waitFor(async () => {
+        const result = JSON.parse(await call('docs', 'read_project'));
+        expect(result.directory_status).toBe('partial');
+        const index = JSON.parse(readFileSync(join(result.directory, 'index.json'), 'utf8'));
+        expect(index.unavailable).toEqual([{ id: original.id, version: 1 }]);
+        expect(index.files).toHaveLength(1);
+        expect(readFileSync(join(result.directory, index.files[0].path), 'utf8')).toBe('New');
       });
     } finally {
       await projects.stop();

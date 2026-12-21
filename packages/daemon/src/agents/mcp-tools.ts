@@ -644,7 +644,7 @@ export class McpTools {
     const view = this.projects.get(projectId);
     this.projects.markRead(session.id);
     // A step keeps the artifact links of a session that held it before.
-    const writers = this.store.projectEvents(projectId).flatMap((event) => event.sessionId ?? []);
+    const writers = this.store.projectWriters(projectId);
     const artifacts = this.store.artifactsOf([...new Set([...view.sessionIds, ...writers])]);
     const titleOf = (sessionId: string | null) =>
       sessionId === null ? null : (this.store.getSession(sessionId)?.title ?? sessionId);

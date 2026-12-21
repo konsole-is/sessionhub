@@ -595,6 +595,43 @@ describe('Project review', () => {
     });
   });
 
+  it('restores a comment and its target after leaving the project and returning', async () => {
+    installBridge({
+      'projects.get': () =>
+        projectView({
+          steps: [step],
+          sessionIds: ['writer'],
+          design: { ...before, decisions: [pending], files: [] },
+        }),
+    });
+    const user = userEvent.setup();
+    const view = (
+      <ProjectView
+        projectId="p1"
+        sessions={[session({ id: 'writer', title: 'Guide' })]}
+        onOpenSession={() => rerender(<div>Session</div>)}
+      />
+    );
+    const { rerender } = renderWithQueries(view);
+    const enter = async () => user.click(await screen.findByRole('tab', { name: 'Decisions' }));
+    await enter();
+    const field = () => screen.getByRole('textbox', { name: 'Discussion comment' });
+    const target = () => screen.getByRole('combobox', { name: 'Comment on' });
+    await user.selectOptions(target(), 'schema');
+    await user.type(field(), 'Check the default');
+    await user.keyboard('{Home}Please ');
+    await user.click(
+      within(screen.getByRole('region', { name: 'Affected sessions' })).getByRole('button', {
+        name: 'Guide',
+      }),
+    );
+    expect(screen.getByText('Session')).toBeVisible();
+    rerender(view);
+    await enter();
+    expect(field()).toHaveValue('Please Check the default');
+    expect(target()).toHaveValue('schema');
+  });
+
   it('preserves pending drafts across related choices but keeps each decision separate', async () => {
     const { user, view, client } = await open();
     const earlier = {

@@ -1760,6 +1760,15 @@ export class Store {
       );
   }
 
+  projectWriters(projectId: string): string[] {
+    return this.db
+      .prepare(
+        'SELECT DISTINCT session_id FROM project_events WHERE project_id = ? AND session_id IS NOT NULL',
+      )
+      .all(projectId)
+      .map((row) => row.session_id as string);
+  }
+
   /** The events of the project in seq order, only those after `afterSeq` when it is given. */
   projectEvents(projectId: string, afterSeq = 0): ProjectEvent[] {
     return (
