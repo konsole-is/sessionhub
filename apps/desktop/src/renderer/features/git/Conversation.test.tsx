@@ -634,7 +634,7 @@ describe('The private chat with the session', () => {
   });
 
   it.each([true, false])(
-    'keeps the note with the comment known at send time when a poll finds an earlier reply (host IDs available: %s)',
+    'avoids guessing which reply was sent when an older note predates a late import (host IDs available: %s)',
     async (hasIds) => {
       const mirrored = thread.comments.map((comment, index) => ({
         ...asked('T1').messages[0]!,
@@ -648,9 +648,8 @@ describe('The private chat with the session', () => {
       await openConversation();
       const box = entry('src/export.ts lines 10-12');
       await openChat(box);
-      expect(box).toHaveTextContent(
-        /Name the constant\.\s*Auto-fix sent this to Claude ·.*Which one\?/,
-      );
+      const badge = within(box).getByText(/Auto-fix sent a comment in this thread to Claude/);
+      expect(badge.closest('[data-reply]')).toBeNull();
     },
   );
 

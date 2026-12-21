@@ -44,17 +44,19 @@ function previewText(markdown: string) {
 }
 
 function sentReviewComment(comments: HostComment[], note: Message, mirrored: Message | undefined) {
-  if (mirrored?.hostId) return comments.find((comment) => comment.id === mirrored.hostId);
-  if (!mirrored && note.quoteId !== undefined) return undefined;
-  const candidates = mirrored
-    ? comments.filter(
-        (comment) =>
-          comment.createdAt === mirrored.at &&
-          comment.author.login === mirrored.authorName &&
-          comment.body === mirrored.body,
-      )
-    : comments.filter((comment) => comment.createdAt <= note.at);
-  return candidates.length === 1 ? candidates[0] : undefined;
+  if (note.quoteId !== undefined)
+    return comments.find((comment) => comment.id === mirrored?.hostId);
+  // An older daemon could send a reply before it appeared in the local thread.
+  const candidates = comments.filter((comment) => comment.createdAt <= note.at);
+  const [only] = candidates;
+  if (!only || candidates.length !== 1) return undefined;
+  if (!mirrored) return only;
+  if (mirrored.hostId) return only.id === mirrored.hostId ? only : undefined;
+  return only.createdAt === mirrored.at &&
+    only.author.login === mirrored.authorName &&
+    only.body === mirrored.body
+    ? only
+    : undefined;
 }
 
 function groupByReview(entries: ConversationEntry[]) {
