@@ -189,6 +189,16 @@ export class DesignReader {
       ...selected,
       history: d.history.map((r) => ({ revision: r.revision, at: r.at })),
       currentRevision: d.revision,
+      ...(selected === d &&
+        d.status === 'accepted' && {
+          currentLinks: {
+            steps: this.view.steps
+              .filter((step) =>
+                stepDesign(this.design, this.dependencies(step.id)).decisions.includes(d),
+              )
+              .map(({ id, title, sessionId }) => ({ id, title, sessionId })),
+          },
+        }),
       related: this.design.decisions
         .filter(
           (r) =>

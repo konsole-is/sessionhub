@@ -82,6 +82,8 @@ Round twenty-four reviewed `febd83ca`. Reading an old correction identifies the 
 
 Round twenty-five reviewed `976a42e2`. The review shows when a replacement narrows project-wide scope to linked work. Search and step reads agree about superseded corrections. No declines.
 
+Round twenty-six reviewed `48c5f3b0`. Use the Markdown parser to detect hidden cells in nested tables. Return current steps and sessions when reading an accepted decision, separately from its original review. No declines.
+
 ## Pending snapshot
 
 The branch includes main through `aef38be3` (#346). Continue independent local review against `aef38be33cf64972ae45415ee77617aa93d70b9d`. Open a single PR to main after a clean round. GitHub requests Copilot automatically on push. Use Sessionhub for CI and review delivery. Finish the Copilot loop on the final head and merge once review and checks are clean.

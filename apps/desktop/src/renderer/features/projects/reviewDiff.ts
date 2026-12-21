@@ -1,3 +1,5 @@
+import { parseMarkdown } from '../overview/Markdown.tsx';
+
 type Pair = [number | null, number | null];
 
 /** Align stable keys in order. A move remains visible as a deletion and insertion. */
@@ -78,8 +80,20 @@ function tables(lines: string[]) {
   return { keys, ambiguous };
 }
 
+function unevenTable(node: ReturnType<typeof parseMarkdown>['children'][number]): boolean {
+  if (node.type === 'table') {
+    const width = node.children[0]?.children.length;
+    return node.children.some((row) => row.children.length !== width);
+  }
+  return 'children' in node && node.children.some(unevenTable);
+}
+
 export function needsSource(value: string) {
-  return /<[/!?a-z]|\]\(|^\s*\[.*?\]:/im.test(value) || tables(value.split('\n')).ambiguous;
+  return (
+    /<[/!?a-z]|\]\(|^\s*\[.*?\]:/im.test(value) ||
+    (value.includes('|') &&
+      (tables(value.split('\n')).ambiguous || parseMarkdown(value).children.some(unevenTable)))
+  );
 }
 
 /** Preserve every line and its indentation. A unique first column identifies a Markdown table row. */

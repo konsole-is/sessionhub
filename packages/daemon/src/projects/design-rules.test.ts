@@ -289,6 +289,39 @@ describe('review', () => {
     expect(previous).not.toHaveProperty('outcome');
   });
 
+  it('finds steps linked to a decision after approval without rewriting its review', () => {
+    const { design, proposal } = pending();
+    const first = applyDesignCommand(view, design, accept, owner).design;
+    const later = applyDesignCommand(
+      view,
+      first,
+      {
+        kind: 'propose',
+        proposal: {
+          ...proposal,
+          sections: [],
+          links: [
+            {
+              stepId: '3',
+              reason: 'Check the policy',
+              links: { ...links(), decisionIds: ['001'] },
+            },
+          ],
+        },
+      },
+      author,
+    );
+    const result = applyDesignCommand(view, later.design, { ...accept, decisionId: '002' }, owner);
+    const reader = new DesignReader({ ...view, design: result.design });
+    const decision = reader.decision('001');
+    expect(decision.after).toEqual(first.decisions[0]!.after);
+    expect(decision.currentLinks?.steps).toMatchObject([
+      { id: '1', sessionId: 'controller' },
+      { id: '2', sessionId: 'guide' },
+      { id: '3', sessionId: 'upgrade' },
+    ]);
+  });
+
   it('keeps pending edits private to review and matches direct and inherited links', () => {
     const { design, proposal } = published();
     const result = applyDesignCommand(view, design, { kind: 'propose', proposal }, author);

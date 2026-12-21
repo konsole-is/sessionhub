@@ -498,23 +498,28 @@ describe('Project review', () => {
     }
   });
 
-  it('shows the source when Markdown would discard a changed cell', async () => {
-    const body = '| Field | Value |\n| --- | --- |\n| Default | Manual | except upgrades |';
-    await open(
-      {},
-      {
-        ...pending,
-        before: { ...before, sections: [{ ...section, body }] },
-        after: {
-          ...pending.after,
-          sections: [{ ...next, body: body.replace('except', 'including') }],
+  it.each(['', '> '])(
+    'shows the source when Markdown would discard a changed cell in %j',
+    async (prefix) => {
+      const body = ['| Field | Value |', '| --- | --- |', '| Default | Manual | except upgrades |']
+        .map((line) => prefix + line)
+        .join('\n');
+      await open(
+        {},
+        {
+          ...pending,
+          before: { ...before, sections: [{ ...section, body }] },
+          after: {
+            ...pending.after,
+            sections: [{ ...next, body: body.replace('except', 'including') }],
+          },
         },
-      },
-    );
-    const panel = screen.getByRole('tabpanel', { name: 'Decisions' });
-    expect(panel).toHaveTextContent('- | Default | Manual | except upgrades |');
-    expect(panel).toHaveTextContent('+ | Default | Manual | including upgrades |');
-  });
+      );
+      const panel = screen.getByRole('tabpanel', { name: 'Decisions' });
+      expect(panel).toHaveTextContent('- ' + prefix + '| Default | Manual | except upgrades |');
+      expect(panel).toHaveTextContent('+ ' + prefix + '| Default | Manual | including upgrades |');
+    },
+  );
 
   it('shows the title and requirements of an empty phase', async () => {
     const phase = { ...before.phases[0]!, stepIds: [] };

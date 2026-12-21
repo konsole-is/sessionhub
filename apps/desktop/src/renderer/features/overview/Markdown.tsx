@@ -16,6 +16,10 @@ const parser = unified()
   .use(rehypeRaw)
   .use(rehypeSanitize);
 
+export function parseMarkdown(text: string) {
+  return parser.parse(text);
+}
+
 const components: Components = {
   // A link opens in the browser, never in the app's window.
   a: ({ href, id, node, children }) => (
@@ -61,7 +65,7 @@ export function Markdown({
           ...(comparison
             ? [
                 () => (tree: Root) => {
-                  const previous = parser.runSync(parser.parse(comparison.before));
+                  const previous = parser.runSync(parseMarkdown(comparison.before));
                   comparison.merge(previous, tree);
                 },
               ]
