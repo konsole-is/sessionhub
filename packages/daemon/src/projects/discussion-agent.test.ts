@@ -131,7 +131,7 @@ describe('decision questions', () => {
         _source: string,
         options: { beforeLaunch: (record: { id: string }) => Promise<void> },
       ) => {
-        const agent = sessionRecord({ id: 'private' });
+        const agent = sessionRecord({ id: 'private', hooksSeen: true });
         agent.cwd = process.cwd();
         store.insertSession(agent);
         await options.beforeLaunch(agent);
@@ -140,16 +140,20 @@ describe('decision questions', () => {
     );
     const agentRunning = vi.fn(() => true);
     const reopen = vi.fn(async () => {
-      store.updateSession('private', { state: 'starting' });
-      agentRunning.mockReturnValueOnce(false).mockImplementation(() => {
-        store.updateSession('private', { state: 'idle' });
-        return true;
-      });
+      store.updateSession('private', { state: 'starting', hooksSeen: false });
+      agentRunning
+        .mockReturnValueOnce(false)
+        .mockReturnValueOnce(true)
+        .mockImplementation(() => {
+          store.updateSession('private', { state: 'idle', hooksSeen: true });
+          return true;
+        });
     });
     const deliverToAgent = vi.fn(async () => true);
     const tracksTurns = vi.fn(() => true);
     const sessions = {
       create,
+      isCodexSession: () => false,
       tracksTurns,
       agentRunning,
       agentProcessRunning: agentRunning,

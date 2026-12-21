@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { RpcError, type DecisionComment, type ProjectDecision } from '@sessionhub/protocol';
+import { awaitingAgent, expectsTurnHooks } from '../review/takes-input.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { Store } from '../store/store.ts';
 
@@ -215,10 +216,18 @@ export class DiscussionAgent {
         question.id +
         '. Only the posted reply is shared. Then end the turn.',
     ].join(' ');
-    const waitForAgent = async (id: string) => {
-      await this.sessions.refreshAgents();
-      for (let attempt = 0; !this.sessions.agentRunning(id); attempt++) {
-        const state = this.store.getSession(id)?.state;
+    const waitForAgent = async (id: string, followUp = false) => {
+      for (let attempt = 0; ; attempt++) {
+        await this.sessions.refreshAgents();
+        const running = this.sessions.agentRunning(id);
+        const record = this.store.getSession(id);
+        if (
+          running &&
+          record &&
+          (!followUp || !awaitingAgent(record, expectsTurnHooks(this.sessions, record)))
+        )
+          return;
+        const state = record?.state;
         if (
           !current() ||
           !state ||
@@ -229,7 +238,6 @@ export class DiscussionAgent {
         )
           throw new RpcError('Discussion session unavailable', 'unavailable');
         await sleep(100);
-        await this.sessions.refreshAgents();
       }
     };
     if (session && session.state !== 'archived') await this.sessions.refreshAgents();
@@ -240,7 +248,7 @@ export class DiscussionAgent {
         (session.state !== 'needs_you' && !this.sessions.agentProcessRunning(session.id)));
     if (session && session.state !== 'archived' && (!reopening || availableFolder(session.cwd))) {
       if (reopening) await this.sessions.reopen(session.id);
-      if (reopening || session.state === 'starting') await waitForAgent(session.id);
+      await waitForAgent(session.id, true);
       if (
         !current() ||
         !this.sessions.takesMessage(session.id, 'a decision question') ||

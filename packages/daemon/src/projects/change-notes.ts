@@ -33,6 +33,7 @@ export class ChangeNotes {
   private readonly options: ChangeNotesOptions;
   private readonly timers = new Map<string, NodeJS.Timeout>();
   private readonly held = new Set<string>();
+  private readonly unsubmitted = new Set<() => void>();
   private stopped = false;
   private scheduled = false;
   private running = false;
@@ -56,6 +57,8 @@ export class ChangeNotes {
     this.options.notifier.off('changed', this.onChanged);
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
+    for (const retry of this.unsubmitted) retry();
+    this.unsubmitted.clear();
   }
 
   /**
@@ -94,7 +97,7 @@ export class ChangeNotes {
       do {
         this.again = false;
         await this.sendDue();
-      } while (this.again);
+      } while (this.again && !this.stopped);
     } finally {
       this.running = false;
     }
@@ -128,16 +131,23 @@ export class ChangeNotes {
         if (delivery) return current();
         if (projects.peekNote(sessionId) !== note) return false;
         delivery = projects.claimNote(sessionId, Date.now());
+        if (delivery) this.unsubmitted.add(delivery.retry);
         return current();
       };
       void sessions
         .deliverToAgent(sessionId, note, {
           label: { from: 'sessionhub', purpose: NOTE_PURPOSE },
           ready: () => !this.stopped && this.mayType(sessionId) && take(),
-          canSubmit: current,
+          canSubmit: () => {
+            if (!delivery || !current()) return false;
+            this.unsubmitted.delete(delivery.retry);
+            return true;
+          },
         })
         .then((sent) => {
-          if (!sent) delivery?.retry();
+          if (!delivery) return;
+          this.unsubmitted.delete(delivery.retry);
+          if (!sent && !this.stopped) delivery.retry();
         });
     }
   }

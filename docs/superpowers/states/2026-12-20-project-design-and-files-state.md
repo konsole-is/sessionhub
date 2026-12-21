@@ -96,6 +96,10 @@ Round thirty-one reviewed `205211d8`. Compare the resulting order with and witho
 
 Round thirty-two reviewed `f91879b4`. Preserve the previous source and reason when changing a dependency. Inline formatting no longer turns an email address into an agent mention. No declines.
 
+Round thirty-three reviewed `56926fd6` and found no issues. Main then changed. Integrated main through #350, keeping both imports in the desktop app.
+
+Round thirty-four reviewed `d5e16649`. Return an unsubmitted notice before the database closes and wait for resumed agents to become ready before typing a follow-up. No declines.
+
 ## Pending snapshot
 
-The branch includes main through `aef38be3` (#346). Continue independent local review against `aef38be33cf64972ae45415ee77617aa93d70b9d`. Open a single PR to main after a clean round. GitHub requests Copilot automatically on push. Use Sessionhub for CI and review delivery. Finish the Copilot loop on the final head and merge once review and checks are clean.
+The branch includes main through `72587c78` (#350). Continue independent local review against `72587c78e8fc34a5c5a71f3d1914ade02cca1066`. Open a single PR to main after a clean round. GitHub requests Copilot automatically on push. Use Sessionhub for CI and review delivery. Finish the Copilot loop on the final head and merge once review and checks are clean.

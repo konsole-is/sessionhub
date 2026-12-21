@@ -168,6 +168,31 @@ describe('change notes', () => {
   });
 
   describe('typed notes', () => {
+    it('releases an unsubmitted pointer before the daemon closes the store', async () => {
+      setState('b', { state: 'idle' });
+      projects.review(projectId, {
+        kind: 'publish',
+        requestId: 'first',
+        summary: 'Export',
+        sections: [{ id: 'api', title: 'API', notes: '', body: 'Export to CSV', global: true }],
+        links: [],
+        steps: [],
+        phases: [],
+      });
+      const pointer = projects.peekNote('b');
+      expect(pointer).toContain('read_change');
+      let due: string | null = null;
+      beforeSubmit = () => {
+        notes.stop();
+        due = projects.peekNote('b');
+      };
+      await notes.run();
+      await flush();
+      expect(due).toBe(pointer);
+      expect(typed).toEqual([]);
+      expect(projects.takeNote('b', Date.now())).toBe(pointer);
+    });
+
     it('can retry a delayed pointer after another note went through the hook', () => {
       projects.review(projectId, {
         kind: 'publish',
