@@ -266,12 +266,24 @@ function Row({
     history?.messages.findLast((m) =>
       note.quoteId !== undefined ? m.id === note.quoteId : m.author === 'host' && m.id < note.id,
     );
-  const sentCommentId =
-    mirrored?.hostId ??
-    (note && (messages.findLast((m) => m.createdAt <= note.at) ?? messages[0])?.id);
+  const sentComment =
+    note &&
+    (mirrored?.hostId && thread
+      ? messages.find((m) => m.id === mirrored.hostId)
+      : (messages.findLast((m) => m.createdAt <= note.at) ?? messages[0]));
+  const changed = thread
+    ? sentComment?.editedAt && note && sentComment.editedAt > note.at
+    : mirrored &&
+      mirrored.body !== (entry.kind === 'review' ? entry.review.body : messages[0]?.body);
+  const subject =
+    thread && !sentComment
+      ? 'another comment in this thread'
+      : changed
+        ? 'an earlier version'
+        : 'this';
   const autoFixNote = note && (
     <div className={styles.autoFixNote}>
-      <AutoFixNote note={note} />
+      <AutoFixNote note={note} subject={subject} />
     </div>
   );
   const replyId =
@@ -531,9 +543,10 @@ function Row({
                   {m.editedAt && ' · edited'}
                 </small>
                 {m.body.trim() ? <Markdown text={commentBody(m)} /> : <p>No text.</p>}
-                {m.id === sentCommentId && autoFixNote}
+                {m === sentComment && autoFixNote}
               </section>
             ))}
+          {thread && !sentComment && autoFixNote}
           <div className={styles.tabs} role="tablist" aria-label="Reply destination">
             {(['chat', 'reply'] as const).map((id) => (
               <button

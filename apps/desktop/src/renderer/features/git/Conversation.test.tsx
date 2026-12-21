@@ -667,6 +667,45 @@ describe('The private chat with the session', () => {
     );
   });
 
+  it('keeps the note outside the remaining comments when the sent reply disappears', async () => {
+    const sent = { ...asked('T1').messages[0]!, hostId: 'C2', body: 'Which one?' };
+    const chat = asked('T1', { messages: [sent, { ...note, quoteId: sent.id, at: 35 }] });
+    const remaining = { ...thread, comments: thread.comments.slice(0, 1) };
+    show(item({ pullRequest: pullRequestDetail({ threads: [remaining] }) }), {}, vi.fn(), [chat]);
+    await openConversation();
+    const box = entry('src/export.ts lines 10-12');
+    await openChat(box);
+    const badge = within(box).getByText(/Auto-fix sent another comment in this thread to Claude/);
+    expect(badge).toBeVisible();
+    expect(badge.closest('[data-reply]')).toBeNull();
+  });
+
+  it('marks a code comment edited after sending as an earlier version', async () => {
+    const sent = { ...asked('T1').messages[0]!, hostId: 'C1', body: 'Name the constant.' };
+    const chat = asked('T1', { messages: [sent, { ...note, quoteId: sent.id }] });
+    const edited = { ...thread.comments[0]!, body: 'Name both constants.', editedAt: 35 };
+    const updated = { ...thread, comments: [edited, thread.comments[1]!] };
+    show(item({ pullRequest: pullRequestDetail({ threads: [updated] }) }), {}, vi.fn(), [chat]);
+    await openConversation();
+    const box = entry('src/export.ts lines 10-12');
+    await openChat(box);
+    expect(box).toHaveTextContent(
+      /Name both constants\.\s*Auto-fix sent an earlier version to Claude ·.*Which one\?/,
+    );
+  });
+
+  it('identifies the earlier version when a standalone comment changes after sending', async () => {
+    const edited = { ...comment('IC_1', 'Please rename it.', 10), editedAt: 30 };
+    const chat = asked('IC_1', {}, 'comment');
+    chat.messages.push(note);
+    show(item({ pullRequest: pullRequestDetail({ comments: [edited] }) }), {}, vi.fn(), [chat]);
+    await openConversation();
+    const box = entry('erin commented');
+    await openChat(box);
+    expect(within(box).getByText(/Auto-fix sent an earlier version to Claude/)).toBeVisible();
+    expect(box).not.toHaveTextContent('Auto-fix sent this to Claude');
+  });
+
   it('shows the auto-fix note above the reply tabs for a standalone comment', async () => {
     const chat = asked('IC_1', {}, 'comment');
     show(item(), {}, vi.fn(), [{ ...chat, messages: [...chat.messages, note] }]);

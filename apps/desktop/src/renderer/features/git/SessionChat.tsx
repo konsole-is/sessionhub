@@ -45,11 +45,17 @@ export function chatAttention(
  * The note that auto-fix sent the entry to the session, with its time, or nothing. It shows
  * beside the entry, because the chat leaves the note out: the owner did not write it.
  */
-export function AutoFixNote({ note }: { note: Message | undefined }) {
+export function AutoFixNote({
+  note,
+  subject = 'this',
+}: {
+  note: Message | undefined;
+  subject?: string;
+}) {
   if (!note) return null;
   return (
     <Badge>
-      {note.body.replace(/\.$/, '')} · {when(note.at)}
+      {note.body.replace('sent this to', `sent ${subject} to`).replace(/\.$/, '')} · {when(note.at)}
     </Badge>
   );
 }
