@@ -16,6 +16,7 @@ import type {
 import {
   agentInstructionsText,
   addAgentArguments,
+  claudeCommand,
   codexCommand,
   RpcError,
   resolveWorktreeSettings,
@@ -1155,7 +1156,13 @@ export class SessionService {
   terminals(sessionId: string): Terminal[] {
     return this.store.terminalsOf(sessionId).map((terminal) => {
       const history = this.histories.get(terminal.id);
-      return { ...terminal, alive: this.host.isAlive(terminal.id), ...(history && { history }) };
+      const launch = this.launches.get(terminal.id);
+      return {
+        ...terminal,
+        alive: this.host.isAlive(terminal.id),
+        ...(launch && { usesClaude: claudeCommand(launch.command, launch.shell).matches }),
+        ...(history && { history }),
+      };
     });
   }
 

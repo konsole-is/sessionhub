@@ -132,6 +132,8 @@ export interface Terminal {
   title: string;
   cwd: string;
   alive: boolean;
+  /** Whether the launch command started Claude, even if the profile has since changed. */
+  usesClaude?: boolean;
   /** Left out for a shell, for an agent without it, and by an older daemon. */
   history?: TerminalHistory;
 }
