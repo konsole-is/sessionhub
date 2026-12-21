@@ -87,8 +87,11 @@ export class DiscussionAgent {
   activeQuestion(projectId: string, decisionId: string) {
     return this.active.get(projectId + '/' + decisionId)?.id;
   }
+  private hasTurnHooks(sessionId: string) {
+    return this.store.getSession(sessionId)?.hooksSeen && this.sessions.tracksTurns(sessionId);
+  }
   answered(sessionId: string, questionId: string) {
-    if (this.sessions.tracksTurns(sessionId)) return;
+    if (this.hasTurnHooks(sessionId)) return;
     const discussion = this.of(sessionId);
     if (
       discussion &&
@@ -135,7 +138,7 @@ export class DiscussionAgent {
       const expired =
         turn.sentAt !== undefined &&
         Date.now() - turn.sentAt >= UNTRACKED_REPLY_LIMIT &&
-        !this.sessions.tracksTurns(turn.sessionId);
+        !this.hasTurnHooks(turn.sessionId);
       if (expired || (missing && turn.missing)) this.end(turn.sessionId, true);
       turn.missing = missing;
     }
@@ -216,7 +219,7 @@ export class DiscussionAgent {
         question.id +
         '. Only the posted reply is shared. Then end the turn.',
     ].join(' ');
-    const waitForAgent = async (id: string, followUp = false) => {
+    const waitForAgent = async (id: string, resuming = false) => {
       for (let attempt = 0; ; attempt++) {
         await this.sessions.refreshAgents();
         const running = this.sessions.agentRunning(id);
@@ -224,7 +227,7 @@ export class DiscussionAgent {
         if (
           running &&
           record &&
-          (!followUp || !awaitingAgent(record, expectsTurnHooks(this.sessions, record)))
+          (!resuming || !awaitingAgent(record, expectsTurnHooks(this.sessions, record)))
         )
           return;
         const state = record?.state;
@@ -248,7 +251,7 @@ export class DiscussionAgent {
         (session.state !== 'needs_you' && !this.sessions.agentProcessRunning(session.id)));
     if (session && session.state !== 'archived' && (!reopening || availableFolder(session.cwd))) {
       if (reopening) await this.sessions.reopen(session.id);
-      await waitForAgent(session.id, true);
+      await waitForAgent(session.id, reopening || session.state === 'starting');
       if (
         !current() ||
         !this.sessions.takesMessage(session.id, 'a decision question') ||

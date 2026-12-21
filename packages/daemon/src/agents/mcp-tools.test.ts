@@ -2790,6 +2790,7 @@ describe('project design across sessions', () => {
   it('revises the proposal returned by read_decision with phase and step links intact', async () => {
     const { call, id, projects } = projectSetup();
     await call('api', 'publish_project', first);
+    const overview = JSON.parse(await call('api', 'read_project'));
     const view = projects.get(id);
     const step_id = view.steps[0]!.id;
     const section_ids = [view.design!.sections[0]!.id];
@@ -2801,9 +2802,8 @@ describe('project design across sessions', () => {
         consequences: 'Test the examples',
         phases: [
           {
-            id: view.design!.phases[0]!.id,
+            ...overview.phases[0],
             title: 'Docs',
-            step_ids: [step_id],
             section_ids,
             reason: 'Follow policy',
           },

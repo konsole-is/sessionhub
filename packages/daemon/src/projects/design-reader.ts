@@ -61,7 +61,7 @@ export class DesignReader {
     for (const file of files)
       if ((latest.get(file.id)?.version ?? 0) < file.version) latest.set(file.id, file);
     return {
-      phases,
+      phases: phases.map(proposalLinks),
       design: sections.map(({ id, title, revision, global }) => ({
         id,
         title,

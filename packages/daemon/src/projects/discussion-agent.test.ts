@@ -299,6 +299,17 @@ describe('decision questions', () => {
       await service.discussions.stop();
       expect(reopen).toHaveBeenCalledTimes(2);
       expect(status()).toBe('pending');
+      tracksTurns.mockReturnValue(true);
+      agentRunning.mockReturnValue(true);
+      store.updateSession('private', { hooksSeen: false, state: 'idle' });
+      service.review(id, { ...comment, text: 'No risks', replyTo: last.id }, 'private');
+      expect(service.discussions.activeQuestion(id, decision.id)).toBeUndefined();
+      const followUp = service
+        .review(id, { ...comment, text: '@agent any alternatives?' })!
+        .comments.at(-1)!;
+      await service.discussions.stop();
+      expect(deliverToAgent).toHaveBeenCalledTimes(7);
+      expect(service.discussions.activeQuestion(id, decision.id)).toBe(followUp.id);
     } finally {
       await service.stop();
       vi.useRealTimers();
