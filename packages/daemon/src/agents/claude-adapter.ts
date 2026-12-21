@@ -911,11 +911,13 @@ export class ClaudeAdapter {
     }
     const previous = pending.get(previousId);
     const sameCall = previous?.hook === 'PreToolUse' && event.event === 'PermissionRequest';
+    const storedQuestionId =
+      questionId === 'question' ? previous?.questionId : (questionId ?? undefined);
     const redisplayed =
       toolId?.startsWith('tool:') &&
-      attentionKind === 'permission' &&
-      previous?.attentionKind === 'permission' &&
+      previous?.attentionKind === attentionKind &&
       !previous.answered &&
+      previous.questionId === storedQuestionId &&
       previous.attention === attention;
     const ambiguous =
       previous?.ambiguous || (!!previous && !toolId?.startsWith('tool:') && !sameCall);
@@ -933,7 +935,7 @@ export class ClaudeAdapter {
     for (const tool of pending.values()) tool.displayed = false;
     pending.set(toolId, {
       at: event.at,
-      questionId: questionId === 'question' ? previous?.questionId : (questionId ?? undefined),
+      questionId: storedQuestionId,
       displayed: true,
       requestKeys:
         sameCall && previous.requestKeys ? [...previous.requestKeys, requestKey] : [requestKey],

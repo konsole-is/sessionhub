@@ -420,6 +420,40 @@ describe('daemon over its socket', () => {
     await vi.waitFor(() => expect(alerts).toHaveLength(2));
   });
 
+  it('alerts once for a redisplayed question and again for changed text or a new call', async () => {
+    const { session } = await startSession();
+    const alerts: SessionAlert[] = [];
+    client.on('session.alert', (alert) => alerts.push(alert));
+    const ask = (event: string, id: string, question: string) =>
+      client.request(
+        'hooks.event',
+        hookEvent(
+          event,
+          {
+            tool_name: 'AskUserQuestion',
+            tool_use_id: id,
+            tool_input: { questions: [{ question }] },
+          },
+          { sessionEnv: session.id },
+        ),
+      );
+    await ask('PreToolUse', 'first', 'Deploy?');
+    await vi.waitFor(() => expect(alerts).toHaveLength(1));
+    await ask('PermissionRequest', 'first', 'Deploy?');
+    await ask('PermissionRequest', 'first', 'Deploy?');
+    await client.request('sessions.list', {});
+    expect(alerts).toHaveLength(1);
+    await ask('PermissionRequest', 'first', 'Retry?');
+    await ask('PermissionRequest', 'second', 'Retry?');
+    await vi.waitFor(() =>
+      expect(alerts.map(({ body }) => body)).toEqual([
+        'Asks: Deploy?',
+        'Asks: Retry?',
+        'Asks: Retry?',
+      ]),
+    );
+  });
+
   it('starts an agent in a terminal and streams its output to an attached client', async () => {
     const session = await client.request('sessions.create', { cwd: repo, title: 'Restore loop' });
     expect(session).toMatchObject({
