@@ -839,6 +839,69 @@ it('warns broad dependants of a replacement chain even when the intermediate dec
 });
 
 describe('reviewing plan dependencies', () => {
+  it.each(['step', 'phase'])(
+    'checks the current decision before removing a %s dependency',
+    (target) => {
+      const { design, proposal } = pending();
+      const first = applyDesignCommand(view, design, accept, owner).design;
+      const dependency = { ...links(), decisionIds: ['001'] };
+      const phases = structuredClone(first.phases);
+      if (target === 'phase') phases[1]!.links = dependency;
+      else first.links.push({ stepId: '3', reason: 'Policy tests', links: dependency });
+      const linked = { ...first, phases };
+      const remove = {
+        ...proposal,
+        sections: [],
+        ...(target === 'phase'
+          ? { phases: first.phases }
+          : {
+              links: [{ stepId: '3', reason: 'Separate tests', links: links() }],
+            }),
+      };
+      const draft = applyDesignCommand(view, linked, { kind: 'propose', proposal: remove }, author);
+      const replacement = applyDesignCommand(
+        view,
+        draft.design,
+        {
+          kind: 'propose',
+          proposal: {
+            ...proposal,
+            replaces: '001',
+            sections: proposal.sections.map((s) => ({ ...s, baseRevision: 2, body: 'Paused' })),
+          },
+        },
+        author,
+      );
+      const updated = applyDesignCommand(
+        view,
+        replacement.design,
+        { ...accept, decisionId: '003' },
+        owner,
+      ).design;
+      expect(
+        new DesignReader({ ...view, design: updated }).step('3').decisions.map((d) => d.id),
+      ).toEqual(['003']);
+      expect(() =>
+        applyDesignCommand(view, updated, { ...accept, decisionId: '002' }, owner),
+      ).toThrow(expect.objectContaining({ code: 'stale' }));
+      const fresh = applyDesignCommand(
+        view,
+        updated,
+        { kind: 'propose', proposal: remove },
+        author,
+      );
+      const applied = applyDesignCommand(
+        view,
+        fresh.design,
+        { ...accept, decisionId: '004' },
+        owner,
+      );
+      expect(
+        new DesignReader({ ...view, design: applied.design }).step('3').decisions.map((d) => d.id),
+      ).toEqual(['004']);
+    },
+  );
+
   it('links every step that inherits a changed phase dependency to the rationale', () => {
     const { design, controllerId } = published();
     const phases = structuredClone(design.phases);

@@ -1,5 +1,13 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -28,7 +36,7 @@ import { PROJECT_SKILL_NAME } from './project-skill.ts';
 import { SKILL_MARKDOWN } from './skill.ts';
 import { serverInstructions, toolDescriptions, toolSchemas } from './tool-schemas.ts';
 
-function setup(options: Pick<McpToolsOptions, 'pullRequestStates'> = {}) {
+function setup(options: Pick<McpToolsOptions, 'pullRequestStates'> = {}, stateDir?: string) {
   const store = memoryStore();
   const notifier = quietNotifier();
   const config = () => defaultConfig();
@@ -45,7 +53,7 @@ function setup(options: Pick<McpToolsOptions, 'pullRequestStates'> = {}) {
     deviceSeed: Buffer.alloc(32),
     devicePublicKey: '00',
   };
-  const projects = new ProjectService({ store, identity, sessions, notify: () => {} });
+  const projects = new ProjectService({ store, identity, sessions, stateDir, notify: () => {} });
   const tools = new McpTools({
     store,
     sessions,
@@ -2580,8 +2588,8 @@ describe('project tools', () => {
 });
 
 describe('project design across sessions', () => {
-  function projectSetup() {
-    const { store, projects, tools } = setup();
+  function projectSetup(stateDir?: string) {
+    const { store, projects, tools } = setup({}, stateDir);
     const id = projects.create({ name: 'Cache operator' }).id;
     for (const sessionId of ['api', 'docs', 'other', 'outside']) {
       store.insertSession(sessionRecord({ id: sessionId }));
@@ -2598,6 +2606,35 @@ describe('project design across sessions', () => {
     steps: [{ id: 'guide', title: 'Guide', session_id: 'docs' }],
     links: [{ step_id: 'guide', section_ids: ['api'], reason: 'Document defaults' }],
   };
+  it('withholds the search directory immediately after a symlink substitution', async () => {
+    const state = realpathSync(mkdtempSync(join(tmpdir(), 'project-search-')));
+    const { call, projects, id, store } = projectSetup(state);
+    try {
+      await call('api', 'publish_project', first);
+      const current = join(state, 'project-files', id, 'current');
+      projects.mirror!.schedule(id);
+      expect(projects.mirror!.searchLocation(id)).toEqual({ directory_status: 'syncing' });
+      await vi.waitFor(async () => {
+        expect(JSON.parse(await call('docs', 'read_project')).directory).toBe(current);
+      });
+      await projects.stop();
+      const moved = current + '-saved';
+      renameSync(current, moved);
+      symlinkSync(moved, current, 'junction');
+      const overview = JSON.parse(await call('docs', 'read_project'));
+      rmSync(current);
+      renameSync(moved, current);
+      expect(overview.directory).toBeUndefined();
+      expect(overview.directory_status).toBe('unavailable');
+      expect(overview.steps[0].title).toBe('Guide');
+    } finally {
+      await projects.stop();
+      await projects.deleteProject(id);
+      store.db.close();
+      rmSync(state, { recursive: true, force: true });
+    }
+  });
+
   it('returns the original publication receipt after later edits and rebuild', async () => {
     const { call, projects, id } = projectSetup();
     const receipt = await call('api', 'publish_project', first);

@@ -102,21 +102,24 @@ function LinkChanges({
           </button>
         );
       })}
-      {links.decisionIds.map((id) => {
-        const d = design.decisions.find((choice) => choice.id === id);
-        return (
-          d && (
-            <button
-              type="button"
-              key={id}
-              className={styles.link}
-              onClick={() => context.openDecision(d)}
-            >
-              Decision {id}
-            </button>
-          )
-        );
-      })}
+      {links.decisionIds.flatMap((id) =>
+        (revision.decisionTargets?.[id] ?? [id]).map((target) => {
+          const d = design.decisions.find((choice) => choice.id === target);
+          return (
+            d && (
+              <button
+                type="button"
+                key={id + '/' + target}
+                className={styles.link}
+                onClick={() => context.openDecision(d)}
+              >
+                Decision {id}
+                {target !== id && ' → ' + target}
+              </button>
+            )
+          );
+        }),
+      )}
       {links.files.map((ref) => {
         const file = design.files.find(
           (item) => item.id === ref.fileId && item.version === ref.version,

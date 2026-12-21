@@ -248,6 +248,21 @@ export class ProjectFiles {
     return join(this.root, safeId(projectId), 'current');
   }
 
+  searchDirectory(projectId: string) {
+    const path = this.directory(projectId);
+    try {
+      for (const dir of [this.root, dirname(path), path, join(path, 'references')])
+        if (!lstatSync(dir).isDirectory()) return;
+      for (const name of ['plan.md', 'design.md', 'decisions.md', 'index.json']) {
+        const info = lstatSync(join(path, name));
+        if (!info.isFile() || info.nlink !== 1) return;
+      }
+      return path;
+    } catch {
+      return undefined;
+    }
+  }
+
   private async storage<T>(
     projectId: string,
     create: boolean,

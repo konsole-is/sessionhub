@@ -58,8 +58,10 @@ describe('decision questions', () => {
       });
     });
     const deliverToAgent = vi.fn(async () => true);
+    const tracksTurns = vi.fn(() => true);
     const sessions = {
       create,
+      tracksTurns,
       agentRunning,
       reopen,
       deliverToAgent,
@@ -164,6 +166,15 @@ describe('decision questions', () => {
     expect(reopen).toHaveBeenCalledOnce();
     expect(store.getSession('private')?.state).toBe('idle');
     expect(deliverToAgent).toHaveBeenCalledTimes(2);
+    tracksTurns.mockReturnValue(false);
+    service.review(
+      id,
+      { ...comment, text: 'Check existing caches', replyTo: question.id },
+      'private',
+    );
+    service.review(id, { ...comment, text: '@agent what about new caches?' });
+    await service.discussions.stop();
+    expect(deliverToAgent).toHaveBeenCalledTimes(3);
     store.db.close();
   });
 });

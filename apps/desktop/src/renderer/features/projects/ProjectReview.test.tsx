@@ -121,6 +121,37 @@ async function open(handlers: Parameters<typeof installBridge>[0] = {}, decision
 }
 
 describe('Project review', () => {
+  it('shows which decision a removed dependency covered at review time', async () => {
+    const original: ProjectDecision = {
+      ...pending,
+      id: '001',
+      status: 'accepted',
+      proposal: { ...pending.proposal, title: 'Original' },
+    };
+    const successor: ProjectDecision = {
+      ...original,
+      id: '002',
+      proposal: { ...original.proposal, title: 'Replacement', replaces: '001' },
+    };
+    const decision: ProjectDecision = {
+      ...pending,
+      before: {
+        ...before,
+        links: [{ ...link, links: { sectionIds: [], decisionIds: ['001'], files: [] } }],
+      },
+      decisionTargets: { '001': ['002'] },
+    };
+    const { user } = await open({
+      'projects.get': () =>
+        projectView({
+          steps: [step],
+          design: { ...before, decisions: [original, successor, decision], files: [] },
+        }),
+    });
+    await user.click(button('Decision 001 → 002'));
+    expect(await screen.findByRole('heading', { name: /Replacement/ })).toBeVisible();
+  });
+
   it('labels earlier comments with their original step and allows comments on phase edits', async () => {
     const phase = { ...before.phases[0]!, title: 'Delivery' };
     const latest: ProjectDecision = {

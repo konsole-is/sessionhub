@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import {
+  decisionDependencies,
   RpcError,
   type DecisionComment,
   type DecisionRevision,
@@ -244,8 +245,10 @@ function reviewedDependencies(
   design: ProjectDesign,
   before: ReviewSnapshot,
   after: ReviewSnapshot,
-): Record<string, number> {
+) {
   const changed = new Set<string>();
+  const choices = new Set<string>();
+  const targets = decisionDependencies(design.decisions);
   const replaced = new Map(
     design.decisions
       .filter((d) => d.status === 'accepted' && d.proposal.replaces)
@@ -255,8 +258,11 @@ function reviewedDependencies(
     for (const id of links.sectionIds) if (!previous?.sectionIds.includes(id)) changed.add(id);
     for (const id of previous?.sectionIds ?? [])
       if (!links.sectionIds.includes(id)) changed.add(id);
+    for (const id of previous?.decisionIds ?? [])
+      if (!links.decisionIds.includes(id)) choices.add(id);
     for (const id of links.decisionIds) {
       if (previous?.decisionIds.includes(id)) continue;
+      choices.add(id);
       const successor = replaced.get(id);
       if (successor)
         throw new RpcError(
@@ -270,7 +276,11 @@ function reviewedDependencies(
     collect(links, priorLinks.get(stepId));
     priorLinks.delete(stepId);
   }
-  for (const links of priorLinks.values()) for (const id of links.sectionIds) changed.add(id);
+  function removed(links: DesignLinks) {
+    for (const id of links.sectionIds) changed.add(id);
+    for (const id of links.decisionIds) choices.add(id);
+  }
+  for (const links of priorLinks.values()) removed(links);
   for (const phase of after.phases) {
     const previous = before.phases.find((p) => p.id === phase.id);
     const members = new Set(previous?.stepIds);
@@ -280,19 +290,30 @@ function reviewedDependencies(
   }
   for (const phase of before.phases) {
     const next = after.phases.find((p) => p.id === phase.id);
-    if (!next || phase.stepIds.some((id) => !next.stepIds.includes(id)))
-      for (const id of phase.links.sectionIds) changed.add(id);
+    if (!next || phase.stepIds.some((id) => !next.stepIds.includes(id))) removed(phase.links);
   }
-  return Object.fromEntries(
+  const dependencyRevisions = Object.fromEntries(
     design.sections
       .filter((section) => changed.has(section.id))
       .map(({ id, revision }) => [id, revision]),
   );
+  const decisionTargets = Object.fromEntries(
+    [...choices]
+      .map((id) => [id, targets([id]).map((d) => d.id)] as const)
+      .filter(([, ids]) => ids.length),
+  );
+  return { dependencyRevisions, decisionTargets };
 }
 
 function checkTargets(view: ProjectView, design: ProjectDesign, decision: ProjectDecision): void {
   const { before, proposal } = decision;
-  const currentRevisions = reviewedDependencies(design, before, decision.after);
+  const { dependencyRevisions: currentRevisions, decisionTargets } = reviewedDependencies(
+    design,
+    before,
+    decision.after,
+  );
+  if (!isDeepStrictEqual(decisionTargets, decision.decisionTargets ?? {}))
+    stale('Linked decisions');
   for (const [id, revision] of Object.entries(decision.dependencyRevisions ?? {}))
     if (currentRevisions[id] !== revision) stale(`Section ${id}`);
   if (proposal.phases && !isDeepStrictEqual(before.phases, design.phases)) stale('Plan phases');
@@ -400,10 +421,11 @@ function revisionOf({
   before,
   after,
   dependencyRevisions,
+  decisionTargets,
   affected,
   at,
 }: DecisionRevision): DecisionRevision {
-  return { revision, proposal, before, after, dependencyRevisions, affected, at };
+  return { revision, proposal, before, after, dependencyRevisions, decisionTargets, affected, at };
 }
 
 /**
@@ -505,7 +527,7 @@ export function applyDesignCommand(
       proposal,
       before,
       after,
-      dependencyRevisions: reviewedDependencies(design, before, after),
+      ...reviewedDependencies(design, before, after),
       affected: Object.keys(alerts),
       history: previous ? [...previous.history, revisionOf(previous)] : [],
       comments: previous?.comments ?? [],

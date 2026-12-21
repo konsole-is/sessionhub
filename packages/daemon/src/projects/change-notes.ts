@@ -122,18 +122,22 @@ export class ChangeNotes {
       // taken only when it goes out, and a note that does not reach the agent is due again.
       const note = projects.peekNote(sessionId);
       if (!note) continue;
-      let taken = false;
-      const take = () =>
-        (taken ||=
-          projects.peekNote(sessionId) === note &&
-          projects.takeNote(sessionId, Date.now()) === note);
+      let delivery: ReturnType<ProjectService['claimNote']> = null;
+      const current = () => !this.stopped && !!delivery?.current();
+      const take = () => {
+        if (delivery) return current();
+        if (projects.peekNote(sessionId) !== note) return false;
+        delivery = projects.claimNote(sessionId, Date.now());
+        return current();
+      };
       void sessions
         .deliverToAgent(sessionId, note, {
           label: { from: 'sessionhub', purpose: NOTE_PURPOSE },
           ready: () => !this.stopped && this.mayType(sessionId) && take(),
+          canSubmit: current,
         })
         .then((sent) => {
-          if (!this.stopped && taken && !sent) projects.returnNote(sessionId);
+          if (!sent) delivery?.retry();
         });
     }
   }

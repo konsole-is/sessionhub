@@ -652,7 +652,8 @@ export class McpTools {
       {
         project: { name: view.project.name, summary: view.project.summary },
         ...(wireKeys(new DesignReader(view).overview()) as object),
-        directory: view.design ? this.projects.mirror?.directory(projectId) : undefined,
+        ...(view.design &&
+          (this.projects.mirror?.searchLocation(projectId) ?? { directory_status: 'unavailable' })),
         unread_changes: this.projects.updates.unread(session.id),
         steps: view.steps.map((step) => ({
           id: step.id,

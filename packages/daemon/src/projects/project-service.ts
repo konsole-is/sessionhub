@@ -65,13 +65,11 @@ export class ProjectService {
   private readonly now: () => number;
   /** The sessions whose project changed since their agent last read it. */
   private readonly changed = new Set<string>();
-  /** The time of the last change note to each session. */
-  private readonly noteAt = new Map<string, number>();
+  private readonly deliveries = new Map<string, { at: number }>();
 
   readonly mirror?: ProjectMirror;
   readonly updates: ProjectUpdates;
   readonly discussions: DiscussionAgent;
-  private readonly lastUpdates = new Map<string, string>();
   constructor(options: ProjectServiceOptions) {
     this.updates = new ProjectUpdates(options.store);
     this.discussions = new DiscussionAgent(options.store, options.sessions, (id, d, c) =>
@@ -232,6 +230,8 @@ export class ProjectService {
     this.notify('projects');
     if (result && command.kind === 'comment' && command.askAgent)
       this.discussions.ask(id, result, result.comments.at(-1)!);
+    if (result && command.kind === 'comment' && command.replyTo && sessionId)
+      this.discussions.answered(sessionId, command.replyTo);
     return result;
   }
 
@@ -364,7 +364,7 @@ export class ProjectService {
       if (request.kind === 'leaveSession') {
         this.changed.delete(request.sessionId);
         this.updates.leave(request.sessionId);
-        this.lastUpdates.delete(request.sessionId);
+        this.deliveries.delete(request.sessionId);
       }
       this.notify('projects');
       if (request.kind === 'joinSession' || request.kind === 'leaveSession')
@@ -384,11 +384,11 @@ export class ProjectService {
       this.store.deleteProject(projectId);
     });
     this.discussions.forget(projectId);
-    await this.mirror?.remove(projectId);
     for (const id of sessionIds) {
       this.changed.delete(id);
-      this.noteAt.delete(id);
+      this.deliveries.delete(id);
     }
+    await this.mirror?.remove(projectId);
     this.notify('projects');
     this.notify('sessions');
     await this.tellDropped(pending);
@@ -531,34 +531,37 @@ export class ProjectService {
   }
 
   takeNote(sessionId: string, at: number): string | null {
+    return this.claimNote(sessionId, at)?.text ?? null;
+  }
+
+  claimNote(sessionId: string, at: number) {
     if (at < this.noteDueAt(sessionId)) return null;
     const note = this.peekNote(sessionId);
     if (!note) return null;
     const update = this.updates.next(sessionId);
+    const delivery = this.deliveries.get(sessionId) ?? { at };
+    delivery.at = at;
+    this.deliveries.set(sessionId, delivery);
     if (update) {
       this.updates.setDelivered(sessionId, update.changeId, true);
-      this.lastUpdates.set(sessionId, update.changeId);
-      this.noteAt.set(sessionId, at);
       this.notify('projects');
-      return note;
-    }
-    this.lastUpdates.delete(sessionId);
-    this.changed.delete(sessionId);
-    this.noteAt.set(sessionId, at);
-    return PROJECT_CHANGED_NOTE;
-  }
-
-  /** Makes a note that was taken due again, because it did not reach the agent. */
-  returnNote(sessionId: string): void {
-    const id = this.lastUpdates.get(sessionId);
-    if (id) this.updates.setDelivered(sessionId, id, false);
-    else this.changed.add(sessionId);
-    this.noteAt.delete(sessionId);
+    } else this.changed.delete(sessionId);
+    const sameMembership = () => this.deliveries.get(sessionId) === delivery;
+    return {
+      text: note,
+      current: () => sameMembership() && delivery.at === at,
+      retry: () => {
+        if (!sameMembership()) return;
+        if (update) this.updates.setDelivered(sessionId, update.changeId, false);
+        else this.changed.add(sessionId);
+        if (delivery.at === at) this.deliveries.delete(sessionId);
+      },
+    };
   }
 
   /** The earliest time at which the session can get its next change note. */
   noteDueAt(sessionId: string): number {
-    const last = this.noteAt.get(sessionId);
+    const last = this.deliveries.get(sessionId)?.at;
     return last === undefined ? -Infinity : last + NOTE_INTERVAL_MS;
   }
 

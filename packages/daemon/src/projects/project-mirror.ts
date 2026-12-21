@@ -31,8 +31,11 @@ export class ProjectMirror {
     this.view = view;
   }
 
-  directory(projectId: string) {
-    return this.files.directory(projectId);
+  searchLocation(projectId: string) {
+    if (this.failures.has(projectId)) return { directory_status: 'unavailable' };
+    if (this.jobs.has(projectId)) return { directory_status: 'syncing' };
+    const directory = this.files.searchDirectory(projectId);
+    return directory ? { directory } : { directory_status: 'unavailable' };
   }
   private queue<T>(id: string, work: () => Promise<T>): Promise<T> {
     const last = this.jobs.get(id) ?? Promise.resolve();

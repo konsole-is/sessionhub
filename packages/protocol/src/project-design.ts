@@ -71,6 +71,7 @@ export interface ReviewSnapshot {
 }
 export interface DecisionRevision {
   dependencyRevisions?: Record<string, number>;
+  decisionTargets?: Record<string, string[]>;
   revision: number;
   proposal: ReviewProposal;
   before: ReviewSnapshot;
@@ -175,22 +176,11 @@ export function broadDecisionIds(
   });
 }
 
-export function stepDesign(
-  design: ProjectDesign,
-  links: Pick<DesignLinks, 'sectionIds' | 'decisionIds'>,
-) {
-  const sections = design.sections.filter((s) => s.global || links.sectionIds.includes(s.id));
-  const accepted = design.decisions.filter((d) => d.status === 'accepted' && d.kind === 'decision');
-  const relevant = new Set(links.decisionIds);
-  const broad = new Set(broadDecisionIds(accepted, links));
+export function decisionDependencies(decisions: ProjectDecision[]) {
+  const accepted = decisions.filter((d) => d.status === 'accepted' && d.kind === 'decision');
   const replaced = new Set<string>();
   const successors = new Map<string, string[]>();
   for (const d of accepted) {
-    if (
-      d.proposal.global ||
-      d.after.sections.some((target) => sections.some((section) => section.id === target.id))
-    )
-      relevant.add(d.id);
     if (d.proposal.replaces) replaced.add(d.proposal.replaces);
     const prior = d.proposal.amends ?? d.proposal.replaces;
     if (prior) {
@@ -199,9 +189,29 @@ export function stepDesign(
       successors.set(prior, children);
     }
   }
-  for (const id of broad) for (const next of successors.get(id) ?? []) broad.add(next);
-  const decisions = accepted.filter(
-    (d) => (relevant.has(d.id) || broad.has(d.id)) && !replaced.has(d.id),
+  return (ids: string[], relevant = new Set<string>()) => {
+    const broad = new Set(ids);
+    for (const id of broad) for (const next of successors.get(id) ?? []) broad.add(next);
+    return accepted.filter((d) => (relevant.has(d.id) || broad.has(d.id)) && !replaced.has(d.id));
+  };
+}
+
+export function stepDesign(
+  design: ProjectDesign,
+  links: Pick<DesignLinks, 'sectionIds' | 'decisionIds'>,
+) {
+  const sections = design.sections.filter((s) => s.global || links.sectionIds.includes(s.id));
+  const relevant = new Set(links.decisionIds);
+  for (const d of design.decisions) {
+    if (
+      d.proposal.global ||
+      d.after.sections.some((target) => sections.some((section) => section.id === target.id))
+    )
+      relevant.add(d.id);
+  }
+  const decisions = decisionDependencies(design.decisions)(
+    broadDecisionIds(design.decisions, links),
+    relevant,
   );
   return { sections, decisions };
 }

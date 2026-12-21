@@ -249,10 +249,17 @@ test('accept a decision once and read the changed requirement from the guide ses
       links: [{ step_id: 'docs', section_ids: ['api'], reason: 'Explain the default' }],
     });
     const read = async () => JSON.parse(await guide.call('read_project', {}));
-    const { steps, design, directory, shared_files, unread_changes: initial } = await read();
+    const { steps, design, shared_files, unread_changes: initial } = await read();
     expect(shared_files[0].session_id).toBe(author.id);
+    let directory = '';
+    await expect
+      .poll(async () => {
+        const location = await read();
+        directory = location.directory ?? '';
+        return directory;
+      })
+      .toBeTruthy();
     const index = join(directory, 'index.json');
-    await expect.poll(() => existsSync(index)).toBe(true);
     const file = JSON.parse(readFileSync(index, 'utf8')).files[0];
     expect(file.id).toBe(shared_files[0].id);
     await expect.poll(() => existsSync(join(directory, file.path))).toBe(true);
