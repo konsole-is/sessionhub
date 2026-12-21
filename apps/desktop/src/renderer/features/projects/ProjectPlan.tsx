@@ -12,7 +12,7 @@ import { useOverview } from '../../api/queries.ts';
 import { Button, IconButton } from '../../components/Button.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { useArrowList } from '../../keys/useArrowList.ts';
-import { LinkLabel, PhaseRow, StateMark, type PhaseLinkContext } from '../overview/Phases.tsx';
+import { PhaseLinkRows, PhaseRow, StateMark, type PhaseLinkContext } from '../overview/Phases.tsx';
 import overview from '../overview/Overview.module.css';
 import { number } from './ProjectLinks.tsx';
 import styles from './ProjectPlan.module.css';
@@ -328,7 +328,7 @@ function StepLinks({
 }) {
   if (holderId === null)
     return (
-      <LinkLabels
+      <PhaseLinkRows
         links={links.filter((link) => link.kind !== 'file' && link.kind !== 'artifact')}
         context={git}
       />
@@ -336,7 +336,7 @@ function StepLinks({
   const open = () => onOpenSession(holderId);
   if (links.some((link) => link.kind === 'artifact'))
     return <HolderArtifactLinks git={git} links={links} holderId={holderId} open={open} />;
-  return <LinkLabels links={links} context={{ ...git, onOpenFile: open }} />;
+  return <PhaseLinkRows links={links} context={{ ...git, onOpenFile: open }} />;
 }
 
 /** The links of a step with the artifacts of its holder, which name each artifact link. */
@@ -353,20 +353,10 @@ function HolderArtifactLinks({
 }) {
   const { data } = useOverview(holderId);
   return (
-    <LinkLabels
+    <PhaseLinkRows
       links={links}
       context={{ ...git, artifacts: data?.artifacts ?? [], onOpenFile: open, onShowArtifact: open }}
     />
-  );
-}
-
-function LinkLabels({ links, context }: { links: PhaseLink[]; context: PhaseLinkContext }) {
-  return (
-    <>
-      {links.map((link, index) => (
-        <LinkLabel key={index} link={link} context={context} />
-      ))}
-    </>
   );
 }
 

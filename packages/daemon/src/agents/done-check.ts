@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ChangesService } from '../changes/changes-service.ts';
-import { gitRecords, uncommittedFilesOrFail } from '../git/git.ts';
+import { gitRecords, headCommit, uncommittedFilesOrFail } from '../git/git.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { isBelow, realPath } from '../fs/folders.ts';
 import type { PullRequestHead } from '../hosts/code-host.ts';
@@ -53,30 +53,37 @@ export async function findDoneBlockers(
     for (const path of level) seen.add(path);
   }
   const folders = [...seen];
-  const roots = new Set(gitRoots);
+  const roots = new Set(session.review ? [] : gitRoots);
+  const readHead = async (root: string) => (roots.has(root) ? headCommit(root) : undefined);
   const results = await inBatches(folders, async (root) => {
-    try {
-      const files = await uncommittedFilesOrFail(root, GIT_TIMEOUT_MS);
-      const committed =
-        roots.has(root) &&
-        !session.review &&
-        (await changes.committedWork(session.id, root, await states, files.length > 0));
-      return { files, committed };
-    } catch {
-      return null;
-    }
+    const before = await readHead(root);
+    const committed = roots.has(root)
+      ? await changes
+          .committedWork(session.id, root, await states)
+          .catch(() => 'unverified' as const)
+      : 'clear';
+    if (committed !== 'clear' && committed !== 'no-head') return { committed, before };
+    const files = await uncommittedFilesOrFail(root, GIT_TIMEOUT_MS).catch(() => null);
+    return { files, committed, before };
   });
+  const after = await inBatches(folders, readHead);
   const items: Item[] = missing.map((dir) => ({
     key: dir,
     why: `The folder ${dir} of the session does not exist anymore.`,
     open: true,
   }));
   folders.forEach((root, index) => {
-    const result = results[index];
-    if (!result || unreadable.has(root))
+    const result = results[index]!;
+    if (
+      result.committed === 'unverified' ||
+      result.before !== after[index] ||
+      (result.committed === 'no-head' && result.before !== null)
+    )
       items.push({
         key: root,
-        why: `sessionhub could not read the git status of ${root}.`,
+        why: `sessionhub could not check committed changes in ${root}.`,
+        requiredAction:
+          'Retry when Git can verify the commits, or use waiting_for "nothing" for Idle.',
         open: true,
       });
     else if (result.committed === 'unknown-base')
@@ -91,6 +98,18 @@ export async function findDoneBlockers(
       items.push({
         key: root,
         why: `${root} has committed changes that have not landed.`,
+        requiredAction:
+          'Those changes must land before Done. If the work stays local, use waiting_for "nothing" for Idle.',
+        open: true,
+      });
+    else if (!result.files || unreadable.has(root))
+      items.push({
+        key: root,
+        why: `sessionhub could not read the git status of ${root}.`,
+        requiredAction:
+          result.committed === 'no-head'
+            ? 'Fix the Git error and retry, or use waiting_for "nothing" for Idle.'
+            : undefined,
         open: true,
       });
     else if (result.files.length > 0)

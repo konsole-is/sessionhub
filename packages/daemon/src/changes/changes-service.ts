@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer';
 import { existsSync, lstatSync, readlinkSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import type {
@@ -180,11 +181,15 @@ export async function workspaceDiff(
   pr: PullRequestBase | null = null,
   mirrors: string | null = null,
 ): Promise<{ base: Base; files: DiffFile[] }> {
-  const base = await resolveBase(
-    root,
-    pr?.branch ?? null,
-    pr && mirrors ? { mirrors, slug: pr.slug } : null,
-  );
+  const base = await workspaceBase(root, pr, mirrors);
+  return { base, files: await workingFiles(root, base) };
+}
+
+function workspaceBase(root: string, pr: PullRequestBase | null, mirrors: string | null) {
+  return resolveBase(root, pr?.branch ?? null, pr && mirrors ? { mirrors, slug: pr.slug } : null);
+}
+
+async function workingFiles(root: string, base: Base): Promise<DiffFile[]> {
   const files: DiffFile[] = [];
   if (base.commit) {
     const { text, tooLarge } = await diffText(root, base.commit);
@@ -195,7 +200,7 @@ export async function workspaceDiff(
     const content = untrackedContent(join(root, path));
     if (content !== undefined) files.push(untrackedFileDiff(path, content));
   }
-  return { base, files };
+  return files;
 }
 
 /** Added lines that the newest full coverage report saw not run, as ranges. Null when the report does not cover the file. */
@@ -416,7 +421,12 @@ export class ChangesService {
   }
 
   /** Reads a regular file in one of the session's folders, also through a symlink inside it. */
-  async readFile(session: SessionRecord, root: string, path: string): Promise<string> {
+  async readFile(
+    session: SessionRecord,
+    root: string,
+    path: string,
+    requireUtf8 = false,
+  ): Promise<string> {
     const full = await this.resolveFile(session, root, path);
     const target = realPathOrNull(full);
     const folder = realPathOrNull(root);
@@ -425,16 +435,17 @@ export class ChangesService {
     const start = await readRegularFileAsync(target, MAX_READ_BYTES);
     if (!start) throw new RpcError(`cannot read ${path}`, 'not_found');
     if (start.truncated) throw new RpcError(`${path} is too large to show`, 'too_large');
+    if (requireUtf8 && !isUtf8(start.bytes))
+      throw new RpcError('Preview requires a UTF-8 text file.', 'invalid');
     return start.bytes.toString('utf8');
   }
 
-  /** A dirty checkout still needs a base, but its edits are reported separately. */
+  /** Ignores local edits. With no HEAD, check git status to rule out a broken checkout. */
   async committedWork(
     sessionId: string,
     root: string,
     current: ReadonlyMap<string, PullRequestHead>,
-    dirty: boolean,
-  ): Promise<'clear' | 'outstanding' | 'unknown-base' | 'dirty'> {
+  ): Promise<'clear' | 'outstanding' | 'unknown-base' | 'no-head'> {
     const found = await folderPullRequest(this.store, sessionId, root, current);
     const latest = found?.pr;
     const tracked = latest?.state === 'merged' ? latest.headRefOid : null;
@@ -444,15 +455,6 @@ export class ChangesService {
       if (tracked === head) return 'clear';
       if (head && (await mergeBase(root, tracked, head)) === tracked) baseline = tracked;
     }
-    if (dirty) {
-      if (baseline) return 'dirty';
-      const base = await resolveBase(
-        root,
-        found?.pr.baseRefName,
-        found && this.mirrors ? { mirrors: this.mirrors, slug: found.slug } : null,
-      );
-      return !base.ref && base.commit ? 'unknown-base' : 'dirty';
-    }
     const { base, files, landed } = await this.comparison(
       root,
       found,
@@ -460,7 +462,8 @@ export class ChangesService {
       baseline,
       latest?.mergeCommitOid,
     );
-    if (!base.ref && base.commit && !baseline) return 'unknown-base';
+    if (!base.commit && !baseline) return 'no-head';
+    if (!base.ref && !baseline) return 'unknown-base';
     return files.some((file) => !landed.has(file.path)) ? 'outstanding' : 'clear';
   }
 
@@ -472,9 +475,10 @@ export class ChangesService {
     mergeCommit: string | null = null,
   ) {
     const prBase = found?.pr.baseRefName;
-    const { base, files: all } = await this.workspaceDiff(
+    const base = await workspaceBase(
       root,
       found && prBase ? { branch: prBase, slug: found.slug } : null,
+      this.mirrors,
     );
     // A squash merge leaves the old merge base behind. A later revert can match it exactly.
     const boundary = mergeCommit ?? baseline;
@@ -487,9 +491,12 @@ export class ChangesService {
         (await mergeBase(root, boundary, base.commit)) !== boundary)
         ? baseline
         : null;
-    const files = afterSquash
-      ? parseDiff((await diffCommitsText(root, afterSquash, 'HEAD')).text)
-      : all;
+    const from = afterSquash ?? base.commit;
+    const files = committed
+      ? from
+        ? parseDiff((await diffCommitsText(root, from, 'HEAD')).text)
+        : []
+      : await workingFiles(root, base);
     const landed = base.tip
       ? await filesOnRef(
           root,

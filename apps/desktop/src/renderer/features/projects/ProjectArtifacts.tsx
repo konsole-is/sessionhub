@@ -6,7 +6,8 @@ import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import overview from '../overview/Overview.module.css';
-import { ProjectFilePage } from './ProjectFilePage.tsx';
+import { FileReader } from '../overview/FilePage.tsx';
+import { useDetailKeys } from './ProjectFilePage.tsx';
 import type { ProjectContext } from './ProjectLinks.tsx';
 import { requestProjectFile } from './pickProjectFile.ts';
 import styles from './ProjectReview.module.css';
@@ -90,29 +91,21 @@ export function SharedFile({
     retry: false,
     gcTime: 0,
   });
-  const markdown = /\.(?:md|markdown|mdx)$/i.test(file.name);
+  const scroll = useDetailKeys(onClose);
   const content = preview.data && 'content' in preview.data ? preview.data.content : undefined;
   const saved = preview.data && 'path' in preview.data ? preview.data : undefined;
   return (
-    <ProjectFilePage
-      project={project}
+    <FileReader
+      name={file.name}
+      data={saved ? null : content}
+      error={preview.error}
       onClose={onClose}
-      file={{
-        title: file.name,
-        path: file.name,
-        note:
-          'Version ' +
-          file.version +
-          ' · Shared by ' +
-          author(file) +
-          ' · ' +
-          new Date(file.at).toLocaleString() +
-          ' · ' +
-          file.size.toLocaleString() +
-          ' bytes',
-        body: markdown ? (content ?? '') : '',
-      }}
+      scrollRef={scroll}
     >
+      <p className={styles.label}>
+        {project} · Version {file.version} · Shared by {author(file)} ·{' '}
+        {new Date(file.at).toLocaleString()} · {file.size.toLocaleString()} bytes
+      </p>
       {versions.length > 1 && (
         <label>
           File version{' '}
@@ -132,8 +125,6 @@ export function SharedFile({
           </select>
         </label>
       )}
-      {preview.isPending && <p>Loading file…</p>}
-      {preview.error && <ErrorText error={preview.error.message} />}
       {saved && (
         <>
           <p>
@@ -147,8 +138,6 @@ export function SharedFile({
           <p className={styles.label}>{saved.path}</p>
         </>
       )}
-      {content && !markdown && <pre className={styles.code}>{content}</pre>}
-      {content === '' && <p>Empty file</p>}
-    </ProjectFilePage>
+    </FileReader>
   );
 }

@@ -1,7 +1,7 @@
 import { composeStories, setProjectAnnotations } from '@storybook/react-vite';
 import { render, waitFor } from '@testing-library/react';
 import type { ComponentType } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import preview from '../../../.storybook/preview.tsx';
 
 setProjectAnnotations(preview);
@@ -18,7 +18,7 @@ beforeEach(() => {
       disconnect() {}
     },
   );
-  for (const key of ['scrollIntoView', 'showPopover', 'hidePopover'] as const) {
+  for (const key of ['showPopover', 'hidePopover'] as const) {
     if (!HTMLElement.prototype[key])
       Object.defineProperty(HTMLElement.prototype, key, { configurable: true, value: vi.fn() });
   }
@@ -29,6 +29,14 @@ afterEach(() => {
 });
 
 describe('stories', () => {
+  beforeAll(() => {
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = vi.fn();
+    return () => {
+      Element.prototype.scrollIntoView = original;
+    };
+  });
+
   it('finds the story files', () => {
     expect(Object.keys(files).length).toBeGreaterThan(0);
   });

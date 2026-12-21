@@ -20,6 +20,10 @@ import type { FileRef } from './features/changes/FileNav.tsx';
 import type { ThreadFocus } from './features/changes/focus.ts';
 import type { ViewMode } from './features/changes/FileView.tsx';
 
+import type { Artifact } from '@sessionhub/protocol';
+import { usesDesktopViewer } from '../shared/viewer.ts';
+import { bridge } from './api/bridge.ts';
+
 type Route = {
   view: 'session' | 'settings' | 'project';
   sessionId: string | null;
@@ -152,12 +156,21 @@ function capturePosition() {
 type Entry = { route: Route; detail: Detail | null; position: ReturnType<typeof capturePosition> };
 
 function restorePosition(
-  { control, occurrence, top, left, sideTop, listTop }: Entry['position'],
+  {
+    control,
+    occurrence,
+    top,
+    left,
+    sideTop,
+    listTop,
+    source,
+  }: Entry['position'] & { source?: Element | null },
   fallbackAllowed: boolean,
 ) {
   if (dialogOrInboxOpen()) return true;
   const panel = scroller();
-  const target = control ? matchingControls(control)[occurrence] : undefined;
+  const matches = control ? matchingControls(control) : [];
+  const target = matches.find((element) => element === source) ?? matches[occurrence];
   const fallback =
     panel ?? document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
   if (target || fallbackAllowed) (target || fallback)?.focus({ preventScroll: true });
@@ -237,7 +250,40 @@ export function useNavigation(route: Route) {
   const detail = useRef<Detail | null>(null);
   const stack = useRef<Entry[]>([]);
   const pending = useRef<Detail | null>(null);
-  const [position, setPosition] = useState<Entry['position'] | null>(null);
+  const [position, setPosition] = useState<
+    (Entry['position'] & { source?: Element | null }) | null
+  >(null);
+  const [reading, setReading] = useState<{
+    file: Artifact;
+    origin: Entry['position'];
+    source: Element | null;
+    sessionId: string | null;
+  } | null>(null);
+  const open = useCallback((file: Artifact) => {
+    if (!file.path) return;
+    if (usesDesktopViewer(file.path)) {
+      void bridge().openPath(file.path);
+      return;
+    }
+    setPosition(null);
+    setReading({
+      file,
+      source: document.activeElement,
+      origin: capturePosition(),
+      sessionId: current.current.sessionId,
+    });
+  }, []);
+  const closeFile = useCallback(() => {
+    if (!reading) return;
+    setPosition({ ...reading.origin, source: reading.source });
+    setReading(null);
+  }, [reading]);
+  const reader = useMemo(
+    () => ({ open, file: reading?.file ?? null, source: reading?.source ?? null }),
+    [open, reading],
+  );
+  if (reading && (reading.sessionId !== route.sessionId || route.view !== 'session'))
+    setReading(null);
   const register = useCallback((active: Detail | null) => {
     detail.current = active;
     if (!active) return null;
@@ -248,20 +294,23 @@ export function useNavigation(route: Route) {
   useLayoutEffect(() => {
     current.current = route;
   });
-  const captureOrigin = useCallback((nextSessionId?: string) => {
-    setPosition(null);
-    const route = current.current;
-    const selection = detail.current;
-    const position = capturePosition();
-    return () => {
-      if (route.view === 'session' && (!route.sessionId || route.sessionId === nextSessionId))
-        return;
-      const previous = stack.current.at(-1);
-      if (previous && samePlace(previous, route, selection)) stack.current.pop();
-      stack.current.push({ route, detail: selection, position });
-      if (stack.current.length > 100) stack.current.shift();
-    };
-  }, []);
+  const captureOrigin = useCallback(
+    (nextSessionId?: string) => {
+      setPosition(null);
+      const route = current.current;
+      const selection = detail.current;
+      const position = reading?.origin ?? capturePosition();
+      return () => {
+        if (route.view === 'session' && (!route.sessionId || route.sessionId === nextSessionId))
+          return;
+        const previous = stack.current.at(-1);
+        if (previous && samePlace(previous, route, selection)) stack.current.pop();
+        stack.current.push({ route, detail: selection, position });
+        if (stack.current.length > 100) stack.current.shift();
+      };
+    },
+    [reading],
+  );
   const remember = useCallback(
     (nextSessionId?: string) => captureOrigin(nextSessionId)(),
     [captureOrigin],
@@ -326,5 +375,14 @@ export function useNavigation(route: Route) {
     () => ({ remember, register, restoringRepositoryItem }),
     [remember, register, restoringRepositoryItem],
   );
-  return { navigation, remember, captureOrigin, back, leaveSettings };
+  return {
+    reader,
+    closeFile,
+    dismissFile: () => setReading(null),
+    navigation,
+    remember,
+    captureOrigin,
+    back,
+    leaveSettings,
+  };
 }

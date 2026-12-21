@@ -16,6 +16,7 @@ import { ProjectView } from './features/projects/ProjectView.tsx';
 import { RestartDialog } from './features/restart/RestartDialog.tsx';
 import { SettingsView, type SectionId } from './features/settings/SettingsView.tsx';
 import type { SessionActions } from './features/session/SessionHeader.tsx';
+import { FilePage, SharedFileContext } from './features/overview/FilePage.tsx';
 import { NavigationContext, useNavigation } from './navigation.ts';
 import { shownTabOf, SessionView, type Tab } from './features/session/SessionView.tsx';
 import { StartingView } from './features/session/StartingView.tsx';
@@ -196,7 +197,16 @@ export function App() {
     : 0;
   const runningBelow = selected ? liveBelow(sessions, selected.id) : 0;
 
-  const { navigation, remember, captureOrigin, back, leaveSettings } = useNavigation({
+  const {
+    reader,
+    closeFile,
+    dismissFile,
+    navigation,
+    remember,
+    captureOrigin,
+    back,
+    leaveSettings,
+  } = useNavigation({
     view,
     sessionId: selected?.id ?? null,
     projectId: view === 'project' ? projectId : null,
@@ -288,6 +298,7 @@ export function App() {
     setMissing(!available);
     if (!available) setGitTarget(null);
     else {
+      if (reader.file) dismissFile();
       setView('session');
       setSelectedId(source.sessionId);
       setTab('git');
@@ -390,6 +401,18 @@ export function App() {
         inTextField: isTextField(event.target),
         inTerminal: isTerminal(event.target),
       };
+      if (reader.file) {
+        if (
+          !event.isComposing &&
+          !event.defaultPrevented &&
+          (event.key === 'Escape' || appShortcut(input, shortcutMap) === 'back')
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!event.repeat) closeFile();
+        }
+        return;
+      }
       // The key never reaches the terminal, its repeats while it is held included.
       if (isTalkKey(input, shortcutMap)) {
         event.preventDefault();
@@ -538,6 +561,8 @@ export function App() {
     };
   }, [
     back,
+    reader,
+    closeFile,
     remember,
     projects,
     sessions,
@@ -615,6 +640,8 @@ export function App() {
             </div>
           )}
           <div
+            hidden={!!reader.file}
+            inert={!!reader.file}
             className={styles.body}
             onClickCapture={pendingNotice ? () => setPendingNotice(null) : undefined}
             onKeyDownCapture={pendingNotice ? () => setPendingNotice(null) : undefined}
@@ -725,6 +752,9 @@ export function App() {
               <EmptyView launcherKeys={launcherKeys} onOpenSettings={openSettings} />
             )}
           </div>
+          {reader.file && selected && (
+            <FilePage sessionId={selected.id} file={reader.file} onClose={closeFile} />
+          )}
           {deleting && (
             <DeleteProjectDialog
               project={deleting}
@@ -763,7 +793,11 @@ export function App() {
       </SpeechContext>
     </FocusZonesProvider>
   );
-  return <NavigationContext value={navigation}>{content}</NavigationContext>;
+  return (
+    <NavigationContext value={navigation}>
+      <SharedFileContext value={view === 'session' ? reader : null}>{content}</SharedFileContext>
+    </NavigationContext>
+  );
 }
 
 /** The main column with no session open: how to start one, and a link to Settings. */

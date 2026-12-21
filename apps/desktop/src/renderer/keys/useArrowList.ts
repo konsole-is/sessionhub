@@ -78,9 +78,9 @@ export function useArrowList(ref: RefObject<HTMLElement | null>, options: ArrowL
   const rows = !!options.rows;
   // A row can render controls of its own, such as links it loads, with no render of the list.
   useEffect(() => {
-    if (!element || !rows) return;
+    if (!element) return;
     const observer = new MutationObserver(markStop);
-    observer.observe(element, { childList: true, subtree: true });
+    observer.observe(element, { childList: rows, subtree: true, attributeFilter: ['hidden'] });
     return () => observer.disconnect();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [element, rows]);

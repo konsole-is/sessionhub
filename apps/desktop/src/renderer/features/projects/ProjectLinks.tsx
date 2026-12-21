@@ -8,6 +8,7 @@ import type {
   ProjectFile,
   StepLinks,
 } from '@sessionhub/protocol';
+import { StepLinkRow } from '../overview/StepLinkRow.tsx';
 import styles from './ProjectReview.module.css';
 
 export interface ProjectContext {
@@ -65,8 +66,7 @@ export function StepReferences({
   return (
     <>
       {sections.length > 0 && (
-        <div className={styles.row}>
-          Design
+        <StepLinkRow label="Design">
           {sections.map((s) => (
             <button
               type="button"
@@ -77,11 +77,10 @@ export function StepReferences({
               {s.title} · v{s.revision}
             </button>
           ))}
-        </div>
+        </StepLinkRow>
       )}
       {choices.length > 0 && (
-        <div className={styles.row}>
-          Decisions
+        <StepLinkRow label="Decisions">
           {choices.map((d) => (
             <button
               type="button"
@@ -92,11 +91,10 @@ export function StepReferences({
               {d.id} · {d.proposal.title}
             </button>
           ))}
-        </div>
+        </StepLinkRow>
       )}
       {files.length > 0 && (
-        <div className={styles.row}>
-          Shared files
+        <StepLinkRow label="Shared files">
           {files.map((file) => (
             <button
               type="button"
@@ -107,7 +105,7 @@ export function StepReferences({
               {file.name} · v{file.version} · {author(file)}
             </button>
           ))}
-        </div>
+        </StepLinkRow>
       )}
     </>
   );

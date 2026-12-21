@@ -204,13 +204,17 @@ describe('Project review', () => {
   it('opens a pinned shared file and restores the control that launched it', async () => {
     const { user, request } = show({
       'projects.file': ({ version }) => ({
-        content: 'Saved version ' + version + '\n<script>alert(1)</script>',
+        content:
+          'Saved version ' + version + '\n<script>alert(1)</script>\n\n## Scope\n\n## Examples',
       }),
     });
     const plan = within(await screen.findByRole('region', { name: 'Plan' }));
-    const source = plan.getByRole('button', { name: /draft.md/ });
+    const files = within(plan.getByRole('group', { name: 'Shared files' }));
+    const source = files.getByRole('button', { name: /draft.md/ });
     await user.click(source);
     expect(await screen.findByText('Saved version 1')).toBeVisible();
+    const contents = within(screen.getByRole('navigation', { name: 'On this page' }));
+    expect(contents.getByRole('button', { name: 'Scope' })).toBeVisible();
     expect(request).toHaveBeenCalledWith('projects.file', {
       projectId: 'p1',
       fileId: 'sketch',

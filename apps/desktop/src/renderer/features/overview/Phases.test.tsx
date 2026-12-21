@@ -130,12 +130,12 @@ describe('Phases with pull requests', () => {
 
   it('shows the number of the pull request of a phase and of a step, as links', () => {
     render(<Phases phases={[linked]} />);
-    expect(screen.getByRole('link', { name: '#48' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'acme/widgets#48' })).toHaveAttribute(
       'href',
       'https://github.com/acme/widgets/pull/48',
     );
     expect(screen.getByText('Count files main had').closest('li')).toContainElement(
-      screen.getByRole('link', { name: '#49' }),
+      screen.getByRole('link', { name: 'acme/widgets#49' }),
     );
     expect(screen.getByText('Merge').closest('li')!.querySelector('a')).toBeNull();
   });
@@ -144,7 +144,7 @@ describe('Phases with pull requests', () => {
     installBridge({});
     const openUrl = vi.spyOn(window.sessionhub!, 'openUrl');
     render(<Phases phases={[linked]} />);
-    await userEvent.setup().click(screen.getByRole('link', { name: '#48' }));
+    await userEvent.setup().click(screen.getByRole('link', { name: 'acme/widgets#48' }));
     expect(openUrl).toHaveBeenCalledWith('https://github.com/acme/widgets/pull/48');
     expect(screen.getByRole('button', { name: /Landed files/ })).toHaveAttribute(
       'aria-expanded',
@@ -159,8 +159,13 @@ describe('Phases with pull requests', () => {
         links={{ states: new Map([['https://github.com/acme/widgets/pull/48', 'merged']]) }}
       />,
     );
-    expect(screen.getByRole('link', { name: '#48' })).toHaveAttribute('data-pr-state', 'merged');
-    expect(screen.getByRole('link', { name: '#49' })).not.toHaveAttribute('data-pr-state');
+    expect(screen.getByRole('link', { name: 'acme/widgets#48' })).toHaveAttribute(
+      'data-pr-state',
+      'merged',
+    );
+    expect(screen.getByRole('link', { name: 'acme/widgets#49' })).not.toHaveAttribute(
+      'data-pr-state',
+    );
   });
 });
 
@@ -204,16 +209,62 @@ describe('Phases with links', () => {
     return { openUrl, context, user: userEvent.setup() };
   };
 
+  it('identifies a repository named issues', () => {
+    render(
+      <Phases
+        phases={[
+          {
+            title: 'Fix',
+            state: 'doing',
+            links: [{ kind: 'pr', url: 'https://github.com/acme/issues/pull/42', number: 42 }],
+          },
+        ]}
+      />,
+    );
+    expect(screen.getByRole('link', { name: 'acme/issues#42' })).toBeVisible();
+  });
+
+  it('keeps the original order within each group and skips absent artifacts', () => {
+    render(
+      <Phases
+        phases={[
+          {
+            title: 'Write',
+            state: 'doing',
+            links: [
+              { kind: 'file', path: 'docs/b.md' },
+              { kind: 'web', url: 'https://example.com' },
+              { kind: 'file', path: 'docs/a.md' },
+              { kind: 'artifact', artifactId: 999 },
+            ],
+          },
+        ]}
+      />,
+    );
+    expect(screen.getAllByRole('group')).toHaveLength(2);
+    expect(screen.getByRole('group', { name: 'Files' })).toHaveTextContent(/b.md.*a.md/);
+    expect(screen.getByRole('group', { name: 'External links' })).toHaveTextContent('example.com');
+  });
+
   it('shows a label for each link, with the state of an issue', () => {
     setup();
-    for (const name of ['#48', '#9', 'Release plan', 'app.ts', 'example.com'])
+    for (const name of [
+      'acme/widgets#48',
+      'acme/widgets#9',
+      'Release plan',
+      'app.ts',
+      'example.com',
+    ])
       expect(screen.getByRole('link', { name })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: '#9' })).toHaveAttribute('data-pr-state', 'closed');
+    expect(screen.getByRole('link', { name: 'acme/widgets#9' })).toHaveAttribute(
+      'data-pr-state',
+      'closed',
+    );
   });
 
   it('opens each link in the app on a click', async () => {
     const { openUrl, context, user } = setup();
-    await user.click(screen.getByRole('link', { name: '#48' }));
+    await user.click(screen.getByRole('link', { name: 'acme/widgets#48' }));
     expect(context.onOpenGitItem).toHaveBeenCalledWith(pr);
     await user.click(screen.getByRole('link', { name: 'Release plan' }));
     expect(context.onShowArtifact).toHaveBeenCalledWith(4);
@@ -231,7 +282,7 @@ describe('Phases with links', () => {
   it('opens a link in the browser on Shift and a click', async () => {
     const { openUrl, context, user } = setup();
     await user.keyboard('{Shift>}');
-    await user.click(screen.getByRole('link', { name: '#9' }));
+    await user.click(screen.getByRole('link', { name: 'acme/widgets#9' }));
     await user.click(screen.getByRole('link', { name: 'Release plan' }));
     await user.keyboard('{/Shift}');
     expect(openUrl.mock.calls).toEqual([[issue], [plan.url]]);
@@ -241,7 +292,7 @@ describe('Phases with links', () => {
 
   it('opens a pull request that the Git tab does not list in the browser', async () => {
     const { openUrl, context, user } = setup([]);
-    await user.click(screen.getByRole('link', { name: '#48' }));
+    await user.click(screen.getByRole('link', { name: 'acme/widgets#48' }));
     expect(openUrl).toHaveBeenCalledWith(pr);
     expect(context.onOpenGitItem).not.toHaveBeenCalled();
   });

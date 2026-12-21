@@ -1,8 +1,10 @@
 import { reviewRequest } from './agents/design-tools.ts';
+import { isUtf8 } from 'node:buffer';
 import { realPathOrSame } from './fs/folders.ts';
 import { installGitHooks } from './worktrees/hooks.ts';
 import { existsSync, unwatchFile, watchFile } from 'node:fs';
-import { isAbsolute, join, resolve } from 'node:path';
+import { readRegularFileAsync } from './fs/regular-file.ts';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import type { Config, HookAnswer, HookEventParams, Overview } from '@sessionhub/protocol';
 import { availableAgents, type CliCommand, type Paths } from '@sessionhub/protocol/node';
 import { closeOwnFolders } from './private-dir.ts';
@@ -16,6 +18,7 @@ import {
 import { ClaudeAdapter, collectTranscriptReplies } from './agents/claude-adapter.ts';
 import { inboxOf } from './agents/inbox-of.ts';
 import { McpTools } from './agents/mcp-tools.ts';
+import { resolveOverviewLinks } from './agents/phase-links.ts';
 import { END_TURN_CHOICES, TurnReports } from './agents/turn-reports.ts';
 import { lastAssistantMessage } from './agents/transcript.ts';
 import { ChangesService } from './changes/changes-service.ts';
@@ -421,6 +424,15 @@ export class Daemon {
     const children = this.store.childrenOf(sessionId);
     const below = this.store.descendantsOf(sessionId).map((child) => child.id);
     const status = this.store.getStatus(sessionId);
+    const artifacts = this.store.artifactsOf([sessionId, ...below]);
+    const artifactRequest = this.store.artifactRequest(sessionId);
+    resolveOverviewLinks(
+      session.cwd,
+      status?.phases ?? [],
+      session.done?.delivered ?? [],
+      artifacts,
+      artifactRequest?.artifactIds ?? [],
+    );
     return {
       session: this.reviews.asShown([publicSession(session)])[0]!,
       canAnswerPermission: !session.outside && !this.sessions.isCodexSession(session),
@@ -433,8 +445,8 @@ export class Daemon {
             )?.text ?? null)
           : null,
       children: this.reviews.asShown(children.map(publicSession)),
-      artifacts: this.store.artifactsOf([sessionId, ...below]),
-      artifactRequest: this.store.artifactRequest(sessionId),
+      artifacts,
+      artifactRequest,
       activity: this.store.activityShown(sessionId, below),
     };
   }
@@ -493,21 +505,17 @@ export class Daemon {
     }
     // A session outside sessionhub, such as a scripted `claude -p` run, gets no reminder.
     if (!session || session.outside) return null;
-    // Taken before the first wait: the end of the turn also wakes the sender, which would
-    // type the same result.
-    const ci =
-      event.event === 'PostToolUse'
-        ? joinNotes(
-            this.ciSender.take(session.id, 'tool', false),
-            // A late hook of an agent that stopped must not take a note that it never reads.
-            this.sessions.agentRunning(session.id)
-              ? this.projects.takeNote(session.id, Date.now())
-              : null,
-          )
-        : event.event === 'Stop'
-          ? this.ciSender.take(session.id, 'stop', endedWithWait(this.store.getSession(session.id)))
-          : null;
     if (event.event !== 'Stop') {
+      const note =
+        event.event === 'PostToolUse'
+          ? joinNotes(
+              this.ciSender.take(session.id, 'tool', false),
+              // A late hook of an agent that stopped must not take a note that it never reads.
+              this.sessions.agentRunning(session.id)
+                ? this.projects.takeNote(session.id, Date.now())
+                : null,
+            )
+          : null;
       // An edit that the agent makes before the first snapshot would not warn.
       await Promise.race([
         this.checkoutWatch.see(session),
@@ -526,11 +534,11 @@ export class Daemon {
             }
           : null;
       }
-      if (!ci) return null;
+      if (!note) return null;
       // The form that Claude Code reads from the output of a PostToolUse hook.
       return {
         stdout: JSON.stringify({
-          hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: ci },
+          hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: note },
         }),
       };
     }
@@ -553,6 +561,12 @@ export class Daemon {
       ]);
       // An interrupt, another turn or a replacement terminal makes this answer stale.
       if (this.pendingStops.get(session.id) !== event || agentRun() !== run) return null;
+      // Taking a result marks it sent, so a stale Stop must leave it for the next turn.
+      const ci = this.ciSender.take(
+        session.id,
+        'stop',
+        endedWithWait(this.store.getSession(session.id)),
+      );
       if (!reminder && !warning && !ci) {
         this.projects.discussionEnded(session.id);
         this.checkoutWatch.turnEnded(session.id);
@@ -577,8 +591,10 @@ export class Daemon {
       return { stdout: JSON.stringify({ decision: 'block', reason }) };
     } finally {
       if (this.pendingStops.get(session.id) === event) this.pendingStops.delete(session.id);
-      this.ciSender.release(session.id);
-      this.changeNotes.release(session.id);
+      if (!this.pendingStops.has(session.id)) {
+        this.ciSender.release(session.id);
+        this.changeNotes.release(session.id);
+      }
     }
   }
 
@@ -674,6 +690,16 @@ export class Daemon {
       'sessions.choose': ({ sessionId, option }) => this.sessions.chooseOption(sessionId, option),
       'sessions.sendPrompt': ({ sessionId, text, submit }) =>
         this.sessions.sendPrompt(sessionId, text, submit),
+      'artifacts.readCopy': async ({ sessionId, id }) => {
+        const file = this.store.artifactsOf([sessionId]).find((a) => a.id === id);
+        if (!file?.savedCopy || !file.path || dirname(file.path) !== this.paths.savedCopies)
+          throw new RpcError('No saved copy', 'not_found');
+        const copy = await readRegularFileAsync(file.path, 512000);
+        if (!copy || copy.truncated) throw new RpcError('Saved copy unavailable', 'not_found');
+        if (!isUtf8(copy.bytes))
+          throw new RpcError('Preview requires a UTF-8 text file.', 'invalid');
+        return { content: copy.bytes.toString('utf8') };
+      },
       'artifacts.dismissRequest': ({ sessionId, requestId }) => {
         const ended = this.store.endArtifactRequest(sessionId, requestId);
         if (ended) this.notifier.changed('overview', sessionId);
@@ -743,8 +769,8 @@ export class Daemon {
         this.reviews.markRead(key, ids);
         return null;
       },
-      'files.read': async ({ sessionId, root, path }) => ({
-        content: await this.changes.readFile(this.sessions.get(sessionId), root, path),
+      'files.read': async ({ sessionId, root, path, requireUtf8 }) => ({
+        content: await this.changes.readFile(this.sessions.get(sessionId), root, path, requireUtf8),
       }),
       'files.locate': async (params) => {
         if ('sessionId' in params) {

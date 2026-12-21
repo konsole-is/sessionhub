@@ -159,7 +159,7 @@ describe('Overview', () => {
     const card = await screen.findByRole('region', { name: 'Done' });
     expect(card).toHaveTextContent('Retry failed restores');
     expect(card).toHaveTextContent('Restores retry 3 times');
-    expect(within(card).getByText('#12')).toBeInTheDocument();
+    expect(within(card).getByText('acme/w#12')).toBeInTheDocument();
     expect(card).toHaveTextContent('Docs');
     expect(card).toHaveTextContent('Moved to issue #180');
     expect(card).toHaveTextContent('Restores retry now.');

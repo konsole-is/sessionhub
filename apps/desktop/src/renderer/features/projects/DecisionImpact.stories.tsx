@@ -243,7 +243,7 @@ function projectLinkRows(links: PhaseLink[], context: PhaseLinkContext) {
         if (file)
           return (
             <span className={styles.sharedFile} key={file.path}>
-              <LinkLabel link={link} context={context} fullTitle />
+              <LinkLabel link={link} context={context} />
               <span>{sharedBy(file)}</span>
             </span>
           );
@@ -260,7 +260,7 @@ function projectLinkRows(links: PhaseLink[], context: PhaseLinkContext) {
             {link.url === statefulSetDocs ? 'Kubernetes StatefulSets' : new URL(link.url).hostname}
           </a>
         ) : (
-          <LinkLabel key={index} link={link} context={context} fullTitle />
+          <LinkLabel key={index} link={link} context={context} />
         );
       })}
     </StepLinkRow>
