@@ -35,6 +35,7 @@ function choice(d: ProjectDecision) {
     kind: d.kind,
     status: d.status,
     revision: d.revision,
+    global: !!d.proposal.global,
     title,
     reason,
     alternatives,
@@ -117,7 +118,7 @@ export class DesignReader {
       phaseLinks,
       reason,
       directLinks,
-      sections: sections.map(current),
+      sections: sections.map((s) => ({ ...current(s), projectWide: s.global || shared.has(s.id) })),
       decisions: active.map(choice),
       sessions: [
         ...new Set(

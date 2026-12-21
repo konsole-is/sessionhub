@@ -100,6 +100,8 @@ Round thirty-three reviewed `56926fd6` and found no issues. Main then changed. I
 
 Round thirty-four reviewed `d5e16649`. Return an unsubmitted notice before the database closes and wait for resumed agents to become ready before typing a follow-up. No declines.
 
+Round thirty-five reviewed `f5aed639`. Allow a change of decision scope without rewording unchanged sections. Step and change reads include the effective scope of each rule. No declines.
+
 ## Pending snapshot
 
 The branch includes main through `72587c78` (#350). Continue independent local review against `72587c78e8fc34a5c5a71f3d1914ade02cca1066`. Open a single PR to main after a clean round. GitHub requests Copilot automatically on push. Use Sessionhub for CI and review delivery. Finish the Copilot loop on the final head and merge once review and checks are clean.

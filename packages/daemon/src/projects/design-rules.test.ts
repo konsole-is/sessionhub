@@ -810,34 +810,52 @@ it('keeps a phase decision broad when a step also names an unrelated section', (
   expect(approved.design.decisions.at(-1)?.decisionTargets?.['001']).toEqual(['002']);
 });
 
-it('tells all sessions when a replacement ends a project-wide rule', () => {
+it('explains effective scope in focused changes and unlinked step reads', () => {
   const { proposal } = published();
   const { design } = pending({ global: true, sections: [proposal.sections[0]!] });
-  const first = applyDesignCommand(view, design, accept, owner).design;
-  const draft = applyDesignCommand(
-    view,
-    first,
-    {
-      kind: 'propose',
-      proposal: {
-        ...proposal,
-        replaces: '001',
-        sections: [{ ...proposal.sections[0]!, baseRevision: 2, body: 'Paused' }],
-      },
-    },
-    author,
-  );
-  const result = applyDesignCommand(view, draft.design, { ...accept, decisionId: '002' }, owner);
-  expect(result.alerts.planning).toMatchObject({
-    replaces: '001',
-    endsGlobalScope: true,
-    sections: [],
+  const result = applyDesignCommand(view, design, accept, owner);
+  expect(result.alerts.upgrade).toMatchObject({
+    global: true,
+    sections: [{ before: { projectWide: false }, after: { global: false, projectWide: true } }],
   });
-  expect(result.alerts.controller?.sections).toEqual([]);
-  expect(result.alerts.guide?.sections).toHaveLength(1);
-  expect(new DesignReader({ ...view, design: result.design }).step('1').decisions).toEqual([]);
-  expect(new DesignReader({ ...view, design: result.design }).step('3').sections).toEqual([]);
+  const step = new DesignReader({ ...view, design: result.design }).step('3');
+  expect(step.sections).toMatchObject([{ global: false, projectWide: true }]);
+  expect(step.decisions).toMatchObject([{ id: '001', global: true }]);
 });
+
+it.each(['Paused', 'Manual'])(
+  'tells all sessions when a replacement ends a project-wide rule with %s',
+  (body) => {
+    const { proposal } = published();
+    const { design } = pending({ global: true, sections: [proposal.sections[0]!] });
+    const first = applyDesignCommand(view, design, accept, owner).design;
+    const draft = applyDesignCommand(
+      view,
+      first,
+      {
+        kind: 'propose',
+        proposal: {
+          ...proposal,
+          replaces: '001',
+          sections: [{ ...proposal.sections[0]!, baseRevision: 2, body }],
+        },
+      },
+      author,
+    );
+    const result = applyDesignCommand(view, draft.design, { ...accept, decisionId: '002' }, owner);
+    expect(result.alerts.planning).toMatchObject({
+      replaces: '001',
+      endsGlobalScope: true,
+      sections: [],
+    });
+    expect(result.alerts.controller?.sections).toEqual([]);
+    expect(result.alerts.guide?.sections).toMatchObject([
+      { before: { projectWide: true }, after: { projectWide: false, body } },
+    ]);
+    expect(new DesignReader({ ...view, design: result.design }).step('1').decisions).toEqual([]);
+    expect(new DesignReader({ ...view, design: result.design }).step('3').sections).toEqual([]);
+  },
+);
 
 it('flags an ownership change in a phase whose dependencies are under review', () => {
   const { design, apiId } = published();

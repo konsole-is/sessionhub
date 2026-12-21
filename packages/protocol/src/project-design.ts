@@ -145,7 +145,9 @@ export type DesignCommand =
       text?: string;
       editId?: string;
     };
+type FocusedSection = DesignSection & { projectWide: boolean };
 export interface FocusedChange {
+  global?: boolean;
   endsGlobalScope?: boolean;
   withdrawnSectionIds?: string[];
   summary?: { before: string; after: string };
@@ -153,7 +155,7 @@ export interface FocusedChange {
   decisionId?: string;
   reason: string;
   stepIds: string[];
-  sections: { before: DesignSection | null; after: DesignSection }[];
+  sections: { before: FocusedSection | null; after: FocusedSection }[];
   steps: {
     before: ProjectStep | null;
     after: ProjectStep | null;

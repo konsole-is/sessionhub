@@ -57,18 +57,22 @@ export function focusedChanges(
   const { before, after, proposal } = review;
   const { amends, replaces, reason } = proposal;
   const shared = projectWideSectionIds(decisions, replaces);
+  const previouslyShared = replaces ? projectWideSectionIds(decisions) : shared;
   const priorRule = decisions.find((d) => d.id === replaces);
   const endsGlobalScope = !proposal.global && priorRule?.proposal.global;
   const old = context(before);
   const next = context(after);
-  const edits = after.sections.map((section) => ({
-    before: before.sections.find((previous) => previous.id === section.id) ?? null,
-    after: section,
-  }));
-  const projectEdits = edits.filter(
-    (edit) =>
-      proposal.global || edit.before?.global || edit.after.global || shared.has(edit.after.id),
-  );
+  const edits = after.sections.map((section) => {
+    const old = before.sections.find((previous) => previous.id === section.id);
+    return {
+      before: old ? { ...old, projectWide: old.global || previouslyShared.has(old.id) } : null,
+      after: {
+        ...section,
+        projectWide: !!proposal.global || section.global || shared.has(section.id),
+      },
+    };
+  });
+  const projectEdits = edits.filter((edit) => edit.before?.global || edit.after.projectWide);
   const touched = editedStepIds(proposal);
   const related = new Set<string>();
   let prior = amends ?? replaces;
@@ -82,6 +86,7 @@ export function focusedChanges(
     const alert: FocusedChange = {
       changeId,
       reason,
+      global: !!proposal.global,
       stepIds: [],
       sections: [],
       steps: [],

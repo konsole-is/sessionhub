@@ -54,12 +54,14 @@ function editSection(
   actor: Author,
   reason: string,
   decisionId: string | null,
+  scopeChanged = false,
 ): DesignSection {
   const { sectionId, baseRevision, title, body, notes, global } = edit;
   if ((current?.revision ?? 0) !== baseRevision) stale(`Section ${sectionId}`);
   const history = current?.history.slice() ?? [];
   if (current) {
     if (
+      !scopeChanged &&
       title === current.title &&
       body === current.body &&
       notes === current.notes &&
@@ -156,8 +158,17 @@ function preview(
   }
 
   const sections = new Map(design.sections.map((section) => [section.id, section]));
+  const replaced = design.decisions.find((d) => d.id === proposal.replaces);
+  const scopeChanged = replaced && !!replaced.proposal.global !== !!proposal.global;
   const edited = proposal.sections.map((edit) =>
-    editSection(sections.get(edit.sectionId), edit, actor, proposal.reason, decisionId ?? null),
+    editSection(
+      sections.get(edit.sectionId),
+      edit,
+      actor,
+      proposal.reason,
+      decisionId ?? null,
+      scopeChanged && replaced.after.sections.some((section) => section.id === edit.sectionId),
+    ),
   );
   for (const section of edited) sections.set(section.id, section);
   const updated = reconcileDesignPlan(design, view.steps, changes);
