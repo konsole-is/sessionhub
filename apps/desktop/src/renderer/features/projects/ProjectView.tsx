@@ -9,6 +9,7 @@ import {
 import { useNavigationDetail } from '../../navigation.ts';
 import { ProjectIndex } from './ProjectIndex.tsx';
 import { ProjectSidebar, ProjectRepos, useProjectItems } from './ProjectSidebar.tsx';
+import { RepositoryChoices, type RepositorySelection } from '../terminal/Repositories.tsx';
 import { PaneResizer } from '../terminal/PaneResizer.tsx';
 import { moveHandle, useSavedSizes } from '../terminal/sizes.ts';
 import { useProject } from '../../api/queries.ts';
@@ -68,6 +69,7 @@ export function ProjectView({
   const [tab, setTab] = useState<Tab>('Overview');
   const [section, setSection] = useState<string | null>(null);
   const [phaseChoices, setPhaseChoices] = useState(new Map<string, boolean>());
+  const repositoryChoices = useState<RepositorySelection>({ filter: 'all', expanded: [] });
   const [step, setStep] = useState<string | null>(null);
   const [review, setReview] = useState<{ id: string; revision: number } | null>(null);
   const { detail: file, show: openFile, close } = useDetailPage<ProjectFile>();
@@ -78,10 +80,20 @@ export function ProjectView({
   const [side, setSide] = useState<'artifacts' | 'activity' | null>(null);
   const primary = tab === 'Overview' ? 'repositories' : tab === 'Design' ? 'references' : 'impact';
   const remember = useNavigationDetail(
-    { kind: 'project', tab, section, review, side, file, phases: [...phaseChoices] },
+    {
+      kind: 'project',
+      tab,
+      section,
+      review,
+      side,
+      file,
+      phases: [...phaseChoices],
+      repositories: repositoryChoices[0],
+    },
     (saved) => {
       setTab(saved.tab);
       setPhaseChoices(new Map(saved.phases));
+      repositoryChoices[1](saved.repositories);
       setSection(saved.section);
       setReview(saved.review);
       setSide(saved.side);
@@ -357,12 +369,14 @@ export function ProjectView({
               onSide={(s) => setSide(s === 'activity' || s === 'artifacts' ? s : null)}
             >
               {tab === 'Overview' ? (
-                <ProjectRepos
-                  repositories={repositories}
-                  sessions={members}
-                  git={git}
-                  onOpenSession={onOpenSession}
-                />
+                <RepositoryChoices.Provider value={repositoryChoices}>
+                  <ProjectRepos
+                    repositories={repositories}
+                    sessions={members}
+                    git={git}
+                    onOpenSession={onOpenSession}
+                  />
+                </RepositoryChoices.Provider>
               ) : tab === 'Design' ? (
                 current && <DesignReferences context={context} section={current} steps={steps} />
               ) : (

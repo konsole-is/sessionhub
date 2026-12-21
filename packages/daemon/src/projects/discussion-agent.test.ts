@@ -150,7 +150,7 @@ describe('decision questions', () => {
           return true;
         });
     });
-    const deliverToAgent = vi.fn(async () => true);
+    const deliverToAgent = vi.fn<SessionService['deliverToAgent']>(async () => true);
     const tracksTurns = vi.fn(() => true);
     const sessions = {
       create,
@@ -250,9 +250,12 @@ describe('decision questions', () => {
     ).toBe('pending');
     expect(create).toHaveBeenCalledOnce();
     expect(deliverToAgent).toHaveBeenCalledOnce();
+    const delivery = deliverToAgent.mock.calls[0]![2];
+    expect(delivery.canSubmit?.()).toBe(true);
     service.rebuild(id);
     expect(service.get(id).design!.decisions[0]!.comments).toHaveLength(6);
-    service.discussionEnded('private');
+    service.discussionEnded('private', true);
+    expect(delivery.canSubmit?.()).toBe(false);
     service.start();
     expect(
       service.get(id).design!.decisions[0]!.comments.find((c) => c.text === '@agent why?')
@@ -264,6 +267,7 @@ describe('decision questions', () => {
       .design!.decisions[0]!.comments.find((c) => c.agentStatus === 'failed')!;
     store.updateSession('private', { state: 'ended' });
     service.review(id, { kind: 'retry', decisionId: decision.id, commentId: question.id });
+    expect(delivery.canSubmit?.()).toBe(false);
     await service.discussions.stop();
     expect(reopen).toHaveBeenCalledOnce();
     expect(store.getSession('private')?.state).toBe('idle');

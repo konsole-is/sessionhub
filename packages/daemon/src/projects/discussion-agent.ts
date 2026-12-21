@@ -173,7 +173,7 @@ export class DiscussionAgent {
     this.active.set(key, turn);
     this.watch();
     const run = async () => {
-      turn.sessionId = await this.send(projectId, decision, question);
+      turn.sessionId = await this.send(projectId, decision, question, turn);
       turn.sentAt = Date.now();
     };
     const job = (this.jobs.get(key) ?? Promise.resolve()).then(run).catch(() => {
@@ -194,9 +194,15 @@ export class DiscussionAgent {
       .catch(() => {});
   }
 
-  private async send(projectId: string, decision: ProjectDecision, question: DecisionComment) {
+  private async send(
+    projectId: string,
+    decision: ProjectDecision,
+    question: DecisionComment,
+    turn: DiscussionTurn,
+  ) {
     const db = this.store.db;
     const current = () =>
+      this.active.get(projectId + '/' + decision.id) === turn &&
       this.store
         .projectDesign(projectId)
         ?.decisions.find((d) => d.id === decision.id)
@@ -261,6 +267,7 @@ export class DiscussionAgent {
       const sent = await this.sessions.deliverToAgent(session.id, prompt, {
         label: { from: 'owner', purpose: 'a decision question' },
         ready: current,
+        canSubmit: current,
       });
       if (!sent) throw new RpcError('Discussion session unavailable', 'unavailable');
       return session.id;

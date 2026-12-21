@@ -1,4 +1,6 @@
 import { prItem, issueItem, issueDetail, pullRequestDetail } from '../../test/git.ts';
+import type { ContextType } from 'react';
+import { NavigationContext } from '../../navigation.ts';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -91,6 +93,51 @@ describe('ProjectView', () => {
     expect(panel.getByText('Session ·')).toBeVisible();
     await user.click(session);
     expect(onOpenSession).toHaveBeenCalledWith(id);
+  });
+
+  it('keeps repository filters and expanded groups across panel switches and Back', async () => {
+    installBridge({
+      'projects.get': () => heldPlan(),
+      'sessions.list': () => sessions,
+      'git.get': ({ sessionId }) => ({
+        items: sessionId === 's1' ? [prItem(71), issueItem(72)] : [],
+        hosts: [],
+        threads: [],
+      }),
+    });
+    const register = vi.fn<NonNullable<ContextType<typeof NavigationContext>>['register']>(
+      () => null,
+    );
+    const onOpenSession = vi.fn();
+    const view = (
+      <NavigationContext
+        value={{ register, remember: vi.fn(), restoringRepositoryItem: undefined }}
+      >
+        <ProjectView projectId="p1" sessions={sessions} onOpenSession={onOpenSession} />
+      </NavigationContext>
+    );
+    const { rerender } = renderWithQueries(view);
+    const user = userEvent.setup();
+    const panel = () => within(screen.getByRole('region', { name: 'Repositories' }));
+    const filter = () => panel().getByRole('button', { name: 'Pull requests' });
+    await user.click(await screen.findByRole('button', { name: /1 PR · 1 issue/ }));
+    await user.click(filter());
+    await user.click(screen.getByRole('tab', { name: /Artifacts/ }));
+    await user.click(screen.getByRole('tab', { name: 'Repositories' }));
+    expect(filter()).toHaveAttribute('aria-pressed', 'true');
+    await user.click(panel().getByRole('button', { name: 'Open session Export API' }));
+    expect(onOpenSession).toHaveBeenCalledWith('s1');
+    const saved = register.mock.lastCall![0];
+    rerender(<div>Session</div>);
+    register.mockReturnValueOnce(saved);
+    rerender(view);
+    expect(filter()).toHaveAttribute('aria-pressed', 'true');
+    await user.click(panel().getByRole('button', { name: 'All' }));
+    expect(panel().getByRole('button', { name: /1 PR · 1 issue/ })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    expect(panel().getByRole('link', { name: /#72/ })).toBeVisible();
   });
 
   it('keeps same-name project checkouts visible when one has a pull request', async () => {

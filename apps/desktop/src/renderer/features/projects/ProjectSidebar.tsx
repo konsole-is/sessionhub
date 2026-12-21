@@ -1,14 +1,10 @@
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import type { HostItem, ProjectRepository, Session } from '@sessionhub/protocol';
 import { useProjectGit } from '../../api/queries.ts';
 import { bridge } from '../../api/bridge.ts';
 import { phaseLinkContext } from '../overview/Phases.tsx';
 import { SidePanel } from '../terminal/SideColumn.tsx';
-import {
-  Repositories,
-  RepositoryChoices,
-  type RepositorySelection,
-} from '../terminal/Repositories.tsx';
+import { Repositories } from '../terminal/Repositories.tsx';
 import { ProjectArtifacts } from './ProjectArtifacts.tsx';
 import type { ProjectContext } from './ProjectLinks.tsx';
 import view from './ProjectView.module.css';
@@ -59,7 +55,6 @@ export function ProjectRepos({
   git: ReturnType<typeof useProjectItems>;
   onOpenSession: (id: string) => void;
 }) {
-  const selection = useState<RepositorySelection>({ filter: 'all', expanded: [] });
   const ambiguous = (name: string) => repositories.filter((r) => r.name === name).length > 1;
   const unlisted = repositories.filter(
     (r) => ambiguous(r.name) || !git.items.some((item) => item.repo.split('/').at(-1) === r.name),
@@ -89,26 +84,24 @@ export function ProjectRepos({
       </p>
     );
   return (
-    <RepositoryChoices.Provider value={selection}>
-      <Repositories
-        sessionId={null}
-        items={git.items}
-        artifacts={[]}
-        open={git.links.onOpenGitItem}
-        showSession={onOpenSession}
-        visible
-        asked={null}
-        other={undefined}
-        focus={null}
-        onFocused={undefined}
-        openArtifact={async (a) => {
-          if (a.url) await bridge().openUrl(a.url);
-        }}
-        onOpenThreads={(url) => git.links.onOpenGitItem?.(url)}
-      >
-        {local}
-      </Repositories>
-    </RepositoryChoices.Provider>
+    <Repositories
+      sessionId={null}
+      items={git.items}
+      artifacts={[]}
+      open={git.links.onOpenGitItem}
+      showSession={onOpenSession}
+      visible
+      asked={null}
+      other={undefined}
+      focus={null}
+      onFocused={undefined}
+      openArtifact={async (a) => {
+        if (a.url) await bridge().openUrl(a.url);
+      }}
+      onOpenThreads={(url) => git.links.onOpenGitItem?.(url)}
+    >
+      {local}
+    </Repositories>
   );
 }
 
