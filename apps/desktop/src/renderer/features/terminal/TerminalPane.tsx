@@ -140,6 +140,18 @@ function claudeGap(term: Terminal) {
 function alignConversation(term: Terminal, host: HTMLElement, agent: 'claude' | 'codex') {
   const screen = host.querySelector<HTMLElement>('.xterm-screen');
   if (!screen) return;
+  // xterm treats clicks above the shifted screen as clicks on its first row.
+  term.element?.addEventListener(
+    'mousedown',
+    (event) => {
+      const box = screen.getBoundingClientRect();
+      if (event.clientY >= box.top || event.clientX >= box.right) return;
+      event.preventDefault();
+      event.stopPropagation();
+      term.focus();
+    },
+    true,
+  );
   const rows = screen.querySelector('.xterm-rows');
   let footer: Element | undefined;
   const align = () => {

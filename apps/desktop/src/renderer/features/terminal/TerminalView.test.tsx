@@ -285,6 +285,20 @@ it.each(['Last reply', '  continued'])(
   },
 );
 
+it('keeps a running Claude session at the bottom after its profile is deleted', async () => {
+  agentScreen.type = 'normal';
+  agentScreen.rows = ['Welcome', '❯\u00a0', '', ''];
+  installBridge({
+    'config.get': () => defaultConfig(),
+    'terminals.list': () => [terminal({ usesClaude: true })],
+    'terminals.attach': () => ({ buffer: '', end: 0 }),
+    'terminals.detach': () => null,
+  });
+  renderWithQueries(<Harness profile="removed" />);
+  const welcome = await screen.findByText('Welcome');
+  expect(welcome.closest<HTMLElement>('.xterm-screen')!.style.translate).toBe('0px 50%');
+});
+
 it('points named Codex profiles without events to hook approval', async () => {
   const config = defaultConfig();
   config.agents.work = { command: 'env -u OPENAI_API_KEY codex', resume: null };

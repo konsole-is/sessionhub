@@ -521,7 +521,7 @@ export function TerminalView({
   const command = config?.agents[session.agent]?.command;
   const usesCodex =
     session.usesCodex ?? (session.agent === 'codex' || codexCommand(command ?? '').matches);
-  const usesClaude = claudeCommand(command ?? session.agent).matches;
+  const usesClaude = agent?.usesClaude ?? claudeCommand(command ?? session.agent).matches;
 
   const mainWidth = { flexGrow: minimized ? 1 : widths[0] };
   const workspace = (
