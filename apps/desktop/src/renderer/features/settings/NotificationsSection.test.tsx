@@ -22,10 +22,10 @@ describe('The Notifications tab of Settings', () => {
     expect(saved().reviews.notifications.enabled).toBe(false);
   });
 
-  it('says that only questions notify while auto-fix is on', async () => {
+  it('explains that auto-fix limits Git alerts but sessions still ask for input', async () => {
     await openSettings('notifications', { autoFix: true });
     expect(screen.getByRole('region', { name: 'Desktop notifications' })).toHaveTextContent(
-      'With auto-fix on, only a question of a session notifies.',
+      'Sessions notify you when they need input. With auto-fix on, Git alerts only cover questions.',
     );
   });
 

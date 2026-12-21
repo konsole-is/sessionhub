@@ -1,4 +1,4 @@
-import type { Config, GitAlert } from '@sessionhub/protocol';
+import type { Config, GitAlert, SessionAlert } from '@sessionhub/protocol';
 
 type NotificationSettings = Config['reviews']['notifications'];
 
@@ -17,21 +17,28 @@ export interface AlertDeps {
   /** Shows a desktop notification without a sound of the system, with `onClick` for a click. */
   notify(title: string, body: string, onClick: () => void): void;
   playSound(sound: NotificationSettings['soundName']): void;
-  /** Brings the main window forward at the entry of `alert`. */
-  open(alert: GitAlert): void;
+  /** Brings the main window forward at the session prompt or Git entry. */
+  open(alert: GitAlert | SessionAlert): void;
 }
 
 /** Whether `alert` shows: notifications are on, and the owner does not look at its session. */
-export function shouldShow(alert: GitAlert, settings: NotificationSettings, look: Look): boolean {
+export function shouldShow(
+  alert: SessionAlert,
+  settings: NotificationSettings,
+  look: Look,
+): boolean {
   if (!settings.enabled) return false;
   return !(settings.notWhileLooking && look.focused && look.sessionId === alert.sessionId);
 }
 
 /**
  * Shows `alert` as a desktop notification with the chosen sound of the app, unless the
- * settings say no. A click opens the entry. Resolves whether it showed.
+ * settings say no. A click opens the session or Git entry. Resolves whether it showed.
  */
-export async function presentAlert(alert: GitAlert, deps: AlertDeps): Promise<boolean> {
+export async function presentAlert(
+  alert: GitAlert | SessionAlert,
+  deps: AlertDeps,
+): Promise<boolean> {
   const settings = await deps.settings();
   if (!settings || !shouldShow(alert, settings, deps.look())) return false;
   deps.notify(alert.title, alert.body, () => deps.open(alert));

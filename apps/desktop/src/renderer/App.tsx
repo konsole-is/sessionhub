@@ -118,9 +118,7 @@ export function App() {
   const [focus, setFocus] = useState<{ sessionId: string; focus: ThreadFocus } | null>(null);
   const clearFocus = useCallback(() => setFocus(null), []);
   // The entry that the Git tab of a session opens, such as that of a clicked notification.
-  const [gitTarget, setGitTarget] = useState<
-    ({ sessionId: string; recordOrigin?: () => void } & GitTarget) | null
-  >(null);
+  const [gitTarget, setGitTarget] = useState<({ sessionId: string } & GitTarget) | null>(null);
   // The shell placement of each session, so a session that opens again keeps its tabs.
   const [placements, setPlacements] = useState<Record<string, Placement>>({});
   const placeShellsOf = useCallback(
@@ -257,12 +255,14 @@ export function App() {
     fromTab: Tab;
     nonce: number;
   } | null>(null);
+  const [openedNotice, setOpenedNotice] = useState<typeof pendingNotice>(null);
   const cancelOpen = useRef<(() => void) | undefined>(undefined);
   const openNotice = useCallback(
     (source: NoticeSource, noticeId: string) => {
       cancelOpen.current?.();
       setGitTarget(null);
       setPendingNotice(null);
+      setOpenedNotice(null);
       cancelOpen.current = afterDialogs(() => {
         setPendingNotice({
           recordOrigin: captureOrigin(),
@@ -301,24 +301,32 @@ export function App() {
       if (reader.file) dismissFile();
       setView('session');
       setSelectedId(source.sessionId);
-      setTab('git');
-      setGitTarget({
-        recordOrigin: pendingNotice.recordOrigin,
-        sessionId: source.sessionId,
-        key: source.key,
-        entry: source.entry,
-        onOpened: () => {
-          bridge().alerts.mark([noticeId], true);
-          setGitTarget(null);
-        },
-        nonce: pendingNotice.nonce,
-      });
+      setOpenedNotice(pendingNotice);
+      if (source.kind === 'session') setTab('overview');
+      else {
+        setTab('git');
+        setGitTarget({
+          sessionId: source.sessionId,
+          key: source.key,
+          entry: source.entry,
+          onOpened: () => {
+            bridge().alerts.mark([noticeId], true);
+            setGitTarget(null);
+          },
+          nonce: pendingNotice.nonce,
+        });
+      }
     }
   }
 
   useLayoutEffect(() => {
-    gitTarget?.recordOrigin?.();
-  }, [gitTarget]);
+    openedNotice?.recordOrigin();
+  }, [openedNotice]);
+  if (
+    openedNotice?.source.kind === 'session' &&
+    (tab !== 'overview' || shownId !== openedNotice.source.sessionId || reader.file)
+  )
+    setOpenedNotice(null);
 
   const zones = useZoneRegistry();
   // A terminal zone in a hidden tab gets the focus once its tab shows.
@@ -698,6 +706,14 @@ export function App() {
                 focus={focus?.sessionId === selected.id ? focus.focus : null}
                 onFocusHandled={clearFocus}
                 gitTarget={gitTarget?.sessionId === selected.id ? gitTarget : null}
+                onOverviewResult={
+                  openedNotice?.source.kind === 'session'
+                    ? (loaded) => {
+                        if (loaded) bridge().alerts.mark([openedNotice.noticeId], true);
+                        setOpenedNotice(null);
+                      }
+                    : undefined
+                }
                 onShowSession={select}
                 onOpenThreads={(prUrl, hostThreadId) => {
                   remember();

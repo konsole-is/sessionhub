@@ -49,6 +49,7 @@ interface PendingTool {
   answered?: boolean;
   displayed?: boolean;
   requestKeys?: string[];
+  prompts?: { key: string; preview: string | null; awaitingPermission: boolean }[];
   hook?: string;
   toolName?: string;
   ambiguous?: boolean;
@@ -738,6 +739,13 @@ export class ClaudeAdapter {
     }
     const current = this.store.getSession(session.id);
     if (!spooled && this.turnUpdated) this.newestSocketAt.set(session.id, event.at);
+    if (session.outside && this.turnUpdated) {
+      const tools = current?.state === 'needs_you' && this.pendingTools.get(session.id);
+      this.store.setValue(
+        `outsideTools:${session.id}`,
+        tools && tools.size ? JSON.stringify([...tools]) : null,
+      );
+    }
     if (
       this.turnUpdated &&
       !session.outside &&
@@ -810,6 +818,33 @@ export class ClaudeAdapter {
       this.saveHooks(sessionId, { ...saved, closed: false });
   }
 
+  /** Outside agents survive a daemon restart. Restore their dialogs before replaying hooks. */
+  restoreOutsidePrompts(): void {
+    for (const session of this.store.sessionPrompts()) {
+      if (!session.outside) continue;
+      const saved = this.store.value(`outsideTools:${session.id}`);
+      if (saved) this.pendingTools.set(session.id, new Map(JSON.parse(saved)));
+    }
+  }
+
+  /**
+   * Includes unanswered prompts behind the current dialog.
+   * A permission has no preview because its command may contain secrets.
+   */
+  pendingToolPrompts(sessionId: string): Map<string, string | null> {
+    const prompts = new Map<string, string | null>();
+    for (const [id, tool] of this.pendingTools.get(sessionId) ?? []) {
+      if (tool.answered) continue;
+      if (tool.prompts) {
+        for (const { key, preview } of tool.prompts) prompts.set(key, preview);
+      } else {
+        const key = tool.requestKeys?.[0] ?? id;
+        if (key) prompts.set(key, tool.attentionKind === null ? (tool.attention ?? '') : null);
+      }
+    }
+    return prompts;
+  }
+
   recordPermissionAnswer(
     session: SessionRecord,
     allow: boolean,
@@ -876,16 +911,35 @@ export class ClaudeAdapter {
     }
     const previous = pending.get(previousId);
     const sameCall = previous?.hook === 'PreToolUse' && event.event === 'PermissionRequest';
+    const storedQuestionId =
+      questionId === 'question' ? previous?.questionId : (questionId ?? undefined);
+    const unchanged =
+      previous?.attentionKind === attentionKind &&
+      !previous.answered &&
+      previous.questionId === storedQuestionId &&
+      previous.attention === attention;
+    const redisplayed = toolId?.startsWith('tool:') && unchanged;
     const ambiguous =
       previous?.ambiguous || (!!previous && !toolId?.startsWith('tool:') && !sameCall);
+    // Several anonymous questions can arrive before their permission hooks.
+    const prompts = ambiguous || (sameCall && unchanged) ? (previous?.prompts ?? []) : [];
+    const paired = event.event === 'PermissionRequest' && prompts.find((p) => p.awaitingPermission);
+    if (paired) paired.awaitingPermission = false;
+    else
+      prompts.push({
+        key: (redisplayed && previous.prompts?.[0]?.key) || requestKey,
+        preview: attentionKind === 'permission' ? null : attention,
+        awaitingPermission: event.event === 'PreToolUse',
+      });
     pending.delete(previousId);
     for (const tool of pending.values()) tool.displayed = false;
     pending.set(toolId, {
       at: event.at,
-      questionId: questionId === 'question' ? previous?.questionId : (questionId ?? undefined),
+      questionId: storedQuestionId,
       displayed: true,
       requestKeys:
         sameCall && previous.requestKeys ? [...previous.requestKeys, requestKey] : [requestKey],
+      prompts: prompts.slice(-TOOL_HISTORY_KEPT),
       hook: event.event,
       attention,
       attentionKind,

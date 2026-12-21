@@ -25,6 +25,7 @@ const NOTIFICATIONS: NotificationName[] = [
   'terminal.data',
   'terminal.exit',
   'git.alert',
+  'session.alert',
 ];
 
 /**

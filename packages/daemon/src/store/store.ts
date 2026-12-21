@@ -485,6 +485,14 @@ export class Store {
     return (this.db.prepare(`${SESSION_ROWS} ORDER BY s.created_at`).all() as Row[]).map(toSession);
   }
 
+  /** Prompts that need the owner. Git sends its own alerts for review feedback. */
+  sessionPrompts(): SessionRecord[] {
+    const rows = this.db
+      .prepare(`${SESSION_ROWS} WHERE s.state = 'needs_you' AND s.attention_kind IS NOT 'review'`)
+      .all() as Row[];
+    return rows.map(toSession);
+  }
+
   childrenOf(parentId: string): SessionRecord[] {
     return (
       this.db

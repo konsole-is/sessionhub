@@ -1,23 +1,32 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
-import type { GitAlert } from '@sessionhub/protocol';
-import type { Notice } from '../shared/bridge.ts';
+import type { GitAlert, SessionAlert } from '@sessionhub/protocol';
+import type { Notice, NoticeSource } from '../shared/bridge.ts';
+
+export function noticeSource(alert: GitAlert | SessionAlert): NoticeSource {
+  const { sessionId } = alert;
+  return 'entry' in alert
+    ? { kind: 'git', sessionId, key: alert.key, entry: alert.entry }
+    : { kind: 'session', sessionId };
+}
 
 function valid(n: Notice): boolean {
   const source = n?.source;
-  const entry = source?.entry;
+  if (typeof source?.sessionId !== 'string') return false;
+  const destination =
+    source.kind === 'session' ||
+    (source.kind === 'git' &&
+      typeof source.key === 'string' &&
+      typeof source.entry?.id === 'string' &&
+      ['comment', 'thread', 'review', 'conflict'].includes(source.entry.kind) &&
+      (source.entry.threadId === null || typeof source.entry.threadId === 'string'));
   return (
-    typeof n?.id === 'string' &&
+    destination &&
+    typeof n.id === 'string' &&
     typeof n.title === 'string' &&
     typeof n.body === 'string' &&
     Number.isFinite(n.at) &&
-    typeof n.read === 'boolean' &&
-    source?.kind === 'git' &&
-    typeof source.sessionId === 'string' &&
-    typeof source.key === 'string' &&
-    typeof entry?.id === 'string' &&
-    ['comment', 'thread', 'review', 'conflict'].includes(entry.kind) &&
-    (entry.threadId === null || typeof entry.threadId === 'string')
+    typeof n.read === 'boolean'
   );
 }
 
@@ -42,14 +51,14 @@ export class Inbox {
     return this.items;
   }
 
-  receive({ title, body, sessionId, key, entry }: GitAlert) {
+  receive(alert: GitAlert | SessionAlert) {
     const notice: Notice = {
       id: randomUUID(),
       at: Date.now(),
-      title,
-      body,
+      title: alert.title,
+      body: alert.body,
       read: false,
-      source: { kind: 'git', sessionId, key, entry },
+      source: noticeSource(alert),
     };
     this.save([notice, ...this.items].slice(0, 500));
     return notice.id;
