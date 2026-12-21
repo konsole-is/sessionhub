@@ -175,6 +175,11 @@
   }
 }
 
+.plainText {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .document {
   margin: 12px 0;
   min-width: 0;

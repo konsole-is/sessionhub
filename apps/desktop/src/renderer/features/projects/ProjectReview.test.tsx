@@ -633,6 +633,63 @@ describe('Project review', () => {
     expect(screen.getByRole('tab', { name: 'Design' })).toHaveAttribute('aria-selected', 'true');
   });
 
+  it('keeps an unrenderable design readable and renders the next section normally', async () => {
+    const body = '> '.repeat(5000) + 'Original requirement';
+    const { user } = show({
+      'projects.get': () =>
+        projectView({
+          design: {
+            ...before,
+            sections: [
+              { ...section, body },
+              { ...section, id: 'guide', title: 'Guide', body: '## Example heading' },
+            ],
+            decisions: [],
+            files: [],
+          },
+        }),
+    });
+    await user.click(await screen.findByRole('tab', { name: 'Design' }));
+    const document = screen.getByRole('region', { name: section.title });
+    expect(document.querySelector('pre')?.textContent).toBe(body);
+    await user.click(button(/Guide/));
+    expect(screen.getByRole('heading', { name: 'Example heading' })).toBeVisible();
+  });
+
+  it('retains both sides when rendering a deeply nested decision fails', async () => {
+    const body = '> '.repeat(5000) + 'Original requirement';
+    const { user } = await open(
+      {},
+      {
+        ...pending,
+        before: { ...before, sections: [{ ...section, body }] },
+        after: { ...pending.after, sections: [{ ...next, body: '<b>New requirement</b>' }] },
+      },
+    );
+    await user.click(button('Show rendered changes'));
+    const panel = screen.getByRole('tabpanel', { name: 'Decisions' });
+    expect(panel).toHaveTextContent('Preview unavailable. Showing the source diff.');
+    expect(panel.textContent).toContain('- ' + body);
+    expect(panel.textContent).toContain('+ <b>New requirement</b>');
+    expect(button('Accept')).toBeVisible();
+  });
+
+  it('keeps the source diff when checking deeply nested Markdown for table cells', async () => {
+    const body = '> '.repeat(5000) + 'Key | Value';
+    await open(
+      {},
+      {
+        ...pending,
+        before: { ...before, sections: [{ ...section, body: 'Old requirement' }] },
+        after: { ...pending.after, sections: [{ ...next, body }] },
+      },
+    );
+    const panel = screen.getByRole('tabpanel', { name: 'Decisions' });
+    expect(panel.textContent).toContain('- Old requirement');
+    expect(panel.textContent).toContain('+ ' + body);
+    expect(button('Reject')).toBeVisible();
+  });
+
   it('renders lists, code samples and discussion as sanitized Markdown', async () => {
     const body =
       '### Examples\n\n1. Keep `name`\n2. **Replace**\n\n- old\n- stable\n\n~~~yaml\ncount: 1\n~~~';

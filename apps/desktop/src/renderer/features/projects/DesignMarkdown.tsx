@@ -1,8 +1,18 @@
-import { Fragment, isValidElement, useEffect, useState, type ReactNode } from 'react';
+import {
+  Component,
+  Fragment,
+  memo,
+  isValidElement,
+  useEffect,
+  useState,
+  type ReactNode,
+} from 'react';
 import { useTokens } from '../changes/highlight.ts';
 import { Markdown } from '../overview/Markdown.tsx';
 import styles from './DesignWalkthrough.module.css';
 import { markdownDiff } from './markdownDiff.ts';
+import { diffLines, needsSource } from './reviewDiff.ts';
+import review from './ProjectReview.module.css';
 
 const extensions = new Map([
   ['typescript', 'ts'],
@@ -73,13 +83,79 @@ function DesignPre({ children }: { children?: ReactNode }) {
   return <CodeBlock source={children.props.children.replace(/\n$/, '')} language={language} />;
 }
 
-export function DesignMarkdown({ text, before }: { text: string; before?: string }) {
+class MarkdownBoundary extends Component<
+  { children: ReactNode; fallback: ReactNode },
+  { failed: boolean }
+> {
+  override state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override render() {
+    return this.state.failed ? this.props.fallback : this.props.children;
+  }
+}
+
+export function DesignMarkdown({ text }: { text: string }) {
   return (
-    <Markdown
-      className={styles.document}
-      text={text}
-      pre={DesignPre}
-      comparison={before === undefined ? undefined : { before, merge: markdownDiff }}
-    />
+    <MarkdownBoundary key={text} fallback={<pre className={styles.plainText}>{text}</pre>}>
+      <Markdown className={styles.document} text={text} pre={DesignPre} />
+    </MarkdownBoundary>
   );
 }
+
+type Comparison = { before: string; after: string };
+
+function SourceDiff({ before, after }: Comparison) {
+  return (
+    <pre className={review.code}>
+      {diffLines(before, after).map((text, i) => (
+        <span key={i} data-sign={text[0]}>
+          {text}
+          {'\n'}
+        </span>
+      ))}
+    </pre>
+  );
+}
+
+function ComparisonView({ before, after }: Comparison) {
+  const [source, setSource] = useState(
+    () => before !== after && (needsSource(before) || needsSource(after)),
+  );
+  return (
+    <>
+      <button className={review.link} type="button" onClick={() => setSource(!source)}>
+        {source ? 'Show rendered changes' : 'Show source diff'}
+      </button>
+      {source ? (
+        <SourceDiff before={before} after={after} />
+      ) : (
+        <Markdown
+          className={styles.document}
+          text={after}
+          pre={DesignPre}
+          comparison={{ before, merge: markdownDiff }}
+        />
+      )}
+    </>
+  );
+}
+
+export const Diff = memo(function Diff({ before, after }: Comparison) {
+  return (
+    <div className={review.diff}>
+      <MarkdownBoundary
+        key={JSON.stringify([before, after])}
+        fallback={
+          <>
+            <small>Preview unavailable. Showing the source diff.</small>
+            <SourceDiff before={before} after={after} />
+          </>
+        }
+      >
+        <ComparisonView before={before} after={after} />
+      </MarkdownBoundary>
+    </div>
+  );
+});
