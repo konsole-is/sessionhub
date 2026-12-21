@@ -18,7 +18,6 @@ import styles from './Overview.module.css';
 
 interface OverviewProps {
   sessionId: string;
-  phasesInPanel?: boolean;
   onShowSession: (sessionId: string) => void;
   onShowArtifact?: (id: number) => void;
   /** Opens a pull request or an issue that the Git tab lists, by its URL. */
@@ -104,7 +103,6 @@ function Waiting({ session, now }: { session: Session; now: number }) {
 /** What the session did, what comes next, and what it produced. */
 export function Overview({
   sessionId,
-  phasesInPanel = false,
   onShowSession,
   onShowArtifact,
   onOpenGitItem,
@@ -172,7 +170,7 @@ export function Overview({
           <p className={styles.empty}>The session reports a summary here when a turn ends.</p>
         )}
       </section>
-      {!phasesInPanel && status && status.phases.length > 0 && (
+      {status && status.phases.length > 0 && (
         <section ref={phasesRef} aria-label="Phases">
           <h2 className={styles.heading}>Phases</h2>
           <Phases phases={status.phases} links={links} />

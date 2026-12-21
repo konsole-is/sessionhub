@@ -602,7 +602,6 @@ export function TerminalView({
           <Overview
             sessionId={session.id}
             onShowSession={overviewPanel.onShowSession}
-            phasesInPanel={!minimized && sideShown === 'phases' && !session.projectId}
             onShowArtifact={showArtifact}
             {...(onOpenGitItem ? { onOpenGitItem } : {})}
             {...(onOpenFile ? { onOpenFile } : {})}
