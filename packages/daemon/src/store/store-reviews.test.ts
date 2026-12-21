@@ -216,7 +216,7 @@ describe('the migration of the heads of private threads', () => {
         ALTER TABLE activity DROP COLUMN kind;
         DROP TABLE turn_results; ALTER TABLE sessions DROP COLUMN uses_codex;
         DROP TABLE artifact_requests;
-        ALTER TABLE host_questions DROP COLUMN session_id; ALTER TABLE host_questions DROP COLUMN answers_from; ALTER TABLE host_questions DROP COLUMN closed_at;
+        ALTER TABLE host_questions DROP COLUMN session_id; ALTER TABLE host_questions DROP COLUMN comment_id; ALTER TABLE host_questions DROP COLUMN answers_from; ALTER TABLE host_questions DROP COLUMN closed_at;
         ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions;
         PRAGMA user_version = ${version - 10};`,
       );
@@ -241,7 +241,7 @@ it('keeps only pending questions as open discussions across an upgrade and resta
       user_version: number;
     };
     old.db.exec(
-      `ALTER TABLE host_questions DROP COLUMN session_id; ALTER TABLE host_questions DROP COLUMN answers_from; ALTER TABLE host_questions DROP COLUMN closed_at; DROP TABLE turn_results; ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions; PRAGMA user_version = ${version - 3};`,
+      `ALTER TABLE host_questions DROP COLUMN session_id; ALTER TABLE host_questions DROP COLUMN comment_id; ALTER TABLE host_questions DROP COLUMN answers_from; ALTER TABLE host_questions DROP COLUMN closed_at; DROP TABLE turn_results; ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions; PRAGMA user_version = ${version - 3};`,
     );
     old.db
       .prepare('INSERT INTO host_items (key,detail) VALUES (?,?)')

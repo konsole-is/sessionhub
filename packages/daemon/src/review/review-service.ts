@@ -1,6 +1,7 @@
 import type {
   Config,
   GitView,
+  HostComment,
   HostItem,
   HostState,
   IssueDetail,
@@ -846,17 +847,6 @@ export class ReviewService {
       this.hosts.parseItemUrl(url),
     );
     const questions = this.store.answerableQuestions();
-    // The code host can have a reply whose id is not known here: its post still runs, or failed
-    // after the host took it.
-    const unconfirmed = new Set(
-      [...this.posting, ...this.uncertain.keys()].flatMap((id) => {
-        const message = this.store.getMessage(id);
-        const thread = message && this.store.getThread(message.threadId);
-        return message && thread?.host
-          ? [`${thread.host.threadId}\0${publicReply(thread, message)}`]
-          : [];
-      }),
-    );
     const found: Array<{ member: ItemMember; entries: DueEntry[] }> = [];
     for (const member of members.values()) {
       const row = rows.get(member.key);
@@ -872,14 +862,31 @@ export class ReviewService {
         row.detail,
         viewer,
         questions.get(member.key) ?? new Map(),
-        (threadId, comment) =>
-          this.store.postedHostIds(threadId).has(comment.id) ||
-          unconfirmed.has(`${threadId}\0${comment.body}`),
+        (threadId, comment) => this.postedHere(threadId, comment),
       );
       const entries: DueEntry[] = [...waiting, ...answers];
       if (entries.length > 0) found.push({ member, entries });
     }
     return found;
+  }
+
+  /** Whether sessionhub posted `comment` in the review thread `hostThreadId` of a code host. */
+  private postedHere(hostThreadId: string, comment: HostComment): boolean {
+    if (this.store.postedHostIds(hostThreadId).has(comment.id)) return true;
+    // A post that still runs, or that failed after the host took it, has no id here. A restart
+    // forgets both, but the label of an agent's post still tells it from the owner's text.
+    return this.store
+      .hostThreadCopies(hostThreadId)
+      .some((thread) =>
+        thread.messages.some(
+          (message) =>
+            message.hostId === undefined &&
+            (message.author === 'agent' ||
+              this.posting.has(message.id) ||
+              this.uncertain.has(message.id)) &&
+            publicReply(thread, message) === comment.body,
+        ),
+      );
   }
 
   /** Tells the views of the item `key` that it changed, after a write outside this service. */

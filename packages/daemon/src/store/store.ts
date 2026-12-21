@@ -65,6 +65,8 @@ export interface AnswerableQuestion {
   text: string;
   /** The session that asked, or null for a question from before sessionhub recorded it. */
   sessionId: string | null;
+  /** The id of the private message that the session asked about, negative, or null. */
+  privateId: number | null;
   /** The time of the first question that the owner did not answer yet. */
   from: number;
   /** When the owner closed the question in the app, or null while it is open. */
@@ -1044,26 +1046,29 @@ export class Store {
     ref: string,
     question: string,
     at: number,
-    sessionId: string | null = null,
+    by: { sessionId: string; commentId: number } | null = null,
   ): void {
     this.db
       .prepare(
-        `INSERT INTO host_questions (key, ref, question, asked_at, answers_from, session_id)
-         VALUES (?1, ?2, ?3, ?4, ?4, ?5)
+        `INSERT INTO host_questions (key, ref, question, asked_at, answers_from, session_id, comment_id)
+         VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6)
          ON CONFLICT (key, ref) DO UPDATE SET question = ?3, asked_at = ?4, session_id = ?5,
+           comment_id = ?6,
            answers_from = CASE WHEN closed_at IS NULL THEN COALESCE(answers_from, asked_at) ELSE ?4 END,
            closed_at = NULL`,
       )
-      .run(key, ref, question, at, sessionId);
+      .run(key, ref, question, at, by?.sessionId ?? null, by?.commentId ?? null);
   }
 
   /**
-   * Closes a question at the time `at` without an answer in the app. A reply that the owner
+   * Closes an open question at the time `at` without an answer in the app. A reply that the owner
    * wrote on the code host before that time still answers it.
    */
   closeHostQuestion(key: string, ref: string, at: number): void {
     this.db
-      .prepare('UPDATE host_questions SET closed_at = ? WHERE key = ? AND ref = ?')
+      .prepare(
+        'UPDATE host_questions SET closed_at = ? WHERE key = ? AND ref = ? AND closed_at IS NULL',
+      )
       .run(at, key, ref);
   }
 
@@ -1076,6 +1081,10 @@ export class Store {
       item.set(row.ref as string, {
         text: row.question as string,
         sessionId: str(row.session_id),
+        privateId:
+          (row.comment_id as number | null) !== null && (row.comment_id as number) < 0
+            ? (row.comment_id as number)
+            : null,
         from: (row.answers_from ?? row.asked_at) as number,
         closedAt: (row.closed_at as number | null) ?? null,
       });

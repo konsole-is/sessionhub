@@ -60,7 +60,13 @@ export interface WaitingOptions {
 /** An entry that auto-fix can send. */
 export interface DueEntry extends WaitingEntry {
   /** Set when the owner answered a question of the session in the review thread on the host. */
-  answer?: { question: string; text: string; sessionId: string | null };
+  answer?: {
+    question: string;
+    text: string;
+    sessionId: string | null;
+    /** The private message that the question is about, by its negative id. */
+    privateId: number | null;
+  };
 }
 
 /**
@@ -100,6 +106,7 @@ export function hostAnswers(
         answer: {
           question: question.text,
           sessionId: question.sessionId,
+          privateId: question.privateId,
           text: answers.map((comment) => comment.body).join('\n\n'),
         },
       },

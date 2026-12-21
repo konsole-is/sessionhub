@@ -1109,6 +1109,59 @@ describe('AutoFix', () => {
       expect(waits()).toBe(true);
     });
 
+    it('is not a question whose post reached the code host before the daemon restarted', async () => {
+      const { reply, waits, reviews, store, threadId } = await asked();
+      const question = store.getThread(threadId)!.messages.find((m) => m.author === 'agent')!;
+      await reply([own('C_1', `[Claude Autofix]\n\n${question.body}`)]);
+      expect(reviews.autoFixDue().size).toBe(0);
+      expect(waits()).toBe(true);
+    });
+
+    it('stays private when the session asked in a private discussion', async () => {
+      const { reply, got, typed, waits, threads, store, threadId, waiting } = await asked();
+      const { messages } = await threads.reply(threadId, 'What would the metric cost?');
+      const id = -messages.findLast((m) => m.privateReplyPending)!.id;
+      threads.askOwner('A', id, 'Is 1 ms per call fine?');
+      await reply([own('C_1', 'Yes, fine.')]);
+      await got('Yes, fine.');
+      const message = typed().slice(typed().indexOf('Auto-fix: '));
+      expect(message).toContain(`[sessionhub comment ${id} `);
+      expect(message).toContain('Private discussion only.');
+      expect(message).not.toContain('make the change');
+      expect(store.getThread(threadId)).toMatchObject({ fix: false });
+      expect(waits()).toBe(true);
+      expect(waiting().find((entry) => entry.threadId === 'T_a')?.question).toBeUndefined();
+    });
+
+    it('is not a comment from between two closures of the same question', async () => {
+      const { reply, reviews, threads, store, threadId } = await asked();
+      reviews.resolveDiscussion(KEY, 'T_a');
+      const now = Date.now();
+      await threads.reply(threadId, 'One more thing?');
+      vi.spyOn(Date, 'now').mockReturnValue(now + 60_000);
+      reviews.resolveDiscussion(KEY, 'T_a');
+      vi.restoreAllMocks();
+      await reply([own('C_1', 'Thanks.', now + 30_000)]);
+      expect(store.getThread(threadId)).toMatchObject({ fix: false });
+    });
+
+    it('keeps the discussion open while a private message in another session waits', async () => {
+      const { reply, got, waits, store, threadId } = await asked();
+      store.insertSession(sessionRecord({ id: 'B', cwd: '/nowhere', state: 'idle' }));
+      const { host } = store.getThread(threadId)!;
+      const copy = { root: '/r', path: 'src/export.ts', fromLine: 3, toLine: 3, host: host! };
+      store.addMessage({
+        threadId: store.createThread({ ...copy, sessionId: 'B' }),
+        author: 'you',
+        authorName: 'You',
+        body: 'Does this block you?',
+        privateReplyPending: true,
+      });
+      await reply([own('C_1', 'Log only.')]);
+      await got('Log only.');
+      expect(waits()).toBe(true);
+    });
+
     it('is not a comment from before the question', async () => {
       const { reply, waits, reviews } = await asked();
       await reply([own('C_1', 'Good catch.', Date.now() - 60_000)]);

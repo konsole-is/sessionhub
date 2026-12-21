@@ -327,10 +327,10 @@ export class ThreadService {
   /**
    * Sends what auto-fix found on the items of the session `sessionId` as Send to fix does, in
    * as few messages as fit, with the owner's instructions at the end of each. A review thread
-   * that the session has no copy of stays waiting. An answer of the owner closes the question
-   * that it answers, and its discussion unless a private message still waits for a reply. Records what it sent, and resolves with
-   * the ids it sent by item key. Sends nothing, and records nothing, when the agent does not
-   * take the messages.
+   * that the session has no copy of stays waiting. An answer of the owner closes its question,
+   * and the discussion unless that is private or a private message still waits. Records what it
+   * sent, and resolves with the ids it sent by item key. Sends nothing, and records
+   * nothing, when the agent does not take the messages.
    */
   sendAutoFix(
     sessionId: string,
@@ -352,6 +352,21 @@ export class ThreadService {
               ? this.store.findHostThread(sessionId, entry.threadId!)
               : this.entryThread(item, sessionId, { kind: entry.kind, id: entry.id });
           if (threadId === null) continue;
+          const { answer } = entry;
+          if (answer?.privateId) {
+            this.store.clearHostQuestion(item.key, entry.threadId!);
+            parts.push({
+              entry,
+              block: formatComment(
+                { ...this.get(threadId), id: answer.privateId },
+                '',
+                { author: `${entry.author!.login}, the owner`, text: answer.text },
+                `Your pending question: ${answer.question}\nThe owner replied to it on ${item.hostName}. ${PRIVATE_DISCUSSION}`,
+              ),
+            });
+            sent.set(item.key, [...(sent.get(item.key) ?? []), entry.id]);
+            continue;
+          }
           // The agent still owes an answer to the text that it got, and that answer would
           // count for this edit too. The edit waits until then.
           if ((entry.kind === 'comment' || entry.kind === 'review') && this.get(threadId).fix)
@@ -362,10 +377,10 @@ export class ThreadService {
           if (entry.kind === 'comment' || entry.kind === 'review')
             this.refreshQuote(threadId, quote);
           const thread = this.get(threadId);
-          const { answer } = entry;
           if (answer) {
             this.store.clearHostQuestion(item.key, entry.threadId!);
-            if (!thread.messages.some((message) => message.privateReplyPending))
+            const copies = this.copiesOf(thread);
+            if (!copies.some((copy) => copy.messages.some((m) => m.privateReplyPending)))
               this.store.closeDiscussion(item.key, entry.threadId!);
           }
           parts.push({
@@ -478,7 +493,7 @@ export class ThreadService {
       });
       const at = Date.now();
       this.store.openDiscussion(key, ref, at);
-      this.store.setHostQuestion(key, ref, question, at, sessionId);
+      this.store.setHostQuestion(key, ref, question, at, { sessionId, commentId });
       if (commentId > 0) {
         this.store.updateThread(threadId, { fix: false });
         this.posting.delete(threadId);
