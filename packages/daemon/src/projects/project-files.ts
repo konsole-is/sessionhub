@@ -9,6 +9,8 @@ import {
   closeSync,
   fchmodSync,
   fsync,
+  open as openFd,
+  read,
   writeFile,
   readdirSync,
   renameSync,
@@ -97,11 +99,7 @@ function pinned(dir: string) {
 }
 
 // On Linux an open directory pins the parent even if a link replaces its name mid-copy.
-async function inDirectory<T>(
-  path: string,
-  run: (dir: string) => Promise<T>,
-  managed = true,
-): Promise<T> {
+async function inDirectory<T>(path: string, run: (dir: string) => Promise<T>): Promise<T> {
   const initial = await lstat(path, { bigint: true });
   if (!initial.isDirectory()) throw new Error('Unsafe project file directory.');
   if (platform() !== 'linux') {
@@ -113,22 +111,20 @@ async function inDirectory<T>(
         throw new Error('Project file directory changed.');
     };
     const pins = new Map(parent?.pins);
-    const base = managed && parent ? pinned(dirname(path)) : undefined;
-    const pin = managed
-      ? pinDirectory(
-          path,
-          initial,
-          base?.kind === 'posix' ? { fd: base.fd, name: basename(path) } : undefined,
-        )
-      : undefined;
+    const base = parent && pinned(dirname(path));
+    const pin = pinDirectory(
+      path,
+      initial,
+      base?.kind === 'posix' ? { fd: base.fd, name: basename(path) } : undefined,
+    );
     try {
-      if (pin) pins.set(path, pin);
+      pins.set(path, pin);
       check();
       const result = await directories.run({ check, pins }, run, path);
       check();
       return result;
     } finally {
-      pin?.close();
+      pin.close();
     }
   }
   const handle = await open(path, constants.O_DIRECTORY | constants.O_NOFOLLOW);
@@ -226,6 +222,38 @@ async function inExport(path: string, run: (dir: string) => Promise<unknown>): P
   });
 }
 
+const openDescriptor = promisify(openFd);
+const readDescriptor = promisify(read);
+
+async function readSource(dir: string, name: string, expected: BigIntStats) {
+  const pin = pinned(dir);
+  if (pin?.kind === 'windows') return pin.api.readSource(pin.handle, name, expected);
+  const fd = pin
+    ? pin.api.source(pin.fd, name)
+    : await openDescriptor(
+        join(dir, name),
+        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+      );
+  try {
+    const check = () => {
+      if (stamp(fstatSync(fd, { bigint: true })) !== stamp(expected))
+        throw new Error('Project source changed.');
+    };
+    check();
+    const bytes = Buffer.alloc(Number(expected.size));
+    let offset = 0;
+    while (offset < bytes.length) {
+      const { bytesRead } = await readDescriptor(fd, bytes, offset, bytes.length - offset, offset);
+      if (!bytesRead) throw new Error('Incomplete project file read.');
+      offset += bytesRead;
+    }
+    check();
+    return bytes;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 async function sourceBytes(path: string, roots: string[] | null): Promise<Buffer> {
   const invalid = new RpcError(
     'Select a regular file in an allowed folder without links.',
@@ -245,26 +273,17 @@ async function sourceBytes(path: string, roots: string[] | null): Promise<Buffer
   async function descend(dir: string, index: number): Promise<Buffer> {
     const next = parts[index];
     if (next !== undefined)
-      return inDirectory(join(dir, next), (child) => descend(child, index + 1), false);
+      return inDirectory(join(dir, next), (child) => descend(child, index + 1));
     const input = join(dir, basename(full));
-    const before = await lstat(input);
-    if (!before.isFile() || before.nlink !== 1) throw invalid;
+    const before = await lstat(input, { bigint: true });
+    if (!before.isFile() || before.nlink !== 1n) throw invalid;
     if (before.size > LIMIT) throw new RpcError('Project files may be at most 16 MiB.', 'invalid');
-    const data = await readRegularFileAsync(input, LIMIT);
-    const after = await lstat(input);
-    if (
-      !data ||
-      data.truncated ||
-      data.bytes.length !== before.size ||
-      after.ino !== before.ino ||
-      after.dev !== before.dev ||
-      after.ctimeMs !== before.ctimeMs
-    )
-      throw invalid;
-    return data.bytes;
+    const bytes = await readSource(dir, basename(full), before);
+    if (stamp(await lstat(input, { bigint: true })) !== stamp(before)) throw invalid;
+    return bytes;
   }
   try {
-    return await descend(root, 0);
+    return await (parts.length ? descend(root, 0) : inDirectory(root, (dir) => descend(dir, 0)));
   } catch (error) {
     if (error instanceof RpcError) throw error;
     throw invalid;

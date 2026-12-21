@@ -11,9 +11,9 @@ import { join } from 'node:path';
 import { connectToDaemon, resolvePaths } from '@sessionhub/protocol/node';
 
 const paths = resolvePaths();
-const work = realpathSync('.');
-assert.equal(realpathSync(paths.runtimeDir), join(work, 'run'));
-assert.equal(realpathSync(paths.stateDir), join(work, 'state'));
+const work = realpathSync.native('.');
+assert.equal(realpathSync.native(paths.runtimeDir), join(work, 'run'));
+assert.equal(realpathSync.native(paths.stateDir), join(work, 'state'));
 const client = await connectToDaemon(paths, 5000, { timeoutMs: 15000 });
 try {
   const { id: projectId } = await client.request('projects.create', { name: 'Package test' });
@@ -27,7 +27,7 @@ try {
   assert('path' in copy && copy.reason === 'binary');
   const storage = join(work, 'state', 'project-files');
   assert.equal(
-    realpathSync(copy.path),
+    realpathSync.native(copy.path),
     join(storage, projectId, 'current', 'references', `${fileId}-v${version}`),
   );
   assert.deepEqual(readFileSync(copy.path), bytes);

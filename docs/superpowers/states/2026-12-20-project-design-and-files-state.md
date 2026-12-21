@@ -114,4 +114,6 @@ Round forty reviewed `0c0da7e7`. Save each section's effective scope in the revi
 
 ## Pending snapshot
 
-The branch includes main through `72587c78` (#350). Continue independent local review against `72587c78e8fc34a5c5a71f3d1914ade02cca1066`. Open a single PR to main after a clean round. GitHub requests Copilot automatically on push. Use Sessionhub for CI and review delivery. Finish the Copilot loop on the final head and merge once review and checks are clean.
+[PR #353](https://github.com/konsole-is/sessionhub/pull/353) is open from `feat/project-design-and-files` to main. At `c0fc3f77`, Windows checks failed on renaming children of pinned directories and comparing short and long temporary paths. Windows directory handles now allow child renames and the package test resolves native paths. The daemon opens shared files relative to the pinned directory and checks the file identity before and after reading. Both substitution tests reproduced the problem on the prior code and passed locally with the fix.
+
+Use Sessionhub for CI and review delivery. Check the Windows and macOS results for file sharing, repair and deletion. GitHub requests Copilot automatically on push. Finish the review loop on the final head and wait for green checks and the owner's human review decision before merging.

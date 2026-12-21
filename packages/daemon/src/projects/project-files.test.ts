@@ -1,6 +1,7 @@
 import {
   chmodSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -69,6 +70,22 @@ describe('ProjectFiles', () => {
 
   const share = () => files.snapshot('p', source, [workspace], metadata);
 
+  it('shares an empty file and releases the source for deletion', async () => {
+    truncateSync(source, 0);
+    const file = await share();
+    unlinkSync(source);
+    expect(await files.read('p', file)).toEqual(Buffer.alloc(0));
+  });
+
+  it('rejects a hard link to a file outside the workspace', async () => {
+    const outside = join(state, 'outside');
+    writeFileSync(outside, 'private');
+    unlinkSync(source);
+    linkSync(outside, source);
+    await expect(share()).rejects.toMatchObject({ code: 'invalid' });
+    expect(existsSync(join(state, 'project-files'))).toBe(false);
+  });
+
   it('keeps verified versions and distinct shares after the session folder disappears', async () => {
     const first = await share();
     expect(first).toEqual({
@@ -116,6 +133,61 @@ describe('ProjectFiles', () => {
     await expect(
       files.snapshot('p', join(workspace, 'folder'), null, { ...metadata, sessionId: null }),
     ).rejects.toThrow();
+  });
+
+  it('never shares bytes from a temporary replacement of the source directory', async () => {
+    const promises = await import('node:fs/promises');
+    const { lstat } = promises;
+    const saved = join(state, 'original');
+    const other = join(state, 'other');
+    mkdirSync(other);
+    writeFileSync(join(other, 'draft.md'), 'xyz');
+    let attempts = 0;
+    function restore() {
+      if (!existsSync(saved)) return;
+      rmSync(workspace, { recursive: true, force: true });
+      renameSync(saved, workspace);
+    }
+    try {
+      if (process.platform === 'linux') vi.spyOn(os, 'platform').mockReturnValue('darwin');
+      vi.spyOn(promises, 'lstat').mockImplementation((async (path, options) => {
+        if (path !== source) return lstat(path, options);
+        if (attempts++) restore();
+        const info = await lstat(path, options);
+        if (attempts === 1) {
+          renameSync(workspace, saved);
+          symlinkSync(other, workspace, 'junction');
+        }
+        return info;
+      }) as typeof lstat);
+      const file = await share().catch((error: unknown) => {
+        expect(error).toMatchObject({ code: 'invalid' });
+        return null;
+      });
+      expect(attempts).toBeGreaterThan(0);
+      if (file) expect(await files.read('p', file)).toEqual(Buffer.from('abc'));
+      else expect(existsSync(join(state, 'project-files'))).toBe(false);
+    } finally {
+      vi.restoreAllMocks();
+      restore();
+    }
+  });
+
+  it('refuses a same-size file when its open handle differs from the checked source', async () => {
+    const promises = await import('node:fs/promises');
+    const { lstat } = promises;
+    const other = join(workspace, 'other.md');
+    writeFileSync(other, 'xyz');
+    const spy = vi
+      .spyOn(promises, 'lstat')
+      .mockImplementation(((path, options) =>
+        lstat(String(path).endsWith('draft.md') ? other : path, options)) as typeof lstat);
+    try {
+      await expect(share()).rejects.toMatchObject({ code: 'invalid' });
+      expect(existsSync(join(state, 'project-files'))).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it.skipIf(windowsLacks('file modes'))('rejects file links and special files', async () => {

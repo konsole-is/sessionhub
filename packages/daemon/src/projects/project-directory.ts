@@ -25,6 +25,10 @@ function posixApi() {
   return {
     child: (fd: number, name: string) =>
       checked(open(fd, name, constants.O_DIRECTORY | constants.O_NOFOLLOW | cloexec)),
+    source: (fd: number, name: string) =>
+      checked(
+        open(fd, name, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK | cloexec),
+      ),
     create: (fd: number, name: string) =>
       checked(
         open(
@@ -76,90 +80,138 @@ function windowsApi() {
   const write = kernel.func(
     'int __stdcall WriteFile(intptr, const uint8_t *, uint32, _Out_ uint32 *, void *)',
   );
+  const read = kernel.func(
+    'int __stdcall ReadFile(intptr, _Out_ uint8_t *, uint32, _Out_ uint32 *, void *)',
+  );
   const close = kernel.func('int __stdcall CloseHandle(intptr)');
   const open = kernel.func(
     'intptr __stdcall CreateFileW(str16, uint32, uint32, void *, uint32, uint32, intptr)',
   );
   const info = kernel.func('int __stdcall GetFileInformationByHandle(intptr, _Out_ uint8 *)');
+  const shareRead = 1;
+  const shareWrite = 2;
+  const readAttributes = 0x80;
+  const openReparsePoint = 0x00200000;
+  function relativeFile(root: number, name: string, mode: 'read' | 'create') {
+    const genericWrite = 0x40000000;
+    const readData = 0x01;
+    const synchronize = 0x00100000;
+    const caseInsensitive = 0x40;
+    const readOnly = 1;
+    const openExisting = 1;
+    const createNew = 2;
+    const nonDirectoryFile = 0x40;
+    const synchronousIoNonAlert = 0x20;
+    const writeThrough = 0x02;
+    const length = Buffer.byteLength(name, 'utf16le');
+    if (
+      !length ||
+      length > 65532 ||
+      /[\\/:]/.test(name) ||
+      name.includes('\0') ||
+      name === '.' ||
+      name === '..'
+    )
+      throw new Error('Invalid project file name.');
+    const output = [0];
+    const reading = mode === 'read';
+    const status = create(
+      output,
+      (reading ? readData | readAttributes : genericWrite) | synchronize,
+      {
+        length: koffi.sizeof(attributes),
+        root,
+        name: { length, capacity: length + 2, buffer: name },
+        flags: caseInsensitive,
+        security: null,
+        quality: null,
+      },
+      Buffer.alloc(16),
+      null,
+      reading ? 0 : readOnly,
+      reading ? shareRead : 0,
+      reading ? openExisting : createNew,
+      nonDirectoryFile | synchronousIoNonAlert | (reading ? openReparsePoint : writeThrough),
+      null,
+      0,
+    );
+    if (status !== 0) throw new Error('Cannot open project file: ' + status);
+    return output[0]!;
+  }
+  function checkHandle(handle: number, expected: BigIntStats) {
+    const data = Buffer.alloc(52);
+    if (!info(handle, data)) throw new Error('Cannot verify project file.');
+    const flags = data.readUInt32LE(0);
+    const directory = 0x10;
+    const reparsePoint = 0x400;
+    const volume = BigInt(data.readUInt32LE(28));
+    const size = (BigInt(data.readUInt32LE(32)) << 32n) | BigInt(data.readUInt32LE(36));
+    const links = data.readUInt32LE(40);
+    const id = (BigInt(data.readUInt32LE(44)) << 32n) | BigInt(data.readUInt32LE(48));
+    if (
+      flags & reparsePoint ||
+      Boolean(flags & directory) !== expected.isDirectory() ||
+      volume !== BigInt.asUintN(32, expected.dev) ||
+      id !== BigInt.asUintN(64, expected.ino) ||
+      (expected.isFile() && (links !== 1 || size !== expected.size))
+    )
+      throw new Error('Project file changed.');
+  }
+  async function transfer(operation: 'read' | 'write', handle: number, bytes: Buffer) {
+    if (!bytes.length) return;
+    const count = [0];
+    const fn = operation === 'read' ? read : write;
+    const ok = await new Promise<number>((resolve, reject) => {
+      fn.async(handle, bytes, bytes.length, count, null, (err: Error | null, result: number) =>
+        err ? reject(err) : resolve(result),
+      );
+    });
+    if (!ok || count[0] !== bytes.length)
+      throw new Error('Incomplete project file ' + operation + '.');
+  }
   return {
     close,
     directory(path: string, expected: BigIntStats) {
       // Attribute-only access would not enforce the sharing restrictions.
       const listDirectory = 0x01;
       const traverse = 0x20;
-      const readAttributes = 0x80;
-      const shareRead = 1;
       const openExisting = 3;
       const backupSemantics = 0x02000000;
-      const openReparsePoint = 0x00200000;
       const handle = open(
         toNamespacedPath(path),
         listDirectory | traverse | readAttributes,
-        shareRead,
+        // Renaming a child needs write sharing. Deny delete sharing to pin this directory.
+        shareRead | shareWrite,
         null,
         openExisting,
         backupSemantics | openReparsePoint,
         0,
       ) as number;
       if (handle === -1) throw new Error('Cannot pin project directory.');
-      const data = Buffer.alloc(52);
-      const valid = info(handle, data);
-      const flags = data.readUInt32LE(0);
-      const id = (BigInt(data.readUInt32LE(44)) << 32n) | BigInt(data.readUInt32LE(48));
-      if (!valid || !(flags & 0x10) || flags & 0x400 || id !== BigInt.asUintN(64, expected.ino)) {
+      try {
+        checkHandle(handle, expected);
+        return handle;
+      } catch (error) {
         close(handle);
-        throw new Error('Project file directory changed.');
+        throw error;
       }
-      return handle;
     },
     create(root: number, name: string) {
-      const genericWrite = 0x40000000;
-      const synchronize = 0x00100000;
-      const caseInsensitive = 0x40;
-      const readOnly = 1;
-      const createNew = 2;
-      const nonDirectoryFile = 0x40;
-      const synchronousIoNonAlert = 0x20;
-      const writeThrough = 0x02;
-      const length = Buffer.byteLength(name, 'utf16le');
-      const output = [0];
-      const status = create(
-        output,
-        genericWrite | synchronize,
-        {
-          length: koffi.sizeof(attributes),
-          root,
-          name: { length, capacity: length + 2, buffer: name },
-          flags: caseInsensitive,
-          security: null,
-          quality: null,
-        },
-        Buffer.alloc(16),
-        null,
-        readOnly,
-        0,
-        createNew,
-        nonDirectoryFile | synchronousIoNonAlert | writeThrough,
-        null,
-        0,
-      );
-      if (status !== 0) throw new Error('Cannot create project file: ' + status);
-      return output[0]!;
+      return relativeFile(root, name, 'create');
     },
-    async write(handle: number, bytes: Buffer) {
-      const count = [0];
-      const ok = await new Promise<number>((resolve, reject) => {
-        write.async(
-          handle,
-          bytes,
-          bytes.length,
-          count,
-          null,
-          (err: Error | null, result: number) => (err ? reject(err) : resolve(result)),
-        );
-      });
-      if (!ok || count[0] !== bytes.length) throw new Error('Incomplete project file write.');
+    async readSource(root: number, name: string, expected: BigIntStats) {
+      const handle = relativeFile(root, name, 'read');
+      try {
+        checkHandle(handle, expected);
+        const bytes = Buffer.alloc(Number(expected.size));
+        await transfer('read', handle, bytes);
+        checkHandle(handle, expected);
+        return bytes;
+      } finally {
+        close(handle);
+      }
     },
+    write: (handle: number, bytes: Buffer) => transfer('write', handle, bytes),
   };
 }
 
