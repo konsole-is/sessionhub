@@ -613,6 +613,35 @@ describe('review', () => {
     expect(alerts.planning?.sections).toMatchObject([{ after: { body: 'Manual' } }]);
   });
 
+  it('identifies a removed direct link even when the phase keeps the rule', () => {
+    const { design, proposal, apiId } = published();
+    design.phases[1]!.links = links(apiId);
+    design.phases[1]!.reason = 'Test the API';
+    const draft = applyDesignCommand(
+      view,
+      design,
+      {
+        kind: 'propose',
+        proposal: {
+          ...proposal,
+          sections: [],
+          links: [{ stepId: '2', links: links(), reason: 'Inherit from the phase' }],
+        },
+      },
+      author,
+    );
+    const result = applyDesignCommand(view, draft.design, accept, owner);
+    const change = result.alerts.guide!;
+    expect(change.steps[0]?.beforeContext?.sources).toMatchObject([
+      { reason: 'Write the reference', links: { sectionIds: [apiId] } },
+      { phaseId: design.phases[1]!.id, reason: 'Test the API' },
+    ]);
+    expect(change.links).toMatchObject([
+      { reason: 'Inherit from the phase', links: { sectionIds: [] } },
+      { phaseId: design.phases[1]!.id, links: { sectionIds: [apiId] } },
+    ]);
+  });
+
   it('does not lose an old dependency when removing its link and reassigning the step', () => {
     const { design } = pending({
       links: [{ stepId: '2', links: links(), reason: 'Transfer to migration team' }],

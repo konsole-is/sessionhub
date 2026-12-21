@@ -13,7 +13,19 @@ export function asksAgent(text: string) {
   function visit(
     node: ReturnType<typeof fromMarkdown> | ReturnType<typeof fromMarkdown>['children'][number],
   ) {
-    if (node.type === 'blockquote' || node.type === 'link' || node.type === 'linkReference') return;
+    if (node.type === 'blockquote') return;
+    if (node.type === 'paragraph' || node.type === 'heading' || node.type === 'break')
+      prose.push('\n');
+    if (
+      node.type === 'link' ||
+      node.type === 'linkReference' ||
+      node.type === 'inlineCode' ||
+      node.type === 'image' ||
+      node.type === 'imageReference'
+    ) {
+      prose.push('\uFFFC');
+      return;
+    }
     if (node.type === 'html') {
       const tag = /^<(\/?)(code|pre|kbd|samp|q|blockquote|a|script|style)(?=[\s>])/i.exec(
         node.value,
@@ -30,7 +42,7 @@ export function asksAgent(text: string) {
   const literalMentions = text.replace(/\\@|&(?:commat|#0*64|#x0*40);/gi, '＠');
   visit(fromMarkdown(literalMentions));
   const unquoted = prose
-    .join('\n')
+    .join('')
     .replace(
       /"[^"]*"|«[^»]*»|»[^«]*«|‹[^›]*›|›[^‹]*‹|„[^“”]*[“”]|‚[^‘’]*[‘’]|「[^」]*」|『[^』]*』|“[^”]*”|‘.*?’(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])'.*?'(?![\p{L}\p{N}])/gsu,
       ' ',

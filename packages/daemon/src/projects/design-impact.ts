@@ -129,7 +129,10 @@ export function focusedChanges(
         alert.steps.push({
           before: was?.step ?? null,
           after: now?.step ?? null,
-          beforeContext: was?.details ?? null,
+          beforeContext:
+            was && now && !isDeepStrictEqual(was.sources, now.sources)
+              ? { ...was.details, sources: was.sources }
+              : (was?.details ?? null),
           afterContext: now?.details ?? null,
         });
       if (phaseChanged && phase && !alert.phases?.includes(phase))

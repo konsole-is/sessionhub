@@ -169,6 +169,7 @@ export interface StepContext {
   position: number;
   phaseId?: string;
   links: DesignLinks;
+  sources?: FocusedChange['links'];
 }
 
 export function decisionLinkKey(id: string, sectionIds: string[]) {

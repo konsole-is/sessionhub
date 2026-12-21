@@ -94,6 +94,8 @@ Round thirty reviewed `12a94f17`. Validate individual step edits within a larger
 
 Round thirty-one reviewed `205211d8`. Compare the resulting order with and without a step's moves so other insertions and removals cannot hide an edit or create a false one. No declines.
 
+Round thirty-two reviewed `f91879b4`. Preserve the previous source and reason when changing a dependency. Inline formatting no longer turns an email address into an agent mention. No declines.
+
 ## Pending snapshot
 
 The branch includes main through `aef38be3` (#346). Continue independent local review against `aef38be33cf64972ae45415ee77617aa93d70b9d`. Open a single PR to main after a clean round. GitHub requests Copilot automatically on push. Use Sessionhub for CI and review delivery. Finish the Copilot loop on the final head and merge once review and checks are clean.

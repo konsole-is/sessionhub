@@ -24,6 +24,10 @@ describe('decision questions', () => {
       'Example `@agent` or &#64;agent',
       'They said „please @agent explain this“',
       'mail@agent.test',
+      'The address is **mail**@agent.test',
+      'The address is `mail`@agent.test',
+      'The address is [mail](https://example.com)@agent.test',
+      '**@agent**name',
       '`@agent`',
       'Example: <code>@agent check this</code>',
       'See <a href="example">@agent check this</a>',
@@ -40,6 +44,7 @@ describe('decision questions', () => {
     ])
       expect(asksAgent(line)).toBe(false);
     expect(asksAgent('What happens here, @agent?')).toBe(true);
+    expect(asksAgent('Previous paragraph\n\n**@agent** check this')).toBe(true);
     expect(asksAgent('Example: <code>@agent ignore</code> @agent explain')).toBe(true);
     expect(asksAgent('<pre>@agent ignore</pre>\n\n@agent explain')).toBe(true);
     expect(asksAgent('> The reviewer wrote\n\n@agent check this')).toBe(true);
