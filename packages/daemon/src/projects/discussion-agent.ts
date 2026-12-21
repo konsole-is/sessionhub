@@ -46,15 +46,20 @@ function availableFolder(path: string | undefined): path is string {
   }
 }
 
+const UNTRACKED_REPLY_LIMIT = 10 * 60_000;
+interface DiscussionTurn {
+  id: string;
+  sessionId?: string;
+  missing?: boolean;
+  sentAt?: number;
+}
+
 export class DiscussionAgent {
   private readonly store: Store;
   private readonly sessions: SessionService;
   private readonly fail: (projectId: string, decisionId: string, commentId: string) => void;
   private readonly jobs = new Map<string, Promise<void>>();
-  private readonly active = new Map<
-    string,
-    { id: string; sessionId?: string; missing?: boolean }
-  >();
+  private readonly active = new Map<string, DiscussionTurn>();
   private timer?: NodeJS.Timeout;
   private checking?: Promise<void>;
   constructor(
@@ -114,7 +119,11 @@ export class DiscussionAgent {
     for (const [key, turn] of running) {
       if (this.active.get(key) !== turn || !turn.sessionId) continue;
       const missing = !this.sessions.agentProcessRunning(turn.sessionId);
-      if (missing && turn.missing) this.end(turn.sessionId, true);
+      const expired =
+        turn.sentAt !== undefined &&
+        Date.now() - turn.sentAt >= UNTRACKED_REPLY_LIMIT &&
+        !this.sessions.tracksTurns(turn.sessionId);
+      if (expired || (missing && turn.missing)) this.end(turn.sessionId, true);
       turn.missing = missing;
     }
   }
@@ -144,11 +153,12 @@ export class DiscussionAgent {
   ask(projectId: string, decision: ProjectDecision, question: DecisionComment) {
     const key = projectId + '/' + decision.id;
     if (this.active.has(key)) return;
-    const turn: { id: string; sessionId?: string } = { id: question.id };
+    const turn: DiscussionTurn = { id: question.id };
     this.active.set(key, turn);
     this.watch();
     const run = async () => {
       turn.sessionId = await this.send(projectId, decision, question);
+      turn.sentAt = Date.now();
     };
     const job = (this.jobs.get(key) ?? Promise.resolve()).then(run).catch(() => {
       if (this.active.get(key) !== turn) return;

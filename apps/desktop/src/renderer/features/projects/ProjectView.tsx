@@ -133,7 +133,14 @@ export function ProjectView({
     decision?.revision === review?.revision
       ? decision
       : decision?.history.find((r) => r.revision === review?.revision);
-  const sessionName = (id: string) => members.find((s) => s.id === id)?.title ?? id;
+  const sessionName = (id: string) => {
+    const title = members.find((s) => s.id === id)?.title;
+    if (!title) return id;
+    const peers = members.filter((s) => s.id !== id && s.title === title);
+    if (!peers.length) return title;
+    const short = id.slice(0, 8);
+    return title + ' · ' + (peers.some((s) => s.id.startsWith(short)) ? id : short);
+  };
   const keepPhaseOpen = (id: string) => {
     const phase = design.phases.find((p) => p.stepIds.includes(id));
     if (phase) setPhaseChoices((prev) => new Map(prev).set(phase.id, true));

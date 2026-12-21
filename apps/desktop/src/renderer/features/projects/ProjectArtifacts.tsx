@@ -92,6 +92,7 @@ export function SharedFile({
     gcTime: 0,
   });
   const scroll = useDetailKeys(onClose);
+  const reveal = useAction();
   const content = preview.data && 'content' in preview.data ? preview.data.content : undefined;
   const saved = preview.data && 'path' in preview.data ? preview.data : undefined;
   return (
@@ -132,9 +133,18 @@ export function SharedFile({
               ? 'This file is too large to preview.'
               : 'Only UTF-8 text files can be previewed.'}
           </p>
-          <Button size="sm" onClick={() => void bridge().openPath(saved.path)}>
+          <Button
+            size="sm"
+            disabled={reveal.busy}
+            onClick={() =>
+              void reveal.run(() =>
+                bridge().revealProjectFile({ projectId, fileId: file.id, version: file.version }),
+              )
+            }
+          >
             Show in folder
           </Button>
+          <ErrorText error={reveal.error} />
           <p className={styles.label}>{saved.path}</p>
         </>
       )}

@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { windowsLacks } from '../../../../test/platform.ts';
-import { openInEditor, openTarget } from './open-path.ts';
+import { openInEditor, openTarget, projectReference } from './open-path.ts';
 
 const openAction = (path: string) => openTarget(path)?.action ?? 'missing';
 
@@ -95,6 +95,15 @@ describe('openAction', () => {
   it('reveals a folder with an extension, such as an app bundle', () => {
     expect(openAction(folder('Widgets.app'))).toBe('reveal');
     expect(openAction(folder('Widgets.prefPane'))).toBe('reveal');
+  });
+
+  it('reveals only a regular project reference and refuses a substituted link', () => {
+    const saved = file('sketch-v1');
+    const link = join(dir, 'sketch-v2');
+    symlinkSync(file('external.md'), link);
+    expect(projectReference({ path: saved, reason: 'binary' })).toBe(saved);
+    expect(() => projectReference({ path: link, reason: 'large' })).toThrow(/unavailable/);
+    expect(() => projectReference({ content: 'plain text' })).toThrow(/unavailable/);
   });
 
   it('judges a symlink by the path that it names', () => {

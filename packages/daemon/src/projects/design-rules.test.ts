@@ -459,7 +459,9 @@ describe('review', () => {
     expect(result.alerts.planning?.sections).toMatchObject([{ after: { body: 'Only Manual' } }]);
     const reader = new DesignReader({ ...view, design: result.design });
     expect(reader.step('3').sections.map((s) => s.body)).toContain('Only Manual');
-    expect(reader.section(proposal.sections[0]!.sectionId).steps.map((s) => s.id)).toContain('3');
+    expect(reader.section(proposal.sections[0]!.sectionId)).toMatchObject({
+      steps: expect.arrayContaining([expect.objectContaining({ id: '3' })]),
+    });
     const amendment = applyDesignCommand(
       view,
       result.design,
@@ -1105,6 +1107,23 @@ describe('reviewing plan dependencies', () => {
         afterContext: { phaseId, position: 3 },
       },
     ]);
+  });
+
+  it('separates historical design scope from the current dependencies', () => {
+    const { design } = published();
+    const section = design.sections[0]!;
+    const { id, history, ...first } = section;
+    history.push({ ...first, global: true });
+    section.revision = 2;
+    const reader = new DesignReader({ ...view, design });
+    const old = reader.section(id, 1);
+    expect(old).toMatchObject({
+      global: true,
+      currentLinks: { projectWide: false, steps: [{ id: '2' }] },
+    });
+    expect(old).not.toHaveProperty('projectWide');
+    expect(old).not.toHaveProperty('steps');
+    expect(reader.section(id)).toMatchObject({ projectWide: false, steps: [{ id: '2' }] });
   });
 
   it('lists only the latest shares while a step keeps its pinned version', () => {

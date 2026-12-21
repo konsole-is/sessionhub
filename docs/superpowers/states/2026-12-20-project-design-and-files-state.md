@@ -60,6 +60,8 @@ Round thirteen reviewed `d468d656`. Three fixes cover changes to exported docume
 
 Round fourteen reviewed `4bfa725d`. Two fixes cover a discussion process that dies after launch with its shell still open and a file changed while the daemon verifies its contents. No declines. Both comment flags relative to the original review base were introduced on main in #339 and #341. Both files are identical to the target branch.
 
+Round fifteen reviewed `e37badd2`. Four fixes cover revealing the verified reference alone, separating current links from earlier design text, giving untracked agent questions a ten-minute reply limit and distinguishing identical session titles in the review. No declines.
+
 ## Pending snapshot
 
 The branch includes main through `21c2917e` (#342). Continue independent local review against `21c2917e95b5accf0b65437e7033f9c9c15bb3e5`. Open a single PR to main after a clean round. GitHub requests Copilot automatically on push. Use Sessionhub for CI and review delivery. Finish the Copilot loop on the final head and merge once review and checks are clean.

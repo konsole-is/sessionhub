@@ -15,7 +15,13 @@ import {
   utilityProcess,
   type IpcMainInvokeEvent,
 } from 'electron';
-import { RpcError, speechModelIds, type GitAlert, type SpeechModelId } from '@sessionhub/protocol';
+import {
+  RpcError,
+  speechModelIds,
+  type GitAlert,
+  type ParamsOf,
+  type SpeechModelId,
+} from '@sessionhub/protocol';
 import { Inbox } from './inbox.ts';
 import { AlertNavigation, presentAlert } from './alerts.ts';
 import { resolvePaths, type CliCommand } from '@sessionhub/protocol/node';
@@ -24,7 +30,7 @@ import { DaemonConnection, workspaceCli } from './daemon-connection.ts';
 import { onPageEnd } from './terminal-attachments.ts';
 import { loginShellPath } from './login-shell.ts';
 import { installMenu } from './menu.ts';
-import { openInEditor, openTarget } from './open-path.ts';
+import { openInEditor, openTarget, projectReference } from './open-path.ts';
 import { checkRendererMethod } from './renderer-methods.ts';
 import { restartDaemon } from './restart-daemon.ts';
 import { confirmCommands } from './confirm-commands.ts';
@@ -271,6 +277,10 @@ function registerSpeech(speech: SpeechService): void {
 
 function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inbox: Inbox): void {
   const selected = new WeakMap<Electron.WebContents, string>();
+  handle(channels.revealProjectFile, async (event, params: ParamsOf<'projects.file'>) => {
+    const saved = await connection.request('projects.file', params, event.sender.id);
+    shell.showItemInFolder(projectReference(saved));
+  });
   handle(channels.pickProjectFile, async (event) => {
     const window = BrowserWindow.fromWebContents(event.sender);
     selected.delete(event.sender);

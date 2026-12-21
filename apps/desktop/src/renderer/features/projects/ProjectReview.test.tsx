@@ -241,11 +241,14 @@ describe('Project review', () => {
   it('reveals the saved reference when preview is unavailable', async () => {
     const path = '/state/current/references/sketch-v1';
     const { user } = show({ 'projects.file': () => ({ reason: 'binary', path }) });
-    const reveal = vi.spyOn(window.sessionhub!, 'openPath');
+    const opener = vi.spyOn(window.sessionhub!, 'openPath');
+    const reveal = vi.fn(async () => {});
+    window.sessionhub!.revealProjectFile = reveal;
     const plan = within(await screen.findByRole('region', { name: 'Plan' }));
     await user.click(plan.getByRole('button', { name: /draft.md/ }));
     await user.click(await screen.findByRole('button', { name: 'Show in folder' }));
-    expect(reveal).toHaveBeenCalledWith(path);
+    expect(opener).not.toHaveBeenCalled();
+    expect(reveal).toHaveBeenCalledWith({ projectId: 'p1', fileId: 'sketch', version: 1 });
   });
 
   it('links only the current decision from the plan and keeps its predecessor in history', async () => {
@@ -375,6 +378,42 @@ describe('Project review', () => {
     const impact = within(screen.getByRole('region', { name: 'Affected sessions' }));
     await user.click(impact.getByRole('button', { name: 'Guide writer' }));
     expect(onOpenSession).toHaveBeenCalledWith('writer');
+  });
+
+  it('distinguishes sessions with the same title in a reassignment and its impact', async () => {
+    const ids = ['12345678-one', '12345678-two'];
+    const record = {
+      ...pending,
+      before: { ...before, steps: [{ ...step, sessionId: ids[0]! }] },
+      after: { ...before, steps: [{ ...step, sessionId: ids[1]! }] },
+      affected: ids,
+    };
+    installBridge({
+      'projects.get': () =>
+        projectView({
+          steps: record.before.steps,
+          sessionIds: ids,
+          design: { ...before, decisions: [record], files: [] },
+        }),
+    });
+    renderWithQueries(
+      <ProjectView
+        projectId="p1"
+        sessions={ids.map((id) => session({ id, title: 'Guide', projectId: 'p1' }))}
+        onOpenSession={vi.fn()}
+      />,
+    );
+    await userEvent.setup().click(await screen.findByRole('tab', { name: 'Decisions' }));
+    for (const id of ids) {
+      expect(screen.getByRole('tabpanel', { name: 'Decisions' })).toHaveTextContent(
+        'Write the docs · Guide · ' + id,
+      );
+      expect(
+        within(screen.getByRole('region', { name: 'Affected sessions' })).getByRole('button', {
+          name: 'Guide · ' + id,
+        }),
+      ).toBeVisible();
+    }
   });
 
   it('renders lists, code samples and discussion as sanitized Markdown', async () => {

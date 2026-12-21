@@ -257,11 +257,19 @@ describe('decision questions', () => {
     service.review(id, { ...comment, text: '@agent what about new caches?' });
     await service.discussions.stop();
     expect(deliverToAgent).toHaveBeenCalledTimes(3);
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
     try {
       service.discussionEnded('private');
-      const last = service.review(id, { ...comment, text: '@agent any risks?' })!.comments.at(-1)!;
+      const silent = service
+        .review(id, { ...comment, text: '@agent check again?' })!
+        .comments.at(-1)!;
       await vi.waitFor(() => expect(deliverToAgent).toHaveBeenCalledTimes(4));
+      await vi.advanceTimersByTimeAsync(10 * 60_000 + 5_000);
+      expect(
+        service.get(id).design!.decisions[0]!.comments.find((c) => c.id === silent.id)?.agentStatus,
+      ).toBe('failed');
+      const last = service.review(id, { ...comment, text: '@agent any risks?' })!.comments.at(-1)!;
+      await vi.waitFor(() => expect(deliverToAgent).toHaveBeenCalledTimes(5));
       agentRunning.mockReturnValue(false);
       await vi.advanceTimersByTimeAsync(30_000);
       const status = () =>

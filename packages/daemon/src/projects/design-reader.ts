@@ -137,14 +137,17 @@ export class DesignReader {
         : section.history.find((r) => r.revision === revision);
     if (!version) throw new RpcError('Unknown design revision', 'not_found');
     const shared = section.global || projectWideSectionIds(this.design.decisions).has(id);
-    return {
-      ...version,
-      id,
-      currentRevision: section.revision,
+    const links = {
       projectWide: shared,
       steps: this.view.steps
         .filter((s) => shared || this.dependencies(s.id).sectionIds.includes(id))
         .map((s) => ({ id: s.id, title: s.title })),
+    };
+    return {
+      ...version,
+      id,
+      currentRevision: section.revision,
+      ...(version.revision === section.revision ? links : { currentLinks: links }),
       decisions: this.design.decisions
         .filter(
           (d) =>
