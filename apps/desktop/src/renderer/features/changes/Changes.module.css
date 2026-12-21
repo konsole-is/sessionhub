@@ -191,10 +191,6 @@ section > .navBranch {
   color: var(--text);
 }
 
-.navTests {
-  padding-left: 14px;
-}
-
 .navTestMark {
   flex: none;
   margin-right: -2px;
