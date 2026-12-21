@@ -969,6 +969,269 @@ describe('AutoFix', () => {
     expect(waiting().map((entry) => entry.threadId)).not.toContain('T_a');
   });
 
+  describe('a reply of the owner on the code host to a question of the session', () => {
+    /** A comment of the owner at the time `at`, by default in the second after now. */
+    const own = (id: string, body: string, at = Date.now() + 1000): HostComment => ({
+      ...comment(id, 'Owner', body),
+      // The host gives times in whole seconds.
+      createdAt: Math.floor(at / 1000) * 1000,
+    });
+    /** Session A asked about the thread T_a. `reply` reads that thread with `comments` added. */
+    const asked = async () => {
+      const context = await setup();
+      context.settings.reviews.autoFix = true;
+      context.reviews.markRead(KEY, ['IC_1', 'IC_2', 'T1', 'conflict']);
+      await context.autoFix.run();
+      const thread = reviewThread('T_a', 'R_bot', 'erin', 'Add a metric?');
+      await context.addReviews({ threads: [thread] });
+      await context.autoFix.run();
+      const threadId = context.store.findHostThread('A', 'T_a')!;
+      context.threads.askOwner('A', threadId, 'A metric, or log only?');
+      // Messages are typed one after the other, so an answer waits for the Enter of this one.
+      await vi.waitFor(() => expect(context.typed()).toMatch(/\r$/));
+      context.terminals.written.length = 0;
+      const reply = async (comments: HostComment[], resolved = false) => {
+        await context.addReviews({
+          threads: [{ ...thread, resolved, comments: [...thread.comments, ...comments] }],
+        });
+        await context.autoFix.run();
+      };
+      /** Resolves once the session got a message with `text`. */
+      const got = (text: string) => vi.waitFor(() => expect(context.typed()).toContain(text));
+      const waits = () => context.waiting().some((entry) => entry.threadId === 'T_a');
+      return { ...context, threadId, reply, got, waits };
+    };
+
+    it('reaches the session once as the answer, and the thread stops waiting', async () => {
+      const { reply, got, waits, reviews, store, threadId } = await asked();
+      expect(waits()).toBe(true);
+      await reply([own('C_1', 'Log only.'), own('C_2', 'No metric for now.')]);
+      await got('Log only.');
+      await got('No metric for now.');
+      await got('Your pending question: A metric, or log only?');
+      await got('If the reply settles it, act on it');
+      expect(waits()).toBe(false);
+      expect(store.getThread(threadId)).toMatchObject({ fix: true });
+      expect(store.getSession('A')?.state).toBe('idle');
+      expect(reviews.autoFixDue().size).toBe(0);
+    });
+
+    it('reaches the session also when the owner resolved the thread', async () => {
+      const { reply, got } = await asked();
+      await reply([own('C_1', 'Log only.')], true);
+      await got('Log only.');
+    });
+
+    it('reaches the session also when someone else wrote after it', async () => {
+      const { reply, got, autoFix } = await asked();
+      await reply([own('C_1', 'Log only.'), comment('C_2', 'erin', 'Fine by me.')]);
+      await got('Log only.');
+      await autoFix.run();
+      await got('Fine by me.');
+    });
+
+    it('may settle the question that the session asked at the end of its turn', async () => {
+      const { reply, got, typed, store } = await asked();
+      store.updateSession('A', {
+        state: 'needs_you',
+        attention: 'Log only?',
+        attentionKind: 'question',
+      });
+      await reply([own('C_1', 'Yes.')]);
+      await got('can settle it');
+      expect(typed()).not.toContain('This message is not the answer');
+    });
+
+    it('reaches the session also when the owner closed the question before the next read', async () => {
+      const { reply, got, waits, reviews } = await asked();
+      const answer = own('C_1', 'Log only.');
+      vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5000);
+      reviews.resolveDiscussion(KEY, 'T_a');
+      vi.restoreAllMocks();
+      expect(waits()).toBe(false);
+      await reply([answer]);
+      await got('Log only.');
+      expect(waits()).toBe(false);
+    });
+
+    it('is not a comment from after the owner closed the question', async () => {
+      const { reply, waits, reviews, store } = await asked();
+      reviews.resolveDiscussion(KEY, 'T_a');
+      await reply([own('C_1', 'Thanks.', Date.now() + 5000)]);
+      expect(store.getThread(store.findHostThread('A', 'T_a')!)).toMatchObject({ fix: false });
+      expect(reviews.autoFixDue().size).toBe(0);
+      expect(waits()).toBe(false);
+    });
+
+    it('reaches the session also when it asked again before the reply was sent', async () => {
+      const { reply, got, threads, threadId } = await asked();
+      const answer = own('C_1', 'Log only.');
+      vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
+      threads.askOwner('A', threadId, 'Or both?');
+      vi.restoreAllMocks();
+      await reply([answer]);
+      await got('Log only.');
+      await got('Your pending question: Or both?');
+    });
+
+    it('goes to the session that asked, not to the one that owns the pull request', async () => {
+      const { store, code, reviews } = await asked();
+      store.insertSession(sessionRecord({ id: 'B', cwd: '/nowhere', state: 'idle' }));
+      store.addArtifact('B', { kind: 'pr', title: '#5', url: PR });
+      expect(reviews.gitView('A').items[0]!.ownerSessionId).toBe('B');
+      const read = prRead();
+      const thread = reviewThread('T_a', null, 'erin', 'Add a metric?');
+      thread.comments.push(own('C_1', 'Log only.'));
+      code.answer = () => ({ ...read, detail: { ...read.detail, threads: [thread] } });
+      await reviews.poll(true);
+      const due = reviews.autoFixDue();
+      expect(due.get('A')).toMatchObject([{ entries: [{ id: 'C_1' }] }]);
+      expect([...due.keys()]).toEqual(['A']);
+    });
+
+    it('is not a draft of a review that the owner did not submit', async () => {
+      const { reply, waits, reviews, got } = await asked();
+      const draft = own('C_1', 'Maybe drop it?');
+      await reply([{ ...draft, pending: true }]);
+      expect(reviews.autoFixDue().size).toBe(0);
+      expect(waits()).toBe(true);
+      await reply([draft]);
+      await got('Maybe drop it?');
+    });
+
+    it('is not a message whose post reached the code host but failed here', async () => {
+      const { reply, waits, reviews, code, store, threadId } = await asked();
+      const question = store.getThread(threadId)!.messages.find((m) => m.author === 'agent')!;
+      let body = '';
+      code.reply = async (_thread, text) => {
+        body = text;
+        throw new Error('timeout');
+      };
+      await expect(reviews.postReply(question.id)).rejects.toThrow('timeout');
+      await reply([own('C_1', body)]);
+      expect(reviews.autoFixDue().size).toBe(0);
+      expect(waits()).toBe(true);
+    });
+
+    it('is not a question whose post reached the code host before the daemon restarted', async () => {
+      const { reply, waits, reviews, store, threadId } = await asked();
+      const question = store.getThread(threadId)!.messages.find((m) => m.author === 'agent')!;
+      await reply([own('C_1', `[Claude Autofix]\n\n${question.body}`)]);
+      expect(reviews.autoFixDue().size).toBe(0);
+      expect(waits()).toBe(true);
+    });
+
+    it('stays private when the session asked in a private discussion', async () => {
+      const { reply, got, typed, waits, threads, store, threadId, waiting } = await asked();
+      const { messages } = await threads.reply(threadId, 'What would the metric cost?');
+      const id = -messages.findLast((m) => m.privateReplyPending)!.id;
+      threads.askOwner('A', id, 'Is 1 ms per call fine?');
+      await reply([own('C_1', 'Yes, fine.')]);
+      await got('Yes, fine.');
+      const message = typed().slice(typed().indexOf('Auto-fix: '));
+      expect(message).toContain(`[sessionhub comment ${id} `);
+      expect(message).toContain('Private discussion only.');
+      expect(message).not.toContain('make the change');
+      expect(store.getThread(threadId)).toMatchObject({ fix: false });
+      expect(waits()).toBe(true);
+      expect(waiting().find((entry) => entry.threadId === 'T_a')?.question).toBeUndefined();
+    });
+
+    it('is not a comment from between two closures of the same question', async () => {
+      const { reply, reviews, threads, store, threadId } = await asked();
+      reviews.resolveDiscussion(KEY, 'T_a');
+      const now = Date.now();
+      await threads.reply(threadId, 'One more thing?');
+      vi.spyOn(Date, 'now').mockReturnValue(now + 60_000);
+      reviews.resolveDiscussion(KEY, 'T_a');
+      vi.restoreAllMocks();
+      await reply([own('C_1', 'Thanks.', now + 30_000)]);
+      expect(store.getThread(threadId)).toMatchObject({ fix: false });
+    });
+
+    it('keeps the discussion open while a private message in another session waits', async () => {
+      const { reply, got, waits, store, threadId } = await asked();
+      store.insertSession(sessionRecord({ id: 'B', cwd: '/nowhere', state: 'idle' }));
+      const { host } = store.getThread(threadId)!;
+      const copy = { root: '/r', path: 'src/export.ts', fromLine: 3, toLine: 3, host: host! };
+      store.addMessage({
+        threadId: store.createThread({ ...copy, sessionId: 'B' }),
+        author: 'you',
+        authorName: 'You',
+        body: 'Does this block you?',
+        privateReplyPending: true,
+      });
+      await reply([own('C_1', 'Log only.')]);
+      await got('Log only.');
+      expect(waits()).toBe(true);
+    });
+
+    it('is not a comment from earlier in the second of the question', async () => {
+      const { reply, waits, reviews, store } = await asked();
+      const { from } = store.answerableQuestions().get(KEY)!.get('T_a')!;
+      await reply([own('C_1', 'Good catch.', from - 1)]);
+      expect(reviews.autoFixDue().size).toBe(0);
+      expect(waits()).toBe(true);
+    });
+
+    it('waits for the session that asked when that session is archived', async () => {
+      const { reply, reviews, store, threadId } = await asked();
+      store.insertSession(sessionRecord({ id: 'B', cwd: '/nowhere', state: 'idle' }));
+      store.addArtifact('B', { kind: 'pr', title: '#5', url: PR });
+      const { host } = store.getThread(threadId)!;
+      const copy = { root: '/r', path: 'src/export.ts', fromLine: 3, toLine: 3, host: host! };
+      store.createThread({ ...copy, sessionId: 'B' });
+      store.updateSession('A', { state: 'archived' });
+      await reply([own('C_1', 'Log only.')]);
+      expect(reviews.autoFixDue().has('B')).toBe(false);
+      const { waiting } = reviews.gitView('B').items[0]!;
+      expect(waiting.find((entry) => entry.threadId === 'T_a')?.question).toBeDefined();
+    });
+
+    it('is not sent for a question from before sessionhub recorded who asked', async () => {
+      const { reply, waits, reviews, store } = await asked();
+      store.setHostQuestion(KEY, 'T_a', 'A metric, or log only?', Date.now());
+      await reply([own('C_1', 'Log only.')]);
+      expect(reviews.autoFixDue().size).toBe(0);
+      expect(waits()).toBe(true);
+    });
+
+    it('is not a comment from before the question', async () => {
+      const { reply, waits, reviews } = await asked();
+      await reply([own('C_1', 'Good catch.', Date.now() - 60_000)]);
+      expect(reviews.autoFixDue().size).toBe(0);
+      expect(waits()).toBe(true);
+    });
+
+    it('is not a message that sessionhub posted for the session', async () => {
+      const { reply, waits, reviews, store, threadId } = await asked();
+      const question = store.getThread(threadId)!.messages.find((m) => m.author === 'agent')!;
+      await reviews.postReply(question.id);
+      await reply([own('C_posted', 'A metric, or log only?')]);
+      expect(reviews.autoFixDue().size).toBe(0);
+      expect(waits()).toBe(true);
+    });
+
+    it('keeps the discussion open while a private message waits for a reply', async () => {
+      const { reply, got, waits, threads, threadId } = await asked();
+      await threads.reply(threadId, 'What would the metric cost?');
+      await reply([own('C_1', 'Log only.')]);
+      await got('Log only.');
+      expect(waits()).toBe(true);
+    });
+
+    it('is not sent when it was there before auto-fix was turned on', async () => {
+      const { reply, waits, reviews, settings, autoFix } = await asked();
+      settings.reviews.autoFix = false;
+      await autoFix.run();
+      await reply([own('C_1', 'Log only.')]);
+      settings.reviews.autoFix = true;
+      await autoFix.run();
+      expect(reviews.autoFixDue().size).toBe(0);
+      expect(waits()).toBe(true);
+    });
+  });
+
   it('keeps the discussion visible after the merge conflict disappears', async () => {
     const { threads, code, reviews, waiting } = await setup();
     const thread = await threads.ask({

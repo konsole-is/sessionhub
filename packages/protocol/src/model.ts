@@ -429,6 +429,8 @@ export interface HostComment {
   createdAt: number;
   /** When its author last changed it, or null when no one did. */
   editedAt: number | null;
+  /** The owner wrote it in a review that is not submitted, so only the owner sees it there. */
+  pending?: boolean;
 }
 
 /** A review of a pull request that has a summary text. */
