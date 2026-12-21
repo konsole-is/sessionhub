@@ -195,6 +195,7 @@ export const reviewRequest = z.discriminatedUnion('kind', [
     kind: z.enum(['accept', 'reject']),
     decisionId: id,
     revision,
+    editId: id.optional(),
     text: z.string().max(4000).optional(),
   }),
   z.strictObject({

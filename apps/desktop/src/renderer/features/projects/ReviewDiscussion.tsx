@@ -54,7 +54,7 @@ export function Discussion({
     });
   }
   const outcome = (kind: 'accept' | 'reject') =>
-    send({ kind, decisionId, revision: shown, ...(text && { text }) });
+    send({ kind, decisionId, revision: shown, ...(text && { text, ...reference }) });
   return (
     <>
       <div role="log" aria-label="Shared comments">
@@ -148,7 +148,7 @@ export function Discussion({
           <Button type="submit" size="sm" disabled={action.busy || !text || !current}>
             Comment
           </Button>
-          {current && !draft.editId && decision.status === 'pending' && (
+          {current && decision.status === 'pending' && (
             <>
               <Button
                 size="sm"

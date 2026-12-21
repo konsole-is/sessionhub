@@ -182,6 +182,9 @@ function Phase({
     number(i + 1) + ' · ' + p.title + ' · ' + stepCount(p.stepIds.length);
   const previousTitle = prior && title(prior, from!);
   const currentTitle = next && title(next, to!);
+  const hadLinks =
+    prior &&
+    prior.links.sectionIds.length + prior.links.decisionIds.length + prior.links.files.length > 0;
   const changedLinks =
     prior?.reason !== next?.reason || JSON.stringify(prior?.links) !== JSON.stringify(next?.links);
   const row = (entry: (typeof oldRows)[number], i: number, sign: string) => (
@@ -211,16 +214,13 @@ function Phase({
         {previousTitle && currentTitle && previousTitle !== currentTitle && ' → '}
         {currentTitle}
       </summary>
-      {prior &&
-        changedLinks &&
-        prior.links.sectionIds.length + prior.links.decisionIds.length + prior.links.files.length >
-          0 && (
-          <div data-sign="-">
-            − Phase links
-            <LinkChanges context={context} links={prior.links} revision={revision} />
-            {prior.reason && <small>{prior.reason}</small>}
-          </div>
-        )}
+      {prior && changedLinks && (prior.reason || hadLinks) && (
+        <div data-sign="-">
+          − {hadLinks ? 'Phase links' : 'Phase reason'}
+          <LinkChanges context={context} links={prior.links} revision={revision} />
+          {prior.reason && <small>{prior.reason}</small>}
+        </div>
+      )}
       {next && (
         <div data-sign={changedLinks ? '+' : ' '}>
           <LinkChanges context={context} links={next.links} revision={revision} />

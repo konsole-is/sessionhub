@@ -206,6 +206,23 @@ describe('Project review', () => {
     expect(await screen.findByRole('heading', { name: /Replacement/ })).toBeVisible();
   });
 
+  it('shows a removed reason even when the phase had no links', async () => {
+    const phase = { ...before.phases[0]!, links: { sectionIds: [], decisionIds: [], files: [] } };
+    await open(
+      {},
+      {
+        ...pending,
+        proposal: { ...pending.proposal, phases: [phase] },
+        before: { ...before, phases: [{ ...phase, reason: 'Prepare for release' }] },
+        after: { ...pending.after, phases: [phase] },
+      },
+    );
+    expect(screen.getByText('Prepare for release').closest('[data-sign]')).toHaveAttribute(
+      'data-sign',
+      '-',
+    );
+  });
+
   it('labels earlier comments with their original step and allows comments on phase edits', async () => {
     const phase = { ...before.phases[0]!, title: 'Delivery' };
     const latest: ProjectDecision = {
@@ -594,6 +611,7 @@ describe('Project review', () => {
       const field = screen.getByRole('textbox', { name: 'Discussion comment' });
       await user.type(field, '    ');
       expect(button(action)).toBeEnabled();
+      await user.selectOptions(screen.getByRole('combobox', { name: 'Comment on' }), 'schema');
       await user.type(field, '@agent example');
       await user.click(button('Back to diff'));
       await user.click(button(action + ' with comment'));
@@ -603,6 +621,7 @@ describe('Project review', () => {
           kind: action.toLowerCase(),
           decisionId: '003',
           revision: 1,
+          editId: 'schema',
           text: '    @agent example',
         },
       });

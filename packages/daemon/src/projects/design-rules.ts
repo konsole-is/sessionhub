@@ -422,6 +422,7 @@ function addComment(
   decision: ProjectDecision,
   command: Extract<DesignCommand, { kind: 'comment' }>,
   actor: Author,
+  outcome?: DecisionComment['outcome'],
 ): ProjectDecision {
   const { revision, askAgent, replyTo, editId, text } = command;
   if (!text.trim()) invalid('A comment needs text.');
@@ -459,6 +460,7 @@ function addComment(
     ...(askAgent && { askAgent, agentStatus: 'pending' }),
     ...(replyTo && { replyTo }),
     ...(editId && { editId }),
+    ...(outcome && { outcome }),
   });
   return { ...decision, comments };
 }
@@ -555,15 +557,9 @@ export function applyDesignCommand(
         : command.proposal,
       actor.changeId,
     );
-    if (
-      !proposal.sections.length &&
-      !proposal.plan.length &&
-      !proposal.links.length &&
-      !proposal.phases
-    )
-      invalid('Propose at least one edit.');
     checkPrior(design, proposal, correction);
     const { before, after, alerts } = preview(view, design, proposal, actor, id);
+    if (isDeepStrictEqual(before, after)) invalid('Propose at least one edit.');
     return save({
       id,
       kind: correction ? 'correction' : 'decision',
@@ -585,23 +581,15 @@ export function applyDesignCommand(
   if (actor.sessionId !== null)
     throw new RpcError('Only the owner can decide in the app.', 'not_owner');
   const status = command.kind === 'accept' ? 'accepted' : 'rejected';
-  const { memberId, sessionId, changeId, at } = actor;
-  const decision: ProjectDecision = { ...prior!, status, outcome: { memberId, changeId, at } };
-  if (command.text?.trim()) {
-    decision.comments = [
-      ...decision.comments,
-      {
-        id: changeId,
-        revision: command.revision,
-        memberId,
-        sessionId,
-        at,
-        outcome: status,
-        text: command.text,
-        ...(command.askAgent && { askAgent: true, agentStatus: 'pending' as const }),
-      },
-    ];
-  }
+  const { memberId, changeId, at } = actor;
+  const reviewedDecision = command.text?.trim()
+    ? addComment(prior!, { ...command, kind: 'comment', text: command.text }, actor, status)
+    : prior!;
+  const decision: ProjectDecision = {
+    ...reviewedDecision,
+    status,
+    outcome: { memberId, changeId, at },
+  };
   if (status === 'rejected') return save(decision);
 
   checkTargets(view, design, decision);

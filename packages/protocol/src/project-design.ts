@@ -138,7 +138,13 @@ export type DesignCommand =
       replyTo?: string;
       editId?: string;
     }
-  | { kind: 'accept' | 'reject'; decisionId: string; revision: number; text?: string };
+  | {
+      kind: 'accept' | 'reject';
+      decisionId: string;
+      revision: number;
+      text?: string;
+      editId?: string;
+    };
 export interface FocusedChange {
   endsGlobalScope?: boolean;
   withdrawnSectionIds?: string[];

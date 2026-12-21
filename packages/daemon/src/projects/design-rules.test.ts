@@ -832,6 +832,16 @@ it('rejects a section edit that leaves the published text and scope unchanged', 
   ).toThrow(RpcError);
 });
 
+it('refuses a decision when the plan edits leave the review unchanged', () => {
+  expect(() =>
+    pending({
+      global: true,
+      sections: [],
+      plan: [{ kind: 'summary', text: view.project.summary }],
+    }),
+  ).toThrow(/at least one edit/);
+});
+
 it('comments may point to a changed phase but not an unrelated step in the same snapshot', () => {
   const { design, apiId } = published();
   const phases = structuredClone(design.phases);
@@ -850,6 +860,14 @@ it('comments may point to a changed phase but not an unrelated step in the same 
     owner,
   );
   expect(commented.design.decisions[0]?.comments[0]?.editId).toBe(phases[0]!.id);
+  const reject = { ...command, kind: 'reject' as const, editId: phases[0]!.id };
+  const rejected = applyDesignCommand(view, draft.design, reject, owner);
+  expect(rejected.design.decisions[0]?.comments).toMatchObject([
+    { editId: phases[0]!.id, text: command.text, outcome: 'rejected' },
+  ]);
+  expect(() => applyDesignCommand(view, draft.design, { ...reject, editId: '3' }, owner)).toThrow(
+    RpcError,
+  );
   expect(() => applyDesignCommand(view, draft.design, { ...command, editId: '3' }, owner)).toThrow(
     RpcError,
   );
