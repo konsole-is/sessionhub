@@ -46,9 +46,8 @@ export function ThreadBlock({ thread, focused = false }: { thread: Thread; focus
   const waitingForFirstReply = host !== null && firstReply;
   // The owner's message reached the session, and its reply is still to come.
   const replyComing =
-    !thread.resolved &&
-    (thread.messages.at(-1)?.author === 'you' ||
-      thread.messages.some((m) => m.privateReplyPending));
+    thread.messages.some((m) => m.privateReplyPending) ||
+    (!thread.resolved && thread.messages.at(-1)?.author === 'you');
   const resolveLabel = host
     ? thread.resolved
       ? `Unresolve on ${host.hostName}`

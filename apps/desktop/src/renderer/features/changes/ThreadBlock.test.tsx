@@ -72,6 +72,16 @@ describe('ThreadBlock', () => {
       expect(waiting()).not.toBeInTheDocument();
     });
 
+    it('shows a pending private reply when the owner expands a resolved review', () => {
+      const resolved = review([
+        { ...message(1, 'you'), privateReplyPending: true },
+        { ...message(2, 'agent'), postedToHost: true },
+      ]);
+      render(<ThreadBlock thread={{ ...resolved, resolved: true }} />);
+      fireEvent.click(screen.getByRole('button', { expanded: false }));
+      expect(waiting()).toBeVisible();
+    });
+
     it('does not show on a resolved thread', () => {
       render(<ThreadBlock thread={thread({ messages: [message(1, 'you')], resolved: true })} />);
       expect(waiting()).not.toBeInTheDocument();

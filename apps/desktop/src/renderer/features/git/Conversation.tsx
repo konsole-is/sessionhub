@@ -260,8 +260,11 @@ function Row({
   const auto = entry.autoFixed;
   const history = askedThread(chats, item, entry);
   const note = history?.messages.findLast(isAutoFixNote);
-  // The note has no comment ID. Auto-fix sent the last comment available at the time.
-  const sentComment = note && (messages.findLast((m) => m.createdAt <= note.at) ?? messages[0]);
+  // A later poll can import a reply written before auto-fix ran. Local IDs preserve arrival order.
+  const mirrored = note && history?.messages.findLast((m) => m.author === 'host' && m.id < note.id);
+  const sentCommentId =
+    mirrored?.hostId ??
+    (note && (messages.findLast((m) => m.createdAt <= note.at) ?? messages[0])?.id);
   const autoFixNote = note && (
     <div className={styles.autoFixNote}>
       <AutoFixNote note={note} />
@@ -524,7 +527,7 @@ function Row({
                   {m.editedAt && ' · edited'}
                 </small>
                 {m.body.trim() ? <Markdown text={commentBody(m)} /> : <p>No text.</p>}
-                {m === sentComment && autoFixNote}
+                {m.id === sentCommentId && autoFixNote}
               </section>
             ))}
           <div className={styles.tabs} role="tablist" aria-label="Reply destination">

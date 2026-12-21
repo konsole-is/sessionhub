@@ -391,6 +391,7 @@ function toMessage(row: Row): Message {
     body: row.body as string,
     at: row.at as number,
     postedToHost: row.posted === 1,
+    ...(typeof row.host_id === 'string' ? { hostId: row.host_id } : {}),
     ...(typeof row.private_reply_pending === 'number'
       ? { privateReplyPending: row.private_reply_pending === 1 }
       : {}),

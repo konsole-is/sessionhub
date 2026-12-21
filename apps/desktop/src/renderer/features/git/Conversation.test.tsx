@@ -633,6 +633,24 @@ describe('The private chat with the session', () => {
     expect(within(box).getByText(/Auto-fix sent this to Claude ·/)).toBeVisible();
   });
 
+  it('keeps the note with the comment known at send time when a poll finds an earlier reply', async () => {
+    const mirrored = thread.comments.map((comment, index) => ({
+      ...asked('T1').messages[0]!,
+      id: index === 0 ? 1 : 5,
+      hostId: comment.id,
+      authorName: comment.author.login,
+      at: comment.createdAt,
+      body: comment.body,
+    }));
+    show(item(), {}, vi.fn(), [asked('T1', { messages: [...mirrored, { ...note, at: 35 }] })]);
+    await openConversation();
+    const box = entry('src/export.ts lines 10-12');
+    await openChat(box);
+    expect(box).toHaveTextContent(
+      /Name the constant\.\s*Auto-fix sent this to Claude ·.*Which one\?/,
+    );
+  });
+
   it('shows the auto-fix note above the reply tabs for a standalone comment', async () => {
     const chat = asked('IC_1', {}, 'comment');
     show(item(), {}, vi.fn(), [{ ...chat, messages: [...chat.messages, note] }]);
