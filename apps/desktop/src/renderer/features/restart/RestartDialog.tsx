@@ -25,9 +25,11 @@ function List({ sessions }: { sessions: Session[] }) {
  */
 export function RestartDialog({ onClose }: { onClose: () => void }) {
   const status = useRestartStatus().data;
-  const action = useAction();
+  const reopen = useAction();
+  const restart = useAction();
   if (!status) return null;
   const reopening = status.needsReopen.length > 0;
+  const action = reopening ? reopen : restart;
   const title = reopening
     ? 'Reopen after the restart'
     : status.safe
@@ -48,7 +50,7 @@ export function RestartDialog({ onClose }: { onClose: () => void }) {
       icon="restart"
       confirm={reopening ? 'Reopen all' : status.safe ? 'Restart daemon' : 'Restart anyway'}
       variant={reopening || status.safe ? 'primary' : 'danger'}
-      busy={action.busy}
+      busy={reopen.busy || restart.busy}
       error={action.error}
       onClose={onClose}
       onConfirm={() => void action.run(confirm)}

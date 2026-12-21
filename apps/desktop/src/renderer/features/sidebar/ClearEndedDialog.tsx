@@ -28,8 +28,8 @@ export function ClearEndedDialog({
       }
     >
       <p>
-        This archives all ended sessions and removes them from the sidebar. Running sessions stay
-        open. You cannot undo this.
+        This archives the sessions in the Ended group and removes them from the sidebar. Running
+        sessions stay open. You cannot undo this.
       </p>
     </ConfirmDialog>
   );

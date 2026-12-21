@@ -35,6 +35,22 @@ describe('RestartDialog', () => {
     expect(window.sessionhub!.restartDaemon).not.toHaveBeenCalled();
   });
 
+  it('clears the reopen error when a refresh offers a restart', async () => {
+    const status = { safe: true, midTurn: [], live: [], needsReopen: [session()] };
+    installBridge({
+      'restart.status': () => status,
+      'sessions.reopenAll': () => {
+        throw new Error('Cannot reopen this session');
+      },
+    });
+    const { client } = renderWithQueries(<RestartDialog onClose={vi.fn()} />);
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Reopen all' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Cannot reopen this session');
+    client.setQueryData(keys.restart, { ...status, needsReopen: [] });
+    await screen.findByRole('button', { name: 'Restart daemon' });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('counts one live session in the singular', async () => {
     installBridge({
       'restart.status': () => ({ safe: true, midTurn: [], live: [session()], needsReopen: [] }),
