@@ -196,6 +196,76 @@ describe('daemon over its socket', () => {
     );
   });
 
+  it('keeps command arguments out of permission alerts and sends one per pending call', async () => {
+    const { session } = await startSession();
+    const alerts: SessionAlert[] = [];
+    client.on('session.alert', (alert) => alerts.push(alert));
+    const env = { sessionEnv: session.id };
+    const request = (id: string) =>
+      client.request(
+        'hooks.event',
+        hookEvent(
+          'PermissionRequest',
+          {
+            tool_name: 'Bash',
+            tool_use_id: id,
+            tool_input: { command: 'print private-value' },
+          },
+          env,
+        ),
+      );
+    await request('one');
+    await vi.waitFor(() => expect(alerts).toHaveLength(1));
+    expect(alerts[0]!.body).toMatch(/permission/i);
+    expect(JSON.stringify(alerts)).not.toContain('private-value');
+    await client.request(
+      'hooks.event',
+      hookEvent(
+        'Notification',
+        {
+          notification_type: 'permission_prompt',
+          tool_use_id: 'one',
+          message: 'Please grant permission',
+        },
+        env,
+      ),
+    );
+    await client.request('sessions.list', {});
+    expect(alerts).toHaveLength(1);
+    await request('two');
+    await request('three');
+    await vi.waitFor(() => expect(alerts).toHaveLength(3));
+    await client.request('hooks.event', hookEvent('PostToolUse', { tool_use_id: 'three' }, env));
+    await client.request('sessions.list', {});
+    expect(alerts).toHaveLength(3);
+    daemon.claude.recordPermissionAnswer(daemon.sessions.get(session.id), true);
+    await client.request('hooks.event', hookEvent('PostToolUse', { tool_use_id: 'two' }, env));
+    await client.request('sessions.list', {});
+    expect(JSON.stringify(alerts)).not.toContain('private-value');
+    expect(alerts).toHaveLength(3);
+  });
+
+  it('does not alert for a question when a reminder keeps the agent working', async () => {
+    const { session } = await startSession();
+    const prompts: string[] = [];
+    client.on('session.alert', ({ body }) => prompts.push(body));
+    const env = { sessionEnv: session.id };
+    await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Ship' }, env));
+    await client.request('mcp.call', {
+      caller: { ...env, parentPid: 0 },
+      tool: 'end_turn',
+      args: { waiting_for: 'answer', question: 'Which branch?' },
+    });
+    const check = Promise.withResolvers<string>();
+    vi.spyOn(daemon['checkoutWatch'], 'check').mockReturnValueOnce(check.promise);
+    const answer = client.request('hooks.event', hookEvent('Stop', {}, env));
+    await waitFor(() => daemon.sessions.get(session.id).state === 'needs_you');
+    daemon.notifier.emit('changed', { topic: 'sessions', sessionId: null });
+    check.resolve('The main checkout changed.');
+    expect((await answer)?.stdout).toContain('block');
+    expect(prompts).toEqual([]);
+  });
+
   it('alerts once per prompt and again after the session resumes, leaving reviews to Git', async () => {
     const { session } = await startSession();
     const prompts: string[] = [];
@@ -206,12 +276,12 @@ describe('daemon over its socket', () => {
       await client.request('sessions.list', {});
     };
     await change({ state: 'needs_you', attentionKind: 'review', attention: 'New comment' });
-    await change({ attentionKind: 'permission', attention: 'Run tests?' });
+    await change({ attentionKind: 'overdue', attention: 'Waited an hour' });
     await change({ title: 'Renamed' });
     await change({ attentionKind: 'question', attention: 'Push?' });
     await change({ state: 'working', attention: null });
     await change({ state: 'needs_you', attentionKind: 'question', attention: 'Push?' });
-    expect(prompts).toEqual(['Run tests?', 'Push?', 'Push?']);
+    expect(prompts).toEqual(['Waited an hour', 'Push?', 'Push?']);
   });
 
   it('does not replay a prompt that arrived with notifications disabled', async () => {

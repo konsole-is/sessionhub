@@ -112,7 +112,7 @@ export class Daemon {
   private readonly autoFix: AutoFix;
   private readonly ciSender: CiSender;
   private readonly alerts: Alerts;
-  private prompts: Map<string, string> | undefined;
+  private prompts: Map<string, Set<string>> | undefined;
   readonly changes: ChangesService;
   readonly reviews: ReviewService;
   readonly reviewSessions: ReviewSessionService;
@@ -390,14 +390,24 @@ export class Daemon {
     this.prompts = new Map();
     for (const session of this.store.sessionPrompts()) {
       const { id, title, attention, attentionKind, attentionOptions } = session;
-      const prompt = JSON.stringify([attentionKind, attention, attentionOptions]);
-      this.prompts.set(id, prompt);
-      if (!previous || previous.get(id) === prompt || !this.config.reviews.notifications.enabled)
+      if (this.pendingStops.has(id)) continue;
+      const { keys, shown: permission } = this.claude.pendingPermissions(session);
+      if (!permission || !keys.length)
+        keys.push(JSON.stringify([attentionKind, attention, attentionOptions]));
+      this.prompts.set(id, new Set(keys));
+      const before = previous?.get(id);
+      if (
+        !previous ||
+        !this.config.reviews.notifications.enabled ||
+        keys.every((key) => before?.has(key))
+      )
         continue;
       this.server.broadcast('session.alert', {
         sessionId: id,
         title: `${title} needs you`,
-        body: attention || 'Check the session terminal.',
+        body: permission
+          ? 'The agent needs permission.'
+          : attention || 'Check the session terminal.',
       });
     }
   }
@@ -608,7 +618,10 @@ export class Daemon {
       // The form that Claude Code reads from the output of a Stop hook.
       return { stdout: JSON.stringify({ decision: 'block', reason }) };
     } finally {
-      if (this.pendingStops.get(session.id) === event) this.pendingStops.delete(session.id);
+      if (this.pendingStops.get(session.id) === event) {
+        this.pendingStops.delete(session.id);
+        if (!this.stopping) this.alertPrompts();
+      }
       if (!this.pendingStops.has(session.id)) {
         this.ciSender.release(session.id);
         this.changeNotes.release(session.id);

@@ -262,6 +262,7 @@ export function App() {
       cancelOpen.current?.();
       setGitTarget(null);
       setPendingNotice(null);
+      setOpenedNotice(null);
       cancelOpen.current = afterDialogs(() => {
         setPendingNotice({
           recordOrigin: captureOrigin(),
@@ -320,9 +321,12 @@ export function App() {
 
   useLayoutEffect(() => {
     openedNotice?.recordOrigin();
-    if (openedNotice?.source.kind === 'session')
-      bridge().alerts.mark([openedNotice.noticeId], true);
   }, [openedNotice]);
+  if (
+    openedNotice?.source.kind === 'session' &&
+    (tab !== 'overview' || shownId !== openedNotice.source.sessionId || reader.file)
+  )
+    setOpenedNotice(null);
 
   const zones = useZoneRegistry();
   // A terminal zone in a hidden tab gets the focus once its tab shows.
@@ -702,6 +706,14 @@ export function App() {
                 focus={focus?.sessionId === selected.id ? focus.focus : null}
                 onFocusHandled={clearFocus}
                 gitTarget={gitTarget?.sessionId === selected.id ? gitTarget : null}
+                onOverviewResult={
+                  openedNotice?.source.kind === 'session'
+                    ? (loaded) => {
+                        if (loaded) bridge().alerts.mark([openedNotice.noticeId], true);
+                        setOpenedNotice(null);
+                      }
+                    : undefined
+                }
                 onShowSession={select}
                 onOpenThreads={(prUrl, hostThreadId) => {
                   remember();

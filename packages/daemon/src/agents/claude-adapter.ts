@@ -810,6 +810,20 @@ export class ClaudeAdapter {
       this.saveHooks(sessionId, { ...saved, closed: false });
   }
 
+  /** A permission keeps its identity across reminders and while it waits for a fresh dialog. */
+  pendingPermissions(session: SessionRecord): { keys: string[]; shown: boolean } {
+    const keys: string[] = [];
+    let shown = session.attentionKind === 'permission';
+    for (const [id, tool] of this.pendingTools.get(session.id) ?? []) {
+      if (tool.attentionKind !== 'permission' || tool.answered) continue;
+      const key = id ?? tool.requestKeys?.[0];
+      if (key) keys.push(key);
+      if (!session.attentionKind && (!session.attention || session.attention === tool.attention))
+        shown = true;
+    }
+    return { keys, shown };
+  }
+
   recordPermissionAnswer(
     session: SessionRecord,
     allow: boolean,

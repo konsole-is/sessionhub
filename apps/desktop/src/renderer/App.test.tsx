@@ -2099,6 +2099,18 @@ describe('App alerts', () => {
     expect(alerts.mark).toHaveBeenCalledWith(['question'], true);
   });
 
+  it('leaves a session alert unread when the overview fails to load', async () => {
+    const pending = Promise.withResolvers<Overview>();
+    const { alerts } = setup([session({ id: 's1' })], {
+      'overview.get': () => pending.promise,
+    });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    act(() => alerts.open({ kind: 'session', sessionId: 's1' }, 'question'));
+    await act(async () => pending.reject(new Error('Cannot load overview')));
+    await screen.findByText('Cannot load overview');
+    expect(alerts.mark).not.toHaveBeenCalled();
+  });
+
   it('tells the main process which session it shows', async () => {
     const { alerts } = setup([session({ id: 's1' }), session({ id: 's2', title: 'Fix login' })]);
     await screen.findByRole('heading', { name: 'Add retries' });
