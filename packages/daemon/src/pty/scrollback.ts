@@ -20,8 +20,8 @@ const MAX_PENDING_CHARS = 1_000_000;
 export class Scrollback {
   private chunks: string[] = [];
   private size = 0;
-  private readonly modes = new Map<string, number>();
-  private partial = '';
+  private readonly cut = new TerminalModes();
+  private readonly live = new TerminalModes();
   private screen?: AlternateScreen;
   private readonly pty: Output | undefined;
   private pending = 0;
@@ -35,13 +35,15 @@ export class Scrollback {
   }
 
   append(data: string): void {
+    // The prompt can outlast the retained output.
+    this.trackScreen(data);
     this.end += data.length;
     this.chunks.push(data);
     this.size += data.length;
     if (this.size <= this.limit) return;
     while (this.size > this.limit && this.chunks.length > 1) {
       const dropped = this.chunks.shift()!;
-      this.remember(dropped);
+      this.cut.update(dropped);
       this.size -= dropped.length;
     }
     if (this.size <= this.limit) return;
@@ -51,40 +53,22 @@ export class Scrollback {
     // Starting after the next line break avoids that when the kept output has one.
     const newline = kept.indexOf('\n');
     if (newline !== -1) kept = kept.slice(newline + 1);
-    this.remember(only.slice(0, only.length - kept.length));
+    this.cut.update(only.slice(0, only.length - kept.length));
     this.chunks = [kept];
     this.size = kept.length;
   }
 
-  // Track the modes at the cut. The retained output can switch them again during replay.
-  private remember(dropped: string): void {
-    const data = this.partial + dropped;
-    let start = 0;
-    for (const match of data.matchAll(modeSequence)) {
-      if (!match[1]) {
-        this.modes.clear();
-        continue;
-      }
-      for (const mode of match[1].split(';').map(Number)) {
-        const group = modeGroup.get(mode);
-        if (!group) continue;
-        if (group === 'screen' && match[2] === 'h') start = match.index;
-        if (match[2] === 'h') this.modes.set(group, mode);
-        else this.modes.delete(group);
-      }
-    }
-    this.partial = partialSequence.exec(data.slice(-128))?.[0] ?? '';
-    if (!this.modes.has('screen')) {
+  private trackScreen(data: string): void {
+    const start = this.live.update(data);
+    if (!this.live.alternate) {
       this.screen = undefined;
       return;
     }
-
-    // Codex can leave the prompt untouched for hours. Once its first draw falls out
-    // of the buffer, keep the visible cells at the cut and replay later edits over them.
-    const input = this.screen ? dropped : data.slice(start);
+    const input = this.screen ? data : start;
     this.screen ??= new AlternateScreen(this.pty?.cols ?? 120, this.pty?.rows ?? 32);
     const length = input.length;
     this.changePending(length);
+    // A later resize can wrap old text over the prompt if we replay it at the new width.
     this.screen.write(input, () => this.changePending(-length));
   }
 
@@ -102,11 +86,9 @@ export class Scrollback {
 
   /** Restores the screen and input modes for a new client without advancing the output offset. */
   async replay(): Promise<string> {
-    const modes = Array.from(this.modes, ([group, mode]) =>
-      group === 'screen' ? '' : `\x1b[?${mode}h`,
-    ).join('');
-    const suffix = modes + this.partial + this.text();
-    return this.screen ? (await this.screen.serialize()) + suffix : suffix;
+    if (!this.screen || !this.cut.alternate) return this.cut.prefix() + this.text();
+    const suffix = this.live.prefix(true);
+    return (await this.screen.serialize()) + suffix;
   }
 
   text(): string {
@@ -145,6 +127,43 @@ const modeSequence = /\x1bc|\x1b\[\?([0-9;]+)([hl])/g;
 // eslint-disable-next-line no-control-regex
 const partialSequence = /\x1b(?:\[[0-?]*[ -/]*)?$/;
 
+class TerminalModes {
+  private readonly modes = new Map<string, number>();
+  private partial = '';
+
+  get alternate(): boolean {
+    return this.modes.has('screen');
+  }
+
+  update(chunk: string): string {
+    const data = this.partial + chunk;
+    let start = 0;
+    for (const match of data.matchAll(modeSequence)) {
+      if (!match[1]) {
+        this.modes.clear();
+        continue;
+      }
+      for (const mode of match[1].split(';').map(Number)) {
+        const group = modeGroup.get(mode);
+        if (!group) continue;
+        if (group === 'screen' && match[2] === 'h') start = match.index;
+        if (match[2] === 'h') this.modes.set(group, mode);
+        else this.modes.delete(group);
+      }
+    }
+    this.partial = partialSequence.exec(data.slice(-128))?.[0] ?? '';
+    return data.slice(start);
+  }
+
+  prefix(serialized = false): string {
+    return (
+      Array.from(this.modes, ([group, mode]) =>
+        serialized && group === 'screen' ? '' : `\x1b[?${mode}h`,
+      ).join('') + this.partial
+    );
+  }
+}
+
 class AlternateScreen {
   private readonly terminal: xterm.Terminal;
   private readonly serializer = new SerializeAddon();
@@ -152,6 +171,16 @@ class AlternateScreen {
   constructor(cols: number, rows: number) {
     this.terminal = new xterm.Terminal({ cols, rows, scrollback: 0, allowProposedApi: true });
     this.terminal.loadAddon(new UnicodeGraphemesAddon());
+    // Narrowing the alternate screen leaves hidden cells at the end of each
+    // line. Serializing them would wrap that text onto the next row.
+    const alternate = this.terminal.buffer.alternate;
+    const getLine = alternate.getLine.bind(alternate);
+    alternate.getLine = (row) => {
+      const line = getLine(row);
+      if (line && line.length > this.terminal.cols)
+        Object.defineProperty(line, 'length', { value: this.terminal.cols });
+      return line;
+    };
     this.terminal.loadAddon(this.serializer);
   }
 
@@ -166,7 +195,11 @@ class AlternateScreen {
 
   serialize(): Promise<string> {
     return new Promise((resolve) => {
-      this.terminal.write('', () => resolve(this.serializer.serialize({ excludeModes: true })));
+      this.terminal.write('', () => {
+        // The serializer ends the normal screen with the current pen color. The
+        // alternate screen starts with default colors and sets its own pen at the end.
+        resolve(this.serializer.serialize().replace('\x1b[?1049h', '\x1b[0m\x1b[?1049h'));
+      });
     });
   }
 }
