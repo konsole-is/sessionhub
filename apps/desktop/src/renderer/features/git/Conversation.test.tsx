@@ -91,6 +91,26 @@ describe('conversation', () => {
 });
 
 describe('Conversation', () => {
+  it('uses the first visible line after hidden review markers as the title', async () => {
+    const body =
+      '  <!-- ccr-overview-v2 -->\r\n<!-- extra\nmetadata -->\n\n## Queue safety\nDetails.';
+    const review = { ...item().pullRequest!.reviews[0]!, body };
+    show(item({ pullRequest: pullRequestDetail({ reviews: [review] }) }));
+    await openConversation();
+    const box = entry('carol requested changes');
+    expect(within(headerOf(box)).getByText('Queue safety…')).toBeVisible();
+    await openChat(box);
+    expect(within(box).getByText('Details.')).toBeVisible();
+  });
+
+  it('falls back to the thread location when the comment contains only a marker', async () => {
+    const hidden = { ...thread, comments: [comment('C1', '<!-- hidden -->', 20)] };
+    show(item({ pullRequest: pullRequestDetail({ threads: [hidden] }) }));
+    await openConversation();
+    const heading = 'src/export.ts lines 10-12';
+    expect(within(headerOf(entry(heading))).getByText(heading)).toBeVisible();
+  });
+
   it('groups only linked threads, keeps the review under filters and separates public and private drafts', async () => {
     const user = userEvent.setup();
     show(
@@ -590,24 +610,138 @@ const asked = (entryId: string, patch: Partial<Thread> = {}, kind?: 'comment' | 
   });
 
 describe('The private chat with the session', () => {
-  it('shows the note of auto-fix on the entry, not in the chat', async () => {
-    const note = {
-      id: 4,
-      threadId: 40,
-      author: 'you' as const,
-      authorName: 'Auto-fix',
-      body: 'Auto-fix sent this to Claude.',
-      at: 4,
-      postedToHost: false,
-      fromTranscript: false,
-    };
+  const note = {
+    id: 4,
+    threadId: 40,
+    author: 'you' as const,
+    authorName: 'Auto-fix',
+    body: 'Auto-fix sent this to Claude.',
+    at: 25,
+    postedToHost: false,
+    fromTranscript: false,
+  };
+
+  it('keeps the auto-fix note under the sent comment when a public reply arrives', async () => {
+    show(item(), {}, vi.fn(), [asked('T1', { messages: [note] })]);
+    await openConversation();
+    const box = entry('src/export.ts lines 10-12');
+    await openChat(box);
+    expect(box).toHaveTextContent(
+      /Name the constant\.\s*Auto-fix sent this to Claude ·.*Which one\?/,
+    );
+    await userEvent.setup().click(within(box).getByRole('tab', { name: /GitHub/ }));
+    expect(within(box).getByText(/Auto-fix sent this to Claude ·/)).toBeVisible();
+  });
+
+  it.each([
+    [true, true],
+    [false, true],
+    [true, false],
+    [false, false],
+  ])(
+    'avoids guessing which reply an older note refers to after a late import (host IDs available: %s, reply still visible: %s)',
+    async (hasIds, visible) => {
+      const mirrored = thread.comments.map((comment, index) => ({
+        ...asked('T1').messages[0]!,
+        id: index === 0 ? 1 : 5,
+        ...(hasIds ? { hostId: comment.id } : {}),
+        authorName: comment.author.login,
+        at: comment.createdAt,
+        body: comment.body,
+      }));
+      const current = visible ? thread : { ...thread, comments: thread.comments.slice(0, 1) };
+      const chat = asked('T1', { messages: [...mirrored, { ...note, at: 35 }] });
+      show(item({ pullRequest: pullRequestDetail({ threads: [current] }) }), {}, vi.fn(), [chat]);
+      await openConversation();
+      const box = entry('src/export.ts lines 10-12');
+      await openChat(box);
+      const badge = within(box).getByText(/Auto-fix sent a comment in this thread to Claude/);
+      expect(badge.closest('[data-reply]')).toBeNull();
+    },
+  );
+
+  it('keeps an ambiguous older note outside the individual replies', async () => {
+    const first = thread.comments[0]!;
+    const duplicate = { ...thread, comments: [first, { ...first, id: 'C2' }] };
+    const sent = { ...asked('T1').messages[0]!, body: first.body, at: first.createdAt };
+    const chat = asked('T1', { messages: [sent, note] });
+    show(item({ pullRequest: pullRequestDetail({ threads: [duplicate] }) }), {}, vi.fn(), [chat]);
+    await openConversation();
+    const box = entry('src/export.ts lines 10-12');
+    await openChat(box);
+    const badge = within(box).getByText(/Auto-fix sent a comment in this thread to Claude/);
+    expect(badge.closest('[data-reply]')).toBeNull();
+  });
+
+  it('uses the quoted comment even when a newer comment was already mirrored', async () => {
+    const host = asked('T1').messages[0]!;
+    const messages = [
+      { ...host, id: 1, hostId: 'C1' },
+      { ...host, id: 2, hostId: 'C2' },
+      { ...note, quoteId: 1 },
+    ];
+    show(item(), {}, vi.fn(), [asked('T1', { messages })]);
+    await openConversation();
+    const box = entry('src/export.ts lines 10-12');
+    await openChat(box);
+    expect(box).toHaveTextContent(
+      /Name the constant\.\s*Auto-fix sent this to Claude ·.*Which one\?/,
+    );
+  });
+
+  it('keeps the note outside the remaining comments when the sent reply disappears', async () => {
+    const sent = { ...asked('T1').messages[0]!, hostId: 'C2', body: 'Which one?' };
+    const chat = asked('T1', { messages: [sent, { ...note, quoteId: sent.id, at: 35 }] });
+    const remaining = { ...thread, comments: thread.comments.slice(0, 1) };
+    show(item({ pullRequest: pullRequestDetail({ threads: [remaining] }) }), {}, vi.fn(), [chat]);
+    await openConversation();
+    const box = entry('src/export.ts lines 10-12');
+    await openChat(box);
+    const badge = within(box).getByText(/Auto-fix sent a comment in this thread to Claude/);
+    expect(badge).toBeVisible();
+    expect(badge.closest('[data-reply]')).toBeNull();
+  });
+
+  it.each([
+    [35, 'an earlier version'],
+    [23, 'a version of this comment'],
+  ] as const)(
+    'describes the sent version when the code comment was edited at %i',
+    async (editedAt, subject) => {
+      const sent = { ...asked('T1').messages[0]!, hostId: 'C1', body: 'Name both constants.' };
+      const chat = asked('T1', { messages: [sent, { ...note, quoteId: sent.id }] });
+      const edited = { ...thread.comments[0]!, body: 'Name both constants.', editedAt };
+      const updated = { ...thread, comments: [edited, thread.comments[1]!] };
+      show(item({ pullRequest: pullRequestDetail({ threads: [updated] }) }), {}, vi.fn(), [chat]);
+      await openConversation();
+      const box = entry('src/export.ts lines 10-12');
+      await openChat(box);
+      const badge = within(box).getByText(`Auto-fix sent ${subject} to Claude ·`, { exact: false });
+      expect(badge.closest('[data-reply]')).toHaveTextContent('Name both constants.');
+    },
+  );
+
+  it('identifies the earlier version when a standalone comment changes after sending', async () => {
+    const edited = { ...comment('IC_1', 'Please rename it.', 10), editedAt: 30 };
+    const chat = asked('IC_1', {}, 'comment');
+    chat.messages.push(note);
+    show(item({ pullRequest: pullRequestDetail({ comments: [edited] }) }), {}, vi.fn(), [chat]);
+    await openConversation();
+    const box = entry('erin commented');
+    await openChat(box);
+    expect(within(box).getByText(/Auto-fix sent an earlier version to Claude/)).toBeVisible();
+    expect(box).not.toHaveTextContent('Auto-fix sent this to Claude');
+  });
+
+  it('shows the auto-fix note above the reply tabs for a standalone comment', async () => {
     const chat = asked('IC_1', {}, 'comment');
     show(item(), {}, vi.fn(), [{ ...chat, messages: [...chat.messages, note] }]);
     await openConversation();
     const box = entry('erin commented');
     await openChat(box);
-    const header = box;
-    expect(within(header).getByText(/Auto-fix sent this to Claude ·/)).toBeInTheDocument();
+    expect(box).toHaveTextContent(
+      /Looks useful\.\s*Auto-fix sent this to Claude ·.*Claude · Private/,
+    );
     const privateChat = within(box).getByRole('region', { name: /only you see this/ });
     expect(within(privateChat).queryByText(/Auto-fix sent this/)).not.toBeInTheDocument();
     expect(within(privateChat).getByText('Is it?')).toBeInTheDocument();
@@ -812,16 +946,6 @@ describe('The private chat with the session', () => {
 
   it('shows the note of auto-fix on merge conflicts in the Conflicts tab', async () => {
     const user = userEvent.setup();
-    const note = {
-      id: 4,
-      threadId: 40,
-      author: 'you' as const,
-      authorName: 'Auto-fix',
-      body: 'Auto-fix sent this to Claude.',
-      at: 4,
-      postedToHost: false,
-      fromTranscript: false,
-    };
     const conflict = asked(`conflict:github:acme/widgets#5`, {}, 'conflict');
     show(prItem(5, { pullRequest: pullRequestDetail({ mergeable: 'conflicting' }) }), {}, vi.fn(), [
       { ...conflict, messages: [note] },
@@ -1122,7 +1246,7 @@ describe('The private chat with the session', () => {
     const chat = within(entry('src/export.ts lines 10-12')).getByRole('region', {
       name: /only you see this/,
     });
-    expect(chat).toHaveTextContent('Claude works on it');
+    expect(within(chat).getByRole('status', { name: 'Claude works on it' })).toBeVisible();
     expect(chat).not.toHaveTextContent('Nothing to answer');
   });
 
@@ -1172,7 +1296,13 @@ describe('The private chat with the session', () => {
       );
       show(waits(), {}, vi.fn(), [{ ...thread, resolved: true, fix: false, messages }]);
       await openConversation();
-      expect(screen.getByText('Waiting for Claude to answer.')).toBeInTheDocument();
+      const chat = within(entry('src/export.ts lines 10-12')).getByRole('region', {
+        name: /only you see this/,
+      });
+      expect(within(chat).getByRole('status')).toHaveAccessibleName(
+        'Waiting for Claude to answer.',
+      );
+      expect(chat).not.toHaveTextContent('Claude works on it');
     });
 
     it('marks the question in the chat as waiting, and offers no Mark as read', async () => {

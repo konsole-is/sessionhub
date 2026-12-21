@@ -583,18 +583,18 @@ export interface WaitingEntry {
   askedAt?: number;
 }
 
-/** A desktop notification about review feedback that waits for the owner. */
-export interface GitAlert {
-  /** The session that owns the item. */
+export interface SessionAlert {
   sessionId: string;
+  title: string;
+  body: string;
+}
+
+/** A desktop notification about review feedback that waits for the owner. */
+export interface GitAlert extends SessionAlert {
   /** The key of the item, as HostItem has it. */
   key: string;
   /** The waiting entry: its kind, and the id that WaitingEntry has. */
   entry: { kind: WaitingEntry['kind']; id: string; threadId: string | null };
-  /** Such as "acme/widgets #5: erin commented". */
-  title: string;
-  /** The start of the text, or the question of the session. */
-  body: string;
 }
 
 /**
@@ -818,7 +818,9 @@ export interface Message {
   at: number;
   /** The owner's message is posted on the code host too. */
   postedToHost: boolean;
-  /** The host revision that a private question or an agent reply refers to. */
+  /** The code host's ID for the mirrored comment, when available. */
+  hostId?: string;
+  /** The host message that a question, auto-fix note or agent reply refers to. */
   quoteId?: number;
   privateReplyPending?: boolean;
   /** The reply came from the agent's transcript, not from reply_to_comment. */

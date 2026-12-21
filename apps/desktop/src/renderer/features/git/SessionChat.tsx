@@ -8,6 +8,7 @@ import { Composer } from '../../components/chat/Composer.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { when } from '../../components/format.ts';
 import { MessageList } from '../../components/chat/MessageList.tsx';
+import { ReplyStatus } from '../../components/chat/ReplyStatus.tsx';
 import styles from './Git.module.css';
 
 export type AskEntry = { kind: 'thread' | 'comment' | 'review' | 'conflict'; id: string };
@@ -44,12 +45,17 @@ export function chatAttention(
  * The note that auto-fix sent the entry to the session, with its time, or nothing. It shows
  * beside the entry, because the chat leaves the note out: the owner did not write it.
  */
-export function AutoFixNote({ thread }: { thread: Thread | undefined }) {
-  const note = thread?.messages.findLast(isAutoFixNote);
+export function AutoFixNote({
+  note,
+  subject = 'this',
+}: {
+  note: Message | undefined;
+  subject?: string;
+}) {
   if (!note) return null;
   return (
     <Badge>
-      {note.body.replace(/\.$/, '')} · {when(note.at)}
+      {note.body.replace('sent this to', `sent ${subject} to`).replace(/\.$/, '')} · {when(note.at)}
     </Badge>
   );
 }
@@ -168,7 +174,7 @@ export function SessionChat({
         {!embedded && (
           <p className={styles.muted}>Enter and Send keep your conversation private.</p>
         )}
-        {embedded && ((question && asked) || (fixing && !waiting)) && (
+        {embedded && question && asked && !waiting && !fixing && (
           <span className={styles.chatStatus}>{status}</span>
         )}
         {question && !asked && (
@@ -185,10 +191,8 @@ export function SessionChat({
             {...(asked ? { waitingId: asked.id } : {})}
           />
         )}
-        {waiting && (
-          <p className={styles.muted} role="status">
-            Waiting for {name} to answer.
-          </p>
+        {(waiting || (embedded && fixing)) && (
+          <ReplyStatus>{waiting ? `Waiting for ${name} to answer.` : status}</ReplyStatus>
         )}
         {canFix && !embedded && (
           <p className={styles.muted}>

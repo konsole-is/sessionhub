@@ -112,6 +112,7 @@ export class Daemon {
   private readonly autoFix: AutoFix;
   private readonly ciSender: CiSender;
   private readonly alerts: Alerts;
+  private prompts: Map<string, Set<string>> | undefined;
   readonly changes: ChangesService;
   readonly reviews: ReviewService;
   readonly reviewSessions: ReviewSessionService;
@@ -335,7 +336,10 @@ export class Daemon {
     });
     this.server = new SocketServer(this.handlers());
 
-    this.notifier.on('changed', (event) => this.server.broadcast('changed', event));
+    this.notifier.on('changed', (event) => {
+      this.server.broadcast('changed', event);
+      if (event.topic === 'sessions' && this.prompts && !this.stopping) this.alertPrompts();
+    });
     this.host.on('data', (terminalId, data, start) =>
       this.server.sendToAttached(terminalId, 'terminal.data', { terminalId, data, start }),
     );
@@ -349,12 +353,14 @@ export class Daemon {
     // database, so nothing may write to it before this point.
     await this.server.listen(this.paths);
     this.startedAt = Date.now();
+    this.claude.restoreOutsidePrompts();
     await this.drainSpool(true);
     const interrupted = this.sessions.recoverAfterStart();
     for (const session of this.store.listSessions()) {
       if (this.sessions.isCodexSession(session) && session.needsReopen)
         collectTranscriptReplies(this.store, session, null, 'codex');
     }
+    this.alertPrompts();
     this.resuming = this.sessions.resumeAfterStart(interrupted);
     this.spoolTimer = setInterval(() => void this.drainSpool(), this.spoolDrainMs);
     this.spoolTimer.unref();
@@ -377,6 +383,35 @@ export class Daemon {
       this.alerts.start();
     }
     watchFile(this.paths.config, { interval: 1000 }, this.onConfigFileChange);
+  }
+
+  /** Remember existing prompts at startup and while alerts are off so they never replay. */
+  private alertPrompts(): void {
+    const previous = this.prompts;
+    this.prompts = new Map();
+    for (const session of this.store.sessionPrompts()) {
+      const { id, title, attention, attentionKind, attentionOptions } = session;
+      if (this.pendingStops.has(id)) continue;
+      const prompts = this.claude.pendingToolPrompts(id);
+      if (!prompts.size) {
+        const key = JSON.stringify([attentionKind, attention, attentionOptions]);
+        prompts.set(key, attentionKind === 'permission' ? null : (attention ?? ''));
+      }
+      this.prompts.set(id, new Set(prompts.keys()));
+      if (!previous || !this.config.reviews.notifications.enabled) continue;
+      const before = previous.get(id);
+      for (const [key, preview] of prompts) {
+        if (before?.has(key)) continue;
+        this.server.broadcast('session.alert', {
+          sessionId: id,
+          title: `${title} needs you`,
+          body:
+            preview === null
+              ? 'The agent needs permission.'
+              : preview || 'Check the session terminal.',
+        });
+      }
+    }
   }
 
   /** Reads the configuration file again. A file that does not parse leaves the current configuration. */
@@ -585,7 +620,10 @@ export class Daemon {
       // The form that Claude Code reads from the output of a Stop hook.
       return { stdout: JSON.stringify({ decision: 'block', reason }) };
     } finally {
-      if (this.pendingStops.get(session.id) === event) this.pendingStops.delete(session.id);
+      if (this.pendingStops.get(session.id) === event) {
+        this.pendingStops.delete(session.id);
+        if (!this.stopping) this.alertPrompts();
+      }
       if (!this.pendingStops.has(session.id)) {
         this.ciSender.release(session.id);
         this.changeNotes.release(session.id);

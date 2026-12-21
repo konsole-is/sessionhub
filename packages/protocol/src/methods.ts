@@ -20,6 +20,7 @@ import type {
   ReviewRepository,
   ReviewView,
   Session,
+  SessionAlert,
   Terminal,
   Thread,
   Worktree,
@@ -438,6 +439,8 @@ export interface Notifications {
   'terminal.exit': { terminalId: string; code: number | null };
   /** Review feedback that the app shows as a desktop notification. */
   'git.alert': GitAlert;
+  /** One alert per new or changed prompt while a session needs the owner outside Git. */
+  'session.alert': SessionAlert;
 }
 
 export type NotificationName = keyof Notifications;

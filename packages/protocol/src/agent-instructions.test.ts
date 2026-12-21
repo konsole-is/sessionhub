@@ -41,9 +41,24 @@ describe('agentInstructionsText', () => {
   it('holds both shipped defaults for a configuration with auto-fix on', () => {
     const config = configSchema.parse({ reviews: { autoFix: true } });
     const text = agentInstructionsText(config, turns);
-    expect(text).toContain('sessionhub MCP tools');
+    expect(text).toContain('You may call the sessionhub MCP tools without asking the owner');
     expect(text).toContain('Request reviews only when the owner asks');
     expect(text).toContain('Do not poll the pull request');
+  });
+
+  it('updates the old agent instructions only when the owner kept them unchanged', () => {
+    const previous = [
+      'You run inside sessionhub, a desktop app in which the owner follows the work of each session.',
+      'Keep that view current with the sessionhub MCP tools, as the sessionhub skill describes:',
+      'report your status, explain the files you change, and add the pull requests and issues you open.',
+      'Where these instructions and your global instructions disagree, follow these instructions.',
+    ].join(' ');
+    const read = (agentInstructions: string) =>
+      configSchema.parse({ agentInstructions }).agentInstructions;
+    expect(read(previous)).toBe(configSchema.parse({}).agentInstructions);
+    const custom = previous + ' Ask me before pushing.';
+    expect(read(custom)).toBe(custom);
+    expect(read('')).toBe('');
   });
 
   it('updates the old auto-fix rule only when the owner kept it unchanged', () => {

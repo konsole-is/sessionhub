@@ -8,6 +8,7 @@ import { Composer } from '../../components/chat/Composer.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { MessageList } from '../../components/chat/MessageList.tsx';
+import { ReplyStatus } from '../../components/chat/ReplyStatus.tsx';
 import styles from './Changes.module.css';
 import { ThreadLookContext, ViewerContext } from './threads.ts';
 
@@ -44,7 +45,9 @@ export function ThreadBlock({ thread, focused = false }: { thread: Thread; focus
     thread.firstReply ?? !thread.messages.some((message) => message.author === 'you');
   const waitingForFirstReply = host !== null && firstReply;
   // The owner's message reached the session, and its reply is still to come.
-  const replyComing = !thread.resolved && thread.messages.at(-1)?.author === 'you';
+  const replyComing =
+    thread.messages.some((m) => m.privateReplyPending) ||
+    (!thread.resolved && thread.messages.at(-1)?.author === 'you');
   const resolveLabel = host
     ? thread.resolved
       ? `Unresolve on ${host.hostName}`
@@ -119,16 +122,7 @@ export function ThreadBlock({ thread, focused = false }: { thread: Thread; focus
                 }
               : {})}
           />
-          {replyComing && (
-            <p
-              className={styles.replyComing}
-              role="status"
-              aria-label="Waiting for the session's reply"
-            >
-              <span className={styles.replyComingDot} aria-hidden="true" />
-              Waiting for the session's reply
-            </p>
-          )}
+          {replyComing && <ReplyStatus>Waiting for the session's reply</ReplyStatus>}
           {look?.footer(thread)}
           <Composer
             placeholder={

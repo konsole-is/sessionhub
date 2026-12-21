@@ -391,6 +391,7 @@ function toMessage(row: Row): Message {
     body: row.body as string,
     at: row.at as number,
     postedToHost: row.posted === 1,
+    ...(typeof row.host_id === 'string' ? { hostId: row.host_id } : {}),
     ...(typeof row.private_reply_pending === 'number'
       ? { privateReplyPending: row.private_reply_pending === 1 }
       : {}),
@@ -482,6 +483,14 @@ export class Store {
 
   listSessions(): SessionRecord[] {
     return (this.db.prepare(`${SESSION_ROWS} ORDER BY s.created_at`).all() as Row[]).map(toSession);
+  }
+
+  /** Prompts that need the owner. Git sends its own alerts for review feedback. */
+  sessionPrompts(): SessionRecord[] {
+    const rows = this.db
+      .prepare(`${SESSION_ROWS} WHERE s.state = 'needs_you' AND s.attention_kind IS NOT 'review'`)
+      .all() as Row[];
+    return rows.map(toSession);
   }
 
   childrenOf(parentId: string): SessionRecord[] {

@@ -269,7 +269,11 @@ export function TerminalView({
   onMinimized?: (value: boolean) => void;
   onShowSession?: (id: string) => void;
   /** When set, Overview takes the place of the agent terminal. */
-  overviewPanel?: { onShowSession: (id: string) => void; onShowTerminal: () => void };
+  overviewPanel?: {
+    onShowSession: (id: string) => void;
+    onShowTerminal: () => void;
+    onResult?: ((loaded: boolean) => void) | undefined;
+  };
   /** Whether the prompt bar under the agent terminal is open. */
   promptsOpen?: boolean;
   /**
@@ -601,6 +605,7 @@ export function TerminalView({
         <div className={styles.column} style={mainWidth}>
           <Overview
             sessionId={session.id}
+            onResult={overviewPanel.onResult}
             onShowSession={overviewPanel.onShowSession}
             onShowArtifact={showArtifact}
             {...(onOpenGitItem ? { onOpenGitItem } : {})}

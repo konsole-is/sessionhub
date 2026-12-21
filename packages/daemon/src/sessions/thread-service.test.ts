@@ -1036,6 +1036,25 @@ describe('ThreadService.ask from the Git tab', () => {
     expect(store.getThread(thread.id)).toMatchObject({ fix: false, resolved: true });
   });
 
+  it('links the auto-fix note to the sent reply before the thread mirror catches up', () => {
+    const { threads, reopen, store, reviews, copyOf } = withItem([{ id: 'A' }], ['A']);
+    reopen('A');
+    const item = reviews.gitView('A').items[0]!;
+    const thread = item.pullRequest!.threads[0]!;
+    thread.comments.push({ ...thread.comments[0]!, id: 'C2', body: 'Check the retry.' });
+    threads.sendAutoFix(
+      'A',
+      [{ item, entries: [{ kind: 'thread', id: 'C2', threadId: 'T1', author: null, at: 2 }] }],
+      '',
+    );
+    const messages = store.getThread(copyOf['A']!)!.messages;
+    const note = messages.find((m) => m.authorName === 'Auto-fix');
+    expect(messages.find((m) => m.id === note?.quoteId)).toMatchObject({
+      hostId: 'C2',
+      body: 'Check the retry.',
+    });
+  });
+
   it('keeps newer auto-fix feedback open while the previous report posts', async () => {
     const { threads, reopen, github, store, reviews, copyOf, operations } = withItem(
       [{ id: 'A' }],
