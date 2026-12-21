@@ -85,12 +85,12 @@ function FileRow({
         onClick={onSelect}
         title={file.path}
       >
+        <span className={styles.navCheck}>{file.reviewed && <Icon name="check" size={12} />}</span>
         {test && (
           <span className={styles.navTestMark} aria-hidden="true">
             └
           </span>
         )}
-        <span className={styles.navCheck}>{file.reviewed && <Icon name="check" size={12} />}</span>
         <span className={styles.navPath}>
           <span className={styles.navDir}>{dir}</span>
           {basename(file.path)}
@@ -290,9 +290,7 @@ function rowsOf(
         hiddenTests={showTests ? 0 : tests.length}
         badge={fileBadge?.({ root: workspace.root, path: file.path })}
       >
-        {showTests && tests.length > 0 && (
-          <ul className={styles.navTests}>{tests.map((child) => row(child, true))}</ul>
-        )}
+        {showTests && tests.length > 0 && <ul>{tests.map((child) => row(child, true))}</ul>}
       </FileRow>
     );
   };
