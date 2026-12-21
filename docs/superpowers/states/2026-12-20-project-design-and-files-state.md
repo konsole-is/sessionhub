@@ -92,6 +92,8 @@ Round twenty-nine reviewed `62daf02a`. Ignore the automatic decision link when c
 
 Round thirty reviewed `12a94f17`. Validate individual step edits within a larger change. A proposer can send the proposal from read_decision back through revise_decision with its phase and step links intact. No declines.
 
+Round thirty-one reviewed `205211d8`. Compare the resulting order with and without a step's moves so other insertions and removals cannot hide an edit or create a false one. No declines.
+
 ## Pending snapshot
 
 The branch includes main through `aef38be3` (#346). Continue independent local review against `aef38be33cf64972ae45415ee77617aa93d70b9d`. Open a single PR to main after a clean round. GitHub requests Copilot automatically on push. Use Sessionhub for CI and review delivery. Finish the Copilot loop on the final head and merge once review and checks are clean.

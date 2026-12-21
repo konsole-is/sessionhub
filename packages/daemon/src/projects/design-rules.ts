@@ -558,19 +558,22 @@ export function applyDesignCommand(
       actor.changeId,
     );
     checkPrior(design, proposal, correction);
-    const { before, after, alerts } = preview(view, design, proposal, actor, id);
+    const { before, after, alerts, changes } = preview(view, design, proposal, actor, id);
     const submitted = { ...after, links: reviewLinks(design, after.steps, proposal) };
     if (isDeepStrictEqual(before, submitted)) invalid('Propose at least one edit.');
     for (const stepId of editedStepIds(proposal)) {
-      const position = before.steps.findIndex((step) => step.id === stepId);
-      if (position !== submitted.steps.findIndex((step) => step.id === stepId)) continue;
       const target = (snapshot: ReviewSnapshot) => ({
-        step: snapshot.steps[position],
+        step: snapshot.steps.find((step) => step.id === stepId),
         phase: snapshot.phases.find((phase) => phase.stepIds.includes(stepId))?.id,
         links: snapshot.links.find((link) => link.stepId === stepId),
       });
-      if (isDeepStrictEqual(target(before), target(submitted)))
-        invalid(`Step ${stepId} has no changes. Omit it from the proposal.`);
+      if (!isDeepStrictEqual(target(before), target(submitted))) continue;
+      const otherChanges = changes.filter((edit) => edit.kind !== 'move' || edit.stepId !== stepId);
+      if (otherChanges.length !== changes.length) {
+        const withoutMove = otherChanges.reduce<ProjectState>(applyChange, view);
+        if (withoutMove.steps.some((step, index) => step.id !== after.steps[index]?.id)) continue;
+      }
+      invalid(`Step ${stepId} has no changes. Omit it from the proposal.`);
     }
     return save({
       id,

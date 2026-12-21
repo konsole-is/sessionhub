@@ -657,6 +657,29 @@ describe('review', () => {
     });
   });
 
+  it('accepts a move even when removing another step restores its old index', () => {
+    const { design } = pending({
+      sections: [],
+      plan: [
+        { kind: 'move', stepId: '2', after: '3' },
+        { kind: 'remove', stepId: '1' },
+      ],
+    });
+    const result = applyDesignCommand(view, design, accept, owner);
+    expect(result.design.phases[1]!.stepIds).toEqual(['3', '2']);
+  });
+
+  it('rejects a redundant assignment even when an insertion shifts the step', () => {
+    expect(() =>
+      pending({
+        plan: [
+          { kind: 'add', title: 'Validate', sessionId: 'guide', after: null },
+          { kind: 'assign', stepId: '3', sessionId: 'upgrade' },
+        ],
+      }),
+    ).toThrow(/Step 3 has no changes/);
+  });
+
   it.each<Partial<ReviewProposal>>([
     { plan: [{ kind: 'assign', stepId: '3', sessionId: 'upgrade' }] },
     { plan: [{ kind: 'rename', stepId: '3', title: 'Verify upgrades' }] },
