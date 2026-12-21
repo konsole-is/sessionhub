@@ -104,6 +104,8 @@ Round thirty-five reviewed `f5aed639`. Allow a change of decision scope without 
 
 Round thirty-six reviewed `60df646a`. Accept follow-up questions after an MCP reply even when the session never reported turn hooks. Return phases in the same format as a proposed edit. No declines.
 
+Round thirty-seven reviewed `0ca68b5b`. Keep indentation in Markdown that agents post in decisions and comments. Blank text still fails validation. No declines.
+
 ## Pending snapshot
 
 The branch includes main through `72587c78` (#350). Continue independent local review against `72587c78e8fc34a5c5a71f3d1914ade02cca1066`. Open a single PR to main after a clean round. GitHub requests Copilot automatically on push. Use Sessionhub for CI and review delivery. Finish the Copilot loop on the final head and merge once review and checks are clean.

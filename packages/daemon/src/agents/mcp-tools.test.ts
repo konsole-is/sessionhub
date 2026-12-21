@@ -3065,26 +3065,29 @@ describe('project design across sessions', () => {
     const section = projects.get(id).design!.sections[0]!;
     const context = JSON.parse(await call('docs', 'read_step', { step_id: step.id }));
     expect(context.sections[0].body).toBe('Rolling');
+    const example = '    policy:\n      default: Manual';
     await call('api', 'propose_decision', {
       title: 'Opt in',
       reason: 'Avoid restarts',
       alternatives: 'Auto',
-      consequences: 'Manual upgrades',
+      consequences: example,
       sections: [
         { section_id: section.id, base_revision: 1, title: section.title, body: 'Manual' },
       ],
     });
     const decision = projects.get(id).design!.decisions[0]!;
-    await call('docs', 'comment_on_decision', {
-      decision_id: decision.id,
-      revision: 1,
-      text: 'Check upgrades',
-    });
+    const reply = { decision_id: decision.id, revision: 1 };
+    await expect(call('docs', 'comment_on_decision', { ...reply, text: '   ' })).rejects.toThrow();
+    await call('docs', 'comment_on_decision', { ...reply, text: example });
     expect(projects.get(id).design!.sections[0]!.body).toBe('Rolling');
     projects.review(id, { kind: 'accept', decisionId: decision.id, revision: 1, text: 'Ship' });
     const before = projects.get(id);
     projects.rebuild(id);
     expect(projects.get(id)).toEqual(before);
+    expect(before.design!.decisions[0]).toMatchObject({
+      proposal: { consequences: example },
+      comments: [{ text: example }, { text: 'Ship' }],
+    });
     expect(before.design!.sections[0]!.body).toBe('Manual');
     const changeId = before.design!.decisions[0]!.outcome!.changeId;
     const overview = JSON.parse(await call('docs', 'read_project'));

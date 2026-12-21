@@ -4,6 +4,7 @@ import { RpcError, type DesignCommand } from '@sessionhub/protocol';
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/);
 const revision = z.number().int().positive();
 const title = z.string().trim().min(1).max(200);
+const markdown = z.string().min(1).max(4000).regex(/\S/);
 const reason = z.string().trim().min(1).max(4000);
 const text = z.string().max(64_000);
 const section = {
@@ -57,9 +58,9 @@ const plan = z.discriminatedUnion('kind', [
 ]);
 const proposal = z.strictObject({
   title,
-  reason,
-  alternatives: reason,
-  consequences: reason,
+  reason: markdown,
+  alternatives: markdown,
+  consequences: markdown,
   amends: id.optional(),
   replaces: id.optional(),
   sections: z.array(edit).max(50).default([]),
@@ -89,13 +90,13 @@ export const designTools = {
     links: z.array(stepLinks).max(500).default([]),
   }),
   clarify_design: z.strictObject({ section_id: id, base_revision: revision, notes: text, reason }),
-  propose_correction: z.strictObject({ decision_id: id, reason, section: edit }),
+  propose_correction: z.strictObject({ decision_id: id, reason: markdown, section: edit }),
   propose_decision: proposal,
   revise_decision: z.strictObject({ decision_id: id, revision, proposal }),
   comment_on_decision: z.strictObject({
     decision_id: id,
     revision,
-    text: reason,
+    text: markdown,
     reply_to: id.optional(),
     edit_id: id.optional(),
   }),
