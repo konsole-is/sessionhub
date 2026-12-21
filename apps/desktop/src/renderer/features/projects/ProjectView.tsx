@@ -172,13 +172,14 @@ export function ProjectView({
       return sessionId ? who + ' · ' + sessionName(sessionId) : who;
     },
     openSection: (id) => {
-      if (tab !== 'Design' || section !== id) remember?.();
+      if (side || tab !== 'Design' || section !== id) remember?.();
       setSide(null);
       setSection(id);
       setTab('Design');
     },
     openDecision: ({ id, revision }) => {
-      if (tab !== 'Decisions' || review?.id !== id || review.revision !== revision) remember?.();
+      if (side || tab !== 'Decisions' || review?.id !== id || review.revision !== revision)
+        remember?.();
       setSide(null);
       setReview({ id, revision });
       setTab('Decisions');
@@ -366,7 +367,11 @@ export function ProjectView({
               context={context}
               side={side ?? primary}
               primary={primary}
-              onSide={(s) => setSide(s === 'activity' || s === 'artifacts' ? s : null)}
+              onSide={(next) => {
+                if (next === (side ?? primary)) return;
+                remember?.();
+                setSide(next === 'activity' || next === 'artifacts' ? next : null);
+              }}
             >
               {tab === 'Overview' ? (
                 <RepositoryChoices.Provider value={repositoryChoices}>

@@ -122,6 +122,22 @@ async function open(handlers: Parameters<typeof installBridge>[0] = {}, decision
   return result;
 }
 
+function ProjectHistory() {
+  const { navigation, back } = useNavigation({
+    view: 'project',
+    sessionId: null,
+    projectId: 'p1',
+    tab: 'overview',
+    visibleTab: 'overview',
+  });
+  return (
+    <NavigationContext value={navigation}>
+      <button onClick={() => back(() => true)}>Back</button>
+      <ProjectView projectId="p1" sessions={[]} onOpenSession={vi.fn()} />
+    </NavigationContext>
+  );
+}
+
 describe('Project review', () => {
   it('keeps new sections in a project-wide decision consistent with the decision scope', async () => {
     await open(
@@ -414,6 +430,29 @@ describe('Project review', () => {
     expect(plan.getByText('Write the docs')).toBeVisible();
   });
 
+  it.each([
+    ['Design', /Output format/, 'References'],
+    ['Decisions', /Export two items/, 'Impact'],
+  ] as const)(
+    'returns to Activity after reopening the current item in %s',
+    async (tab, name, primary) => {
+      installBridge({
+        'projects.get': () =>
+          projectView({ steps: [step], design: { ...before, decisions: [pending], files: [] } }),
+      });
+      renderWithQueries(<ProjectHistory />);
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('button', { name }));
+      expect(screen.getByRole('tab', { name: tab, selected: true })).toBeVisible();
+      await user.click(screen.getByRole('tab', { name: 'Activity' }));
+      const activity = within(screen.getByRole('region', { name: 'Activity' }));
+      await user.click(activity.getByRole('button', { name }));
+      expect(screen.getByRole('tab', { name: primary, selected: true })).toBeVisible();
+      await user.click(button('Back'));
+      expect(screen.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
+    },
+  );
+
   it('restores a manually expanded completed phase when Back remounts the project', async () => {
     const data = projectView({
       steps: [
@@ -479,23 +518,8 @@ describe('Project review', () => {
         'projects.get': () => structuredClone(view),
         'projects.file': () => ({ content: 'Read the guide' }),
       });
-      function History() {
-        const { navigation, back } = useNavigation({
-          view: 'project',
-          sessionId: null,
-          projectId: 'p1',
-          tab: 'overview',
-          visibleTab: 'overview',
-        });
-        return (
-          <NavigationContext value={navigation}>
-            <button onClick={() => back(() => true)}>Back</button>
-            <ProjectView projectId="p1" sessions={[]} onOpenSession={vi.fn()} />
-          </NavigationContext>
-        );
-      }
       const user = userEvent.setup();
-      const { client } = renderWithQueries(<History />);
+      const { client } = renderWithQueries(<ProjectHistory />);
       const plan = within(await screen.findByRole('region', { name: 'Plan' }));
       const source = plan.getByRole('button', { name: /draft.md/ });
       await user.click(source);
