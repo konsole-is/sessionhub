@@ -109,6 +109,8 @@ export class ProjectMirror {
       if ((fileId !== undefined && !current) || current?.version !== expectedVersion)
         throw new RpcError('Check the latest file version before sharing.', 'stale');
       const roots = session ? [session.cwd, ...session.workspaces] : null;
+      if (path.split(/[\\/]/).includes('..'))
+        throw new RpcError('Choose a file without parent directory segments.', 'invalid');
       try {
         const file = await this.files.snapshot(
           id,

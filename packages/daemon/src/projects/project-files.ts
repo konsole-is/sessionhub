@@ -1,6 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { constants, lstatSync, renameSync, unlinkSync, rmdirSync, mkdirSync } from 'node:fs';
+import {
+  constants,
+  lstatSync,
+  readdirSync,
+  renameSync,
+  unlinkSync,
+  rmdirSync,
+  mkdirSync,
+} from 'node:fs';
 import { chmod, lstat, mkdir, open, readdir, rename, rmdir, unlink } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path';
 import {
@@ -252,8 +260,11 @@ export class ProjectFiles {
   searchDirectory(projectId: string) {
     const path = this.directory(projectId);
     try {
-      for (const dir of [this.root, dirname(path), path, join(path, 'references')])
+      const references = join(path, 'references');
+      for (const dir of [this.root, dirname(path), path, references])
         if (!lstatSync(dir).isDirectory()) return;
+      for (const item of readdirSync(references, { withFileTypes: true }))
+        if (!item.isFile()) return;
       for (const name of ['plan.md', 'design.md', 'decisions.md', 'index.json']) {
         const info = lstatSync(join(path, name));
         if (!info.isFile() || info.nlink !== 1) return;

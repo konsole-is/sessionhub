@@ -134,6 +134,10 @@ export function ProjectView({
       ? decision
       : decision?.history.find((r) => r.revision === review?.revision);
   const sessionName = (id: string) => members.find((s) => s.id === id)?.title ?? id;
+  const keepPhaseOpen = (id: string) => {
+    const phase = design.phases.find((p) => p.stepIds.includes(id));
+    if (phase) setPhaseChoices((prev) => new Map(prev).set(phase.id, true));
+  };
   const context: ProjectContext = {
     projectId,
     design,
@@ -161,8 +165,7 @@ export function ProjectView({
     openStep: (id) => {
       remember?.();
       setSide(null);
-      const phase = design.phases.find((p) => p.stepIds.includes(id));
-      if (phase) setPhaseChoices((prev) => new Map(prev).set(phase.id, true));
+      keepPhaseOpen(id);
       setStep(id);
       setTab('Overview');
     },
@@ -270,7 +273,11 @@ export function ProjectView({
                         phases={design.phases}
                         phaseChoices={[phaseChoices, setPhaseChoices]}
                         renderLinks={(step) => (
-                          <StepReferences context={context} links={linksForStep(step.id, design)} />
+                          <StepReferences
+                            context={context}
+                            links={linksForStep(step.id, design)}
+                            onNavigate={() => keepPhaseOpen(step.id)}
+                          />
                         )}
                         sessions={members}
                         onChange={flow.change}

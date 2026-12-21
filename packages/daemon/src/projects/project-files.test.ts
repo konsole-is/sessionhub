@@ -338,7 +338,9 @@ describe('ProjectFiles', () => {
       chmodSync(join(current, 'references'), 0o700);
       unlinkSync(copy);
       symlinkSync(source, copy);
+      expect(files.searchDirectory('p')).toBeUndefined();
       await files.sync('p', view, design);
+      expect(files.searchDirectory('p')).toBe(current);
       expect(readFileSync(source, 'utf8')).toBe('private');
       expect(readFileSync(copy, 'utf8')).toBe('abc');
     },

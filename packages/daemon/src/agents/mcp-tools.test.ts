@@ -2588,11 +2588,11 @@ describe('project tools', () => {
 });
 
 describe('project design across sessions', () => {
-  function projectSetup(stateDir?: string) {
+  function projectSetup(stateDir?: string, cwd = stateDir) {
     const { store, projects, tools } = setup({}, stateDir);
     const id = projects.create({ name: 'Cache operator' }).id;
     for (const sessionId of ['api', 'docs', 'other', 'outside']) {
-      store.insertSession(sessionRecord({ id: sessionId }));
+      store.insertSession(sessionRecord({ id: sessionId, ...(cwd && { cwd }) }));
       if (sessionId !== 'outside') projects.addSession(id, sessionId);
     }
     const call = (sessionEnv: string, name: string, args: unknown = {}) =>
@@ -2606,6 +2606,33 @@ describe('project design across sessions', () => {
     steps: [{ id: 'guide', title: 'Guide', session_id: 'docs' }],
     links: [{ step_id: 'guide', section_ids: ['api'], reason: 'Document defaults' }],
   };
+  it('refuses to share a different file when a parent segment follows a link', async () => {
+    const state = realpathSync(mkdtempSync(join(tmpdir(), 'project-source-')));
+    const cwd = join(state, 'session');
+    const { call, projects, id, store } = projectSetup(state, cwd);
+    try {
+      const nested = join(cwd, 'sub', 'nested');
+      mkdirSync(nested, { recursive: true });
+      symlinkSync(nested, join(cwd, 'link'), 'junction');
+      writeFileSync(join(cwd, 'draft.md'), 'Private');
+      writeFileSync(join(cwd, 'sub', 'draft.md'), 'To share');
+      await expect(call('api', 'share_project_file', { path: 'link/../draft.md' })).rejects.toThrow(
+        /parent|regular file/i,
+      );
+      expect(projects.get(id).design?.files ?? []).toEqual([]);
+      await call('api', 'share_project_file', { path: 'sub/draft.md' });
+      const file = projects.get(id).design!.files[0]!;
+      expect(await projects.readFile({ projectId: id, fileId: file.id, version: 1 })).toEqual({
+        content: 'To share',
+      });
+    } finally {
+      await projects.stop();
+      await projects.deleteProject(id);
+      store.db.close();
+      rmSync(state, { recursive: true, force: true });
+    }
+  });
+
   it('withholds the search directory immediately after a symlink substitution', async () => {
     const state = realpathSync(mkdtempSync(join(tmpdir(), 'project-search-')));
     const { call, projects, id, store } = projectSetup(state);

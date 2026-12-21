@@ -54,9 +54,11 @@ export const stepCount = (n: number) => n + (n === 1 ? ' step' : ' steps');
 export function StepReferences({
   context,
   links,
+  onNavigate,
 }: {
   context: ProjectContext;
   links: DesignLinks;
+  onNavigate: () => void;
 }) {
   const { design, openSection, openDecision, openFile, author } = context;
   const { sections, decisions: choices } = stepDesign(design, links);
@@ -72,7 +74,10 @@ export function StepReferences({
               type="button"
               className={styles.link}
               key={s.id}
-              onClick={() => openSection(s.id)}
+              onClick={() => {
+                onNavigate();
+                openSection(s.id);
+              }}
             >
               {s.title} · v{s.revision}
             </button>
@@ -86,7 +91,10 @@ export function StepReferences({
               type="button"
               className={styles.link}
               key={d.id}
-              onClick={() => openDecision(d)}
+              onClick={() => {
+                onNavigate();
+                openDecision(d);
+              }}
             >
               {d.id} · {d.proposal.title}
             </button>
@@ -100,7 +108,10 @@ export function StepReferences({
               type="button"
               className={styles.link}
               key={file.id + ':' + file.version}
-              onClick={() => openFile(file)}
+              onClick={() => {
+                onNavigate();
+                openFile(file);
+              }}
             >
               {file.name} · v{file.version} · {author(file)}
             </button>
