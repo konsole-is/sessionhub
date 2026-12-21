@@ -633,22 +633,38 @@ describe('The private chat with the session', () => {
     expect(within(box).getByText(/Auto-fix sent this to Claude ·/)).toBeVisible();
   });
 
-  it('keeps the note with the comment known at send time when a poll finds an earlier reply', async () => {
-    const mirrored = thread.comments.map((comment, index) => ({
-      ...asked('T1').messages[0]!,
-      id: index === 0 ? 1 : 5,
-      hostId: comment.id,
-      authorName: comment.author.login,
-      at: comment.createdAt,
-      body: comment.body,
-    }));
-    show(item(), {}, vi.fn(), [asked('T1', { messages: [...mirrored, { ...note, at: 35 }] })]);
+  it.each([true, false])(
+    'keeps the note with the comment known at send time when a poll finds an earlier reply (host IDs available: %s)',
+    async (hasIds) => {
+      const mirrored = thread.comments.map((comment, index) => ({
+        ...asked('T1').messages[0]!,
+        id: index === 0 ? 1 : 5,
+        ...(hasIds ? { hostId: comment.id } : {}),
+        authorName: comment.author.login,
+        at: comment.createdAt,
+        body: comment.body,
+      }));
+      show(item(), {}, vi.fn(), [asked('T1', { messages: [...mirrored, { ...note, at: 35 }] })]);
+      await openConversation();
+      const box = entry('src/export.ts lines 10-12');
+      await openChat(box);
+      expect(box).toHaveTextContent(
+        /Name the constant\.\s*Auto-fix sent this to Claude ·.*Which one\?/,
+      );
+    },
+  );
+
+  it('keeps an ambiguous older note outside the individual replies', async () => {
+    const first = thread.comments[0]!;
+    const duplicate = { ...thread, comments: [first, { ...first, id: 'C2' }] };
+    const sent = { ...asked('T1').messages[0]!, body: first.body, at: first.createdAt };
+    const chat = asked('T1', { messages: [sent, note] });
+    show(item({ pullRequest: pullRequestDetail({ threads: [duplicate] }) }), {}, vi.fn(), [chat]);
     await openConversation();
     const box = entry('src/export.ts lines 10-12');
     await openChat(box);
-    expect(box).toHaveTextContent(
-      /Name the constant\.\s*Auto-fix sent this to Claude ·.*Which one\?/,
-    );
+    const badge = within(box).getByText(/Auto-fix sent a comment in this thread to Claude/);
+    expect(badge.closest('[data-reply]')).toBeNull();
   });
 
   it('uses the quoted comment even when a newer comment was already mirrored', async () => {
@@ -675,7 +691,7 @@ describe('The private chat with the session', () => {
     await openConversation();
     const box = entry('src/export.ts lines 10-12');
     await openChat(box);
-    const badge = within(box).getByText(/Auto-fix sent another comment in this thread to Claude/);
+    const badge = within(box).getByText(/Auto-fix sent a comment in this thread to Claude/);
     expect(badge).toBeVisible();
     expect(badge.closest('[data-reply]')).toBeNull();
   });

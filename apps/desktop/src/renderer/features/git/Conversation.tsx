@@ -1,5 +1,11 @@
 import { useId, useRef, useState, type KeyboardEvent } from 'react';
-import { isAutoFixNote, type HostItem, type Thread } from '@sessionhub/protocol';
+import {
+  isAutoFixNote,
+  type HostComment,
+  type HostItem,
+  type Message,
+  type Thread,
+} from '@sessionhub/protocol';
 import { AutoFixNote, SessionChat, askedThread, chatAttention } from './SessionChat.tsx';
 import { request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
@@ -35,6 +41,20 @@ function previewText(markdown: string) {
   const [opening = '', more] = text.split(/\r\n|[\r\n]/, 2);
   const title = opening.replace(/^#{1,6}[ \t]+/, '');
   return more === undefined ? title : title + '…';
+}
+
+function sentReviewComment(comments: HostComment[], note: Message, mirrored: Message | undefined) {
+  if (mirrored?.hostId) return comments.find((comment) => comment.id === mirrored.hostId);
+  if (!mirrored && note.quoteId !== undefined) return undefined;
+  const candidates = mirrored
+    ? comments.filter(
+        (comment) =>
+          comment.createdAt === mirrored.at &&
+          comment.author.login === mirrored.authorName &&
+          comment.body === mirrored.body,
+      )
+    : comments.filter((comment) => comment.createdAt <= note.at);
+  return candidates.length === 1 ? candidates[0] : undefined;
 }
 
 function groupByReview(entries: ConversationEntry[]) {
@@ -266,14 +286,10 @@ function Row({
     history?.messages.findLast((m) =>
       note.quoteId !== undefined ? m.id === note.quoteId : m.author === 'host' && m.id < note.id,
     );
-  const sentComment =
-    note &&
-    (mirrored?.hostId && thread
-      ? messages.find((m) => m.id === mirrored.hostId)
-      : (messages.findLast((m) => m.createdAt <= note.at) ?? messages[0]));
+  const sentComment = note && thread ? sentReviewComment(messages, note, mirrored) : undefined;
   let subject = 'this';
   if (thread) {
-    if (!sentComment) subject = 'another comment in this thread';
+    if (!sentComment) subject = 'a comment in this thread';
     else if (sentComment.editedAt && note) {
       // The host can edit a comment before we send our cached copy of it.
       subject = sentComment.editedAt > note.at ? 'an earlier version' : 'a version of this comment';
