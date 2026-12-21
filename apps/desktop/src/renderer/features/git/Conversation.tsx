@@ -271,16 +271,19 @@ function Row({
     (mirrored?.hostId && thread
       ? messages.find((m) => m.id === mirrored.hostId)
       : (messages.findLast((m) => m.createdAt <= note.at) ?? messages[0]));
-  const changed = thread
-    ? sentComment?.editedAt && note && sentComment.editedAt > note.at
-    : mirrored &&
-      mirrored.body !== (entry.kind === 'review' ? entry.review.body : messages[0]?.body);
-  const subject =
-    thread && !sentComment
-      ? 'another comment in this thread'
-      : changed
-        ? 'an earlier version'
-        : 'this';
+  let subject = 'this';
+  if (thread) {
+    if (!sentComment) subject = 'another comment in this thread';
+    else if (sentComment.editedAt && note) {
+      // The host can edit a comment before we send our cached copy of it.
+      subject = sentComment.editedAt > note.at ? 'an earlier version' : 'a version of this comment';
+    }
+  } else if (
+    mirrored &&
+    mirrored.body !== (entry.kind === 'review' ? entry.review.body : messages[0]?.body)
+  ) {
+    subject = 'an earlier version';
+  }
   const autoFixNote = note && (
     <div className={styles.autoFixNote}>
       <AutoFixNote note={note} subject={subject} />

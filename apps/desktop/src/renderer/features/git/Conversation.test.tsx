@@ -680,19 +680,24 @@ describe('The private chat with the session', () => {
     expect(badge.closest('[data-reply]')).toBeNull();
   });
 
-  it('marks a code comment edited after sending as an earlier version', async () => {
-    const sent = { ...asked('T1').messages[0]!, hostId: 'C1', body: 'Name the constant.' };
-    const chat = asked('T1', { messages: [sent, { ...note, quoteId: sent.id }] });
-    const edited = { ...thread.comments[0]!, body: 'Name both constants.', editedAt: 35 };
-    const updated = { ...thread, comments: [edited, thread.comments[1]!] };
-    show(item({ pullRequest: pullRequestDetail({ threads: [updated] }) }), {}, vi.fn(), [chat]);
-    await openConversation();
-    const box = entry('src/export.ts lines 10-12');
-    await openChat(box);
-    expect(box).toHaveTextContent(
-      /Name both constants\.\s*Auto-fix sent an earlier version to Claude ·.*Which one\?/,
-    );
-  });
+  it.each([
+    [35, 'an earlier version'],
+    [23, 'a version of this comment'],
+  ] as const)(
+    'describes the sent version when the code comment was edited at %i',
+    async (editedAt, subject) => {
+      const sent = { ...asked('T1').messages[0]!, hostId: 'C1', body: 'Name both constants.' };
+      const chat = asked('T1', { messages: [sent, { ...note, quoteId: sent.id }] });
+      const edited = { ...thread.comments[0]!, body: 'Name both constants.', editedAt };
+      const updated = { ...thread, comments: [edited, thread.comments[1]!] };
+      show(item({ pullRequest: pullRequestDetail({ threads: [updated] }) }), {}, vi.fn(), [chat]);
+      await openConversation();
+      const box = entry('src/export.ts lines 10-12');
+      await openChat(box);
+      const badge = within(box).getByText(`Auto-fix sent ${subject} to Claude ·`, { exact: false });
+      expect(badge.closest('[data-reply]')).toHaveTextContent('Name both constants.');
+    },
+  );
 
   it('identifies the earlier version when a standalone comment changes after sending', async () => {
     const edited = { ...comment('IC_1', 'Please rename it.', 10), editedAt: 30 };
