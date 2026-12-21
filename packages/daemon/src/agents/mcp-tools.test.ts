@@ -2486,6 +2486,35 @@ describe('project design across sessions', () => {
     expect(projects.get(id).design!.sections[0]!.revision).toBe(2);
   });
 
+  it('shows later summary changes when a session reads an earlier one', async () => {
+    const { call, projects, id } = projectSetup();
+    await call('api', 'publish_project', first);
+    function changeSummary(text: string) {
+      const decision = projects.review(id, {
+        kind: 'propose',
+        proposal: {
+          title: 'Update scope',
+          reason: 'Wider support',
+          global: true,
+          alternatives: '',
+          consequences: '',
+          sections: [],
+          links: [],
+          plan: [{ kind: 'summary', text }],
+        },
+      })!;
+      return projects.review(id, { kind: 'accept', decisionId: decision.id, revision: 1 })!.outcome!
+        .changeId;
+    }
+    const change_id = changeSummary('Manage caches and queues');
+    const later = changeSummary('Manage queues');
+    const update = JSON.parse(await call('other', 'read_change', { change_id }));
+    expect(update.superseded_by).toEqual([
+      { change_id: later, summary: true, section_ids: [], step_ids: [] },
+    ]);
+    expect(update.summary).toEqual({ before: first.summary, after: 'Manage caches and queues' });
+  });
+
   it('reports a superseding reassignment when reading a section-only update', async () => {
     const { call, projects, id } = projectSetup();
     await call('api', 'publish_project', first);

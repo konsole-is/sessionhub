@@ -36,10 +36,10 @@ Review base `128807b7ed90b7f9c0bb8bf425ab620f6abd8acb`. Round one addressed eigh
 
 Round two addressed stale dependencies, discussion restart, returning from a file, superseding assignments, durable cleanup retries, publication receipts and same-name repositories. No declines.
 
-Round three reviewed `80c42d0a`. Five findings remain. Resolve broad dependencies independently of proposal order in `design-reader.ts` and hide replaced choices in `ProjectLinks.tsx`. Include the reviewed summary change in `design-impact.ts`. Check that a reopened agent is ready before delivering a retry and distinguish contractions from quoted mentions in `discussion-agent.ts`.
+Round three reviewed `80c42d0a`. The owner approved continuing until clean. The daemon and desktop now resolve the current decision together regardless of proposal order. Focused changes include summary edits and point to later updates. Retried questions wait for the agent to start and quoted mentions stay quiet even with contractions. No declines.
 
 ## Pending snapshot
 
-The branch includes main through `a8c5e938` (#335), whose tree matches the integrated `b8da3af9`. The project views now render Markdown changes, reuse session phase controls and link filtered Git results to their sessions. #333 was open at the start of review.
+The branch includes main through `c66d8ca0` (#334). The project views now render Markdown changes, reuse session phase controls and link filtered Git results to their sessions. #333 was open at the start of review.
 
-The local review loop requested continuation after round three. Upon confirmation, add regression tests for the five findings, fix them and run the full checks. Continue independent local review against `a8c5e938d1755980ec4fd7b5da31378d56d034e9`. Open a single PR to main after a clean round. GitHub requests Copilot automatically on push. Use Sessionhub for CI and review delivery. Finish the Copilot loop on the final head and merge once review and checks are clean.
+Continue independent local review against `c66d8ca030e56a10aebe3b7bf47369eb3bf35835`. Open a single PR to main after a clean round. GitHub requests Copilot automatically on push. Use Sessionhub for CI and review delivery. Finish the Copilot loop on the final head and merge once review and checks are clean.

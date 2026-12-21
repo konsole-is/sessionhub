@@ -121,6 +121,28 @@ async function open(handlers: Parameters<typeof installBridge>[0] = {}, decision
 }
 
 describe('Project review', () => {
+  it('links only the current decision from the plan and keeps its predecessor in history', async () => {
+    const original: ProjectDecision = { ...pending, status: 'accepted' };
+    const replacement: ProjectDecision = {
+      ...original,
+      id: '004',
+      proposal: { ...original.proposal, replaces: original.id, title: 'Export three items' },
+    };
+    const { user } = show({
+      'projects.get': () =>
+        projectView({
+          steps: [step],
+          design: { ...before, decisions: [original, replacement], files: [] },
+        }),
+    });
+    const plan = within(await screen.findByRole('region', { name: 'Plan' }));
+    expect(plan.getByRole('button', { name: /Export three items/ })).toBeVisible();
+    expect(plan.queryByRole('button', { name: /Export two items/ })).toBeNull();
+    await user.click(screen.getByRole('tab', { name: 'Decisions' }));
+    const history = within(screen.getByRole('navigation', { name: 'Decisions' }));
+    expect(history.getByRole('button', { name: /Export two items/ })).toBeVisible();
+  });
+
   it('expands a collapsed phase when following a design reference to its step', async () => {
     const { user } = show();
     const toggle = await screen.findByRole('button', { name: /Release/ });

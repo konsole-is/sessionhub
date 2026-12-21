@@ -1,3 +1,4 @@
+import { stepDesign } from '@sessionhub/protocol';
 import type {
   DesignLinks,
   ReviewProposal,
@@ -57,17 +58,7 @@ export function StepReferences({
   links: DesignLinks;
 }) {
   const { design, openSection, openDecision, openFile, author } = context;
-  const sections = design.sections.filter((s) => links.sectionIds.includes(s.id) || s.global);
-  const choices = design.decisions.filter(
-    (d) =>
-      d.status === 'accepted' &&
-      (links.decisionIds.includes(d.id) ||
-        d.proposal.global ||
-        (!links.sectionIds.length &&
-          links.decisionIds.length > 0 &&
-          links.decisionIds.some((id) => ancestors(d.proposal, design.decisions).has(id))) ||
-        d.after.sections.some((target) => sections.some((section) => section.id === target.id))),
-  );
+  const { sections, decisions: choices } = stepDesign(design, links);
   const files = design.files.filter((file) =>
     links.files.some((ref) => ref.fileId === file.id && ref.version === file.version),
   );

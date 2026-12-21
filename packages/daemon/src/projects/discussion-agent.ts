@@ -1,4 +1,5 @@
 import { homedir } from 'node:os';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { RpcError, type DecisionComment, type ProjectDecision } from '@sessionhub/protocol';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { Store } from '../store/store.ts';
@@ -17,7 +18,10 @@ export function asksAgent(text: string) {
       !fence &&
       !/^ {4}/.test(line) &&
       /(?:^|\s)@agent(?=\s|[,.!?;:]|$)/i.test(
-        line.replace(/`[^`]*`|"[^"\n]*"|“[^”]*”|‘[^’]*’|'[^']*'/g, ' '),
+        line.replace(
+          /`[^`]*`|"[^"\n]*"|“[^”]*”|‘.*?’(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])'.*?'(?![\p{L}\p{N}])/gu,
+          ' ',
+        ),
       )
     )
       return true;
@@ -121,12 +125,29 @@ export class DiscussionAgent {
         '. Only the posted reply is shared. Then end the turn.',
     ].join(' ');
     if (session && session.state !== 'archived') {
-      if (session.state === 'ended') await this.sessions.reopen(session.id);
+      const reopening = session.state === 'ended' || session.needsReopen;
+      if (reopening) await this.sessions.reopen(session.id);
       await this.sessions.refreshAgents();
+      if (reopening || session.state === 'starting') {
+        for (let attempt = 0; !this.sessions.agentRunning(session.id); attempt++) {
+          const state = this.store.getSession(session.id)?.state;
+          if (
+            !current() ||
+            !state ||
+            state === 'ended' ||
+            state === 'archived' ||
+            state === 'needs_you' ||
+            attempt >= 50
+          )
+            throw new RpcError('Discussion session unavailable', 'unavailable');
+          await sleep(100);
+          await this.sessions.refreshAgents();
+        }
+      }
       if (
         !current() ||
         !this.sessions.takesMessage(session.id, 'a decision question') ||
-        session.state === 'needs_you'
+        this.store.getSession(session.id)?.state === 'needs_you'
       )
         throw new RpcError('Discussion session busy', 'unavailable');
       const sent = await this.sessions.deliverToAgent(session.id, prompt, {

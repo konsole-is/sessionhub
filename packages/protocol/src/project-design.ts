@@ -138,6 +138,7 @@ export type DesignCommand =
     }
   | { kind: 'accept' | 'reject'; decisionId: string; revision: number; text?: string };
 export interface FocusedChange {
+  summary?: { before: string; after: string };
   changeId: string;
   decisionId?: string;
   reason: string;
@@ -158,4 +159,32 @@ export interface StepContext {
   position: number;
   phaseId?: string;
   links: DesignLinks;
+}
+
+export function stepDesign(
+  design: ProjectDesign,
+  links: Pick<DesignLinks, 'sectionIds' | 'decisionIds'>,
+) {
+  const sections = design.sections.filter((s) => s.global || links.sectionIds.includes(s.id));
+  const accepted = design.decisions.filter((d) => d.status === 'accepted' && d.kind === 'decision');
+  const relevant = new Set(links.decisionIds);
+  const replaced = new Set<string>();
+  const successors = new Map<string, string[]>();
+  for (const d of accepted) {
+    if (
+      d.proposal.global ||
+      d.after.sections.some((target) => sections.some((section) => section.id === target.id))
+    )
+      relevant.add(d.id);
+    if (d.proposal.replaces) replaced.add(d.proposal.replaces);
+    const prior = d.proposal.amends ?? d.proposal.replaces;
+    if (prior && !links.sectionIds.length) {
+      const children = successors.get(prior) ?? [];
+      children.push(d.id);
+      successors.set(prior, children);
+    }
+  }
+  for (const id of relevant) for (const next of successors.get(id) ?? []) relevant.add(next);
+  const decisions = accepted.filter((d) => relevant.has(d.id) && !replaced.has(d.id));
+  return { sections, decisions };
 }

@@ -72,6 +72,9 @@ export function focusedChanges(
       sections: [],
       steps: [],
       links: [],
+      ...(before.summary !== after.summary && {
+        summary: { before: before.summary, after: after.summary },
+      }),
       ...(decisionId && { decisionId }),
       ...(amends && { amends }),
       ...(replaces && { replaces }),

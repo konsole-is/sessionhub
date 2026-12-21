@@ -616,6 +616,63 @@ it('refuses to amend a rule without naming a section it governs', () => {
   ).toThrow(RpcError);
 });
 
+it('follows decisions accepted out of proposal order for a step without a section', () => {
+  const { design, proposal } = pending({
+    plan: [{ kind: 'rename', stepId: '3', title: 'Verify upgrades and policy' }],
+  });
+  const first = applyDesignCommand(view, design, accept, owner).design;
+  const replacement = (replaces: string, baseRevision: number, body: string) => ({
+    ...proposal,
+    plan: [],
+    replaces,
+    sections: proposal.sections.map((s) => ({ ...s, baseRevision, body })),
+  });
+  const second = applyDesignCommand(
+    view,
+    first,
+    { kind: 'propose', proposal: replacement('001', 2, 'Delayed') },
+    author,
+  );
+  const third = applyDesignCommand(
+    view,
+    second.design,
+    { kind: 'propose', proposal: replacement('001', 2, 'Paused') },
+    author,
+  );
+  const paused = applyDesignCommand(view, third.design, { ...accept, decisionId: '003' }, owner);
+  const revised = applyDesignCommand(
+    view,
+    paused.design,
+    {
+      kind: 'revise',
+      decisionId: '002',
+      revision: 1,
+      proposal: replacement('003', 3, 'Resumable'),
+    },
+    author,
+  );
+  const latest = applyDesignCommand(
+    view,
+    revised.design,
+    { ...accept, decisionId: '002', revision: 2 },
+    owner,
+  );
+  const reader = new DesignReader({ ...view, design: latest.design });
+  expect(reader.step('3').decisions.map((d) => d.id)).toEqual(['002']);
+  expect(reader.decision('001').status).toBe('accepted');
+});
+
+it('sends the reviewed summary to every affected session including those without steps', () => {
+  const { design } = pending({
+    global: true,
+    sections: [],
+    plan: [{ kind: 'summary', text: 'Operator and guide' }],
+  });
+  const result = applyDesignCommand(view, design, accept, owner);
+  for (const id of view.sessionIds)
+    expect(result.alerts[id]?.summary).toEqual({ before: 'Operator', after: 'Operator and guide' });
+});
+
 it('warns broad dependants of a replacement chain even when the intermediate decision has no step edits', () => {
   const { design, proposal } = pending({
     plan: [{ kind: 'rename', stepId: '3', title: 'Verify upgrades and policy' }],

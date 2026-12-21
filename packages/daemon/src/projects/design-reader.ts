@@ -5,6 +5,7 @@ import {
   type ProjectView,
   type ProjectDesign,
   emptyProjectDesign,
+  stepDesign,
 } from '@sessionhub/protocol';
 
 function current({ history, ...section }: DesignSection) {
@@ -67,8 +68,8 @@ export class DesignReader {
     return {
       phaseId: phase?.id,
       reason: links?.reason,
-      sectionIds: new Set(all.flatMap((l) => l?.sectionIds ?? [])),
-      decisionIds: new Set(all.flatMap((l) => l?.decisionIds ?? [])),
+      sectionIds: all.flatMap((l) => l?.sectionIds ?? []),
+      decisionIds: all.flatMap((l) => l?.decisionIds ?? []),
       files: all.flatMap((l) => l?.files ?? []),
     };
   }
@@ -77,26 +78,7 @@ export class DesignReader {
     const step = this.view.steps.find((s) => s.id === stepId);
     if (!step) throw new RpcError('Unknown project step', 'not_found');
     const { phaseId, sectionIds, decisionIds, files, reason } = this.dependencies(stepId);
-    const sections = this.design.sections.filter((s) => s.global || sectionIds.has(s.id));
-    const decisions = this.design.decisions.filter(
-      (d) => d.status === 'accepted' && d.kind === 'decision',
-    );
-    for (const d of decisions)
-      if (
-        d.proposal.global ||
-        d.after.sections.some((s) => sections.some((current) => current.id === s.id))
-      )
-        decisionIds.add(d.id);
-    if (!sectionIds.size)
-      for (const d of decisions) {
-        if (
-          (d.proposal.amends && decisionIds.has(d.proposal.amends)) ||
-          (d.proposal.replaces && decisionIds.has(d.proposal.replaces))
-        )
-          decisionIds.add(d.id);
-      }
-    const replaced = new Set(decisions.map((d) => d.proposal.replaces));
-    const active = decisions.filter((d) => decisionIds.has(d.id) && !replaced.has(d.id));
+    const { sections, decisions: active } = stepDesign(this.design, { sectionIds, decisionIds });
     return {
       step,
       phaseId,
@@ -112,7 +94,7 @@ export class DesignReader {
                 (s.id === step.id ||
                   sections.some(
                     (section) =>
-                      !section.global && this.dependencies(s.id).sectionIds.has(section.id),
+                      !section.global && this.dependencies(s.id).sectionIds.includes(section.id),
                   )),
             )
             .map((s) => s.sessionId),
@@ -141,7 +123,7 @@ export class DesignReader {
       id,
       currentRevision: section.revision,
       steps: this.view.steps
-        .filter((s) => section.global || this.dependencies(s.id).sectionIds.has(id))
+        .filter((s) => section.global || this.dependencies(s.id).sectionIds.includes(id))
         .map((s) => ({ id: s.id, title: s.title })),
       decisions: this.design.decisions
         .filter(

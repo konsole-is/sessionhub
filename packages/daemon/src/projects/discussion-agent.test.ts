@@ -6,6 +6,12 @@ import { reviewRequest } from '../agents/design-tools.ts';
 import { asksAgent } from './discussion-agent.ts';
 
 describe('decision questions', () => {
+  it('distinguishes contractions from quoted mentions', () => {
+    expect(asksAgent("It's ready. @agent what's left?")).toBe(true);
+    expect(asksAgent("She wrote 'what's @agent doing?'")).toBe(false);
+    expect(asksAgent('She wrote ‘what’s @agent doing?’')).toBe(false);
+  });
+
   it('ignores quoted, code and indirect mentions', () => {
     for (const line of [
       '> @agent help',
@@ -33,9 +39,19 @@ describe('decision questions', () => {
         await options.beforeLaunch(agent);
       },
     );
+    const agentRunning = vi.fn(() => true);
+    const reopen = vi.fn(async () => {
+      store.updateSession('private', { state: 'starting' });
+      agentRunning.mockReturnValueOnce(false).mockImplementation(() => {
+        store.updateSession('private', { state: 'idle' });
+        return true;
+      });
+    });
     const deliverToAgent = vi.fn(async () => true);
     const sessions = {
       create,
+      agentRunning,
+      reopen,
       deliverToAgent,
       refreshAgents: async () => {},
       takesMessage: () => true,
@@ -122,6 +138,15 @@ describe('decision questions', () => {
         ?.agentStatus,
     ).toBe('failed');
     expect(deliverToAgent).toHaveBeenCalledOnce();
+    const question = service
+      .get(id)
+      .design!.decisions[0]!.comments.find((c) => c.agentStatus === 'failed')!;
+    store.updateSession('private', { state: 'ended' });
+    service.review(id, { kind: 'retry', decisionId: decision.id, commentId: question.id });
+    await service.discussions.stop();
+    expect(reopen).toHaveBeenCalledOnce();
+    expect(store.getSession('private')?.state).toBe('idle');
+    expect(deliverToAgent).toHaveBeenCalledTimes(2);
     store.db.close();
   });
 });
