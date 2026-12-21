@@ -117,6 +117,17 @@ async function ensure(path: string): Promise<void> {
   }
 }
 
+function setVerifiedMode(path: string, expected: BigIntStats, mode: number) {
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    if (stamp(fstatSync(fd, { bigint: true })) !== stamp(expected))
+      throw new Error('Project file changed during replacement.');
+    fchmodSync(fd, mode);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 async function move(from: string, to: string) {
   const check = checkDirectory.getStore();
   if (!check) return rename(from, to);
@@ -124,21 +135,23 @@ async function move(from: string, to: string) {
   const old =
     process.platform === 'win32' && lstatSync(to, { throwIfNoEntry: false, bigint: true });
   if (!old || !old.isFile() || old.nlink !== 1n || old.mode & 0o222n) return renameSync(from, to);
-  // Windows cannot replace a read-only target. Only change the verified handle.
-  const fd = openSync(to, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  // Windows requires a writable destination with no open handles during replacement.
+  setVerifiedMode(to, old, 0o600);
+  check();
+  const writable = lstatSync(to, { bigint: true });
+  if (
+    !writable.isFile() ||
+    writable.nlink !== 1n ||
+    writable.dev !== old.dev ||
+    writable.ino !== old.ino
+  )
+    throw new Error('Project file changed during replacement.');
   try {
-    if (stamp(fstatSync(fd, { bigint: true })) !== stamp(old))
-      throw new Error('Project file changed during replacement.');
-    fchmodSync(fd, 0o600);
-    try {
-      check();
-      renameSync(from, to);
-    } catch (error) {
-      fchmodSync(fd, 0o400);
-      throw error;
-    }
-  } finally {
-    closeSync(fd);
+    renameSync(from, to);
+  } catch (error) {
+    check();
+    setVerifiedMode(to, writable, 0o400);
+    throw error;
   }
 }
 

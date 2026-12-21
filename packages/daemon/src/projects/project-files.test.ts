@@ -480,14 +480,25 @@ describe('ProjectFiles', () => {
   it('replaces read-only exports on Windows and leaves the replacement read-only', async () => {
     const platform = process.platform;
     const fs = await import('node:fs');
-    const rename = fs.renameSync;
-    const spy = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
-      if (existsSync(to) && !(statSync(to).mode & 0o222))
-        throw Object.assign(new Error('Read-only target'), { code: 'EPERM' });
-      rename(from, to);
-    });
+    const { renameSync: rename, fchmodSync, closeSync } = fs;
+    const handles = new Set<number>();
     try {
-      Object.defineProperty(process, 'platform', { value: 'win32' });
+      if (platform !== 'win32') {
+        Object.defineProperty(process, 'platform', { value: 'win32' });
+        vi.spyOn(fs, 'fchmodSync').mockImplementation((fd, mode) => {
+          fchmodSync(fd, mode);
+          handles.add(fd);
+        });
+        vi.spyOn(fs, 'closeSync').mockImplementation((fd) => {
+          closeSync(fd);
+          handles.delete(fd);
+        });
+        vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+          if (existsSync(to) && (handles.size || !(statSync(to).mode & 0o222)))
+            throw Object.assign(new Error('Open or read-only target'), { code: 'EPERM' });
+          rename(from, to);
+        });
+      }
       const design = emptyProjectDesign();
       await files.sync('p', view, design);
       const updated = { ...view, project: { ...view.project, summary: 'Updated' } };
@@ -496,7 +507,29 @@ describe('ProjectFiles', () => {
       expect(readFileSync(path, 'utf8')).toContain('Updated');
       expect(statSync(path).mode & 0o222).toBe(0);
     } finally {
-      spy.mockRestore();
+      vi.restoreAllMocks();
+      Object.defineProperty(process, 'platform', { value: platform });
+    }
+  });
+
+  it('keeps the previous export read-only when Windows refuses a replacement', async () => {
+    const platform = process.platform;
+    const fs = await import('node:fs');
+    const design = emptyProjectDesign();
+    const path = join(current, 'plan.md');
+    try {
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      await files.sync('p', view, design);
+      const previous = readFileSync(path, 'utf8');
+      vi.spyOn(fs, 'renameSync').mockImplementation(() => {
+        throw Object.assign(new Error('Target busy'), { code: 'EPERM' });
+      });
+      const updated = { ...view, project: { ...view.project, summary: 'Updated' } };
+      await expect(files.sync('p', updated, design)).rejects.toThrow('Target busy');
+      expect(readFileSync(path, 'utf8')).toBe(previous);
+      expect(statSync(path).mode & 0o222).toBe(0);
+    } finally {
+      vi.restoreAllMocks();
       Object.defineProperty(process, 'platform', { value: platform });
     }
   });

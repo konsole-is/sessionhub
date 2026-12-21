@@ -69,7 +69,7 @@ test('create a project from a session and see its plan', async () => {
   app = await launchApp(daemon);
   const { window } = app;
 
-  await window.getByRole('button', { name: 'More' }).click();
+  await window.getByRole('button', { name: 'More', exact: true }).click();
   await window.getByRole('menuitem', { name: 'New project from this session' }).click();
   const dialog = window.getByRole('dialog', { name: 'New project from Export' });
   await dialog.getByRole('button', { name: 'Create' }).click();
@@ -167,7 +167,7 @@ test('launches into a project and deletes the project without losing its session
   const dialog = window.getByRole('dialog', { name: /Delete “Export”/ });
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await openProject(window, 'Export');
-  await view.getByRole('button', { name: 'More' }).click();
+  await view.getByRole('button', { name: 'More', exact: true }).click();
   await view.getByRole('menuitem', { name: 'Delete project' }).click();
   await dialog.getByRole('button', { name: 'Delete project' }).click();
   await expect(dialog).toBeHidden();
