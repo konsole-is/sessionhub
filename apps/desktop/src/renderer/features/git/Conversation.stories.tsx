@@ -12,6 +12,7 @@ import {
   type ReactNode,
 } from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
+import { userEvent, within } from 'storybook/test';
 import {
   defaultConfig,
   type GitView as View,
@@ -508,3 +509,20 @@ export default meta;
 export const FlatList: StoryObj<typeof meta> = {};
 
 export const Changes: StoryObj<typeof meta> = { render: (args) => <Preview {...args} changes /> };
+
+export const WaitingForReply: StoryObj<typeof meta> = {
+  play: async ({ canvasElement }) => {
+    const field = await within(canvasElement).findByRole('textbox', { name: 'Message Codex' });
+    await userEvent.type(field, 'Can you check both cases against the current branch?{Enter}');
+  },
+};
+
+export const WaitingInChanges: StoryObj<typeof meta> = {
+  ...Changes,
+  play: async ({ canvasElement }) => {
+    const field = await within(canvasElement).findByRole('textbox', {
+      name: 'Reply to the session',
+    });
+    await userEvent.type(field, 'Does that also cover a retry after a restart?{Enter}');
+  },
+};

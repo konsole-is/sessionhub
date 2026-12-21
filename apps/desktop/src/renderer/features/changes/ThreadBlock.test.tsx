@@ -60,6 +60,18 @@ describe('ThreadBlock', () => {
       expect(waiting()).not.toBeInTheDocument();
     });
 
+    it('keeps waiting for a private answer across a public reply', () => {
+      const discussion = (pending: boolean) =>
+        review([
+          { ...message(1, 'you'), privateReplyPending: pending },
+          { ...message(2, 'agent'), postedToHost: true },
+        ]);
+      const { rerender } = render(<ThreadBlock thread={discussion(true)} />);
+      expect(waiting()).toBeVisible();
+      rerender(<ThreadBlock thread={discussion(false)} />);
+      expect(waiting()).not.toBeInTheDocument();
+    });
+
     it('does not show on a resolved thread', () => {
       render(<ThreadBlock thread={thread({ messages: [message(1, 'you')], resolved: true })} />);
       expect(waiting()).not.toBeInTheDocument();
