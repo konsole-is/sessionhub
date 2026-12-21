@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import preview from '../../../.storybook/preview.tsx';
 
 setProjectAnnotations(preview);
+Element.prototype.scrollIntoView ??= vi.fn();
 
 type StoryModule = Parameters<typeof composeStories>[0];
 const files = import.meta.glob<StoryModule>('../**/*.stories.tsx', { eager: true });
