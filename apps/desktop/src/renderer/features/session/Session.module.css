@@ -60,6 +60,11 @@
   white-space: nowrap;
 }
 
+.confirmActions {
+  display: flex;
+  gap: var(--space-2);
+}
+
 .actions {
   display: flex;
   gap: var(--space-1);
