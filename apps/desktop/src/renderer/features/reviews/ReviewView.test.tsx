@@ -192,6 +192,23 @@ describe('ReviewView header', () => {
     expect(screen.getByRole('combobox', { name: 'Verdict' })).toHaveValue('comment');
   });
 
+  it('locks the verdict and the text while a Submit goes out', async () => {
+    let finish!: (value: { submitted: number }) => void;
+    bridge(reviewView(), {
+      'reviews.submit': () => new Promise((resolve) => (finish = resolve)),
+    });
+    show();
+    const user = userEvent.setup();
+    const text = await screen.findByRole('textbox', { name: 'Review text' });
+    await user.type(text, 'Looks good.');
+    await user.click(screen.getByRole('button', { name: /^Submit review/ }));
+    expect(screen.getByRole('combobox', { name: 'Verdict' })).toBeDisabled();
+    expect(text).toHaveAttribute('readonly');
+    finish({ submitted: 0 });
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Verdict' })).toBeEnabled());
+    expect(text).not.toHaveAttribute('readonly');
+  });
+
   it('keeps a verdict that the owner chose without text when a proposal arrives', async () => {
     bridge(reviewView());
     const { client } = show();

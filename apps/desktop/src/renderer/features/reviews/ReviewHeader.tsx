@@ -119,6 +119,8 @@ export function ReviewHeader({ view }: { view: ReviewView }) {
         <select
           aria-label="Verdict"
           value={chosen}
+          // A Submit sends this verdict and text, and clears the text when it succeeds.
+          disabled={submit.busy}
           onChange={(change) => {
             setEvent(change.target.value as ReviewEvent);
             setFromProposal(false);
@@ -137,6 +139,7 @@ export function ReviewHeader({ view }: { view: ReviewView }) {
           rows={fromProposal ? 4 : 1}
           className={styles.reviewText}
           data-proposed={fromProposal || undefined}
+          readOnly={submit.busy}
           value={body}
           onChange={(change) => {
             setBody(change.target.value);
