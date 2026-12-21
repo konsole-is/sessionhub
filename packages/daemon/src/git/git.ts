@@ -286,8 +286,9 @@ export async function repoRoot(dir: string): Promise<string | null> {
 }
 
 /**
- * The repository of `dir`: the folder of its main checkout and, when `dir` is in a linked
- * worktree, the top folder of that worktree. Null outside a repository.
+ * The main checkout inferred from the common git folder, and the current checkout when
+ * it differs. For a git folder outside the checkout, `main` can be the git folder itself.
+ * Null outside a repository.
  */
 export async function repository(
   dir: string,
@@ -311,6 +312,10 @@ export async function repository(
  * git cannot read.
  */
 export async function isSeparateMainCheckout(dir: string): Promise<boolean> {
+  return (await checkoutKind(dir)) === 'main';
+}
+
+async function checkoutKind(dir: string): Promise<'main' | 'submodule' | 'linked' | null> {
   const output = await tryGit(dir, [
     'rev-parse',
     '--path-format=absolute',
@@ -319,7 +324,30 @@ export async function isSeparateMainCheckout(dir: string): Promise<boolean> {
     '--show-superproject-working-tree',
   ]);
   const [gitDir, common, superproject] = output?.split('\n') ?? [];
-  return !!gitDir && gitDir === common && !superproject;
+  if (!gitDir || !common) return null;
+  if (gitDir !== common) return 'linked';
+  return superproject ? 'submodule' : 'main';
+}
+
+/**
+ * The checkout for the sidebar and project, or null when git cannot identify it.
+ * A submodule also identifies the git folder saved by older projects.
+ */
+export async function repositoryForGrouping(
+  dir: string,
+): Promise<{ main: string; worktree: string | null; submoduleGitDir?: string } | null> {
+  const found = await repository(dir);
+  if (!found?.worktree) return found;
+  switch (await checkoutKind(found.worktree)) {
+    case 'main':
+      return { main: found.worktree, worktree: null };
+    case 'submodule':
+      return { main: found.worktree, worktree: null, submoduleGitDir: found.main };
+    case 'linked':
+      return found;
+    case null:
+      return null;
+  }
 }
 
 /** The default branch of the remote, such as `origin/main`, or a local main or master. */

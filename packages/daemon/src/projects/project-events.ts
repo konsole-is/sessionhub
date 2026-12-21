@@ -13,7 +13,7 @@ export type ProjectEventBody =
   | { kind: 'project.made'; name: string; ownerId: string }
   | { kind: 'session.joined'; sessionId: string }
   | { kind: 'session.left'; sessionId: string }
-  | { kind: 'repository.added'; name: string; path: string }
+  | { kind: 'repository.added'; name: string; path: string; replaces?: string }
   // changes: as tested, each `add` with the id that the daemon made. reason and touches: of a confirmed stop.
   | {
       kind: 'plan.changed';
@@ -92,10 +92,14 @@ function applyBody(state: ProjectState, body: ProjectEventBody): ProjectState {
           step.sessionId === body.sessionId ? { ...step, sessionId: null } : step,
         ),
       };
-    case 'repository.added':
-      return state.repositories.some((repository) => repository.path === body.path)
-        ? state
-        : { ...state, repositories: [...state.repositories, { name: body.name, path: body.path }] };
+    case 'repository.added': {
+      const repositories = body.replaces
+        ? state.repositories.filter((repo) => repo.path !== body.replaces)
+        : state.repositories;
+      if (repositories.some((repo) => repo.path === body.path))
+        return repositories === state.repositories ? state : { ...state, repositories };
+      return { ...state, repositories: [...repositories, { name: body.name, path: body.path }] };
+    }
     case 'plan.changed':
       return body.changes.reduce(applyChange, state);
     case 'step.reported':

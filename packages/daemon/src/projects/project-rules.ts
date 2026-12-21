@@ -16,7 +16,7 @@ export type ProjectRequest =
   | { kind: 'changePlan'; changes: PlanChange[]; reason: string | null; touches: PlanChangeTouch[] }
   | { kind: 'joinSession'; sessionId: string }
   | { kind: 'leaveSession'; sessionId: string }
-  | { kind: 'addRepository'; name: string; path: string }
+  | { kind: 'addRepository'; name: string; path: string; replaces?: string }
   | { kind: 'reportStep'; stepId: string; state: PhaseState; links: PhaseLink[] };
 
 /**

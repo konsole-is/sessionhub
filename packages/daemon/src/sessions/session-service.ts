@@ -302,13 +302,10 @@ export class SessionService {
     this.shellStateDir =
       options.shellStateDir ?? join(tmpdir(), `sessionhub-shells-${process.pid}`);
     this.cliCommand = options.cliCommand ?? { command: 'sessionhub', args: [] };
-    this.repositories = new RepositoryNames(
-      (cwd) => {
-        this.notifier.changed('sessions');
-        this.sawRepository(cwd);
-      },
-      (folder) => this.repositoryOf(folder),
-    );
+    this.repositories = new RepositoryNames((cwd) => {
+      this.notifier.changed('sessions');
+      this.sawRepository(cwd);
+    });
     this.host.on('exit', (terminalId) => this.onTerminalExit(terminalId));
   }
 
@@ -317,9 +314,9 @@ export class SessionService {
     this.projects = projects;
   }
 
-  /** The path of the main checkout of `cwd`, null outside a repository, or undefined while git has not answered yet. */
-  mainCheckout(cwd: string): string | null | undefined {
-    return this.repositories.mainCheckout(cwd);
+  /** Checkout paths for the project, null outside a repository, or undefined until git answers. */
+  repositoryPaths(cwd: string) {
+    return this.repositories.paths(cwd);
   }
 
   /** Lets the next lookup of `cwd` ask git again when git found no repository there, such as before a `git init`. */
@@ -1134,8 +1131,8 @@ export class SessionService {
   }
 
   /**
-   * The repository of the folder `folder`, as git.ts's repository() gives it, except that a
-   * main checkout whose git folder is elsewhere is a main checkout and not a linked worktree.
+   * Session starts in a submodule stay in place like those in a linked worktree, even
+   * when the settings call for a new worktree in a main checkout.
    */
   private async repositoryOf(
     folder: string,
