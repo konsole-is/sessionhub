@@ -27,6 +27,7 @@ import { PROJECT_LAUNCH_RULE } from '../src/agents/project-skill.ts';
 import { Daemon, FIRST_SNAPSHOT_WAIT_MS, type DaemonOptions } from '../src/daemon.ts';
 import { HostRegistry } from '../src/hosts/registry.ts';
 import type { TerminalHost } from '../src/pty/terminal-host.ts';
+import { ciDelivery } from '../src/review/ci-sender.ts';
 import { MARKER_FILE } from '../src/worktrees/hooks.ts';
 import { readMainCheckout } from '../src/worktrees/main-checkout-watch.ts';
 import { windowsProcesses } from '@sessionhub/protocol/windows';
@@ -2506,6 +2507,63 @@ describe('daemon over its socket', () => {
       expect(await messages()).toHaveLength(0);
     });
 
+    it.each([
+      ['claude', true],
+      ['claude', false],
+      ['codex', true],
+      ['codex', false],
+    ] as const)(
+      'checks a saved partial %s check-in against the current shell (current: %s)',
+      async (agent, current) => {
+        const { session } = await recover('idle', agent);
+        const pid = current ? agentChain(session.id).ancestors[1]! : process.pid;
+        const event = hookEvent(
+          'SessionStart',
+          { session_id: 'original', source: 'resume' },
+          {
+            agent,
+            sessionEnv: session.id,
+            ancestors: [pid],
+            ancestorNames: [''],
+          },
+        );
+        writeFileSync(paths.spool, JSON.stringify(event) + '\n');
+        await waitFor(() => !existsSync(paths.spool) && !existsSync(paths.spool + '.reading'));
+        const resumed = daemon.sessions.get(session.id);
+        expect(resumed.hooksSeen).toBe(current);
+        expect(ciDelivery(resumed, 'failed', 'idle')).toBe(current ? 'send' : 'keep');
+      },
+    );
+
+    it('keeps the Claude identity when a resumed conversation changes ID with partial ancestry', async () => {
+      const { session } = await recover('idle');
+      const chain = agentChain(session.id);
+      const start = (id: string, source: string, ancestry: typeof chain) =>
+        client.request(
+          'hooks.event',
+          hookEvent(
+            'SessionStart',
+            { session_id: id, source },
+            { sessionEnv: session.id, ...ancestry },
+          ),
+        );
+      await start('resumed', 'resume', {
+        ancestors: chain.ancestors.slice(0, 2),
+        ancestorNames: ['sh', ''],
+      });
+      expect(daemon.sessions.get(session.id)).toMatchObject({
+        agentSessionId: 'resumed',
+        hooksSeen: true,
+      });
+      await start('nested', 'clear', {
+        ancestors: [901, 902, ...chain.ancestors],
+        ancestorNames: ['sh', 'claude', ...chain.ancestorNames],
+      });
+      expect(daemon.sessions.get(session.id).agentSessionId).toBe('resumed');
+      await start('cleared', 'clear', chain);
+      expect(daemon.sessions.get(session.id).agentSessionId).toBe('cleared');
+    });
+
     it('skips a fresh launch without a resume command', async () => {
       const { hook, messages } = await recover('working', null);
       await hook('SessionStart', 'original');
@@ -3811,6 +3869,132 @@ describe('daemon over its socket', () => {
     stderr.mockRestore();
     expect(daemon.sessions.get(session.id)).toMatchObject({ needsReopen: false });
     expect(daemon.sessions.get(broken.id)).toMatchObject({ needsReopen: true });
+  });
+
+  it('recovers a Claude check-in when the hook could read only its parent PID', async () => {
+    const { session } = await startSession();
+    const start = (pid: number) =>
+      client.request(
+        'hooks.event',
+        hookEvent(
+          'SessionStart',
+          { session_id: 'original' },
+          {
+            sessionEnv: session.id,
+            ancestors: [pid],
+            ancestorNames: [''],
+          },
+        ),
+      );
+    await start(process.pid);
+    expect(daemon.sessions.get(session.id).hooksSeen).toBe(false);
+    await start(agentChain(session.id).ancestors[1]!);
+    expect(daemon.sessions.get(session.id).hooksSeen).toBe(true);
+  });
+
+  it.each(['idle', 'waiting', 'needs_you'] as const)(
+    'keeps a resumed %s session out of Starting before its first hook',
+    async (state) => {
+      await setConfig({
+        agents: {
+          fake: { command: fakeAgentCommand, resume: `${fakeAgentCommand} --resume {id}` },
+        },
+      });
+      const { session } = await startSession();
+      const wait =
+        state === 'waiting'
+          ? { attention: 'CI on #5', waitingSince: Date.now() }
+          : state === 'needs_you'
+            ? { attention: 'CI overdue', attentionKind: 'overdue' as const, waitingSince: null }
+            : {};
+      daemon.store.updateSession(session.id, {
+        state,
+        agentSessionId: 'original',
+        hooksSeen: true,
+        ...wait,
+      });
+      await restartDaemon();
+      await waitFor(() => !daemon.sessions.get(session.id).needsReopen);
+      const [agent] = await client.request('terminals.list', { sessionId: session.id });
+      await waitFor(() => daemon.host.buffer(agent!.id).includes('args: '));
+      expect(oneLine(daemon.host.buffer(agent!.id))).toContain('args: ["--resume","original"]');
+      expect(daemon.sessions.get(session.id)).toMatchObject({ state, ...wait });
+      await client.request(
+        'hooks.event',
+        hookEvent(
+          'Notification',
+          { session_id: 'original', notification_type: 'auth_success' },
+          { sessionEnv: session.id },
+        ),
+      );
+      const signingIn = daemon.sessions.get(session.id);
+      expect(ciDelivery(signingIn, 'failed', 'now')).toBe('keep');
+      expect(ciDelivery(signingIn, 'passed', 'idle')).toBe('keep');
+      await client.request(
+        'hooks.event',
+        hookEvent('SessionStart', { session_id: 'original' }, { sessionEnv: session.id }),
+      );
+      expect(daemon.sessions.get(session.id)).toMatchObject({ state, ...wait, hooksSeen: true });
+      await client.request(
+        'hooks.event',
+        hookEvent(
+          'Notification',
+          { session_id: 'original', notification_type: 'idle_prompt' },
+          { sessionEnv: session.id },
+        ),
+      );
+      const current = daemon.sessions.get(session.id);
+      expect(current).toMatchObject({ state, ...wait });
+      expect(ciDelivery(current, 'passed', 'idle')).toBe(state === 'idle' ? 'drop' : 'send');
+    },
+  );
+
+  it('keeps an overdue alert when a wait expires during reopen', async () => {
+    daemon.store.insertSession(
+      sessionRecord({
+        id: 'expired',
+        agent: 'fake',
+        cwd: repo,
+        state: 'waiting',
+        attention: 'CI on #5',
+        waitingSince: 1,
+        needsReopen: true,
+      }),
+    );
+    vi.spyOn(daemon.sessions, 'refreshAgents').mockImplementationOnce(async () => {
+      daemon.sessions.expireWaits(Date.now());
+    });
+    await daemon.sessions.resumeAfterStart();
+    expect(daemon.sessions.get('expired')).toMatchObject({
+      state: 'needs_you',
+      attentionKind: 'overdue',
+      waitingSince: null,
+      needsReopen: false,
+    });
+  });
+
+  it('accepts a fresh conversation when the profile has no resume command', async () => {
+    const { session } = await startSession();
+    daemon.store.updateSession(session.id, {
+      state: 'idle',
+      agentSessionId: 'old',
+      hooksSeen: true,
+    });
+    await restartDaemon();
+    await waitFor(() => daemon.sessions.agentRunning(session.id));
+    await client.request(
+      'hooks.event',
+      hookEvent(
+        'SessionStart',
+        { session_id: 'fresh', source: 'startup' },
+        { sessionEnv: session.id },
+      ),
+    );
+    expect(daemon.sessions.get(session.id)).toMatchObject({
+      state: 'idle',
+      agentSessionId: 'fresh',
+      hooksSeen: true,
+    });
   });
 
   it('refuses a second start and leaves the sessions of the running daemon alone', async () => {

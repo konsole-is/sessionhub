@@ -1049,9 +1049,9 @@ export class SessionService {
       this.store.updateSession(sessionId, {
         outside: false,
         usesCodex: codex,
-        ...(codex ? { hooksSeen: false } : {}),
-        state: 'starting',
-        needsReopen: false,
+        hooksSeen: false,
+        ...(!agentConfig?.resume ? { agentSessionId: null, transcriptPath: null } : {}),
+        ...(session.needsReopen ? {} : { state: 'starting' as const }),
         endedAt: null,
       });
       await this.startAgentTerminal(
@@ -1754,6 +1754,16 @@ export class SessionService {
       }
       if (session.state === 'working' && session.agentSessionId)
         interrupted.set(session.id, session.agentSessionId);
+      // A passing CI result only wakes a session that still waits for it.
+      if (
+        (session.state === 'waiting' ||
+          (session.state === 'needs_you' && session.attentionKind === 'overdue')) &&
+        session.agentSessionId &&
+        this.agentConfig(session.agent)?.resume
+      ) {
+        this.store.updateSession(session.id, { needsReopen: true });
+        continue;
+      }
       this.store.updateSession(session.id, { needsReopen: true, state: 'idle', attention: null });
     }
     return interrupted;

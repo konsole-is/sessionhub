@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { PROJECT_CHANGED_NOTE, type Project, type Session } from '@sessionhub/protocol';
 import {
@@ -27,7 +28,8 @@ describe('the plan of a project, with script agents', () => {
 
   beforeEach(async () => {
     started = { agents: [] };
-    daemon = await startTestDaemon();
+    // The hook must run under the session's terminal shell to reach the hosted agent.
+    daemon = await startTestDaemon(fileURLToPath(new URL('./project-agent.mjs', import.meta.url)));
     started.daemon = daemon;
     const repo = gitRepo(daemon, 'widgets');
     project = await daemon.client.request('projects.create', { name: 'Export' });

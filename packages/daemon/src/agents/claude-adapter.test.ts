@@ -61,6 +61,37 @@ function hook(
 }
 
 describe('ClaudeAdapter', () => {
+  it('rejects a delayed socket check-in from the previous Claude shell', () => {
+    const { store, adapter } = setup();
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'idle', agentSessionId: 'claude-1' }));
+    const start = (pid: number, shell: number) =>
+      adapter.handle(
+        hook(
+          'SessionStart',
+          { source: 'resume' },
+          { sessionEnv: 'hosted', ...chain(pid, [shell, 'bash']) },
+        ),
+      );
+    expect(start(910, SHELL + 1)).toBeNull();
+    expect(store.getSession('hosted')?.hooksSeen).toBe(false);
+    expect(start(911, SHELL)).toMatchObject({ hooksSeen: true });
+  });
+
+  it('ignores a saved Claude exit once the replacement shell exists', () => {
+    const store = memoryStore();
+    const adapter = new ClaudeAdapter({
+      store,
+      notifier: quietNotifier(),
+      savedCopiesDir: tmpdir(),
+      agentProcessRunning: () => true,
+      agentShellPid: () => SHELL,
+      startedAt: () => 2000,
+    });
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'idle', agentSessionId: 'claude-1' }));
+    adapter.handle(hook('SessionEnd', {}, { sessionEnv: 'hosted' }), true);
+    expect(store.getSession('hosted')).toMatchObject({ state: 'idle', hooksSeen: false });
+  });
+
   it('registers a session that started outside sessionhub on its first hook', () => {
     const { store, adapter } = setup();
     const notes = join(realpathSync(mkdtempSync(join(tmpdir(), 'outside-'))), 'notes');
@@ -200,6 +231,55 @@ describe('ClaudeAdapter', () => {
     expect(setInbox).toHaveBeenCalledWith('S', null);
   });
 
+  it('recovers a clear from the previous Claude process before reopening', () => {
+    const store = memoryStore();
+    const adapter = new ClaudeAdapter({
+      store,
+      notifier: quietNotifier(),
+      savedCopiesDir: tmpdir(),
+      agentProcessRunning: () => false,
+      agentShellPid: () => null,
+      startedAt: () => 2000,
+    });
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'idle', agentSessionId: 'claude-1' }));
+    const agent = { sessionEnv: 'hosted', ...chain(DEAD, [DEAD + 1, 'bash']) };
+    adapter.handle(hook('SessionStart', { source: 'resume' }, agent), true);
+    adapter.handle(hook('SessionStart', { session_id: 'cleared', source: 'clear' }, agent), true);
+    expect(store.getSession('hosted')?.agentSessionId).toBe('cleared');
+  });
+
+  it.each([
+    ['idle', false],
+    ['idle', true],
+    ['needs_you', true],
+  ] as const)(
+    'accepts a fork on resume only from the replacement agent terminal (%s, spooled=%s)',
+    (state, spooled) => {
+      const { store, adapter } = setup();
+      store.insertSession(
+        sessionRecord({
+          id: 'hosted',
+          state,
+          agentSessionId: 'original',
+          ...(state === 'needs_you'
+            ? { attentionKind: 'overdue' as const, attention: 'Waited an hour' }
+            : {}),
+        }),
+      );
+      const start = (pid: number, shell: number) =>
+        adapter.handle(
+          hook(
+            'SessionStart',
+            { session_id: 'forked', source: 'resume' },
+            { sessionEnv: 'hosted', ...chain(pid, [shell, 'bash']) },
+          ),
+          spooled,
+        );
+      expect(start(910, SHELL + 1)).toBeNull();
+      expect(start(911, SHELL)).toMatchObject({ agentSessionId: 'forked', hooksSeen: true });
+    },
+  );
+
   it('takes a new Claude session id only from the Claude of the agent terminal', () => {
     const { store, adapter } = setup();
     const env = { sessionEnv: 'hosted' };
@@ -226,7 +306,7 @@ describe('ClaudeAdapter', () => {
 
   it('takes a new Claude session id from a spooled clear of the agent after its processes ended', () => {
     const { store, adapter } = setup();
-    const agent = { sessionEnv: 'hosted', ...chain(DEAD, [DEAD + 1, 'bash']) };
+    const agent = { sessionEnv: 'hosted', ...chain(DEAD, [SHELL, 'bash']) };
     store.insertSession(sessionRecord({ id: 'hosted', state: 'starting' }));
     adapter.handle(hook('SessionStart', { source: 'startup' }, agent));
     adapter.handle(hook('SessionStart', { session_id: 'claude-2', source: 'clear' }, agent), true);
@@ -2037,7 +2117,7 @@ describe('Codex hooks', () => {
       store,
       notifier: quietNotifier(),
       savedCopiesDir: tmpdir(),
-      agentProcessRunning: () => false,
+      agentProcessRunning: () => shell !== null,
       agentShellPid: () => shell,
       startedAt: () => 2000,
     });
@@ -2047,7 +2127,7 @@ describe('Codex hooks', () => {
         hook(
           'SessionStart',
           { session_id: id, transcript_path: '/rollout.jsonl' },
-          { agent: 'codex', sessionEnv: 'hosted' },
+          { agent: 'codex', sessionEnv: 'hosted', ancestors: [800], ancestorNames: ['codex'] },
         ),
         true,
       );
@@ -2060,6 +2140,36 @@ describe('Codex hooks', () => {
     shell = SHELL;
     expect(replay('old')).toBeNull();
     expect(store.getSession('hosted')?.agentSessionId).toBe('native');
+    store.updateSession('hosted', { state: 'working', hooksSeen: false });
+    expect(
+      adapter.handle(
+        hook(
+          'SessionStart',
+          { session_id: 'native' },
+          {
+            agent: 'codex',
+            sessionEnv: 'hosted',
+          },
+        ),
+        true,
+      ),
+    ).toBeNull();
+    expect(
+      adapter.handle(
+        hook(
+          'SessionStart',
+          { session_id: 'native' },
+          {
+            agent: 'codex',
+            sessionEnv: 'hosted',
+            ancestors: [801, SHELL],
+            ancestorNames: ['codex', 'bash'],
+            at: 3000,
+          },
+        ),
+      ),
+    ).not.toBeNull();
+    expect(store.getSession('hosted')?.hooksSeen).toBe(true);
   });
 
   it.each([
