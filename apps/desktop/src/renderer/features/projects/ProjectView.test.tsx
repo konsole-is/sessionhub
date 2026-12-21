@@ -140,6 +140,33 @@ describe('ProjectView', () => {
     expect(panel().getByRole('link', { name: /#72/ })).toBeVisible();
   });
 
+  it('keeps a local checkout and its session when another owner has a same-name repository', async () => {
+    const path = '/work/other/widgets';
+    const members = [
+      sessions[0]!,
+      session({ id: 's2', title: 'Local work', cwd: path, projectId: 'p1' }),
+    ];
+    installBridge({
+      'projects.get': () => heldPlan({ repositories: [{ name: 'widgets', path }] }),
+      'sessions.list': () => members,
+      'git.get': ({ sessionId }) => ({
+        items: sessionId === 's1' ? [prItem(71)] : [],
+        hosts: [],
+        threads: [],
+      }),
+    });
+    const onOpenSession = vi.fn();
+    renderWithQueries(
+      <ProjectView projectId="p1" sessions={members} onOpenSession={onOpenSession} />,
+    );
+    const panel = within(await screen.findByRole('region', { name: 'Repositories' }));
+    expect(await panel.findByRole('link', { name: /#71/ })).toBeVisible();
+    expect(panel.getByText('acme/widgets')).toBeVisible();
+    expect(panel.getByText(path)).toBeVisible();
+    await userEvent.setup().click(panel.getByRole('button', { name: 'Local work' }));
+    expect(onOpenSession).toHaveBeenCalledWith('s2');
+  });
+
   it('keeps same-name project checkouts visible when one has a pull request', async () => {
     show({
       'projects.get': () =>

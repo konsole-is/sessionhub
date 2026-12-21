@@ -55,15 +55,16 @@ export function ProjectRepos({
   git: ReturnType<typeof useProjectItems>;
   onOpenSession: (id: string) => void;
 }) {
-  const ambiguous = (name: string) => repositories.filter((r) => r.name === name).length > 1;
-  const unlisted = repositories.filter(
-    (r) => ambiguous(r.name) || !git.items.some((item) => item.repo.split('/').at(-1) === r.name),
-  );
-  const local = unlisted.length ? (
+  const checkouts = Map.groupBy(repositories, (r) => r.name);
+  const ambiguous = (name: string) => checkouts.get(name)!.length > 1;
+  const trackedNames = new Set(git.items.map((item) => item.repo.split('/').at(-1)!.toLowerCase()));
+  const local = repositories.length ? (
     <ul className={view.repositories}>
-      {unlisted.map((r) => (
+      {repositories.map((r) => (
         <li key={r.path} title={r.path}>
-          <span className={view.repository}>{ambiguous(r.name) ? r.path : r.name}</span>
+          <span className={view.repository}>
+            {ambiguous(r.name) || trackedNames.has(r.name.toLowerCase()) ? r.path : r.name}
+          </span>
           {sessions
             .filter(
               (s) => s.cwd === r.path || (s.repository?.name === r.name && !ambiguous(r.name)),
