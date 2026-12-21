@@ -158,15 +158,6 @@ export function App() {
   );
 
   const starts = useStarts();
-  // A start whose session is in the list hands its place over: the session opens when its
-  // start was open.
-  const handedOver = starts.list.find(
-    (start) => start.sessionId && sessions.some((session) => session.id === start.sessionId),
-  );
-  if (handedOver?.sessionId) {
-    starts.remove(handedOver.key);
-    if (selectedId === handedOver.key) setSelectedId(handedOver.sessionId);
-  }
   // A start leaves when the sessions list holds its session, so the session never shows twice.
   const shownStarts = useMemo(
     () =>
@@ -175,9 +166,19 @@ export function App() {
       ),
     [starts.list, sessions],
   );
+  // Only the visible start waits for the sunglasses. The sidebar can show the real session now.
+  const selectedStart = starts.list.find((start) => start.key === selectedId);
+  const readyId =
+    selectedStart && !shownStarts.includes(selectedStart) ? selectedStart.sessionId : null;
+  const handedOver = starts.list.find(
+    (start) => !shownStarts.includes(start) && (start !== selectedStart || view !== 'session'),
+  );
+  if (handedOver) {
+    starts.remove(handedOver.key);
+    if (selectedStart === handedOver) setSelectedId(handedOver.sessionId);
+  }
   // The session whose prompt bar is open. Another session shows its bar closed.
   const [promptsFor, setPromptsFor] = useState<string | null>(null);
-  const selectedStart = shownStarts.find((start) => start.key === selectedId) ?? null;
   const selected = selectedStart
     ? null
     : (sessions.find((session) => session.id === selectedId) ??
@@ -657,7 +658,9 @@ export function App() {
             <Sidebar
               grouped={grouped}
               starts={shownStarts}
-              selectedId={view === 'project' ? null : (selectedStart?.key ?? selected?.id ?? null)}
+              selectedId={
+                view === 'project' ? null : (readyId ?? selectedStart?.key ?? selected?.id ?? null)
+              }
               switchTargetId={switchTarget}
               onSelect={select}
               selectedProjectId={view === 'project' ? projectId : null}
@@ -689,6 +692,8 @@ export function App() {
               <StartingView
                 key={selectedStart.key}
                 start={selectedStart}
+                readyId={readyId}
+                onOpen={setSelectedId}
                 onRetry={() => starts.retry(selectedStart.key)}
                 onDismiss={() => starts.remove(selectedStart.key)}
               />

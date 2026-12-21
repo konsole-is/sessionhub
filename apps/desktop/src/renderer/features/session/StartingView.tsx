@@ -1,26 +1,45 @@
-import { useRef } from 'react';
+import { useEffect, useRef, type CSSProperties } from 'react';
+import logo from '../../assets/logo.svg?raw';
 import { focusFirstInOrder, useFocusZone } from '../../keys/FocusZones.tsx';
 import { pageZone } from '../../keys/focus-map.ts';
 import { Button } from '../../components/Button.tsx';
 import type { Start } from '../launcher/starts.ts';
+import { MatrixRain } from './MatrixRain.tsx';
 import { tabs } from './SessionView.tsx';
 import styles from './Session.module.css';
+import mascot from './Octopus.module.css';
 
 interface StartingViewProps {
   start: Start;
+  readyId: string | null;
+  onOpen: (sessionId: string) => void;
   onRetry: () => void;
   onDismiss: () => void;
 }
 
-// Line widths of the skeleton terminal, in percent, so it looks like text and not a grid.
-const lineWidths = [62, 48, 71, 35, 56, 44, 67, 29];
+const glyphs =
+  '101ﾌ3E ｻ01ﾒ9ﾊ 10ﾖ0 ｶ70ｲﾆ0110 ﾛ8Aﾉ0 ｷ01ﾘ ﾓ015ﾁ 110ｺ0ｴ1 010ｱﾂ11 7Bｹ0ｾﾘ 101ﾎ0ﾊ01 ｽ101ﾈ0 ｳﾗ17D0ﾐ ｿ10ｼ8ﾂ1 01ｱ7Dﾉ0 100ｵ1ﾃ ﾅ9110ﾘ 6Fﾌ01ｶ8ﾐ0';
+const streams = [42, 55, 34, 52, 39, 61, 43, 56, 68, 47, 59, 38, 63, 48, 54, 42, 33, 58, 46].map(
+  (length, row) => glyphs.repeat(2).slice(row * 7, row * 7 + length),
+);
+const finaleMs = 950;
+const artwork = { __html: logo };
 
 /**
- * A session that the daemon prepares, such as while it creates the worktree: its name, and a
- * skeleton of the session view until the session opens. A failure shows here, with its retry.
+ * When the session appears in the list, play the finale before opening it.
+ * Leaving this view cancels the handoff so it cannot change the next selection.
  */
-export function StartingView({ start, onRetry, onDismiss }: StartingViewProps) {
+export function StartingView({ start, readyId, onOpen, onRetry, onDismiss }: StartingViewProps) {
   const failed = start.error !== null;
+  useEffect(() => {
+    if (!readyId || failed) return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      onOpen(readyId);
+      return;
+    }
+    const timer = window.setTimeout(() => onOpen(readyId), finaleMs);
+    return () => window.clearTimeout(timer);
+  }, [readyId, failed, onOpen]);
   const page = useRef<HTMLElement>(null);
   // While it starts, the view has no control, so the view itself takes the focus.
   useFocusZone(pageZone, page, () => focusFirstInOrder(page.current) || page.current?.focus());
@@ -34,12 +53,14 @@ export function StartingView({ start, onRetry, onDismiss }: StartingViewProps) {
           </span>
         </div>
       </header>
-      <div className={styles.tabs} aria-hidden="true">
-        {tabs.map((tab) => (
-          <span key={tab.id} className={styles.skeletonTab}>
-            {tab.label}
-          </span>
-        ))}
+      <div className={styles.tabBar} aria-hidden="true">
+        <div className={styles.tabs}>
+          {tabs.map((tab) => (
+            <span key={tab.id} className={styles.skeletonTab}>
+              {tab.label}
+            </span>
+          ))}
+        </div>
       </div>
       <div className={styles.content}>
         {failed ? (
@@ -55,16 +76,29 @@ export function StartingView({ start, onRetry, onDismiss }: StartingViewProps) {
             </div>
           </div>
         ) : (
-          <div className={styles.skeleton} role="status">
-            <span className={styles.skeletonCaption}>Preparing the session</span>
-            {lineWidths.map((width, line) => (
-              <span
-                key={line}
-                className={styles.skeletonLine}
-                style={{ width: `${width}%` }}
-                aria-hidden="true"
-              />
-            ))}
+          <div
+            className={styles.loading}
+            role="status"
+            data-ready={!!readyId}
+            style={{ '--finale': `${finaleMs}ms` } as CSSProperties}
+          >
+            <MatrixRain />
+            {readyId && (
+              <div className={mascot.sweep} aria-hidden="true">
+                {streams.map((stream) => (
+                  <span key={stream}>{stream}</span>
+                ))}
+              </div>
+            )}
+            <div
+              role="img"
+              aria-label="Sessionhub"
+              className={mascot.octopus}
+              dangerouslySetInnerHTML={artwork}
+            />
+            <div className={styles.caption}>
+              {readyId ? 'Session ready' : 'Preparing the session'}
+            </div>
           </div>
         )}
       </div>

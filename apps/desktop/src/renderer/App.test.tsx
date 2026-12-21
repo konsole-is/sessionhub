@@ -4097,35 +4097,65 @@ describe('App: starting a session', () => {
     await userEvent.setup().keyboard(keys);
   };
 
-  it('opens the session at once with a skeleton while the daemon prepares it', async () => {
+  it('shows the octopus while the daemon prepares the session', async () => {
     startSetup(() => new Promise(() => {}));
     await screen.findByRole('heading', { name: 'Add retries' });
     await launch();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'widgets-api' })).toBeInTheDocument();
-    expect(within(screen.getByRole('main')).getByRole('status')).toHaveTextContent(
-      'Preparing the session',
-    );
+    const status = within(screen.getByRole('main')).getByRole('status');
+    expect(status).toHaveTextContent('Preparing the session');
+    expect(within(status).getByRole('img', { name: 'Sessionhub' })).toBeVisible();
     const sidebar = within(screen.getByRole('navigation', { name: 'Sessions' }));
     const row = sidebar.getByText('widgets-api').closest('button');
     expect(row).toHaveAttribute('aria-current', 'true');
     expect(row).toHaveTextContent('Starting');
   });
 
-  it('replaces the skeleton with the session once the sessions list holds it', async () => {
+  it('finishes the logo animation before opening the new session', async () => {
     let finish = (_: Session) => {};
     const { refresh } = startSetup(() => new Promise((resolve) => (finish = resolve)));
     await screen.findByRole('heading', { name: 'Add retries' });
     await launch();
     await act(async () => finish(session({ id: 's9', title: 'widgets-api', state: 'starting' })));
     await refresh();
+    expect(await screen.findByText('Session ready')).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Terminal' })).not.toBeInTheDocument();
+    await screen.findByRole('tab', { name: 'Terminal' }, { timeout: 2000 });
+    expect(screen.queryByText('Session ready')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'widgets-api' })).toBeInTheDocument();
+    const sidebar = within(screen.getByRole('navigation', { name: 'Sessions' }));
+    expect(sidebar.getAllByText('widgets-api')).toHaveLength(1);
+  });
+
+  it('keeps the session the owner chose during the logo animation', async () => {
+    const { refresh } = startSetup(async () => session({ id: 's9', title: 'widgets-api' }));
+    await screen.findByRole('heading', { name: 'Add retries' });
+    await launch();
+    await refresh();
+    await screen.findByText('Session ready');
+    await userEvent.setup().click(screen.getByRole('button', { name: /Add retries/ }));
+    expect(screen.queryByText('Session ready')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Add retries' })).toBeInTheDocument();
+  });
+
+  it('opens the terminal without waiting for the finale with reduced motion', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(prefers-reduced-motion: reduce)',
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const { refresh } = startSetup(async () => session({ id: 's9', title: 'widgets-api' }));
+    await screen.findByRole('heading', { name: 'Add retries' });
+    await launch();
+    await refresh();
     await waitFor(() =>
       expect(screen.queryByText('Preparing the session')).not.toBeInTheDocument(),
     );
-    expect(screen.getByRole('heading', { name: 'widgets-api' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Terminal' })).toBeInTheDocument();
-    const sidebar = within(screen.getByRole('navigation', { name: 'Sessions' }));
-    expect(sidebar.getAllByText('widgets-api')).toHaveLength(1);
   });
 
   it('leaves the open session alone when the owner moved to it before the start ended', async () => {
@@ -4160,7 +4190,7 @@ describe('App: starting a session', () => {
       inMainCheckout: true,
     });
     await refresh();
-    await waitFor(() => expect(screen.getByRole('tab', { name: 'Terminal' })).toBeInTheDocument());
+    await screen.findByRole('tab', { name: 'Terminal' }, { timeout: 2000 });
   });
 
   it('keeps the main checkout after Start anyway on a Shift+Enter start', async () => {
