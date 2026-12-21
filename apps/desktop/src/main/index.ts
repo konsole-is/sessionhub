@@ -20,9 +20,10 @@ import {
   speechModelIds,
   type GitAlert,
   type ParamsOf,
+  type SessionAlert,
   type SpeechModelId,
 } from '@sessionhub/protocol';
-import { Inbox } from './inbox.ts';
+import { Inbox, noticeSource } from './inbox.ts';
 import { AlertNavigation, presentAlert } from './alerts.ts';
 import { resolvePaths, type CliCommand } from '@sessionhub/protocol/node';
 import { channels } from '../shared/bridge.ts';
@@ -184,10 +185,10 @@ const inboxNavigation = new AlertNavigation();
 /** Shown notifications, kept so that a click still reaches its handler. */
 const notifications = new Set<Notification>();
 
-/** Shows a review alert of the daemon as a desktop notification, as the settings say. */
+/** The bell keeps the alert even when the focused window suppresses the popup. */
 async function showAlert(
   connection: DaemonConnection,
-  alert: GitAlert,
+  alert: GitAlert | SessionAlert,
   inbox: Inbox,
 ): Promise<void> {
   const id = inbox.receive(alert);
@@ -218,7 +219,7 @@ async function showAlert(
     open: (shown) => {
       const target = showMain().webContents;
       alertNavigation.open(target.id, () => {
-        target.send(channels.alertOpen, { ...shown, kind: 'git' }, id);
+        target.send(channels.alertOpen, noticeSource(shown), id);
       });
     },
   });
@@ -481,7 +482,8 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
     connection.on('state', (state) => broadcast(channels.connection, state));
     connection.on('notification', (name, params) => {
       broadcast(channels.notification, name, params);
-      if (name === 'git.alert') void showAlert(connection, params as GitAlert, inbox);
+      if (name === 'git.alert' || name === 'session.alert')
+        void showAlert(connection, params as GitAlert | SessionAlert, inbox);
     });
     connection.connect();
     showMain();

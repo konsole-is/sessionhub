@@ -9,7 +9,9 @@ import type {
   SpeechModelId,
 } from '@sessionhub/protocol';
 
-export type NoticeSource = { kind: 'git' } & Pick<GitAlert, 'sessionId' | 'key' | 'entry'>;
+export type NoticeSource =
+  | ({ kind: 'git' } & Pick<GitAlert, 'sessionId' | 'key' | 'entry'>)
+  | { kind: 'session'; sessionId: string };
 
 export interface Notice {
   id: string;

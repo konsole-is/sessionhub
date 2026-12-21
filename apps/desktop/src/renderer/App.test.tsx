@@ -2076,8 +2076,44 @@ describe('App push to talk', () => {
   });
 });
 
-describe('App review alerts', () => {
+describe('App alerts', () => {
   beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+
+  it('opens the question in its session overview and marks the alert read', async () => {
+    const waiting = session({
+      id: 's2',
+      title: 'Fix login',
+      state: 'needs_you',
+      attentionKind: 'question',
+      attention: 'Which branch?',
+    });
+    const { alerts } = setup([session({ id: 's1' }), waiting], {
+      'overview.get': () => overviewOf({ session: waiting }),
+    });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    act(() => alerts.open({ kind: 'session', sessionId: 's2' }, 'question'));
+    expect(await screen.findByRole('region', { name: 'Needs you' })).toHaveTextContent(
+      'Which branch?',
+    );
+    expect(screen.getByRole('heading', { name: 'Fix login' })).toBeVisible();
+    expect(alerts.mark).toHaveBeenCalledWith(['question'], true);
+    const prompt = screen.getByRole('region', { name: 'Needs you' });
+    prompt.scrollIntoView = vi.fn();
+    act(() => alerts.open({ kind: 'session', sessionId: 's2' }, 'question'));
+    await waitFor(() => expect(prompt.scrollIntoView).toHaveBeenCalled());
+  });
+
+  it('leaves a session alert unread when the overview fails to load', async () => {
+    const pending = Promise.withResolvers<Overview>();
+    const { alerts } = setup([session({ id: 's1' })], {
+      'overview.get': () => pending.promise,
+    });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    act(() => alerts.open({ kind: 'session', sessionId: 's1' }, 'question'));
+    await act(async () => pending.reject(new Error('Cannot load overview')));
+    await screen.findByText('Cannot load overview');
+    expect(alerts.mark).not.toHaveBeenCalled();
+  });
 
   it('tells the main process which session it shows', async () => {
     const { alerts } = setup([session({ id: 's1' }), session({ id: 's2', title: 'Fix login' })]);
@@ -3548,6 +3584,11 @@ describe('App requests of the agent', () => {
 describe('App phase links', () => {
   beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
 
+  const overviewLink = async (name: string | RegExp) => {
+    const heading = await screen.findByRole('heading', { name: 'Phases' });
+    return within(heading.closest('section')!).findByRole('link', { name });
+  };
+
   const withLinks = (links: NonNullable<Overview['status']>['phases'][number]['links']) =>
     overviewOf({
       status: {
@@ -3574,7 +3615,7 @@ describe('App phase links', () => {
       });
       const user = userEvent.setup();
       await user.click(await screen.findByRole('tab', { name: 'Overview' }));
-      await user.click(await screen.findByRole('link', { name: 'backoff.go' }));
+      await user.click(await overviewLink('backoff.go'));
       expect(screen.getByRole('tab', { name: /Changes/ })).toHaveAttribute('aria-selected', 'true');
       await waitFor(() =>
         expect(
@@ -3805,7 +3846,7 @@ describe('App phase links', () => {
     });
     const user = userEvent.setup();
     await user.click(await screen.findByRole('tab', { name: 'Overview' }));
-    await user.click(await screen.findByRole('link', { name: pr.title }));
+    await user.click(await overviewLink(pr.title));
     await user.click(await screen.findByRole('button', { name: 'Issues' }));
     await user.click(screen.getByRole('link', { name: /Issue #8/ }));
     await screen.findByRole('heading', { name: /#8/ });
@@ -3850,16 +3891,14 @@ describe('App phase links', () => {
     });
     const user = userEvent.setup();
     await user.click(await screen.findByRole('tab', { name: 'Overview' }));
-    const side = () =>
-      screen
-        .getByRole('link', { name: pr.title })
-        .closest<HTMLElement>('[data-session-side] > section')!;
+    const side = () => document.querySelector<HTMLElement>('[data-session-side] > section')!;
+    const sideLink = () => within(side()).getByRole('link', { name: pr.title });
     side().scrollTop = 123;
-    await user.click(await screen.findByRole('link', { name: pr.title }));
+    await user.click(sideLink());
     await screen.findByRole('tab', { name: /Repositories/, selected: true });
     press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
     await screen.findByRole('tab', { name: /Phases/, selected: true });
-    await waitFor(() => expect(screen.getByRole('link', { name: pr.title })).toHaveFocus());
+    await waitFor(() => expect(sideLink()).toHaveFocus());
     expect(side().scrollTop).toBe(123);
     expect(screen.getByRole('tab', { name: 'Overview', selected: true })).toBeInTheDocument();
   });
@@ -3886,12 +3925,12 @@ describe('App phase links', () => {
     });
     const user = userEvent.setup();
     await user.click(await screen.findByRole('tab', { name: 'Overview' }));
-    (await screen.findByRole('link', { name: /#7$/ })).focus();
+    (await overviewLink(/#7$/)).focus();
     press({ code: 'Comma', key: ',', ctrlKey: true });
     await screen.findByRole('heading', { name: 'Settings' });
     client.removeQueries({ queryKey: ['overview', 's1'] });
     press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
-    const link = await screen.findByRole('link', { name: /#7$/ });
+    const link = await overviewLink(/#7$/);
     await waitFor(() => expect(link).toHaveFocus());
   });
 
@@ -3906,7 +3945,7 @@ describe('App phase links', () => {
     });
     const user = userEvent.setup();
     await user.click(await screen.findByRole('tab', { name: 'Overview' }));
-    const link = await screen.findByRole('link', { name: /#7$/ });
+    const link = await overviewLink(/#7$/);
     document.querySelector<HTMLElement>('[data-main-scroller]')!.scrollTop = 90;
     await user.click(link);
     await screen.findByRole('heading', { name: /Retry restores/ });
@@ -3917,7 +3956,7 @@ describe('App phase links', () => {
     fireEvent.keyDown(window, { ...back, repeat: true });
     expect(screen.getByRole('tab', { name: 'Git' })).toHaveAttribute('aria-selected', 'true');
     press(back);
-    const restored = await screen.findByRole('link', { name: /#7$/ });
+    const restored = await overviewLink(/#7$/);
     await waitFor(() => expect(restored).toHaveFocus());
     expect(document.querySelector('[data-main-scroller]')!.scrollTop).toBe(90);
     press(back);
@@ -3933,14 +3972,26 @@ describe('App phase links', () => {
     });
     const user = userEvent.setup();
     await user.click(await screen.findByRole('tab', { name: 'Overview' }));
-    await user.click(await screen.findByRole('link', { name: /#7$/ }));
+    await user.click(await overviewLink(/#7$/));
     expect(screen.getByRole('tab', { name: 'Git' })).toHaveAttribute('aria-selected', 'true');
     expect(await screen.findByRole('heading', { name: /Retry restores/ })).toBeInTheDocument();
   });
 });
 
 describe('App side column of the terminal', () => {
-  beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+  beforeEach(() => {
+    localStorage.setItem('sessionhub.lastSession', 's1');
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+  });
 
   const withPhasesAndShell = () =>
     setup([session({ state: 'idle' })], {
@@ -3981,18 +4032,17 @@ describe('App side column of the terminal', () => {
     expect(screen.getByRole('region', { name: 'Shell' })).toBeVisible();
   });
 
-  it('cycles the panel in Overview without leaving it', async () => {
+  it('keeps phases in Overview when the side panel switches from Shells to Phases', async () => {
     withPhasesAndShell();
     await screen.findByRole('tab', { name: /^Shells 1$/ });
     await userEvent.click(screen.getByRole('tab', { name: 'Overview' }));
+    const phases = await screen.findByRole('region', { name: 'Phases' });
+    expect(within(phases).getByText('Build the column')).toBeVisible();
     switchSide();
-    await waitFor(() =>
-      expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute(
-        'aria-selected',
-        'true',
-      ),
-    );
-    expect(await screen.findByRole('region', { name: 'Phases' })).toBeVisible();
+    await screen.findByRole('tab', { name: 'Phases', selected: true });
+    expect(screen.getByRole('tab', { name: 'Overview', selected: true })).toBeVisible();
+    expect(within(phases).getByText('Build the column')).toBeVisible();
+    expect(screen.getAllByRole('region', { name: 'Phases' })).toHaveLength(2);
   });
 
   it('focuses the phases column with Shift Right when its phases have no controls', async () => {

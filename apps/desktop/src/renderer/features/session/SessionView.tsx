@@ -54,6 +54,7 @@ interface SessionViewProps {
   onFocusHandled: () => void;
   /** An entry for the Git tab to open. */
   gitTarget?: GitTarget | null;
+  onOverviewResult?: ((loaded: boolean) => void) | undefined;
   onShowSession: (sessionId: string) => void;
   /** Opens the Changes tab at the review threads of `prUrl`, or at one of them. */
   onOpenThreads: (prUrl: string, hostThreadId?: string) => void;
@@ -91,6 +92,7 @@ export function SessionView({
   focus,
   onFocusHandled,
   gitTarget = null,
+  onOverviewResult,
   onShowSession,
   onOpenThreads,
   onOpenGitItem,
@@ -222,7 +224,13 @@ export function SessionView({
             minimized={minimized}
             onMinimized={onMinimized}
             {...(tab === 'overview'
-              ? { overviewPanel: { onShowSession, onShowTerminal: () => onTab('terminal') } }
+              ? {
+                  overviewPanel: {
+                    onShowSession,
+                    onShowTerminal: () => onTab('terminal'),
+                    onResult: onOverviewResult,
+                  },
+                }
               : {})}
             onOpenThreads={onOpenThreads}
             {...(promptsOpen !== undefined ? { promptsOpen } : {})}

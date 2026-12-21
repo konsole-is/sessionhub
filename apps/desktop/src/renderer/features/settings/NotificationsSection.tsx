@@ -26,11 +26,11 @@ export function NotificationsSection({ config, save, errors }: SectionProps) {
     <>
       <SettingsGroup
         id="desktop-notifications"
-        description={`${
+        description={`Sessions notify you when they need input. ${
           config.reviews.autoFix
-            ? 'With auto-fix on, only a question of a session notifies.'
-            : 'Each new entry that waits for you notifies once.'
-        } No notification shows while sessionhub is closed; the entries still wait.`}
+            ? 'With auto-fix on, Git alerts only cover questions.'
+            : 'Git also alerts you once per new entry that needs your attention.'
+        } Notifications pause while sessionhub is closed.`}
       >
         <CheckSetting
           label="Show desktop notifications"

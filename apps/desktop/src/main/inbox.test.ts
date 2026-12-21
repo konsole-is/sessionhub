@@ -12,6 +12,19 @@ const alert = {
   entry: { kind: 'thread' as const, id: 'reply', threadId: 'thread' },
 };
 
+it('keeps a session prompt alongside Git alerts after restart', ({ onTestFinished }) => {
+  const folder = mkdtempSync(join(tmpdir(), 'inbox-'));
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  const file = join(folder, 'notifications.json');
+  const inbox = new Inbox(file, () => {});
+  inbox.receive(alert);
+  const id = inbox.receive({ sessionId: 's', title: 'Search', body: 'Which branch?' });
+  expect(new Inbox(file, () => {}).list()).toMatchObject([
+    { id, read: false, body: 'Which branch?', source: { kind: 'session', sessionId: 's' } },
+    { source: { kind: 'git' } },
+  ]);
+});
+
 it('keeps separate alerts for the same thread and marks only the requested ones across restarts', ({
   onTestFinished,
 }) => {
