@@ -12,7 +12,7 @@ import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../n
 import { lastHostText } from '../review/review-service.ts';
 import { makePrivateDir } from '../private-dir.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
-import { createdItem, findClaudeArtifacts } from './artifact-links.ts';
+import { createdItems, findClaudeArtifacts } from './artifact-links.ts';
 import { codexReviewsItself, transcriptEntries } from './transcript.ts';
 import type { AgentInbox } from './agent-inbox.ts';
 import type { InboxFields } from './inbox-of.ts';
@@ -1127,15 +1127,13 @@ export class ClaudeAdapter {
    */
   private collectArtifacts(session: SessionRecord, payload: Payload, replayedAt?: number): void {
     this.turns?.noteTool(session.id, payload.tool_name, payload.tool_input);
-    const links = findClaudeArtifacts([payload.tool_response, payload.tool_input]);
-    const opened = createdItem(payload.tool_name, payload.tool_input, payload.tool_response);
-    // The pull request of a review session is never the session's own work.
-    if (opened && (opened.kind !== 'pr' || !isReviewSession(this.store, session.id))) {
-      links.unshift(opened);
-      if (opened.kind === 'pr') this.turns?.notePullRequest(session.id, opened.url);
-    }
+    const links = createdItems(payload.tool_name, payload.tool_input, payload.tool_response);
+    links.push(...findClaudeArtifacts([payload.tool_response, payload.tool_input]));
     let addedPullRequest = false;
     for (const link of links) {
+      // The pull request of a review session is never the session's own work.
+      if (link.kind === 'pr' && isReviewSession(this.store, session.id)) continue;
+      if (link.kind === 'pr') this.turns?.notePullRequest(session.id, link.url);
       const { created } = this.store.addArtifact(session.id, {
         kind: link.kind,
         title: link.title,

@@ -76,60 +76,96 @@ function postedItem(segment: string): ItemKind | null {
   return endpoint === 'pulls' ? 'pr' : 'issue';
 }
 
-function shellUrl(command: string, response: unknown): string | null {
-  const segments = command.split(/\|\||&&|[;|\n]/).filter((segment) => segment.trim());
-  for (const [index, segment] of segments.entries()) {
-    const posted = postedItem(segment);
-    const create = segment.match(/^\s*(?:\w+=\S*\s+)*gh\s+(pr|issue)\s+create\b/)?.[1];
-    // Hooks give us one output for the whole command. A previous query can print
-    // a valid issue URL even when creation fails.
-    if (
-      (posted === 'issue' || create === 'issue') &&
-      segments.slice(0, index).some((part) => !/^\s*cd\s+/.test(part))
-    )
-      return null;
-    if (posted) return createdUrlIn(response, posted);
-    if (!create) continue;
-    const stdout = (response as { stdout?: unknown } | null)?.stdout;
-    const text = typeof stdout === 'string' ? stdout : flattenToText(response);
-    // gh prints the new URL on its own line.
-    const lines = text.split('\n').map((line) => line.trim());
-    if (create === 'issue') {
-      const urls = lines.filter((line) => bareLink(line, 'issue'));
-      return urls.length === 1 ? urls[0]! : null;
-    }
-    const bare = index === 0 && lines.find((line) => bareLink(line, 'pr'));
-    if (bare) return bare;
-    const urls = new Set(pullRequestUrlsIn(text));
-    return urls.size === 1 ? [...urls][0]! : null;
-  }
-  return null;
+function shellSegments(command: string): string[] {
+  return command
+    .replace(/<<-?[ \t]*['"]?(\w+)['"]?([^\n]*)\n[\s\S]*?^\t*\1[ \t]*$/gm, '$2')
+    .replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, (value) => value.replace(/[;|&\n]/g, ' '))
+    .split(/\|\||&&|[;|\n]/)
+    .map((segment) => segment.trim())
+    .filter(Boolean);
 }
 
-/** The item a GitHub creation call opened, or null when the result does not identify one. */
-export function createdItem(
+const createPr = /^(?:\w+=\S*\s+)*gh\s+pr\s+create\b/;
+const createIssue = /^(?:\w+=\S*\s+)*gh\s+issue\s+create\b/;
+
+function shellPullRequest(segments: string[], text: string, response: unknown): string | null {
+  const index = segments.findIndex((segment) => createPr.test(segment));
+  if (index === -1)
+    return segments.some((segment) => postedItem(segment) === 'pr')
+      ? createdUrlIn(response, 'pr')
+      : null;
+  // gh prints the new URL on its own line.
+  const bare =
+    index === 0 &&
+    text
+      .split('\n')
+      .map((line) => line.trim())
+      .find((line) => bareLink(line, 'pr'));
+  if (bare) return bare;
+  const urls = new Set(pullRequestUrlsIn(text));
+  return urls.size === 1 ? [...urls][0]! : null;
+}
+
+function shellIssue(segments: string[], text: string, response: unknown): string | null {
+  // Hooks give us one output for the whole command. A query can print a valid
+  // issue URL even when creation fails.
+  const commands = segments.filter(
+    (segment) => !/^(?:cd\s+|set\s+-|cat\s*>)/.test(segment) && !createPr.test(segment),
+  );
+  const [first, filter] = commands;
+  if (!first || commands.length > 2) return null;
+  if (createIssue.test(first)) {
+    if (filter) return null;
+    const urls = text
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => bareLink(line, 'issue'));
+    return urls.length === 1 ? urls[0]! : null;
+  }
+  if (postedItem(first) !== 'issue') return null;
+  if (filter && !/^jq\s+(?:-r\s+)?['"]?\.html_url['"]?$/.test(filter)) return null;
+  if (
+    /\s(?:--template|-t|--jq|-q)\b/.test(first) &&
+    !/\s(?:--jq|-q)[=\s]+['"]?\.html_url['"]?(?:\s|$)/.test(first)
+  )
+    return null;
+  return createdUrlIn(response, 'issue');
+}
+
+/** Items opened by the call, excluding results we cannot attribute to creation. */
+export function createdItems(
   tool: string | undefined,
   input: unknown,
   response: unknown,
-): FoundLink | null {
+): FoundLink[] {
   const args = input as { command?: unknown; cmd?: unknown; method?: unknown } | null;
-  const result = response as { exit_code?: unknown; output?: unknown; isError?: unknown } | null;
+  const result = response as {
+    exit_code?: unknown;
+    output?: unknown;
+    stdout?: unknown;
+    isError?: unknown;
+  } | null;
   if (result?.isError || (typeof result?.exit_code === 'number' && result.exit_code !== 0))
-    return null;
-  let url: string | null = null;
-  if (tool === 'Bash' && typeof args?.command === 'string') {
-    url = shellUrl(args.command, response);
-  } else if (tool === 'exec_command' && typeof args?.cmd === 'string') {
-    url = shellUrl(args.cmd, result?.output ?? response);
+    return [];
+  const command = tool === 'Bash' ? args?.command : tool === 'exec_command' ? args?.cmd : undefined;
+  const urls: (string | null)[] = [];
+  if (typeof command === 'string') {
+    if (!/\bgh\s+(?:api|pr|issue)\b/.test(command)) return [];
+    const segments = shellSegments(command);
+    const output = result?.output ?? response;
+    const text = typeof result?.stdout === 'string' ? result.stdout : flattenToText(output);
+    urls.push(shellPullRequest(segments, text, output), shellIssue(segments, text, output));
   } else if (/^mcp__.+__create_pull_request$/.test(tool ?? '')) {
-    url = createdUrlIn(response, 'pr');
+    urls.push(createdUrlIn(response, 'pr'));
   } else if (
     /^mcp__.+__(?:github[_.])?create_issue$/.test(tool ?? '') ||
     (/^mcp__.+__issue_write$/.test(tool ?? '') && args?.method === 'create')
   ) {
-    url = createdUrlIn(response, 'issue');
+    urls.push(createdUrlIn(response, 'issue'));
   }
-  if (!url) return null;
-  const ref = parseItemLink(url);
-  return ref?.kind ? { kind: ref.kind, url, title: `${ref.repo} #${ref.number}` } : null;
+  return urls.flatMap((url) => {
+    if (!url) return [];
+    const ref = parseItemLink(url);
+    return ref?.kind ? [{ kind: ref.kind, url, title: `${ref.repo} #${ref.number}` }] : [];
+  });
 }

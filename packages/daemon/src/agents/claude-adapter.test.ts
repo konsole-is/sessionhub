@@ -1245,6 +1245,35 @@ describe('ClaudeAdapter', () => {
       bash('cd app && gh issue create --title Fix', issue(2));
       expect(tracked()).toEqual([issue(2)]);
     });
+
+    it('keeps both items when the same command opens an issue and a pull request', () => {
+      const { bash, tracked } = session();
+      const pr = 'https://github.com/acme/app/pull/42';
+      bash('gh issue create -t bug -b x && gh pr create --fill', `${issue(1)}\n${pr}\n`);
+      expect(tracked().sort()).toEqual([issue(1), pr]);
+    });
+
+    it('ignores a URL printed by a fallback query after a failed creation', () => {
+      const { bash, tracked } = session();
+      bash('gh issue create -t bug -b x || gh issue view 1 --json url -q .url', issue(1));
+      expect(tracked()).toEqual([]);
+    });
+
+    it('recognizes creation after shell setup and writing a body file', () => {
+      const { bash, tracked } = session();
+      bash('set -e; gh issue create -t Fix -b "one; two"', issue(1));
+      bash("cat > body.md <<'END'\nFix the app\nEND\ngh issue create -t Fix -F body.md", issue(2));
+      expect(tracked()).toEqual([issue(1), issue(2)]);
+    });
+
+    it('does not mistake an issue body selected by a filter for the creation URL', () => {
+      const { bash, tracked } = session();
+      const post = `gh api repos/acme/app/issues -f title=Fix -f body=${issue(1)}`;
+      bash(`${post} --jq .body`, issue(1));
+      bash(`${post} | jq -r .body`, issue(1));
+      bash(`${post} | jq -r .html_url`, issue(2));
+      expect(tracked()).toEqual([issue(2)]);
+    });
   });
 
   it('does not add a pull request as an artifact of a review session', () => {
