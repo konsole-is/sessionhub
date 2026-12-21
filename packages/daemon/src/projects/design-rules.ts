@@ -559,7 +559,8 @@ export function applyDesignCommand(
     );
     checkPrior(design, proposal, correction);
     const { before, after, alerts } = preview(view, design, proposal, actor, id);
-    if (isDeepStrictEqual(before, after)) invalid('Propose at least one edit.');
+    const submitted = { ...after, links: reviewLinks(design, after.steps, proposal) };
+    if (isDeepStrictEqual(before, submitted)) invalid('Propose at least one edit.');
     return save({
       id,
       kind: correction ? 'correction' : 'decision',

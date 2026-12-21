@@ -167,13 +167,17 @@ export class ProjectMirror {
     if (!file) throw new RpcError('Unknown file version', 'not_found');
     const bytes = await this.files.read(projectId, file);
     if (!this.store.project(projectId)) throw new RpcError('Project was deleted', 'not_found');
-    if (file.size <= 512000 && isUtf8(bytes) && !bytes.includes(0))
-      return { content: bytes.toString('utf8') };
+    const binary = bytes.includes(0) || !isUtf8(bytes);
+    const limit = 512_000;
+    if (!binary && bytes.length <= limit * 3) {
+      const content = bytes.toString('utf8');
+      if (content.length <= limit) return { content };
+    }
     return this.queue(projectId, async () => {
       if (!this.store.project(projectId)) throw new RpcError('Project was deleted', 'not_found');
       const path = await this.files.restoreReference(projectId, file, bytes);
       if (!this.store.project(projectId)) throw new RpcError('Project was deleted', 'not_found');
-      return { path, reason: file.size > 512000 ? ('large' as const) : ('binary' as const) };
+      return { path, reason: binary ? ('binary' as const) : ('large' as const) };
     });
   }
 

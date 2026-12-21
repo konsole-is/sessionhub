@@ -110,11 +110,16 @@ describe('ProjectService', () => {
     const file = await local.share({ projectId, path }, null);
     writeFileSync(path, 'x'.repeat(512001));
     await local.share({ projectId, path, fileId: file.id, expectedVersion: 1 }, null);
+    const text = '緑'.repeat(200000);
+    writeFileSync(path, text);
+    await local.share({ projectId, path, fileId: file.id, expectedVersion: 2 }, null);
     rmSync(path);
     const saved = await local.readFile({ projectId, fileId: file.id, version: 1 });
     const large = await local.readFile({ projectId, fileId: file.id, version: 2 });
     expect(saved).toMatchObject({ reason: 'binary' });
     expect(large).toMatchObject({ reason: 'large' });
+    const preview = await local.readFile({ projectId, fileId: file.id, version: 3 });
+    expect('content' in preview && preview.content === text).toBe(true);
     if ('path' in saved && 'path' in large) {
       expect(readFileSync(saved.path)).toEqual(bytes);
       expect(readFileSync(large.path)).toHaveLength(512001);

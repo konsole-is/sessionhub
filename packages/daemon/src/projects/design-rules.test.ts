@@ -832,15 +832,23 @@ it('rejects a section edit that leaves the published text and scope unchanged', 
   ).toThrow(RpcError);
 });
 
-it('refuses a decision when the plan edits leave the review unchanged', () => {
-  expect(() =>
-    pending({
-      global: true,
-      sections: [],
-      plan: [{ kind: 'summary', text: view.project.summary }],
-    }),
-  ).toThrow(/at least one edit/);
-});
+it.each([
+  { kind: 'summary', text: view.project.summary },
+  { kind: 'rename', stepId: '2', title: 'Guide' },
+  { kind: 'assign', stepId: '2', sessionId: 'guide' },
+  { kind: 'move', stepId: '2', after: '2' },
+] as const)(
+  'refuses a decision when the plan edits leave the review unchanged for $kind',
+  (edit) => {
+    expect(() =>
+      pending({
+        global: true,
+        sections: [],
+        plan: [edit],
+      }),
+    ).toThrow(/at least one edit/);
+  },
+);
 
 it('comments may point to a changed phase but not an unrelated step in the same snapshot', () => {
   const { design, apiId } = published();
