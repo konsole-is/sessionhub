@@ -38,6 +38,8 @@ Round two addressed stale dependencies, discussion restart, returning from a fil
 
 Round three reviewed `80c42d0a`. The owner approved continuing until clean. The daemon and desktop now resolve the current decision together regardless of proposal order. Focused changes include summary edits and point to later updates. Retried questions wait for the agent to start and quoted mentions stay quiet even with contractions. No declines.
 
+Round four reviewed `b182c497`. Five fixes cover stale links to replaced decisions, plan-only replacements, summary delivery without an explicit global flag, mentions inside multiline quotes or code, and missing references during a directory rebuild. No declines.
+
 ## Pending snapshot
 
 The branch includes main through `c66d8ca0` (#334). The project views now render Markdown changes, reuse session phase controls and link filtered Git results to their sessions. #333 was open at the start of review.

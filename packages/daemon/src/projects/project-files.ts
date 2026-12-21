@@ -274,6 +274,14 @@ export class ProjectFiles {
         this.verified.set(projectId, verified);
         let failure: unknown;
         await inExport(join(current, 'references'), async (refs) => {
+          if (verified.size && design.files.length > FILES_PER_PASS) {
+            const entries = await readdir(refs, { withFileTypes: true });
+            const present = new Set(
+              entries.filter((item) => item.isFile()).map((item) => item.name),
+            );
+            for (const file of design.files)
+              if (!present.has(reference(file))) verified.delete(blob(file));
+          }
           for (const file of this.batch(projectId, design.files)) {
             const path = join(refs, reference(file));
             try {

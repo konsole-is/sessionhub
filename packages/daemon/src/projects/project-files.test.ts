@@ -283,6 +283,17 @@ describe('ProjectFiles', () => {
     await files.sync('p', view, design);
     expect(readdirSync(refs)).toHaveLength(40);
     expect(indexed()).toHaveLength(40);
+    chmodSync(current, 0o700);
+    chmodSync(refs, 0o700);
+    rmSync(refs, { recursive: true, force: true });
+    await files.sync('p', view, design);
+    expect(indexed()).toEqual(
+      readdirSync(refs)
+        .map((name) => 'references/' + name)
+        .sort(),
+    );
+    await files.sync('p', view, design);
+    expect(indexed()).toHaveLength(40);
   });
 
   it('leaves no staging files after a failed export and recovers on retry', async () => {

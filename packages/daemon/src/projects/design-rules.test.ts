@@ -662,6 +662,45 @@ it('follows decisions accepted out of proposal order for a step without a sectio
   expect(reader.decision('001').status).toBe('accepted');
 });
 
+it('sends summary edits to every session by default without exposing unrelated sections', () => {
+  const { design } = pending({ plan: [{ kind: 'summary', text: 'Operator and guide' }] });
+  const { alerts } = applyDesignCommand(view, design, accept, owner);
+  expect(alerts.planning).toMatchObject({
+    summary: { before: 'Operator', after: 'Operator and guide' },
+    sections: [],
+  });
+  expect(alerts.guide?.sections).toHaveLength(1);
+});
+
+it('alerts a broad dependant when a plan-only choice is replaced', () => {
+  const { design, proposal } = pending({
+    sections: [],
+    plan: [{ kind: 'rename', stepId: '3', title: 'Test policy' }],
+  });
+  const first = applyDesignCommand(view, design, accept, owner).design;
+  const update = applyDesignCommand(
+    view,
+    first,
+    {
+      kind: 'propose',
+      proposal: {
+        ...proposal,
+        replaces: '001',
+        plan: [{ kind: 'rename', stepId: '1', title: 'Verify defaults' }],
+      },
+    },
+    author,
+  );
+  const result = applyDesignCommand(view, update.design, { ...accept, decisionId: '002' }, owner);
+  expect(result.alerts.upgrade).toMatchObject({
+    decisionId: '002',
+    replaces: '001',
+    stepIds: ['3'],
+    sections: [],
+  });
+  expect(result.alerts.guide).toBeUndefined();
+});
+
 it('sends the reviewed summary to every affected session including those without steps', () => {
   const { design } = pending({
     global: true,
@@ -704,6 +743,55 @@ it('warns broad dependants of a replacement chain even when the intermediate dec
 });
 
 describe('reviewing plan dependencies', () => {
+  it.each(['step', 'phase'])(
+    'requires fresh review if a proposed %s link now points to a replaced decision',
+    (target) => {
+      const { design, proposal } = pending();
+      const first = applyDesignCommand(view, design, accept, owner).design;
+      const dependency = { ...links(), decisionIds: ['001'] };
+      const phases = structuredClone(first.phases);
+      phases[1]!.links = dependency;
+      const linkProposal = {
+        ...proposal,
+        sections: [],
+        ...(target === 'phase'
+          ? { phases }
+          : { links: [{ stepId: '3', reason: 'Test this policy', links: dependency }] }),
+      };
+      const draft = applyDesignCommand(
+        view,
+        first,
+        { kind: 'propose', proposal: linkProposal },
+        author,
+      );
+      const replacement = applyDesignCommand(
+        view,
+        draft.design,
+        {
+          kind: 'propose',
+          proposal: {
+            ...proposal,
+            replaces: '001',
+            sections: proposal.sections.map((s) => ({ ...s, baseRevision: 2, body: 'Paused' })),
+          },
+        },
+        author,
+      );
+      const updated = applyDesignCommand(
+        view,
+        replacement.design,
+        { ...accept, decisionId: '003' },
+        owner,
+      ).design;
+      expect(() =>
+        applyDesignCommand(view, updated, { ...accept, decisionId: '002' }, owner),
+      ).toThrow(expect.objectContaining({ code: 'stale' }));
+      expect(() =>
+        applyDesignCommand(view, updated, { kind: 'propose', proposal: linkProposal }, author),
+      ).toThrow(/001/);
+    },
+  );
+
   it.each<ReviewProposal['plan'][number]>([
     { kind: 'add', title: 'Validate', sessionId: 'guide', after: null },
     { kind: 'move', stepId: '3', after: null },

@@ -94,16 +94,20 @@ export function focusedChanges(
           previous?.title !== phase?.title ||
           !isDeepStrictEqual(previous?.links, phase?.links));
       const direct = decisionId && (touched.has(id) || phaseChanged);
-      const relevant = edits.filter((edit) => {
-        if (proposal.global || edit.before?.global || edit.after.global) return true;
-        return [was, now].some((entry) => {
-          if (!entry) return false;
-          const { sectionIds, decisionIds } = entry.link.links;
-          if (sectionIds.includes(edit.after.id)) return true;
-          return !sectionIds.length && decisionIds.some((id) => related.has(id));
-        });
-      });
-      if (!direct && !relevant.length && !proposal.global) continue;
+      const dependencies = [was, now].flatMap((entry) => (entry ? [entry.link.links] : []));
+      const broad = dependencies.some(
+        ({ sectionIds, decisionIds }) =>
+          !sectionIds.length && decisionIds.some((id) => related.has(id)),
+      );
+      const relevant = edits.filter(
+        (edit) =>
+          broad ||
+          proposal.global ||
+          edit.before?.global ||
+          edit.after.global ||
+          dependencies.some((links) => links.sectionIds.includes(edit.after.id)),
+      );
+      if (!direct && !broad && !relevant.length && !proposal.global) continue;
       for (const edit of relevant) matches.add(edit);
       alert.stepIds.push(id);
       alert.links.push((now ?? was)!.link);
@@ -118,7 +122,8 @@ export function focusedChanges(
         (alert.phases ??= []).push(phase);
     }
     alert.sections = edits.filter((edit) => matches.has(edit));
-    if (alert.stepIds.length || matches.size || proposal.global) alerts.set(session, alert);
+    if (alert.stepIds.length || matches.size || proposal.global || (decisionId && alert.summary))
+      alerts.set(session, alert);
   }
   return Object.fromEntries(alerts);
 }

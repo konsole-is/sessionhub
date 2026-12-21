@@ -5,6 +5,7 @@ import type { SessionService } from '../sessions/session-service.ts';
 import type { Store } from '../store/store.ts';
 
 export function asksAgent(text: string) {
+  const prose: string[] = [];
   let fence = '';
   for (const line of text.split('\n')) {
     if (/^\s*>/.test(line)) continue;
@@ -14,19 +15,16 @@ export function asksAgent(text: string) {
       else if (marker.startsWith(fence)) fence = '';
       continue;
     }
-    if (
-      !fence &&
-      !/^ {4}/.test(line) &&
-      /(?:^|\s)@agent(?=\s|[,.!?;:]|$)/i.test(
-        line.replace(
-          /`[^`]*`|"[^"\n]*"|“[^”]*”|‘.*?’(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])'.*?'(?![\p{L}\p{N}])/gu,
-          ' ',
-        ),
-      )
-    )
-      return true;
+    if (!fence && !/^(?: {4}| {0,3}\t)/.test(line)) prose.push(line);
   }
-  return false;
+  const unquoted = prose
+    .join('\n')
+    .replace(/(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/gs, ' ')
+    .replace(
+      /"[^"]*"|“[^”]*”|‘.*?’(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])'.*?'(?![\p{L}\p{N}])/gsu,
+      ' ',
+    );
+  return /(?:^|\s)@agent(?=\s|[,.!?;:]|$)/i.test(unquoted);
 }
 
 export class DiscussionAgent {

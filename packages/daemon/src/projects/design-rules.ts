@@ -5,6 +5,7 @@ import {
   type DecisionComment,
   type DecisionRevision,
   type DesignCommand,
+  type DesignLinks,
   type DesignSection,
   type FocusedChange,
   type ProjectDecision,
@@ -239,19 +240,38 @@ function publish(
   return { design: next, changes, alerts };
 }
 
-function linkedRevisions(design: ProjectDesign, after: ReviewSnapshot): Record<string, number> {
+function reviewedDependencies(
+  design: ProjectDesign,
+  before: ReviewSnapshot,
+  after: ReviewSnapshot,
+): Record<string, number> {
   const added = new Set<string>();
-  const priorLinks = new Map(design.links.map((link) => [link.stepId, link.links]));
-  for (const { stepId, links } of after.links) {
-    const previous = priorLinks.get(stepId);
+  const replaced = new Map(
+    design.decisions
+      .filter((d) => d.status === 'accepted' && d.proposal.replaces)
+      .map((d) => [d.proposal.replaces, d.id]),
+  );
+  function collect(links: DesignLinks, previous?: DesignLinks) {
     for (const id of links.sectionIds) if (!previous?.sectionIds.includes(id)) added.add(id);
+    for (const id of links.decisionIds) {
+      if (previous?.decisionIds.includes(id)) continue;
+      const successor = replaced.get(id);
+      if (successor)
+        throw new RpcError(
+          `Decision ${id} was replaced by ${successor}. Review the new dependency.`,
+          'stale',
+        );
+    }
+  }
+  const priorLinks = new Map(before.links.map((link) => [link.stepId, link.links]));
+  for (const { stepId, links } of after.links) {
+    collect(links, priorLinks.get(stepId));
   }
   for (const phase of after.phases) {
-    const previous = design.phases.find((p) => p.id === phase.id);
+    const previous = before.phases.find((p) => p.id === phase.id);
     const members = new Set(previous?.stepIds);
     const gainedStep = phase.stepIds.some((id) => !members.has(id));
-    for (const id of phase.links.sectionIds)
-      if (gainedStep || !previous?.links.sectionIds.includes(id)) added.add(id);
+    collect(phase.links, gainedStep ? undefined : previous?.links);
   }
   return Object.fromEntries(
     design.sections
@@ -262,8 +282,9 @@ function linkedRevisions(design: ProjectDesign, after: ReviewSnapshot): Record<s
 
 function checkTargets(view: ProjectView, design: ProjectDesign, decision: ProjectDecision): void {
   const { before, proposal } = decision;
+  const currentRevisions = reviewedDependencies(design, before, decision.after);
   for (const [id, revision] of Object.entries(decision.dependencyRevisions ?? {}))
-    if (design.sections.find((s) => s.id === id)?.revision !== revision) stale(`Section ${id}`);
+    if (currentRevisions[id] !== revision) stale(`Section ${id}`);
   if (proposal.phases && !isDeepStrictEqual(before.phases, design.phases)) stale('Plan phases');
   const touched = editedStepIds(proposal);
   if (proposal.phases) {
@@ -473,7 +494,7 @@ export function applyDesignCommand(
       proposal,
       before,
       after,
-      dependencyRevisions: linkedRevisions(design, after),
+      dependencyRevisions: reviewedDependencies(design, before, after),
       affected: Object.keys(alerts),
       history: previous ? [...previous.history, revisionOf(previous)] : [],
       comments: previous?.comments ?? [],

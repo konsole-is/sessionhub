@@ -21,9 +21,15 @@ describe('decision questions', () => {
       '@agent2',
       '    @agent',
       '"@agent"',
+      'She wrote “please check\n@agent before publishing.”',
+      'She wrote "please check\n@agent before publishing."',
+      'She wrote `please check\n@agent before publishing.`',
+      'Here is ``code ` and @agent help``',
+      '\t@agent check',
     ])
       expect(asksAgent(line)).toBe(false);
     expect(asksAgent('What happens here, @agent?')).toBe(true);
+    expect(asksAgent('She wrote “first\n@agent check.”\n@agent, please verify.')).toBe(true);
   });
 
   it('starts on demand without assigning project work and posts exactly one answer', async () => {
