@@ -216,8 +216,6 @@ class TerminalModes {
 class AlternateScreen {
   private readonly terminal: xterm.Terminal;
   private readonly serializer = new SerializeAddon();
-  private region = '';
-  private scrollTop = 0;
 
   constructor(cols: number, rows: number) {
     this.terminal = new xterm.Terminal({ cols, rows, scrollback: 0, allowProposedApi: true });
@@ -225,11 +223,6 @@ class AlternateScreen {
     // xterm keeps a marker for every OSC 8 link until its row scrolls away.
     // A full-screen program can redraw the same row indefinitely.
     this.terminal.parser.registerOscHandler(8, () => true);
-    this.terminal.parser.registerCsiHandler({ final: 'r' }, (params) => {
-      this.region = `\x1b[${params.join(';')}r`;
-      this.scrollTop = (Number(params[0]) || 1) - 1;
-      return false;
-    });
     // Narrowing the alternate screen leaves hidden cells at the end of each
     // line. Serializing them would wrap that text onto the next row.
     const alternate = this.terminal.buffer.alternate;
@@ -249,11 +242,7 @@ class AlternateScreen {
 
   // Queue both operations with writes so that later output cannot change an earlier snapshot.
   resize(cols: number, rows: number): void {
-    this.terminal.write('', () => {
-      this.region = '';
-      this.scrollTop = 0;
-      this.terminal.resize(cols, rows);
-    });
+    this.terminal.write('', () => this.terminal.resize(cols, rows));
   }
 
   serialize(): Promise<string> {
@@ -265,8 +254,16 @@ class AlternateScreen {
           .serialize()
           .replace('\x1b[?1049h', '\x1b[0m\x1b[?1049h')
           .replace('\x1b[?1004h', '');
-        const { cursorX, cursorY } = this.terminal.buffer.active;
-        const row = cursorY - (this.terminal.modes.originMode ? this.scrollTop : 0);
+        // xterm 6 keeps the scroll margins on the underlying buffer. Resets and
+        // screen switches can change them without another scroll-region command.
+        const { cursorX, cursorY, _buffer } = this.terminal.buffer.active as xterm.IBuffer & {
+          _buffer?: { scrollTop: number; scrollBottom: number };
+        };
+        const top = _buffer?.scrollTop ?? 0;
+        const bottom = _buffer?.scrollBottom ?? this.terminal.rows - 1;
+        const region =
+          top || bottom !== this.terminal.rows - 1 ? `\x1b[${top + 1};${bottom + 1}r` : '';
+        const row = cursorY - (this.terminal.modes.originMode ? top : 0);
         let column = cursorX;
         let last = '';
         // Only printing the final character restores a pending wrap at the right margin.
@@ -276,7 +273,7 @@ class AlternateScreen {
           if (line?.getCell(column)?.getWidth() === 0) column--;
           last = line?.getCell(column)?.getChars() ?? '';
         }
-        resolve(screen + this.region + `\x1b[${row + 1};${column + 1}H` + last);
+        resolve(screen + region + `\x1b[${row + 1};${column + 1}H` + last);
       });
     });
   }

@@ -17,6 +17,25 @@ async function replay(scrollback: Scrollback, cols = 10, extra = '') {
 }
 
 describe('Scrollback', () => {
+  it.each(['\x1b[?1049l\x1b[?1049h', '\x1b[!p', '\x1bc\x1b[?1049h'])(
+    'keeps the prompt after the scroll region resets (case %#)',
+    async (reset) => {
+      const edits = '\x1b[1;1H› prompt\x1b[4;1Hnext\r\nmore';
+      const scrollback = new Scrollback(edits.length, {
+        cols: 14,
+        rows: 5,
+        pause() {},
+        resume() {},
+      });
+      scrollback.append('\x1b[?1049h\x1b[1;4r');
+      scrollback.append(reset);
+      scrollback.append(edits);
+      const terminal = await replay(scrollback, 14);
+      expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toBe('› prompt');
+      terminal.dispose();
+    },
+  );
+
   it('keeps the prompt when a program enables the alternate screen twice', async () => {
     const scrollback = new Scrollback(35, { cols: 10, rows: 5, pause() {}, resume() {} });
     scrollback.append('\x1b[?1049h\x1b[3;1H› prompt\x1b[?1049h\x1b[H');
