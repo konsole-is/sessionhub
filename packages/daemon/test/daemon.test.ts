@@ -36,6 +36,7 @@ import { MARKER_FILE } from '../src/worktrees/hooks.ts';
 import { readMainCheckout } from '../src/worktrees/main-checkout-watch.ts';
 import { windowsProcesses } from '@sessionhub/protocol/windows';
 import { slashed, windowsLacks } from '../../../test/platform.ts';
+import { waitTimeout } from '../../../test/timeouts.ts';
 import { gitTestEnv } from '../src/worktrees/test-repo.ts';
 import { FakeCodeHost, prRead } from './fake-code-host.ts';
 import { writeProgram } from './fake-program.ts';
@@ -2649,6 +2650,46 @@ describe('daemon over its socket', () => {
       }
     },
   );
+
+  it('keeps interactive job control in a tracked session shell', async () => {
+    await restartDaemon(undefined, { env: { ...daemonEnv(), SHELL: '/bin/bash' } });
+    const { session } = await startSession();
+    const { id } = await daemon.sessions.openShell(session.id);
+    const { host } = daemon;
+    await host.waitForOutput(id, 20_000);
+    const expectBusy = (busy: boolean) =>
+      vi.waitFor(
+        async () => {
+          await host.refreshForeground();
+          expect(host.runsJob(id), host.buffer(id)).toBe(busy);
+        },
+        { timeout: waitTimeout },
+      );
+    const output = (file: string) => {
+      const path = join(repo, file);
+      return existsSync(path) ? readFileSync(path, 'utf8').trim() : '';
+    };
+    host.write(
+      id,
+      `bash -c 'echo ready > job; read line; echo "$line" > resumed; exec sleep 60'\r`,
+    );
+    await waitFor(() => output('job') === 'ready');
+    await expectBusy(true);
+    host.write(id, '\x1a');
+    await expectBusy(false);
+    host.write(id, 'jobs -sp > stopped\r');
+    await waitFor(() => /^\d+$/.test(output('stopped')));
+    await expectBusy(false);
+    host.write(id, 'fg\r');
+    await expectBusy(true);
+    host.write(id, 'continued\r');
+    await waitFor(() => output('resumed') === 'continued');
+    host.write(id, '\x03');
+    await expectBusy(false);
+    host.write(id, 'echo ready > prompt\r');
+    await waitFor(() => output('prompt') === 'ready');
+    expect(daemon.sessions.agentRunning(session.id)).toBe(true);
+  });
 
   function writeServerLauncher(unmarked: boolean) {
     writeFileSync(
