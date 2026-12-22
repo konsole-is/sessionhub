@@ -77,6 +77,27 @@ describe('ClaudeAdapter', () => {
     expect(start(911, SHELL)).toMatchObject({ hooksSeen: true });
   });
 
+  it('keeps the resume ID from shutdown when an older start arrives from the spool', () => {
+    const store = memoryStore();
+    let closing = true;
+    const adapter = new ClaudeAdapter({
+      store,
+      notifier: quietNotifier(),
+      savedCopiesDir: tmpdir(),
+      agentProcessRunning: () => false,
+      agentShellPid: () => null,
+      ignoreHook: () => closing,
+    });
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'starting' }));
+    const env = { sessionEnv: 'hosted', ...chain(910, [SHELL, 'bash']) };
+    adapter.handle(hook('SessionStart', { session_id: 'new' }, { ...env, at: 20 }));
+    adapter.handle(hook('SessionEnd', { session_id: 'new' }, { ...env, at: 30 }));
+    closing = false;
+    store.updateSession('hosted', { state: 'ended' });
+    adapter.handle(hook('SessionStart', { session_id: 'old' }, { ...env, at: 10 }), true);
+    expect(store.getSession('hosted')?.agentSessionId).toBe('new');
+  });
+
   it('ignores a saved Claude exit once the replacement shell exists', () => {
     const store = memoryStore();
     const adapter = new ClaudeAdapter({

@@ -499,6 +499,7 @@ export class ClaudeAdapter {
     if (event.event === 'SessionEnd') this.turns?.forget(session.id);
     if (closing) {
       this.store.updateSession(session.id, patch);
+      if (!spooled && patch.agentSessionId) this.newestSocketAt.set(session.id, event.at);
       if (event.event === 'Stop')
         this.collectReplies(this.store.getSession(session.id)!, event.agent);
       if (event.event === 'PostToolUse') this.collectArtifacts(session, payload, 'closing');
