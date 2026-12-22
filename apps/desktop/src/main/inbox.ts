@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
-import type { GitAlert, SessionAlert } from '@sessionhub/protocol';
+import type { GitAlert, ParamsOf, SessionAlert } from '@sessionhub/protocol';
 import type { Notice, NoticeSource } from '../shared/bridge.ts';
 
 export function noticeSource(alert: GitAlert | SessionAlert): NoticeSource {
@@ -67,6 +67,20 @@ export class Inbox {
   mark(ids: string[], read: boolean) {
     const chosen = new Set(ids);
     this.save(this.items.map((n) => (chosen.has(n.id) ? { ...n, read } : n)));
+  }
+
+  /** A discussion covers every reply in a review thread, or a single comment, review or conflict. */
+  markDiscussionRead({ key, ref }: ParamsOf<'git.resolveDiscussion'>) {
+    const ids = this.items
+      .filter(
+        ({ read, source }) =>
+          !read &&
+          source.kind === 'git' &&
+          source.key === key &&
+          (source.entry.threadId ?? source.entry.id) === ref,
+      )
+      .map((notice) => notice.id);
+    if (ids.length) this.mark(ids, true);
   }
 
   private save(items: Notice[]) {

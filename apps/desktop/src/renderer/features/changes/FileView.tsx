@@ -13,7 +13,6 @@ import { Icon } from '../../components/Icon.tsx';
 import { basename } from '../../components/format.ts';
 import { CodeView, type LineRange } from './CodeView.tsx';
 import { DiffStat } from './DiffStat.tsx';
-import { useTokens } from './highlight.ts';
 import { deletedFileRows, diffRows, fileRows, gapKey, splitLines, type Row } from './rows.ts';
 import { TestsDrawer } from './TestsDrawer.tsx';
 import { rangeLabel, ThreadBlock } from './ThreadBlock.tsx';
@@ -27,11 +26,15 @@ function firstLine(rows: Row[]): number {
   return 1;
 }
 
-function visibleLines(rows: Row[]): Set<number> {
-  const lines = new Set<number>();
-  for (const row of rows)
-    if (row.kind === 'line' && row.newNo !== null && row.type !== 'del') lines.add(row.newNo);
-  return lines;
+function hiddenThreads(rows: Row[], threads: Thread[]) {
+  const hidden = new Set(
+    threads.flatMap((thread) => (thread.toLine === null ? [] : [thread.toLine])),
+  );
+  for (const row of rows) {
+    if (!hidden.size) return [];
+    if (row.kind === 'line' && row.newNo !== null && row.type !== 'del') hidden.delete(row.newNo);
+  }
+  return threads.filter((thread) => thread.toLine !== null && hidden.has(thread.toLine));
 }
 
 interface CommentableCodeProps {
@@ -39,6 +42,8 @@ interface CommentableCodeProps {
   root: string;
   path: string;
   rows: Row[];
+  visible: boolean;
+  targetLine?: number;
   content: string | null;
   threads: Thread[];
   focusedThread: number | null;
@@ -59,6 +64,8 @@ function CommentableCode({
   root,
   path,
   rows,
+  visible,
+  targetLine,
   content,
   threads,
   focusedThread,
@@ -73,10 +80,8 @@ function CommentableCode({
 }: CommentableCodeProps) {
   const [commentOnFile, setCommentOnFile] = useState(false);
   const openInEditor = useAction();
-  const tokens = useTokens(content, path);
-  const shown = visibleLines(rows);
   const fileThreads = threads.filter((thread) => thread.toLine === null);
-  const hidden = threads.filter((thread) => thread.toLine !== null && !shown.has(thread.toLine));
+  const hidden = useMemo(() => hiddenThreads(rows, threads), [rows, threads]);
 
   const createThread = use(CreateThreadContext);
   const create = (fromLine: number | null, toLine: number | null, body: string) =>
@@ -151,7 +156,9 @@ function CommentableCode({
       )}
       <CodeView
         rows={rows}
-        tokens={tokens}
+        visible={visible}
+        targetLine={targetLine}
+        source={{ content, path }}
         threads={threads}
         selection={selection}
         onSelect={setSelection}
@@ -266,6 +273,7 @@ interface FileViewProps {
   focusedThread: number | null;
   onOpenTest: (testPath: string) => void;
   visible?: boolean;
+  targetLine?: number;
   /** Set when the file is a test of a changed code file: the agent's notes and the way back. */
   testOf?: { codePath: string; notes: LineNote[]; onBack: () => void };
   /**
@@ -321,6 +329,7 @@ export function FileView({
   focusedThread,
   onOpenTest,
   visible = true,
+  targetLine,
   testOf,
   renderLineExtras,
   renderLineForm,
@@ -445,6 +454,8 @@ export function FileView({
           root={workspace.root}
           path={file.path}
           rows={rows}
+          visible={visible}
+          targetLine={targetLine}
           content={deleted ? null : content}
           threads={threads}
           focusedThread={focusedThread}
@@ -472,6 +483,7 @@ interface TestFileViewProps {
   onBack: () => void;
   focusedThread: number | null;
   visible?: boolean;
+  targetLine?: number;
 }
 
 /** A test file in full, with the agent's line for each test, open to comments. */
@@ -484,6 +496,7 @@ export function TestFileView({
   onBack,
   focusedThread,
   visible = true,
+  targetLine,
 }: TestFileViewProps) {
   const { data: content = null, error } = useFile(
     workspace.sessionId,
@@ -509,6 +522,8 @@ export function TestFileView({
           root={workspace.root}
           path={testPath}
           rows={rows}
+          visible={visible}
+          targetLine={targetLine}
           content={content}
           threads={threads}
           focusedThread={focusedThread}

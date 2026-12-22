@@ -456,6 +456,20 @@ function General({ config, save, errors }: SectionProps) {
           error={errors.pinned}
           onSave={(pinned) => save('pinned', (current) => ({ ...current, pinned }))}
         />
+        {config.sessionLoadingAnimations !== undefined && (
+          <CheckSetting
+            label="Session loading animations"
+            hint="Animate the octopus while a session starts. Turn this off to open the terminal as soon as it’s ready."
+            checked={config.sessionLoadingAnimations}
+            error={errors.sessionLoadingAnimations}
+            onSave={(sessionLoadingAnimations) =>
+              save('sessionLoadingAnimations', (current) => ({
+                ...current,
+                sessionLoadingAnimations,
+              }))
+            }
+          />
+        )}
       </SettingsGroup>
       <SettingsGroup id="apps">
         <TextSetting

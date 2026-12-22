@@ -32,7 +32,7 @@ describe('sessions in a project', () => {
     // The daemon stores real paths, and tmpdir is a symlink on macOS.
     repo = join(realpathSync(home), 'widgets');
     gitRepo(repo);
-    paths = resolvePaths({ HOME: home, SESSIONHUB_RUNTIME_DIR: join(home, 'run') });
+    paths = resolvePaths({ HOME: realpathSync(home), SESSIONHUB_RUNTIME_DIR: join(home, 'run') });
     mkdirSync(paths.configDir, { recursive: true });
     writeFileSync(
       paths.config,
@@ -115,8 +115,10 @@ describe('sessions in a project', () => {
   it('stores no session when the project is deleted during startup', async () => {
     const project = daemon.projects.create({ name: 'Export' });
     const starting = daemon.sessions.create({ cwd: repo, projectId: project.id });
-    await daemon.projects.deleteProject(project.id);
-    await expect(starting).rejects.toMatchObject({ code: 'not_found' });
+    await Promise.all([
+      expect(starting).rejects.toMatchObject({ code: 'not_found' }),
+      daemon.projects.deleteProject(project.id),
+    ]);
     expect(await client.request('sessions.list', {})).toEqual([]);
   });
 
@@ -189,7 +191,11 @@ describe('sessions in a project', () => {
     const session = await client.request('sessions.create', { cwd });
     expect(session.cwd).toBe(cwd);
     await waitFor(() => daemon.sessions.list()[0]?.repository !== undefined);
-    expect((await listed(session.id)).repository).toEqual({ name: 'gadgets', worktree: null });
+    expect((await listed(session.id)).repository).toEqual({
+      name: 'gadgets',
+      path: checkout,
+      worktree: null,
+    });
     const project = await client.request('projects.create', { name: 'Export' });
     await client.request('projects.addSession', { projectId: project.id, sessionId: session.id });
     expect((await client.request('projects.get', { projectId: project.id })).repositories).toEqual([
@@ -219,7 +225,11 @@ describe('sessions in a project', () => {
     const project = daemon.projects.create({ name: 'Export' });
     const session = await client.request('sessions.create', { cwd, projectId: project.id });
     await waitFor(() => kinds(project.id).includes('repository.added'));
-    expect((await listed(session.id)).repository).toEqual({ name: 'widgets', worktree: 'linked' });
+    expect((await listed(session.id)).repository).toEqual({
+      name: 'widgets',
+      path: repo,
+      worktree: 'linked',
+    });
     expect(daemon.projects.get(project.id).repositories).toEqual([{ name: 'widgets', path: repo }]);
   });
 
@@ -237,7 +247,11 @@ describe('sessions in a project', () => {
     expect(daemon.projects.get(project.id).repositories).toEqual([
       { name: 'gadgets', path: checkout },
     ]);
-    expect((await listed(session.id)).repository).toEqual({ name: 'gadgets', worktree: 'linked' });
+    expect((await listed(session.id)).repository).toEqual({
+      name: 'gadgets',
+      path: checkout,
+      worktree: 'linked',
+    });
   });
 
   it('keeps a real checkout when a submodule points to its .git directory', async () => {

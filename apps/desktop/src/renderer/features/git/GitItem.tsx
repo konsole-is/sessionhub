@@ -1,4 +1,12 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from 'react';
 import { isAutoFixNote, type HostItem, type HostItemLink, type Thread } from '@sessionhub/protocol';
 import { bridge, request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
@@ -39,12 +47,14 @@ export function GitItem({
   onShowSession,
   threads,
   target,
+  stateDetails,
   initialEntryId,
   chosen,
   conversationFilter,
   onTab,
   onFilter,
 }: {
+  stateDetails?: ReactNode;
   agent: string | undefined;
   initialEntryId: string | null;
   chosen: ItemTab;
@@ -68,6 +78,7 @@ export function GitItem({
   onOpenInChanges?: (prUrl: string, hostThreadId: string) => void;
 }) {
   const prefix = useId();
+  const [showDetails, setShowDetails] = useState(false);
   const tabs = itemTabs(item);
   const tab = tabs.includes(chosen) ? chosen : 'summary';
   const targetEntry = target?.entry;
@@ -113,6 +124,7 @@ export function GitItem({
   }, [target, tab, missing]);
   const notice = banner(item);
   const state = itemState(item);
+  const splitMeta = !!stateDetails || !!(source && item.pullRequest);
   const links = item.pullRequest?.issues ?? [];
 
   /** Opens a linked item in the tab when the list has it, else, or with Shift, in the browser. */
@@ -156,17 +168,19 @@ export function GitItem({
           <span className={styles.muted}>#{item.number}</span>
         </h2>
         <p className={styles.meta}>
-          <span className={styles.state} data-state={state}>
-            {stateLabels[state]}
-          </span>{' '}
+          {!stateDetails && (
+            <span className={styles.state} data-state={state}>
+              {stateLabels[state]}{' '}
+            </span>
+          )}
           {item.repo}
           {item.pullRequest &&
             ` · ${item.pullRequest.headRefName} into ${item.pullRequest.baseRefName}`}
           {item.linkedOnly && ' · linked from a pull request'}
-          <span className={source && item.pullRequest ? styles.origin : undefined}>
+          <span className={splitMeta ? styles.origin : undefined}>
             {source && (
               <>
-                {item.pullRequest ? 'from session ' : ' · from session '}
+                {splitMeta ? 'from session ' : ' · from session '}
                 {onShowSession ? (
                   <button
                     type="button"
@@ -180,9 +194,38 @@ export function GitItem({
                 )}
               </>
             )}
-            {item.fetchedAt && ` · read ${when(item.fetchedAt)}`}
+            {item.fetchedAt && (
+              <>
+                {source || !stateDetails ? ' ' : ''}
+                <span className={styles.readTime}>
+                  {source || !stateDetails ? '· read ' : 'Read '}
+                  {when(item.fetchedAt)}
+                </span>
+              </>
+            )}
           </span>
         </p>
+        {stateDetails && (
+          <>
+            <button
+              type="button"
+              className={styles.state + ' ' + styles.stateToggle}
+              data-state={state}
+              aria-expanded={showDetails}
+              aria-controls={prefix + '-state'}
+              onClick={() => setShowDetails(!showDetails)}
+            >
+              {stateLabels[state]}
+              <span>
+                {showDetails ? 'Hide' : 'Show'} {state === 'draft' ? 'reason' : 'details'}
+                <Icon name="chevron" size={11} />
+              </span>
+            </button>
+            <div className={styles.stateDetails} id={prefix + '-state'} hidden={!showDetails}>
+              {stateDetails}
+            </div>
+          </>
+        )}
         {links.length > 0 && (
           <p className={styles.chips}>
             {links.map((link) => (

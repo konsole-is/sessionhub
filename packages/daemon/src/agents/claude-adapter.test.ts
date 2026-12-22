@@ -22,14 +22,15 @@ import { TurnReports } from './turn-reports.ts';
 
 function setup(store = memoryStore()) {
   const agent = { running: true };
+  const notifier = quietNotifier();
   const adapter = new ClaudeAdapter({
     store,
-    notifier: quietNotifier(),
+    notifier,
     savedCopiesDir: mkdtempSync(join(tmpdir(), 'saved-')),
     agentProcessRunning: () => agent.running,
     agentShellPid: () => SHELL,
   });
-  return { store, adapter, agent };
+  return { store, adapter, agent, notifier };
 }
 
 /** The pid of the shell of the agent terminal. */
@@ -61,6 +62,54 @@ function hook(
 }
 
 describe('ClaudeAdapter', () => {
+  it('refreshes install status when a tool hook discovers an outside profile', async () => {
+    const { adapter, notifier } = setup();
+    const notices: unknown[] = [];
+    notifier.on('changed', (event) => notices.push(event));
+    const profile = { configDir: join(tmpdir(), 'outside-profile') };
+    const args = { cwd: process.cwd(), tool_name: 'Read' };
+    const session = adapter.handle(hook('PreToolUse', args, profile));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(session?.outside).toBe(true);
+    expect(notices).toContainEqual({ topic: 'sessions', sessionId: null });
+    notices.length = 0;
+    adapter.handle(hook('PostToolUse', args, profile));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(notices).toContainEqual({ topic: 'sessions', sessionId: session!.id });
+    expect(notices).not.toContainEqual({ topic: 'sessions', sessionId: null });
+  });
+
+  it('scopes tool activity to the session and its parent until the configuration folder changes', async () => {
+    const { store, adapter, notifier } = setup();
+    store.insertSession(sessionRecord({ id: 'parent' }));
+    store.insertSession(
+      sessionRecord({
+        id: 'child',
+        parentId: 'parent',
+        agentSessionId: 'claude-1',
+        hooksSeen: true,
+        state: 'working',
+      }),
+    );
+    const notices: unknown[] = [];
+    notifier.on('changed', (event) => notices.push(event));
+    const send = async (event: string, configDir: string | null) => {
+      adapter.handle(hook(event, { tool_name: 'Read' }, { sessionEnv: 'child', configDir }));
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    };
+    await send('PreToolUse', null);
+    expect(notices).toEqual(
+      expect.arrayContaining([
+        { topic: 'sessions', sessionId: 'child' },
+        { topic: 'overview', sessionId: 'child' },
+        { topic: 'overview', sessionId: 'parent' },
+      ]),
+    );
+    expect(notices).not.toContainEqual({ topic: 'sessions', sessionId: null });
+    await send('PostToolUse', join(tmpdir(), 'new-profile'));
+    expect(notices).toContainEqual({ topic: 'sessions', sessionId: null });
+  });
+
   it('rejects a delayed socket check-in from the previous Claude shell', () => {
     const { store, adapter } = setup();
     store.insertSession(sessionRecord({ id: 'hosted', state: 'idle', agentSessionId: 'claude-1' }));
@@ -1135,7 +1184,7 @@ describe('ClaudeAdapter', () => {
     expect(store.getSession('hosted')).toMatchObject({ state: 'idle', done });
   });
 
-  it('links pull requests that gh pr create opened, issues and Claude artifacts, once each', () => {
+  it('links the new pull request and Claude artifact once and skips the issue mentioned alongside them', () => {
     const { store, adapter } = setup();
     store.insertSession(sessionRecord({ id: 'hosted' }));
     const event = {
@@ -1155,9 +1204,412 @@ describe('ClaudeAdapter', () => {
         .sort(),
     ).toEqual([
       ['claude', 'Claude artifact'],
-      ['issue', 'app #3'],
       ['pr', 'app #7'],
     ]);
+  });
+
+  describe('issue tracking', () => {
+    const issue = (number: number) => `https://github.com/acme/app/issues/${number}`;
+
+    function session() {
+      const { store, adapter } = setup();
+      store.insertSession(sessionRecord({ id: 'hosted' }));
+      const call = (tool_name: string, tool_input: unknown, tool_response: unknown) =>
+        adapter.handle(
+          hook('PostToolUse', { tool_name, tool_input, tool_response }, { sessionEnv: 'hosted' }),
+        );
+      return {
+        call,
+        bash: (command: string, stdout: string) => call('Bash', { command }, { stdout }),
+        tracked: () => store.trackedItems().map((entry) => entry.url),
+      };
+    }
+
+    it('ignores issue links in searches, command arguments, logs and read-only API responses', () => {
+      const { call, bash, tracked } = session();
+      call('mcp__github__search_issues', {}, { issues: [{ url: issue(1) }, { url: issue(2) }] });
+      bash(`gh issue view ${issue(3)}`, 'Title');
+      bash('cat test.log', `GitHub update of ${issue(4)} failed`);
+      bash(
+        'gh api -X GET repos/acme/app/issues -f state=open',
+        JSON.stringify([{ html_url: issue(5) }]),
+      );
+      expect(tracked()).toEqual([]);
+    });
+
+    it('tracks only the new issue from gh issue create', () => {
+      const { bash, tracked } = session();
+      bash(`gh issue create --body "See ${issue(1)}"`, `Warning about ${issue(2)}\n${issue(3)}\n`);
+      expect(tracked()).toEqual([issue(3)]);
+    });
+
+    it('recognizes a successful Codex shell creation and ignores failed commands', () => {
+      const { call, tracked } = session();
+      const command = { cmd: 'gh issue create --title Fix' };
+      call('exec_command', command, { exit_code: 0, output: issue(1) });
+      call('exec_command', command, { exit_code: 1, output: issue(2) });
+      expect(tracked()).toEqual([issue(1)]);
+    });
+
+    it('tracks the issue returned by a POST to the issues endpoint, ignoring links in its body', () => {
+      const { bash, tracked } = session();
+      bash(
+        'gh api repos/acme/app/issues -f title=Fix',
+        JSON.stringify({
+          html_url: issue(6),
+          body: issue(7),
+        }),
+      );
+      bash('gh api -X POST /repos/acme/app/issues --input issue.json --jq .html_url', issue(8));
+      bash('gh api -X POST repos/acme/app/issues/8/comments -f body=Hi', issue(9));
+      expect(tracked()).toEqual([issue(6), issue(8)]);
+    });
+
+    it('tracks only the returned issue from GitHub creation tools', () => {
+      const { call, tracked } = session();
+      call('mcp__github__create_issue', { body: issue(1) }, [
+        { type: 'text', text: JSON.stringify({ html_url: issue(2), body: issue(1) }) },
+      ]);
+      call(
+        'mcp__codex_apps__github_create_issue',
+        {},
+        { structuredContent: { url: issue(3), body: issue(1) } },
+      );
+      call('mcp__github__issue_write', { method: 'create' }, { url: issue(4) });
+      call('mcp__github__issue_write', { method: 'update' }, { url: issue(5) });
+      expect(tracked()).toEqual([issue(2), issue(3), issue(4)]);
+    });
+
+    it('ignores errors and ambiguous output from issue creation', () => {
+      const { call, bash, tracked } = session();
+      bash('gh issue create --title Fix', `Already exists at ${issue(1)}`);
+      bash('gh issue list && gh issue create --title Fix', `${issue(2)}\n${issue(3)}`);
+      call('mcp__github__create_issue', {}, { isError: true, content: [{ text: issue(4) }] });
+      expect(tracked()).toEqual([]);
+    });
+
+    it('does not attribute a previous issue query to a creation with no result', () => {
+      const { bash, tracked } = session();
+      bash('gh issue view 1 --json url --jq .url; gh issue create --title Fix', issue(1));
+      bash('cd app && gh issue create --title Fix', issue(2));
+      expect(tracked()).toEqual([issue(2)]);
+    });
+
+    it('keeps both items when the same command opens an issue and a pull request', () => {
+      const { bash, tracked } = session();
+      const pr = 'https://github.com/acme/app/pull/42';
+      bash('gh issue create -t bug -b x && gh pr create --fill', `${issue(1)}\n${pr}\n`);
+      expect(tracked().sort()).toEqual([issue(1), pr]);
+    });
+
+    it('ignores a URL printed by a fallback query after a failed creation', () => {
+      const { bash, tracked } = session();
+      bash('gh issue create -t bug -b x || gh issue view 1 --json url -q .url', issue(1));
+      expect(tracked()).toEqual([]);
+    });
+
+    it('recognizes creation after shell setup and writing a body file', () => {
+      const { bash, tracked } = session();
+      bash('set -e; gh issue create -t Fix -b "one; two"', issue(1));
+      bash("cat > body.md <<'END'\nFix the app\nEND\ngh issue create -t Fix -F body.md", issue(2));
+      expect(tracked()).toEqual([issue(1), issue(2)]);
+    });
+
+    it('does not mistake an issue body selected by a filter for the creation URL', () => {
+      const { bash, tracked } = session();
+      const post = `gh api repos/acme/app/issues -f title=Fix -f body=${issue(1)}`;
+      bash(`${post} --jq .body`, issue(1));
+      bash(`${post} | jq -r .body`, issue(1));
+      bash(`${post} | jq -r .html_url`, issue(2));
+      expect(tracked()).toEqual([issue(2)]);
+    });
+
+    it('recognizes continued commands and repository options', () => {
+      const { bash, tracked } = session();
+      bash('gh issue create \\\n  --title Fix \\\n  --body text', issue(1));
+      bash('gh -R acme/app issue create -t Fix -b text', issue(2));
+      bash(
+        'gh api repos/{owner}/{repo}/issues -f title=Fix',
+        JSON.stringify({ html_url: issue(3) }),
+      );
+      expect(tracked()).toEqual([issue(1), issue(2), issue(3)]);
+    });
+
+    it('keeps API endpoints and methods separate from field values', () => {
+      const { bash, tracked } = session();
+      bash(
+        "gh api repos/acme/app/issues/77/comments -f body='Try GET /repos/acme/app/issues'",
+        JSON.stringify({ html_url: issue(77) + '#issuecomment-1' }),
+      );
+      bash(
+        "gh api repos/acme/app/issues -f title='Try -X GET here'",
+        JSON.stringify({ html_url: issue(2) }),
+      );
+      expect(tracked()).toEqual([issue(2)]);
+    });
+
+    it('tracks both issue URLs when a shell call creates two issues', () => {
+      const { bash, tracked } = session();
+      bash('gh issue create -t A -b x && gh issue create -t B -b y', `${issue(1)}\n${issue(2)}`);
+      expect(tracked()).toEqual([issue(1), issue(2)]);
+    });
+
+    it('recognizes a creation after assigning the issue body to a variable', () => {
+      const { bash, tracked } = session();
+      bash(`body='Login is disabled'\ngh issue create -t Login -b "$body"`, issue(1));
+      expect(tracked()).toEqual([issue(1)]);
+    });
+
+    it('accepts API templates for the new URL and skips templates for the body', () => {
+      const { bash, tracked } = session();
+      const pr = 'https://github.com/acme/app/pull/42';
+      bash("gh api repos/acme/app/pulls --input pr.json --template '{{.html_url}}'", pr);
+      bash("gh api repos/acme/app/issues -f title=Fix -t '{{ .html_url }}'", issue(2));
+      bash("gh api repos/acme/app/issues -f title=Fix -t '{{.body}}'", issue(3));
+      expect(tracked().sort()).toEqual([issue(2), pr]);
+    });
+
+    it('keeps a created pull request when its description contains a quoted fallback operator', () => {
+      const { bash, tracked } = session();
+      const pr = 'https://github.com/acme/app/pull/42';
+      bash("git push origin HEAD && gh pr create --title Fix --body 'Handle a || b'", pr);
+      expect(tracked()).toEqual([pr]);
+    });
+
+    it('reads the new issue from an API response with headers', () => {
+      const { bash, tracked } = session();
+      const cmd = 'gh api --include repos/acme/app/issues -f title=Fix';
+      const json = JSON.stringify({ html_url: issue(1), body: issue(2) });
+      bash(cmd, `HTTP/2.0 201 Created\r\nLocation: ${issue(3)}\r\n\r\n${json}`);
+      expect(tracked()).toEqual([issue(1)]);
+    });
+
+    it('ignores a pull request printed by a fallback after creation fails', () => {
+      const { call, tracked } = session();
+      const cmd = 'gh -R acme/app pr create --fill || gh -R acme/app pr view --json url -q .url';
+      call(
+        'exec_command',
+        { cmd },
+        { exit_code: 0, output: 'https://github.com/acme/app/pull/42' },
+      );
+      expect(tracked()).toEqual([]);
+    });
+
+    it('recognizes full GitHub API creation URLs and rejects other hosts', () => {
+      const { bash, tracked } = session();
+      const pr = 'https://github.com/acme/app/pull/42';
+      bash(
+        'gh api https://api.github.com/repos/acme/app/pulls --input body.json',
+        JSON.stringify({ html_url: pr }),
+      );
+      bash('gh api https://api.github.com/repos/acme/app/issues -f title=Fix', issue(1));
+      bash('gh api https://example.com/repos/acme/app/issues -f title=Fix', issue(2));
+      expect(tracked().sort()).toEqual([issue(1), pr]);
+    });
+
+    it('keeps a new pull request after an unrelated setup fallback', () => {
+      const { bash, tracked } = session();
+      const pr = 'https://github.com/acme/app/pull/42';
+      bash('git fetch origin || true; gh pr create --fill', pr);
+      expect(tracked()).toEqual([pr]);
+    });
+
+    it('accepts a jq projection only when its input comes from creation', () => {
+      const { bash, tracked } = session();
+      const post = 'gh api repos/acme/app/issues -f title=Fix';
+      bash(`${post} >new.json; jq -r .html_url <old.json`, issue(1));
+      bash(`${post} || jq -r .html_url <old.json`, issue(2));
+      bash(`${post} | jq -r .html_url <old.json`, issue(3));
+      bash(`${post}; jq -r .html_url`, issue(4));
+      bash(`${post} | jq -r .html_url`, issue(5));
+      bash(`${post}; cd app; jq -r .html_url 0<old.json`, issue(6));
+      bash(`${post} | jq -r .html_url 0<old.json`, issue(7));
+      bash(`${post} 2>log | jq -r .html_url`, issue(8));
+      expect(tracked()).toEqual([issue(5), issue(8)]);
+    });
+
+    it('keeps the PR created before a later command fails but skips a failed creation', () => {
+      const { call, tracked } = session();
+      const pr = 'https://github.com/acme/app/pull/42';
+      call(
+        'exec_command',
+        { cmd: 'gh pr create --fill && gh pr checks' },
+        { exit_code: 1, output: pr },
+      );
+      call('exec_command', { cmd: 'gh pr create --fill' }, { exit_code: 1, output: pr + '1' });
+      call(
+        'exec_command',
+        { cmd: 'gh pr create --fill && gh pr checks' },
+        { exit_code: 1, output: 'Already exists: ' + pr + '2' },
+      );
+      call(
+        'exec_command',
+        { cmd: 'cd app && gh pr create --fill && gh pr checks' },
+        { exit_code: 1, output: pr + '3' },
+      );
+      expect(tracked()).toEqual([pr, pr + '3']);
+    });
+
+    it('recognizes issue creation with a hyphenated heredoc delimiter', () => {
+      const { bash, tracked } = session();
+      bash(
+        `gh issue create -t Fix -F - <<'ISSUE-BODY'
+See ${issue(1)}
+gh issue view 1
+ISSUE-BODY`,
+        issue(2),
+      );
+      expect(tracked()).toEqual([issue(2)]);
+    });
+
+    it('tracks both URLs when API issue creation and PR creation share stdout', () => {
+      const { bash, tracked } = session();
+      const pr = 'https://github.com/acme/app/pull/42';
+      const command =
+        'gh api repos/acme/app/issues -f title=Fix --jq .html_url && gh pr create --fill';
+      bash(command, `${issue(1)}\n${pr}\n`);
+      expect(tracked().sort()).toEqual([issue(1), pr]);
+    });
+
+    it('skips ambiguous issue URLs in combined creation output', () => {
+      const { bash, tracked } = session();
+      const pr = 'https://github.com/acme/app/pull/42';
+      bash(
+        'gh api repos/acme/app/issues -f title=Fix --jq .html_url && gh pr create --fill',
+        `${issue(1)}\n${issue(2)}\n${pr}\n`,
+      );
+      expect(tracked()).toEqual([pr]);
+    });
+
+    it('ignores a URL read by jq from a heredoc that overrides the creation response', () => {
+      const { bash, tracked } = session();
+      bash(
+        `gh api repos/acme/app/issues -f title=Fix | jq -r .html_url <<'OLD-ISSUE'
+{"html_url":"${issue(1)}"}
+OLD-ISSUE`,
+        issue(1),
+      );
+      expect(tracked()).toEqual([]);
+    });
+
+    it('tracks the response when a heredoc supplies the API request before a pipe to jq', () => {
+      const { bash, tracked } = session();
+      bash(
+        `gh api repos/acme/app/issues --input - <<'REQUEST' | jq -r .html_url
+{"title":"Fix","body":"See ${issue(1)}"}
+REQUEST`,
+        issue(2),
+      );
+      expect(tracked()).toEqual([issue(2)]);
+    });
+
+    it('tracks a CLI issue and an API pull request from one shell call', () => {
+      const { bash, tracked } = session();
+      const pr = 'https://github.com/acme/app/pull/42';
+      bash(
+        'gh issue create -t Fix -b x && gh api repos/acme/app/pulls --input pr.json --jq .html_url',
+        `${issue(1)}\n${pr}\n`,
+      );
+      expect(tracked().sort()).toEqual([issue(1), pr]);
+    });
+
+    it('keeps repeated CLI and API creations of each kind, including piped URLs', () => {
+      const { bash, tracked } = session();
+      const prs = [41, 42, 43].map((n) => `https://github.com/acme/app/pull/${n}`);
+      bash(
+        'gh pr create --head first && gh pr create --head second && gh api repos/acme/app/pulls --input pr.json | jq -r .html_url',
+        prs.join('\n'),
+      );
+      bash(
+        'gh api repos/acme/app/issues -f title=A --jq .html_url && gh issue create -t B -b x',
+        `${issue(1)}\n${issue(2)}`,
+      );
+      expect(tracked().sort()).toEqual([issue(1), issue(2), ...prs]);
+    });
+
+    it('reads only the created items from multiple API responses', () => {
+      const { bash, tracked } = session();
+      const pr = 'https://github.com/acme/app/pull/42';
+      bash(
+        'gh api repos/acme/app/pulls --input pr.json && gh api repos/acme/app/issues -f title=Fix',
+        [
+          JSON.stringify({ html_url: pr, body: issue(3) }),
+          JSON.stringify({ html_url: issue(1), body: issue(4) }),
+        ].join('\n'),
+      );
+      expect(tracked().sort()).toEqual([issue(1), pr]);
+    });
+
+    it('skips ambiguous PR output without losing a uniquely attributable issue', () => {
+      const { bash, tracked } = session();
+      bash(
+        'gh pr create --fill && gh issue create -t Fix -b x',
+        `https://github.com/acme/app/pull/41\nhttps://github.com/acme/app/pull/42\n${issue(1)}`,
+      );
+      expect(tracked()).toEqual([issue(1)]);
+    });
+
+    it('separates a multiline API response from a CLI URL of the same kind', () => {
+      const { bash, tracked } = session();
+      const response = JSON.stringify({ html_url: issue(1), body: issue(3) }, null, 2);
+      bash(
+        'gh api repos/acme/app/issues -f title=A && gh issue create -t B -b x',
+        `${response}\n${issue(2)}`,
+      );
+      expect(tracked().sort()).toEqual([issue(1), issue(2)]);
+    });
+
+    it('does not count a query result as a missing creation result', () => {
+      const { bash, tracked } = session();
+      bash(
+        'gh issue view 1 --json url -q .url; gh issue create -t B -b x; gh api repos/acme/app/issues -f title=C --jq .html_url',
+        `${issue(1)}\n${issue(2)}`,
+      );
+      expect(tracked()).toEqual([]);
+    });
+
+    it('ignores issue and PR URLs from a later jq stage with its own input', () => {
+      const { bash, tracked } = session();
+      bash(
+        'gh api repos/acme/app/issues -f title=Fix | jq -r .html_url | jq -r .html_url <old.json',
+        issue(1),
+      );
+      bash(
+        'gh api repos/acme/app/pulls --input pr.json | jq .html_url | jq -r .html_url 0<old.json',
+        'https://github.com/acme/app/pull/42',
+      );
+      expect(tracked()).toEqual([]);
+    });
+
+    it('tracks repeated JSON strings from jq without raw output', () => {
+      const { bash, tracked } = session();
+      const pr = 'https://github.com/acme/app/pull/42';
+      bash(
+        'gh api repos/acme/app/issues -f title=A | jq .html_url && gh api repos/acme/app/issues -f title=B | jq .html_url && gh api repos/acme/app/pulls --input pr.json | jq .html_url',
+        [issue(1), issue(2), pr].map((url) => JSON.stringify(url)).join('\n'),
+      );
+      expect(tracked().sort()).toEqual([issue(1), issue(2), pr]);
+    });
+
+    it('allows silent shell setup and tests around creation commands', () => {
+      const { bash, tracked } = session();
+      bash('true && gh issue create -t A -b x && :', issue(1));
+      bash('export GH_REPO=acme/app; test -f body.md && gh issue create -t B -F body.md', issue(2));
+      bash('gh issue view 3 --json url -q .url; true; gh issue create -t C -b x', issue(3));
+      expect(tracked().sort()).toEqual([issue(1), issue(2)]);
+    });
+
+    it('accepts process substitutions as API input while rejecting replacement input to jq', () => {
+      const { bash, tracked } = session();
+      const pr = 'https://github.com/acme/app/pull/42';
+      bash(
+        'gh api repos/acme/app/issues --input <(cat data | jq .issue)',
+        JSON.stringify({ html_url: issue(1) }),
+      );
+      bash('gh api repos/acme/app/pulls --input <(cat pr.json) --jq .html_url', pr);
+      bash('gh api repos/acme/app/issues -f title=Fix | jq -r .html_url <(cat old.json)', issue(2));
+      expect(tracked().sort()).toEqual([issue(1), pr]);
+    });
   });
 
   it('does not add a pull request as an artifact of a review session', () => {

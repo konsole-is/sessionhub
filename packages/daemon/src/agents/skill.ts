@@ -25,6 +25,10 @@ sessionhub is the window where the owner watches this session. The owner reads y
 reports in its Overview tab and reviews your changes in its Changes tab. Write for a
 person who did not watch you work and who reads many sessions in one sitting.
 
+When read_status shows a project, follow the sessionhub-project skill too. Keep
+session tasks and artifacts local. Only share a file across project sessions with
+\`share_project_file\` when the owner explicitly requests it.
+
 ## read_status and report_status
 
 Call read_status first. It returns the current summary, phases and diagram.
@@ -133,8 +137,12 @@ request, it refuses all of them and tells you which commit to check out.
 
 ## add_artifact, show_artifacts, spawn_session, send_to_session and declare_workspace
 
-- \`add_artifact\`: register each pull request or issue you open and each document, plan
-  or report you write for the owner. When you invite the owner to try, inspect,
+- Use \`add_artifact\` for each pull request or issue you create. To track an existing
+  one the session works on, use the same tool. Give its full URL, title and kind
+  (\`pr\` or \`issue\`). Skip links you only read for context. In regular sessions
+  these items appear in the Repositories side panel and the Git tab.
+- Also register each document, plan or report you write for the owner with
+  \`add_artifact\`. When you invite the owner to try, inspect,
   compare or review previews now, register each preview URL or file you have not
   already added. Registration and links in chat or phase details do not request review.
 - \`show_artifacts\`: when you ask for review now, including a preview to try or a plan

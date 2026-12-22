@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import type { HighlighterGeneric, ThemedToken } from 'shiki';
+import { useEffect, useMemo, useState } from 'react';
+import type { GrammarState, HighlighterGeneric, ThemedToken } from 'shiki';
 
 const THEME = 'vitesse-dark';
 const MAX_LINES = 8000;
@@ -84,15 +84,58 @@ function loadHighlighter(): Promise<Highlighter> {
   return highlighter;
 }
 
+const PAGE = 64;
+
+function tokenReader(instance: Highlighter, code: string, lang: string) {
+  const options = { lang, theme: THEME, tokenizeMaxLineLength: MAX_LINE_LENGTH };
+  const lines = code.split(/\r?\n/);
+  // A multiline string or comment can start far above the requested line.
+  // Keep the grammar at each page boundary, and only the active pages of tokens.
+  const states: Array<GrammarState | undefined> = [];
+  let active = new Map<number, ThemedToken[][]>();
+  function pageAt(page: number) {
+    const cached = active.get(page);
+    if (cached) return cached;
+    for (let i = Math.min(states.length, page); ; i++) {
+      const part = lines.slice(i * PAGE, (i + 1) * PAGE).join('\n');
+      const tokens = instance.codeToTokensBase(part, { ...options, grammarState: states[i - 1] });
+      states[i] = instance.getLastGrammarState(tokens);
+      if (i === page) return tokens;
+    }
+  }
+  return (requested?: readonly number[]) => {
+    if (!requested) return instance.codeToTokensBase(code, options);
+    const pages = new Map<number, ThemedToken[][]>();
+    const result: ThemedToken[][] = [];
+    for (const line of requested) {
+      if (line < 1 || line > lines.length) continue;
+      const page = Math.floor((line - 1) / PAGE);
+      const tokens = pages.get(page) ?? pageAt(page);
+      pages.set(page, tokens);
+      result[line - 1] = tokens[(line - 1) % PAGE]!;
+    }
+    active = pages;
+    return result;
+  };
+}
+
 interface Highlighted {
   code: string;
   path: string;
-  tokens: ThemedToken[][];
+  read: ReturnType<typeof tokenReader>;
 }
 
-/** Tokens with colors for each line of the code, or null while they load or for plain text. */
-export function useTokens(code: string | null, path: string): ThemedToken[][] | null {
+/**
+ * Tokens by zero-based index, or null while loading and for plain text.
+ * Pass one-based line numbers to get a sparse result for just those lines.
+ */
+export function useTokens(
+  code: string | null,
+  path: string,
+  requested?: readonly number[],
+): ThemedToken[][] | null {
   const [highlighted, setHighlighted] = useState<Highlighted | null>(null);
+  if (highlighted && (highlighted.code !== code || highlighted.path !== path)) setHighlighted(null);
   useEffect(() => {
     const lang = code === null ? null : highlightLanguage(code, path);
     if (code === null || !lang) return;
@@ -100,14 +143,11 @@ export function useTokens(code: string | null, path: string): ThemedToken[][] | 
     void (async () => {
       try {
         const instance = await loadHighlighter();
+        if (cancelled) return;
         if (!instance.getLoadedLanguages().includes(lang))
           await instance.loadLanguage(lang as never);
-        const result = instance.codeToTokensBase(code, {
-          lang,
-          theme: THEME,
-          tokenizeMaxLineLength: MAX_LINE_LENGTH,
-        });
-        if (!cancelled) setHighlighted({ code, path, tokens: result });
+        if (cancelled) return;
+        setHighlighted({ code, path, read: tokenReader(instance, code, lang) });
       } catch {
         // An unknown language stays plain text.
       }
@@ -116,8 +156,12 @@ export function useTokens(code: string | null, path: string): ThemedToken[][] | 
       cancelled = true;
     };
   }, [code, path]);
-  // Tokens of other code are stale while the new code highlights.
-  return highlighted && highlighted.code === code && highlighted.path === path
-    ? highlighted.tokens
-    : null;
+  return useMemo(() => {
+    if (!highlighted || highlighted.code !== code || highlighted.path !== path) return null;
+    try {
+      return highlighted.read(requested);
+    } catch {
+      return null;
+    }
+  }, [highlighted, code, path, requested]);
 }

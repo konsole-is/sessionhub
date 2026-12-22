@@ -1,6 +1,7 @@
 import {
   createContext,
   useContext,
+  useEffect,
   useId,
   useRef,
   useState,
@@ -21,7 +22,8 @@ import { markArtifactOpened } from './opened.ts';
 import { bridge } from '../../api/bridge.ts';
 import { Icon, type IconName } from '../../components/Icon.tsx';
 import { useArrowList } from '../../keys/useArrowList.ts';
-import { itemState } from '../git/git.ts';
+import { itemState, stateLabels } from '../git/git.ts';
+import git from '../git/Git.module.css';
 import { StepLinkRow } from './StepLinkRow.tsx';
 import { SharedFileContext } from './FilePage.tsx';
 import styles from './Overview.module.css';
@@ -55,8 +57,10 @@ export function Phases({
   phases,
   links = {},
   stepTitles,
+  revealStep,
 }: {
   phases: Phase[];
+  revealStep?: { id: string } | undefined;
   compact?: boolean;
   scope?: string;
   links?: PhaseLinkContext;
@@ -64,13 +68,33 @@ export function Phases({
 }) {
   const local = useState<Map<string, boolean>>(new Map());
   const [chosen, setChosen] = useContext(PhaseChoices) ?? local;
-  const keys = phaseKeys(phases);
+  const keys = phaseKeys(phases).map((key) => JSON.stringify([scope, key]));
   const list = useRef<HTMLOListElement>(null);
   useArrowList(list, { items: '[data-phase-control]' });
+  const revealed = useRef<typeof revealStep>(undefined);
+  useEffect(() => {
+    if (!revealStep || revealStep === revealed.current) return;
+    const index = phases.findIndex((phase) =>
+      phase.items?.some((item) => item.stepId === revealStep.id),
+    );
+    const key = keys[index];
+    if (!key) return;
+    const target = Array.from(
+      list.current?.querySelectorAll<HTMLElement>('[data-step-id]') ?? [],
+    ).find((row) => row.dataset.stepId === revealStep.id);
+    if (!target) {
+      if (!chosen.get(key)) setChosen(new Map(chosen).set(key, true));
+      return;
+    }
+    revealed.current = revealStep;
+    target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView?.({ block: 'center' });
+  });
   return (
     <ol ref={list} className={styles.phases} data-compact={compact || undefined}>
       {phases.map((phase, index) => {
-        const key = JSON.stringify([scope, keys[index]!]);
+        const key = keys[index]!;
         const open = chosen.get(key) ?? (phase.state === 'doing' || phase.state === 'waiting');
         return (
           <PhaseRow
@@ -109,7 +133,7 @@ function occurrenceKeys(names: string[]) {
   });
 }
 
-function StateMark({ state }: { state: Phase['state'] }) {
+export function StateMark({ state }: { state: Phase['state'] }) {
   return (
     <svg
       className={styles.stateMark}
@@ -137,9 +161,10 @@ function StateMark({ state }: { state: Phase['state'] }) {
   );
 }
 
-function PhaseRow({
+export function PhaseRow({
   compact,
   phaseKey,
+  children,
   phase,
   links,
   stepTitles,
@@ -148,9 +173,10 @@ function PhaseRow({
 }: {
   compact: boolean;
   phaseKey: string;
+  children?: ReactNode;
   phase: Phase;
   links: PhaseLinkContext;
-  stepTitles: ReadonlyMap<string, string> | undefined;
+  stepTitles?: ReadonlyMap<string, string> | undefined;
   open: boolean;
   onToggle: () => void;
 }) {
@@ -222,17 +248,19 @@ function PhaseRow({
         )}
         <LinkLabels step={phase} context={links} />
         {phase.note && <div className={styles.muted}>{phase.note}</div>}
+        {items.length === 0 && children}
         {items.length > 0 && open && (
-          <ol id={listId} className={styles.phaseItems}>
-            {items.map((item, index) => (
-              <PhaseItemRow
-                key={itemKeys[index]}
-                compact={compact}
-                item={item}
-                links={links}
-                stepTitles={stepTitles}
-              />
-            ))}
+          <ol id={listId} className={styles.phaseItems} aria-label={phase.title}>
+            {children ??
+              items.map((item, index) => (
+                <PhaseItemRow
+                  key={itemKeys[index]}
+                  compact={compact}
+                  item={item}
+                  links={links}
+                  stepTitles={stepTitles}
+                />
+              ))}
           </ol>
         )}
       </div>
@@ -255,7 +283,7 @@ export function PhaseItemRow({
   label?: ReactNode;
 }) {
   return (
-    <li className={styles.phaseItem} data-state={item.state}>
+    <li className={styles.phaseItem} data-state={item.state} data-step-id={item.stepId}>
       {compact ? (
         <StateMark state={item.state} />
       ) : (
@@ -310,6 +338,8 @@ export function itemCount(items: PhaseItem[]): string {
 
 /** What the labels of the links need from the session: states, artifacts and where to open them. */
 export interface PhaseLinkContext {
+  renderLinks?: (links: PhaseLink[], context: PhaseLinkContext) => ReactNode;
+  gitRepositories?: ReadonlyMap<string, string>;
   preservePhaseExpansion?: () => void;
   cwd?: string;
   asked?: ArtifactRequest | null;
@@ -389,9 +419,22 @@ const labels = {
   other: 'External links',
 };
 
-function LinkLabels({ step, context }: { step: PhaseItem; context: PhaseLinkContext }) {
+export function LinkLabels({ step, context }: { step: PhaseItem; context: PhaseLinkContext }) {
+  const links = phaseLinks(step);
+  if (!links.length) return null;
+  if (context.renderLinks) return context.renderLinks(links, context);
+  return <PhaseLinkRows links={links} context={context} />;
+}
+
+export function PhaseLinkRows({
+  links,
+  context,
+}: {
+  links: PhaseLink[];
+  context: PhaseLinkContext;
+}) {
   const rows = new Map<string, PhaseLink[]>();
-  for (const link of phaseLinks(step)) {
+  for (const link of links) {
     const kind =
       link.kind === 'artifact'
         ? context.artifacts?.find((a) => a.id === link.artifactId)?.kind
@@ -448,7 +491,10 @@ export function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLi
     case 'issue': {
       const { url } = link;
       icon = link.kind === 'pr' ? 'pullRequest' : 'issue';
-      text = link.number > 0 ? `${repository(url)}#${link.number}` : hostName(url);
+      text =
+        link.number > 0
+          ? `${context.gitRepositories?.get(url) ?? repository(url)}#${link.number}`
+          : hostName(url);
       href = url;
       state = context.states?.get(url);
       const onOpen = context.onOpenGitItem;
@@ -463,7 +509,7 @@ export function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLi
       icon = 'document';
       text = artifact.title;
       href = artifact.url ?? undefined;
-      state = artifact.pr?.state;
+      state = (artifact.url && context.states?.get(artifact.url)) || artifact.pr?.state;
       const onShow = context.onShowArtifact;
       inApp = onShow ? () => onShow(artifact.id) : undefined;
       outside = artifact.url || artifact.path ? () => openArtifact(artifact) : undefined;
@@ -505,17 +551,20 @@ export function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLi
       break;
     }
   }
+  if (state && Object.hasOwn(stateLabels, state))
+    title += ' · ' + stateLabels[state as keyof typeof stateLabels];
   const open = inApp ?? outside;
   return (
     <>
       {' '}
       <a
-        className={styles.phaseLink}
+        className={styles.phaseLink + ' ' + git.stateColor}
         data-phase-control
         href={href ?? '#'}
         title={inApp && outside ? `${title}\nShift and a click open it outside the app.` : title}
         data-kind={link.kind}
         data-pr-state={state}
+        data-state={state}
         onClick={(event) => {
           event.preventDefault();
           event.stopPropagation();

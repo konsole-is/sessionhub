@@ -50,6 +50,54 @@ it('keeps separate alerts for the same thread and marks only the requested ones 
   expect(new Inbox(file, changed).list().every((n) => !n.read)).toBe(true);
 });
 
+it('marks every reply in a resolved discussion as read and keeps other notices unread', ({
+  onTestFinished,
+}) => {
+  const folder = mkdtempSync(join(tmpdir(), 'inbox-'));
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  const file = join(folder, 'notifications.json');
+  const changed = vi.fn();
+  const inbox = new Inbox(file, changed);
+  const first = inbox.receive(alert);
+  const next = inbox.receive({ ...alert, entry: { ...alert.entry, id: 'later' } });
+  const otherItem = inbox.receive({ ...alert, key: 'repo#2' });
+  const otherThread = inbox.receive({ ...alert, entry: { ...alert.entry, threadId: 'other' } });
+  const prompt = inbox.receive({ sessionId: 's', title: 'Search', body: 'Which branch?' });
+
+  inbox.markDiscussionRead({ key: alert.key, ref: 'thread' });
+
+  const saved = new Inbox(file, changed).list();
+  expect(saved).toMatchObject([
+    { id: prompt, read: false },
+    { id: otherThread, read: false },
+    { id: otherItem, read: false },
+    { id: next, read: true },
+    { id: first, read: true },
+  ]);
+  expect(changed).toHaveBeenLastCalledWith(saved);
+});
+
+it('matches a discussion without a thread by its entry id', ({ onTestFinished }) => {
+  const folder = mkdtempSync(join(tmpdir(), 'inbox-'));
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  const inbox = new Inbox(join(folder, 'notifications.json'), () => {});
+  const comment = inbox.receive({
+    ...alert,
+    entry: { kind: 'comment', id: 'comment', threadId: null },
+  });
+  const conflict = inbox.receive({
+    ...alert,
+    entry: { kind: 'conflict', id: 'conflict', threadId: null },
+  });
+
+  inbox.markDiscussionRead({ key: alert.key, ref: 'comment' });
+
+  expect(inbox.list()).toMatchObject([
+    { id: conflict, read: false },
+    { id: comment, read: true },
+  ]);
+});
+
 it.for([false, true])(
   'restores the latest 500 alerts in order with read states when the oldest had read=%s',
   (oldestRead, { onTestFinished }) => {

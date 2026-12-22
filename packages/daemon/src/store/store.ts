@@ -16,6 +16,7 @@ import type {
   PhaseLink,
   PhaseState,
   Project,
+  ProjectDesign,
   ProjectRepository,
   ProjectStep,
   PullRequestStatus,
@@ -1849,6 +1850,15 @@ export class Store {
       );
   }
 
+  projectWriters(projectId: string): string[] {
+    return this.db
+      .prepare(
+        'SELECT DISTINCT session_id FROM project_events WHERE project_id = ? AND session_id IS NOT NULL',
+      )
+      .all(projectId)
+      .map((row) => row.session_id as string);
+  }
+
   /** The events of the project in seq order, only those after `afterSeq` when it is given. */
   projectEvents(projectId: string, afterSeq = 0): ProjectEvent[] {
     return (
@@ -1883,6 +1893,13 @@ export class Store {
   project(id: string): Project | null {
     const row = this.db.prepare('SELECT * FROM projects WHERE id = ?').get(id) as Row | undefined;
     return row ? toProject(row) : null;
+  }
+
+  projectDesign(projectId: string): ProjectDesign | undefined {
+    const row = this.db
+      .prepare('SELECT body FROM project_designs WHERE project_id=?')
+      .get(projectId);
+    return row && (JSON.parse(row.body as string) as ProjectDesign);
   }
 
   /** In plan order. */
@@ -1929,11 +1946,19 @@ export class Store {
   }
 
   /**
-   * Makes the built tables of the project match the state. A session that joins gets the time
-   * `joinedAt` gives for it. A session that stays keeps its time.
+   * Omit the previous design on rebuild. For edits, supply a new design object.
+   * Sessions that join get their time from `joinedAt`. Sessions that stay keep theirs.
    */
-  saveProjectState(state: ProjectState, joinedAt: (sessionId: string) => number): void {
+  saveProjectState(
+    state: ProjectState,
+    joinedAt: (sessionId: string) => number,
+    previousDesign?: ProjectDesign,
+  ): void {
     const { project } = state;
+    if (state.design && state.design !== previousDesign)
+      this.db
+        .prepare('INSERT OR REPLACE INTO project_designs (project_id, body) VALUES (?,?)')
+        .run(project.id, JSON.stringify(state.design));
     this.db
       .prepare(
         `INSERT INTO projects (id, name, summary, owner_id, created_at, updated_at)
@@ -1985,7 +2010,12 @@ export class Store {
 
   /** Deletes the rows that the log of the project builds. The log and the pending changes stay. */
   deleteProjectRows(projectId: string): void {
-    for (const table of ['project_steps', 'project_sessions', 'project_repositories'])
+    for (const table of [
+      'project_steps',
+      'project_sessions',
+      'project_repositories',
+      'project_designs',
+    ])
       this.db.prepare(`DELETE FROM ${table} WHERE project_id = ?`).run(projectId);
     this.db.prepare('DELETE FROM projects WHERE id = ?').run(projectId);
   }
@@ -1993,6 +2023,8 @@ export class Store {
   /** Erases the project including the log that could otherwise restore it. */
   deleteProject(projectId: string): void {
     this.transaction(() => {
+      this.db.prepare('DELETE FROM project_updates WHERE project_id = ?').run(projectId);
+      this.db.prepare('DELETE FROM project_discussions WHERE project_id = ?').run(projectId);
       this.db.prepare('DELETE FROM project_pending_changes WHERE project_id = ?').run(projectId);
       this.db.prepare('DELETE FROM project_events WHERE project_id = ?').run(projectId);
       this.deleteProjectRows(projectId);
