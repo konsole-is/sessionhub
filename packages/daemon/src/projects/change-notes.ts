@@ -1,4 +1,3 @@
-import { PROJECT_CHANGED_NOTE } from '@sessionhub/protocol';
 import type { Notifier } from '../notifier.ts';
 import { ciDelivery } from '../review/ci-sender.ts';
 import type { SessionService } from '../sessions/session-service.ts';
@@ -34,6 +33,8 @@ export class ChangeNotes {
   private readonly options: ChangeNotesOptions;
   private readonly timers = new Map<string, NodeJS.Timeout>();
   private readonly held = new Set<string>();
+  private readonly unsubmitted = new Set<() => void>();
+  private stopped = false;
   private scheduled = false;
   private running = false;
   private again = false;
@@ -46,14 +47,18 @@ export class ChangeNotes {
   }
 
   start(): void {
+    this.stopped = false;
     this.options.notifier.on('changed', this.onChanged);
     this.schedule();
   }
 
   stop(): void {
+    this.stopped = true;
     this.options.notifier.off('changed', this.onChanged);
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
+    for (const retry of this.unsubmitted) retry();
+    this.unsubmitted.clear();
   }
 
   /**
@@ -70,10 +75,11 @@ export class ChangeNotes {
   }
 
   private schedule(): void {
-    if (this.scheduled) return;
+    if (this.stopped || this.scheduled) return;
     this.scheduled = true;
     setImmediate(() => {
       this.scheduled = false;
+      if (this.stopped) return;
       this.run().catch((error: Error) => {
         process.stderr.write(`project change notes failed: ${error.message}\n`);
       });
@@ -91,7 +97,7 @@ export class ChangeNotes {
       do {
         this.again = false;
         await this.sendDue();
-      } while (this.again);
+      } while (this.again && !this.stopped);
     } finally {
       this.running = false;
     }
@@ -105,6 +111,7 @@ export class ChangeNotes {
     if (due.length === 0) return;
     await sessions.refreshAgents();
     for (const sessionId of due) {
+      if (this.stopped) return;
       // The session can change while the agents are read.
       if (!this.mayType(sessionId) || !sessions.agentRunning(sessionId)) continue;
       const now = Date.now();
@@ -116,15 +123,31 @@ export class ChangeNotes {
       if (!sessions.takesMessage(sessionId, NOTE_PURPOSE)) continue;
       // The note can wait behind other typed text, during which a turn can start. So it is
       // taken only when it goes out, and a note that does not reach the agent is due again.
-      let taken = false;
-      const take = () => (taken ||= projects.takeNote(sessionId, Date.now()) !== null);
+      const note = projects.peekNote(sessionId);
+      if (!note) continue;
+      let delivery: ReturnType<ProjectService['claimNote']> = null;
+      const current = () => !this.stopped && !!delivery?.current();
+      const take = () => {
+        if (delivery) return current();
+        if (projects.peekNote(sessionId) !== note) return false;
+        delivery = projects.claimNote(sessionId, Date.now());
+        if (delivery) this.unsubmitted.add(delivery.retry);
+        return current();
+      };
       void sessions
-        .deliverToAgent(sessionId, PROJECT_CHANGED_NOTE, {
+        .deliverToAgent(sessionId, note, {
           label: { from: 'sessionhub', purpose: NOTE_PURPOSE },
-          ready: () => this.mayType(sessionId) && take(),
+          ready: () => !this.stopped && this.mayType(sessionId) && take(),
+          canSubmit: () => {
+            if (!delivery || !current()) return false;
+            this.unsubmitted.delete(delivery.retry);
+            return true;
+          },
         })
         .then((sent) => {
-          if (taken && !sent) projects.returnNote(sessionId);
+          if (!delivery) return;
+          this.unsubmitted.delete(delivery.retry);
+          if (!sent && !this.stopped) delivery.retry();
         });
     }
   }

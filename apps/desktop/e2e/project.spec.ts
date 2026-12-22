@@ -69,7 +69,7 @@ test('create a project from a session and see its plan', async () => {
   app = await launchApp(daemon);
   const { window } = app;
 
-  await window.getByRole('button', { name: 'More' }).click();
+  await window.getByRole('button', { name: 'More', exact: true }).click();
   await window.getByRole('menuitem', { name: 'New project from this session' }).click();
   const dialog = window.getByRole('dialog', { name: 'New project from Export' });
   await dialog.getByRole('button', { name: 'Create' }).click();
@@ -167,7 +167,7 @@ test('launches into a project and deletes the project without losing its session
   const dialog = window.getByRole('dialog', { name: /Delete “Export”/ });
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await openProject(window, 'Export');
-  await view.getByRole('button', { name: 'More' }).click();
+  await view.getByRole('button', { name: 'More', exact: true }).click();
   await view.getByRole('menuitem', { name: 'Delete project' }).click();
   await dialog.getByRole('button', { name: 'Delete project' }).click();
   await expect(dialog).toBeHidden();
@@ -217,6 +217,118 @@ test('offers Codex setup before opening the first session', async () => {
   await setup.getByRole('button', { name: 'Connect and start' }).click();
   await expect.poll(() => existsSync(join(home, 'ready'))).toBe(true);
   expect(await client.request('sessions.list', {})).toMatchObject([{ agent: 'codex', cwd: repo }]);
+});
+
+test('accept a decision once and read the changed requirement from the guide session', async () => {
+  const repo = gitRepo(daemon, 'operator');
+  const project = await daemon.client.request('projects.create', { name: 'Cache operator' });
+  const session = await startScriptSession(daemon, {
+    cwd: gitRepo(daemon, 'operator-guide'),
+    projectId: project.id,
+    title: 'Guide',
+  });
+  const author = await startScriptSession(daemon, {
+    cwd: repo,
+    projectId: project.id,
+    title: 'Define the API',
+  });
+  const planner = await agentScript(daemon, author.id);
+  const guide = await agentScript(daemon, session.id);
+  try {
+    const path = join(author.cwd, 'sketch.md');
+    writeFileSync(path, '# Original cache sketch');
+    await planner.call('share_project_file', { path });
+    writeFileSync(path, 'Overwritten after sharing');
+    await planner.call('publish_project', {
+      request_id: 'initial',
+      summary:
+        'Let teams run a cache in their Kubernetes namespace by declaring one CacheCluster resource.',
+      phases: [{ id: 'build', title: 'Build the operator', step_ids: ['docs'] }],
+      sections: [{ id: 'api', title: 'CacheCluster API', body: 'Default to Rolling' }],
+      steps: [{ id: 'docs', title: 'Write the guide', session_id: session.id }],
+      links: [{ step_id: 'docs', section_ids: ['api'], reason: 'Explain the default' }],
+    });
+    const read = async () => JSON.parse(await guide.call('read_project', {}));
+    const { steps, design, shared_files, unread_changes: initial } = await read();
+    expect(shared_files[0].session_id).toBe(author.id);
+    let directory = '';
+    await expect
+      .poll(async () => {
+        const location = await read();
+        directory = location.directory ?? '';
+        return directory;
+      })
+      .toBeTruthy();
+    const index = join(directory, 'index.json');
+    const file = JSON.parse(readFileSync(index, 'utf8')).files[0];
+    expect(file.id).toBe(shared_files[0].id);
+    await expect.poll(() => existsSync(join(directory, file.path))).toBe(true);
+    expect(readFileSync(join(directory, file.path), 'utf8')).toBe('# Original cache sketch');
+    for (const change_id of initial) await guide.call('read_change', { change_id });
+    await planner.call('propose_decision', {
+      title: 'Make rolling updates opt-in',
+      reason:
+        'An image change restarted a production cache during peak traffic. Require teams to opt in to rolling updates.',
+      alternatives: 'Keep automatic updates',
+      consequences: 'Teams must opt in',
+      sections: [
+        {
+          section_id: design[0].id,
+          base_revision: 1,
+          title: 'CacheCluster API',
+          body: 'Default to Manual',
+        },
+      ],
+    });
+    const pending = (await read()).decisions[0];
+    await guide.call('comment_on_decision', {
+      decision_id: pending.id,
+      revision: pending.revision,
+      text: 'Do existing caches keep their saved policy?',
+    });
+    app = await launchApp(daemon);
+    const view = await openProject(app.window, project.name);
+    await view.getByRole('tab', { name: /Artifacts/ }).click();
+    await view.getByRole('button', { name: /sketch.md · v1/ }).click();
+    await expect(app.window.getByText('Original cache sketch')).toBeVisible();
+    await app.window.keyboard.press('Shift+Backspace');
+    await expect(app.window.getByRole('main', { name: 'File reader' })).toBeHidden();
+    const shared = view.getByRole('button', { name: /sketch.md · v1/ });
+    await expect(shared).toBeFocused();
+    await shared.click();
+    await expect(app.window.getByText('Original cache sketch')).toBeVisible();
+    await app.window.getByRole('button', { name: 'Close file' }).click();
+    await view.getByRole('button', { name: /Make rolling updates opt-in/ }).click();
+    await expect(view.getByText('Do existing caches keep their saved policy?')).toBeVisible();
+    await view.getByRole('textbox', { name: 'Discussion comment' }).fill('Keep both modes');
+    await view.getByRole('button', { name: 'Accept with comment' }).click();
+    await expect(view.getByText('Keep both modes')).toBeVisible();
+    await view.getByRole('tab', { name: 'Design' }).click();
+    await expect(view.getByText('Default to Manual').first()).toBeVisible();
+    const sections = view.getByRole('navigation', { name: 'Design sections' });
+    await expect(sections.getByRole('button', { name: /CacheCluster API/ })).toHaveAttribute(
+      'aria-current',
+      'true',
+    );
+    await app.window.keyboard.press('Shift+Backspace');
+    const decisions = view.getByRole('navigation', { name: 'Decisions' });
+    await expect(
+      decisions.getByRole('button', { name: /Make rolling updates opt-in/ }),
+    ).toHaveAttribute('aria-current', 'true');
+    await expect(view.getByText('Keep both modes')).toBeVisible();
+    const { unread_changes } = await read();
+    expect(unread_changes).toHaveLength(1);
+    const change = JSON.parse(await guide.call('read_change', { change_id: unread_changes[0] }));
+    expect(change.sections[0].before.body).toBe('Default to Rolling');
+    expect(change.sections[0].after.body).toBe('Default to Manual');
+    const step = JSON.parse(await guide.call('read_step', { step_id: steps[0].id }));
+    expect(step.sections[0].body).toBe('Default to Manual');
+    expect(step.decisions[0].title).toBe('Make rolling updates opt-in');
+  } finally {
+    await planner.close();
+    await guide.close();
+    await daemon.client.request('projects.delete', { projectId: project.id });
+  }
 });
 
 test('command edits wait for Save and only apply after confirmation in Sessionhub', async () => {

@@ -1,3 +1,6 @@
+import { prItem, issueItem, issueDetail, pullRequestDetail } from '../../test/git.ts';
+import type { ContextType } from 'react';
+import { NavigationContext } from '../../navigation.ts';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -68,6 +71,154 @@ describe('ProjectView', () => {
         .getAllByRole('listitem')
         .map((item) => item.textContent),
     ).toEqual([expect.stringContaining('sessionhub'), expect.stringContaining('sessionhub-site')]);
+  });
+
+  it.each([
+    ['Pull requests', 71, 'Export API', 's1'],
+    ['Issues', 73, 'Export (Sam)', 's2'],
+  ] as const)('opens the linked session from the %s filter', async (filter, number, title, id) => {
+    const { user, onOpenSession } = show({
+      'projects.get': () => heldPlan(),
+      'sessions.list': () => sessions,
+      'git.get': ({ sessionId }) => ({
+        items: sessionId === 's1' ? [prItem(71)] : [issueItem(73, { ownerSessionId: 's2' })],
+        hosts: [],
+        threads: [],
+      }),
+    });
+    const panel = within(await screen.findByRole('region', { name: 'Repositories' }));
+    await user.click(await panel.findByRole('button', { name: filter }));
+    expect(await panel.findByRole('link', { name: new RegExp('#' + number) })).toBeVisible();
+    const session = await panel.findByRole('button', { name: 'Open session ' + title });
+    expect(panel.getByText('Session ·')).toBeVisible();
+    await user.click(session);
+    expect(onOpenSession).toHaveBeenCalledWith(id);
+  });
+
+  it('keeps repository filters and expanded groups across panel switches and Back', async () => {
+    installBridge({
+      'projects.get': () => heldPlan(),
+      'sessions.list': () => sessions,
+      'git.get': ({ sessionId }) => ({
+        items: sessionId === 's1' ? [prItem(71), issueItem(72)] : [],
+        hosts: [],
+        threads: [],
+      }),
+    });
+    const register = vi.fn<NonNullable<ContextType<typeof NavigationContext>>['register']>(
+      () => null,
+    );
+    const onOpenSession = vi.fn();
+    const view = (
+      <NavigationContext
+        value={{ register, remember: vi.fn(), restoringRepositoryItem: undefined }}
+      >
+        <ProjectView projectId="p1" sessions={sessions} onOpenSession={onOpenSession} />
+      </NavigationContext>
+    );
+    const { rerender } = renderWithQueries(view);
+    const user = userEvent.setup();
+    const panel = () => within(screen.getByRole('region', { name: 'Repositories' }));
+    const filter = () => panel().getByRole('button', { name: 'Pull requests' });
+    await user.click(await screen.findByRole('button', { name: /1 PR · 1 issue/ }));
+    await user.click(filter());
+    await user.click(screen.getByRole('tab', { name: /Artifacts/ }));
+    await user.click(screen.getByRole('tab', { name: 'Repositories' }));
+    expect(filter()).toHaveAttribute('aria-pressed', 'true');
+    await user.click(panel().getByRole('button', { name: 'Open session Export API' }));
+    expect(onOpenSession).toHaveBeenCalledWith('s1');
+    const saved = register.mock.lastCall![0];
+    rerender(<div>Session</div>);
+    register.mockReturnValueOnce(saved);
+    rerender(view);
+    expect(filter()).toHaveAttribute('aria-pressed', 'true');
+    await user.click(panel().getByRole('button', { name: 'All' }));
+    expect(panel().getByRole('button', { name: /1 PR · 1 issue/ })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    expect(panel().getByRole('link', { name: /#72/ })).toBeVisible();
+  });
+
+  it('keeps a local checkout and its session when another owner has a same-name repository', async () => {
+    const path = '/work/other/widgets';
+    const members = [
+      sessions[0]!,
+      session({ id: 's2', title: 'Local work', cwd: path, projectId: 'p1' }),
+    ];
+    installBridge({
+      'projects.get': () => heldPlan({ repositories: [{ name: 'widgets', path }] }),
+      'sessions.list': () => members,
+      'git.get': ({ sessionId }) => ({
+        items: sessionId === 's1' ? [prItem(71)] : [],
+        hosts: [],
+        threads: [],
+      }),
+    });
+    const onOpenSession = vi.fn();
+    renderWithQueries(
+      <ProjectView projectId="p1" sessions={members} onOpenSession={onOpenSession} />,
+    );
+    const panel = within(await screen.findByRole('region', { name: 'Repositories' }));
+    expect(await panel.findByRole('link', { name: /#71/ })).toBeVisible();
+    expect(panel.getByText('acme/widgets')).toBeVisible();
+    expect(panel.getByText(path)).toBeVisible();
+    await userEvent.setup().click(panel.getByRole('button', { name: 'Local work' }));
+    expect(onOpenSession).toHaveBeenCalledWith('s2');
+  });
+
+  it('opens each linked worktree under its own same-name checkout', async () => {
+    const repositories = ['acme', 'other'].map((owner) => ({
+      name: 'widgets',
+      path: '/work/' + owner + '/widgets',
+    }));
+    const members = repositories.map((repo, i) =>
+      session({
+        id: 's' + (i + 1),
+        title: 'Work ' + i,
+        projectId: 'p1',
+        cwd: '/trees/' + i + '/fix/src',
+        repository: { ...repo, worktree: 'fix' },
+      }),
+    );
+    installBridge({
+      'projects.get': () => heldPlan({ repositories }),
+      'sessions.list': () => members,
+    });
+    const onOpenSession = vi.fn();
+    renderWithQueries(
+      <ProjectView projectId="p1" sessions={members} onOpenSession={onOpenSession} />,
+    );
+    const panel = within(await screen.findByRole('region', { name: 'Repositories' }));
+    const user = userEvent.setup();
+    for (const [i, repo] of repositories.entries()) {
+      const row = within(panel.getByTitle(repo.path));
+      const button = row.getByRole('button');
+      expect(button).toHaveTextContent(members[i]!.title);
+      await user.click(button);
+      expect(onOpenSession).toHaveBeenLastCalledWith(members[i]!.id);
+    }
+  });
+
+  it('keeps same-name project checkouts visible when one has a pull request', async () => {
+    show({
+      'projects.get': () =>
+        heldPlan({
+          repositories: [
+            { name: 'widgets', path: '/work/acme/widgets' },
+            { name: 'widgets', path: '/work/other/widgets' },
+          ],
+        }),
+      'sessions.list': () => sessions,
+      'git.get': ({ sessionId }) => ({
+        items: sessionId === 's1' ? [prItem(71)] : [],
+        hosts: [],
+        threads: [],
+      }),
+    });
+    const panel = within(await screen.findByRole('region', { name: 'Repositories' }));
+    expect(await panel.findByRole('link', { name: /#71/ })).toBeVisible();
+    expect(panel.getByText('/work/other/widgets')).toBeVisible();
   });
 
   it('offers only the sessions of the project in the assign menu', async () => {
@@ -295,4 +446,30 @@ describe('ProjectView', () => {
     });
     expect(await screen.findByText('unknown project')).toBeInTheDocument();
   });
+});
+
+it('tracks live Git states for project phase links even when another session owns the item', async () => {
+  const pr = prItem(71, { pullRequest: pullRequestDetail({ state: 'draft' }) });
+  const issue = issueItem(73, {
+    issue: issueDetail({ state: 'closed', stateReason: 'completed' }),
+  });
+  const links = [pr, issue].map(({ url, number, kind }) => ({ url, number, kind }));
+  const { client } = show({
+    'projects.get': () => heldPlan({ steps: [projectStep({ id: 'git', sessionId: 's2', links })] }),
+    'git.get': ({ sessionId }) => ({
+      items: sessionId === 's1' ? structuredClone([pr, issue]) : [],
+      hosts: [],
+      threads: [],
+    }),
+  });
+  const plan = within(await screen.findByRole('region', { name: 'Plan' }));
+  await waitFor(() =>
+    expect(plan.getByRole('link', { name: /#71/ })).toHaveAttribute('data-pr-state', 'draft'),
+  );
+  expect(plan.getByRole('link', { name: /#73/ })).toHaveAttribute('data-pr-state', 'completed');
+  pr.pullRequest = pullRequestDetail({ state: 'merged' });
+  act(() => invalidateTopic(client, 'git', 's1'));
+  await waitFor(() =>
+    expect(plan.getByRole('link', { name: /#71/ })).toHaveAttribute('data-pr-state', 'merged'),
+  );
 });

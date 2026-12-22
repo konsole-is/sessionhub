@@ -5,7 +5,7 @@ import {
   PROJECT_SKILL_MARKDOWN,
   PROJECT_SKILL_NAME,
 } from './project-skill.ts';
-import { toolSchemas } from './tool-schemas.ts';
+import { toolDescriptions, toolSchemas } from './tool-schemas.ts';
 
 describe('the project skill', () => {
   it('names itself in its front matter', () => {
@@ -17,7 +17,7 @@ describe('the project skill', () => {
 
   it('names only tools and arguments that exist', () => {
     const tools = new Set(Object.keys(toolSchemas));
-    const arguments_ = new Set(['step_id', 'session_id', 'waiting_for']);
+    const arguments_ = new Set(['step_id', 'session_id', 'waiting_for', 'change_id', 'reply_to']);
     // Every tool name has an underscore, so a word without one is a value, such as `doing`.
     const named = [...PROJECT_SKILL_MARKDOWN.matchAll(/`([a-z]+_[a-z_]+)`/g)].map(
       (match) => match[1]!,
@@ -27,12 +27,13 @@ describe('the project skill', () => {
       expect(named).toContain(tool);
   });
 
-  it('has the six sections in order', () => {
+  it('groups working instructions by task', () => {
     const headings = [...PROJECT_SKILL_MARKDOWN.matchAll(/^## (.+)$/gm)].map((match) => match[1]);
     expect(headings).toEqual([
       'What a step is',
       'What stays in your session',
       'At the start',
+      'Design, decisions and project files',
       'Changing the plan',
       'Before you ask another session',
       "Other people's text",
@@ -66,4 +67,32 @@ describe('the project skill', () => {
   it('names no agent product and no configuration folder', () => {
     expect(PROJECT_SKILL_MARKDOWN).not.toMatch(/claude|codex|gemini/i);
   });
+});
+
+it('teaches the same routing with skills and with MCP guidance alone', () => {
+  for (const instructions of [
+    PROJECT_SKILL_MARKDOWN,
+    [
+      PROJECT_RULE,
+      ...Object.entries(toolDescriptions).map(([name, description]) => name + ' ' + description),
+    ].join(' '),
+  ]) {
+    for (const tool of [
+      'read_step',
+      'read_change',
+      'read_design',
+      'read_decision',
+      'search_project',
+      'publish_project',
+      'propose_decision',
+      'clarify_design',
+      'propose_correction',
+      'share_project_file',
+      'comment_on_decision',
+      'revise_decision',
+    ])
+      expect(instructions).toContain(tool);
+    expect(instructions).toContain('change_id');
+    expect(instructions).toMatch(/only on explicit request/i);
+  }
 });

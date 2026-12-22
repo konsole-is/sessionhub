@@ -6,12 +6,13 @@
 # must take less than. The first hook run is not timed.
 set -eu
 launcher=$(CDPATH='' cd "$(dirname "$1")" && pwd)/$(basename "$1")
+project_test=$(CDPATH='' cd "$(dirname "$0")/../test" && pwd)/packaged-project.ts
 base=$(mktemp -d)
 trap 'rm -rf "$base"' EXIT
 # The work folder name holds a space, so that each path below it does.
 work="$base/smoke test"
 export SESSIONHUB_RUNTIME_DIR="$work/run" SESSIONHUB_STATE_DIR="$work/state" SESSIONHUB_CONFIG_DIR="$work/config"
-mkdir -p "$work/config" "$work/repo" "$work/bin"
+mkdir -p "$work/config" "$work/repo" "$work/bin" "$work/run"
 # Git Bash copies the file instead of making a symlink, and no installation makes one there.
 case "$(uname -s)" in
   MINGW* | MSYS*) linked="$launcher" ;;
@@ -41,6 +42,11 @@ milliseconds() {
 
 cd "$work"
 "$launcher" daemon start || fail "the daemon did not start"
+node "$project_test" share || fail "the packaged daemon could not share or repair a project file"
+"$launcher" daemon stop || fail "the daemon did not stop before the recovery test"
+node "$project_test" interrupt || fail "could not prepare an interrupted project file repair"
+"$launcher" daemon start || fail "the daemon did not restart"
+node "$project_test" recover || fail "the packaged daemon could not recover or remove project files"
 "$linked" daemon status || fail "the launcher does not run through a symlink"
 (cd "$(dirname "$(dirname "$launcher")")" && CDPATH=/ bin/sessionhub daemon status) ||
   fail "the launcher does not run by a relative path with CDPATH set"

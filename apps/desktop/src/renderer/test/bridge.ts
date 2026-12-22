@@ -66,6 +66,7 @@ export function installBridge(handlers: Handlers = {}) {
       hasOnlyImage: async () => false,
     },
     openUrl,
+    revealProjectFile: async () => {},
     openPath: async () => {},
     openPanel: async () => {},
     openMain,

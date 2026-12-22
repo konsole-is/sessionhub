@@ -1,4 +1,11 @@
-import { useRef, useState, useLayoutEffect, type CSSProperties, type ReactNode } from 'react';
+import {
+  useRef,
+  useState,
+  useLayoutEffect,
+  type CSSProperties,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import type { Artifact, HostItem, Overview, Session } from '@sessionhub/protocol';
 import { useArrowList } from '../../keys/useArrowList.ts';
 import { AskedDot } from '../../components/AskedDot.tsx';
@@ -14,7 +21,10 @@ import { repositoryRequestCount } from './repositoryItems.ts';
 import { Repositories } from './Repositories.tsx';
 import styles from './Terminal.module.css';
 
-const labels: Record<Side, string> = {
+type Panel = Side | 'impact' | 'references';
+const labels: Record<Panel, string> = {
+  impact: 'Impact',
+  references: 'References',
   phases: 'Phases',
   repositories: 'Repositories',
   artifacts: 'Artifacts',
@@ -113,6 +123,103 @@ export function SideColumn({
   };
 
   return (
+    <SidePanel
+      bar={bar}
+      body={body}
+      minimized={minimized}
+      style={style}
+      sides={sides}
+      side={side}
+      counts={counts}
+      asked={{ artifacts: !!artifactRequest, repositories: !!gitRequest }}
+      onSide={onSide}
+      persistent={children}
+    >
+      {side !== 'shells' &&
+        (side === 'phases' ? (
+          <SessionPhases session={session} phases={overview?.status?.phases ?? []} links={links} />
+        ) : side === 'repositories' ? (
+          <Repositories
+            items={gitItems}
+            openArtifact={openArtifact}
+            artifacts={gitArtifacts}
+            asked={gitRequest}
+            focus={artifactFocus ?? null}
+            onFocused={onArtifactFocused}
+            visible={visible}
+            onOpenThreads={onOpenThreads}
+            other={
+              gitRequest && artifactRequest
+                ? {
+                    label: 'Artifacts',
+                    count: artifactRequest.artifactIds.length,
+                    open: () => switchRequestTab('artifacts'),
+                  }
+                : undefined
+            }
+            sessionId={session.id}
+            open={links.onOpenGitItem}
+            showSession={onShowSession}
+          />
+        ) : side === 'artifacts' ? (
+          <Artifacts
+            focus={artifactFocus ?? null}
+            {...(onArtifactFocused ? { onFocused: onArtifactFocused } : {})}
+            session={session}
+            onOpenFile={links.onOpenFile}
+            artifacts={artifacts}
+            onOpenThreads={onOpenThreads}
+            asked={artifactRequest}
+            other={
+              gitRequest && artifactRequest
+                ? {
+                    label: 'Repositories',
+                    count: repositoryRequestCount(gitArtifacts, gitRequest.artifactIds),
+                    open: () => switchRequestTab('repositories'),
+                  }
+                : undefined
+            }
+            visible={visible}
+          />
+        ) : side === 'worktrees' ? (
+          error ? (
+            <p>{error.message}</p>
+          ) : (
+            <Worktrees sessionId={session.id} worktrees={worktrees ?? []} />
+          )
+        ) : (
+          <Activity sessionId={session.id} activity={overview?.activity ?? []} jump={jump} />
+        ))}
+    </SidePanel>
+  );
+}
+
+interface PanelTabs<T extends Panel> {
+  sides: readonly T[];
+  side: T;
+  counts: Partial<Record<Panel, number>>;
+  asked?: Partial<Record<Panel, boolean>>;
+  onSide: (side: T) => void;
+}
+
+export function SidePanel<T extends Panel>({
+  bar,
+  body,
+  minimized,
+  style,
+  persistent,
+  children,
+  ...tabs
+}: PanelTabs<T> & {
+  bar?: RefObject<HTMLElement | null>;
+  body?: RefObject<HTMLElement | null>;
+  minimized?: boolean;
+  style?: CSSProperties | undefined;
+  persistent?: ReactNode;
+  children: ReactNode;
+}) {
+  const { side, onSide } = tabs;
+  return (
     <div
       data-session-side
       data-part-column
@@ -121,13 +228,7 @@ export function SideColumn({
       style={style}
     >
       <header ref={bar} className={styles.sideBar} data-part>
-        <SideTabs
-          sides={sides}
-          side={side}
-          counts={counts}
-          asked={{ artifacts: !!artifactRequest, repositories: !!gitRequest }}
-          onSide={onSide}
-        />
+        <SideTabs {...tabs} />
       </header>
       {side !== 'shells' && (
         <section
@@ -141,91 +242,22 @@ export function SideColumn({
           // default appears.
           onFocus={() => onSide(side)}
         >
-          {side === 'phases' ? (
-            <SessionPhases
-              session={session}
-              phases={overview?.status?.phases ?? []}
-              links={links}
-            />
-          ) : side === 'repositories' ? (
-            <Repositories
-              items={gitItems}
-              openArtifact={openArtifact}
-              artifacts={gitArtifacts}
-              asked={gitRequest}
-              focus={artifactFocus ?? null}
-              onFocused={onArtifactFocused}
-              visible={visible}
-              onOpenThreads={onOpenThreads}
-              other={
-                gitRequest && artifactRequest
-                  ? {
-                      label: 'Artifacts',
-                      count: artifactRequest.artifactIds.length,
-                      open: () => switchRequestTab('artifacts'),
-                    }
-                  : undefined
-              }
-              sessionId={session.id}
-              open={links.onOpenGitItem}
-              showSession={onShowSession}
-            />
-          ) : side === 'artifacts' ? (
-            <Artifacts
-              focus={artifactFocus ?? null}
-              {...(onArtifactFocused ? { onFocused: onArtifactFocused } : {})}
-              session={session}
-              onOpenFile={links.onOpenFile}
-              artifacts={artifacts}
-              onOpenThreads={onOpenThreads}
-              asked={artifactRequest}
-              other={
-                gitRequest && artifactRequest
-                  ? {
-                      label: 'Repositories',
-                      count: repositoryRequestCount(gitArtifacts, gitRequest.artifactIds),
-                      open: () => switchRequestTab('repositories'),
-                    }
-                  : undefined
-              }
-              visible={visible}
-            />
-          ) : side === 'worktrees' ? (
-            error ? (
-              <p>{error.message}</p>
-            ) : (
-              <Worktrees sessionId={session.id} worktrees={worktrees ?? []} />
-            )
-          ) : (
-            <Activity sessionId={session.id} activity={overview?.activity ?? []} jump={jump} />
-          )}
+          {children}
         </section>
       )}
-      {children}
+      {persistent}
     </div>
   );
 }
 
-function SideTabs({
-  sides,
-  side,
-  counts,
-  asked,
-  onSide,
-}: {
-  sides: readonly Side[];
-  side: Side;
-  counts: Partial<Record<Side, number>>;
-  asked: Partial<Record<Side, boolean>>;
-  onSide: (side: Side) => void;
-}) {
+function SideTabs<T extends Panel>({ sides, side, counts, asked = {}, onSide }: PanelTabs<T>) {
   const list = useRef<HTMLDivElement>(null);
   const more = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const focusTab = useRef(false);
   const previousSide = useRef(side);
   const [open, setOpen] = useState(false);
-  const [overflow, setOverflow] = useState<Side[]>([]);
+  const [overflow, setOverflow] = useState<T[]>([]);
   useArrowList(menu, { items: 'button' });
 
   useLayoutEffect(() => {
@@ -235,7 +267,7 @@ function SideTabs({
       if (!row.clientWidth) return;
       const widths = tabs.map((tab) => tab.getBoundingClientRect().width);
       let total = widths.reduce((a, b) => a + b, 0);
-      const hidden: Side[] = [];
+      const hidden: T[] = [];
       if (total > row.clientWidth) {
         total += more.current!.offsetWidth;
         for (let i = sides.length - 1; i >= 0 && total > row.clientWidth; i--) {
@@ -263,7 +295,7 @@ function SideTabs({
 
   const hidden = overflow.filter((item) => item !== side && sides.includes(item));
   const askedInMenu = (['artifacts', 'repositories'] as const)
-    .filter((item) => asked[item] && hidden.includes(item))
+    .filter((item) => asked[item] && hidden.some((id) => id === item))
     .join(' and ');
   const expanded = open && hidden.length > 0;
   useLayoutEffect(() => {
@@ -289,12 +321,12 @@ function SideTabs({
     menu.current?.querySelector('button')?.focus();
   }, [expanded, overflow]);
 
-  function select(item: Side) {
+  function select(item: T) {
     focusTab.current = true;
     setOpen(false);
     onSide(item);
   }
-  function label(item: Side) {
+  function label(item: T) {
     return (
       <>
         {labels[item]}

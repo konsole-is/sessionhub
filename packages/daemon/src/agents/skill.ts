@@ -25,6 +25,10 @@ sessionhub is the window where the owner watches this session. The owner reads y
 reports in its Overview tab and reviews your changes in its Changes tab. Write for a
 person who did not watch you work and who reads many sessions in one sitting.
 
+When read_status shows a project, follow the sessionhub-project skill too. Keep
+session tasks and artifacts local. Only share a file across project sessions with
+\`share_project_file\` when the owner explicitly requests it.
+
 ## read_status and report_status
 
 Call read_status first. It returns the current summary, phases and diagram.

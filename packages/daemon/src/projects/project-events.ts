@@ -1,15 +1,23 @@
+import { reconcileDesignPlan } from './design-plan.ts';
+import { emptyProjectDesign } from '@sessionhub/protocol';
 import type {
+  DecisionComment,
   PhaseLink,
   PhaseState,
   PlanChange,
   PlanChangeTouch,
   Project,
+  ProjectDesign,
+  ProjectFile,
   ProjectRepository,
   ProjectStep,
 } from '@sessionhub/protocol';
 
 /** What one event of the log of a project says. */
 export type ProjectEventBody =
+  | { kind: 'design.changed'; patch: Partial<ProjectDesign>; changes: AppliedPlanChange[] }
+  | { kind: 'discussion.changed'; decisionId: string; comments: DecisionComment[] }
+  | { kind: 'file.shared'; file: ProjectFile }
   | { kind: 'project.made'; name: string; ownerId: string }
   | { kind: 'session.joined'; sessionId: string }
   | { kind: 'session.left'; sessionId: string }
@@ -41,6 +49,7 @@ export interface ProjectEvent {
 
 /** A project as its log builds it, without the pending changes, which are not in the log. */
 export interface ProjectState {
+  design?: ProjectDesign;
   project: Project;
   /** In plan order. */
   steps: ProjectStep[];
@@ -80,6 +89,31 @@ export function applyEvent(state: ProjectState | null, event: ProjectEvent): Pro
 /** The state after the body, or the same object when the body changes nothing it knows. */
 function applyBody(state: ProjectState, body: ProjectEventBody): ProjectState {
   switch (body.kind) {
+    case 'design.changed': {
+      const current = state.design ?? emptyProjectDesign();
+      const design = { ...current, ...body.patch };
+      if (body.patch.decisions) {
+        const updated = new Map(body.patch.decisions.map((d) => [d.id, d]));
+        design.decisions = [
+          ...new Map([...current.decisions.map((d) => [d.id, d] as const), ...updated]).values(),
+        ];
+      }
+      return { ...body.changes.reduce(applyChange, state), design };
+    }
+    case 'discussion.changed': {
+      if (!state.design) return state;
+      const decisions = state.design.decisions.map((decision) => {
+        if (decision.id !== body.decisionId) return decision;
+        const comments = new Map(decision.comments.map((c) => [c.id, c]));
+        for (const comment of body.comments) comments.set(comment.id, comment);
+        return { ...decision, comments: [...comments.values()] };
+      });
+      return { ...state, design: { ...state.design, decisions } };
+    }
+    case 'file.shared': {
+      const current = state.design ?? emptyProjectDesign();
+      return { ...state, design: { ...current, files: [...current.files, body.file] } };
+    }
     case 'session.joined':
       return state.sessionIds.includes(body.sessionId)
         ? state
@@ -101,7 +135,12 @@ function applyBody(state: ProjectState, body: ProjectEventBody): ProjectState {
       return { ...state, repositories: [...repositories, { name: body.name, path: body.path }] };
     }
     case 'plan.changed':
-      return body.changes.reduce(applyChange, state);
+      return body.changes.reduce(
+        applyChange,
+        state.design
+          ? { ...state, design: reconcileDesignPlan(state.design, state.steps, body.changes) }
+          : state,
+      );
     case 'step.reported':
       return {
         ...state,
@@ -115,7 +154,7 @@ function applyBody(state: ProjectState, body: ProjectEventBody): ProjectState {
   }
 }
 
-function applyChange(state: ProjectState, change: AppliedPlanChange): ProjectState {
+export function applyChange(state: ProjectState, change: AppliedPlanChange): ProjectState {
   if (change.kind === 'summary')
     return { ...state, project: { ...state.project, summary: change.text } };
   if (change.kind === 'add') {
