@@ -2409,6 +2409,20 @@ describe('daemon over its socket', () => {
         await expect(daemon.sessions.stop(session.id)).rejects.toThrow();
         expect(daemon.sessions.get(session.id).state).not.toBe('ended');
         signal.mockRestore();
+        const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
+        daemon.store.updateSession(session.id, { state: 'idle', done });
+        const track = sessionPrograms.trackSessionPrograms;
+        const scan = vi
+          .spyOn(sessionPrograms, 'trackSessionPrograms')
+          .mockImplementationOnce(async (...args) => {
+            daemon.store.updateSession(session.id, { done: null });
+            return track(...args);
+          });
+        try {
+          expect(await daemon.sessions.clearDone([session.id])).toBe(0);
+        } finally {
+          scan.mockRestore();
+        }
         await daemon.sessions.stop(session.id);
         expect(isAlive(pid)).toBe(false);
       } finally {
@@ -4559,6 +4573,26 @@ describe('daemon over its socket', () => {
       await expect(stop).rejects.toThrow('scan failed');
     }
     expect(daemon.sessions.get(session.id).state).toBe('needs_you');
+  });
+
+  it('handles an agent exit during a failed process scan', async () => {
+    const { session, terminal } = await startSession();
+    const shell = await daemon.sessions.openShell(session.id);
+    const scan = vi
+      .spyOn(sessionPrograms, 'trackSessionPrograms')
+      .mockImplementationOnce(async () => {
+        daemon.host.kill(terminal.id);
+        await daemon.host.waitForExit(terminal.id, 2000);
+        throw new Error('scan failed');
+      });
+    try {
+      await expect(daemon.sessions.stop(session.id)).rejects.toThrow('scan failed');
+      await daemon.sessions.settleStops();
+      expect(daemon.sessions.get(session.id).state).toBe('ended');
+      expect(daemon.host.isAlive(shell.id)).toBe(false);
+    } finally {
+      scan.mockRestore();
+    }
   });
 
   it('finishes an agent exit queued behind a reopen before a daemon restart', async () => {

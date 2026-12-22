@@ -256,7 +256,7 @@ export class SessionService {
   private loggedUnreadableProcesses = false;
   private readonly queues = new Map<string, Promise<unknown>>();
   private readonly archiving = new Map<string, Promise<void>>();
-  private readonly closing = new Map<string, Promise<void> | 'closing'>();
+  private readonly closing = new Map<string, Promise<'closing' | 'skipped'> | 'closing'>();
   private readonly remainingPrograms = new Map<string, Map<number, string>>();
   private readonly stops = new Set<Promise<unknown>>();
   /** The number of children of each session that are starting and not yet stored. */
@@ -663,7 +663,7 @@ export class SessionService {
     let session = this.get(sessionId);
     if (eligible && !eligible(session)) return false;
     const terminals = this.store.terminalsOf(sessionId);
-    const scanned = Promise.withResolvers<void>();
+    const scanned = Promise.withResolvers<'closing' | 'skipped'>();
     this.closing.set(sessionId, scanned.promise);
     try {
       const shells = terminals.map(({ id }) => this.host.pid(id)).filter((pid) => pid !== null);
@@ -671,12 +671,9 @@ export class SessionService {
       this.remainingPrograms.set(sessionId, known);
       const stopPrograms = await trackSessionPrograms(sessionId, shells, known);
       session = this.get(sessionId);
-      if (eligible && !eligible(session)) {
-        this.remainingPrograms.delete(sessionId);
-        return false;
-      }
+      if (eligible && !eligible(session)) return false;
       this.closing.set(sessionId, 'closing');
-      scanned.resolve();
+      scanned.resolve('closing');
       for (const terminal of terminals) this.host.kill(terminal.id);
       await Promise.all(
         terminals.map((terminal) => this.host.waitForExit(terminal.id, TERMINAL_EXIT_MS)),
@@ -690,7 +687,7 @@ export class SessionService {
         );
     } finally {
       this.closing.delete(sessionId);
-      scanned.resolve();
+      scanned.resolve('skipped');
     }
     if (session.state !== 'ended' && session.state !== 'archived') {
       this.store.updateSession(sessionId, {
@@ -2322,13 +2319,10 @@ export class SessionService {
     }
     if (terminal.kind === 'agent') {
       const session = this.store.getSession(terminal.sessionId);
-      if (
-        !this.stopping &&
-        session &&
-        !this.closing.has(session.id) &&
-        session.state !== 'archived'
-      ) {
+      const scan = this.closing.get(terminal.sessionId);
+      if (!this.stopping && session && scan !== 'closing' && session.state !== 'archived') {
         void this.queueStop(session.id, async () => {
+          if (scan && (await scan) === 'closing') return;
           // A reopen can replace the agent while its old terminal closes.
           if (this.agentTerminal(session.id)?.id !== terminalId) return;
           await this.stopNow(session.id, 'Ended');
