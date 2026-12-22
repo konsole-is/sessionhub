@@ -160,7 +160,7 @@ function setVerifiedMode(path: string, expected: BigIntStats, id: string, mode: 
   const parent = pinned(dirname(path));
   const guard =
     parent?.kind === 'windows'
-      ? parent.api.checkedFile(parent.handle, basename(path), expected, id)
+      ? parent.api.guardMode(parent.handle, basename(path), expected, id)
       : undefined;
   try {
     const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);

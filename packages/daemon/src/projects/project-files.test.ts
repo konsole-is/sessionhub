@@ -497,6 +497,28 @@ describe('ProjectFiles', () => {
     },
   );
 
+  it('withholds search when the opened export has a different identity despite identical bytes', async () => {
+    const design = emptyProjectDesign();
+    await files.sync('p', view, design);
+    const other = join(state, 'other.md');
+    writeFileSync(other, readFileSync(join(current, 'plan.md')), { mode: 0o400 });
+    const promises = await import('node:fs/promises');
+    const { lstat } = promises;
+    const spy = vi
+      .spyOn(promises, 'lstat')
+      .mockImplementation(((path, options) =>
+        lstat(String(path).endsWith('plan.md') ? other : path, options)) as typeof lstat);
+    try {
+      await expect(files.sync('p', view, design)).rejects.toThrow(/changed/);
+      expect(files.searchDirectory('p')).toBeUndefined();
+    } finally {
+      spy.mockRestore();
+      chmodSync(other, 0o600);
+    }
+    expect(await files.sync('p', view, design)).toBe(true);
+    expect(files.searchDirectory('p')).toBe(current);
+  });
+
   it.each(['design.md', 'sketch-v1'])(
     'does not trust %s swapped during verification',
     async (name) => {
@@ -687,11 +709,13 @@ describe('ProjectFiles', () => {
     const fs = await import('node:fs');
     const design = emptyProjectDesign();
     const path = join(current, 'plan.md');
+    let writer: number | undefined;
     try {
       vi.spyOn(os, 'platform').mockReturnValue('win32');
       await files.sync('p', view, design);
       const previous = readFileSync(path, 'utf8');
       vi.spyOn(fs, 'renameSync').mockImplementation(() => {
+        writer = fs.openSync(path, 'r+');
         throw Object.assign(new Error('Target busy'), { code: 'EPERM' });
       });
       const updated = { ...view, project: { ...view.project, summary: 'Updated' } };
@@ -699,6 +723,7 @@ describe('ProjectFiles', () => {
       expect(readFileSync(path, 'utf8')).toBe(previous);
       expect(statSync(path).mode & 0o222).toBe(0);
     } finally {
+      if (writer !== undefined) fs.closeSync(writer);
       vi.restoreAllMocks();
     }
   });

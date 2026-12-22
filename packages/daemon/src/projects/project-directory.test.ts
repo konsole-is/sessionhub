@@ -29,7 +29,13 @@ async function windowsDirectory(fileSystem?: string) {
   } as BigIntStats;
   let next = 0;
   const close = vi.fn();
-  bind.mockImplementation((signature: string) => {
+  bind.mockImplementation((signature: string, method?: string) => {
+    if (method === 'NtCreateFile')
+      return (out: number[], ...args: unknown[]) => {
+        if (args[5] !== 3) return -1;
+        out[0] = 3;
+        return 0;
+      };
     if (signature.includes('CreateFileW')) return () => ++next;
     if (signature.includes('CloseHandle')) return close;
     if (signature.includes('GetVolumeInformationByHandleW'))
@@ -50,9 +56,10 @@ async function windowsDirectory(fileSystem?: string) {
         return 1;
       };
     if (signature.includes('GetFileInformationByHandle'))
-      return (_handle: number, data: Buffer) => {
-        data.writeUInt32LE(0x10, 0);
+      return (handle: number, data: Buffer) => {
+        data.writeUInt32LE(handle === 3 ? 0 : 0x10, 0);
         data.writeUInt32LE(2, 28);
+        data.writeUInt32LE(1, 40);
         data.writeUInt32LE(7, 48);
         return 1;
       };
@@ -78,6 +85,27 @@ it.each(['ReFS', 'unknown'])('refuses a missing full file ID on %s', async (fs) 
   const { pin, close } = await windowsDirectory(fs);
   expect(pin).toThrow(/identity/);
   expect(close).toHaveBeenCalledTimes(1);
+});
+
+it('allows a busy writer during permission recovery but excludes it from snapshot reads', async () => {
+  const { pin } = await windowsDirectory('FAT32');
+  const directory = pin();
+  if (directory.kind !== 'windows') throw new Error('Expected a Windows handle');
+  const { handle, api } = directory;
+  const file = {
+    dev: 2n,
+    ino: 7n,
+    size: 0n,
+    isDirectory: () => false,
+    isFile: () => true,
+  } as BigIntStats;
+  try {
+    const id = 'FAT32/2/7';
+    await expect(api.readFile(handle, 'plan.md', file, id)).rejects.toThrow(/Cannot open/);
+    api.close(api.guardMode(handle, 'plan.md', file, id));
+  } finally {
+    directory.close();
+  }
 });
 
 it('declares the macOS mkdirat mode with the width of Darwin mode_t', async () => {

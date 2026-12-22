@@ -133,7 +133,7 @@ function windowsApi() {
       close(handle);
     }
   }
-  function relativeFile(root: number, name: string, mode: 'read' | 'create') {
+  function relativeFile(root: number, name: string, mode: 'read' | 'create' | 'permissions') {
     const genericWrite = 0x40000000;
     const readData = 0x01;
     const synchronize = 0x00100000;
@@ -155,10 +155,11 @@ function windowsApi() {
     )
       throw new Error('Invalid project file name.');
     const output = [0];
-    const reading = mode === 'read';
+    const existing = mode !== 'create';
+    const sharing = mode === 'permissions' ? shareRead | shareWrite : shareRead;
     const status = create(
       output,
-      (reading ? readData | readAttributes : genericWrite) | synchronize,
+      (existing ? readData | readAttributes : genericWrite) | synchronize,
       {
         length: koffi.sizeof(attributes),
         root,
@@ -169,10 +170,10 @@ function windowsApi() {
       },
       Buffer.alloc(16),
       null,
-      reading ? 0 : readOnly,
-      reading ? shareRead : 0,
-      reading ? fileOpen : createNew,
-      nonDirectoryFile | synchronousIoNonAlert | (reading ? openReparsePoint : writeThrough),
+      existing ? 0 : readOnly,
+      existing ? sharing : 0,
+      existing ? fileOpen : createNew,
+      nonDirectoryFile | synchronousIoNonAlert | (existing ? openReparsePoint : writeThrough),
       null,
       0,
     );
@@ -199,8 +200,14 @@ function windowsApi() {
       throw new Error('Project file changed.');
     return identity(handle, volume, id);
   }
-  function checkedFile(root: number, name: string, expected: BigIntStats, id: string) {
-    const handle = relativeFile(root, name, 'read');
+  function checkedFile(
+    root: number,
+    name: string,
+    expected: BigIntStats,
+    id: string,
+    mode: 'read' | 'permissions',
+  ) {
+    const handle = relativeFile(root, name, mode);
     try {
       if (checkedIdentity(handle, expected) !== id) throw new Error('Project file changed.');
       return handle;
@@ -224,7 +231,9 @@ function windowsApi() {
   return {
     close,
     pathIdentity,
-    checkedFile,
+    guardMode(root: number, name: string, expected: BigIntStats, id: string) {
+      return checkedFile(root, name, expected, id, 'permissions');
+    },
     directory(path: string, expected: BigIntStats) {
       const id = pathIdentity(path, expected);
       // Attribute-only access would not enforce the sharing restrictions.
@@ -253,7 +262,7 @@ function windowsApi() {
       return relativeFile(root, name, 'create');
     },
     async readFile(root: number, name: string, expected: BigIntStats, id: string) {
-      const handle = checkedFile(root, name, expected, id);
+      const handle = checkedFile(root, name, expected, id, 'read');
       try {
         const bytes = Buffer.alloc(Number(expected.size));
         await transfer('read', handle, bytes);
