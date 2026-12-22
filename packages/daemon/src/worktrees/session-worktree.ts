@@ -335,9 +335,6 @@ export async function recoverRegistration(
 ): Promise<void> {
   const { mainCheckout, branch, path, baseCommit, sessionId } = registration;
   if (!occupied(path)) return;
-  const ref = `refs/heads/${branch}`;
-  const last = await tryGit(mainCheckout, ['reflog', 'show', '-1', '--format=%H %gs', ref]);
-  if (last !== `${baseCommit} ${registrationReason(sessionId)}`) return;
   const checkout = await captureCheckout(registration);
   if (!checkout.unchanged() || !checkout.gitDir) return;
   const common = await tryGit(mainCheckout, [
@@ -353,7 +350,9 @@ export async function recoverRegistration(
     ownsIndexLock(checkout.gitDir, sessionId, registration.indexLock)
   )
     unlinkSync(join(checkout.gitDir, 'index.lock'));
-  if (!(await canRollBack(path))) {
+  const ref = `refs/heads/${branch}`;
+  const last = await tryGit(mainCheckout, ['reflog', 'show', '-1', '--format=%H %gs', ref]);
+  if (last !== `${baseCommit} ${registrationReason(sessionId)}` || !(await canRollBack(path))) {
     if (checkout.unchanged() && ownsRegistrationLock(checkout.gitDir, sessionId))
       await git(mainCheckout, ['worktree', 'unlock', path]);
     return;

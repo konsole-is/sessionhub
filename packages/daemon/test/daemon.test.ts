@@ -8749,6 +8749,8 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
       ['branch', 'update-ref'],
       ['add', 'worktree'],
       ['occupied', 'worktree'],
+      ['advanced branch', 'worktree'],
+      ['advanced branch with foreign lock', 'worktree'],
       ['foreign lock', 'worktree'],
       ['read-tree', 'read-tree'],
       ['staged edit', 'read-tree'],
@@ -8809,7 +8811,11 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
             expect(existsSync(join(path, 'restore.go'))).toBe(true);
             return;
           }
-          if (stage === 'foreign lock') {
+          if (stage.startsWith('advanced branch')) {
+            run('commit', '--allow-empty', '-qm', 'advance after shutdown');
+            run('update-ref', 'refs/heads/' + branch, 'HEAD');
+          }
+          if (stage.endsWith('foreign lock')) {
             run('worktree', 'unlock', path);
             run('worktree', 'lock', '--reason', 'another owner', path);
           } else if (stage === 'staged edit') {
@@ -8828,16 +8834,24 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
           expect(await start).toBeInstanceOf(Error);
           const folders = stage === 'occupied' || stage === 'foreign lock' ? [path] : [];
           await startDaemon({ processFolders: async () => folders });
+          if (stage === 'advanced branch') await daemon.sessions.withFolderInUse(path, () => {});
           await waitFor(() => daemon.store.value('pendingWorktrees') === null);
-          if (stage === 'occupied') {
+          if (stage.startsWith('advanced branch')) {
+            expect(run('-C', path, 'rev-parse', 'HEAD')).toBe(run('rev-parse', 'HEAD'));
+            expect(run('-C', path, 'symbolic-ref', 'HEAD')).toBe('refs/heads/' + branch);
+          }
+          if (stage === 'occupied' || stage === 'advanced branch')
             expect(run('worktree', 'list', '--porcelain')).not.toContain('locked');
+          if (stage === 'occupied') {
             folders.length = 0;
             await daemon.sessions.withFolderInUse(path, () => {});
           }
-          if (stage === 'foreign lock')
+          if (stage.endsWith('foreign lock'))
             expect(run('worktree', 'list', '--porcelain')).toContain('locked another owner');
           const keepFolder = [
             'occupied',
+            'advanced branch',
+            'advanced branch with foreign lock',
             'foreign lock',
             'checkout-index',
             'new owner',
