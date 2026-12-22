@@ -26,6 +26,13 @@ it('preserves pipelines and redirects separately from the command arguments', ()
   ]);
 });
 
+it('keeps process substitutions in Bash arguments and preserves real redirects', () => {
+  expect(bashCommands('one --input <(cat file | jq .) >(cat) && two < <(echo ok)')).toEqual([
+    { words: ['one', '--input', '<(cat file | jq .)', '>(cat)'], separator: '&&', redirects: [] },
+    { words: ['two'], separator: '', redirects: ['<'] },
+  ]);
+});
+
 it('reads an escaped space in an assigned Codex home', () => {
   expect(codexCommand('CODEX_HOME=/tmp/work\\ profile codex')).toEqual({
     program: 'codex',

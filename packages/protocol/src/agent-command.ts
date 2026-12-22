@@ -111,6 +111,11 @@ function ansiQuote(line: string, start: number) {
   return { word: value.split('\0')[0]!, end: Math.min(i + 1, line.length) };
 }
 
+function startsRedirect(line: string, i: number, shell: string) {
+  if (line[i] !== '<' && line[i] !== '>') return false;
+  return shell !== 'bash' || line[i + 1] !== '(';
+}
+
 /** A shell word with outer quotes removed and nested expansions left unevaluated. */
 function shellWord(line: string, start: number, shell: string) {
   const closers: string[] = [];
@@ -121,7 +126,7 @@ function shellWord(line: string, start: number, shell: string) {
     const c = line[i]!;
     const next = line[i + 1];
     const close = closers.at(-1);
-    if (!close && /[ \t\n;|&<>]/.test(c)) break;
+    if (!close && (/[ \t\n;|&]/.test(c) || startsRedirect(line, i, shell))) break;
     if (close === ')' || close === 'esac' || close === '`') {
       if (c === '#' && position !== 'inside') {
         const end = line.indexOf('\n', i);
@@ -224,7 +229,7 @@ function shellWords(command: string, shell: string, argumentsAt?: number, start?
       continue;
     }
     if (shell === 'fish' && /^\d*>\|/.test(command.slice(i))) break;
-    if (char === '>' || char === '<' || (char === '&' && command[i + 1] === '>')) {
+    if (startsRedirect(command, i, shell) || (char === '&' && command[i + 1] === '>')) {
       const redirect = /^(?:&>>?|>>?|<<?)[&|]?/.exec(command.slice(i))!;
       redirects.push(fd + redirect[0]);
       fd = '';
@@ -236,7 +241,8 @@ function shellWords(command: string, shell: string, argumentsAt?: number, start?
     const start = i;
     const { word, end } = shellWord(command, start, shell);
     i = end;
-    const descriptor = /^\d+$/.test(command.slice(start, end)) && /[<>]/.test(command[end] ?? '');
+    const descriptor =
+      /^\d+$/.test(command.slice(start, end)) && startsRedirect(command, end, shell);
     if (descriptor) fd = word;
     if (!target && !descriptor) {
       if (argumentsAt !== undefined && word === '--') break;

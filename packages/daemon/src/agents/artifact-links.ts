@@ -110,8 +110,11 @@ function operation(words: string[]) {
   let i = 0;
   while (/^\w+=/.test(words[i] ?? '')) i++;
   if (i === words.length) return 'setup';
-  const program = words[i++];
-  if (program === 'cd' || (program === 'set' && words[i]?.startsWith('-'))) return 'setup';
+  const program = words[i++]!;
+  if (['cd', ':', 'true', 'false', 'test', '[', '[['].includes(program)) return 'setup';
+  if (program === 'set' && words[i]?.startsWith('-')) return 'setup';
+  if (program === 'export' && i < words.length && words.slice(i).every((arg) => /^\w+=/.test(arg)))
+    return 'setup';
   if (program === 'jq' && ['-r .html_url', '.html_url'].includes(words.slice(i).join(' ')))
     return 'html-url';
   if (program !== 'gh') return null;
@@ -134,7 +137,7 @@ function compoundUrls(creations: string[], lines: string[]) {
     else if (bareLink(line, 'pr')) bare.pr.push(line);
     else rest.push(line);
   }
-  const responses = rest.join('\n').split(/(?<=\})\n+(?=\{|HTTP\/)/u);
+  const responses = rest.join('\n').split(/(?<=[}"])\n+(?=[{"]|HTTP\/)/u);
   return (['issue', 'pr'] as const).flatMap((kind) => {
     const cli = creations.filter((action) => action === kind).length;
     const api = creations.filter((action) => action === `post-${kind}`).length;

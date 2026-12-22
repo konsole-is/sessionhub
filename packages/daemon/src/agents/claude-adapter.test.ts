@@ -1531,6 +1531,36 @@ REQUEST`,
       );
       expect(tracked()).toEqual([]);
     });
+
+    it('tracks repeated JSON strings from jq without raw output', () => {
+      const { bash, tracked } = session();
+      const pr = 'https://github.com/acme/app/pull/42';
+      bash(
+        'gh api repos/acme/app/issues -f title=A | jq .html_url && gh api repos/acme/app/issues -f title=B | jq .html_url && gh api repos/acme/app/pulls --input pr.json | jq .html_url',
+        [issue(1), issue(2), pr].map((url) => JSON.stringify(url)).join('\n'),
+      );
+      expect(tracked().sort()).toEqual([issue(1), issue(2), pr]);
+    });
+
+    it('allows silent shell setup and tests around creation commands', () => {
+      const { bash, tracked } = session();
+      bash('true && gh issue create -t A -b x && :', issue(1));
+      bash('export GH_REPO=acme/app; test -f body.md && gh issue create -t B -F body.md', issue(2));
+      bash('gh issue view 3 --json url -q .url; true; gh issue create -t C -b x', issue(3));
+      expect(tracked().sort()).toEqual([issue(1), issue(2)]);
+    });
+
+    it('accepts process substitutions as API input while rejecting replacement input to jq', () => {
+      const { bash, tracked } = session();
+      const pr = 'https://github.com/acme/app/pull/42';
+      bash(
+        'gh api repos/acme/app/issues --input <(cat data | jq .issue)',
+        JSON.stringify({ html_url: issue(1) }),
+      );
+      bash('gh api repos/acme/app/pulls --input <(cat pr.json) --jq .html_url', pr);
+      bash('gh api repos/acme/app/issues -f title=Fix | jq -r .html_url <(cat old.json)', issue(2));
+      expect(tracked().sort()).toEqual([issue(1), pr]);
+    });
   });
 
   it('does not add a pull request as an artifact of a review session', () => {
