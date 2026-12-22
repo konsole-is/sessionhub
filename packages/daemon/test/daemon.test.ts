@@ -2760,9 +2760,10 @@ describe('daemon over its socket', () => {
     const first = daemon.sessions.archive(session.id, 'archive');
     const second = daemon.sessions.archive(session.id, 'archive');
     await first;
-    const reopen = daemon.sessions.reopen(session.id);
-    await second;
-    await expect(reopen).rejects.toMatchObject({ code: 'invalid' });
+    await Promise.all([
+      second,
+      expect(daemon.sessions.reopen(session.id)).rejects.toMatchObject({ code: 'invalid' }),
+    ]);
     expect(daemon.sessions.get(session.id).state).toBe('archived');
   });
 
