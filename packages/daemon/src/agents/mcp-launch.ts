@@ -212,7 +212,10 @@ export function prepareMcpLaunch(
     /** On null, deny this request and check again on the next one. */
     matches(group: number | null): boolean | null {
       clearTimeout(expiry);
-      if (state) return readRegularFile(state, 4)?.bytes.toString() === 'mcp';
+      if (state) {
+        const marker = readRegularFile(state, 4);
+        return marker ? marker.bytes.toString() === 'mcp' : null;
+      }
       if (group === null) return null;
       return String(group) === readRegularFile(file + '.pid', 16)?.bytes.toString();
     },

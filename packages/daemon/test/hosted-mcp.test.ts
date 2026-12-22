@@ -19,6 +19,7 @@ import type { RpcClient } from '@sessionhub/protocol';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { parse, stringify } from 'smol-toml';
 import { slashed } from '../../../test/platform.ts';
+import { prepareMcpLaunch } from '../src/agents/mcp-launch.ts';
 import { Daemon } from '../src/daemon.ts';
 import { installCodex } from '../src/install/codex-install.ts';
 import { fakeAgentCommand, testDaemonPaths } from './helpers.ts';
@@ -106,6 +107,38 @@ afterEach(async () => {
   vi.restoreAllMocks();
   for (const path of [home, paths.runtimeDir])
     rmSync(path, { recursive: true, force: true, maxRetries: 10 });
+});
+
+it('retries an unavailable Git Bash marker and refuses a different job', () => {
+  const marker = join(home, 'shell.state');
+  const launch = prepareMcpLaunch(
+    {
+      command: 'claude',
+      shell: 'bash',
+      env: { CLAUDE_CONFIG_DIR: claudeDir() },
+      cli: { command: 'sessionhub', args: [] },
+      url: 'http://127.0.0.1:1234/mcp',
+      configDir: null,
+      model: '',
+      prompt: '',
+      instructions: ' --append-system-prompt "instructions"',
+    },
+    'claude',
+    join(home, 'launches'),
+    'terminal',
+    marker,
+  )!;
+  try {
+    expect(launch.matches(null)).toBeNull();
+    writeFileSync(marker, 'mcp');
+    expect(launch.matches(null)).toBe(true);
+    for (const other of ['busy', 'idle']) {
+      writeFileSync(marker, other);
+      expect(launch.matches(null)).toBe(false);
+    }
+  } finally {
+    launch.remove();
+  }
 });
 
 async function launched(id: string) {
