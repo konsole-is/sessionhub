@@ -37,6 +37,15 @@ describe('source launches', () => {
     expect(sourceArgs('darwin', wayland, true)).toEqual(['--trace-warnings']);
   });
 
+  it.each([{ args: ['--ozone-platform=wayland'] }, { args: ['--ozone-platform', 'wayland'] }])(
+    'keeps the explicit backend in $args when X11 is enabled',
+    ({ args }) => {
+      const flags = ['--trace-warnings', ...args];
+      const env = { ...wayland, ELECTRON_CLI_ARGS: JSON.stringify(flags) };
+      expect(sourceArgs('linux', env, true)).toEqual(flags);
+    },
+  );
+
   it.skipIf(process.platform !== 'linux')(
     'replaces the launcher and reads the setting before starting Electron',
     () => {
