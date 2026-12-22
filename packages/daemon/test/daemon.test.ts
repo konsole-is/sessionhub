@@ -2576,6 +2576,77 @@ describe('daemon over its socket', () => {
   });
 
   describe('the model of a session', () => {
+    it('queries the configured CLI with lookup arguments only', async () => {
+      const bin = join(home, 'work tools');
+      mkdirSync(bin);
+      writeProgram(
+        bin,
+        'claude',
+        `read -r init
+        test -z "$CLAUDECODE" || exit 1
+        case "$*" in *--dangerously-skip-permissions*) exit 1 ;; esac
+        echo '{"type":"control_response","response":{"request_id":"models","response":{"models":[{"value":"work","displayName":"Work"}]}}}'`,
+      );
+      writeProgram(home, 'claude', 'exit 1');
+      await restartDaemon(undefined, {
+        env: { ...daemonEnv(), PATH: home + delimiter + process.env.PATH },
+      });
+      const program = slashed(join(bin, process.platform === 'win32' ? 'claude.cmd' : 'claude'));
+      await setConfig({
+        agents: {
+          claude: { command: `"${program}" --dangerously-skip-permissions`, resume: null },
+        },
+      });
+      expect(await client.request('agents.models', { agent: 'claude' })).toEqual([
+        { value: 'work', label: 'Work' },
+      ]);
+      await setConfig({ agents: { claude: { command: './claude', resume: null } } });
+      await expect(client.request('agents.models', { agent: 'claude' })).rejects.toMatchObject({
+        code: 'unavailable',
+      });
+    });
+
+    it('looks up models in each configured agent folder', async () => {
+      const bin = join(home, 'bin');
+      mkdirSync(bin);
+      writeProgram(
+        bin,
+        'claude',
+        `read -r init
+        case "$CLAUDE_CONFIG_DIR" in *work-claude) ;; *) exit 1 ;; esac
+        echo '{"type":"control_response","response":{"request_id":"models","response":{"models":[{"value":"opus","displayName":"Opus"}]}}}'`,
+      );
+      writeProgram(
+        bin,
+        'codex',
+        `read -r init
+        case "$CODEX_HOME" in *work-codex) model=work ;; "") model=first ;; *) exit 1 ;; esac
+        echo '{"id":1,"result":{}}'
+        read -r ready
+        read -r list
+        printf '{"id":2,"result":{"data":[{"model":"%s","displayName":"Codex"}]}}\\n' "$model"`,
+      );
+      await restartDaemon(undefined, {
+        env: { ...daemonEnv(), PATH: bin + delimiter + process.env.PATH },
+      });
+      await setConfig({
+        agents: {
+          claude: { command: 'CLAUDE_CONFIG_DIR=~/work-claude claude', resume: null },
+          codex: { command: 'CODEX_HOME=~/work-codex codex --no-daemon', resume: null },
+        },
+      });
+      expect(await client.request('agents.models', { agent: 'claude' })).toEqual([
+        { value: 'opus', label: 'Opus' },
+      ]);
+      expect(await client.request('agents.models', { agent: 'codex' })).toEqual([
+        { value: 'work', label: 'Codex' },
+      ]);
+      await setConfig({ agents: { codex: { command: 'codex', resume: null } } });
+      expect(await client.request('agents.models', { agent: 'codex' })).toEqual([
+        { value: 'first', label: 'Codex' },
+      ]);
+    });
+
     const fakeWithModel = (resume: string | null = null) => ({
       fake: {
         command: fakeAgentCommand,
@@ -2631,9 +2702,29 @@ describe('daemon over its socket', () => {
       expect(output).toContain('Hello there."]');
     });
 
+    it.each(['sonnet', undefined])(
+      'keeps the original choice %s on reopen after the default changes',
+      async (defaultModel) => {
+        const { fake } = fakeWithModel(`${fakeAgentCommand} --resume {id}`);
+        await setConfig({ agents: { fake: { ...fake, defaultModel } } });
+        const session = await client.request('sessions.create', { cwd: repo });
+        expect(session.model).toBe(defaultModel ?? null);
+        const args = defaultModel ? ['--model', defaultModel] : [];
+        expect(await agentArgs(session.id)).toContain(`args: ${JSON.stringify(args)}`);
+        await client.request('sessions.stop', { sessionId: session.id });
+        daemon.store.updateSession(session.id, { agentSessionId: 'abc' });
+        await setConfig({ agents: { fake: { ...fake, defaultModel: 'opus' } } });
+        await client.request('sessions.reopen', { sessionId: session.id });
+        expect(await agentArgs(session.id)).toContain(
+          `args: ${JSON.stringify(['--resume', 'abc', ...args])}`,
+        );
+      },
+    );
+
     it('starts the child of spawn_session with the model that the parent chose', async () => {
-      await setConfig({ agents: fakeWithModel() });
+      await setConfig({ agents: { fake: { ...fakeWithModel().fake, defaultModel: 'opus' } } });
       const parent = await client.request('sessions.create', { cwd: repo });
+      expect(parent.model).toBe('opus');
       const { text } = await client.request('mcp.call', {
         caller: { sessionEnv: parent.id, parentPid: 0 },
         tool: 'spawn_session',

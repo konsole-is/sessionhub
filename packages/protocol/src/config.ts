@@ -15,6 +15,15 @@ const defaultExternalTerminal =
     ? 'open -a Terminal {dir}'
     : 'x-terminal-emulator --working-directory={dir}';
 
+/** A model name that the agent can take as one argument. */
+export const modelNameSchema = z
+  .string()
+  .max(200, 'the model must not be longer than 200 characters')
+  .regex(/^\P{Cc}*$/u, 'the model must not hold control characters')
+  .trim()
+  .min(1, 'the model must not be empty')
+  .refine((name) => !name.startsWith('-'), 'the model must not start with "-"');
+
 export const agentConfigSchema = z.object({
   /** The command typed into the shell to start the agent. */
   command: z.string().min(1),
@@ -31,6 +40,8 @@ export const agentConfigSchema = z.object({
    * of any other agent cannot start with a model.
    */
   model: z.string().optional(),
+  /** The model for new sessions that request none. Without it, the agent chooses. */
+  defaultModel: modelNameSchema.optional(),
 });
 
 /**
@@ -47,6 +58,13 @@ export const DEFAULT_AGENTS: Readonly<Record<string, AgentConfig>> = {
   codex: { command: 'codex', resume: 'codex resume {id}', model: '--model {model}' },
   gemini: { command: 'gemini', resume: null, model: '--model {model}' },
 };
+
+/** The model arguments for a launch, or undefined if this command cannot take a model. */
+export function modelTemplate(agent: string, settings: AgentConfig): string | undefined {
+  if (settings.model?.includes('{model}')) return settings.model;
+  const builtIn = Object.hasOwn(DEFAULT_AGENTS, agent) ? DEFAULT_AGENTS[agent] : undefined;
+  return builtIn?.command === settings.command ? builtIn.model : undefined;
+}
 
 const defaultWaits = { threads: true, comments: true, conflicts: true };
 
@@ -178,6 +196,16 @@ export const configSchema = z.preprocess(
     pinned: z.array(z.string()).default([]),
     agents: z
       .record(z.string(), agentConfigSchema)
+      .superRefine((agents, context) => {
+        for (const [name, settings] of Object.entries(agents)) {
+          if (settings.defaultModel && !modelTemplate(name, settings))
+            context.addIssue({
+              code: 'custom',
+              path: [name, 'defaultModel'],
+              message: `Set Model arguments for ${name} (for example, --model {model}) or clear its default model.`,
+            });
+        }
+      })
       .default(() =>
         Object.fromEntries(
           Object.entries(DEFAULT_AGENTS).map(([name, agent]) => [name, { ...agent }]),

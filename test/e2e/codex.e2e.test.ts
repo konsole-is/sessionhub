@@ -19,7 +19,13 @@ it('runs installed Codex hooks and applies an MCP question at Stop', async () =>
     const command = [fakeCodex(home), slashed(script)].map(shellQuote).join(' ');
     const config = await client.request('config.get', {});
     await client.request('config.set', {
-      config: { ...config, agents: { ...config.agents, codex: { command, resume: null } } },
+      config: {
+        ...config,
+        agents: {
+          ...config.agents,
+          codex: { command, resume: null, model: '--model {model}', defaultModel: 'test-model' },
+        },
+      },
     });
     const { id: sessionId } = await client.request('sessions.create', {
       agent: 'codex',
@@ -53,6 +59,7 @@ it('runs installed Codex hooks and applies an MCP question at Stop', async () =>
       }
     };
     await waitForState('working');
+    expect(await output()).toContain('Model received: test-model');
     expect((await session()).agentSessionId).toBe('thread');
     const { mcp_servers } = parse(readFileSync(join(configDir, 'config.toml'), 'utf8')) as {
       mcp_servers: {

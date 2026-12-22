@@ -87,8 +87,8 @@ export interface CreateSessionParams {
   prompt?: string;
   parentId?: string;
   /**
-   * The model of the agent, in the form that the agent takes. Without it, the agent uses the
-   * model that its own configuration chooses. Refused for an agent whose configuration has no
+   * The model for this session. Without it, Sessionhub uses the saved default for this agent
+   * or lets the agent choose if none is set. Refused for an agent whose configuration has no
    * `model` arguments.
    */
   model?: string;
@@ -467,6 +467,10 @@ export interface Methods {
    * repository with an entry in `worktrees.repositories`, sorted by path.
    */
   'repositories.list': { params: Record<string, never>; result: RepositoryRow[] };
+  'agents.models': {
+    params: { agent: 'claude' | 'codex' };
+    result: Array<{ value: string; label: string }>;
+  };
   'config.get': { params: Record<string, never>; result: Config };
   'config.set': { params: { config: Config }; result: Config };
   'install.status': {

@@ -18,6 +18,7 @@ import {
   addAgentArguments,
   claudeCommand,
   codexCommand,
+  modelTemplate,
   RpcError,
   resolveWorktreeSettings,
   WAIT_MS,
@@ -28,7 +29,7 @@ import { terminalHistoryOf } from '../agents/terminal-history.ts';
 import type { AgentLaunch } from '../agents/inbox-of.ts';
 import { instructionsFor, isDirectClaude } from '../agents/launch-instructions.ts';
 import { PROJECT_LAUNCH_RULE } from '../agents/project-skill.ts';
-import { checkedModel, modelArgs, modelTemplate } from '../agents/model-args.ts';
+import { checkedModel, modelArgs } from '../agents/model-args.ts';
 import { removeAllCiLogs } from '../review/ci-logs.ts';
 import { expandHome, fillTemplate, literalFolder } from '../config.ts';
 import { gitEntryAbove, isSeparateMainCheckout, repository, unpinCommits } from '../git/git.ts';
@@ -380,7 +381,8 @@ export class SessionService {
     const agent = params.agent ?? this.config().defaultAgent;
     const agentConfig = this.agentConfig(agent);
     if (!agentConfig) throw new RpcError(`no agent named ${agent} in the configuration`, 'invalid');
-    const model = params.model === undefined ? null : checkedModel(params.model);
+    const model =
+      params.model === undefined ? (agentConfig.defaultModel ?? null) : checkedModel(params.model);
     const template = modelTemplate(agent, agentConfig);
     if (model !== null) {
       if (template === undefined)

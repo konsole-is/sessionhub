@@ -23,6 +23,7 @@ import {
 } from '@sessionhub/protocol';
 import { ClaudeAdapter, collectTranscriptReplies } from './agents/claude-adapter.ts';
 import { inboxOf } from './agents/inbox-of.ts';
+import { listAgentModels } from './agents/agent-models.ts';
 import { HostedMcp } from './agents/hosted-mcp.ts';
 import { McpTools } from './agents/mcp-tools.ts';
 import { resolveOverviewLinks } from './agents/phase-links.ts';
@@ -912,6 +913,16 @@ export class Daemon {
       'restart.status': () => this.sessions.restartStatus(),
       'launcher.search': ({ query }) => this.launcher.search(query),
       'repositories.list': () => this.launcher.settingsRepositories(),
+      'agents.models': ({ agent }) => {
+        if (agent !== 'claude' && agent !== 'codex')
+          throw new RpcError('Unknown model provider', 'invalid');
+        const settings = this.config.agents[agent];
+        if (!settings) throw new RpcError('Unknown agent', 'invalid');
+        return listAgentModels(agent, this.env, {
+          command: settings.command,
+          shell: this.sessions.shellName(),
+        });
+      },
       'config.get': () => this.config,
       'config.set': ({ config }) => {
         this.config = saveConfig(this.paths.config, config);
