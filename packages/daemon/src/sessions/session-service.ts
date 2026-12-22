@@ -504,6 +504,7 @@ export class SessionService {
                   : null;
           const error = refusal ?? (siblingOf && this.siblingRefusal(siblingOf, params));
           if (error) throw error;
+          this.rejectReservedWorktree(realPathOrSame(placed.cwd), id);
           if (!unchanged())
             throw new RpcError('The worktree changed during setup', 'worktree_in_use');
           for (const [index, path] of worktrees.entries()) {
@@ -1380,10 +1381,10 @@ export class SessionService {
     });
   }
 
-  /** Throws for a session that is archived or being archived. */
+  /** Throws during or after archive, or if the folder is missing or reserved for a launch. */
   async openShell(sessionId: string): Promise<Terminal> {
     await this.waitToOpen(sessionId);
-    const session = this.get(sessionId);
+    const session = this.folderSession(sessionId);
     const count = this.store
       .terminalsOf(sessionId)
       .filter((terminal) => terminal.kind === 'shell').length;
@@ -1409,7 +1410,7 @@ export class SessionService {
     terminalsChanged(this.notifier, this.store, terminal.sessionId);
   }
 
-  /** Throws for a session that is archived or being archived. */
+  /** Throws during or after archive, or if the folder is missing or reserved for a launch. */
   async openExternal(sessionId: string): Promise<void> {
     await this.waitToOpen(sessionId);
     const session = this.folderSession(sessionId);
@@ -1418,7 +1419,7 @@ export class SessionService {
     await spawnDetached(command, args, session.cwd, this.env);
   }
 
-  /** Throws for a session that is archived or being archived. */
+  /** Throws during or after archive, or if the folder is missing or reserved for a launch. */
   async openInEditor(sessionId: string): Promise<void> {
     await this.waitToOpen(sessionId);
     const session = this.folderSession(sessionId);
@@ -1431,11 +1432,12 @@ export class SessionService {
     await spawnDetached(command, args, session.cwd, this.env);
   }
 
-  /** The session, after a check that its folder still exists, so a program can start in it. */
+  /** The session if its folder exists and no launch reserves it. */
   private folderSession(sessionId: string): SessionRecord {
     const session = this.get(sessionId);
     if (!existsSync(session.cwd) || !statSync(session.cwd).isDirectory())
       throw new RpcError(`${session.cwd} is not a folder`, 'invalid');
+    this.rejectReservedWorktree(realPath(session.cwd));
     return session;
   }
 
@@ -2178,9 +2180,9 @@ export class SessionService {
     };
   }
 
-  private rejectReservedWorktree(folder: string): void {
-    for (const path of this.creatingWorktrees.values()) {
-      if (isWithin(realPathOrSame(path), folder))
+  private rejectReservedWorktree(folder: string, sessionId?: string): void {
+    for (const [owner, path] of this.creatingWorktrees) {
+      if (owner !== sessionId && isWithin(realPathOrSame(path), folder))
         throw new RpcError(`Another session is creating a worktree at ${path}`, 'worktree_in_use');
     }
     for (const { worktrees } of this.startingSiblings.values()) {
