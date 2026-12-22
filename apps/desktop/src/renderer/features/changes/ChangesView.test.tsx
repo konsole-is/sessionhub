@@ -219,7 +219,8 @@ describe('ChangesView', () => {
     await waitFor(() => expect(nav.queryByRole('button', { name: /open comments?/ })).toBeNull());
   });
 
-  it('keeps an open comment reachable when the diff is too large to show', async () => {
+  it('keeps the reply draft when switching between an oversized diff and the whole file', async () => {
+    const sent = Promise.withResolvers<ReturnType<typeof thread>>();
     installBridge({
       'changes.get': () =>
         changesView({
@@ -227,6 +228,7 @@ describe('ChangesView', () => {
           threads: [thread()],
         }),
       'files.read': () => ({ content: fileContent }),
+      'threads.reply': () => sent.promise,
     });
     renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
     const user = userEvent.setup();
@@ -234,6 +236,17 @@ describe('ChangesView', () => {
     await user.click(screen.getByRole('button', { name: /retry.go.*Line 20/ }));
     const comment = await screen.findByRole('region', { name: /Comment.*Line 20/ });
     await waitFor(() => expect(comment).toHaveFocus());
+    const reply = () => screen.getByRole('textbox', { name: 'Reply to the session' });
+    await user.type(reply(), 'What about the retry limit?');
+    await user.click(screen.getByRole('button', { name: 'Whole file' }));
+    await screen.findByRole('button', { name: 'Select line 20' });
+    expect(reply()).toHaveValue('What about the retry limit?');
+    await user.click(screen.getByRole('button', { name: 'Diff' }));
+    expect(reply()).toHaveValue('What about the retry limit?');
+    await user.type(reply(), '{Enter}');
+    await user.click(screen.getByRole('button', { name: 'Whole file' }));
+    await act(async () => sent.resolve(thread()));
+    expect(reply()).toHaveValue('');
   });
 
   it('marks comments waiting for a session reply and opens them even without a diff', async () => {
@@ -623,7 +636,7 @@ describe('ChangesView', () => {
     expect(scrollIntoView).not.toHaveBeenCalled();
   });
 
-  it('drops a scroll request for a thread that does not render, so a later load does not scroll', async () => {
+  it('shows the discussion when a linked test fails to load and does not scroll again on recovery', async () => {
     let failRead = true;
     const testFile = changeFile({
       tests: [{ testPath: 'retry_test.go', notes: [], check: 'unchecked', checkedAt: null }],
@@ -647,6 +660,10 @@ describe('ChangesView', () => {
       );
       await findByText('The file is gone');
       await stepped.runUntilIdle();
+      expect(scrollIntoView.mock.contexts).toEqual([
+        screen.getByRole('region', { name: /Comment.*Line 3/ }),
+      ]);
+      scrollIntoView.mockClear();
       failRead = false;
       await act(() => client.invalidateQueries({ queryKey: keys.allFiles }));
       await waitFor(() => expect(document.getElementById('thread-7')).toBeInTheDocument());
@@ -1303,6 +1320,12 @@ describe('on-demand patches', () => {
     const reply = () => screen.queryByRole('textbox', { name: 'Reply to the session' });
     await screen.findByText('Cannot load patch');
     expect(comment()).toBeNull();
+    expect(reply()).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: '1 open comment' }));
+    await userEvent.click(screen.getByRole('button', { name: /retry.go.*Line 20/ }));
+    await waitFor(() =>
+      expect(screen.getByRole('region', { name: /Comment.*Line 20/ })).toHaveFocus(),
+    );
     expect(reply()).toBeNull();
     recovering = true;
     act(() => invalidateTopic(client, 'changes', 's1'));

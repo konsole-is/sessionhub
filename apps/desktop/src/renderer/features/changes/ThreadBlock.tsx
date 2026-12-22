@@ -1,4 +1,4 @@
-import { use, useState } from 'react';
+import { createContext, use, useState, type ReactNode } from 'react';
 import type { Thread } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
@@ -11,6 +11,25 @@ import { MessageList } from '../../components/chat/MessageList.tsx';
 import { ReplyStatus } from '../../components/chat/ReplyStatus.tsx';
 import styles from './Changes.module.css';
 import { ThreadLookContext, ViewerContext, waitingForSession } from './threads.ts';
+
+const Drafts = createContext<{
+  texts: Map<number, string>;
+  update: (id: number, text: string, sent?: string) => void;
+} | null>(null);
+
+export function ReplyDrafts({ children }: { children: ReactNode }) {
+  const [texts, setTexts] = useState(new Map<number, string>());
+  const update = (id: number, text: string, sent?: string) => {
+    setTexts((current) => {
+      if (sent !== undefined && current.get(id) !== sent) return current;
+      const next = new Map(current);
+      if (text) next.set(id, text);
+      else next.delete(id);
+      return next;
+    });
+  };
+  return <Drafts value={{ texts, update }}>{children}</Drafts>;
+}
 
 export function rangeLabel(thread: Pick<Thread, 'fromLine' | 'toLine'>): string {
   if (thread.fromLine === null || thread.toLine === null) return 'Whole file';
@@ -27,7 +46,17 @@ export function rangeLabel(thread: Pick<Thread, 'fromLine' | 'toLine'>): string 
  * click on the header expands it. The thread collapses when it is resolved, and expands when
  * it is reopened or when the view moves the focus to it.
  */
-export function ThreadBlock({ thread, focused = false }: { thread: Thread; focused?: boolean }) {
+export function ThreadBlock({
+  thread,
+  focused = false,
+  canReply = true,
+}: {
+  thread: Thread;
+  focused?: boolean;
+  canReply?: boolean;
+}) {
+  const drafts = use(Drafts);
+  const draft = drafts?.texts.get(thread.id) ?? '';
   const host = thread.host;
   const viewer = use(ViewerContext) ?? thread.sessionId;
   const look = host ? null : use(ThreadLookContext);
@@ -120,17 +149,23 @@ export function ThreadBlock({ thread, focused = false }: { thread: Thread; focus
           />
           {waitingForSession(thread) && <ReplyStatus>Waiting for the session's reply</ReplyStatus>}
           {look?.footer(thread)}
-          <Composer
-            placeholder={
-              waitingForFirstReply
-                ? 'Ask the session about this review comment'
-                : 'Reply to the session'
-            }
-            allowEmpty={waitingForFirstReply}
-            onSend={(body) =>
-              request('threads.reply', { threadId: thread.id, body, sessionId: viewer })
-            }
-          />
+          {canReply && (
+            <Composer
+              {...(drafts
+                ? { value: draft, onChange: (text: string) => drafts.update(thread.id, text) }
+                : {})}
+              placeholder={
+                waitingForFirstReply
+                  ? 'Ask the session about this review comment'
+                  : 'Reply to the session'
+              }
+              allowEmpty={waitingForFirstReply}
+              onSend={async (body) => {
+                await request('threads.reply', { threadId: thread.id, body, sessionId: viewer });
+                drafts?.update(thread.id, '', draft);
+              }}
+            />
+          )}
         </div>
       )}
     </section>

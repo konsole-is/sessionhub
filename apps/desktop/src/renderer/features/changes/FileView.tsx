@@ -502,7 +502,9 @@ export function FileView({
         <p className={styles.muted}>A binary file changed.</p>
       ) : diff?.tooLarge && mode === 'diff' ? (
         <p className={styles.muted}>This change is too large to show.</p>
-      ) : summary?.patchVersion && !patch.data ? null : (
+      ) : summary?.patchVersion && !patch.data ? (
+        patch.error && <FocusedDiscussion threads={threads} focusedThread={focusedThread} />
+      ) : (
         <CommentableCode
           key={`${workspace.root}/${file.path}`}
           sessionId={workspace.sessionId}
@@ -527,6 +529,17 @@ export function FileView({
       <TestsDrawer workspace={workspace} file={file} onOpenTest={onOpenTest} />
     </article>
   );
+}
+
+function FocusedDiscussion({
+  threads,
+  focusedThread,
+}: {
+  threads: Thread[];
+  focusedThread: number | null;
+}) {
+  const thread = threads.find((item) => item.id === focusedThread);
+  return thread ? <ThreadBlock thread={thread} focused canReply={false} /> : null;
 }
 
 interface TestFileViewProps {
@@ -570,7 +583,10 @@ export function TestFileView({
         <code className={styles.filePath}>{testPath}</code>
       </div>
       {error ? (
-        <p className={styles.muted}>{error.message}</p>
+        <>
+          <p className={styles.muted}>{error.message}</p>
+          <FocusedDiscussion threads={threads} focusedThread={focusedThread} />
+        </>
       ) : (
         <CommentableCode
           sessionId={workspace.sessionId}

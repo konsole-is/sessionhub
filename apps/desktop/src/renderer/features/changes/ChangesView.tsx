@@ -17,7 +17,7 @@ import { useParts } from '../../keys/useParts.ts';
 import { FileNav, type FileRef } from './FileNav.tsx';
 import { FileFallback, FileView, TestFileView, type ViewMode } from './FileView.tsx';
 import { findFocusedThread, type ThreadFocus } from './focus.ts';
-import { ThreadBlock } from './ThreadBlock.tsx';
+import { ReplyDrafts, ThreadBlock } from './ThreadBlock.tsx';
 import { fileKey, noThreads, ViewerContext } from './threads.ts';
 import styles from './Changes.module.css';
 import { isWindowsPath, normalizeAbsolutePath, pathBelow } from '@sessionhub/protocol';
@@ -275,8 +275,7 @@ export function ChangesView({
         setMode('file');
         return;
       }
-      // A thread that is not there by now does not render, such as one in a test file that failed
-      // to load. A later file load must not scroll to it.
+      // A later file load must not scroll to a thread that disappeared.
       if (element || ++tries >= 120) setScrollTarget(null);
       else frame = requestAnimationFrame(attempt);
     };
@@ -452,7 +451,7 @@ export function ChangesView({
           data-part-self
         >
           <ErrorText error={error?.message ?? null} />
-          {main}
+          <ReplyDrafts key={sessionId}>{main}</ReplyDrafts>
         </div>
       </div>
     </ViewerContext>
