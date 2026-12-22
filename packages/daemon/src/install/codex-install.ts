@@ -52,6 +52,7 @@ const registry = z.strictObject({
     z.string(),
     z.strictObject({
       hooks: z.record(z.string(), z.string()).optional(),
+      hosted: z.literal(true).optional(),
       mcp: z
         .strictObject({
           command: z.string(),
@@ -88,7 +89,12 @@ function hash(value: string) {
   return createHash('sha256').update(value).digest('hex');
 }
 
-function serverBlock(cli: CliCommand) {
+// Codex merges overrides into each server and rejects a URL alongside a command.
+// A disabled server gives Codex a valid table to save hosted tool approvals under.
+const hostedServer = { enabled: false, url: 'http://127.0.0.1:0/mcp' };
+const HOSTED_TABLE = '[mcp_servers.sessionhub_hosted]';
+
+function serverBlock(cli: CliCommand, hosted = true) {
   const options = stringify({
     command: cli.command,
     args: [...cli.args, 'mcp'],
@@ -104,8 +110,13 @@ function serverBlock(cli: CliCommand) {
     tool_timeout_sec: 120,
   });
   const environment = cli.env ? '\n\n[mcp_servers.sessionhub.env]\n' + stringify(cli.env) : '';
+  const companion = hosted ? '\n\n' + HOSTED_TABLE + '\n' + stringify(hostedServer) : '';
   return (
-    '\n# SessionHub\n[mcp_servers.sessionhub]\n' + options + environment + '\n# End SessionHub\n'
+    '\n# SessionHub\n[mcp_servers.sessionhub]\n' +
+    options +
+    environment +
+    companion +
+    '\n# End SessionHub\n'
   );
 }
 
@@ -121,14 +132,16 @@ function splitTools(server: unknown): { core: unknown; tools: unknown } {
 
 /** The settings without the sessionhub server. */
 function otherSettings({ mcp_servers, ...others }: z.infer<typeof settings>): unknown {
-  const { sessionhub: _server, ...servers } = mcp_servers ?? {};
+  const { sessionhub: _server, sessionhub_hosted: _hosted, ...servers } = mcp_servers ?? {};
   return { others, servers };
 }
 
 /** The tool approvals as tables of their own, without the headers of the tables that hold them. */
-function approvalTables(tools: unknown): string {
-  const lines = stringify({ mcp_servers: { sessionhub: { tools } } }).split('\n');
-  const isParent = (line: string) => line === '[mcp_servers]' || line === SERVER_TABLE;
+function approvalTables(name: string, tools: unknown): string {
+  if (tools === undefined) return '';
+  const lines = stringify({ mcp_servers: { [name]: { tools } } }).split('\n');
+  const isParent = (line: string) =>
+    line === '[mcp_servers]' || line === SERVER_TABLE || line === HOSTED_TABLE;
   return '\n' + lines.filter((line) => !isParent(line)).join('\n');
 }
 
@@ -137,8 +150,10 @@ function headerOf(line: string): 'server' | 'part' | 'other' | null {
   if (!line.trim().startsWith('[')) return null;
   try {
     // The table has no keys yet, so the schema of the settings could refuse it.
-    const table = parse(line) as { mcp_servers?: { sessionhub?: object } };
-    const server = table.mcp_servers?.sessionhub;
+    const table = parse(line) as {
+      mcp_servers?: { sessionhub?: object; sessionhub_hosted?: object };
+    };
+    const server = table.mcp_servers?.sessionhub ?? table.mcp_servers?.sessionhub_hosted;
     if (server === undefined) return 'other';
     return Object.keys(server).length ? 'part' : 'server';
   } catch {
@@ -163,7 +178,7 @@ function aroundServer(text: string): { before: string; after: string } | null {
     if (content === '# End SessionHub') continue;
     const header = headerOf(line);
     if (header) owned = header !== 'other';
-    if (header === 'server') {
+    if (header === 'server' && kept === before) {
       if (before.at(-1)?.trim() === '# SessionHub') before.pop();
       if (before.at(-1)?.trim() === '') before.pop();
       kept = after;
@@ -326,7 +341,15 @@ function reconcile(
     options = settings.parse(parse(text));
     const server = options.mcp_servers?.sessionhub;
     const block = serverBlock(cli);
-    const previous = owner.mcp && serverBlock(owner.mcp);
+    const previous = owner.mcp && serverBlock(owner.mcp, !!owner.hosted);
+    const companion = options.mcp_servers?.sessionhub_hosted;
+    const hosted = splitTools(companion);
+    if (companion !== undefined && (!owner.hosted || !isDeepStrictEqual(hosted.core, hostedServer)))
+      throw new Error(
+        'The ' +
+          HOSTED_TABLE +
+          ' entry is not the one sessionhub installed. Check it before repairing.',
+      );
     const serverOf = (toml: string) => settings.parse(parse(toml)).mcp_servers?.sessionhub;
     const { core, tools } = splitTools(server);
     if (server !== undefined && (!previous || !isDeepStrictEqual(core, serverOf(previous))))
@@ -335,38 +358,59 @@ function reconcile(
           `To replace it, remove ${SERVER_TABLE} and each [mcp_servers.sessionhub.*] table from ` +
           'the file, then repair.',
       );
-    const current = server !== undefined && previous === block;
+    const current = server !== undefined && previous === block && companion !== undefined;
+    const hostedTools = owner.hosted ? hosted.tools : tools;
+    if (action === 'status' && server !== undefined && !companion && owner.mcp)
+      problems.push(
+        'Repair Codex to share the local MCP server. Until then, each session starts its own helper.',
+      );
     if (action === 'status') return current;
     if (action === 'install' && current) return true;
-    if (action === 'remove' && !server) {
+    if (action === 'remove' && !server && !companion) {
       delete owner.mcp;
+      delete owner.hosted;
       return false;
     }
     let next = text + block;
-    if (server && previous && text.includes(previous) && tools === undefined) {
+    if (
+      server &&
+      previous &&
+      text.includes(previous) &&
+      tools === undefined &&
+      hostedTools === undefined
+    ) {
       const start = text.indexOf(previous);
       const before = text.slice(0, start);
       const rest = text.slice(start + previous.length);
       const separator =
         before && rest && !before.endsWith('\n') && !rest.startsWith('\n') ? '\n' : '';
       next = before + (action === 'install' ? block : separator) + rest;
-    } else if (server) {
+    } else if (server || companion) {
       const around = aroundServer(text);
       if (!around) throw new Error(UNSAFE_MERGE);
-      const approvals = tools === undefined ? '' : approvalTables(tools);
+      const approvals =
+        approvalTables('sessionhub', tools) + approvalTables('sessionhub_hosted', hostedTools);
       next = around.before + (action === 'install' ? block + approvals : '') + around.after;
     }
     const result = settings.parse(parse(next));
     const merged = splitTools(result.mcp_servers?.sessionhub);
+    const mergedHosted = splitTools(result.mcp_servers?.sessionhub_hosted);
     if (
       !isDeepStrictEqual(merged.core, action === 'install' ? serverOf(block) : undefined) ||
       !isDeepStrictEqual(merged.tools, action === 'install' ? tools : undefined) ||
+      !isDeepStrictEqual(mergedHosted.core, action === 'install' ? hostedServer : undefined) ||
+      !isDeepStrictEqual(mergedHosted.tools, action === 'install' ? hostedTools : undefined) ||
       !isDeepStrictEqual(otherSettings(result), otherSettings(options))
     )
       throw new Error(UNSAFE_MERGE);
     writeComponent(config, raw, next);
-    if (action === 'install') owner.mcp = cli;
-    else delete owner.mcp;
+    if (action === 'install') {
+      owner.mcp = cli;
+      owner.hosted = true;
+    } else {
+      delete owner.mcp;
+      delete owner.hosted;
+    }
     return action === 'install';
   });
 
@@ -446,6 +490,19 @@ function reconcile(
   } else status.managed = managed();
   if (problems.length) status.problem = problems.join('\n');
   return status;
+}
+
+/**
+ * Codex refuses a partial server entry. Only override a profile that already has
+ * both transports, with the commands and settings that sessionhub supplied.
+ */
+export function hasHostedCodex(toml: string, cli: CliCommand): boolean {
+  const servers = settings.parse(parse(toml)).mcp_servers;
+  const expected = settings.parse(parse(serverBlock(cli))).mcp_servers!;
+  return (
+    isDeepStrictEqual(splitTools(servers?.sessionhub).core, expected.sessionhub) &&
+    isDeepStrictEqual(splitTools(servers?.sessionhub_hosted).core, hostedServer)
+  );
 }
 
 /** Checks files and discovery settings for an absolute Codex home. Hook approval remains with Codex. */

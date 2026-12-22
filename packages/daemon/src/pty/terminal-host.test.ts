@@ -39,8 +39,56 @@ vi.mock('./spawn-helper.ts', () => ({ makeSpawnHelperExecutable: () => {} }));
 
 const { TerminalHost } = await import('./terminal-host.ts');
 
+const { TerminalReplays } = await import('./terminal-replays.ts');
+
 describe('TerminalHost', () => {
   afterEach(() => void vi.restoreAllMocks());
+
+  it('can attach another pane when many previous replays are still draining', async () => {
+    const replays = new TerminalReplays();
+    for (let i = 0; i < 100; i++) {
+      const { buffer, replayId } = await replays.start(
+        'agent',
+        Promise.resolve({ pages: ['old', 'new'].values() }),
+      );
+      expect(buffer).toBe(replayId ? 'old' : 'oldnew');
+    }
+    replays.detach('agent');
+  });
+
+  it('discards an unfinished snapshot when the client detaches before serialization', async () => {
+    const host = new TerminalHost();
+    const replays = new TerminalReplays();
+    host.spawn({ id: 'agent', shell: '/bin/sh', args: [], cwd: '/', env: {} });
+    ptys.at(-1)!.output('x'.repeat(160_000));
+    const abandoned = host.snapshot('agent', replays);
+    replays.detach('agent');
+    const fresh = host.snapshot('agent', replays);
+    expect((await abandoned).replayId).toBeUndefined();
+    expect((await fresh).replayId).toBeDefined();
+    replays.detach('agent');
+  });
+
+  it('replays a fixed snapshot for two panes while more output arrives', async () => {
+    const host = new TerminalHost();
+    const replays = new TerminalReplays();
+    host.spawn({ id: 'agent', shell: '/bin/sh', args: [], cwd: '/', env: {} });
+    const child = ptys.at(-1)!;
+    const output = '星'.repeat(160_000);
+    child.output(output);
+    const first = await host.snapshot('agent', replays);
+    const second = await host.snapshot('agent', replays);
+    expect(first.buffer.length).toBeLessThan(output.length);
+    expect(first.end).toBe(output.length);
+    child.output('another line');
+    expect(first.buffer + replays.read('agent', first.replayId!).buffer).toBe(output);
+    expect(() => replays.read('agent', first.replayId!)).toThrow();
+    expect(() => new TerminalReplays().read('agent', second.replayId!)).toThrow();
+    expect(() => replays.read('other', second.replayId!)).toThrow();
+    replays.detach('agent');
+    expect(() => replays.read('agent', second.replayId!)).toThrow();
+    expect((await host.snapshot('agent')).buffer).toBe(output + 'another line');
+  });
 
   it('restores a full-screen prompt drawn once before many partial updates', async () => {
     const host = new TerminalHost();
