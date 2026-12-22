@@ -6308,6 +6308,14 @@ describe('daemon over its socket', () => {
       await expect(start()).resolves.toContain(realpathSync(linked));
     });
 
+    const addIgnoredEnv = (cwd: string) => {
+      const git = (...args: string[]) => execFileSync('git', args, { cwd, env: gitTestEnv });
+      writeFileSync(join(cwd, '.gitignore'), '.env\n');
+      git('add', '.gitignore');
+      git('commit', '-q', '-m', 'ignore .env');
+      writeFileSync(join(cwd, '.env'), 'LOCAL=1\n');
+    };
+
     it.each(['occupied', 'unreadable'])(
       'rolls back a sibling launch inside an %s enclosing checkout',
       async (condition) => {
@@ -6317,6 +6325,7 @@ describe('daemon over its socket', () => {
         const nested = join(owner.cwd, 'nested');
         mkdirSync(nested);
         gitRepo(nested);
+        addIgnoredEnv(nested);
         if (condition === 'unreadable') writeFileSync(join(repo, '.git', 'config'), '[core\n');
         const before = readdirSync(owner.cwd).sort();
         await expect(
@@ -6329,12 +6338,43 @@ describe('daemon over its socket', () => {
           code: condition === 'occupied' ? 'worktree_in_use' : 'worktree_failed',
         });
         expect(readdirSync(owner.cwd).sort()).toEqual(before);
+        expect(readFileSync(join(nested, '.env'), 'utf8')).toBe('LOCAL=1\n');
         expect(
           execFileSync('git', ['branch', '--list', 'session/*'], { cwd: nested, encoding: 'utf8' }),
         ).toBe('');
         expect(daemon.store.listSessions()).toHaveLength(1);
       },
     );
+
+    it('copies ignored files and reports them after a sibling launch is admitted', async () => {
+      await turnOn();
+      addIgnoredEnv(repo);
+      const owner = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+      const sibling = await daemon.sessions.create({ cwd: repo }, 'agent', { siblingOf: owner.id });
+      expect(readFileSync(join(sibling.cwd, '.env'), 'utf8')).toBe('LOCAL=1\n');
+      expect(activityOf(sibling.id)).toContain('Copied from the main checkout: .env');
+    });
+
+    it('rolls back a sibling launch when the selected file disappears before copying', async () => {
+      const source = join(repo, '.env');
+      await restartDaemon(() => {}, {
+        processFolders: async () => {
+          if (existsSync(source)) renameSync(source, join(repo, '.env.old'));
+          return [];
+        },
+      });
+      await turnOn();
+      const owner = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+      addIgnoredEnv(repo);
+      await expect(
+        daemon.sessions.create({ cwd: repo }, 'agent', { siblingOf: owner.id }),
+      ).rejects.toMatchObject({ code: 'worktree_failed' });
+      expect(daemon.store.listSessions()).toHaveLength(1);
+      const git = (...args: string[]) =>
+        execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+      expect(git('branch', '--list', 'session/*')).toBe('');
+      expect(git('worktree', 'list', '--porcelain')).not.toContain(`${repo}-`);
+    });
 
     it('refuses an in-place sibling launch when the enclosing checkout is unreadable', async () => {
       const linked = join(home, 'manual');
@@ -6521,15 +6561,15 @@ describe('daemon over its socket', () => {
       await restartDaemon(() => {}, { processFolders: async () => [] });
       await turnOn();
       const owner = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
-      const copy = worktreeFiles.copyIgnoredFiles;
+      const prepare = worktreeFiles.prepareIgnoredFiles;
       let attempt: PromiseSettledResult<unknown> | undefined;
       const spy = vi
-        .spyOn(worktreeFiles, 'copyIgnoredFiles')
+        .spyOn(worktreeFiles, 'prepareIgnoredFiles')
         .mockImplementationOnce(async (...args) => {
           [attempt] = await Promise.allSettled([
             daemon.sessions.create({ cwd: args[1] }, 'agent', { siblingOf: owner.id }),
           ]);
-          return copy(...args);
+          return prepare(...args);
         });
       try {
         const creator = await daemon.sessions.create({ cwd: repo }, 'agent', {
@@ -6549,17 +6589,17 @@ describe('daemon over its socket', () => {
     it('rejects a workspace declaration while preparing a sibling launch', async () => {
       await turnOn();
       const owner = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
-      const copy = worktreeFiles.copyIgnoredFiles;
+      const prepare = worktreeFiles.prepareIgnoredFiles;
       let declaration: PromiseSettledResult<unknown> | undefined;
       const spy = vi
-        .spyOn(worktreeFiles, 'copyIgnoredFiles')
+        .spyOn(worktreeFiles, 'prepareIgnoredFiles')
         .mockImplementationOnce(async (...args) => {
           [declaration] = await Promise.allSettled([
             daemon.mcp.call({ sessionEnv: owner.id, parentPid: 0 }, 'declare_workspace', {
               path: args[1],
             }),
           ]);
-          return copy(...args);
+          return prepare(...args);
         });
       try {
         const creator = await daemon.sessions.create({ cwd: repo }, 'agent', {
@@ -6583,10 +6623,11 @@ describe('daemon over its socket', () => {
           processFolders: async () => (holder === 'process' && checkout ? [checkout] : []),
         });
         await turnOn();
+        addIgnoredEnv(repo);
         const owner = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
-        const copy = worktreeFiles.copyIgnoredFiles;
+        const prepare = worktreeFiles.prepareIgnoredFiles;
         const spy = vi
-          .spyOn(worktreeFiles, 'copyIgnoredFiles')
+          .spyOn(worktreeFiles, 'prepareIgnoredFiles')
           .mockImplementationOnce(async (...args) => {
             checkout = args[1];
             if (holder === 'session')
@@ -6598,13 +6639,14 @@ describe('daemon over its socket', () => {
               }).trim();
               writeFileSync(join(dir, MARKER_FILE), owner.id);
             }
-            return copy(...args);
+            return prepare(...args);
           });
         try {
           await expect(
             daemon.sessions.create({ cwd: repo }, 'agent', { siblingOf: owner.id }),
           ).rejects.toMatchObject({ code: 'worktree_in_use' });
           expect(existsSync(join(checkout, 'restore.go'))).toBe(true);
+          expect(existsSync(join(checkout, '.env'))).toBe(false);
           expect(daemon.store.listSessions()).toHaveLength(1);
         } finally {
           spy.mockRestore();

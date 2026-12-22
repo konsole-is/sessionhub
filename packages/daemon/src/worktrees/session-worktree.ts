@@ -20,7 +20,7 @@ import { preparerFor, type WorktreePreparer } from '../agents/worktree-preparers
 import { expandHome } from '../config.ts';
 import { readRegularFile } from '../fs/regular-file.ts';
 import { defaultBranch, fetchFromOrigin, git, tryGit, withoutRepoFilters } from '../git/git.ts';
-import { copyIgnoredFiles } from './copy-ignored-files.ts';
+import { prepareIgnoredFiles } from './copy-ignored-files.ts';
 import { MARKER_FILE } from './hooks.ts';
 import { deleteBranchAt, hasNoIgnoredFiles, holdsWorktree } from './remove-unused.ts';
 import { SESSION_BRANCH_PREFIX, shortId } from './session-worktree-names.ts';
@@ -43,6 +43,8 @@ export interface SessionWorktreeOptions {
   reservePath?: (path: string) => void;
   /** Return false to keep a checkout that another session or process has claimed. */
   canRollBack?: (path: string) => Promise<boolean>;
+  /** Leave the copy to the caller until it has checked the destination. */
+  deferCopy?: boolean;
   fetchTimeoutMs?: number;
   /**
    * The commit to start the branch at, in place of the default branch. The creation then
@@ -72,6 +74,8 @@ export interface SessionWorktree {
   cwd: string;
   /** The files copied from the main checkout, relative to the repository root. */
   copied: string[];
+  /** When deferred, call once after admission to copy the files and get their relative paths. */
+  pendingCopy?: () => string[];
   /** The files that the patterns name but that the worktree does not ignore, not copied. */
   notIgnored: string[];
   /** The base for the activity log, such as "origin/main", with the reason of a fallback. */
@@ -94,8 +98,8 @@ const SHORT_FILE_BYTES = 4096;
  * checkout is `mainCheckout`: a new branch `session/<id>` without upstream, from
  * `origin/<default branch>` after a fetch, else the local default branch, else HEAD of the
  * main checkout, or from `options.startAt` when it is set. The id is the session's short id, made longer until the folder and the
- * branch are free. Writes the session marker, copies the ignored files that
- * `settings.copyFiles` and the agent's preparer name, and leaves trust to the caller.
+ * branch are free. Writes the marker and copies ignored files from the settings and
+ * preparer unless `deferCopy` is set. The caller handles trust.
  * On failure, attempts cleanup and throws `worktree_failed`. Git can refuse removal.
  */
 export async function createSessionWorktree(
@@ -130,13 +134,14 @@ export async function createSessionWorktree(
     if (!unchanged() || !marker?.replace(null, sessionId))
       throw new Error('The worktree changed during creation');
     const preparer = (options.preparerFor ?? preparerFor)(options.agent);
-    const { copied, notIgnored } = await copyIgnoredFiles(
+    const { copy, notIgnored } = await prepareIgnoredFiles(
       mainCheckout,
       path,
       [...settings.copyFiles, ...(preparer?.extraCopyFiles ?? [])],
       unchanged,
     );
     signal?.throwIfAborted();
+    const copied = options.deferCopy ? [] : copy();
     return {
       checkout: made,
       created: {
@@ -149,6 +154,7 @@ export async function createSessionWorktree(
       },
       cwd: sameSubfolder(options.startFolder, mainCheckout, path),
       copied,
+      ...(options.deferCopy ? { pendingCopy: copy } : {}),
       notIgnored,
       baseNote: base.note,
       trust: async (mayLaunch) => {

@@ -16,7 +16,7 @@ import { slashed, windowsLacks } from '../../../../test/platform.ts';
 import type { RepositoryWorktreeSettings } from '@sessionhub/protocol';
 import type { WorktreePreparer } from '../agents/worktree-preparers.ts';
 import * as gitCommands from '../git/git.ts';
-import { copyIgnoredFiles } from './copy-ignored-files.ts';
+import { prepareIgnoredFiles } from './copy-ignored-files.ts';
 import { MARKER_FILE } from './hooks.ts';
 import {
   captureCheckout,
@@ -1009,7 +1009,7 @@ describe('rollBackSessionWorktree', () => {
   });
 });
 
-describe('copyIgnoredFiles', () => {
+describe('prepareIgnoredFiles', () => {
   it('copies no secrets into a checkout replaced during the ignore check', async () => {
     const repo = testRepo();
     commit(repo, { '.gitignore': 'private/.env\n' });
@@ -1045,7 +1045,7 @@ describe('copyIgnoredFiles', () => {
     mkdirSync(to);
     chmodSync(join(repo.dir, '.git/index'), 0o000);
     try {
-      await expect(copyIgnoredFiles(repo.dir, to, ['.env'], () => true)).rejects.toThrow();
+      await expect(prepareIgnoredFiles(repo.dir, to, ['.env'], () => true)).rejects.toThrow();
     } finally {
       chmodSync(join(repo.dir, '.git/index'), 0o644);
     }

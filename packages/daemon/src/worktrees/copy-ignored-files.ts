@@ -88,23 +88,23 @@ async function matching(root: string, patterns: readonly string[], paths: string
 }
 
 /**
- * Copies the untracked files of the folder `from` that git ignores and that `patterns` match
- * into the same place in the folder `to`, and returns their paths relative to `from` in
- * `copied`. A file that git does not ignore in `to` is not copied: it is in `notIgnored`.
+ * Selects ignored files matching `patterns` in `from`. Call `copy` after admission to
+ * write them synchronously in `to` and get their paths relative to `from`. Files that
+ * Git does not ignore in `to` go in `notIgnored` and are never copied.
  * `patterns` use git's ignore syntax: they apply in list order, the last one that matches a
  * path decides, and one that starts with "!" takes a path out. A pattern without a slash
  * does not look into a folder that git ignores as a whole, unless it names that folder.
  * Keeps the file mode, copies a symlink as a symlink, and never overwrites a file that
  * exists in `to`. Throws if the destination changes or a copy fails.
  */
-export async function copyIgnoredFiles(
+export async function prepareIgnoredFiles(
   from: string,
   to: string,
   patterns: readonly string[],
   unchanged: () => boolean,
-): Promise<{ copied: string[]; notIgnored: string[] }> {
+): Promise<{ copy: () => string[]; notIgnored: string[] }> {
   const active = patterns.filter((pattern) => !/[\r\n]/.test(pattern));
-  if (active.length === 0) return { copied: [], notIgnored: [] };
+  if (active.length === 0) return { copy: () => [], notIgnored: [] };
   const candidates = new Set<string>();
   for (const entry of await ignoredFiles(from)) {
     if (!entry.endsWith('/')) candidates.add(entry);
@@ -114,20 +114,23 @@ export async function copyIgnoredFiles(
   const target = realPath(to);
   const matched = (await matching(from, active, [...candidates])).sort();
   const ignored = new Set(await ignoredIn(to, matched));
-  if (!unchanged()) throw new Error('The worktree changed before copying ignored files');
-  const copied: string[] = [];
-  for (const path of matched.filter((file) => ignored.has(file))) {
-    const destination = join(to, path);
-    if (exists(destination) || !insideFolder(target, dirname(destination))) continue;
-    mkdirSync(dirname(destination), { recursive: true });
-    cpSync(join(from, path), destination, {
-      verbatimSymlinks: true,
-      force: false,
-      errorOnExist: false,
-    });
-    copied.push(path);
-  }
-  return { copied, notIgnored: matched.filter((file) => !ignored.has(file)) };
+  const copy = () => {
+    if (!unchanged()) throw new Error('The worktree changed before copying ignored files');
+    const copied: string[] = [];
+    for (const path of matched.filter((file) => ignored.has(file))) {
+      const destination = join(to, path);
+      if (exists(destination) || !insideFolder(target, dirname(destination))) continue;
+      mkdirSync(dirname(destination), { recursive: true });
+      cpSync(join(from, path), destination, {
+        verbatimSymlinks: true,
+        force: false,
+        errorOnExist: false,
+      });
+      copied.push(path);
+    }
+    return copied;
+  };
+  return { copy, notIgnored: matched.filter((file) => !ignored.has(file)) };
 }
 
 /**

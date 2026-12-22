@@ -507,6 +507,7 @@ export class SessionService {
               `Could not claim ${linked}. Use a fresh worktree.`,
               'worktree_in_use',
             );
+          placed.finishCopy?.();
         } catch (error) {
           if (placed.checkout)
             await rollBackSessionWorktree(repo!.main, placed.checkout, (path) =>
@@ -2079,6 +2080,7 @@ export class SessionService {
     createdWorktree: CreatedWorktree | null;
     notes: string[];
     checkout?: SessionWorktree['checkout'];
+    finishCopy?: () => void;
     trust?: SessionWorktree['trust'];
   }> {
     const inPlace = { cwd: folder, createdWorktree: null, notes: [] };
@@ -2110,6 +2112,7 @@ export class SessionService {
     const configDir = this.codexHome(agent);
     const made = await createSessionWorktree({
       reservePath: (path) => this.creatingWorktrees.set(sessionId, path),
+      deferCopy: !!internal.siblingOf,
       canRollBack: (path) => this.canRollBack(path, sessionId),
       ...(internal.worktreeAt ? { startAt: internal.worktreeAt } : {}),
       ...(internal.untrustedCode ? { untrustedCode: true } : {}),
@@ -2124,8 +2127,10 @@ export class SessionService {
     });
     const { path, branch } = made.created;
     const notes = [`Created the worktree ${path} on the branch ${branch} from ${made.baseNote}`];
-    if (made.copied.length > 0)
-      notes.push(`Copied from the main checkout: ${made.copied.join(', ')}`);
+    const noteCopied = (files: string[]) => {
+      if (files.length > 0) notes.push(`Copied from the main checkout: ${files.join(', ')}`);
+    };
+    noteCopied(made.copied);
     if (made.notIgnored.length > 0)
       notes.push(
         `Did not copy, because the session worktree does not ignore them: ${made.notIgnored.join(', ')}`,
@@ -2138,6 +2143,15 @@ export class SessionService {
       cwd: made.cwd,
       createdWorktree: made.created,
       checkout: made.checkout,
+      finishCopy: () => {
+        if (!made.pendingCopy) return;
+        try {
+          noteCopied(made.pendingCopy());
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          throw new RpcError(`Could not copy ignored files: ${message}`, 'worktree_failed');
+        }
+      },
       notes,
       trust: made.trust,
     };
