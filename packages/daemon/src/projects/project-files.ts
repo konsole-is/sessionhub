@@ -19,7 +19,7 @@ import {
 } from 'node:fs';
 import { chmod, lstat, mkdir, open, readdir, rename, rmdir, unlink } from 'node:fs/promises';
 import { platform } from 'node:os';
-import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import {
   RpcError,
   projectWideSectionIds,
@@ -103,6 +103,22 @@ function pinned(dir: string) {
   const pin = scope.pins.get(dir);
   if (!pin) throw new Error('Unpinned project file directory.');
   return pin;
+}
+
+function directoryChain(path: string) {
+  const chain = [path];
+  for (let dir = dirname(path); dir !== dirname(dir); dir = dirname(dir)) chain.push(dir);
+  return chain.reverse();
+}
+
+function inDirectoryTree<T>(path: string, run: (dir: string) => Promise<T>): Promise<T> {
+  const chain = directoryChain(path);
+  function descend(dir: string, index: number): Promise<T> {
+    const next = chain[index];
+    if (!next) return run(dir);
+    return inDirectory(join(dir, basename(next)), (child) => descend(child, index + 1));
+  }
+  return inDirectory(chain[0]!, (dir) => descend(dir, 1));
 }
 
 // On Linux an open directory pins the parent even if a link replaces its name mid-copy.
@@ -297,20 +313,15 @@ async function sourceBytes(path: string, roots: string[] | null): Promise<Buffer
       leadsToOtherShare(full, roots))
   )
     throw invalid;
-  const root = parse(full).root;
-  const parts = dirname(full).slice(root.length).split(sep).filter(Boolean);
-  async function descend(dir: string, index: number): Promise<Buffer> {
-    const next = parts[index];
-    if (next !== undefined)
-      return inDirectory(join(dir, next), (child) => descend(child, index + 1));
-    const input = join(dir, basename(full));
-    const before = await lstat(input, { bigint: true });
-    if (!before.isFile() || before.nlink !== 1n) throw invalid;
-    if (before.size > LIMIT) throw new RpcError('Project files may be at most 16 MiB.', 'invalid');
-    return (await readChecked(input, before)).bytes;
-  }
   try {
-    return await (parts.length ? descend(root, 0) : inDirectory(root, (dir) => descend(dir, 0)));
+    return await inDirectoryTree(dirname(full), async (dir) => {
+      const input = join(dir, basename(full));
+      const before = await lstat(input, { bigint: true });
+      if (!before.isFile() || before.nlink !== 1n) throw invalid;
+      if (before.size > LIMIT)
+        throw new RpcError('Project files may be at most 16 MiB.', 'invalid');
+      return (await readChecked(input, before)).bytes;
+    });
   } catch (error) {
     if (error instanceof RpcError) throw error;
     throw invalid;
@@ -433,25 +444,24 @@ async function erase(path: string): Promise<void> {
 
 /** Serialize mutations per project, including publication in the project log. */
 export class ProjectFiles {
-  private readonly root: string;
+  private readonly stateDir: string;
   private readonly cursor = new Map<string, number>();
   private readonly documentStamps = new Map<string, Map<string, string>>();
   private readonly verified = new Map<string, Map<string, VerifiedCopy>>();
 
   constructor(stateDir: string) {
-    this.root = join(stateDir, 'project-files');
+    this.stateDir = resolve(stateDir);
   }
 
   directory(projectId: string): string {
-    return join(this.root, safeId(projectId), 'current');
+    return join(this.stateDir, 'project-files', safeId(projectId), 'current');
   }
 
   searchDirectory(projectId: string) {
     const path = this.directory(projectId);
     try {
       const references = join(path, 'references');
-      for (const dir of [this.root, dirname(path), path, references])
-        if (!lstatSync(dir).isDirectory()) return;
+      for (const dir of directoryChain(references)) if (!lstatSync(dir).isDirectory()) return;
       const verified = this.verified.get(projectId);
       if (!verified || readdirSync(path).some((name) => !exportsInCurrent.has(name))) return;
       const entries = readdirSync(references);
@@ -479,14 +489,17 @@ export class ProjectFiles {
     create: boolean,
     run: (project: string, blobs: string) => Promise<T>,
   ): Promise<T> {
-    if (create) await ensure(this.root);
-    return inDirectory(this.root, async (root) => {
-      const project = join(root, safeId(projectId));
-      if (create) await ensure(project);
-      return inDirectory(project, async (dir) => {
-        const blobs = join(dir, 'blobs');
-        if (create) await ensure(blobs);
-        return inDirectory(blobs, (store) => run(dir, store));
+    return inDirectoryTree(this.stateDir, async (state) => {
+      const root = join(state, 'project-files');
+      if (create) await ensure(root);
+      return inDirectory(root, async (base) => {
+        const project = join(base, safeId(projectId));
+        if (create) await ensure(project);
+        return inDirectory(project, async (dir) => {
+          const blobs = join(dir, 'blobs');
+          if (create) await ensure(blobs);
+          return inDirectory(blobs, (store) => run(dir, store));
+        });
       });
     });
   }
@@ -634,12 +647,15 @@ export class ProjectFiles {
     this.cursor.delete(projectId);
     this.verified.delete(projectId);
     this.documentStamps.delete(projectId);
-    if (!(await entry(this.root))) return;
-    await inDirectory(this.root, async (dir) => {
-      const path = join(dir, id);
-      const detached = join(dir, '.removing-' + safeId(token));
-      if (await entry(path)) await move(path, detached);
-      await erase(detached);
+    await inDirectoryTree(this.stateDir, async (state) => {
+      const root = join(state, 'project-files');
+      if (!(await entry(root))) return;
+      await inDirectory(root, async (dir) => {
+        const path = join(dir, id);
+        const detached = join(dir, '.removing-' + safeId(token));
+        if (await entry(path)) await move(path, detached);
+        await erase(detached);
+      });
     });
   }
 }

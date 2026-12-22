@@ -32,7 +32,7 @@ describe('sessions in a project', () => {
     // The daemon stores real paths, and tmpdir is a symlink on macOS.
     repo = join(realpathSync(home), 'widgets');
     gitRepo(repo);
-    paths = resolvePaths({ HOME: home, SESSIONHUB_RUNTIME_DIR: join(home, 'run') });
+    paths = resolvePaths({ HOME: realpathSync(home), SESSIONHUB_RUNTIME_DIR: join(home, 'run') });
     mkdirSync(paths.configDir, { recursive: true });
     writeFileSync(
       paths.config,
@@ -115,8 +115,10 @@ describe('sessions in a project', () => {
   it('stores no session when the project is deleted during startup', async () => {
     const project = daemon.projects.create({ name: 'Export' });
     const starting = daemon.sessions.create({ cwd: repo, projectId: project.id });
-    await daemon.projects.deleteProject(project.id);
-    await expect(starting).rejects.toMatchObject({ code: 'not_found' });
+    await Promise.all([
+      expect(starting).rejects.toMatchObject({ code: 'not_found' }),
+      daemon.projects.deleteProject(project.id),
+    ]);
     expect(await client.request('sessions.list', {})).toEqual([]);
   });
 

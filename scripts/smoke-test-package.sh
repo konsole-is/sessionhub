@@ -11,8 +11,10 @@ base=$(mktemp -d)
 trap 'rm -rf "$base"' EXIT
 # The work folder name holds a space, so that each path below it does.
 work="$base/smoke test"
-export SESSIONHUB_RUNTIME_DIR="$work/run" SESSIONHUB_STATE_DIR="$work/state" SESSIONHUB_CONFIG_DIR="$work/config"
 mkdir -p "$work/config" "$work/repo" "$work/bin" "$work/run"
+export SESSIONHUB_RUNTIME_DIR="$work/run" SESSIONHUB_CONFIG_DIR="$work/config"
+SESSIONHUB_STATE_DIR="$(CDPATH='' cd "$work" && pwd -P)/state"
+export SESSIONHUB_STATE_DIR
 # Git Bash copies the file instead of making a symlink, and no installation makes one there.
 case "$(uname -s)" in
   MINGW* | MSYS*) linked="$launcher" ;;

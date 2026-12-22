@@ -70,6 +70,52 @@ describe('ProjectFiles', () => {
 
   const share = () => files.snapshot('p', source, [workspace], metadata);
 
+  it.each(['state', 'parent'])(
+    'refuses a redirected %s directory before creating or deleting project files',
+    async (part) => {
+      const parent = join(state, 'home');
+      const dir = join(parent, 'data');
+      mkdirSync(dir, { recursive: true });
+      const local = new ProjectFiles(dir);
+      const target = join(state, 'outside');
+      const redirected = part === 'state' ? dir : parent;
+      const other = part === 'state' ? target : join(target, 'data');
+      mkdirSync(other, { recursive: true });
+      renameSync(redirected, redirected + '-saved');
+      symlinkSync(target, redirected, 'junction');
+
+      await expect.soft(local.snapshot('p', source, [workspace], metadata)).rejects.toThrow();
+      expect.soft(readdirSync(other)).toEqual([]);
+      const project = join(other, 'project-files', 'p');
+      mkdirSync(project, { recursive: true });
+      const original = join(project, 'original');
+      writeFileSync(original, 'private');
+      await expect.soft(local.sync('p', view, emptyProjectDesign())).rejects.toThrow();
+      expect.soft(readdirSync(project)).toEqual(['original']);
+      await expect.soft(local.remove('p')).rejects.toThrow();
+      await expect.soft(new ProjectFiles(dir).remove('p')).rejects.toThrow();
+      expect(readFileSync(original, 'utf8')).toBe('private');
+    },
+  );
+
+  it('withholds verified exports while the state directory is a link', async () => {
+    const dir = join(state, 'data');
+    mkdirSync(dir);
+    const local = new ProjectFiles(dir);
+    await local.sync('p', view, emptyProjectDesign());
+    expect(local.searchDirectory('p')).toBe(local.directory('p'));
+    const saved = join(state, 'saved');
+    renameSync(dir, saved);
+    try {
+      symlinkSync(saved, dir, 'junction');
+      expect(local.searchDirectory('p')).toBeUndefined();
+    } finally {
+      rmSync(dir, { force: true, recursive: true });
+      renameSync(saved, dir);
+      await local.remove('p');
+    }
+  });
+
   it('shares an empty file and releases the source for deletion', async () => {
     truncateSync(source, 0);
     const file = await share();

@@ -130,7 +130,7 @@ describe('ProjectService', () => {
   });
 
   it('finishes deletion and retries failed file cleanup on restart', async () => {
-    const stateDir = mkdtempSync(join(tmpdir(), 'sessionhub-cleanup-'));
+    const stateDir = realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-cleanup-')));
     const create = () =>
       new ProjectService({
         store,
