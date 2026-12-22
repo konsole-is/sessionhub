@@ -329,9 +329,9 @@ export function TerminalView({
     if (!current) return seen;
     const times = new Map<string, number>();
     const kind = current.attentionKind;
-    const prompt = kind == null || kind === 'question' || kind === 'permission';
     for (const { id, at, review } of requests) {
-      if (prompt || review || id === 'review') times.set(id, at);
+      if (kind == null || kind === 'question' || review || id === 'review') times.set(id, at);
+      else if (kind === 'permission') times.set('permission', seen?.get('permission') ?? at);
     }
     if (seen && (!gitItems || times.has('review'))) {
       for (const [id, at] of seen) {

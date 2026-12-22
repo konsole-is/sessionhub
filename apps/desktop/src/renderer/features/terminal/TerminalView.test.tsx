@@ -712,16 +712,22 @@ describe('TerminalView side column', () => {
       await phasesRegion();
       const ask = (at: number) =>
         act(() => {
+          const attention =
+            attentionKind === 'permission'
+              ? at === 10
+                ? 'Wants to run tests'
+                : 'Asks for permission'
+              : 'Continue?';
           client.setQueryData(keys.overview('s1'), {
             ...withPhases(twoPhases)['overview.get'](),
             session: session({
               state: 'needs_you',
-              attention: 'Continue?',
+              attention,
               attentionKind,
               updatedAt: at,
             }),
             activity: [
-              { id: at, sessionId: 's1', at, text: 'Continue?', tone: 'attention', kind: 'event' },
+              { id: at, sessionId: 's1', at, text: attention, tone: 'attention', kind: 'event' },
             ],
           });
         });
@@ -735,6 +741,14 @@ describe('TerminalView side column', () => {
       });
       await sideTab(/Repositories/);
       expect(await sideTab(expected)).toHaveAttribute('aria-selected', 'true');
+      if (attentionKind === 'permission') {
+        await userEvent.click(await sideTab(/Activity/));
+        expect(
+          within(screen.getByRole('region', { name: 'Needs you' })).getByText(
+            'Asks for permission',
+          ),
+        ).toBeVisible();
+      }
     },
   );
 
