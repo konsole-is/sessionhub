@@ -73,7 +73,7 @@ export class Scrollback {
 }
 
 // eslint-disable-next-line no-control-regex
-const ansi = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[@-Z\\-_]/g;
+const ansi = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[ -/]+[0-~]|[@-Z\\-_])/g;
 
 export function stripAnsi(text: string): string {
   return text.replace(ansi, '');
