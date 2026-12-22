@@ -59,8 +59,8 @@ export interface SessionWorktree {
   notIgnored: string[];
   /** The base for the activity log, such as "origin/main", with the reason of a fallback. */
   baseNote: string;
-  /** Why the agent's preparer could not trust the worktree, or null. */
-  trustError: string | null;
+  /** Call after admission to copy trust from the main checkout. Returns an error message or null. */
+  trust: () => Promise<string | null>;
 }
 
 /** The creations that choose a name now, by main checkout, so that two never pick one name. */
@@ -78,9 +78,8 @@ const SHORT_FILE_BYTES = 4096;
  * `origin/<default branch>` after a fetch, else the local default branch, else HEAD of the
  * main checkout, or from `options.startAt` when it is set. The id is the session's short id, made longer until the folder and the
  * branch are free. Writes the session marker, copies the ignored files that
- * `settings.copyFiles` and the agent's preparer name, and lets the preparer trust the
- * worktree; a failed trust does not fail the creation. Throws an RpcError with the code
- * `worktree_failed` after it removes what it created.
+ * `settings.copyFiles` and the agent's preparer name, and leaves trust to the caller.
+ * Throws `worktree_failed` after it removes what it created.
  */
 export async function createSessionWorktree(
   options: SessionWorktreeOptions,
@@ -110,13 +109,6 @@ export async function createSessionWorktree(
       ...(preparer?.extraCopyFiles ?? []),
     ]);
     signal?.throwIfAborted();
-    const trustError =
-      preparer && !options.untrustedCode
-        ? await preparer.trust(mainCheckout, path, options.configDir).then(
-            () => null,
-            (error: unknown) => (error instanceof Error ? error.message : String(error)),
-          )
-        : null;
     return {
       created: {
         path,
@@ -130,7 +122,15 @@ export async function createSessionWorktree(
       copied,
       notIgnored,
       baseNote: base.note,
-      trustError,
+      trust: async () => {
+        if (!preparer || options.untrustedCode) return null;
+        try {
+          await preparer.trust(mainCheckout, path, options.configDir);
+          return null;
+        } catch (error) {
+          return error instanceof Error ? error.message : String(error);
+        }
+      },
     };
   } catch (error) {
     if (made) await rollBackSessionWorktree(mainCheckout, made);

@@ -492,8 +492,16 @@ export class SessionService {
           placed,
         );
         if (params.projectId !== undefined) this.projects?.addSession(params.projectId, id);
-        if (placed.createdWorktree) firstSnapshot = this.seeMainCheckout?.(inserted);
         releasePlace();
+        if (placed.trust) {
+          const trustError = await this.inTurn(id, placed.trust);
+          if (trustError)
+            this.store.addActivity(
+              id,
+              `Could not mark the worktree as trusted for ${agent}: ${trustError}`,
+            );
+        }
+        if (placed.createdWorktree) firstSnapshot = this.seeMainCheckout?.(inserted);
         if (linked && mark) await writeSessionMarker(linked, id).catch(() => false);
         return inserted;
       });
@@ -1957,6 +1965,7 @@ export class SessionService {
     cwd: string;
     createdWorktree: CreatedWorktree | null;
     notes: string[];
+    trust?: () => Promise<string | null>;
   }> {
     const inPlace = { cwd: folder, createdWorktree: null, notes: [] };
     if (internal.alwaysWorktree && (!repo || repo.worktree))
@@ -2005,13 +2014,11 @@ export class SessionService {
       notes.push(
         `Did not copy, because the session worktree does not ignore them: ${made.notIgnored.join(', ')}`,
       );
-    if (made.trustError)
-      notes.push(`Could not mark the worktree as trusted for ${agent}: ${made.trustError}`);
     if (made.cwd === path && folder !== mainCheckout)
       notes.push(
         `The folder ${relative(mainCheckout, folder)} does not exist on the base, so the session starts at the root of the worktree`,
       );
-    return { cwd: made.cwd, createdWorktree: made.created, notes };
+    return { cwd: made.cwd, createdWorktree: made.created, notes, trust: made.trust };
   }
 
   private async enclosingWorktrees(checkout: string): Promise<string[]> {

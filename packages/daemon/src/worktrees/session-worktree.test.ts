@@ -332,7 +332,7 @@ describe('createSessionWorktree', () => {
     ).rejects.toEqual(failsWith('worktree_failed'));
   });
 
-  it('calls the preparer of the agent and copies its extra files', async () => {
+  it('copies extra files immediately and defers trust until admission', async () => {
     const repo = testRepo();
     commit(repo, { '.gitignore': '.tool/\n' });
     mkdirSync(join(repo.dir, '.tool'));
@@ -349,6 +349,8 @@ describe('createSessionWorktree', () => {
       preparerFor: (agent) => (agent === 'tool' ? preparer : null),
     });
     expect(result.copied).toEqual(['.tool/settings.local.json']);
+    expect(calls).toEqual([]);
+    expect(await result.trust()).toBeNull();
     expect(calls).toEqual([[repo.dir, result.created.path, '/config/tool']]);
   });
 
@@ -360,8 +362,8 @@ describe('createSessionWorktree', () => {
       trust: async (...args) => void calls.push(args),
     };
     const result = await create(repo, { untrustedCode: true, preparerFor: () => preparer });
+    expect(await result.trust()).toBeNull();
     expect(calls).toEqual([]);
-    expect(result.trustError).toBeNull();
     expect(result.created.untrustedCode).toBe(true);
     expect((await create(testRepo())).created.untrustedCode).toBeUndefined();
   });
@@ -391,13 +393,14 @@ describe('createSessionWorktree', () => {
       trust: () => Promise.reject(new Error('no trust record')),
     };
     const result = await create(repo, { preparerFor: () => preparer });
-    expect(result.trustError).toContain('no trust record');
+    expect(await result.trust()).toContain('no trust record');
     expect(existsSync(result.created.path)).toBe(true);
   });
 
-  it('reports no trust error when the trust succeeds or the agent has no preparer', async () => {
+  it('reports no trust error when the agent has no preparer', async () => {
     const repo = testRepo();
-    expect((await create(repo)).trustError).toBeNull();
+    const result = await create(repo);
+    expect(await result.trust()).toBeNull();
   });
 
   it('runs no filter program of the repository while it checks out the worktree', async () => {

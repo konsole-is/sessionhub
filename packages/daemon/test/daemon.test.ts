@@ -6494,6 +6494,36 @@ describe('daemon over its socket', () => {
       ).toEqual([]);
     });
 
+    it('leaves agent trust unchanged when a sibling launch rolls back a new worktree', async () => {
+      await turnOn();
+      const owner = await daemon.sessions.create({ cwd: repo });
+      const nested = join(owner.cwd, 'nested');
+      mkdirSync(nested);
+      gitRepo(nested);
+      const configDir = join(home, 'agent-config');
+      mkdirSync(configDir);
+      const record = join(configDir, '.claude.json');
+      const original = JSON.stringify({ projects: { [nested]: { hasTrustDialogAccepted: true } } });
+      writeFileSync(record, original);
+      await setConfig({
+        agents: {
+          claude: { command: fakeAgentCommand, resume: null },
+          fake: { command: fakeAgentCommand, resume: null },
+        },
+      });
+      vi.stubEnv('CLAUDE_CONFIG_DIR', configDir);
+      try {
+        await expect(
+          daemon.sessions.create({ cwd: nested, agent: 'claude' }, 'agent', {
+            siblingOf: owner.id,
+          }),
+        ).rejects.toMatchObject({ code: 'worktree_in_use' });
+        expect(readFileSync(record, 'utf8')).toBe(original);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
     it('trusts a new session worktree for its agent when the main checkout is trusted', async () => {
       await turnOn();
       const configDir = join(home, 'agent-config');
