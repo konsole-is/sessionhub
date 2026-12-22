@@ -49,7 +49,8 @@ async function scan() {
   });
 }
 
-function currentStart(pid: number) {
+/** The creation time used in a Stop scan, or undefined if the process is unreadable. */
+export function currentStart(pid: number) {
   if (process.platform === 'win32') return windowsProcessStart(pid);
   if (process.platform === 'darwin') return macProcessInfo(pid)?.started;
   return linuxProcess(pid)?.started;
@@ -87,7 +88,9 @@ function owner(pid: number): string | undefined {
   }
 }
 
-async function programs(variable: string, known: Map<number, string>, shells: number[] = []) {
+type Shell = { pid: number; started: string };
+
+async function programs(variable: string, known: Map<number, string>, shells: Shell[] = []) {
   const windows = process.platform === 'win32';
   const rows = await nextScan();
 
@@ -98,7 +101,9 @@ async function programs(variable: string, known: Map<number, string>, shells: nu
     if (
       marker === variable ||
       known.get(pid) === started ||
-      (!windows && ppid === process.pid && shells.includes(pid))
+      (!windows &&
+        ppid === process.pid &&
+        shells.some((shell) => shell.pid === pid && shell.started === started))
     ) {
       own.set(pid, started);
     } else unmarked.push({ pid, ppid, started });
@@ -124,7 +129,7 @@ async function programs(variable: string, known: Map<number, string>, shells: nu
  */
 export async function trackSessionPrograms(
   sessionId: string,
-  shells: number[],
+  shells: Shell[],
   known: Map<number, string>,
 ): Promise<() => Promise<void>> {
   const variable = OWNER + sessionId;

@@ -683,7 +683,9 @@ export class SessionService {
     const scanned = Promise.withResolvers<StopScan>();
     this.closing.set(sessionId, scanned.promise);
     try {
-      const shells = terminals.map(({ id }) => this.host.pid(id)).filter((pid) => pid !== null);
+      const shells = terminals
+        .map(({ id }) => this.host.shellIdentity(id))
+        .filter((shell) => shell !== null);
       const stopPrograms = await trackSessionPrograms(sessionId, shells, programs.known);
       session = this.get(sessionId);
       if (eligible && !eligible(session)) {

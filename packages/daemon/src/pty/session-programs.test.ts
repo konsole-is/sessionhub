@@ -105,12 +105,36 @@ it('remembers Windows descendants across terminal exit and skips reused ids and 
     { pid: 104, ppid: 101, started: '12' },
     { pid: 105, ppid: 101, started: '13' },
   );
-  const stop = await trackSessionPrograms('own', [101], new Map());
+  const stop = await trackSessionPrograms('own', [launcher], new Map());
   programs.splice(1, 1);
   programs.find((row) => row.pid === 105)!.started = '20';
   await stop();
   expect(programs.map((row) => row.pid)).toEqual([process.pid, 103, 104, 105]);
 });
+
+it.each(['linux', 'darwin'])(
+  'ignores a daemon child that reused the shell PID before the initial scan on %s',
+  async (platform) => {
+    Object.defineProperty(process, 'platform', { value: platform });
+    const self = { ...daemon, pgid: 1, tpgid: 1 };
+    const shell = { ...launcher, pid: 8000001 };
+    const replacement = { ...shell, started: '11', pgid: 2, tpgid: 2 };
+    programs.push(replacement);
+    vi.mocked(macProcessVariable).mockReturnValue(undefined);
+    vi.spyOn(processList, 'linuxProcess').mockReturnValue(replacement);
+    vi.spyOn(processList, 'readProcesses')
+      .mockResolvedValueOnce([self, replacement])
+      .mockResolvedValueOnce([self, replacement])
+      .mockResolvedValueOnce([self, replacement])
+      .mockResolvedValue([self]);
+    const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
+    const known = new Map<number, string>();
+    const stop = await trackSessionPrograms('own', [shell], known);
+    await stop();
+    expect(signal).not.toHaveBeenCalled();
+    expect(known.has(shell.pid)).toBe(false);
+  },
+);
 
 it.each(['linux', 'darwin'])(
   'skips an older process after its parent ID was reused on %s',
@@ -128,7 +152,7 @@ it.each(['linux', 'darwin'])(
     const read = vi.spyOn(processList, 'readProcesses');
     read.mockResolvedValueOnce([self, older, child, parent]);
     const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
-    const stop = await trackSessionPrograms('own', [parent.pid], new Map());
+    const stop = await trackSessionPrograms('own', [parent], new Map());
     older.ppid = 1;
     child.ppid = 1;
     read
@@ -141,7 +165,7 @@ it.each(['linux', 'darwin'])(
 );
 
 it('catches a marked Windows program that appeared between snapshots', async () => {
-  const stop = await trackSessionPrograms('own', [101], new Map());
+  const stop = await trackSessionPrograms('own', [launcher], new Map());
   programs.splice(1, 1, { ...launcher, started: '20' });
   vi.mocked(windowsProgramsAtStop).mockReturnValueOnce([daemon]);
   await stop();
@@ -149,7 +173,7 @@ it('catches a marked Windows program that appeared between snapshots', async () 
 });
 
 it('checks for exit after the final wait before reporting a timeout', async () => {
-  const stop = await trackSessionPrograms('own', [101], new Map());
+  const stop = await trackSessionPrograms('own', [launcher], new Map());
   vi.mocked(windowsProgramsAtStop)
     .mockReturnValueOnce([daemon, launcher])
     .mockReturnValueOnce([daemon, launcher]);
@@ -196,7 +220,7 @@ it('attempts termination even when a slow process scan takes the entire timeout'
     .mockResolvedValueOnce([self, child])
     .mockResolvedValue([self]);
   const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
-  const stop = await trackSessionPrograms('own', [101], new Map());
+  const stop = await trackSessionPrograms('own', [launcher], new Map());
   vi.spyOn(performance, 'now').mockReturnValueOnce(0).mockReturnValue(2100);
   await stop();
   expect(signal.mock.calls).toEqual([
@@ -213,7 +237,7 @@ it('accepts a Unix exit during the last scan at the timeout', async () => {
   for (let i = 0; i < 6; i++) read.mockResolvedValueOnce([self, child]);
   read.mockResolvedValue([self]);
   vi.spyOn(process, 'kill').mockReturnValue(true);
-  const stop = await trackSessionPrograms('own', [101], new Map());
+  const stop = await trackSessionPrograms('own', [launcher], new Map());
   vi.spyOn(performance, 'now')
     .mockReturnValueOnce(0)
     .mockReturnValueOnce(600)
@@ -223,7 +247,7 @@ it('accepts a Unix exit during the last scan at the timeout', async () => {
 
 it('retains the identity of an unmarked job missing from one snapshot', async () => {
   programs.push({ pid: 102, ppid: 101, started: '11' });
-  const stop = await trackSessionPrograms('own', [101], new Map());
+  const stop = await trackSessionPrograms('own', [launcher], new Map());
   programs.splice(1, 1);
   vi.mocked(windowsProgramsAtStop).mockReturnValueOnce([daemon]);
   await stop();

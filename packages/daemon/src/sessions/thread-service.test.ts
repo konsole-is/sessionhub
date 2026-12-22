@@ -27,6 +27,10 @@ class FakeHost extends EventEmitter {
     return null;
   }
 
+  shellIdentity(): null {
+    return null;
+  }
+
   /** Terminals whose agent exited since the last read of the foreground jobs. */
   readonly exited = new Set<string>();
   private readonly bare = new Set<string>();

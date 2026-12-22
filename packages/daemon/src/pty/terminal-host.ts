@@ -13,6 +13,7 @@ import {
   foregroundGroupsFromPs,
 } from './process-group.ts';
 import { Scrollback } from './scrollback.ts';
+import { currentStart } from './session-programs.ts';
 import type { TerminalReplays } from './terminal-replays.ts';
 import { readShellState, removeShellState } from './shell-state.ts';
 import { makeSpawnHelperExecutable } from './spawn-helper.ts';
@@ -32,6 +33,7 @@ export interface SpawnOptions {
 interface Running {
   generation: number;
   process: pty.IPty;
+  started: string | undefined;
   scrollback: Scrollback;
   stateFile: string | null;
   exited: Promise<void>;
@@ -46,6 +48,10 @@ export interface TerminalHostEvents {
 }
 
 const GROUPS_REFRESH_MS = 1000;
+
+function checksShellStart() {
+  return process.platform === 'linux' || process.platform === 'darwin';
+}
 
 export interface TerminalHostOptions {
   /**
@@ -100,11 +106,20 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
       cwd: options.cwd,
       env: windows ? { ...options.env, SESSIONHUB_TERMINAL: mark } : options.env,
     });
+    let started: string | undefined;
+    if (checksShellStart()) {
+      try {
+        started = currentStart(child.pid);
+      } catch (error) {
+        process.stderr.write(`could not identify the shell: ${(error as Error).message}\n`);
+      }
+    }
     let markExited = () => {};
     const exited = new Promise<void>((resolve) => (markExited = resolve));
     const entry: Running = {
       generation: ++this.generation,
       process: child,
+      started,
       scrollback: new Scrollback(undefined, child),
       stateFile: options.stateFile ?? null,
       exited,
@@ -236,6 +251,12 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     return this.running.get(id)?.process.pid ?? null;
   }
 
+  /** The Unix shell identity recorded at launch, if available. */
+  shellIdentity(id: string) {
+    const entry = this.running.get(id);
+    return entry?.started ? { pid: entry.process.pid, started: entry.started } : null;
+  }
+
   kill(id: string): void {
     const entry = this.running.get(id);
     if (entry) signal(entry, 'SIGHUP');
@@ -318,8 +339,12 @@ const closing = new Set<WindowsTerminalPrograms>();
  * Signals the shell of a terminal. Windows has no signals: there, both close the terminal,
  * and SIGKILL also ends its programs at once.
  */
-function signal({ process: terminal, programs }: Running, name: 'SIGHUP' | 'SIGKILL'): void {
+function signal(
+  { process: terminal, programs, started }: Running,
+  name: 'SIGHUP' | 'SIGKILL',
+): void {
   try {
+    if (checksShellStart() && (!started || currentStart(terminal.pid) !== started)) return;
     if (process.platform !== 'win32') return terminal.kill(name);
     if (!closed.has(terminal)) {
       closed.add(terminal);
