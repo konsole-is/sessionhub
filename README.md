@@ -56,6 +56,8 @@ Sessionhub checks your PATH for `claude` and `codex`. If it finds both, type `cl
 
 You can also connect an agent in the app. If sessionhub finds an agent that is not connected, or an integration that is incomplete or out of date, the sidebar shows a card with **Connect** or **Repair**. To see each configuration folder, or to remove an integration, open **Settings** > **Agents** > **Integrations**.
 
+Claude Code and Codex sessions started in sessionhub can share one local MCP server. If you connected Codex before this update, choose **Repair** for its configuration folder under **Settings** > **Agents** > **Integrations**, or run `sessionhub install --agent codex`. Repair copies your existing SessionHub tool approvals to `sessionhub_hosted`. Codex saves later changes to the two servers separately. Start a new session or reopen a stopped one to use the shared server. Outside terminals, older installations and custom commands that cannot take the connection settings keep using the `sessionhub mcp` helper.
+
 To choose a target directly, use one of these commands. Plain `sessionhub install` defaults to Claude when any standard stream is not a terminal. Scripts can inherit a terminal, so pass `--agent` explicitly to avoid a prompt.
 
 | Goal                              | Command                                                       |
@@ -75,7 +77,7 @@ On Windows, Codex runs the hooks in PowerShell even when the session starts in G
 Sessionhub adds hooks and the MCP server under `CODEX_HOME` (by default `~/.codex`) and installs the two skills in `~/.agents/skills`.
 
 1. In Codex, open `/hooks`, review the SessionHub commands and approve them if you trust them. Restart Codex.
-2. Run `sessionhub install --agent codex --status` to check the hooks, skills and MCP configuration. Run `codex mcp get sessionhub` to inspect the server.
+2. Run `sessionhub install --agent codex --status` to check the hooks, skills and MCP configuration. Run `codex mcp get sessionhub` to inspect the stdio server. The `sessionhub_hosted` entry stays disabled until sessionhub launches Codex.
 3. Start a Codex session in sessionhub and send a prompt. If the terminal still shows no hook events, check `/hooks` and make sure that **Settings** > **Agents** > **Integrations** shows Codex as **Connected**.
 
 Run `sessionhub uninstall --agent codex` to remove the integration. Sessionhub keeps edited entries and skills that another Codex home still uses.

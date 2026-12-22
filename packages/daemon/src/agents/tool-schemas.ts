@@ -4,10 +4,6 @@ import { hostLinks } from '../hosts/links.ts';
 import { END_TURN_CHOICES, IDLE_RULE, PRIVATE_COMMENT_RULE } from './skill.ts';
 import { PROJECT_SKILL_NAME } from './project-skill.ts';
 
-/**
- * The tools that agents call through `sessionhub mcp`. The MCP process lists them and
- * forwards each call; the daemon validates the arguments again and runs the tool.
- */
 const phaseState = z.enum(['done', 'doing', 'waiting', 'next']);
 /** A title of a phase or a step, and a note: short text, so that a report stays readable. */
 const title = z.string().min(1).max(200);

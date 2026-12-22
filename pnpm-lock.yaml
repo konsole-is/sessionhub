@@ -323,6 +323,9 @@ importers:
 
   packages/daemon:
     dependencies:
+      '@modelcontextprotocol/sdk':
+        specifier: 1.32.2
+        version: 1.32.2(supports-color@7.2.0)(zod@4.6.7)
       '@sessionhub/protocol':
         specifier: workspace:*
         version: link:../protocol
