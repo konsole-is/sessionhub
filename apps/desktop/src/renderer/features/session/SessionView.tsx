@@ -61,7 +61,7 @@ interface SessionViewProps {
   onShowSession: (sessionId: string) => void;
   /** Opens the Changes tab at the review threads of `prUrl`, or at one of them. */
   onOpenThreads: (prUrl: string, hostThreadId?: string) => void;
-  /** Opens Git at a linked item or at the discussion that needs an answer. */
+  /** Opens Git, optionally at an item or a specific entry. */
   onOpenGit?: OpenGit;
   /** Opens a file in the Changes tab, at a line when it has one. */
   onOpenFile?: (path: string, line?: number) => void;

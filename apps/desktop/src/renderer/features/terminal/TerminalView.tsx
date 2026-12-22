@@ -17,7 +17,7 @@ import { useConfig, useGit, useOverview, useTerminals } from '../../api/queries.
 import { useAction } from '../../api/useAction.ts';
 import { AgentIcon } from '../../components/AgentIcon.tsx';
 import { Button, IconButton } from '../../components/Button.tsx';
-import { dialogOpen } from '../../components/Dialog.tsx';
+import { dialogOrInboxOpen } from '../../components/Dialog.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { useFocusZone, useZones } from '../../keys/FocusZones.tsx';
@@ -222,19 +222,14 @@ export interface SideActions {
   switching: boolean;
   /** Marks the current tab on the first press. Later presses move the mark. */
   preview(backwards: boolean): void;
-  /** Clears the mark. With commit, restores the panel and focuses the marked tab’s contents. */
+  /** Clears the mark. Pass true to request the marked tab and focus its contents. */
   endSwitch(commit: boolean): void;
 }
 
 /**
- * Terminal and Overview share one column to their right. It shows one side at a time,
- * the phases of the session, with the project plan for a session in a project, its artifacts,
- * its activity, worktrees or its shells, stacked in rows. The parent keeps the placement of the shells
- * and the side that the owner chose, so they stay when the session view closes. onPlacement
- * and onSide get each new one. A shell that opens shows the shells. A request of the agent to
- * look at artifacts opens the first requested item’s tab once. The side stays while the focus is in the column or
- * a dialog is open over it, and each tab with requested items shows a dot.
- * A new question opens Activity once in Terminal when the panel is free.
+ * Terminal and Overview share one column to their right. The parent keeps the placement
+ * of the shells and the side that the owner chose, so they stay when the session view
+ * closes. onPlacement and onSide get each new one. A new prompt can select Activity in Terminal.
  */
 export function TerminalView({
   session,
@@ -268,7 +263,7 @@ export function TerminalView({
   sideActions?: Ref<SideActions>;
   /** Opens the Changes tab at the review threads of a pull request. */
   onOpenThreads: (prUrl: string) => void;
-  /** Opens Git at a linked item or at the discussion that needs an answer. */
+  /** Opens Git, optionally at an item or a specific entry. */
   onOpenGit?: OpenGit;
   /**
    * Opens a file in the Changes tab: one that a phase links to, or a changed file that a
@@ -332,7 +327,13 @@ export function TerminalView({
     () => (current ? requestsFor(current, gitItems) : []),
     [current, gitItems],
   );
-  const promptIds = useMemo(() => requests.map(({ id }) => id), [requests]);
+  const promptIds = useMemo(
+    () =>
+      requests
+        .filter((prompt) => prompt.review || current?.attentionKind !== 'review')
+        .map(({ id }) => id),
+    [current, requests],
+  );
   const phases = overview.data?.status?.phases ?? [];
   // A failed read of the overview counts as no phases, so the shells show as before.
   const phasesKnown = overview.isSuccess || overview.isError;
@@ -469,7 +470,7 @@ export function TerminalView({
     const inColumn = layout.current
       ?.querySelector('[data-session-side]')
       ?.contains(document.activeElement);
-    const busy = reading || minimized || marked || inColumn || (visible && dialogOpen());
+    const busy = reading || minimized || marked || inColumn || (visible && dialogOrInboxOpen());
     if (!busy && artifact) choose(requestedSide);
     else if (!busy && added && visible && !overviewPanel) choose('activity');
     else choose(sideShown);

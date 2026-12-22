@@ -13,6 +13,7 @@ import {
   type SessionState,
   type Terminal,
 } from '@sessionhub/protocol';
+import { prItem, waitingComment } from '../../test/git.ts';
 import { keys } from '../../api/queries.ts';
 import { Dialog } from '../../components/Dialog.tsx';
 import { FocusZonesProvider, useZoneRegistry } from '../../keys/FocusZones.tsx';
@@ -697,6 +698,44 @@ describe('TerminalView side column', () => {
     expect(within(await sideTab(/Activity/)).queryByRole('img')).toBeNull();
     ask();
     expect(await screen.findByText('Retry?')).toBeVisible();
+  });
+
+  it('does not reopen Activity when Git clears a question before Overview refreshes', async () => {
+    const { client } = setup(0, undefined, twoPhases);
+    await phasesRegion();
+    act(() => {
+      client.setQueryData(keys.overview('s1'), {
+        ...withPhases(twoPhases)['overview.get'](),
+        session: session({ state: 'needs_you', attention: 'Check Git', attentionKind: 'review' }),
+      });
+      client.setQueryData(keys.git('s1'), {
+        items: [prItem(7, { waiting: [{ ...waitingComment(), question: 'Retry?' }] })],
+        hosts: [],
+        threads: [],
+      });
+    });
+    expect(await screen.findByText('Retry?')).toBeVisible();
+    await userEvent.click(await sideTab(/Phases/));
+    act(() => visibleTextarea(agentRegion()).focus());
+    expect(await sideTab(/Repositories/)).toBeVisible();
+    await act(() => client.invalidateQueries({ queryKey: keys.git('s1') }));
+    await waitFor(() => expect(screen.queryByRole('tab', { name: /Repositories/ })).toBeNull());
+    expect(screen.getByRole('tab', { name: /Phases/ })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('does not open Activity behind the notifications inbox or after it closes', async () => {
+    const { client } = setup(0, undefined, twoPhases);
+    await phasesRegion();
+    const inbox = render(<div data-inbox-open />);
+    act(() => {
+      client.setQueryData(keys.overview('s1'), {
+        ...withPhases(twoPhases)['overview.get'](),
+        session: session({ state: 'needs_you', attention: 'Retry?', attentionKind: 'question' }),
+      });
+    });
+    expect(await within(await sideTab(/Activity/)).findByRole('img')).toBeVisible();
+    inbox.unmount();
+    expect(await phasesRegion()).toBeVisible();
   });
 
   it('leaves a focused shell in place even after focus moves away', async () => {

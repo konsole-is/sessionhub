@@ -33,7 +33,7 @@ const labels: Record<Panel, string> = {
   shells: 'Shells',
 };
 
-/** Keeps the marked tab visible even in the overflow menu or a minimized panel. */
+/** Shows the marked tab’s name even when the tab is hidden. */
 export function SidePreview({ side }: { side: Side }) {
   return (
     <div role="status" aria-label="Session panel" className={styles.sidePreview}>

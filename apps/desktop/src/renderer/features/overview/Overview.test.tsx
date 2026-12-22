@@ -5,7 +5,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Overview as OverviewData } from '@sessionhub/protocol';
-import { prItem } from '../../test/git.ts';
+import { prItem, waitingComment } from '../../test/git.ts';
 import { keys } from '../../api/queries.ts';
 import { claimMove } from '../../keys/FocusZones.tsx';
 import { installBridge } from '../../test/bridge.ts';
@@ -78,6 +78,27 @@ describe('Overview', () => {
     expect(screen.queryByText('Child only?')).toBeNull();
   });
 
+  it('keeps focus on a waiting question when a newer one arrives', async () => {
+    const first = prItem(7, { waiting: [{ ...waitingComment(), question: 'Retry?', askedAt: 1 }] });
+    const second = prItem(8, { waiting: [{ ...waitingComment(), question: 'Wait?', askedAt: 2 }] });
+    installBridge({
+      'overview.get': () => overview(),
+      'git.get': () => ({ items: [first], hosts: [], threads: [] }),
+    });
+    const { client } = renderWithQueries(
+      <Overview sessionId="s1" onShowSession={vi.fn()} onOpenGit={vi.fn()} />,
+    );
+    const button = await screen.findByRole('button', { name: 'Open comment' });
+    act(() => button.focus());
+    act(() => {
+      client.setQueryData(keys.git('s1'), { items: [first, second], hosts: [], threads: [] });
+    });
+    expect(await screen.findByText('Wait?')).toBeVisible();
+    expect(button).toHaveFocus();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Show less' }));
+    expect(screen.queryByText('Retry?')).toBeNull();
+  });
+
   it('opens a link in a question without sending an answer', async () => {
     const { openUrl } = installBridge({
       'overview.get': () =>
@@ -102,7 +123,12 @@ describe('Overview', () => {
       'overview.get': () =>
         overview({
           artifacts: [
-            artifact({ id: 1, title: 'Review', kind: 'pr', url: item.url }),
+            artifact({
+              id: 1,
+              title: 'Review',
+              kind: 'pr',
+              url: 'https://github.com/Acme/Widgets/pull/10/',
+            }),
             artifact({ id: 2, title: 'Preview', url: 'https://example.com/preview' }),
             artifact({
               id: 3,
@@ -139,9 +165,14 @@ describe('Overview', () => {
         overview({
           session: session({ state: 'needs_you', attention: 'Check Git', attentionKind: 'review' }),
         }),
-      'git.get': () => ({ items: [], hosts: [], threads: [] }),
+      'git.get': () => ({
+        items: [prItem(8, { waiting: [waitingComment()] })],
+        hosts: [],
+        threads: [],
+      }),
     });
     renderWithQueries(<Overview sessionId="s1" onShowSession={vi.fn()} onOpenGit={open} />);
+    expect(screen.queryByRole('button', { name: 'Open comment' })).toBeNull();
     await userEvent.setup().click(await screen.findByRole('button', { name: 'Open Git' }));
     expect(open).toHaveBeenCalledWith({});
   });

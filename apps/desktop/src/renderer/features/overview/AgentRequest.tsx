@@ -7,6 +7,7 @@ import { Icon } from '../../components/Icon.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import type { OpenGit } from '../git/target.ts';
 import { useArtifactOpener } from './Artifacts.tsx';
+import { linkKey } from '../terminal/repositoryItems.ts';
 import { Markdown } from './Markdown.tsx';
 import { markArtifactOpened } from './opened.ts';
 import styles from './Overview.module.css';
@@ -20,6 +21,7 @@ interface Prompt {
   id: string;
   text: string;
   review?: Review;
+  at: number;
 }
 
 const destinations = {
@@ -29,40 +31,30 @@ const destinations = {
   conflict: 'conflict',
 };
 
-/** Only the owning session can answer a question. Git also lists its children's items. */
+/** Git prompts only cover items that this session owns. Git also lists its children's items. */
 export function requestsFor(session: Session, items: HostItem[] = []): Prompt[] {
   const attention = session.state === 'needs_you' && session.attention;
   const review = session.attentionKind === 'review';
-  const entries = session.review
-    ? []
-    : items
-        .filter((item) => item.ownerSessionId === session.id)
-        .flatMap((item) => item.waiting.map((entry) => ({ item, entry })));
-  const questions = entries.filter(({ entry }) => entry.question);
-  const shown = review && attention && !questions.length ? entries : questions;
-  const prompts: Prompt[] = shown
-    .sort(({ entry: a }, { entry: b }) => (b.askedAt ?? b.at) - (a.askedAt ?? a.at))
-    .map(({ item, entry }) => ({
-      id: JSON.stringify([
-        item.key,
-        entry.kind,
-        entry.threadId ?? entry.id,
-        entry.askedAt,
-        entry.question,
-      ]),
-      text:
-        entry.question ??
-        (entry.kind === 'conflict'
-          ? 'Resolve a merge conflict'
-          : entry.author
-            ? 'Review feedback from ' + entry.author.login
-            : 'Review feedback'),
-      review: { item, entry },
-    }));
+  const prompts: Prompt[] = [];
+  for (const item of items) {
+    if (session.review || item.ownerSessionId !== session.id) continue;
+    for (const entry of item.waiting) {
+      const { kind, threadId, id, question, askedAt } = entry;
+      if (!question) continue;
+      prompts.push({
+        id: JSON.stringify([item.key, kind, threadId ?? id, askedAt, question]),
+        text: question,
+        review: { item, entry },
+        at: askedAt ?? entry.at,
+      });
+    }
+  }
+  prompts.sort((a, b) => b.at - a.at);
   if (attention && (!review || !prompts.length)) {
     prompts.unshift({
       id: JSON.stringify([session.attentionKind, attention, session.attentionOptions]),
       text: attention,
+      at: session.updatedAt,
     });
   }
   return prompts;
@@ -143,6 +135,8 @@ export function AgentRequest({
 }) {
   const { session, artifactRequest: asked, artifacts } = overview;
   const [expanded, setExpanded] = useState(false);
+  const [focused, setFocused] = useState<string | null>(null);
+  if (!expanded && focused && requests.slice(1).some(({ id }) => id === focused)) setExpanded(true);
   const open = useArtifactOpener(true, session, onOpenFile);
   if (!requests.length && !asked) return null;
   const more = requests.length - 1;
@@ -158,7 +152,7 @@ export function AgentRequest({
         const item = review?.item;
         const git = !session.review && session.attentionKind === 'review';
         return (
-          <div key={id}>
+          <div key={id} onFocus={() => setFocused(id)} onBlur={() => setFocused(null)}>
             <div className={styles.requestLabel}>
               <Icon
                 name={item?.kind === 'pr' ? 'pullRequest' : item ? 'issue' : 'comment'}
@@ -224,14 +218,14 @@ export function AgentRequest({
                   title={artifact.path ?? artifact.url ?? artifact.title}
                   onClick={() => {
                     markArtifactOpened(asked, id);
-                    if (
-                      (artifact.kind === 'pr' || artifact.kind === 'issue') &&
-                      artifact.url &&
-                      onOpenGit &&
+                    const url = artifact.url;
+                    const tracked =
+                      url &&
                       !session.review &&
-                      gitItems?.some((item) => item.url === artifact.url)
-                    )
-                      onOpenGit({ url: artifact.url });
+                      (artifact.kind === 'pr' || artifact.kind === 'issue')
+                        ? gitItems?.find((item) => linkKey(item.url) === linkKey(url))
+                        : undefined;
+                    if (tracked && onOpenGit) onOpenGit({ url: tracked.url });
                     else void open(artifact);
                   }}
                 >

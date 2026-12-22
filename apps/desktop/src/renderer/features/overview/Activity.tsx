@@ -51,8 +51,8 @@ export interface MessageJump {
 /**
  * What the session did and what the owner sent to it, newest first, with a filter for the
  * messages of the owner. A message that the owner sent to a session below this one is an
- * entry like the others. With jump, each message of the owner is a button. Up and Down
- * move between the actions of the request and the messages that have buttons.
+ * entry like the others. With jump, only the owner’s messages to this session become buttons.
+ * Up and Down move between the actions of the request and the messages that have buttons.
  */
 export function Activity({
   sessionId,
