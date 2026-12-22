@@ -7490,6 +7490,32 @@ describe('daemon over its socket', () => {
       }
     });
 
+    it.skipIf(process.platform === 'win32')(
+      'checks for background jobs started after a POSIX profile prints a banner',
+      async () => {
+        await restartDaemon(undefined, { env: { ...daemonEnv(), SHELL: '/bin/bash' } });
+        const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+        const cwd = linkedWorktree();
+        writeFileSync(
+          join(home, '.bashrc'),
+          `cd "$HOME"
+echo "Loading profile"
+sleep 0.5
+cd "$SESSIONHUB_LAUNCH_CWD"
+sleep 30 &
+echo "$!" > "$HOME/background-pid"
+`,
+        );
+        const writes = vi.spyOn(daemon.host, 'write');
+        await expect(
+          daemon.sessions.create({ cwd }, 'agent', { siblingOf: caller.id }),
+        ).rejects.toThrow(/cancelled/i);
+        expect(existsSync(join(home, 'background-pid'))).toBe(true);
+        expect(writes).not.toHaveBeenCalled();
+        expect(existsSync(join(repo, '.git/worktrees/repo-wt', MARKER_FILE))).toBe(false);
+      },
+    );
+
     for (const name of ['bash', 'csh', 'tcsh']) {
       const shell =
         name === 'bash'
@@ -8472,6 +8498,9 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
       }
       expect(existsSync(sibling.cwd)).toBe(true);
       expect(daemon.sessions.get(sibling.id).state).toBe('archived');
+      expect(activityOf(sibling.id)).toContain(
+        `Kept the worktree ${sibling.cwd} and its branch ${sibling.createdWorktree!.branch} for manual cleanup after cancellation`,
+      );
     });
 
     it('retries a failed registration unlock on restart', async () => {

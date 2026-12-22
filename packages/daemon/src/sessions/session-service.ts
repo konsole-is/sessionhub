@@ -2874,6 +2874,9 @@ export class SessionService {
       return canLaunch();
     };
     if (!canLaunch()) return false;
+    if (sibling?.worktrees.length && process.platform !== 'win32') {
+      if (!(await this.host.confirmShellReady(record.id, 20_000)) || !canLaunch()) return false;
+    }
     const prepare = trust ?? this.pendingTrust(record.sessionId);
     if (prepare) {
       if (!(await checkOccupancy())) return false;

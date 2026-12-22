@@ -2,6 +2,7 @@ import xterm from '@xterm/headless';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 interface FakePty {
+  input?: string;
   deferResize?: boolean;
   pid: number;
   killed: string[];
@@ -23,7 +24,9 @@ vi.mock('node-pty', () => ({
       onExit: (listener: (event: { exitCode: number }) => void) =>
         (fake.exit = (exitCode) => listener({ exitCode })),
       kill: (signal: string) => fake.killed.push(signal),
-      write: () => {},
+      write: (data: string) => {
+        fake.input = data;
+      },
       pause: () => {},
       resume: () => {},
       resize(cols: number, rows: number) {
@@ -43,6 +46,25 @@ const { TerminalReplays } = await import('./terminal-replays.ts');
 
 describe('TerminalHost', () => {
   afterEach(() => void vi.restoreAllMocks());
+
+  it('requires a shell response even when the terminal echoes the readiness command', async () => {
+    const host = new TerminalHost();
+    host.spawn({ id: 'shell', shell: '/bin/sh', args: [], cwd: '/', env: {} });
+    const child = ptys.at(-1)!;
+    const ready = host.confirmShellReady('shell', 25);
+    child.output(child.input!);
+    await expect(ready).resolves.toBe(false);
+    expect(host.listenerCount('data')).toBe(0);
+    expect(host.listenerCount('exit')).toBe(0);
+  });
+
+  it('stops waiting for shell readiness when the terminal exits', async () => {
+    const host = new TerminalHost();
+    host.spawn({ id: 'shell', shell: '/bin/sh', args: [], cwd: '/', env: {} });
+    const ready = host.confirmShellReady('shell', 20_000);
+    ptys.at(-1)!.exit(1);
+    await expect(ready).resolves.toBe(false);
+  });
 
   it('can attach another pane when many previous replays are still draining', async () => {
     const replays = new TerminalReplays();
