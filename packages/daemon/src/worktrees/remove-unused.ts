@@ -34,24 +34,24 @@ export async function removeUnusedWorktree(
   // The commands run in the repository's git folder, because the worktree folder goes away.
   const gitDir = resolve(commonDir);
   if ((await tryGit(gitDir, ['worktree', 'remove', created.path], env)) === null) return 'kept';
-  // `update-ref -d` also deletes a branch that another worktree has checked out.
-  const others = await worktreeList(gitDir, env);
-  if (others === null || others.some(({ branch }) => branch === `refs/heads/${created.branch}`))
-    return 'branch-kept';
-  return (await deleteBranchAt(gitDir, created.branch, created.baseCommit))
+  return (await deleteBranchAt(gitDir, created.branch, created.baseCommit, env))
     ? 'removed'
     : 'branch-kept';
 }
 
 /**
- * Deletes the branch called `branch` of the repository that holds the folder `cwd`, only
- * while the branch still points at `commit`. Returns whether git deleted it.
+ * Deletes the branch only if no worktree uses it and it still points at `commit`.
+ * Returns whether git deleted it.
  */
 export async function deleteBranchAt(
   cwd: string,
   branch: string,
   commit: string,
+  env?: NodeJS.ProcessEnv,
 ): Promise<boolean> {
+  // `update-ref -d` also deletes a branch that another worktree has checked out.
+  const worktrees = await worktreeList(cwd, env);
+  if (!worktrees || worktrees.some((tree) => tree.branch === `refs/heads/${branch}`)) return false;
   // `git branch -d` would compare with HEAD of the main checkout, which a base from a fresh
   // fetch is often ahead of. Deleting with the expected old value needs no such check.
   return (await tryGit(cwd, ['update-ref', '-d', `refs/heads/${branch}`, commit])) !== null;
@@ -73,7 +73,7 @@ async function holdsWorktree(path: string, env: NodeJS.ProcessEnv): Promise<bool
 /** The worktrees that git lists for the repository of `cwd`, or null when git fails. */
 async function worktreeList(
   cwd: string,
-  env: NodeJS.ProcessEnv,
+  env?: NodeJS.ProcessEnv,
 ): Promise<{ path: string; branch: string | null }[] | null> {
   const out = await tryGit(cwd, ['worktree', 'list', '--porcelain', '-z'], env);
   if (out === null) return null;

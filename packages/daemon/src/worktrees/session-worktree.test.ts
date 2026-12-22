@@ -721,6 +721,15 @@ describe('rollBackSessionWorktree', () => {
     expect(repo.git(created.path, 'branch', '--show-current')).toBe('replacement');
   });
 
+  it('keeps the branch of a moved worktree when the original path is gone', async () => {
+    const repo = testRepo();
+    const { created } = await create(repo);
+    const moved = join(repo.home, 'moved');
+    repo.git(repo.dir, 'worktree', 'move', created.path, moved);
+    await rollBackSessionWorktree(repo.dir, { ...created, folderExisted: false });
+    expect(repo.git(moved, 'rev-parse', 'HEAD')).toBe(created.baseCommit);
+  });
+
   it('keeps a folder that is a worktree of another repository', async () => {
     const one = testRepo('one');
     const two = testRepo('two');
