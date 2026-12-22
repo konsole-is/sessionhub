@@ -19,9 +19,10 @@ export function readTrustRecord(file: string): string | null {
 }
 
 /**
- * Replaces the content of a trust record that exists. A symlink stays a symlink: the
- * file that it points to gets the new content.
+ * Replaces an existing trust record unless `mayTrust` returns false.
+ * For a symlink, updates its target and keeps the link.
  */
-export function replaceTrustRecord(file: string, content: string): void {
-  writeAtomically(realPath(file), content);
+export function replaceTrustRecord(file: string, content: string, mayTrust?: () => boolean): void {
+  const target = realPath(file);
+  if (!mayTrust || mayTrust()) writeAtomically(target, content);
 }

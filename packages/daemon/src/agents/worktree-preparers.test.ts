@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  rmdirSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -66,6 +67,39 @@ const read = (file: string) => readFileSync(file, 'utf8');
 const readJson = (file: string) => JSON.parse(read(file)) as Record<string, unknown>;
 
 describe('preparerFor', () => {
+  it.each(['claude', 'codex'])(
+    'skips the %s trust write when the checkout changes',
+    async (agent) => {
+      const file =
+        agent === 'claude'
+          ? write(
+              join(home, '.claude.json'),
+              JSON.stringify({ projects: { [mainCheckout]: { hasTrustDialogAccepted: true } } }),
+            )
+          : write(
+              join(home, '.codex/config.toml'),
+              `[projects."${inQuotes(mainCheckout)}"]\ntrust_level = "trusted"\n`,
+            );
+      const original = read(file);
+      await preparer(agent).trust(mainCheckout, worktree, null, () => false);
+      expect(read(file)).toBe(original);
+    },
+  );
+
+  it('rechecks the checkout after waiting for the Gemini trust lock', async () => {
+    const original = JSON.stringify({ [mainCheckout]: 'TRUST_FOLDER' });
+    const file = write(join(home, '.gemini/trustedFolders.json'), original);
+    const lock = `${file}.lock`;
+    mkdirSync(lock);
+    let unchanged = true;
+    const trust = preparer('gemini').trust(mainCheckout, worktree, null, () => unchanged);
+    unchanged = false;
+    rmdirSync(lock);
+    await trust;
+    expect(read(file)).toBe(original);
+    expect(existsSync(lock)).toBe(false);
+  });
+
   it('has a preparer for claude, codex and gemini only', () => {
     expect(preparerFor('claude')).not.toBeNull();
     expect(preparerFor('codex')).not.toBeNull();

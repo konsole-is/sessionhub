@@ -66,8 +66,8 @@ export interface SessionWorktree {
   notIgnored: string[];
   /** The base for the activity log, such as "origin/main", with the reason of a fallback. */
   baseNote: string;
-  /** Call after admission to copy trust from the main checkout. Returns an error message or null. */
-  trust: () => Promise<string | null>;
+  /** Call when the shell is ready to launch. Returns a trust error message or null. */
+  trust: (mayLaunch?: () => boolean) => Promise<string | null>;
 }
 
 /** The creations that choose a name now, by main checkout, so that two never pick one name. */
@@ -114,16 +114,17 @@ export async function createSessionWorktree(
       }
     });
     signal?.throwIfAborted();
+    const { unchanged } = made;
     const path = realPath(made.path);
     const marker = await sessionMarkerFile(path);
-    if (!made.unchanged() || !marker?.replace(null, sessionId))
+    if (!unchanged() || !marker?.replace(null, sessionId))
       throw new Error('The worktree changed during creation');
     const preparer = (options.preparerFor ?? preparerFor)(options.agent);
     const { copied, notIgnored } = await copyIgnoredFiles(
       mainCheckout,
       path,
       [...settings.copyFiles, ...(preparer?.extraCopyFiles ?? [])],
-      made.unchanged,
+      unchanged,
     );
     signal?.throwIfAborted();
     return {
@@ -140,10 +141,15 @@ export async function createSessionWorktree(
       copied,
       notIgnored,
       baseNote: base.note,
-      trust: async () => {
+      trust: async (mayLaunch) => {
         if (!preparer || options.untrustedCode) return null;
         try {
-          await preparer.trust(mainCheckout, path, options.configDir);
+          await preparer.trust(
+            mainCheckout,
+            path,
+            options.configDir,
+            () => unchanged() && (!mayLaunch || mayLaunch()),
+          );
           return null;
         } catch (error) {
           return error instanceof Error ? error.message : String(error);

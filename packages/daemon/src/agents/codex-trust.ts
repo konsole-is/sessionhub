@@ -89,7 +89,7 @@ function projectTables(lines: string[]): Map<string, string[]> | null {
  */
 export const codexPreparer: WorktreePreparer = {
   extraCopyFiles: [],
-  async trust(mainCheckout, worktree, configDir) {
+  async trust(mainCheckout, worktree, configDir, mayTrust) {
     const file = join(
       configDir ?? envValue('CODEX_HOME') ?? join(homedir(), '.codex'),
       'config.toml',
@@ -104,6 +104,10 @@ export const codexPreparer: WorktreePreparer = {
     if (!main?.some((line) => TRUSTED.test(line))) return;
     if (tables.has(worktree) || text.includes(key)) return;
     const separator = text.endsWith('\n') ? '' : '\n';
-    replaceTrustRecord(file, `${text}${separator}\n[projects.${key}]\ntrust_level = "trusted"\n`);
+    replaceTrustRecord(
+      file,
+      `${text}${separator}\n[projects.${key}]\ntrust_level = "trusted"\n`,
+      mayTrust,
+    );
   },
 };

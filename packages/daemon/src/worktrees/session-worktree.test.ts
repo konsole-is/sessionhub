@@ -354,7 +354,7 @@ describe('createSessionWorktree', () => {
     expect(result.copied).toEqual(['.tool/settings.local.json']);
     expect(calls).toEqual([]);
     expect(await result.trust()).toBeNull();
-    expect(calls).toEqual([[repo.dir, result.created.path, '/config/tool']]);
+    expect(calls).toEqual([[repo.dir, result.created.path, '/config/tool', expect.any(Function)]]);
   });
 
   it('lets no preparer trust a worktree for untrusted code', async () => {

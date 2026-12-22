@@ -6998,6 +6998,19 @@ describe('daemon over its socket', () => {
       async (stage) => {
         const { release, reading, launches } = await holdMainCheckoutReads();
         const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+        const configDir = join(home, 'agent-config');
+        mkdirSync(configDir);
+        const record = join(configDir, '.claude.json');
+        const original = JSON.stringify({
+          projects: { [realpathSync(repo)]: { hasTrustDialogAccepted: true } },
+        });
+        writeFileSync(record, original);
+        await setConfig({
+          agents: {
+            fake: { command: fakeAgentCommand, resume: null },
+            claude: { command: fakeAgentCommand, resume: null },
+          },
+        });
         launches.mockClear();
         const writes = vi.spyOn(daemon.host, 'write');
         let checkout = '';
@@ -7020,16 +7033,24 @@ describe('daemon over its socket', () => {
           }
           vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async () => replace());
         }
-        const start = daemon.sessions.create({ cwd: repo }, 'agent', { siblingOf: caller.id });
-        if (stage === 'snapshot') {
-          await reading;
-          try {
-            replace();
-          } finally {
-            release();
+        vi.stubEnv('CLAUDE_CONFIG_DIR', configDir);
+        try {
+          const start = daemon.sessions.create({ cwd: repo, agent: 'claude' }, 'agent', {
+            siblingOf: caller.id,
+          });
+          if (stage === 'snapshot') {
+            await reading;
+            try {
+              replace();
+            } finally {
+              release();
+            }
           }
+          await expect(start).rejects.toThrow(/cancelled/i);
+        } finally {
+          vi.unstubAllEnvs();
         }
-        await expect(start).rejects.toThrow(/cancelled/i);
+        expect(readFileSync(record, 'utf8')).toBe(original);
         if (stage === 'snapshot') expect(launches).not.toHaveBeenCalled();
         expect(writes).not.toHaveBeenCalled();
         expect(existsSync(join(checkout, 'restore.go'))).toBe(true);

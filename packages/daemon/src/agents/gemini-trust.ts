@@ -94,7 +94,7 @@ async function withGeminiLock(file: string, work: () => void): Promise<boolean> 
  */
 export const geminiPreparer: WorktreePreparer = {
   extraCopyFiles: [],
-  async trust(mainCheckout, worktree, configDir) {
+  async trust(mainCheckout, worktree, configDir, mayTrust) {
     const file = configDir
       ? join(configDir, 'trustedFolders.json')
       : (envValue('GEMINI_CLI_TRUSTED_FOLDERS_PATH') ??
@@ -106,7 +106,7 @@ export const geminiPreparer: WorktreePreparer = {
       if (!rules || trustOf(rules, mainCheckout) !== true || trustOf(rules, worktree) !== null)
         return;
       rules[normalize(worktree)] = 'TRUST_FOLDER';
-      replaceTrustRecord(file, JSON.stringify(rules, null, 2));
+      replaceTrustRecord(file, JSON.stringify(rules, null, 2), mayTrust);
     });
   },
 };

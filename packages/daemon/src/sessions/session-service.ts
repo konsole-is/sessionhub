@@ -438,7 +438,6 @@ export class SessionService {
     }
     const id = randomUUID();
     const releasePlace = this.reserveStart(key);
-    let firstSnapshot: Promise<void> | undefined;
     const placing = (async () => {
       const repo = await this.repositoryOf(folder);
       const linked = repo?.worktree ? realPath(repo.worktree) : null;
@@ -520,20 +519,16 @@ export class SessionService {
         );
         if (params.projectId !== undefined) this.projects?.addSession(params.projectId, id);
         releasePlace();
-        if (placed.trust) {
-          const trustError = await this.inTurn(id, placed.trust);
-          if (trustError)
-            this.store.addActivity(
-              id,
-              `Could not mark the worktree as trusted for ${agent}: ${trustError}`,
-            );
-        }
-        if (placed.createdWorktree) firstSnapshot = this.seeMainCheckout?.(inserted);
+        const firstSnapshot = placed.createdWorktree ? this.seeMainCheckout?.(inserted) : undefined;
         if (!siblingOf) claim?.();
-        return inserted;
+        return { record: inserted, firstSnapshot, trust: placed.trust };
       });
     })().finally(() => this.creatingWorktrees.delete(id));
-    const launch = async (record: SessionRecord): Promise<Session> => {
+    const launch = async ({
+      record,
+      firstSnapshot,
+      trust,
+    }: Awaited<typeof placing>): Promise<Session> => {
       await firstSnapshot;
       const { beforeLaunch } = internal;
       if (beforeLaunch) {
@@ -580,6 +575,7 @@ export class SessionService {
           ...(model !== null ? { SESSIONHUB_MODEL: model } : {}),
         },
         mayStart,
+        trust,
       );
       this.notifier.changed('sessions');
       if (!launched) return cancelled();
@@ -590,8 +586,7 @@ export class SessionService {
       let started!: () => void;
       this.starts.set(id, new Promise<void>((resolve) => (started = resolve)));
       try {
-        const record = await placing;
-        return await launch(record);
+        return await launch(await placing);
       } finally {
         releasePlace();
         this.startingCheckouts.delete(id);
@@ -2068,7 +2063,7 @@ export class SessionService {
     createdWorktree: CreatedWorktree | null;
     notes: string[];
     checkout?: SessionWorktree['checkout'];
-    trust?: () => Promise<string | null>;
+    trust?: SessionWorktree['trust'];
   }> {
     const inPlace = { cwd: folder, createdWorktree: null, notes: [] };
     if (internal.alwaysWorktree && (!repo || repo.worktree))
@@ -2434,6 +2429,7 @@ export class SessionService {
     launch: { command: string; hosted: HostedLaunch | undefined },
     extraEnv: Record<string, string> = {},
     mayStart = () => this.mayLaunch(session.id),
+    trust?: SessionWorktree['trust'],
   ): Promise<boolean> {
     const record: TerminalRecord = {
       id: randomUUID(),
@@ -2444,7 +2440,7 @@ export class SessionService {
     };
     let launched: boolean;
     try {
-      launched = await this.launchInShell(record, launch, extraEnv, mayStart);
+      launched = await this.launchInShell(record, launch, extraEnv, mayStart, trust);
     } catch (error) {
       if (this.host.isAlive(record.id)) {
         this.host.kill(record.id);
@@ -2465,6 +2461,7 @@ export class SessionService {
     { command, hosted }: { command: string; hosted: HostedLaunch | undefined },
     extraEnv: Record<string, string>,
     mayStart: () => boolean,
+    trust?: SessionWorktree['trust'],
   ): Promise<boolean> {
     const shell = this.shellCommand(record.id);
     this.store.insertTerminal(record);
@@ -2490,8 +2487,17 @@ export class SessionService {
       // Evaluate the quoted profile inside the existing shell, including its local variables.
       command = basename(shell.shell) === 'fish' ? foreground : `( eval ${shellQuote(command)} )`;
     }
+    const canLaunch = () => mayStart() && this.host.isAlive(record.id);
+    if (trust && canLaunch()) {
+      const trustError = await this.inTurn(record.sessionId, () => trust(canLaunch));
+      if (trustError)
+        this.store.addActivity(
+          record.sessionId,
+          `Could not mark the worktree as trusted for ${record.title}: ${trustError}`,
+        );
+    }
     // The normal stop or archive closes the shell.
-    if (mayStart() && this.host.isAlive(record.id)) {
+    if (canLaunch()) {
       const launch =
         hosted && prepareMcpLaunch(hosted, command, this.shellStateDir, record.id, shell.stateFile);
       if (launch) this.mcpCallers.set(launch.token, { record, launch });
