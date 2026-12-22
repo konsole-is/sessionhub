@@ -97,9 +97,10 @@ class FakeTerminal {
   resize(cols: number, rows: number) {
     this.written.push(`[resize ${cols}x${rows}]`);
   }
-  write(data: string) {
+  write(data: string, callback?: () => void) {
     this.written.push(data);
     if (this.disposed) this.writesAfterDispose++;
+    callback?.();
   }
   dispose() {
     this.disposed = true;
@@ -360,8 +361,13 @@ describe('TerminalPane', () => {
           connectionEpoch={1}
         />,
       );
-      return (reply: { buffer: string; end?: number; cols?: number; rows?: number }) =>
-        act(async () => attach(reply));
+      return (reply: {
+        buffer: string;
+        end?: number;
+        cols?: number;
+        rows?: number;
+        screen?: boolean;
+      }) => act(async () => attach(reply));
     };
 
     it('shows output that the attached buffer already holds once', async () => {
@@ -396,6 +402,20 @@ describe('TerminalPane', () => {
         const reply = attachWith();
         await reply({ buffer: 'abc', end: 3, cols: 120, rows: 32 });
         expect(terminals.at(-1)!.written).toEqual(['abc']);
+      } finally {
+        width.mockRestore();
+        height.mockRestore();
+      }
+    });
+
+    it('draws a restored screen at its original width before fitting the visible pane', async () => {
+      const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
+      const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+      try {
+        const reply = attachWith();
+        await emit('!', 3);
+        await reply({ buffer: 'abc', end: 3, cols: 120, rows: 32, screen: true });
+        expect(terminals.at(-1)!.written).toEqual(['[resize 120x32]', 'abc', '!']);
       } finally {
         width.mockRestore();
         height.mockRestore();

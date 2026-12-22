@@ -176,7 +176,7 @@ export interface Methods {
   /** `cols` and `rows` give the size of the pseudo-terminal that the agent draws for. */
   'terminals.attach': {
     params: { terminalId: string };
-    result: { buffer: string; end?: number; cols?: number; rows?: number };
+    result: { buffer: string; end?: number; cols?: number; rows?: number; screen?: boolean };
   };
   'terminals.detach': { params: { terminalId: string }; result: null };
   'terminals.write': { params: { terminalId: string; data: string }; result: null };

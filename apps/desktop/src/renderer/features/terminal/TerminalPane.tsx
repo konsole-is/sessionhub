@@ -381,16 +381,28 @@ export function TerminalPane({
       // A shell that reopens keeps the terminal id, and its output counts from 0 again.
       attachedEnd = undefined;
     });
+    let restoringScreen = false;
     void request('terminals.attach', { terminalId })
-      .then(({ buffer, end, cols, rows }) => {
+      .then(({ buffer, end, cols, rows, screen }) => {
         if (disposed) return;
         // A hidden pane cannot measure its box, so it would draw the output at the default
         // 80x24 while the program drew it for the size of the pseudo-terminal. Wrapped lines
         // then break the program's redraws, and the damage stays after the pane shows.
         const measurable = element.clientWidth > 0 && element.clientHeight > 0;
-        if (!measurable && cols && rows) term.resize(cols, rows);
         attachedEnd = end;
-        term.write(buffer);
+        if (screen && cols && rows && measurable && (cols !== term.cols || rows !== term.rows)) {
+          // A serialized screen has line breaks at its original width. Keep this
+          // temporary size local and fit again before parsing any live output.
+          restoringScreen = true;
+          term.resize(cols, rows);
+          term.write(buffer, () => {
+            restoringScreen = false;
+            if (!disposed && element.clientWidth && element.clientHeight) fit.fit();
+          });
+        } else {
+          if (!measurable && cols && rows) term.resize(cols, rows);
+          term.write(buffer);
+        }
         for (const event of pending ?? []) show(event);
         pending = null;
       })
@@ -404,12 +416,12 @@ export function TerminalPane({
     term.buffer.onBufferChange(markScreen);
     markScreen();
     term.onData(write);
-    term.onResize(
-      ({ cols, rows }) =>
-        void request('terminals.resize', { terminalId, cols, rows }).catch(() => {}),
-    );
+    term.onResize(({ cols, rows }) => {
+      if (!restoringScreen)
+        void request('terminals.resize', { terminalId, cols, rows }).catch(() => {});
+    });
     const observer = new ResizeObserver(() => {
-      if (element.clientWidth > 0 && element.clientHeight > 0) fit.fit();
+      if (!restoringScreen && element.clientWidth > 0 && element.clientHeight > 0) fit.fit();
     });
     observer.observe(element);
     fit.fit();

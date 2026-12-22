@@ -160,7 +160,7 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
    */
   async snapshot(
     id: string,
-  ): Promise<{ buffer: string; end: number; cols?: number; rows?: number }> {
+  ): Promise<{ buffer: string; end: number; cols?: number; rows?: number; screen?: boolean }> {
     const entry = this.running.get(id);
     if (!entry) return { buffer: '', end: 0 };
     const { scrollback, process } = entry;
@@ -168,6 +168,7 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
       end: scrollback.end,
       cols: process.cols,
       rows: process.rows,
+      ...(scrollback.hasSavedScreen && { screen: true }),
       buffer: await scrollback.replay(),
     };
   }

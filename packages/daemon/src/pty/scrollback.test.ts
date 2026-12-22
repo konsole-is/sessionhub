@@ -10,6 +10,37 @@ async function replay(scrollback: Scrollback, cols = 10, extra = '') {
 }
 
 describe('Scrollback', () => {
+  it('resumes typing at the exact column above a full-width footer', async () => {
+    const scrollback = new Scrollback(8, { cols: 10, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h\x1b[3;1H› prompt\x1b[4;1H1234567890\x1b[3;3H');
+    scrollback.append('\x1b[0m\x1b[0m');
+    const terminal = await replay(scrollback, 10, '!');
+    expect(terminal.buffer.active.getLine(2)?.translateToString(true)).toBe('› !rompt');
+    terminal.dispose();
+  });
+
+  it.each([30, 8])(
+    'keeps the cursor hidden and scrolls only within the active region with a limit of %i',
+    async (limit) => {
+      const scrollback = new Scrollback(limit, { cols: 10, rows: 5, pause() {}, resume() {} });
+      scrollback.append('\x1b[?1049h\x1b[2;1H› prompt');
+      scrollback.append('\x1b[?25l\x1b[3;5r\x1b[5;1Hnext');
+      scrollback.append('\x1b[0m\x1b[0m');
+      const terminal = await replay(scrollback, 10, '\r\n!');
+      expect(terminal.buffer.active.getLine(1)?.translateToString(true)).toBe('› prompt');
+      expect(await scrollback.replay()).toContain('\x1b[?25l');
+      terminal.dispose();
+    },
+  );
+
+  it('keeps link targets and finishes a link split across the attach', async () => {
+    const scrollback = new Scrollback(64);
+    scrollback.append('\x1b[?1049h' + ' '.repeat(64));
+    const links = '\x1b]8;;https://x.co\x07link\x1b]8;;\x07\x1b]8;;https://y';
+    scrollback.append(links);
+    expect(await scrollback.replay()).toContain(links);
+  });
+
   it('applies earlier edits at the width they were drawn for', async () => {
     const scrollback = new Scrollback(25, { cols: 20, rows: 5, pause() {}, resume() {} });
     scrollback.append('\x1b[?1049h\x1b[3;1H› prompt');

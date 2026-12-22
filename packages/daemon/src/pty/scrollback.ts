@@ -21,7 +21,11 @@ export class Scrollback {
   private chunks: string[] = [];
   private size = 0;
   private readonly cut = new TerminalModes();
-  private readonly live = new TerminalModes();
+  private readonly saved = new TerminalModes();
+  // How much of the retained output the last resize has already drawn.
+  private savedLength = 0;
+  private cols: number;
+  private rows: number;
   private screen?: AlternateScreen;
   private readonly pty: Output | undefined;
   private pending = 0;
@@ -31,19 +35,19 @@ export class Scrollback {
 
   constructor(limit = 2_000_000, pty?: Output) {
     this.pty = pty;
+    this.cols = pty?.cols ?? 120;
+    this.rows = pty?.rows ?? 32;
     this.limit = limit;
   }
 
   append(data: string): void {
-    // The prompt can outlast the retained output.
-    this.trackScreen(data);
     this.end += data.length;
     this.chunks.push(data);
     this.size += data.length;
     if (this.size <= this.limit) return;
     while (this.size > this.limit && this.chunks.length > 1) {
       const dropped = this.chunks.shift()!;
-      this.cut.update(dropped);
+      this.drop(dropped);
       this.size -= dropped.length;
     }
     if (this.size <= this.limit) return;
@@ -53,22 +57,27 @@ export class Scrollback {
     // Starting after the next line break avoids that when the kept output has one.
     const newline = kept.indexOf('\n');
     if (newline !== -1) kept = kept.slice(newline + 1);
-    this.cut.update(only.slice(0, only.length - kept.length));
+    this.drop(only.slice(0, only.length - kept.length));
     this.chunks = [kept];
     this.size = kept.length;
   }
 
+  private drop(data: string): void {
+    this.cut.update(data);
+    if (this.savedLength < data.length) this.trackScreen(data.slice(this.savedLength));
+    this.savedLength = Math.max(0, this.savedLength - data.length);
+  }
+
   private trackScreen(data: string): void {
-    const start = this.live.update(data);
-    if (!this.live.alternate) {
+    const start = this.saved.update(data);
+    if (!this.saved.alternate) {
       this.screen = undefined;
       return;
     }
     const input = this.screen ? data : start;
-    this.screen ??= new AlternateScreen(this.pty?.cols ?? 120, this.pty?.rows ?? 32);
+    this.screen ??= new AlternateScreen(this.cols, this.rows);
     const length = input.length;
     this.changePending(length);
-    // A later resize can wrap old text over the prompt if we replay it at the new width.
     this.screen.write(input, () => this.changePending(-length));
   }
 
@@ -81,13 +90,27 @@ export class Scrollback {
   }
 
   resize(cols: number, rows: number): void {
+    if (this.cols === cols && this.rows === rows) return;
+    // A later resize can wrap old text over the prompt if we replay it at the new width.
+    if (this.savedLength < this.size) {
+      this.trackScreen(this.text().slice(this.savedLength));
+      this.savedLength = this.size;
+    }
+    this.cols = cols;
+    this.rows = rows;
     this.screen?.resize(cols, rows);
+  }
+
+  get hasSavedScreen(): boolean {
+    return !!this.screen && this.cut.alternate;
   }
 
   /** Restores the screen and input modes for a new client without advancing the output offset. */
   async replay(): Promise<string> {
-    if (!this.screen || !this.cut.alternate) return this.cut.prefix() + this.text();
-    const suffix = this.live.prefix(true);
+    if (!this.screen || !this.hasSavedScreen) return this.cut.prefix() + this.text();
+    // The prompt can outlast the retained output. Keep recent commands intact for
+    // features such as hyperlink targets that the screen serializer omits.
+    const suffix = this.saved.prefix(true) + this.text().slice(this.savedLength);
     return (await this.screen.serialize()) + suffix;
   }
 
@@ -110,6 +133,7 @@ export function stripAnsi(text: string): string {
 }
 
 const modeGroup = new Map([
+  [25, 'cursor'],
   [47, 'screen'],
   [1047, 'screen'],
   [1049, 'screen'],
@@ -125,7 +149,7 @@ const modeGroup = new Map([
 // eslint-disable-next-line no-control-regex
 const modeSequence = /\x1bc|\x1b\[\?([0-9;]+)([hl])/g;
 // eslint-disable-next-line no-control-regex
-const partialSequence = /\x1b(?:\[[0-?]*[ -/]*)?$/;
+const partialSequence = /\x1b(?:\[[0-?]*[ -/]*|\]8;[^\x07\x1b]*\x1b?)?$/;
 
 class TerminalModes {
   private readonly modes = new Map<string, number>();
@@ -147,7 +171,7 @@ class TerminalModes {
         const group = modeGroup.get(mode);
         if (!group) continue;
         if (group === 'screen' && match[2] === 'h') start = match.index;
-        if (match[2] === 'h') this.modes.set(group, mode);
+        if (match[2] === (group === 'cursor' ? 'l' : 'h')) this.modes.set(group, mode);
         else this.modes.delete(group);
       }
     }
@@ -158,7 +182,7 @@ class TerminalModes {
   prefix(serialized = false): string {
     return (
       Array.from(this.modes, ([group, mode]) =>
-        serialized && group === 'screen' ? '' : `\x1b[?${mode}h`,
+        serialized && group === 'screen' ? '' : `\x1b[?${mode}${group === 'cursor' ? 'l' : 'h'}`,
       ).join('') + this.partial
     );
   }
@@ -167,10 +191,15 @@ class TerminalModes {
 class AlternateScreen {
   private readonly terminal: xterm.Terminal;
   private readonly serializer = new SerializeAddon();
+  private region = '';
 
   constructor(cols: number, rows: number) {
     this.terminal = new xterm.Terminal({ cols, rows, scrollback: 0, allowProposedApi: true });
     this.terminal.loadAddon(new UnicodeGraphemesAddon());
+    this.terminal.parser.registerCsiHandler({ final: 'r' }, (params) => {
+      this.region = `\x1b[${params.join(';')}r`;
+      return false;
+    });
     // Narrowing the alternate screen leaves hidden cells at the end of each
     // line. Serializing them would wrap that text onto the next row.
     const alternate = this.terminal.buffer.alternate;
@@ -190,7 +219,10 @@ class AlternateScreen {
 
   // Queue both operations with writes so that later output cannot change an earlier snapshot.
   resize(cols: number, rows: number): void {
-    this.terminal.write('', () => this.terminal.resize(cols, rows));
+    this.terminal.write('', () => {
+      this.region = '';
+      this.terminal.resize(cols, rows);
+    });
   }
 
   serialize(): Promise<string> {
@@ -198,7 +230,9 @@ class AlternateScreen {
       this.terminal.write('', () => {
         // The serializer ends the normal screen with the current pen color. The
         // alternate screen starts with default colors and sets its own pen at the end.
-        resolve(this.serializer.serialize().replace('\x1b[?1049h', '\x1b[0m\x1b[?1049h'));
+        const screen = this.serializer.serialize().replace('\x1b[?1049h', '\x1b[0m\x1b[?1049h');
+        const { cursorX, cursorY } = this.terminal.buffer.active;
+        resolve(screen + this.region + `\x1b[${cursorY + 1};${cursorX + 1}H`);
       });
     });
   }
