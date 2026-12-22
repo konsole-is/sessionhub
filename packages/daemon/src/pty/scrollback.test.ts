@@ -17,6 +17,28 @@ async function replay(scrollback: Scrollback, cols = 10, extra = '') {
 }
 
 describe('Scrollback', () => {
+  it('reveals the entire saved draft when a narrow pane widens again', async () => {
+    const scrollback = new Scrollback(20, { cols: 20, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h\x1b[2;1H› draft text here\x1b[5;1H› draft text here');
+    scrollback.resize(10, 5);
+    scrollback.append('\x1b[Hworking');
+    scrollback.resize(20, 5);
+    const terminal = await replay(scrollback, 20);
+    expect(terminal.buffer.active.getLine(1)?.translateToString(true)).toBe('› draft text here');
+    expect(terminal.buffer.active.getLine(4)?.translateToString(true)).toBe('› draft text here');
+    terminal.dispose();
+  });
+
+  it('shows the cursor and wraps again after a soft reset', async () => {
+    const scrollback = new Scrollback(20, { cols: 10, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?25l\x1b[?7l\x1b[!p\x1b[?1049h');
+    scrollback.append('1234567890!');
+    expect((await scrollback.replay()).buffer).not.toContain('\x1b[?25l');
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(1)?.translateToString(true)).toBe('!');
+    terminal.dispose();
+  });
+
   it('respects disabled wrapping from before the screen switch', async () => {
     const scrollback = new Scrollback(20, { cols: 10, rows: 5, pause() {}, resume() {} });
     scrollback.append('\x1b[?7l');
