@@ -144,6 +144,7 @@ function FilePreview({
   line: number | undefined;
 }) {
   const { data, error } = useFile(workspace.sessionId, workspace.root, path, visible);
+  if (!visible) return null;
   if (error || data?.includes('\0')) {
     return (
       <FileFallback
@@ -320,6 +321,7 @@ export function ChangesView({
         threads={threadsOf(located.workspace.root, testPath)}
         backLabel={basename(located.file.path)}
         visible={visible}
+        targetLine={scrollTarget && 'line' in scrollTarget ? scrollTarget.line : undefined}
         onBack={() => {
           setTestPath(null);
           setScrollTarget(null);
@@ -340,6 +342,7 @@ export function ChangesView({
         focusedThread={focusedThread}
         onOpenTest={openTest}
         visible={visible}
+        targetLine={scrollTarget && 'line' in scrollTarget ? scrollTarget.line : undefined}
         {...(code
           ? {
               testOf: {

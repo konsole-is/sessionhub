@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { changedLine, fileContent, thread } from '../../test/changes.ts';
 import { CodeView, type LineRange } from './CodeView.tsx';
 import { Composer } from '../../components/chat/Composer.tsx';
-import { diffRows, fileRows, gapKey, splitLines } from './rows.ts';
+import { deletedFileRows, diffRows, fileRows, gapKey, splitLines } from './rows.ts';
 
 const lines = splitLines(fileContent);
 const hunks = [changedLine(5), changedLine(20)];
@@ -13,7 +13,6 @@ const hunks = [changedLine(5), changedLine(20)];
 const view = (expanded: Set<string>) => (
   <CodeView
     rows={diffRows(hunks, lines, expanded)}
-    tokens={null}
     threads={[thread({ fromLine: 20, toLine: 20 })]}
     selection={null}
     onSelect={vi.fn()}
@@ -39,7 +38,6 @@ describe('CodeView', () => {
     render(
       <CodeView
         rows={diffRows(hunks, lines)}
-        tokens={null}
         threads={[]}
         selection={{ from: 5, to: 6 }}
         onSelect={vi.fn()}
@@ -61,7 +59,6 @@ describe('CodeView', () => {
     const withRows = (rows: ReturnType<typeof fileRows>) => (
       <CodeView
         rows={rows}
-        tokens={null}
         threads={[]}
         selection={{ from: 5, to: 5 }}
         onSelect={vi.fn()}
@@ -81,7 +78,6 @@ describe('CodeView', () => {
       return (
         <CodeView
           rows={fileRows(lines.slice(0, 12))}
-          tokens={null}
           threads={[]}
           selection={selection}
           onSelect={setSelection}
@@ -213,7 +209,6 @@ describe('CodeView', () => {
         <div data-main-scroller>
           <CodeView
             rows={diffRows(hunks, fileLines, expanded)}
-            tokens={null}
             threads={[]}
             selection={selection}
             onSelect={setSelection}
@@ -246,6 +241,79 @@ describe('CodeView', () => {
       expect(gap(3)).toHaveFocus();
       await user.tab();
       expect(screen.getByRole('button', { name: 'After the code' })).toHaveFocus();
+    });
+
+    it('keeps the first selectable line reachable by Tab beyond a long deletion', async () => {
+      const rows = [
+        ...deletedFileRows(Array(500).fill('removed')),
+        ...fileRows(['first', 'second']),
+      ];
+      render(
+        <CodeView
+          rows={rows}
+          threads={[]}
+          selection={null}
+          onSelect={vi.fn()}
+          composer={null}
+          focusedThread={null}
+        />,
+      );
+      await userEvent.setup().tab();
+      expect(line(1)).toHaveFocus();
+    });
+
+    it('keeps the previous line as the tab stop after hiding and restoring the file', async () => {
+      const rows = fileRows(Array.from({ length: 500 }, (_, index) => String(index + 1)));
+      const code = (visible: boolean) => (
+        <CodeView
+          rows={rows}
+          threads={[]}
+          selection={null}
+          onSelect={vi.fn()}
+          visible={visible}
+          composer={null}
+          focusedThread={null}
+        />
+      );
+      const { rerender } = render(code(true));
+      const user = userEvent.setup();
+      await user.tab();
+      await user.keyboard('{End}');
+      expect(line(500)).toHaveFocus();
+      rerender(code(false));
+      rerender(code(true));
+      await user.tab();
+      expect(line(500)).toHaveFocus();
+    });
+
+    it('keeps the tab stop on its line when a gap above opens', () => {
+      const { rerender } = render(view(new Set()));
+      act(() => line(20).focus());
+      rerender(view(new Set([gapKey(7, 18)])));
+      expect(line(20)).toHaveAttribute('tabindex', '0');
+    });
+
+    it('walks gaps by keyboard without mounting every distant gap button', async () => {
+      const rows = diffRows(
+        Array.from({ length: 400 }, (_, i) => changedLine(i * 10 + 5)),
+        null,
+      );
+      render(
+        <CodeView
+          rows={rows}
+          threads={[]}
+          selection={null}
+          onSelect={vi.fn()}
+          onExpandGap={vi.fn()}
+          composer={null}
+          focusedThread={null}
+        />,
+      );
+      const user = userEvent.setup();
+      await user.tab();
+      await user.keyboard('{End}{ArrowUp}{ArrowUp}{ArrowUp}');
+      expect(document.activeElement).toHaveTextContent('7 unchanged lines');
+      expect(document.querySelectorAll('[data-gap-button]').length).toBeLessThan(100);
     });
 
     it('moves to the next and the previous line number with Down and Up, past a deleted line', async () => {
