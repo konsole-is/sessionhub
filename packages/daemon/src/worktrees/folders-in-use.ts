@@ -72,7 +72,8 @@ function foldersFromLsof(include: (pid: number) => boolean): Promise<string[]> {
       { maxBuffer: 16 * 1024 * 1024, timeout: 10_000 },
       (error, stdout) => {
         // lsof exits 1 when it could not read some processes, with the rest in stdout.
-        if (error && !stdout) return reject(error);
+        if (error && (error.code !== 1 || error.killed || error.signal || !stdout))
+          return reject(error);
         const folders: string[] = [];
         let pid = 0;
         for (const line of (stdout ?? '').split('\n')) {

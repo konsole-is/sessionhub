@@ -101,6 +101,25 @@ describe('installGitHooks', () => {
 });
 
 describe('the marker of a new worktree', () => {
+  it.each([false, true])(
+    'forwards the hook without claiming a locked marker (exists: %s)',
+    (exists) => {
+      const { top, dir, plain, agent } = setup();
+      const path = join(top, 'wt');
+      plain('worktree', 'add', '-q', path, '-b', 'feat/b');
+      const marker = join(dir, '.git', 'worktrees', 'wt', MARKER_FILE);
+      mkdirSync(marker + '.lock');
+      if (exists) writeFileSync(marker, 'current\n');
+      hook(join(dir, '.git', 'hooks'), 'post-checkout', 'echo forwarded >&2');
+      const result = agent(['hook', 'run', 'post-checkout', '--', '0000', 'abcd', '1'], {}, path);
+      expect(result.status).toBe(0);
+      expect(result.stderr).toContain('forwarded');
+      if (exists) expect(readFileSync(marker, 'utf8')).toBe('current\n');
+      else expect(existsSync(marker)).toBe(false);
+      expect(existsSync(marker + '.lock')).toBe(true);
+    },
+  );
+
   it('names the session that made the worktree, in its private git folder', () => {
     const { top, dir, agent } = setup();
     const result = agent(['worktree', 'add', '-q', join(top, 'wt'), '-b', 'feat/b']);

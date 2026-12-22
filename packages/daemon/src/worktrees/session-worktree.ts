@@ -1,13 +1,12 @@
 import {
-  closeSync,
   lstatSync,
-  openSync,
+  mkdirSync,
   readdirSync,
+  renameSync,
   rmdirSync,
   statSync,
   unlinkSync,
   writeFileSync,
-  writeSync,
 } from 'node:fs';
 import { dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path';
 import {
@@ -41,6 +40,8 @@ export interface SessionWorktreeOptions {
   configDir: string | null;
   /** Reserves the destination for session admission before Git makes it visible. */
   reservePath?: (path: string) => void | Promise<void>;
+  /** Save before Git can create the branch so restart can check ownership. */
+  recordRegistration?: (registration: WorktreeRegistration) => void;
   /** Return false to keep a checkout that another session or process has claimed. */
   canRollBack?: (path: string) => Promise<boolean>;
   /** Leave the copy to the caller until it has checked the destination. */
@@ -51,10 +52,7 @@ export interface SessionWorktreeOptions {
    * fetches nothing, and `baseRef` of the result is this commit.
    */
   startAt?: string;
-  /**
-   * Cancels creation with `worktree_failed`. Branch and worktree registration finish
-   * before cleanup. Checking out files can be interrupted.
-   */
+  /** Cancels creation with `worktree_failed`, including during registration. */
   signal?: AbortSignal;
   /** The worktree holds code that the owner does not trust, so no agent trusts it. */
   untrustedCode?: boolean;
@@ -63,6 +61,7 @@ export interface SessionWorktreeOptions {
 }
 
 type Destination = Pick<CreatedWorktree, 'path' | 'branch' | 'baseCommit'>;
+export type WorktreeRegistration = Destination & { sessionId: string; mainCheckout: string };
 
 export interface SessionWorktree {
   checkout: ReturnType<typeof captureCheckout>;
@@ -117,12 +116,9 @@ export async function createSessionWorktree(
       const { path, branch } = await freeName(sessionId, mainCheckout, settings.path);
       try {
         await options.reservePath?.(path);
-        return await addWorktree(
-          mainCheckout,
-          { path, branch, baseCommit: base.commit },
-          signal,
-          options.canRollBack,
-        );
+        const registration = { mainCheckout, sessionId, path, branch, baseCommit: base.commit };
+        options.recordRegistration?.(registration);
+        return await addWorktree(registration, signal, options.canRollBack);
       } finally {
         reservedFolders.delete(path);
       }
@@ -131,7 +127,7 @@ export async function createSessionWorktree(
     const { unchanged } = made;
     const path = realPath(made.path);
     const marker = await sessionMarkerFile(path);
-    if (!unchanged() || !marker?.replace(null, sessionId))
+    if (!unchanged() || marker?.read() !== sessionId)
       throw new Error('The worktree changed during creation');
     const preparer = (options.preparerFor ?? preparerFor)(options.agent);
     const checkDestination = await prepareIgnoredFiles(
@@ -196,16 +192,26 @@ export async function writeSessionMarker(worktree: string, sessionId: string): P
   return writeMarker(join(gitDir, MARKER_FILE), sessionId);
 }
 
-function writeMarker(marker: string, sessionId: string, replace = true): boolean {
-  // A symlink at the marker could name any file: replace it and never write through it.
-  if (replace && occupied(marker)) unlinkSync(marker);
-  const fd = openSync(marker, 'wx');
+function writeMarker(marker: string, sessionId: string, expected?: string | null): boolean {
+  const lock = marker + '.lock';
+  const owner = join(lock, 'owner');
   try {
-    writeSync(fd, `${sessionId}\n`);
-  } finally {
-    closeSync(fd);
+    mkdirSync(lock, { mode: 0o700 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
+    throw error;
   }
-  return true;
+  try {
+    if (expected !== undefined && readMarker(marker) !== expected) return false;
+    if (expected === null && occupied(marker)) return false;
+    // A symlink at the marker could name any file: replace it and never write through it.
+    writeFileSync(owner, `${sessionId}\n`, { flag: 'wx' });
+    renameSync(owner, marker);
+    return true;
+  } finally {
+    if (occupied(owner)) unlinkSync(owner);
+    rmdirSync(lock);
+  }
 }
 
 /**
@@ -225,8 +231,7 @@ export async function sessionMarkerFile(worktree: string) {
     read: () => readMarker(file),
     replace(expected: string | null, sessionId: string): boolean {
       try {
-        if (readMarker(file) !== expected) return false;
-        return writeMarker(file, sessionId, expected !== null);
+        return writeMarker(file, sessionId, expected);
       } catch {
         return false;
       }
@@ -253,36 +258,113 @@ async function linkedGitFolder(folder: string): Promise<string | null | undefine
   return gitDir;
 }
 
-/**
- * Adds the worktree and branch. On failure, attempts to remove the partial checkout.
- */
+const registrationReason = (id: string) => `sessionhub registration ${id}`;
+
+async function unlockRegistration(
+  registration: WorktreeRegistration,
+  checkout: SessionWorktree['checkout'],
+  signal?: AbortSignal,
+) {
+  const { mainCheckout, path, sessionId } = registration;
+  if (!checkout.gitDir || !checkout.unchanged()) return false;
+  const lock = join(checkout.gitDir, 'locked');
+  if (readMarker(lock) !== registrationReason(sessionId)) return false;
+  const file = join(checkout.gitDir, MARKER_FILE);
+  if (readMarker(file) !== sessionId && !writeMarker(file, sessionId, null)) return false;
+  await git(mainCheckout, ['worktree', 'unlock', path], undefined, undefined, undefined, signal);
+  return true;
+}
+
+/** Reclaim only a registration whose Git records still identify this launch. */
+export async function recoverRegistration(
+  registration: WorktreeRegistration,
+  canRollBack: NonNullable<SessionWorktreeOptions['canRollBack']>,
+): Promise<void> {
+  const { mainCheckout, branch, path, baseCommit, sessionId } = registration;
+  if (!(await canRollBack(path))) return;
+  const ref = `refs/heads/${branch}`;
+  const last = await tryGit(mainCheckout, ['reflog', 'show', '-1', '--format=%H %gs', ref]);
+  if (last !== `${baseCommit} ${registrationReason(sessionId)}`) return;
+  if (!occupied(path)) {
+    await deleteBranchAt(mainCheckout, branch, baseCommit);
+    return;
+  }
+  const checkout = captureCheckout(registration);
+  if (!checkout.unchanged() || !checkout.gitDir) return;
+  const common = await tryGit(mainCheckout, [
+    'rev-parse',
+    '--path-format=absolute',
+    '--git-common-dir',
+  ]);
+  if (!common || dirname(checkout.gitDir) !== join(pathFromGit(common), 'worktrees')) return;
+  if (
+    occupied(join(checkout.gitDir, 'locked')) &&
+    !(await unlockRegistration(registration, checkout))
+  )
+    return;
+  const marker = join(checkout.gitDir, MARKER_FILE);
+  if (readMarker(marker) !== sessionId) return;
+  const partial = !occupied(join(checkout.gitDir, 'index'));
+  await rollBackSessionWorktree(
+    mainCheckout,
+    partial ? { ...checkout, folderExisted: false } : checkout,
+    async () => (await canRollBack(path)) && readMarker(marker) === sessionId,
+  );
+}
+
 async function addWorktree(
-  mainCheckout: string,
-  made: Destination,
+  made: WorktreeRegistration,
   signal: AbortSignal | undefined,
   canRollBack: SessionWorktreeOptions['canRollBack'],
 ): Promise<SessionWorktree['checkout']> {
+  const { mainCheckout, sessionId } = made;
   const folderExisted = occupied(made.path);
+  if (folderExisted) throw new Error(`The worktree folder ${made.path} is already occupied`);
   let checkout: SessionWorktree['checkout'] | undefined;
   const mainEnv = await withoutRepoFilters(mainCheckout);
-  // Killing either Git command after it writes loses the proof of ownership needed for cleanup.
+  const reason = registrationReason(sessionId);
   signal?.throwIfAborted();
   await git(
     mainCheckout,
-    ['branch', '--no-track', made.branch, made.baseCommit],
+    [
+      'update-ref',
+      '--no-deref',
+      '--create-reflog',
+      '-m',
+      reason,
+      `refs/heads/${made.branch}`,
+      made.baseCommit,
+      '0'.repeat(made.baseCommit.length),
+    ],
     undefined,
     mainEnv,
+    undefined,
+    signal,
   );
   try {
     signal?.throwIfAborted();
     await git(
       mainCheckout,
-      ['worktree', 'add', '--quiet', '--no-checkout', made.path, made.branch],
+      [
+        'worktree',
+        'add',
+        '--quiet',
+        '--no-checkout',
+        '--lock',
+        '--reason',
+        reason,
+        made.path,
+        made.branch,
+      ],
       undefined,
       mainEnv,
+      undefined,
+      signal,
     );
     checkout = captureCheckout(made);
     signal?.throwIfAborted();
+    if (!(await unlockRegistration(made, checkout, signal)))
+      throw new Error('The worktree changed during registration');
     // The configuration on the new branch can turn on more filters, such as
     // through includeIf "onbranch:", so the list comes from the worktree.
     const env = await withoutRepoFilters(made.path);
@@ -296,6 +378,7 @@ async function addWorktree(
       signal,
     );
   } catch (error) {
+    if (signal?.aborted) throw error;
     // A failed add can leave a branch, but the folder may belong to a competing add.
     if (checkout)
       await rollBackSessionWorktree(mainCheckout, { ...checkout, folderExisted }, canRollBack);

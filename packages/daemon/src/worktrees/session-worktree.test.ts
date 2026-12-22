@@ -678,6 +678,16 @@ describe('sessionMarker', () => {
     expect(readFileSync(markerPath, 'utf8')).toBe('new-owner');
   });
 
+  it('refuses to transfer a marker while the post-checkout hook holds its lock', async () => {
+    const { linked, markerPath } = linkedWorktree();
+    writeFileSync(markerPath, 'previous');
+    const marker = (await sessionMarkerFile(linked))!;
+    mkdirSync(markerPath + '.lock');
+    expect(marker.replace('previous', sessionId)).toBe(false);
+    expect(marker.read()).toBe('previous');
+    expect(existsSync(markerPath + '.lock')).toBe(true);
+  });
+
   it('returns null at once for a marker longer than a session id can be', async () => {
     const { linked, markerPath } = linkedWorktree();
     writeFileSync(markerPath, `${sessionId}${' '.repeat(8192)}`);

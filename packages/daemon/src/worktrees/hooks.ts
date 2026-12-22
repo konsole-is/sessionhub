@@ -63,7 +63,13 @@ if [ "$name" = post-checkout ] && [ -n "$SESSIONHUB_SESSION" ] && [ "$3" = 1 ]; 
       gitdir=$(git rev-parse --absolute-git-dir 2>/dev/null)
       common=$(cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P)
       if [ -n "$gitdir" ] && [ -n "$common" ] && [ "$(cd "$gitdir" && pwd -P)" != "$common" ]; then
-        printf '%s\\n' "$SESSIONHUB_SESSION" > "$gitdir/${MARKER_FILE}" 2>/dev/null || :
+        marker="$gitdir/${MARKER_FILE}"
+        if mkdir "$marker.lock" 2>/dev/null; then
+          if [ ! -e "$marker" ] && [ ! -L "$marker" ]; then
+            printf '%s\\n' "$SESSIONHUB_SESSION" > "$marker.lock/owner" && mv "$marker.lock/owner" "$marker"
+          fi
+          rmdir "$marker.lock" 2>/dev/null || :
+        fi
       fi
       ;;
   esac

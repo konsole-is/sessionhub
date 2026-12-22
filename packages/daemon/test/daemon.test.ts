@@ -5227,7 +5227,7 @@ describe('daemon over its socket', () => {
       const ready = gate();
       const git = gitCommands.git;
       const spy = vi.spyOn(gitCommands, 'git').mockImplementation(async (dir, args, ...rest) => {
-        if (args[0] === 'branch' && args[1] === '--no-track') {
+        if (args[0] === 'update-ref' && args.includes('--create-reflog')) {
           ready.release();
           await registration.held;
         }
@@ -7838,6 +7838,67 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
       expect(git('worktree', 'list', '--porcelain')).not.toContain(`${repo}-`);
     });
 
+    it.each(['branch', 'add', 'reset', 'new owner', 'other branch'])(
+      'bounds shutdown and checks the owner on restart after an interrupted %s',
+      async (stage) => {
+        await turnOn();
+        const git = gitCommands.git;
+        const ready = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        const spy = vi.spyOn(gitCommands, 'git').mockImplementation(async (dir, args, ...rest) => {
+          const pause =
+            stage === 'branch' || stage === 'other branch'
+              ? args[0] === 'branch' ||
+                (args[0] === 'update-ref' && args.includes('--create-reflog'))
+              : stage === 'add'
+                ? args[1] === 'add'
+                : args[0] === 'reset';
+          const result = await git(dir, args, ...rest);
+          if (pause) {
+            ready.resolve();
+            await release.promise;
+          }
+          return result;
+        });
+        const start = daemon.sessions.create({ cwd: repo }).catch((error: unknown) => error);
+        const run = (...args: string[]) =>
+          execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+        try {
+          await Promise.race([ready.promise, start]);
+          const branch = run('branch', '--list', 'session/*', '--format=%(refname:short)');
+          expect(branch).toMatch(/^session\//);
+          const path = join(repo, '..', 'repo-' + branch.slice('session/'.length));
+          daemon.sessions.beginStop();
+          const stopped = await Promise.race([
+            daemon.sessions.settleStarts(1).then(() => true),
+            new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 500)),
+          ]);
+          expect(stopped).toBe(true);
+          spy.mockRestore();
+          await daemon.stop();
+          if (stage === 'new owner') {
+            const gitDir = run('-C', path, 'rev-parse', '--absolute-git-dir');
+            writeFileSync(join(gitDir, MARKER_FILE), 'another-session');
+          } else if (stage === 'other branch') {
+            run('branch', '-D', branch);
+            run('branch', branch);
+          }
+          release.resolve();
+          expect(await start).toBeInstanceOf(Error);
+          await startDaemon();
+          await waitFor(() => daemon.store.value('pendingWorktrees') === null);
+          const kept = stage === 'new owner' || stage === 'other branch';
+          expect(run('branch', '--list', branch) !== '').toBe(kept);
+          expect(existsSync(path)).toBe(stage === 'new owner');
+          expect(daemon.store.listSessions()).toHaveLength(0);
+        } finally {
+          spy.mockRestore();
+          release.resolve();
+          await start;
+        }
+      },
+    );
+
     it.each(['branch', 'add', 'reset'])(
       'cleans up a start when the daemon stops during the %s step',
       async (step) => {
@@ -7853,7 +7914,7 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
         writeProgram(
           bin,
           'git',
-          `for arg; do if [ "$arg" = '${step}' ]; then ${pause}; fi; done\nexec '${real}' "$@"`,
+          `for arg; do if [ "$arg" = '${step === 'branch' ? '--create-reflog' : step}' ]; then ${pause}; fi; done\nexec '${real}' "$@"`,
         );
         const saved = process.env.PATH;
         const git = (...args: string[]) =>
@@ -7867,7 +7928,7 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
           const start = daemon.sessions.create({ cwd: repo }).catch((error: unknown) => error);
           await waitFor(() => existsSync(ready));
           daemon.sessions.beginStop();
-          await daemon.sessions.settleStarts(step === 'reset' ? 3000 : 1);
+          await daemon.sessions.settleStarts(3000);
           expect(git('branch', '--list', 'session/*')).toBe('');
           expect(git('worktree', 'list', '--porcelain')).not.toContain(`${repo}-`);
           expect(await start).toBeInstanceOf(Error);

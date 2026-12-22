@@ -69,8 +69,10 @@ import {
   captureFolder,
   captureLinkedCheckout,
   createSessionWorktree,
+  recoverRegistration,
   rollBackSessionWorktree,
   type SessionWorktree,
+  type WorktreeRegistration,
   sessionMarkerFile,
 } from '../worktrees/session-worktree.ts';
 import { isHeldOpen, processFolders, sessionUsesFolder } from '../worktrees/folders-in-use.ts';
@@ -123,11 +125,8 @@ export interface SessionServiceOptions {
   unpinReview?: (sessionId: string) => Promise<void>;
 }
 
-/**
- * How long a stop of the daemon waits for the starts that place their session. A start
- * fetches for at most 10 seconds before it creates the worktree.
- */
-const SETTLE_STARTS_MS = 15_000;
+/** Leave time for terminal teardown before the CLI's ten-second stop timeout. */
+const SETTLE_STARTS_MS = 4000;
 
 /** How long one list of processes answers restart checks. Reading /proc costs milliseconds. */
 const PROCESSES_FRESH_MS = 2000;
@@ -302,6 +301,8 @@ export class SessionService {
   /** The last admission to each linked worktree, by its real path. */
   private readonly admissions = new Map<string, Promise<unknown>>();
   private readonly creatingWorktrees = new Map<string, string>();
+  private readonly registrations = new Map<string, WorktreeRegistration>();
+  private startsClosed = false;
   /**
    * The session worktrees that an archive checks and removes now, by real path, each with
    * the end of that work. A new session in one of them waits for that end.
@@ -549,6 +550,7 @@ export class SessionService {
           throw error;
         }
         const inserted = this.store.transaction(() => {
+          this.forgetRegistration(id);
           if (siblingOf) this.store.setValue(pendingSiblingKey(id), '1');
           return this.insertNewSession(
             id,
@@ -570,7 +572,17 @@ export class SessionService {
         if (!siblingOf) claim?.();
         return { record: inserted, firstSnapshot, trust: placed.trust };
       });
-    })().finally(() => this.creatingWorktrees.delete(id));
+    })().finally(async () => {
+      try {
+        const registration = this.registrations.get(id);
+        if (registration && !this.startsClosed) {
+          if (this.stopping) await this.reconcileRegistration(registration);
+          else this.forgetRegistration(id);
+        }
+      } finally {
+        this.creatingWorktrees.delete(id);
+      }
+    });
     const launch = async ({
       record,
       firstSnapshot,
@@ -1360,17 +1372,51 @@ export class SessionService {
     this.mcpCallers.clear();
   }
 
-  /**
-   * Call after beginStop and before closing the store. Waits up to `limitMs` for pending
-   * starts. Worktree registration and rollback can outlast the limit and must finish
-   * while the store can still report which sessions use the checkout.
-   */
+  /** After beginStop, wait up to `limitMs` for starts. Restart handles unfinished registrations. */
   async settleStarts(limitMs = SETTLE_STARTS_MS): Promise<void> {
+    if (this.startsClosed) return;
     let timer: NodeJS.Timeout | undefined;
     const limit = new Promise<void>((resolve) => (timer = setTimeout(resolve, limitMs)));
     await Promise.race([Promise.allSettled([...this.placings]), limit]);
     clearTimeout(timer);
-    await Promise.all([...this.creatingWorktrees.keys()].map((id) => this.starts.get(id)));
+    this.startsClosed = true;
+  }
+
+  private saveRegistrations(): void {
+    const pending = [...this.registrations.values()];
+    this.store.setValue('pendingWorktrees', pending.length ? JSON.stringify(pending) : null);
+  }
+
+  private forgetRegistration(id: string): void {
+    if (!this.startsClosed && this.registrations.delete(id)) this.saveRegistrations();
+  }
+
+  private async reconcileRegistration(registration: WorktreeRegistration): Promise<void> {
+    const { sessionId, path } = registration;
+    try {
+      await recoverRegistration(registration, (folder) => this.canRollBack(folder, sessionId));
+      this.forgetRegistration(sessionId);
+    } catch (error) {
+      process.stderr.write(`Cannot recover worktree ${path}: ${String(error)}\n`);
+    }
+  }
+
+  private recoverRegistrations(): void {
+    const pending: WorktreeRegistration[] = JSON.parse(
+      this.store.value('pendingWorktrees') ?? '[]',
+    );
+    for (const registration of pending) {
+      const { sessionId, path } = registration;
+      this.registrations.set(sessionId, registration);
+      this.creatingWorktrees.set(sessionId, path);
+      const recovery = this.reconcileRegistration(registration).finally(() => {
+        this.creatingWorktrees.delete(sessionId);
+        this.cleaning.delete(path);
+        this.placings.delete(recovery);
+      });
+      this.cleaning.set(path, recovery);
+      this.placings.add(recovery);
+    }
   }
 
   /**
@@ -2019,6 +2065,7 @@ export class SessionService {
    */
   recoverAfterStart(): Map<string, string> {
     removeOldMcpLaunches(this.shellStateDir);
+    this.recoverRegistrations();
     const interrupted = new Map<string, string>();
     for (const session of this.store.listSessions()) {
       if (this.store.value(pendingSiblingKey(session.id))) {
@@ -2194,6 +2241,11 @@ export class SessionService {
         this.rejectReservedWorktree(path);
         this.creatingWorktrees.set(sessionId, path);
       },
+      recordRegistration: (registration) => {
+        this.stopSignal.signal.throwIfAborted();
+        this.registrations.set(sessionId, registration);
+        this.saveRegistrations();
+      },
       deferCopy: !!internal.siblingOf,
       canRollBack: (path) => this.canRollBack(path, sessionId),
       ...(internal.worktreeAt ? { startAt: internal.worktreeAt } : {}),
@@ -2236,6 +2288,7 @@ export class SessionService {
   }
 
   private async canRollBack(path: string, sessionId: string): Promise<boolean> {
+    if (this.startsClosed) return false;
     if (!existsSync(path)) return true;
     const folder = realPathOrSame(path);
     const processes = await this.processFolders().catch(() => null);
@@ -2243,6 +2296,7 @@ export class SessionService {
     if (!marker) return false;
     const marked = marker.read();
     return (
+      !this.startsClosed &&
       (marked === null || marked === sessionId) &&
       processes !== null &&
       !processes.some((cwd) => isWithin(folder, cwd)) &&
