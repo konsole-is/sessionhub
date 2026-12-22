@@ -1,7 +1,368 @@
-import { describe, expect, it } from 'vitest';
+import xterm from '@xterm/headless';
+import { describe, expect, it, vi } from 'vitest';
 import { Scrollback, stripAnsi } from './scrollback.ts';
 
+const { UnicodeGraphemesAddon } = await import('@xterm/addon-unicode-graphemes');
+
+async function replay(scrollback: Scrollback, cols = 10, extra = '') {
+  const terminal = new xterm.Terminal({ cols, rows: 5, allowProposedApi: true });
+  terminal.loadAddon(new UnicodeGraphemesAddon());
+  const { buffer, sizes } = await scrollback.replay();
+  let start = 0;
+  const write = (value: string) => new Promise<void>((resolve) => terminal.write(value, resolve));
+  for (const { offset, cols, rows } of sizes ?? []) {
+    await write(buffer.slice(start, offset));
+    terminal.resize(cols, rows);
+    start = offset;
+  }
+  await write(buffer.slice(start) + extra);
+  return terminal;
+}
+
 describe('Scrollback', () => {
+  it('counts the second column of a wide character once after a pane widens again', async () => {
+    const edits = '\x1b[5;1H\x1b[2Knext';
+    const scrollback = new Scrollback(edits.length, { cols: 13, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h123456789你\x1b[4;1H› prompt');
+    for (const cols of [9, 10, 13]) scrollback.resize(cols, 5);
+    scrollback.append('\x1b[1;12Hab');
+    scrollback.append(edits);
+    const terminal = await replay(scrollback, 13);
+    expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toBe('123456789你ab');
+    expect(terminal.buffer.active.getLine(3)?.translateToString(true)).toBe('› prompt');
+    terminal.dispose();
+  });
+
+  it.each(['你', '🤔'])(
+    'does not wrap an orphaned %s over the prompt when a pane grows',
+    async (glyph) => {
+      const edits = '\x1b[5;1H\x1b[2Knext';
+      const scrollback = new Scrollback(edits.length, {
+        cols: 13,
+        rows: 5,
+        pause() {},
+        resume() {},
+      });
+      scrollback.append('\x1b[?1049h123456789' + glyph + '\x1b[4;1H› prompt');
+      scrollback.resize(9, 5);
+      scrollback.resize(10, 5);
+      scrollback.append('\x1b[Hworking');
+      scrollback.append(edits);
+      const terminal = await replay(scrollback);
+      expect(terminal.buffer.active.getLine(3)?.translateToString(true)).toBe('› prompt');
+      terminal.dispose();
+    },
+  );
+
+  it('does not bring back draft characters clipped during a drag', async () => {
+    const scrollback = new Scrollback(10, { cols: 10, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h\x1b[3;1H› promptok');
+    for (const cols of [8, 6, 5, 7, 8, 9, 10]) scrollback.resize(cols, 5);
+    scrollback.append('\x1b[3;8H!');
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(2)?.translateToString(true)).toBe('› promp!');
+    terminal.dispose();
+  });
+
+  it('wraps onto the next row after clearing the final cell', async () => {
+    const scrollback = new Scrollback(25, { cols: 10, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h1234567890\x1b[2K');
+    scrollback.append('› prompt\x1b[H\x1b[2Kworking');
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(1)?.translateToString(true)).toBe('› prompt');
+    terminal.dispose();
+  });
+
+  it('keeps an erased wrapped row above the prompt', async () => {
+    const edits = '\x1b[2;1H\x1b[2Kworking';
+    const scrollback = new Scrollback(edits.length, { cols: 10, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h1234567890something\x1b[2;1H\x1b[9X\x1b[3;1H› prompt\x1b[H');
+    scrollback.append(edits);
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(2)?.translateToString(true)).toBe('› prompt');
+    terminal.dispose();
+  });
+
+  it('keeps the prompt background after a padded row', async () => {
+    const scrollback = new Scrollback(10, { cols: 20, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h');
+    scrollback.resize(10, 7);
+    scrollback.append('\x1b[6;1H\x1b[48;5;235m1234567890\x1b[7;1H› prompt\x1b[0m');
+    scrollback.append('\x1b[Hworking');
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(6)?.getCell(0)?.getBgColor()).toBe(235);
+    terminal.dispose();
+  });
+
+  it('keeps new wrapped rows below older wide rows after a resize', async () => {
+    const scrollback = new Scrollback(40, { cols: 20, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h');
+    scrollback.resize(10, 7);
+    scrollback.append('\x1b[6;1H1234567890long row\x1b[7;1H› prompt');
+    scrollback.append('\x1b[Hworking');
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(6)?.translateToString(true)).toBe('› prompt');
+    terminal.dispose();
+  });
+
+  it('reveals the entire saved draft when a narrow pane widens again', async () => {
+    const scrollback = new Scrollback(20, { cols: 20, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h\x1b[2;1H› draft text here\x1b[5;1H› draft text here');
+    scrollback.resize(10, 5);
+    scrollback.append('\x1b[Hworking');
+    scrollback.resize(20, 5);
+    const terminal = await replay(scrollback, 20);
+    expect(terminal.buffer.active.getLine(1)?.translateToString(true)).toBe('› draft text here');
+    expect(terminal.buffer.active.getLine(4)?.translateToString(true)).toBe('› draft text here');
+    terminal.dispose();
+  });
+
+  it('shows the cursor and wraps again after a soft reset', async () => {
+    const scrollback = new Scrollback(20, { cols: 10, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?25l\x1b[?7l\x1b[!p\x1b[?1049h');
+    scrollback.append('1234567890!');
+    expect((await scrollback.replay()).buffer).not.toContain('\x1b[?25l');
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(1)?.translateToString(true)).toBe('!');
+    terminal.dispose();
+  });
+
+  it('respects disabled wrapping from before the screen switch', async () => {
+    const scrollback = new Scrollback(20, { cols: 10, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?7l');
+    scrollback.append('\x1b[?1049h\x1b[2;1H› prompt\x1b[H');
+    scrollback.append('working'.padEnd(19));
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(1)?.translateToString(true)).toBe('› prompt');
+    terminal.dispose();
+  });
+
+  it.each([
+    ['\x1b7', '\x1b8'],
+    ['\x1b[s', '\x1b[u'],
+  ])('restores a cursor saved before trimming (case %#)', async (save, restore) => {
+    const scrollback = new Scrollback(30, { cols: 10, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h› prompt\x1b[3;1H' + save + '\x1b[2;1H');
+    scrollback.append(restore + '\x1b[2Knext');
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toBe('› prompt');
+    expect(terminal.buffer.active.getLine(2)?.translateToString(true)).toBe('next');
+    terminal.dispose();
+  });
+
+  it('keeps a clipped wide character from wrapping over the prompt', async () => {
+    const scrollback = new Scrollback(30, { cols: 13, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h123456789你\x1b[2;1H› prompt');
+    scrollback.resize(10, 5);
+    scrollback.append('\x1b[2;9H!');
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(1)?.translateToString(true)).toBe('› prompt!');
+    terminal.dispose();
+  });
+
+  it('resets the margins even if a resize returns to the original width between writes', async () => {
+    const scrollback = new Scrollback(10, { cols: 14, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h\x1b[1;4r\x1b[1;1H› prompt\x1b[4;1Hnext');
+    for (let cols = 15; cols < 80; cols++) scrollback.resize(cols, 5);
+    scrollback.resize(14, 5);
+    scrollback.append('\r\nmore');
+    const terminal = await replay(scrollback, 14);
+    expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toBe('› prompt');
+    expect(terminal.buffer.active.getLine(4)?.translateToString(true)).toBe('more');
+    terminal.dispose();
+  });
+
+  it.each(['\x1b[?1049l\x1b[?1049h', '\x1b[!p', '\x1bc\x1b[?1049h'])(
+    'keeps the prompt after the scroll region resets (case %#)',
+    async (reset) => {
+      const edits = '\x1b[1;1H› prompt\x1b[4;1Hnext\r\nmore';
+      const scrollback = new Scrollback(edits.length, {
+        cols: 14,
+        rows: 5,
+        pause() {},
+        resume() {},
+      });
+      scrollback.append('\x1b[?1049h\x1b[1;4r');
+      scrollback.append(reset);
+      scrollback.append(edits);
+      const terminal = await replay(scrollback, 14);
+      expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toBe('› prompt');
+      terminal.dispose();
+    },
+  );
+
+  it('keeps the prompt when a program enables the alternate screen twice', async () => {
+    const scrollback = new Scrollback(35, { cols: 10, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h\x1b[3;1H› prompt\x1b[?1049h\x1b[H');
+    scrollback.append('working');
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(2)?.translateToString(true)).toBe('› prompt');
+    terminal.dispose();
+  });
+
+  it.each([
+    '\x1b]0;title',
+    '\x1b]8',
+    '\x1b]8;;file:///' + 'a'.repeat(200),
+    '\x1b]0;' + 'x'.repeat(9000),
+  ])('keeps a split title or link off the draft (case %#)', async (prefix) => {
+    const scrollback = new Scrollback(20, { cols: 10, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h\x1b[3;1H› draft\x1b[3;3H' + prefix);
+    scrollback.append('suffix\x07\x1b[Hworking');
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(2)?.translateToString(true)).toBe('› draft');
+    terminal.dispose();
+  });
+
+  it('enables focus reporting just once on attach', async () => {
+    const scrollback = new Scrollback(10);
+    scrollback.append('\x1b[?1049h\x1b[?1004h› prompt');
+    scrollback.append('\x1b[Hworking');
+    expect((await scrollback.replay()).buffer.split('\x1b[?1004h')).toHaveLength(2);
+  });
+
+  it('resumes typing relative to the origin of the scroll region', async () => {
+    const scrollback = new Scrollback(10, { cols: 10, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h\x1b[2;5r\x1b[?6h\x1b[3;1H› prompt');
+    scrollback.append('!');
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(3)?.translateToString(true)).toBe('› prompt!');
+    terminal.dispose();
+  });
+
+  it('keeps the background of the last cell after a color reset', async () => {
+    const scrollback = new Scrollback(10, { cols: 10, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h\x1b[48;5;235m› prompt  \x1b[0m\x1b[?2026l\x1b[?25h');
+    scrollback.append('!');
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(0)?.getCell(9)?.getBgColor()).toBe(235);
+    expect(terminal.buffer.active.getLine(1)?.translateToString(true)).toBe('!');
+    terminal.dispose();
+  });
+
+  it('does not collect a marker for every discarded redraw of the same link', async () => {
+    const scrollback = new Scrollback(40);
+    const writes = vi.spyOn(xterm.Terminal.prototype, 'write');
+    try {
+      scrollback.append('\x1b[?1049h');
+      for (let i = 0; i < 100; i++)
+        scrollback.append('\x1b[H\x1b]8;;https://x.co\x07link\x1b]8;;\x07');
+      await scrollback.replay();
+      const screen = writes.mock.contexts[0] as xterm.Terminal;
+      expect(screen.markers.length).toBeLessThan(2);
+    } finally {
+      writes.mockRestore();
+    }
+  });
+
+  it('keeps shell history between full-screen programs when the pane resizes', async () => {
+    const scrollback = new Scrollback(100, { cols: 10, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h' + '\x1b[H'.repeat(35));
+    const shell = '\x1b[?1049l1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n\x1b[?1049h';
+    scrollback.append(shell + '› prompt');
+    scrollback.resize(11, 5);
+    const terminal = await replay(scrollback, 11, '\x1b[?1049l');
+    expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toBe('1');
+    terminal.dispose();
+  });
+
+  it('wraps above a footer after restoring the scroll region', async () => {
+    const scrollback = new Scrollback(25, { cols: 10, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h\x1b[1;4r\x1b[4;1Hfooter\x1b[2;1H› 12345678');
+    scrollback.append('!\x1b[Hworking');
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(2)?.translateToString(true)).toBe('!');
+    terminal.dispose();
+  });
+
+  it('wraps the next character when the last saved edit filled the row', async () => {
+    const scrollback = new Scrollback(25, { cols: 10, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h\x1b[2;1H› 12345678');
+    scrollback.append('9\x1b[Hworking');
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(1)?.translateToString(true)).toBe('› 12345678');
+    expect(terminal.buffer.active.getLine(2)?.translateToString(true)).toBe('9');
+    terminal.dispose();
+  });
+
+  it('keeps a clickable link on a resized screen', async () => {
+    const scrollback = new Scrollback(50, { cols: 10, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h\x1b[2;1H› prompt' + '\x1b[H'.repeat(10));
+    const link = '\x1b]8;;https://x.co\x07link\x1b]8;;\x07';
+    scrollback.append('\x1b[3;1H' + link + ' after');
+    scrollback.resize(11, 5);
+    const { buffer, sizes } = await scrollback.replay();
+    expect(buffer).toContain(link);
+    expect(sizes).toEqual([
+      { offset: 0, cols: 10, rows: 5 },
+      { offset: buffer.length, cols: 11, rows: 5 },
+    ]);
+    const terminal = await replay(scrollback, 11);
+    expect(terminal.buffer.active.getLine(2)?.translateToString(true)).toBe('link after');
+    terminal.dispose();
+  });
+
+  it('resumes typing at the exact column above a full-width footer', async () => {
+    const scrollback = new Scrollback(8, { cols: 10, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h\x1b[3;1H› prompt\x1b[4;1H1234567890\x1b[3;3H');
+    scrollback.append('\x1b[0m\x1b[0m');
+    const terminal = await replay(scrollback, 10, '!');
+    expect(terminal.buffer.active.getLine(2)?.translateToString(true)).toBe('› !rompt');
+    terminal.dispose();
+  });
+
+  it.each([30, 8])(
+    'keeps the cursor hidden and scrolls only within the active region with a limit of %i',
+    async (limit) => {
+      const scrollback = new Scrollback(limit, { cols: 10, rows: 5, pause() {}, resume() {} });
+      scrollback.append('\x1b[?1049h\x1b[2;1H› prompt');
+      scrollback.append('\x1b[?25l\x1b[3;5r\x1b[5;1Hnext');
+      scrollback.append('\x1b[0m\x1b[0m');
+      const terminal = await replay(scrollback, 10, '\r\n!');
+      expect(terminal.buffer.active.getLine(1)?.translateToString(true)).toBe('› prompt');
+      expect((await scrollback.replay()).buffer).toContain('\x1b[?25l');
+      terminal.dispose();
+    },
+  );
+
+  it('keeps link targets and finishes a link split across the attach', async () => {
+    const scrollback = new Scrollback(64);
+    scrollback.append('\x1b[?1049h' + ' '.repeat(64));
+    const links = '\x1b]8;;https://x.co\x07link\x1b]8;;\x07\x1b]8;;https://y';
+    scrollback.append(links);
+    expect((await scrollback.replay()).buffer).toContain(links);
+  });
+
+  it('applies earlier edits at the width they were drawn for', async () => {
+    const scrollback = new Scrollback(25, { cols: 20, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h\x1b[3;1H› prompt');
+    scrollback.append('\x1b[2;1Hworking at my desk');
+    scrollback.resize(10, 5);
+    scrollback.append('\x1b[Hupdate'.repeat(4));
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(2)?.translateToString(true)).toBe('› prompt');
+    terminal.dispose();
+  });
+
+  it('keeps long edits off the prompt when the agent disables wrapping', async () => {
+    const scrollback = new Scrollback(20, { cols: 10, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h\x1b[?7l\x1b[2;1H› prompt\x1b[H');
+    scrollback.append('123456789012345');
+    const terminal = await replay(scrollback, 10, 'more');
+    expect(terminal.buffer.active.getLine(1)?.translateToString(true)).toBe('› prompt');
+    terminal.dispose();
+  });
+
+  it('keeps the active text color off earlier rows', async () => {
+    const scrollback = new Scrollback(16);
+    scrollback.append('\x1b[?1049h› prompt\x1b[2;1H\x1b[38;5;201mprocessing');
+    scrollback.append('\x1b[3;1Hnext');
+    const terminal = await replay(scrollback, 120, '!');
+    expect(terminal.buffer.active.getLine(0)?.getCell(0)?.isFgDefault()).toBeTruthy();
+    expect(terminal.buffer.active.getLine(2)?.getCell(4)?.getFgColor()).toBe(201);
+    terminal.dispose();
+  });
+
   it('keeps all output below the limit', () => {
     const scrollback = new Scrollback(100);
     scrollback.append('one ');
@@ -35,20 +396,138 @@ describe('Scrollback', () => {
     expect(scrollback.text()).toBe('one\r\ntwothree\r\n');
   });
 
-  it('replays a screen switch split at the cut without repeating the retained text', () => {
+  it('replays a screen switch split at the cut without repeating the retained text', async () => {
     const scrollback = new Scrollback(9);
     scrollback.append('old\x1b[?10');
     scrollback.append('49houtput');
-    expect(scrollback.replay()).toBe('\x1b[?1049houtput');
+    expect((await scrollback.replay()).buffer).toBe('\x1b[1;4H\x1b[?1049houtput');
+    const terminal = await replay(scrollback, 120);
+    expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toBe('   output');
+    terminal.dispose();
     expect(scrollback.text()).toBe('49houtput');
   });
 
-  it('restores only the last mouse protocol and clears modes on terminal reset', () => {
+  it('keeps successive snapshots separate across a resize and a split cursor move', async () => {
+    const scrollback = new Scrollback(20);
+    scrollback.append('\x1b[?1049h\x1b[3;1H› old\x1b[3;');
+    scrollback.append('3Hnew');
+    const before = scrollback.replay();
+    scrollback.resize(155, 57);
+    scrollback.append('\x1b[54;1H› draft\x1b[3;3Hdone');
+    scrollback.append('\x1b[54;8H!');
+    const after = scrollback.replay();
+    scrollback.append('\x1b[?1049l');
+    scrollback.append('back at the shell');
+    const terminal = new xterm.Terminal({ cols: 120, rows: 32, allowProposedApi: true });
+    const render = (data: string) => new Promise<void>((resolve) => terminal.write(data, resolve));
+    await render((await before).buffer);
+    expect(terminal.buffer.active.getLine(2)?.translateToString(true)).toBe('› new');
+    terminal.reset();
+    terminal.resize(155, 57);
+    await render((await after).buffer);
+    expect(terminal.buffer.active.getLine(2)?.translateToString(true)).toBe('› done');
+    expect(terminal.buffer.active.getLine(53)?.translateToString(true)).toBe('› draft!');
+    expect((await scrollback.replay()).buffer).toBe('back at the shell');
+    terminal.dispose();
+  });
+
+  it('restores only the last mouse protocol and clears modes on terminal reset', async () => {
     const scrollback = new Scrollback(6);
     scrollback.append('\x1b[?1000;1006h\x1b[?1003h\noutput');
-    expect(scrollback.replay()).toBe('\x1b[?1003h\x1b[?1006houtput');
+    expect((await scrollback.replay()).buffer).toBe('\x1b[2;1H\x1b[?1003h\x1b[?1006houtput');
     scrollback.append('\x1bccleared');
-    expect(scrollback.replay()).toBe('leared');
+    expect((await scrollback.replay()).buffer).toBe('\x1b[1;2Hleared');
+  });
+
+  it('resumes the output stream once a large burst of full-screen edits drains', async () => {
+    const events: string[] = [];
+    const scrollback = new Scrollback(20, {
+      cols: 80,
+      rows: 24,
+      pause: () => events.push('pause'),
+      resume: () => events.push('resume'),
+    });
+    scrollback.append('\x1b[?1049h' + '\x1b[Hedit'.repeat(160_000));
+    scrollback.append('\x1b[Hdone');
+    await scrollback.replay();
+    expect(events).toEqual(['pause', 'resume']);
+  });
+
+  it.each(['', '\x1b[?25l'])(
+    'replays a width change before a partial redraw (case %#)',
+    async (prefix) => {
+      const draw = '\x1b[?1049h1234567890› prompt';
+      const edit = '\x1b[H\x1b[2Kworking';
+      const scrollback = new Scrollback(draw.length + edit.length, {
+        cols: 10,
+        rows: 5,
+        pause() {},
+        resume() {},
+      });
+      if (prefix) scrollback.append(prefix);
+      scrollback.append(draw);
+      scrollback.resize(20, 5);
+      scrollback.append(edit);
+      const terminal = await replay(scrollback, 20);
+      expect(terminal.buffer.active.getLine(1)?.translateToString(true)).toBe('› prompt');
+      expect(terminal.cols).toBe(20);
+      terminal.dispose();
+    },
+  );
+
+  it.each([true, false])(
+    'inherits the shell cursor when switching screens, separate writes %s',
+    async (separate) => {
+      const scrollback = new Scrollback(10, { cols: 12, rows: 5, pause() {}, resume() {} });
+      const move = '\x1b[3;3H';
+      const prompt = '\x1b[?1049h› prompt';
+      if (separate) scrollback.append(move);
+      scrollback.append(separate ? prompt : move + prompt);
+      scrollback.append('\x1b[Hworking');
+      const terminal = await replay(scrollback, 12);
+      expect(terminal.buffer.active.getLine(2)?.translateToString(true)).toBe('  › prompt');
+      terminal.dispose();
+    },
+  );
+
+  it('wraps a prompt when the discarded shell line filled the last column', async () => {
+    const prompt = '\x1b[?1049h› prompt';
+    const scrollback = new Scrollback(prompt.length, {
+      cols: 10,
+      rows: 5,
+      pause() {},
+      resume() {},
+    });
+    scrollback.append('1234567890');
+    scrollback.append(prompt);
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(1)?.translateToString(true)).toBe('› prompt');
+    terminal.dispose();
+  });
+
+  it.each([10, 100])(
+    'keeps the same draft characters as a live resize at limit %i',
+    async (limit) => {
+      const scrollback = new Scrollback(limit, { cols: 10, rows: 5, pause() {}, resume() {} });
+      scrollback.append('\x1b[?1049h\x1b[3;1H1234567890');
+      for (const cols of [8, 10, 4, 8, 6, 7, 10]) scrollback.resize(cols, 5);
+      scrollback.append('\x1b[Hworking');
+      const terminal = await replay(scrollback);
+      expect(terminal.buffer.active.getLine(2)?.translateToString(true)).toBe('1234567');
+      terminal.dispose();
+    },
+  );
+
+  it('keeps hidden draft cells through a long drag without retaining every resize', async () => {
+    const scrollback = new Scrollback(100, { cols: 10, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h\x1b[3;1H1234567890');
+    for (let i = 0; i < 50; i++) {
+      for (const cols of [8, 10, 4, 8, 6, 7, 10]) scrollback.resize(cols, 5);
+    }
+    expect((await scrollback.replay()).sizes!.length).toBeLessThan(20);
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(2)?.translateToString(true)).toBe('1234567');
+    terminal.dispose();
   });
 
   it('gives the last lines of the screen without escape sequences', () => {

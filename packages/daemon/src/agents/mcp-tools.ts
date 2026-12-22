@@ -1,3 +1,5 @@
+import { DesignReader } from '../projects/design-reader.ts';
+import { designCommand, designTools, wireKeys } from './design-tools.ts';
 import { existsSync, statSync } from 'node:fs';
 import { isAbsolute, join, posix, resolve } from 'node:path';
 import type { z } from 'zod';
@@ -430,14 +432,83 @@ export class McpTools {
     const parsed = toolSchemas[name].safeParse(rawArgs ?? {});
     if (!parsed.success) throw new RpcError(parsed.error.message, 'invalid');
     const session = this.resolveCaller(caller);
-    const result = await this.run(name, session, parsed.data as never);
+    if (Object.hasOwn(designTools, name)) {
+      const data = await this.designTool(
+        session,
+        name as keyof typeof designTools,
+        parsed.data as never,
+      );
+      const note =
+        name === 'read_change' || name === 'publish_project'
+          ? null
+          : this.projects.takeNote(session.id, Date.now());
+      const wire = wireKeys(data);
+      return JSON.stringify(note ? { ...(wire as object), notice: note } : wire, null, 2);
+    }
+    const result = await this.run(
+      name as Exclude<ToolName, keyof typeof designTools>,
+      session,
+      parsed.data as never,
+    );
     // read_project reads the change itself, and clears the mark.
     if (name === 'read_project') return result;
     const note = this.projects.takeNote(session.id, Date.now());
     return note === null ? result : `${result}\n${note}`;
   }
 
-  private async run(name: ToolName, session: SessionRecord, args: never): Promise<string> {
+  private async designTool(session: SessionRecord, name: keyof typeof designTools, args: never) {
+    const id = this.projectIdOf(session);
+    const view = this.projects.get(id);
+    const reader = new DesignReader(view);
+    const a = args as {
+      step_id: string;
+      section_id: string;
+      decision_id: string;
+      revision?: number;
+      change_id: string;
+      query: string;
+      path: string;
+      file_id?: string;
+      expected_version?: number;
+    };
+    switch (name) {
+      case 'read_step':
+        return reader.step(a.step_id);
+      case 'read_design':
+        return reader.section(a.section_id, a.revision);
+      case 'read_decision':
+        return reader.decision(a.decision_id, a.revision);
+      case 'search_project':
+        return { matches: reader.search(a.query) };
+      case 'read_change':
+        return this.projects.updates.read(id, session.id, a.change_id);
+      case 'share_project_file':
+        return this.projects.share(
+          { projectId: id, path: a.path, fileId: a.file_id, expectedVersion: a.expected_version },
+          session.id,
+        );
+      default: {
+        const result = this.projects.review(id, designCommand(name, args), session.id);
+        if (result)
+          return {
+            decisionId: result.id,
+            revision: result.revision,
+            status: result.status,
+            affected: result.affected,
+          };
+        const published = name === 'publish_project' && view.design?.publicationId;
+        return new DesignReader(
+          published ? this.projects.publication(id) : this.projects.get(id),
+        ).overview();
+      }
+    }
+  }
+
+  private async run(
+    name: Exclude<ToolName, keyof typeof designTools>,
+    session: SessionRecord,
+    args: never,
+  ): Promise<string> {
     switch (name) {
       case 'read_status':
         return this.readStatus(session);
@@ -588,13 +659,17 @@ export class McpTools {
     const view = this.projects.get(projectId);
     this.projects.markRead(session.id);
     // A step keeps the artifact links of a session that held it before.
-    const writers = this.store.projectEvents(projectId).flatMap((event) => event.sessionId ?? []);
+    const writers = this.store.projectWriters(projectId);
     const artifacts = this.store.artifactsOf([...new Set([...view.sessionIds, ...writers])]);
     const titleOf = (sessionId: string | null) =>
       sessionId === null ? null : (this.store.getSession(sessionId)?.title ?? sessionId);
     return JSON.stringify(
       {
         project: { name: view.project.name, summary: view.project.summary },
+        ...(wireKeys(new DesignReader(view).overview()) as object),
+        ...(view.design &&
+          (this.projects.mirror?.searchLocation(projectId) ?? { directory_status: 'unavailable' })),
+        unread_changes: this.projects.updates.unread(session.id),
         steps: view.steps.map((step) => ({
           id: step.id,
           title: step.title,
@@ -623,6 +698,8 @@ export class McpTools {
   ): string {
     const projectId = this.projectIdOf(session);
     const view = this.projects.get(projectId);
+    if (this.projects.discussions.of(session.id))
+      throw new RpcError('Discussion sessions can only read the plan.', 'invalid');
     const result = this.projects.changePlan({
       projectId,
       changes: inCallOrder(
@@ -636,16 +713,25 @@ export class McpTools {
     return ['The plan changed.', ...result.skipped].join('\n');
   }
 
+  private visibleProject(session: SessionRecord): string | null {
+    if (session.state === 'archived') return null;
+    return (
+      this.projects.projectOf(session.id) ??
+      this.projects.discussions.of(session.id)?.projectId ??
+      null
+    );
+  }
+
   /** The `project` field of read_status, with the id and name, left out outside a project. */
   private projectField(session: SessionRecord): { project?: { id: string; name: string } } {
-    const projectId = this.projects.projectOf(session.id);
+    const projectId = this.visibleProject(session);
     const project = projectId === null ? null : this.store.project(projectId);
     return project ? { project: { id: project.id, name: project.name } } : {};
   }
 
   /** The project of the session. Fails for a session outside a project. */
   private projectIdOf(session: SessionRecord): string {
-    const projectId = this.projects.projectOf(session.id);
+    const projectId = this.visibleProject(session);
     if (projectId === null) throw new RpcError('This session is not in a project.', 'invalid');
     return projectId;
   }

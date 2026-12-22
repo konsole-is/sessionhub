@@ -3,7 +3,24 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { waitingFifo } from '../../test/helpers.ts';
-import { readRegularFile, readRegularFileAsync } from './regular-file.ts';
+import { matchingLinesFromEnd, readRegularFile, readRegularFileAsync } from './regular-file.ts';
+
+describe('matchingLinesFromEnd', () => {
+  it('finds a split token and emits each matching record once, newest first', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-read-')), 'a.txt');
+    const tail = 'ken\nother\nnew token token\n';
+    const split = 'to' + tail.padEnd(128 * 1024, 'x');
+    writeFileSync(file, 'token one\n\ntoken two\n' + split);
+    const matches = [...matchingLinesFromEnd(file, 200_000, 'token')];
+    expect(matches.map(String)).toEqual(['new token token', 'token', 'token two', 'token one']);
+  });
+
+  it('drops the oldest partial line even if its suffix matches', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-read-')), 'a.txt');
+    writeFileSync(file, 'cut token\nwhole token');
+    expect([...matchingLinesFromEnd(file, 18, 'token')].map(String)).toEqual(['whole token']);
+  });
+});
 
 describe('readRegularFile', () => {
   it('reads the start of a file, or its end', async () => {

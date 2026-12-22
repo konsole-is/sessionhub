@@ -1,5 +1,6 @@
-import { closeSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, lstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, extname } from 'node:path';
+import type { ResultOf } from '@sessionhub/protocol';
 import { launchEditor } from '@sessionhub/daemon/editor';
 import { usesDesktopViewer } from '../shared/viewer.ts';
 
@@ -24,6 +25,14 @@ const EDITOR_NAMES = new Set([
   'justfile',
   'procfile',
 ]);
+
+export function projectReference(file: ResultOf<'projects.file'>) {
+  if ('path' in file) {
+    const info = lstatSync(file.path, { throwIfNoEntry: false });
+    if (info?.isFile() && info.nlink === 1) return file.path;
+  }
+  throw new Error('Project reference unavailable.');
+}
 
 export interface OpenTarget {
   action: 'open' | 'edit' | 'reveal';

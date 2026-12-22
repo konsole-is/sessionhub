@@ -22,11 +22,6 @@ export function parseItemLink(url: string): ItemRef | null {
   return null;
 }
 
-/** Whether `text` is exactly a link to a pull request of a known host, with nothing after it. */
-export function isBarePullRequestUrl(text: string): boolean {
-  return hostLinks.some((host) => new RegExp(`^${host.pullRequestLink.source}$`).test(text));
-}
-
 /** The links to pull requests of any known host in `text`, in the order of the text. */
 export function pullRequestUrlsIn(text: string): string[] {
   return hostLinks

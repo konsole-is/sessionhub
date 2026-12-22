@@ -84,7 +84,7 @@ electron: node_modules/.modules.yaml ## Download the Electron binary, when it is
 dev: node_modules/.modules.yaml electron punctuation-model ## Run the desktop app with hot reload.
 	scripts/dev-sandbox.sh --check
 	scripts/dev-launcher.sh --refresh
-	$(DESKTOP) electron-vite dev
+	cd apps/desktop && exec node src/main/start-source.ts dev
 
 .PHONY: storybook
 storybook: node_modules/.modules.yaml ## Start Storybook for this worktree, or reuse it, and print its link (STORY=<id> links one story).
@@ -98,7 +98,7 @@ storybook-stop: ## Stop the Storybook of this worktree.
 start: node_modules/.modules.yaml electron build punctuation-model ## Build the desktop app and run it.
 	scripts/dev-sandbox.sh --check
 	scripts/dev-launcher.sh --refresh
-	$(DESKTOP) electron-vite preview --skipBuild
+	cd apps/desktop && exec node src/main/start-source.ts
 
 .PHONY: dev-launcher
 dev-launcher: ## Show the sessionhub icon for a source run (writes to ~/.local/share).

@@ -57,6 +57,7 @@ export function installStoryBridge({
       hasOnlyImage: async () => false,
     },
     openUrl: async () => {},
+    revealProjectFile: async () => {},
     openPath: async () => {},
     openPanel: async () => {},
     openMain: async () => {},

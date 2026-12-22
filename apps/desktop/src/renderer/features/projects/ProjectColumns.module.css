@@ -1,0 +1,40 @@
+.columns[hidden] {
+  display: none;
+}
+.columns {
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr) clamp(350px, 33%, 400px);
+}
+.columns .content {
+  display: block;
+  padding-left: 0;
+  padding-right: var(--space-5);
+}
+.side {
+  border-left: 1px solid var(--border);
+}
+.bar {
+  flex-shrink: 0;
+}
+@media (max-width: 780px) {
+  .columns {
+    display: block;
+    height: auto;
+    overflow: auto;
+  }
+  .columns .content {
+    overflow: visible;
+    padding-right: 0;
+  }
+  .columns > aside {
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+  .columns .bar {
+    padding-inline: 4px;
+  }
+  .columns .bar button {
+    padding-inline: 4px;
+  }
+}

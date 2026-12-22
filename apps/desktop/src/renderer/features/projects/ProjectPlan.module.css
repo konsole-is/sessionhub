@@ -1,3 +1,34 @@
+.step[data-plan-step]:has(.itemBody) {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  align-items: start;
+}
+
+.itemBody ~ .actions {
+  grid-column: 2 / -1;
+  flex-wrap: wrap;
+  margin-left: 0;
+  opacity: 1;
+}
+
+.step .more {
+  width: 22px;
+  height: 20px;
+  opacity: 0;
+}
+
+.step:hover .more,
+.step:focus-within .more,
+.step .more[aria-expanded='true'] {
+  opacity: 1;
+}
+
+.position {
+  color: var(--text-dim);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+
 .step {
   align-items: flex-start;
   border-radius: var(--radius);

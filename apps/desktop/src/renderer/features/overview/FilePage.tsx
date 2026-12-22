@@ -4,6 +4,7 @@ import {
   Fragment,
   isValidElement,
   type ReactNode,
+  type RefObject,
   useLayoutEffect,
   useRef,
   useState,
@@ -175,12 +176,33 @@ export function FilePage({
     gcTime: 0,
     staleTime: Infinity,
   });
-  const scroll = useRef<HTMLDivElement>(null);
+  return <FileReader name={name} path={path} data={data} error={error} onClose={onClose} />;
+}
+
+export function FileReader({
+  name,
+  path,
+  data,
+  error,
+  onClose,
+  children,
+  scrollRef,
+}: {
+  name: string;
+  path?: string;
+  data: string | null | undefined;
+  error: Error | null;
+  onClose: () => void;
+  children?: ReactNode;
+  scrollRef?: RefObject<HTMLDivElement | null>;
+}) {
+  const localScroll = useRef<HTMLDivElement>(null);
+  const scroll = scrollRef ?? localScroll;
   const article = useRef<HTMLElement>(null);
   const [sections, setSections] = useState<HTMLElement[]>([]);
   useLayoutEffect(() => {
     scroll.current?.focus({ preventScroll: true });
-  }, []);
+  }, [scroll]);
   useLayoutEffect(() => {
     if (article.current) setSections(indexHeadings(article.current));
   }, [data]);
@@ -188,9 +210,11 @@ export function FilePage({
     <main className={styles.reader} aria-label="File reader">
       <header className={styles.bar}>
         <div title={path}>{name}</div>
-        <Button size="sm" onClick={() => void bridge().openPath(path)}>
-          Open externally
-        </Button>
+        {path && (
+          <Button size="sm" onClick={() => void bridge().openPath(path)}>
+            Open externally
+          </Button>
+        )}
         <Button
           size="sm"
           shortcut="Esc"
@@ -213,16 +237,17 @@ export function FilePage({
               followFragment(event.currentTarget, href);
             }}
           >
+            {children}
             {error ? (
               <p role="alert">{error.message}</p>
             ) : data === undefined ? (
               'Loading…'
-            ) : !data ? (
+            ) : data === null ? null : !data ? (
               'This file is empty.'
             ) : /\.(md|markdown|mdx)$/i.test(name) ? (
               <MarkdownPreview text={data} />
             ) : (
-              <Source text={data} path={path} />
+              <Source text={data} path={path ?? name} />
             )}
           </article>
           {sections.length > 1 && (

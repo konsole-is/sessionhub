@@ -1,5 +1,5 @@
 import { createContext, use, useLayoutEffect, useState } from 'react';
-import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useQuery, useQueries, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import {
   RpcError,
   type DiffFile,
@@ -71,9 +71,16 @@ export const useOverview = (sessionId: string) =>
     queryFn: () => request('overview.get', { sessionId }),
   });
 
+const gitQuery = (sessionId: string) => ({
+  queryKey: keys.git(sessionId),
+  queryFn: () => request('git.get', { sessionId }),
+});
+
+export const useProjectGit = (sessionIds: string[]) =>
+  useQueries({ queries: sessionIds.map(gitQuery) });
+
 /** The pull requests and issues of a session and its child sessions. */
-export const useGit = (sessionId: string) =>
-  useQuery({ queryKey: keys.git(sessionId), queryFn: () => request('git.get', { sessionId }) });
+export const useGit = (sessionId: string) => useQuery(gitQuery(sessionId));
 
 export const useWorktrees = (sessionId: string, active: boolean) =>
   useQuery({
@@ -87,6 +94,8 @@ export const useWorktrees = (sessionId: string, active: boolean) =>
 /** Terminal links share the file list without starting the background checks. */
 export const changesQuery = (sessionId: string) => ({
   queryKey: keys.changes(sessionId),
+  // Terminal links can reuse a list for five seconds between lookups.
+  gcTime: 5000,
   queryFn: async () => {
     const { features } = await bridge().daemonInfo();
     const params = features.includes('changes-summary')
@@ -239,7 +248,7 @@ export const useFile = (
       source.name,
       version ?? source.pin?.(side) ?? null,
     ),
-    ...(version ? { gcTime: 0 } : {}),
+    gcTime: 0,
     placeholderData: (previous, query) => {
       const key = query?.queryKey;
       return version &&
@@ -260,6 +269,7 @@ export const useFile = (
 export const useReview = (sessionId: string, active = true) =>
   useQuery({
     queryKey: keys.review(sessionId),
+    gcTime: 0,
     queryFn: () => request('reviews.get', { sessionId }),
     enabled: active,
   });
@@ -344,6 +354,7 @@ export function invalidateTopic(
   if (topic === 'sessions') {
     void client.invalidateQueries({ queryKey: keys.sessions });
     void client.invalidateQueries({ queryKey: keys.restart });
+    if (sessionId) return;
     void client.invalidateQueries({ queryKey: ['overview'] });
     void client.invalidateQueries({ queryKey: keys.config });
     void client.invalidateQueries({ queryKey: keys.repositories });

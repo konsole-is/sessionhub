@@ -8,12 +8,11 @@ import { tmpdir } from 'node:os';
 import { z } from 'zod';
 import { isFromOwner, type HookEventParams } from '@sessionhub/protocol';
 import { readRegularFile } from '../fs/regular-file.ts';
-import { isBarePullRequestUrl, parsePullRequestUrl, pullRequestUrlsIn } from '../hosts/links.ts';
 import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../notifier.ts';
 import { lastHostText } from '../review/review-service.ts';
 import { makePrivateDir } from '../private-dir.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
-import { findArtifactLinks, flattenToText } from './artifact-links.ts';
+import { createdItems, findClaudeArtifacts } from './artifact-links.ts';
 import { codexReviewsItself, transcriptEntries } from './transcript.ts';
 import type { AgentInbox } from './agent-inbox.ts';
 import type { InboxFields } from './inbox-of.ts';
@@ -187,78 +186,6 @@ function isAlive(pid: number): boolean {
 function commentIdOf(prompt: string): number | null {
   const id = prompt.match(/^\[sessionhub comment (-?\d+) /)?.[1];
   return id === undefined ? null : Number(id);
-}
-
-/** The `html_url` of a pull request in a JSON answer, or its `url` when that is a pull request link. */
-function createdUrlIn(value: unknown, depth = 0): string | null {
-  if (depth > 3 || value === null || value === undefined) return null;
-  if (typeof value === 'string') {
-    if (isBarePullRequestUrl(value.trim())) return value.trim();
-    try {
-      return createdUrlIn(JSON.parse(value), depth + 1);
-    } catch {
-      return null;
-    }
-  }
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      const url = createdUrlIn((item as { text?: unknown } | null)?.text ?? item, depth + 1);
-      if (url) return url;
-    }
-    return null;
-  }
-  if (typeof value !== 'object') return null;
-  const fields = value as Record<string, unknown>;
-  for (const key of ['html_url', 'url']) {
-    const url = fields[key];
-    if (typeof url === 'string' && parsePullRequestUrl(url)) return url;
-  }
-  return createdUrlIn(fields.content ?? fields.stdout ?? null, depth + 1);
-}
-
-/**
- * The link of the pull request that a call opened: with `gh pr create`, with `gh api`
- * posting to `repos/<owner>/<repo>/pulls`, or with an MCP tool named `create_pull_request`.
- * Null for any other call.
- */
-function openedPullRequest(payload: Payload): string | null {
-  if (/^mcp__.+__create_pull_request$/.test(payload.tool_name ?? ''))
-    return createdUrlIn(payload.tool_response);
-  const command = (payload.tool_input as { command?: unknown } | undefined)?.command;
-  if (payload.tool_name !== 'Bash' || typeof command !== 'string') return null;
-  const segments = command.split(/\|\||&&|[;|\n]/).filter((segment) => segment.trim());
-  const create = segments.findIndex((segment) =>
-    /^\s*(?:\w+=\S*\s+)*gh\s+pr\s+create\b/.test(segment),
-  );
-  if (create !== -1) {
-    const stdout = (payload.tool_response as { stdout?: unknown } | undefined)?.stdout;
-    const text = typeof stdout === 'string' ? stdout : flattenToText(payload.tool_response);
-    // gh pr create prints the link of the new pull request on a line of its own. The
-    // payload has no exit status, so a link that a command before it printed looks the
-    // same as the link of a pull request that it opened.
-    const bare =
-      create === 0
-        ? text
-            .split('\n')
-            .map((line) => line.trim())
-            .find((line) => isBarePullRequestUrl(line))
-        : undefined;
-    if (bare) return bare;
-    const urls = new Set(pullRequestUrlsIn(text));
-    return urls.size === 1 ? [...urls][0]! : null;
-  }
-  if (segments.some(postsPullRequest)) return createdUrlIn(payload.tool_response);
-  return null;
-}
-
-/** True for one `gh api` command that posts to `repos/<owner>/<repo>/pulls`. */
-function postsPullRequest(segment: string): boolean {
-  if (!/^\s*(?:\w+=\S*\s+)*gh\s+api\b/.test(segment)) return false;
-  if (!/\brepos\/[\w.-]+\/[\w.-]+\/pulls(?=['"\s]|$)/.test(segment)) return false;
-  const method = segment.match(/(?:-X|--method)[\s=]*['"]?(\w+)/i)?.[1];
-  // gh api sends a POST when the command gives fields, unless it names another method.
-  if (method) return method.toUpperCase() === 'POST';
-  return /\s(?:-f|-F|--field|--raw-field|--input)\b/.test(segment);
 }
 
 function truncate(text: string, length: number): string {
@@ -795,7 +722,13 @@ export class ClaudeAdapter {
     } else if (saved && !this.stale && event.event === 'PostToolUse' && toolId) {
       this.saveHooks(session.id, { ...saved, results: [...results] });
     }
-    this.notifier.changed('sessions');
+    // Routine tool hooks already report the affected overviews below. A new profile
+    // still needs a global refresh so the install notice can pick it up.
+    const activity =
+      (event.event === 'PreToolUse' || event.event === 'PostToolUse') &&
+      session.hooksSeen &&
+      current?.configDir === session.configDir;
+    this.notifier.changed('sessions', activity ? session.id : null);
     overviewChanged(this.notifier, this.store, session.id);
     return this.stale ? null : current;
   }
@@ -1126,7 +1059,7 @@ export class ClaudeAdapter {
       transcriptPath: payload.transcript_path ?? null,
       attention: null,
       needsReopen: false,
-      hooksSeen: true,
+      hooksSeen: false,
       workspaces: [],
       ancestors: event.ancestors,
       titleBy: 'folder',
@@ -1195,23 +1128,18 @@ export class ClaudeAdapter {
   }
 
   /**
-   * Links issues and Claude artifacts named in a tool's input or output, and the pull
-   * request that the call opened. sessionhub tracks only the pull requests that the
-   * session opened; the agent adds others with add_artifact.
+   * Links Claude artifacts and the issue or pull request the call opened.
+   * The agent can register existing issues and pull requests with add_artifact.
    */
   private collectArtifacts(session: SessionRecord, payload: Payload, replayedAt?: number): void {
     this.turns?.noteTool(session.id, payload.tool_name, payload.tool_input);
-    const output = flattenToText(payload.tool_response);
-    const opened = openedPullRequest(payload);
-    const links = findArtifactLinks(output + '\n' + flattenToText(payload.tool_input)).filter(
-      (link) => link.kind !== 'pr',
-    );
-    // The pull request of a review session is never the session's own work.
-    const pullRequests =
-      opened && !isReviewSession(this.store, session.id) ? findArtifactLinks(opened) : [];
-    for (const link of pullRequests) this.turns?.notePullRequest(session.id, link.url);
+    const links = createdItems(payload.tool_name, payload.tool_input, payload.tool_response);
+    links.push(...findClaudeArtifacts([payload.tool_response, payload.tool_input]));
     let addedPullRequest = false;
-    for (const link of [...pullRequests, ...links]) {
+    for (const link of links) {
+      // The pull request of a review session is never the session's own work.
+      if (link.kind === 'pr' && isReviewSession(this.store, session.id)) continue;
+      if (link.kind === 'pr') this.turns?.notePullRequest(session.id, link.url);
       const { created } = this.store.addArtifact(session.id, {
         kind: link.kind,
         title: link.title,

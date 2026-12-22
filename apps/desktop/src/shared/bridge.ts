@@ -86,6 +86,8 @@ export interface SpeechBridge {
 
 /** The API that the preload script gives the renderer as `window.sessionhub`. */
 export interface Bridge {
+  revealProjectFile(params: ParamsOf<'projects.file'>): Promise<void>;
+  pickProjectFile?: () => Promise<string | null>;
   /** The value of `process.platform` in the main process, such as "linux" or "darwin". */
   platform: string;
   /** Rejects with `{ message, code }`, not an Error, when the daemon refuses the call. */
@@ -179,6 +181,8 @@ export const channels = {
   speechEvent: 'sessionhub:speech-event',
   speechListModels: 'sessionhub:speech-list-models',
   speechDeleteModel: 'sessionhub:speech-delete-model',
+  revealProjectFile: 'sessionhub:reveal-project-file',
+  pickProjectFile: 'sessionhub:pick-project-file',
   speechRequestMicrophone: 'sessionhub:speech-request-microphone',
   /** The main process gives the page the port that carries the audio of a run. */
   speechPort: 'sessionhub:speech-port',

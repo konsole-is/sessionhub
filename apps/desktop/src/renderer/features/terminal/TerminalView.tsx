@@ -228,6 +228,7 @@ export interface SideActions {
  */
 export function TerminalView({
   session,
+  autoFocusAgent = true,
   connectionEpoch,
   placement,
   onPlacement,
@@ -247,6 +248,7 @@ export function TerminalView({
   onOpenPromptSettings,
 }: {
   session: Session;
+  autoFocusAgent?: boolean;
   connectionEpoch: number;
   placement: Placement;
   onPlacement: (placement: Placement) => void;
@@ -560,7 +562,7 @@ export function TerminalView({
                   terminalId={agent.id}
                   alignBottom={usesClaude ? 'claude' : usesCodex ? 'codex' : undefined}
                   zone={{ kind: 'agent' }}
-                  autoFocus
+                  autoFocus={autoFocusAgent}
                   {...settings}
                 />
                 {history && (jumped?.state === 'found' || jumped?.state === 'stopped') && (

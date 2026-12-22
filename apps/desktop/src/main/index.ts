@@ -19,6 +19,7 @@ import {
   RpcError,
   speechModelIds,
   type GitAlert,
+  type ParamsOf,
   type SessionAlert,
   type SpeechModelId,
 } from '@sessionhub/protocol';
@@ -30,7 +31,7 @@ import { DaemonConnection, workspaceCli } from './daemon-connection.ts';
 import { onPageEnd } from './terminal-attachments.ts';
 import { loginShellPath } from './login-shell.ts';
 import { installMenu } from './menu.ts';
-import { openInEditor, openTarget } from './open-path.ts';
+import { openInEditor, openTarget, projectReference } from './open-path.ts';
 import { checkRendererMethod } from './renderer-methods.ts';
 import { restartDaemon } from './restart-daemon.ts';
 import { confirmCommands } from './confirm-commands.ts';
@@ -276,10 +277,35 @@ function registerSpeech(speech: SpeechService): void {
 }
 
 function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inbox: Inbox): void {
+  const selected = new WeakMap<Electron.WebContents, string>();
+  handle(channels.revealProjectFile, async (event, params: ParamsOf<'projects.file'>) => {
+    const saved = await connection.request('projects.file', params, event.sender.id);
+    shell.showItemInFolder(projectReference(saved));
+  });
+  handle(channels.pickProjectFile, async (event) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    selected.delete(event.sender);
+    if (!window) return null;
+    const { filePaths } = await dialog.showOpenDialog(window, {
+      title: 'Share a file with the project',
+      buttonLabel: 'Share file',
+      properties: ['openFile'],
+    });
+    if (filePaths[0]) selected.set(event.sender, filePaths[0]);
+    return filePaths[0] ?? null;
+  });
   handle(channels.request, async (event, method: unknown, params: unknown) => {
     try {
       checkRendererMethod(method);
+      if (method === 'projects.share') {
+        const path = selected.get(event.sender);
+        selected.delete(event.sender);
+        if (!path || path !== (params as { path?: unknown })?.path)
+          throw new RpcError('Choose a project file first.', 'invalid');
+      }
       const result = await connection.request(method, params as never, event.sender.id);
+      if (method === 'git.resolveDiscussion')
+        inbox.markDiscussionRead(params as ParamsOf<typeof method>);
       return { ok: true, result };
     } catch (error) {
       const code = error instanceof RpcError ? error.code : 'internal';

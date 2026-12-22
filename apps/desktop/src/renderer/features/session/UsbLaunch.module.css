@@ -1,0 +1,759 @@
+.stage {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: radial-gradient(ellipse at center, #103027 0%, #051710 43%, #030909 83%);
+}
+
+.mainframe {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
+.mainframe::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(
+      120deg,
+      transparent 26%,
+      #b1f8ff0f 26% 32%,
+      transparent 32% 34%,
+      #b1f8ff0a 34% 35%,
+      transparent 35% 77%,
+      #bcfffb08 77% 85%,
+      transparent 85%
+    ),
+    linear-gradient(#98f6ff07, transparent 40%, #05223e22);
+}
+
+.pulses {
+  stroke-dasharray: 16 92;
+  animation: transfer 900ms linear infinite;
+}
+
+.bits,
+.plate {
+  fill: #85ffb9;
+  font: bold 12px var(--font-mono);
+}
+
+.plate {
+  letter-spacing: 1.7px;
+}
+
+.bits {
+  animation: download 1.1s linear infinite;
+}
+
+.light {
+  animation: activity 870ms steps(1) infinite;
+}
+
+.stage[data-pose='flip'] .circuit,
+.stage[data-pose='stuck'] .circuit {
+  animation: disconnect 500ms both;
+}
+
+.stage[data-pose='break'] .mainframe {
+  animation: fade-pane 600ms both;
+}
+
+@keyframes transfer {
+  to {
+    stroke-dashoffset: -108;
+  }
+}
+
+@keyframes download {
+  to {
+    transform: translateX(-100px);
+  }
+}
+
+@keyframes activity {
+  20%,
+  67% {
+    opacity: 0.18;
+  }
+  36%,
+  80% {
+    opacity: 1;
+  }
+}
+
+@keyframes disconnect {
+  8%,
+  64% {
+    opacity: 0.22;
+  }
+}
+
+@keyframes fade-pane {
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    display: none;
+  }
+}
+
+.scene {
+  position: absolute;
+  width: min(100%, 760px);
+  height: 100%;
+  overflow: visible;
+}
+
+.caption {
+  position: absolute;
+  bottom: 8%;
+  padding: 3px 12px;
+  border-radius: var(--radius);
+  background: #0e0e10bb;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.cracks {
+  fill: none;
+  stroke: #b6edff;
+  stroke-linejoin: bevel;
+  animation: split var(--finale) both;
+}
+
+.cracks path {
+  stroke-dasharray: 1;
+  animation: fracture 100ms ease-out both;
+}
+
+.impact {
+  animation: flash 165ms ease-out both;
+}
+
+.shockwave {
+  animation: shockwave 245ms ease-out both;
+}
+
+.tunnel {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+}
+
+.stage[data-pose='break'] .caption {
+  opacity: 0;
+  transition: opacity 240ms;
+}
+
+.shard {
+  fill: #a4efff80;
+  stroke: #e7fbff;
+  animation: scatter var(--finale) both;
+}
+
+.hand {
+  transform-origin: 28px 4px;
+  animation: salute var(--finale) both;
+}
+
+.jacket {
+  transform-origin: 0 34px;
+  animation: suit-up var(--finale) both;
+}
+
+.tail {
+  transform-origin: 35px 32px;
+  animation: billow 430ms ease-in-out infinite alternate;
+}
+
+.jacket > :nth-child(2) .tail {
+  animation-delay: -270ms;
+}
+
+.socket {
+  filter: drop-shadow(0 3px 4px #000b);
+}
+
+.reject {
+  animation: reject 540ms both;
+}
+
+.actor {
+  transform: translate(-148px, -66px);
+}
+
+.stage:not([data-pose='break']) [data-pupils] {
+  animation: none;
+  transform: translate(5px, 3px);
+}
+
+.stage:not([data-pose='break']) .actor svg {
+  animation: none;
+}
+
+.brows,
+.back {
+  opacity: 0;
+}
+
+.stage[data-pose='aim'] .ram {
+  animation: approach var(--beat) both;
+}
+
+.stage[data-pose='flip'] .ram {
+  animation: retry var(--beat) both;
+}
+
+.stage[data-pose='flip'] .casing {
+  animation: turn var(--beat) both;
+}
+
+.stage[data-pose='flip'] .front {
+  animation: label var(--beat) step-end both;
+}
+
+.stage[data-pose='flip'] .back {
+  animation: label var(--beat) step-end reverse both;
+}
+
+.stage[data-pose='stuck'] .ram {
+  animation: recoil var(--beat) both;
+}
+
+.stage[data-pose='stuck'] .casing {
+  transform: scaleY(-1);
+}
+
+.stage[data-pose='stuck'] .front {
+  opacity: 0;
+}
+
+.stage[data-pose='stuck'] .back {
+  opacity: 1;
+}
+
+.stage[data-pose='stuck'] .actor {
+  animation: glare 420ms both;
+}
+
+.stage[data-pose='stuck'] .brows,
+.stage[data-pose='charge'] .brows {
+  opacity: 1;
+}
+
+.stage[data-pose='stuck'] [data-smile],
+.stage[data-pose='charge'] [data-smile] {
+  d: path('M91 123 Q100 114 109 123');
+}
+
+.stage[data-pose='charge'] .ram {
+  animation: charge var(--beat) both;
+}
+
+.stage[data-pose='charge'] .scene {
+  transform-origin: center;
+  animation: pull-back var(--beat) both;
+}
+
+.streaks {
+  transform-origin: -170px 0;
+  animation: rush var(--beat) both;
+}
+
+.stage[data-pose='charge'] .actor {
+  animation: brace var(--beat) both;
+}
+
+.stage[data-pose='charge'] .casing {
+  animation: turn calc(var(--beat) * 0.6) reverse both;
+}
+
+.stage[data-pose='charge'] .front {
+  animation: label calc(var(--beat) * 0.6) step-end reverse both;
+}
+
+.stage[data-pose='charge'] .back {
+  animation: label calc(var(--beat) * 0.6) step-end both;
+}
+
+.stage[data-pose='break'] [data-arm='left'],
+.stage[data-pose='break'] [data-arm='right'] {
+  animation: lift var(--finale) both;
+}
+
+.stage[data-pose='break'] :is([data-arm^='inner-'], [data-arm^='back-']) > path {
+  transform: translateY(21px);
+  transition: transform calc(var(--finale) * 0.1) ease-out calc(var(--finale) * 0.41);
+}
+
+.stage[data-pose='break'] {
+  animation: fade var(--finale) both;
+}
+
+.stage[data-pose='break'] .actor {
+  animation: jump var(--finale) linear both;
+}
+
+.stage[data-pose='break'] [data-face] {
+  clip-path: var(--face-clip);
+}
+
+.stage[data-pose='break'] [data-face] > g {
+  transform-origin: 100px 90px;
+  animation: turn-away var(--finale) linear both;
+}
+
+.stage[data-pose='break'] [data-rim] {
+  transform-origin: 100px 90px;
+  animation: reflection var(--finale) linear both;
+}
+
+.stage[data-pose='break'] .actor :is([data-shades], [data-trails], [data-eyes]) {
+  animation-delay: calc(var(--finale) * 0.34);
+  animation-duration: calc(var(--finale) * 0.48);
+}
+
+.wake path {
+  stroke-dasharray: 0.38 1;
+  animation: trace var(--finale) linear both;
+}
+
+.stage[data-pose='break'] .drive {
+  transform-origin: -96px 0;
+  animation: throw var(--finale) both;
+}
+
+.stage[data-pose='break'] .grip {
+  transform-origin: 0 -45px;
+  animation: release 175ms ease-in both;
+}
+
+.stage[data-pose='break'] .brows {
+  transition: opacity 115ms ease-in;
+}
+
+.stage[data-pose='break'] .scene {
+  animation: shake 210ms linear;
+}
+
+@keyframes approach {
+  0% {
+    transform: translate(-68px, 12px) rotate(4deg);
+  }
+  46% {
+    transform: translate(-46px, 0);
+    animation-timing-function: ease-in;
+  }
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes reject {
+  0%,
+  42% {
+    opacity: 1;
+  }
+  56% {
+    opacity: 0.25;
+  }
+  73% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes retry {
+  0%,
+  13%,
+  100% {
+    transform: none;
+  }
+  29% {
+    transform: translate(-58px, 3px) rotate(-4deg);
+  }
+  66% {
+    transform: translate(-52px, -6px) rotate(3deg);
+  }
+  82% {
+    transform: translate(-56px, 0);
+    animation-timing-function: cubic-bezier(0.55, 0, 0.88, 0.38);
+  }
+}
+
+@keyframes turn {
+  0%,
+  32% {
+    transform: scaleY(1);
+    animation-timing-function: ease-in;
+  }
+  50% {
+    transform: scaleY(0);
+    animation-timing-function: ease-out;
+  }
+  68%,
+  100% {
+    transform: scaleY(-1);
+  }
+}
+
+@keyframes label {
+  0% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes recoil {
+  0%,
+  32% {
+    transform: none;
+  }
+  62% {
+    transform: translate(-49px, 0) rotate(-3deg);
+  }
+  100% {
+    transform: translate(-38px, 0);
+  }
+}
+
+@keyframes glare {
+  from {
+    transform: translate(-148px, -66px);
+  }
+  to {
+    transform: translate(-151px, -63px) rotate(9deg);
+  }
+}
+
+@keyframes pull-back {
+  0%,
+  100% {
+    transform: none;
+  }
+  60%,
+  81% {
+    transform: translateX(10%) scale(0.84);
+    animation-timing-function: ease-in;
+  }
+}
+
+@keyframes charge {
+  0% {
+    transform: translate(-38px, 0);
+  }
+  60% {
+    transform: translate(-187px, 4px);
+  }
+  81% {
+    transform: translate(-183px, 0);
+    animation-timing-function: cubic-bezier(0.42, 0, 0.85, 0.55);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes rush {
+  0%,
+  82% {
+    transform: scaleX(0);
+    opacity: 0;
+  }
+  100% {
+    transform: scaleX(1);
+    opacity: 0.85;
+  }
+}
+
+@keyframes brace {
+  0% {
+    transform: translate(-151px, -63px) rotate(9deg);
+  }
+  60% {
+    transform: translate(-159px, -60px) rotate(-10deg);
+  }
+  78% {
+    transform: translate(-150px, -54px) rotate(5deg) scale(1.1, 0.82);
+    animation-timing-function: ease-in;
+  }
+  100% {
+    transform: translate(-129px, -64px) rotate(20deg) scale(1.08, 0.94);
+  }
+}
+
+@keyframes shake {
+  0% {
+    transform: translate(14px, -4px) scale(1.05);
+  }
+  20% {
+    transform: translate(-9px, 4px) scale(1.05);
+  }
+  45% {
+    transform: translate(6px, -2px) scale(1.03);
+  }
+  70% {
+    transform: translate(-2px, 1px);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes fracture {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes flash {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(2.5);
+    opacity: 0;
+  }
+}
+
+@keyframes shockwave {
+  from {
+    transform: scale(0.35);
+  }
+  to {
+    transform: scale(4.5);
+    stroke-width: 0.25;
+    opacity: 0;
+  }
+}
+
+@keyframes release {
+  0%,
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+  100% {
+    transform: scaleY(0.33);
+    opacity: 0;
+  }
+}
+
+@keyframes throw {
+  0%,
+  4% {
+    transform: translate(0, 0);
+    animation-timing-function: ease-in;
+  }
+  14% {
+    transform: translate(75px, 24px) rotate(22deg);
+    opacity: 1;
+    animation-timing-function: linear;
+  }
+  28%,
+  100% {
+    transform: translate(530px, 213px) rotate(202deg) scale(0.45);
+    opacity: 0;
+  }
+}
+
+@keyframes split {
+  12% {
+    transform: scale(1);
+  }
+  55%,
+  100% {
+    transform: rotate(-12deg) scale(2);
+    opacity: 0;
+  }
+}
+
+@keyframes scatter {
+  0%,
+  10% {
+    transform: scale(0);
+  }
+  17% {
+    transform: scale(1);
+    opacity: 1;
+    animation-timing-function: cubic-bezier(0.24, 0.53, 0.78, 0.24);
+  }
+  62%,
+  100% {
+    transform: translate(var(--x), var(--y)) rotate(var(--turn)) scale(2.4);
+    opacity: 0;
+  }
+}
+
+@keyframes trace {
+  0%,
+  13% {
+    stroke-dashoffset: 0.38;
+    opacity: 0;
+  }
+  21% {
+    stroke-dashoffset: 0.1;
+    opacity: 0.88;
+  }
+  35% {
+    stroke-dashoffset: -0.57;
+    opacity: 0.72;
+  }
+  44%,
+  100% {
+    stroke-dashoffset: -1;
+    opacity: 0;
+  }
+}
+
+@keyframes reflection {
+  0%,
+  19% {
+    transform: rotate(-35deg);
+    opacity: 0;
+  }
+  28% {
+    opacity: 0.9;
+  }
+  39%,
+  100% {
+    transform: rotate(95deg);
+    opacity: 0;
+  }
+}
+
+@keyframes turn-away {
+  0%,
+  16%,
+  44%,
+  100% {
+    transform: translateX(0) scaleX(1);
+  }
+  25% {
+    transform: translateX(82px) scaleX(0.55);
+    animation-timing-function: step-end;
+  }
+  34% {
+    transform: translateX(-82px) scaleX(0.55);
+  }
+}
+
+@keyframes jump {
+  0% {
+    transform: translate(-129px, -64px) rotate(20deg) scale(1.08, 0.94);
+  }
+  3% {
+    transform: translate(-113px, -57px) rotate(18deg) scale(0.91, 1.05);
+    animation-timing-function: ease-out;
+  }
+  12% {
+    transform: translate(-190px, 5px) rotate(-16deg) scale(1.17, 0.72);
+    animation-timing-function: cubic-bezier(0.22, 0.55, 0.65, 0.79);
+  }
+  17% {
+    transform: translate(-150px, -75px) rotate(30deg) scale(0.94, 1.28);
+  }
+  22% {
+    transform: translate(-78px, -111px) rotate(75deg) scale(1.04, 1.12);
+  }
+  28% {
+    transform: translate(-6px, -85px) rotate(139deg) scale(0.93, 1.04);
+  }
+  34% {
+    transform: translate(23px, -19px) rotate(210deg) scale(0.65, 0.8);
+  }
+  39% {
+    transform: translate(7px, 14px) rotate(302deg) scale(0.46);
+    animation-timing-function: ease-out;
+  }
+  45% {
+    transform: translate(-8px, 5px) rotate(347deg) scale(0.5);
+    animation-timing-function: ease-in-out;
+  }
+  67% {
+    transform: translate(6px, -9px) rotate(371deg) scale(1.2);
+    animation-timing-function: ease-in-out;
+  }
+  82% {
+    transform: translate(-4px, 3px) rotate(354deg) scale(1.05);
+    animation-timing-function: cubic-bezier(0.35, 0.1, 0.7, 0.92);
+  }
+  97%,
+  100% {
+    transform: translate(0, 0) rotate(318deg) scale(0);
+  }
+}
+
+@keyframes suit-up {
+  0%,
+  41% {
+    transform: translateY(18px) scale(0.65, 0.1);
+    opacity: 0;
+  }
+  49% {
+    transform: translateY(-4px) scale(1.05, 1.1);
+    opacity: 1;
+  }
+  55%,
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes billow {
+  from {
+    transform: rotate(9deg) skewX(-5deg);
+  }
+  to {
+    transform: rotate(-12deg) skewX(8deg);
+  }
+}
+
+@keyframes salute {
+  0%,
+  57% {
+    transform: rotate(58deg) scale(0);
+  }
+  64% {
+    transform: rotate(-9deg) scale(1.1);
+  }
+  69%,
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes lift {
+  0%,
+  56% {
+    opacity: 1;
+  }
+  63%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes fade {
+  94% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}

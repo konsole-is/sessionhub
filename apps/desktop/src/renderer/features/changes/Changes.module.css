@@ -504,7 +504,9 @@ section > .navBranch {
   padding: 2px 0;
 }
 
-.gap button {
+.gap button,
+.gapLabel {
+  display: block;
   width: 100%;
   padding: 2px var(--space-3);
   border: 0;

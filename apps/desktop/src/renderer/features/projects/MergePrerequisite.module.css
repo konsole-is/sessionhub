@@ -1,0 +1,43 @@
+.reasons {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: var(--space-4);
+  row-gap: var(--space-1);
+  margin: 0;
+}
+.reasons dt,
+.reasons dd span {
+  color: var(--text-muted);
+}
+.reasons dd {
+  margin: 0;
+  max-width: 74ch;
+  overflow-wrap: anywhere;
+}
+.reasons button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+.reasons button:hover {
+  text-decoration: underline;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+}
+@container (max-width: 460px) {
+  .reasons {
+    grid-template-columns: 1fr;
+    row-gap: 0;
+  }
+  .reasons dt:not(:first-child) {
+    margin-top: var(--space-2);
+  }
+}
