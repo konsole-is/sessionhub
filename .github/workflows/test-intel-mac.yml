@@ -9,7 +9,7 @@ permissions:
 jobs:
   smoke:
     # Rosetta can take longer to launch the CLI than the installed hook's five-second timeout.
-    runs-on: macos-15-intel
+    runs-on: macos-26-intel
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
