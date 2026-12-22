@@ -64,6 +64,7 @@ export function readShellState(stateFile: string): 'busy' | 'idle' | null {
     } catch {
       return null;
     }
+    if (text === 'mcp') return 'busy';
     if (text === 'busy' || text === 'idle') return text;
   }
   return null;

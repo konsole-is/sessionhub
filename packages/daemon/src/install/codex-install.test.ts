@@ -381,3 +381,58 @@ describe('a config.toml that Codex rewrote', () => {
     expect(readFileSync(config, 'utf8')).toBe(text);
   });
 });
+
+it('reserves a disabled HTTP entry for hosted launches and keeps separate tool approvals across updates', () => {
+  installCodex(home, cli);
+  const current = readFileSync(config, 'utf8');
+  expect(parse(current)).toMatchObject({
+    mcp_servers: { sessionhub_hosted: { enabled: false, url: 'http://127.0.0.1:0/mcp' } },
+  });
+  writeFileSync(
+    config,
+    current + '\n[mcp_servers.sessionhub_hosted.tools.read_status]\napproval_mode="approve"\n',
+  );
+  expect(installCodex(home, { command: 'new', args: [] }).mcp).toBe(true);
+  expect(parse(readFileSync(config, 'utf8'))).toMatchObject({
+    mcp_servers: { sessionhub_hosted: { tools: { read_status: { approval_mode: 'approve' } } } },
+  });
+  expect(uninstallCodex(home, cli).problem).toBeUndefined();
+  expect(parse(readFileSync(config, 'utf8'))).toEqual({});
+});
+
+it('preserves a conflicting hosted server and reports the conflict', () => {
+  const original = '[mcp_servers.sessionhub_hosted]\ncommand="other"\n';
+  writeFileSync(config, original);
+  expect(installCodex(home, cli).problem).toContain('sessionhub_hosted');
+  expect(readFileSync(config, 'utf8')).toBe(original);
+});
+
+it('upgrades a stdio installation on repair and carries its saved approvals into both transports', () => {
+  const env_vars = [
+    'SESSIONHUB_SESSION',
+    'SESSIONHUB_RUNTIME_DIR',
+    'SESSIONHUB_CONFIG_DIR',
+    'SESSIONHUB_STATE_DIR',
+    'XDG_RUNTIME_DIR',
+    'XDG_CONFIG_HOME',
+    'XDG_STATE_HOME',
+  ];
+  const tools = { name_session: { approval_mode: 'approve' } };
+  const original = stringify({
+    mcp_servers: {
+      sessionhub: { ...cli, args: [...cli.args, 'mcp'], tool_timeout_sec: 120, env_vars, tools },
+    },
+  });
+  installCodex(home, cli);
+  const manifest = join(home, '.agents/sessionhub.json');
+  const registry = JSON.parse(readFileSync(manifest, 'utf8'));
+  delete registry.homes[home].hosted;
+  writeFileSync(manifest, JSON.stringify(registry));
+  writeFileSync(config, original);
+  expect(codexStatus(home, cli).problem).toContain('Repair Codex');
+  expect(readFileSync(config, 'utf8')).toBe(original);
+  expect(installCodex(home, cli).mcp).toBe(true);
+  expect(parse(readFileSync(config, 'utf8'))).toMatchObject({
+    mcp_servers: { sessionhub: { tools }, sessionhub_hosted: { enabled: false, tools } },
+  });
+});
