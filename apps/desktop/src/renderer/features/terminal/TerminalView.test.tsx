@@ -5,6 +5,7 @@ import { createRef, useState, type Ref } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   defaultConfig,
+  REVIEW_QUESTION_NOTICE,
   type Artifact,
   type ArtifactRequest,
   type Overview,
@@ -700,6 +701,37 @@ describe('TerminalView side column', () => {
     expect(await screen.findByText('Retry?')).toBeVisible();
   });
 
+  it('opens Activity for a new question after an ordinary Git notice', async () => {
+    const { client } = setup(0, undefined, twoPhases);
+    await phasesRegion();
+    act(() => {
+      client.setQueryData(keys.overview('s1'), {
+        ...withPhases(twoPhases)['overview.get'](),
+        session: session({
+          state: 'needs_you',
+          attention: '1 thing waits for you in the Git tab',
+          attentionKind: 'review',
+        }),
+      });
+      client.setQueryData(keys.git('s1'), {
+        items: [prItem(7, { waiting: [waitingComment()] })],
+        hosts: [],
+        threads: [],
+      });
+    });
+    await sideTab(/Repositories/);
+    await userEvent.click(await sideTab(/Phases/));
+    act(() => visibleTextarea(agentRegion()).focus());
+    act(() => {
+      client.setQueryData(keys.git('s1'), {
+        items: [prItem(7, { waiting: [{ ...waitingComment(), question: 'Retry?' }] })],
+        hosts: [],
+        threads: [],
+      });
+    });
+    expect(await screen.findByText('Retry?')).toBeVisible();
+  });
+
   it('keeps the shell when a review arrives before its Git details and focus moves away', async () => {
     const { client } = setup(1, undefined, twoPhases);
     const [row] = await rows();
@@ -708,7 +740,11 @@ describe('TerminalView side column', () => {
     act(() => {
       client.setQueryData(keys.overview('s1'), {
         ...withPhases(twoPhases)['overview.get'](),
-        session: session({ state: 'needs_you', attention: 'Check Git', attentionKind: 'review' }),
+        session: session({
+          state: 'needs_you',
+          attention: REVIEW_QUESTION_NOTICE,
+          attentionKind: 'review',
+        }),
       });
     });
     expect(await within(await sideTab(/Activity/)).findByRole('img')).toBeVisible();
@@ -732,7 +768,11 @@ describe('TerminalView side column', () => {
     act(() => {
       client.setQueryData(keys.overview('s1'), {
         ...withPhases(twoPhases)['overview.get'](),
-        session: session({ state: 'needs_you', attention: 'Check Git', attentionKind: 'review' }),
+        session: session({
+          state: 'needs_you',
+          attention: REVIEW_QUESTION_NOTICE,
+          attentionKind: 'review',
+        }),
       });
       client.setQueryData(keys.git('s1'), {
         items: [prItem(7, { waiting: [{ ...waitingComment(), question: 'Retry?' }] })],

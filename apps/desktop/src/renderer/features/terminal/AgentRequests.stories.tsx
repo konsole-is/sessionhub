@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import {
   defaultConfig,
+  REVIEW_QUESTION_NOTICE,
   type Activity as Entry,
   type Phase,
   type Session,
@@ -164,7 +165,7 @@ function Preview({ scenario }: { scenario: Scenario }) {
           attentionKind: quick ? 'question' : 'review',
           attention: quick
             ? 'How many times should I retry a failed scan?'
-            : 'Review feedback in Git',
+            : REVIEW_QUESTION_NOTICE,
           attentionOptions: quick ? options : null,
         };
     const overview = {

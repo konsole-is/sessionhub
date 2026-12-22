@@ -1,5 +1,11 @@
 import { useState, type Ref } from 'react';
-import type { HostItem, Overview, Session, WaitingEntry } from '@sessionhub/protocol';
+import {
+  REVIEW_QUESTION_NOTICE,
+  type HostItem,
+  type Overview,
+  type Session,
+  type WaitingEntry,
+} from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
@@ -51,14 +57,15 @@ export function requestsFor(session: Session, items: HostItem[] = []): Prompt[] 
   }
   if (attention && (!review || !prompts.length)) {
     prompts.unshift({
-      id: review
-        ? 'review'
-        : JSON.stringify([session.attentionKind, attention, session.attentionOptions]),
+      id:
+        review && attention === REVIEW_QUESTION_NOTICE
+          ? 'review'
+          : JSON.stringify([session.attentionKind, attention, session.attentionOptions]),
       text: attention,
       at: session.updatedAt,
     });
   }
-  return prompts.sort((a, b) => b.at - a.at);
+  return prompts;
 }
 
 function Answers({ session, canAnswer }: { session: Session; canAnswer: boolean }) {
@@ -121,7 +128,7 @@ function Answers({ session, canAnswer }: { session: Session; canAnswer: boolean 
 
 export function AgentRequest({
   overview,
-  requests,
+  requests: prompts,
   gitItems,
   onOpenGit,
   onOpenFile,
@@ -135,6 +142,12 @@ export function AgentRequest({
   ref?: Ref<HTMLElement>;
 }) {
   const { session, artifactRequest: asked, artifacts } = overview;
+  const standalone = prompts.find((prompt) => !prompt.review);
+  const [observed, setObserved] = useState(standalone);
+  if (observed?.id !== standalone?.id) setObserved(standalone);
+  const requests = prompts
+    .map((prompt) => (observed?.id === prompt.id ? observed : prompt))
+    .sort((a, b) => b.at - a.at);
   const [expanded, setExpanded] = useState(false);
   const [focused, setFocused] = useState<string | null>(null);
   if (!expanded && focused && requests.slice(1).some(({ id }) => id === focused)) setExpanded(true);
@@ -161,7 +174,9 @@ export function AgentRequest({
               />
               Needs you{item && ' · ' + (item.kind === 'pr' ? 'PR' : 'Issue') + ' #' + item.number}
             </div>
-            {(review || session.attentionKind === 'question') && /https?:\/\//i.test(text) ? (
+            {id === 'review' && gitItems ? (
+              <p>The review question is no longer available.</p>
+            ) : (review || session.attentionKind === 'question') && /https?:\/\//i.test(text) ? (
               <Markdown text={text} />
             ) : (
               <p>{text}</p>

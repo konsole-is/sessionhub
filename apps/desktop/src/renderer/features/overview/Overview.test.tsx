@@ -4,7 +4,7 @@ import type { SideChoice } from '../terminal/side.ts';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Overview as OverviewData } from '@sessionhub/protocol';
+import { REVIEW_QUESTION_NOTICE, type Overview as OverviewData } from '@sessionhub/protocol';
 import { prItem, waitingComment } from '../../test/git.ts';
 import { keys } from '../../api/queries.ts';
 import { claimMove } from '../../keys/FocusZones.tsx';
@@ -93,8 +93,22 @@ describe('Overview', () => {
         }),
       'git.get': () => ({ items: [item], hosts: [], threads: [] }),
     });
-    renderWithQueries(<Overview sessionId="s1" onShowSession={vi.fn()} onOpenGit={vi.fn()} />);
+    const { client } = renderWithQueries(
+      <Overview sessionId="s1" onShowSession={vi.fn()} onOpenGit={vi.fn()} />,
+    );
     expect(await screen.findByRole('button', { name: 'Open comment' })).toBeVisible();
+    act(() => {
+      client.setQueryData<OverviewData>(
+        keys.overview('s1'),
+        (data) =>
+          data && {
+            ...data,
+            status: { summary: 'Renamed', phases: [], diagram: null, at: 30 },
+            session: { ...data.session, title: 'Renamed', updatedAt: 30 },
+          },
+      );
+    });
+    await screen.findByText('Renamed');
     expect(screen.queryByText('Continue?')).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: /1 more/ }));
     expect(screen.getByRole('button', { name: 'Yes' })).toBeVisible();
@@ -185,7 +199,11 @@ describe('Overview', () => {
     installBridge({
       'overview.get': () =>
         overview({
-          session: session({ state: 'needs_you', attention: 'Check Git', attentionKind: 'review' }),
+          session: session({
+            state: 'needs_you',
+            attention: REVIEW_QUESTION_NOTICE,
+            attentionKind: 'review',
+          }),
         }),
       'git.get': () => ({
         items: [prItem(8, { waiting: [waitingComment()] })],
@@ -197,6 +215,7 @@ describe('Overview', () => {
     expect(screen.queryByRole('button', { name: 'Open comment' })).toBeNull();
     await userEvent.setup().click(await screen.findByRole('button', { name: 'Open Git' }));
     expect(open).toHaveBeenCalledWith({});
+    expect(screen.getByText('The review question is no longer available.')).toBeVisible();
   });
 
   it('shows why an answer to a permission prompt failed', async () => {

@@ -1,5 +1,7 @@
 import type { HostReviewThread, ReviewPullRequest } from './model.ts';
 
+export const REVIEW_QUESTION_NOTICE = 'The session asks you about review feedback in the Git tab';
+
 /** The reference that starts each message of a review session, such as `[sessionhub review · o/r #7]`. */
 export function reviewReference(slug: string, number: number): string {
   return `[sessionhub review · ${slug} #${number}]`;

@@ -11,7 +11,7 @@ import type {
   Thread,
   WaitingEntry,
 } from '@sessionhub/protocol';
-import { isAutoFixNote, RpcError } from '@sessionhub/protocol';
+import { isAutoFixNote, REVIEW_QUESTION_NOTICE, RpcError } from '@sessionhub/protocol';
 import { remoteUrl, repoRoot, type FetchResult } from '../git/git.ts';
 import {
   HostUnavailableError,
@@ -54,8 +54,6 @@ interface BaseFetch {
 }
 
 const MINUTE = 60_000;
-
-const QUESTION_LOOK = 'The session asks you about review feedback in the Git tab';
 
 const waitingLook = (count: number) =>
   `${count} ${count === 1 ? 'thing waits' : 'things wait'} for you in the Git tab`;
@@ -899,7 +897,7 @@ export class ReviewService {
     const member = this.memberOf(key);
     if (!member) return;
     this.settle(member);
-    this.askOwner(member.ownerSessionId, QUESTION_LOOK);
+    this.askOwner(member.ownerSessionId, REVIEW_QUESTION_NOTICE);
   }
 
   /**
@@ -954,7 +952,7 @@ export class ReviewService {
     }
     const looks = new Map(failures);
     for (const [id, count] of counts) looks.set(id, waitingLook(count));
-    for (const id of asking) looks.set(id, QUESTION_LOOK);
+    for (const id of asking) looks.set(id, REVIEW_QUESTION_NOTICE);
     return looks;
   }
 
