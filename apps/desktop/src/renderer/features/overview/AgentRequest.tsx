@@ -1,4 +1,4 @@
-import { useMemo, useState, type Ref } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import {
   REVIEW_QUESTION_NOTICE,
   type HostItem,
@@ -167,8 +167,19 @@ export function AgentRequest({
   const [expanded, setExpanded] = useState(false);
   const [focused, setFocused] = useState<string | null>(null);
   if (!expanded && focused && requests.slice(1).some(({ id }) => id === focused)) setExpanded(true);
+  const gitAction = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (
+      focused &&
+      (focused === 'review' || focused.startsWith('review:')) &&
+      !requests.some(({ id }) => id === focused) &&
+      document.activeElement === document.body
+    )
+      gitAction.current?.focus();
+  }, [requests, focused]);
   const open = useArtifactOpener(true, session, onOpenFile);
   if (!requests.length && !asked) return null;
+  const visible = expanded ? requests : requests.slice(0, 1);
   const more = requests.length - 1;
   return (
     <section
@@ -178,7 +189,7 @@ export function AgentRequest({
       data-agent-request
       tabIndex={-1}
     >
-      {(expanded ? requests : requests.slice(0, 1)).map(({ id, text, review }) => {
+      {visible.map(({ id, text, review }, index) => {
         const item = review?.item;
         const git = !session.review && session.attentionKind === 'review';
         return (
@@ -200,6 +211,7 @@ export function AgentRequest({
             {review && onOpenGit ? (
               <div className={styles.actions}>
                 <Button
+                  ref={index === 0 ? gitAction : undefined}
                   size="sm"
                   variant="primary"
                   onClick={() => {
@@ -212,7 +224,7 @@ export function AgentRequest({
               </div>
             ) : git && onOpenGit ? (
               <div className={styles.actions}>
-                <Button size="sm" onClick={() => onOpenGit({})}>
+                <Button ref={gitAction} size="sm" onClick={() => onOpenGit({})}>
                   Open Git
                 </Button>
               </div>
@@ -238,7 +250,7 @@ export function AgentRequest({
             <Icon name="file" size={15} />
             Review requested
           </div>
-          {asked.note && !requests.some(({ text }) => text === asked.note) && <p>{asked.note}</p>}
+          {asked.note && !visible.some(({ text }) => text === asked.note) && <p>{asked.note}</p>}
           <div className={styles.actions}>
             {asked.artifactIds.map((id) => {
               const artifact = artifacts.find((a) => a.id === id);

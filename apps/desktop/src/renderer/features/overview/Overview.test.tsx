@@ -135,6 +135,65 @@ describe('Overview', () => {
     expect(screen.queryByText('Retry?')).toBeNull();
   });
 
+  it('keeps focus on the Git action when the question finishes loading', async () => {
+    installBridge({
+      'overview.get': () =>
+        overview({
+          session: session({
+            state: 'needs_you',
+            attentionKind: 'review',
+            attention: REVIEW_QUESTION_NOTICE,
+          }),
+        }),
+      'git.get': () => new Promise(() => {}),
+    });
+    const { client } = renderWithQueries(
+      <Overview sessionId="s1" onShowSession={vi.fn()} onOpenGit={vi.fn()} />,
+    );
+    const link = await screen.findByRole('button', { name: 'Open Git' });
+    act(() => link.focus());
+    act(() => {
+      client.setQueryData(keys.git('s1'), {
+        items: [prItem(7, { waiting: [{ ...waitingComment(), question: 'Retry?' }] })],
+        hosts: [],
+        threads: [],
+      });
+    });
+    expect(await screen.findByRole('button', { name: 'Open comment' })).toHaveFocus();
+  });
+
+  it('shows an artifact note even if it matches a collapsed question', async () => {
+    installBridge({
+      'overview.get': () =>
+        overview({
+          session: session({
+            state: 'needs_you',
+            attentionKind: 'question',
+            attention: 'Check the plan?',
+            updatedAt: 1,
+          }),
+          artifacts: [artifact({ id: 2, title: 'Plan' })],
+          artifactRequest: {
+            id: 1,
+            sessionId: 's1',
+            artifactIds: [2],
+            at: 1,
+            note: 'Check the plan?',
+          },
+        }),
+      'git.get': () => ({
+        items: [prItem(7, { waiting: [{ ...waitingComment(), question: 'Retry?', askedAt: 2 }] })],
+        hosts: [],
+        threads: [],
+      }),
+    });
+    renderWithQueries(<Overview sessionId="s1" onShowSession={vi.fn()} onOpenGit={vi.fn()} />);
+    const more = await screen.findByRole('button', { name: /1 more/ });
+    expect(screen.getByText('Check the plan?')).toBeVisible();
+    await userEvent.click(more);
+    expect(screen.getByText('Check the plan?')).toBeVisible();
+  });
+
   it('opens a link in a question without sending an answer', async () => {
     const { openUrl } = installBridge({
       'overview.get': () =>
