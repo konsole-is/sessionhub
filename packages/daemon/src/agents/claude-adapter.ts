@@ -441,15 +441,6 @@ export class ClaudeAdapter {
         if (!recorded) this.store.addOwnerMessage(session.id, text, event.at);
       }
     }
-    if (closing) {
-      this.store.updateSession(session.id, patch);
-      if (event.event === 'Stop')
-        this.collectReplies(this.store.getSession(session.id)!, event.agent);
-      if (event.event === 'PostToolUse') this.collectArtifacts(session, payload, 'closing');
-      this.notifier.changed('sessions');
-      overviewChanged(this.notifier, this.store, session.id);
-      return null;
-    }
     const boundary = turnBoundary || endsTurn;
     const boundaries = saved?.boundaries ?? [];
     if (boundary) boundaries.push([event.at, hookId]);
@@ -501,6 +492,20 @@ export class ClaudeAdapter {
       if (promptTurn) this.codexTurns.set(session.id, promptTurn);
       else this.codexTurns.delete(session.id);
     }
+    if (event.event === 'UserPromptSubmit') {
+      const commentId = payload.prompt ? commentIdOf(payload.prompt) : null;
+      this.turnComments.set(session.id, { commentId, at: event.at });
+    }
+    if (event.event === 'SessionEnd') this.turns?.forget(session.id);
+    if (closing) {
+      this.store.updateSession(session.id, patch);
+      if (event.event === 'Stop')
+        this.collectReplies(this.store.getSession(session.id)!, event.agent);
+      if (event.event === 'PostToolUse') this.collectArtifacts(session, payload, 'closing');
+      this.notifier.changed('sessions');
+      overviewChanged(this.notifier, this.store, session.id);
+      return null;
+    }
     const inbox = this.stale ? undefined : this.inboxOf(session, event, payload);
     // An event from the spool can only take an inbox away.
     if (inbox === null || (inbox && !spooled)) this.setInbox(session.id, inbox);
@@ -525,8 +530,6 @@ export class ClaudeAdapter {
         if (!this.stale) this.pendingTools.delete(session.id);
         this.setState(session, 'working');
         if (!spooled) void this.turns?.start(session.id, event.at);
-        const commentId = payload.prompt ? commentIdOf(payload.prompt) : null;
-        this.turnComments.set(session.id, { commentId, at: event.at });
         break;
       }
       case 'PreToolUse': {
@@ -659,7 +662,6 @@ export class ClaudeAdapter {
         this.setState(session, 'idle');
         break;
       case 'SessionEnd':
-        this.turns?.forget(session.id);
         if (session.state === 'archived' || this.stale || payload.reason === 'clear') break;
         // A hosted terminal does not outlive the daemon that ran it. So the earlier daemon
         // ended this agent when it stopped, and the session resumes.

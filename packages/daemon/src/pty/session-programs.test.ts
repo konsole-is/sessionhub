@@ -127,6 +127,22 @@ it('attempts termination even when a slow process scan takes the entire timeout'
   ]);
 });
 
+it('accepts a Unix exit during the last scan at the timeout', async () => {
+  Object.defineProperty(process, 'platform', { value: 'darwin' });
+  const self = { ...daemon, pgid: 1, tpgid: 1 };
+  const child = { ...launcher, pgid: 2, tpgid: 2 };
+  const read = vi.spyOn(processList, 'readProcesses');
+  for (let i = 0; i < 6; i++) read.mockResolvedValueOnce([self, child]);
+  read.mockResolvedValue([self]);
+  vi.spyOn(process, 'kill').mockReturnValue(true);
+  const stop = await trackSessionPrograms('own', [101], new Map());
+  vi.spyOn(performance, 'now')
+    .mockReturnValueOnce(0)
+    .mockReturnValueOnce(600)
+    .mockReturnValue(2100);
+  await stop();
+});
+
 it('retains the identity of an unmarked job missing from one snapshot', async () => {
   programs.push({ pid: 102, ppid: 101, started: '11' });
   const stop = await trackSessionPrograms('own', [101], new Map());

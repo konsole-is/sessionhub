@@ -120,7 +120,10 @@ export async function trackSessionPrograms(
       const starts = process.platform === 'win32' ? null : await programs(variable, known);
       const now = performance.now();
       start ??= now;
-      if (forced && now - start >= STOP_MS) break;
+      if (forced && now - start >= STOP_MS) {
+        if (starts?.size === 0 && !(await programs(variable, known)).size) return;
+        break;
+      }
       forced = process.platform === 'win32' || now - start >= GRACE_MS;
       for (const [pid, started] of current) {
         if (!starts) {
