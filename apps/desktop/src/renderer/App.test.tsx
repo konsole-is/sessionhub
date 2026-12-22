@@ -4220,7 +4220,39 @@ describe('App: starting a session', () => {
     expect(title).toHaveFocus();
   });
 
-  it.each(['t', '{Escape}'])(
+  it('keeps focus on another sidebar row when the animation finishes', async () => {
+    const { refresh } = startSetup(async () => session({ id: 's9', title: 'widgets-api' }));
+    await screen.findByRole('heading', { name: 'Add retries' });
+    await launch();
+    await refresh();
+    await screen.findByText('Session ready');
+    const row = screen.getByRole('button', { name: /Add retries/ });
+    act(() => row.focus());
+    await screen.findByRole('tab', { name: 'Terminal' }, { timeout: 2000 });
+    await agentTextarea();
+    expect(row).toHaveFocus();
+    await userEvent.setup().keyboard('{Enter}');
+    expect(await screen.findByRole('heading', { name: 'Add retries' })).toBeVisible();
+  });
+
+  it('focuses the terminal after closing a launcher opened during the finale', async () => {
+    const { refresh, request } = startSetup(async () =>
+      session({ id: 's9', title: 'widgets-api' }),
+    );
+    await screen.findByRole('heading', { name: 'Add retries' });
+    await launch();
+    await refresh();
+    await screen.findByText('Session ready');
+    const user = userEvent.setup();
+    fireEvent.keyDown(window, { key: ' ', code: 'Space', ctrlKey: true });
+    await screen.findByRole('dialog', { name: 'Open a repo' });
+    await agentTextarea();
+    expect(screen.getByRole('dialog')).toContainElement(document.activeElement as HTMLElement);
+    await user.keyboard('{Escape}');
+    await expectTerminal(request);
+  });
+
+  it.each(['t', '{Escape}', '{Control>}1{/Control}'])(
     'returns from another sidebar row to the ready terminal with %s',
     async (key) => {
       vi.mocked(Math.random).mockReturnValue(0);

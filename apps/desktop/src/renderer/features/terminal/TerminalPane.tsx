@@ -4,7 +4,7 @@ import { Terminal, type ILink, type ILinkHandler } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { bridge, request } from '../../api/bridge.ts';
-import { dialogOrInboxOpen } from '../../components/Dialog.tsx';
+import { afterDialogs, dialogOrInboxOpen } from '../../components/Dialog.tsx';
 import type { Zone } from '../../keys/focus-map.ts';
 import { useFocusZone } from '../../keys/FocusZones.tsx';
 import { platform } from '../../platform.ts';
@@ -31,7 +31,7 @@ export interface TerminalPaneProps {
   rightClick: 'paste' | 'menu';
   /** Changes when the app reconnects to the daemon, so the pane attaches again. */
   connectionEpoch: number;
-  /** Focuses the terminal on open or reattach unless a dialog, inbox or text field has focus. */
+  /** Focuses the terminal on open or reattach without interrupting typing or sidebar navigation. */
   autoFocus?: boolean;
   /** Keeps short conversations at the bottom, including Claude's full-screen view. */
   alignBottom?: 'claude' | 'codex';
@@ -414,10 +414,23 @@ export function TerminalPane({
     });
     observer.observe(element);
     fit.fit();
-    if (focusOnOpen.current && !dialogOrInboxOpen() && !isTextField(document.activeElement))
-      term.focus();
+    const active = document.activeElement;
+    let cancelFocus: (() => void) | undefined;
+    if (focusOnOpen.current) {
+      if (dialogOrInboxOpen()) {
+        cancelFocus = afterDialogs(() => {
+          if (focusOnOpen.current && document.activeElement === document.body) term.focus();
+        });
+      } else if (
+        !isTextField(active) &&
+        !active?.matches('[data-session-id]:not([aria-current])')
+      ) {
+        term.focus();
+      }
+    }
 
     return () => {
+      cancelFocus?.();
       disposed = true;
       stopJump();
       setTip(null);

@@ -401,6 +401,11 @@ export function App() {
   );
 
   useEffect(() => {
+    const openReadyTerminal = (id: string) => {
+      // Leave the sidebar so the terminal can take focus when it attaches.
+      zones.focusZone(pageZone);
+      setSelectedId(id);
+    };
     const onKeyDown = (event: KeyboardEvent) => {
       // A dialog takes the keyboard while it is open, and so does a shortcut being recorded.
       if (dialogOrInboxOpen()) return;
@@ -473,12 +478,16 @@ export function App() {
       }
       const target = event.target instanceof Element ? event.target : null;
       const key = action ? null : focusKey(input, shortcutMap);
-      const letterAction =
-        key &&
-        'letter' in key &&
-        (key.letter === 'letterTerminal' || target?.getAttribute('aria-current') === 'true');
+      const letter = key && 'letter' in key ? key.letter : null;
+      if (readyId && (action === 'tab1' || letter === 'letterTerminal')) {
+        event.preventDefault();
+        event.stopPropagation();
+        openReadyTerminal(readyId);
+        return;
+      }
+      const rowAction = letter && target?.getAttribute('aria-current') === 'true';
       // Session shortcuts need the header and its actions mounted before this event returns.
-      if (readyId && (action || letterAction)) flushSync(() => setSelectedId(readyId));
+      if (readyId && (action || rowAction)) flushSync(() => setSelectedId(readyId));
       const header = sessionActions.current;
       if (!action) {
         // The open More menu takes its own keys, its letters included.
@@ -575,7 +584,7 @@ export function App() {
         return;
       }
       if (readyId) {
-        setSelectedId(readyId);
+        openReadyTerminal(readyId);
         event.preventDefault();
       } else if (view === 'session' && goToZone(agentZone)) event.preventDefault();
     };
