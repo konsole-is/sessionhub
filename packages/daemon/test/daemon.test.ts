@@ -5131,6 +5131,32 @@ describe('daemon over its socket', () => {
       return settled;
     };
 
+    it('refuses a sibling launch when another session claims the workspace during cleanup', async () => {
+      const cleanup = await holdCleanup();
+      const created = sessionWorktree('claim0aa');
+      const owner = await daemon.sessions.create({ cwd: created.path });
+      daemon.store.updateSession(owner.id, { createdWorktree: created });
+      await daemon.sessions.stop(owner.id);
+      const caller = await daemon.sessions.create({ cwd: repo });
+      const start = daemon.sessions.create(
+        { cwd: created.path, warnIfWorktreeInUse: true },
+        'agent',
+        { siblingOf: caller.id },
+      );
+      const archived = daemon.sessions.archive(owner.id, 'archive');
+      try {
+        await cleanup.started();
+        expect(await settlesSoon(start)).toBe(false);
+        daemon.store.updateSession(caller.id, { workspaces: [created.path] });
+      } finally {
+        cleanup.release();
+      }
+      await archived;
+      await expect(start).rejects.toMatchObject({ code: 'worktree_in_use' });
+      const marker = join(repo, '.git/worktrees/claim0aa', MARKER_FILE);
+      expect(readFileSync(marker, 'utf8').trim()).toBe(owner.id);
+    });
+
     it('fails a workspace declaration that waited for a cleanup that removed the folder', async () => {
       const { created, other, archived, release } = await heldArchive('declare0', false);
       const declared = client.request('mcp.call', {

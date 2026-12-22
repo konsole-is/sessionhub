@@ -2,7 +2,7 @@ import { hookEnv } from '../worktrees/hooks.ts';
 import { randomUUID } from 'node:crypto';
 import { existsSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import type {
   Config,
   CreatedWorktree,
@@ -442,9 +442,10 @@ export class SessionService {
       // Only one start can claim a linked worktree, from the holder check through the marker write.
       return this.inAdmission(linked, async () => {
         const placed = await this.placeSession(id, folder, repo, agent, params, internal);
-        // From the last wait to the insert, nothing awaits, so a cleanup that starts later
-        // sees the new session.
-        await this.waitForCleanup(realPathOrSame(placed.cwd));
+        const marked = linked ? await sessionMarker(linked) : null;
+        const cwd = realPathOrSame(placed.cwd);
+        // A cleanup can leave the folder in use. Check holders and insert without yielding.
+        for (let wait = this.cleanupHolding(cwd); wait; wait = this.cleanupHolding(cwd)) await wait;
         const refusal = this.stopping
           ? new RpcError('sessionhub is stopping', 'unavailable')
           : parentId && (this.archiving.has(parentId) || this.get(parentId).state === 'archived')
@@ -460,6 +461,12 @@ export class SessionService {
             await rollBackSessionWorktree(realPath(repo!.main), placed.createdWorktree);
           throw error;
         }
+        const holders = linked ? this.liveHolders(linked, marked) : [];
+        if (params.warnIfWorktreeInUse && holders.length > 0)
+          throw new RpcError(
+            `${holders.map((holder) => `"${holder.title}"`).join(', ')} already works in ${linked}`,
+            'worktree_in_use',
+          );
         const inserted = this.insertNewSession(
           id,
           folder,
@@ -475,8 +482,7 @@ export class SessionService {
         if (params.projectId !== undefined) this.projects?.addSession(params.projectId, id);
         if (placed.createdWorktree) firstSnapshot = this.seeMainCheckout?.(inserted);
         releasePlace();
-        if (placed.markWorktree)
-          await writeSessionMarker(placed.markWorktree, id).catch(() => false);
+        if (linked && holders.length === 0) await writeSessionMarker(linked, id).catch(() => false);
         return inserted;
       });
     })();
@@ -1883,9 +1889,7 @@ export class SessionService {
    * The folder that a new session starts in, for the real path `folder` that it was started
    * in, and the lines for its activity log. In a main checkout whose repository starts
    * sessions in a session worktree, it creates one, unless `params.inMainCheckout` is set.
-   * Mark a free linked worktree only after insertion so a refused start leaves its owner
-   * intact. Throws `worktree_failed` when the creation fails, and `worktree_in_use` when
-   * `params.warnIfWorktreeInUse` is set and a live session works in the linked worktree.
+   * Throws `worktree_failed` when creation fails.
    * Unless `params.inMainCheckout` is set, an unreadable repository causes `worktree_failed`
    * for sibling launches and for repositories that start sessions in a worktree.
    */
@@ -1900,7 +1904,6 @@ export class SessionService {
     cwd: string;
     createdWorktree: CreatedWorktree | null;
     notes: string[];
-    markWorktree?: string;
   }> {
     const inPlace = { cwd: folder, createdWorktree: null, notes: [] };
     if (internal.alwaysWorktree && (!repo || repo.worktree))
@@ -1923,16 +1926,7 @@ export class SessionService {
         );
       return inPlace;
     }
-    if (repo.worktree) {
-      const worktree = realPath(repo.worktree);
-      const holders = await this.liveHolders(worktree);
-      if (params.warnIfWorktreeInUse === true && holders.length > 0)
-        throw new RpcError(
-          `${holders.map((holder) => `"${holder.title}"`).join(', ')} already works in ${worktree}`,
-          'worktree_in_use',
-        );
-      return holders.length === 0 ? { ...inPlace, markWorktree: worktree } : inPlace;
-    }
+    if (repo.worktree) return inPlace;
     if (params.inMainCheckout === true && !internal.alwaysWorktree) return inPlace;
     const mainCheckout = realPath(repo.main);
     const settings = resolveWorktreeSettings(this.config(), mainCheckout);
@@ -1971,18 +1965,11 @@ export class SessionService {
    * The live sessions that work in the linked worktree `worktree`, a real path: those whose
    * folder or a declared workspace is in it, and the session that its marker names.
    */
-  private async liveHolders(worktree: string): Promise<SessionRecord[]> {
-    const marked = await sessionMarker(worktree);
-    const inside = (path: string) => path === worktree || path.startsWith(worktree + sep);
-    return this.store
-      .listSessions()
-      .filter((session) => session.state !== 'ended' && session.state !== 'archived')
-      .filter(
-        (session) =>
-          session.id === marked ||
-          inside(session.cwd) ||
-          session.workspaces.some((workspace) => inside(realPathOrSame(workspace))),
-      );
+  private liveHolders(worktree: string, marked: string | null): SessionRecord[] {
+    return this.store.listSessions().filter((session) => {
+      if (session.state === 'archived' || session.state === 'ended') return false;
+      return session.id === marked || sessionUsesFolder(session, worktree);
+    });
   }
 
   /** Throws when a session cannot start a child session now. */
