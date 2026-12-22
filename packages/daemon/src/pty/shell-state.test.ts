@@ -63,11 +63,16 @@ describe.skipIf(process.platform === 'darwin')(
     });
 
     /** Starts a bash whose owner has the start file `bashrc`, and waits for its first prompt. */
-    async function start(bashrc = '', env: Record<string, string> = {}, cwd = newFolder()) {
+    async function start(
+      bashrc = '',
+      env: Record<string, string> = {},
+      cwd = newFolder(),
+      releaseFolder = false,
+    ) {
       const home = newFolder();
       writeFileSync(join(home, '.bashrc'), bashrc);
       const states = join(newFolder(), 'shells');
-      const { rcFile, stateFile } = shellStateFiles(states, 't');
+      const { rcFile, stateFile } = shellStateFiles(states, 't', releaseFolder);
       host = new TerminalHost();
       host.spawn({
         id: 't',
@@ -168,6 +173,25 @@ describe.skipIf(process.platform === 'darwin')(
       await vi.waitFor(() => expect(existsSync(join(cwd, 'found.txt'))).toBe(true), {
         timeout: 15_000,
       });
+    });
+
+    it('releases the checkout once, after the profile and first prompt hooks run there', async () => {
+      const cwd = newFolder("owner's project ");
+      writeFileSync(join(cwd, 'project.txt'), 'project');
+      const { host, states } = await start(
+        `[ -f project.txt ] && loaded=yes
+PROMPT_COMMAND=(true 'if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_READY=yes; fi')`,
+        {},
+        cwd,
+        true,
+      );
+      host.write('t', 'echo "$PROJECT_READY" > ready.txt\r');
+      await vi.waitFor(() =>
+        expect(readFileSync(join(states, 'ready.txt'), 'utf8').trim()).toBe('yes'),
+      );
+      host.write('t', `builtin cd -- "${slashed(cwd)}"\r`);
+      host.write('t', 'echo here > found.txt\r');
+      await vi.waitFor(() => expect(existsSync(join(cwd, 'found.txt'))).toBe(true));
     });
 
     it('removes its files when it ends', async () => {

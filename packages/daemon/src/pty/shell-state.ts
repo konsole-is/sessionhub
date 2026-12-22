@@ -12,13 +12,23 @@ export interface ShellStateFiles {
 
 const inBash = (path: string) => shellQuote(path.replaceAll('\\', '/'));
 
+const releaseAfterPrompt = (folder: string) => `__sessionhub_release() {
+  builtin cd -- ${inBash(folder)} || exit 1
+  PROMPT_COMMAND[-1]=__sessionhub_idle
+  __sessionhub_idle
+}
+PROMPT_COMMAND+=(__sessionhub_release)`;
+
 /**
  * The start file of a bash that reports its state. Windows does not tell which program of a
  * terminal runs in the foreground, so bash does: PS0 expands before each command, and
  * PROMPT_COMMAND runs before each prompt. The owner's own start files run first, as in a
  * window of Git Bash, and sessionhub does not change them.
  */
-const rcText = (stateFile: string) => `# sessionhub writes this file for each terminal.
+const rcText = (
+  stateFile: string,
+  releaseTo?: string,
+) => `# sessionhub writes this file for each terminal.
 CHERE_INVOKING=1
 [ -f /etc/profile ] && . /etc/profile
 if [ -f ~/.bash_profile ]; then . ~/.bash_profile
@@ -30,18 +40,24 @@ unset CHERE_INVOKING
 __sessionhub_state=${inBash(stateFile)}
 __sessionhub_idle() { local status=$?; printf idle >| "$__sessionhub_state"; return $status; }
 PS0='$(printf busy >| "$__sessionhub_state")'"\${PS0-}"
-PROMPT_COMMAND="__sessionhub_idle\${PROMPT_COMMAND:+; $PROMPT_COMMAND}"
+${releaseTo ? releaseAfterPrompt(releaseTo) : 'PROMPT_COMMAND="__sessionhub_idle${PROMPT_COMMAND:+; $PROMPT_COMMAND}"'}
 `;
 
-/** Makes the files of the terminal `terminalId` in the folder `dir`, which only the owner can open. */
-export function shellStateFiles(dir: string, terminalId: string): ShellStateFiles {
+/** With releaseFolder, Bash leaves the checkout for the private folder after the first prompt hooks. */
+export function shellStateFiles(
+  dir: string,
+  terminalId: string,
+  releaseFolder = false,
+): ShellStateFiles {
   makePrivateDir(dir);
   const files = {
     rcFile: join(dir, `${terminalId}.bashrc`),
     stateFile: join(dir, `${terminalId}.state`),
   };
   rmSync(files.stateFile, { force: true });
-  writeFileSync(files.rcFile, rcText(files.stateFile), { mode: 0o600 });
+  writeFileSync(files.rcFile, rcText(files.stateFile, releaseFolder ? dir : undefined), {
+    mode: 0o600,
+  });
   return files;
 }
 

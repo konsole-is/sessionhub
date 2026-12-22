@@ -30,6 +30,7 @@ import { geminiPreparer } from '../src/agents/gemini-trust.ts';
 import { messageRule } from '../src/agents/message-label.ts';
 import { PROJECT_LAUNCH_RULE } from '../src/agents/project-skill.ts';
 import { Daemon, FIRST_SNAPSHOT_WAIT_MS, type DaemonOptions } from '../src/daemon.ts';
+import * as gitCommands from '../src/git/git.ts';
 import { HostRegistry } from '../src/hosts/registry.ts';
 import type { TerminalHost } from '../src/pty/terminal-host.ts';
 import { ciDelivery } from '../src/review/ci-sender.ts';
@@ -37,6 +38,7 @@ import * as worktreeFiles from '../src/worktrees/copy-ignored-files.ts';
 import * as folderUse from '../src/worktrees/folders-in-use.ts';
 import { MARKER_FILE } from '../src/worktrees/hooks.ts';
 import { readMainCheckout } from '../src/worktrees/main-checkout-watch.ts';
+import * as sessionWorktrees from '../src/worktrees/session-worktree.ts';
 import { windowsProcesses } from '@sessionhub/protocol/windows';
 import { slashed, windowsLacks } from '../../../test/platform.ts';
 import { gitTestEnv } from '../src/worktrees/test-repo.ts';
@@ -5167,6 +5169,84 @@ describe('daemon over its socket', () => {
       return settled;
     };
 
+    it.each([true, false])(
+      'waits for enclosing cleanup before registering a nested destination (kept %s)',
+      async (kept) => {
+        const { created, other, archived, release } = await heldArchive('outer0aa', kept);
+        const path = join(created.path, 'new', 'checkout');
+        await setConfig({
+          worktrees: { startSessionsInWorktree: true, path, copyFiles: [], repositories: {} },
+        });
+        const ready = gate();
+        const create = sessionWorktrees.createSessionWorktree;
+        const spy = vi
+          .spyOn(sessionWorktrees, 'createSessionWorktree')
+          .mockImplementationOnce((options) =>
+            create({
+              ...options,
+              reservePath(destination) {
+                const reservation = options.reservePath!(destination);
+                ready.release();
+                return reservation;
+              },
+            }),
+          );
+        const start = Promise.allSettled([
+          daemon.sessions.create({ cwd: repo }, 'agent', { siblingOf: other.id }),
+        ]);
+        try {
+          await Promise.race([ready.held, start]);
+          expect(await settlesSoon(start)).toBe(false);
+          expect(existsSync(path)).toBe(false);
+        } finally {
+          spy.mockRestore();
+          release();
+        }
+        await archived;
+        if (kept)
+          expect(await start).toMatchObject([{ status: 'fulfilled', value: { cwd: path } }]);
+        else {
+          expect(await start).toMatchObject([
+            { status: 'rejected', reason: { code: 'worktree_failed' } },
+          ]);
+          expect(existsSync(created.path)).toBe(false);
+        }
+      },
+    );
+
+    it('keeps the enclosing checkout while a nested destination awaits registration', async () => {
+      const created = sessionWorktree('outer0bb');
+      const owner = await daemon.sessions.create({ cwd: created.path });
+      daemon.store.updateSession(owner.id, { createdWorktree: created });
+      const caller = await daemon.sessions.create({ cwd: repo });
+      const path = join(created.path, 'new', 'checkout');
+      await setConfig({
+        worktrees: { startSessionsInWorktree: true, path, copyFiles: [], repositories: {} },
+      });
+      const registration = gate();
+      const ready = gate();
+      const git = gitCommands.git;
+      const spy = vi.spyOn(gitCommands, 'git').mockImplementation(async (dir, args, ...rest) => {
+        if (args[0] === 'branch' && args[1] === '--no-track') {
+          ready.release();
+          await registration.held;
+        }
+        return git(dir, args, ...rest);
+      });
+      const start = daemon.sessions.create({ cwd: repo }, 'agent', { siblingOf: caller.id });
+      try {
+        await ready.held;
+        await daemon.sessions.archive(owner.id, 'archive');
+        expect(existsSync(join(created.path, '.git'))).toBe(true);
+        expect(branchExists(created.branch)).toBe(true);
+      } finally {
+        spy.mockRestore();
+        registration.release();
+        await start;
+      }
+      expect((await start).cwd).toBe(path);
+    });
+
     it('refuses a sibling launch when another session claims the workspace during cleanup', async () => {
       const cleanup = await holdCleanup();
       const created = sessionWorktree('claim0aa');
@@ -7127,15 +7207,12 @@ describe('daemon over its socket', () => {
       expect(existsSync(join(checkout, 'restore.go'))).toBe(true);
     });
 
-    const changeDuringShellStart = (change: () => void) => {
-      // On Windows a shell holds its working directory open.
-      if (process.platform === 'win32') {
-        const spawn = daemon.host.spawn.bind(daemon.host);
-        vi.spyOn(daemon.host, 'spawn').mockImplementationOnce((options) =>
-          spawn({ ...options, cwd: repo }),
-        );
-      }
-      vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async () => change());
+    const changeDuringShellStart = (change: () => unknown) => {
+      const wait = daemon.host.waitForOutput.bind(daemon.host);
+      vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async (id, timeout) => {
+        await wait(id, timeout);
+        await change();
+      });
     };
 
     it.each(['snapshot', 'shell'])(
@@ -7228,7 +7305,7 @@ describe('daemon over its socket', () => {
         .spyOn(folderUse, 'isHeldOpen')
         .mockImplementation((path) => locked && path === cwd);
       try {
-        vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async () => {
+        changeDuringShellStart(async () => {
           locked = true;
         });
         await expect(
@@ -7242,11 +7319,23 @@ describe('daemon over its socket', () => {
     });
 
     it.runIf(process.platform === 'win32')(
-      'enters the sibling checkout in Git Bash after checking handles',
+      'loads the Git Bash profile and prompt hooks in the sibling checkout before launching',
       async () => {
         const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
         const cwd = join(linkedWorktree(), "owner's files");
         mkdirSync(cwd);
+        writeFileSync(join(cwd, 'project.txt'), 'project');
+        writeFileSync(
+          join(home, '.bash_profile'),
+          `[ -f project.txt ] && loaded=yes
+PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_READY=yes; fi'
+`,
+        );
+        await setConfig({
+          agents: {
+            fake: { command: `test "$PROJECT_READY" = yes && ${fakeAgentCommand}`, resume: null },
+          },
+        });
         const sibling = await daemon.sessions.create({ cwd }, 'agent', { siblingOf: caller.id });
         const [terminal] = daemon.sessions.terminals(sibling.id);
         await waitFor(() => daemon.host.buffer(terminal!.id).includes('fake agent ready'));
@@ -7261,7 +7350,7 @@ describe('daemon over its socket', () => {
       const ended = await daemon.sessions.create({ cwd });
       await daemon.sessions.stop(ended.id);
       let reopen: PromiseSettledResult<unknown> | undefined;
-      vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async () => {
+      changeDuringShellStart(async () => {
         [reopen] = await Promise.allSettled([daemon.sessions.reopen(ended.id)]);
       });
       const sibling = await daemon.sessions.create({ cwd }, 'agent', { siblingOf: caller.id });
@@ -7308,7 +7397,7 @@ describe('daemon over its socket', () => {
           queued = Promise.allSettled([share()]);
           return [];
         });
-        vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async () => {
+        changeDuringShellStart(async () => {
           await queued;
         });
         const sibling = await daemon.sessions.create({ cwd }, 'agent', { siblingOf: caller.id });
@@ -7335,7 +7424,7 @@ describe('daemon over its socket', () => {
       await daemon.sessions.stop(ended.id);
       const before = daemon.sessions.terminals(ended.id);
       let attempts: PromiseSettledResult<unknown>[] = [];
-      vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async () => {
+      changeDuringShellStart(async () => {
         attempts = await Promise.allSettled([
           daemon.sessions.openShell(ended.id),
           daemon.sessions.openExternal(ended.id),
@@ -7362,7 +7451,7 @@ describe('daemon over its socket', () => {
       const marker = join(repo, '.git/worktrees/repo-wt', MARKER_FILE);
       writeFileSync(marker, 'previous-owner\n');
       const writes = vi.spyOn(daemon.host, 'write');
-      vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async () => {
+      changeDuringShellStart(async () => {
         await daemon.projects.removeSession(parent.id);
       });
       await expect(
@@ -7430,7 +7519,7 @@ describe('daemon over its socket', () => {
         const parent = await daemon.sessions.create({ cwd: repo, projectId: project.id });
         const caller = await daemon.sessions.create({ cwd: repo, parentId: parent.id });
         const writes = vi.spyOn(daemon.host, 'write');
-        vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async () => {
+        changeDuringShellStart(async () => {
           const sibling = daemon.store
             .listSessions()
             .find((s) => s.id !== caller.id && s.id !== parent.id)!;
@@ -7463,7 +7552,7 @@ describe('daemon over its socket', () => {
         const writes = vi.spyOn(daemon.host, 'write');
         if (stage === 'shell') {
           release();
-          vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async () => {
+          changeDuringShellStart(async () => {
             folders.push(linkedCheckout());
           });
         }
@@ -7579,7 +7668,7 @@ describe('daemon over its socket', () => {
         };
         if (stage !== 'snapshot') {
           release();
-          vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(tryDeclare);
+          changeDuringShellStart(tryDeclare);
         }
         const start = daemon.sessions.create({ cwd: existing ?? repo }, 'agent', {
           siblingOf: caller.id,

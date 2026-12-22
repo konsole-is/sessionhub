@@ -1,7 +1,7 @@
 import { cpSync, lstatSync, mkdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { git, ignoredFiles, ignoredIn } from '../git/git.ts';
+import { git, ignoredFiles, ignoredIn, tryGit } from '../git/git.ts';
 import { isWithin, pathFromGit, realPath } from '../fs/folders.ts';
 
 /** Splits a git pattern into its folder segments, without a leading or a trailing "/". */
@@ -102,6 +102,9 @@ async function configInputs(root: string): Promise<Set<string>> {
       ? [resolve(root, process.env.GIT_CONFIG_GLOBAL)]
       : [join(home, '.gitconfig'), join(xdg, 'config')],
   );
+  const system =
+    process.env.GIT_CONFIG_SYSTEM ?? (await tryGit(root, ['var', 'GIT_CONFIG_SYSTEM']));
+  if (system) files.add(resolve(root, pathFromGit(system)));
   const entries = async (...args: string[]) => {
     const config = await git(root, ['config', '--includes', '--show-origin', '-z', ...args]);
     const fields = config.split('\0');
@@ -166,7 +169,10 @@ async function ignoreInputs(root: string, paths: string[]): Promise<string[]> {
 function stamp(file: string) {
   const link = lstatSync(file, { bigint: true, throwIfNoEntry: false });
   if (!link) return undefined;
-  const info = link.isSymbolicLink() ? statSync(file, { bigint: true }) : link;
+  const info = link.isSymbolicLink()
+    ? statSync(file, { bigint: true, throwIfNoEntry: false })
+    : link;
+  if (!info) return `${link.dev}:${link.ino}:${link.ctimeNs}:missing`;
   return `${link.dev}:${link.ino}:${link.ctimeNs}:${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
 }
 

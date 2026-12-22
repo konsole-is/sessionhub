@@ -9,7 +9,7 @@ import {
   writeFileSync,
   writeSync,
 } from 'node:fs';
-import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path';
 import {
   RpcError,
   sessionWorktreePath,
@@ -40,7 +40,7 @@ export interface SessionWorktreeOptions {
   /** The agent configuration folder of the session, or null for the agent's default. */
   configDir: string | null;
   /** Reserves the destination for session admission before Git makes it visible. */
-  reservePath?: (path: string) => void;
+  reservePath?: (path: string) => void | Promise<void>;
   /** Return false to keep a checkout that another session or process has claimed. */
   canRollBack?: (path: string) => Promise<boolean>;
   /** Leave the copy to the caller until it has checked the destination. */
@@ -114,9 +114,9 @@ export async function createSessionWorktree(
       : await resolveSessionBase(mainCheckout, options.fetchTimeoutMs ?? FETCH_TIMEOUT_MS);
     signal?.throwIfAborted();
     made = await inTurn(mainCheckout, async () => {
-      const { path, branch, key } = await freeName(sessionId, mainCheckout, settings.path);
+      const { path, branch } = await freeName(sessionId, mainCheckout, settings.path);
       try {
-        options.reservePath?.(path);
+        await options.reservePath?.(path);
         return await addWorktree(
           mainCheckout,
           { path, branch, baseCommit: base.commit },
@@ -124,7 +124,7 @@ export async function createSessionWorktree(
           options.canRollBack,
         );
       } finally {
-        reservedFolders.delete(key);
+        reservedFolders.delete(path);
       }
     });
     signal?.throwIfAborted();
@@ -349,13 +349,13 @@ async function resolveSessionBase(mainCheckout: string, timeoutMs: number): Prom
 /**
  * The folder and the branch of the session worktree, with the shortest id from 8
  * characters up for which neither exists and no other creation reserved the folder.
- * Reserves the folder under `key`: the caller releases it when its add ends.
+ * The caller releases the reservation on the returned path when its add ends.
  */
 async function freeName(
   sessionId: string,
   mainCheckout: string,
   template: string,
-): Promise<{ path: string; branch: string; key: string }> {
+): Promise<{ path: string; branch: string }> {
   for (let length = 8; length <= shortId(sessionId, Infinity).length; length++) {
     const id = shortId(sessionId, length);
     const path = normalize(expandHome(sessionWorktreePath(template, mainCheckout, id)));
@@ -373,7 +373,7 @@ async function freeName(
     const key = folderKey(path);
     if (!occupied(path) && branchTaken === null && !reservedFolders.has(key)) {
       reservedFolders.add(key);
-      return { path, branch, key };
+      return { path: key, branch };
     }
   }
   throw new Error('every folder or branch name for the session is taken: check the path template');
@@ -381,11 +381,10 @@ async function freeName(
 
 /** One key for the paths that name one folder, through symlinks in its parent too. */
 function folderKey(path: string): string {
-  try {
-    return join(realPath(dirname(path)), basename(path));
-  } catch {
-    return resolve(path);
-  }
+  let parent = dirname(path);
+  while (dirname(parent) !== parent && !lstatSync(parent, { throwIfNoEntry: false }))
+    parent = dirname(parent);
+  return join(realPath(parent), relative(parent, path));
 }
 
 /** The folder of the worktree at the place of the start folder, or its root. */

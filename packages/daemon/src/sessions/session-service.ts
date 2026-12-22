@@ -48,7 +48,7 @@ import {
 } from '../pty/background-commands.ts';
 import type { ProjectService } from '../projects/project-service.ts';
 import { findGitBash } from '../pty/git-bash.ts';
-import { excludePrompt, shellStateFiles } from '../pty/shell-state.ts';
+import { excludePrompt, readShellState, shellStateFiles } from '../pty/shell-state.ts';
 import type { SpawnOptions, TerminalHost } from '../pty/terminal-host.ts';
 import type { SessionRecord, Store, TerminalRecord } from '../store/store.ts';
 import { childEnv, spawnDetached } from './child-process.ts';
@@ -1068,7 +1068,10 @@ export class SessionService {
     archived: string[],
     unchanged?: () => boolean,
   ): Promise<void> {
-    const reserved = () => [...this.reserved.keys()].some((dir) => isWithin(folder, dir));
+    const reserved = () =>
+      [...this.reserved.keys(), ...this.creatingWorktrees.values()].some((dir) =>
+        isWithin(folder, dir),
+      );
     // An editor can start and end its reservation while the process scan runs, and the
     // scan can miss the editor, so a reservation at either moment counts.
     const reservedBefore = reserved();
@@ -2177,7 +2180,20 @@ export class SessionService {
     if (!settings.startSessionsInWorktree && !internal.alwaysWorktree) return inPlace;
     const configDir = this.codexHome(agent);
     const made = await createSessionWorktree({
-      reservePath: (path) => this.creatingWorktrees.set(sessionId, path),
+      reservePath: async (path) => {
+        for (;;) {
+          const enclosing = [...this.cleaning].find(([folder]) => isWithin(folder, path));
+          if (!enclosing) break;
+          const [folder, done] = enclosing;
+          const unchanged = captureFolder(folder);
+          await done;
+          if (!unchanged())
+            throw new Error(`The enclosing worktree at ${folder} changed during cleanup`);
+        }
+        this.stopSignal.signal.throwIfAborted();
+        this.rejectReservedWorktree(path);
+        this.creatingWorktrees.set(sessionId, path);
+      },
       deferCopy: !!internal.siblingOf,
       canRollBack: (path) => this.canRollBack(path, sessionId),
       ...(internal.worktreeAt ? { startAt: internal.worktreeAt } : {}),
@@ -2476,10 +2492,13 @@ export class SessionService {
   }
 
   /** How to start the owner's shell in the terminal `terminalId`: on Windows, Git Bash. */
-  private shellCommand(terminalId: string): Pick<SpawnOptions, 'shell' | 'args' | 'stateFile'> {
+  private shellCommand(
+    terminalId: string,
+    releaseFolder = false,
+  ): Pick<SpawnOptions, 'shell' | 'args' | 'stateFile'> {
     if (process.platform !== 'win32') return { shell: this.ownShell(), args: ['-i'] };
     const shell = findGitBash(this.env);
-    const { rcFile, stateFile } = shellStateFiles(this.shellStateDir, terminalId);
+    const { rcFile, stateFile } = shellStateFiles(this.shellStateDir, terminalId, releaseFolder);
     return { shell, args: ['--rcfile', rcFile.replaceAll('\\', '/'), '-i'], stateFile };
   }
 
@@ -2561,7 +2580,11 @@ export class SessionService {
     mayStart: () => boolean,
     trust?: SessionWorktree['trust'],
   ): Promise<boolean> {
-    const shell = this.shellCommand(record.id);
+    const sibling = this.startingSiblings.get(record.sessionId);
+    // On Windows a shell locks its current folder, masking other locks during the final probe.
+    const enterAfterCheck = process.platform === 'win32' && !!sibling?.worktrees.length;
+    if (enterAfterCheck && sibling.worktrees.some(({ path }) => isHeldOpen(path))) return false;
+    const shell = this.shellCommand(record.id, enterAfterCheck);
     this.store.insertTerminal(record);
     this.launches.set(record.id, {
       command,
@@ -2570,18 +2593,17 @@ export class SessionService {
     });
     const history = terminalHistoryOf(command);
     if (history) this.histories.set(record.id, history);
-    const sibling = this.startingSiblings.get(record.sessionId);
-    // On Windows a shell locks its current folder, masking other locks during the final probe.
-    const enterAfterCheck = process.platform === 'win32' && sibling?.worktrees.length;
     this.host.spawn({
       id: record.id,
       ...shell,
-      cwd: enterAfterCheck ? this.shellStateDir : record.cwd,
+      cwd: record.cwd,
       env: { ...this.terminalEnv(record.sessionId), ...extraEnv },
     });
     // Typing the command into the user's own shell applies the shell profile,
     // direnv and shell functions that choose the agent's configuration.
-    await this.host.waitForOutput(record.id, 3000);
+    await this.host.waitForOutput(record.id, enterAfterCheck ? 20_000 : 3000);
+    if (enterAfterCheck && (!shell.stateFile || readShellState(shell.stateFile) !== 'idle'))
+      return false;
     // Keep exec in a foreground job so that the terminal can still tell it from an idle shell.
     const { foreground } = codexCommand(command, basename(shell.shell));
     if (foreground) {

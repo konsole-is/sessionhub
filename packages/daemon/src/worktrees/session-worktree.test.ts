@@ -897,7 +897,9 @@ describe('rollBackSessionWorktree', () => {
     const base = repo.git(repo.dir, 'rev-parse', 'HEAD');
     await expect(
       create(repo, {
-        reservePath: () => repo.git(repo.dir, 'branch', branch, base),
+        reservePath: () => {
+          repo.git(repo.dir, 'branch', branch, base);
+        },
       }),
     ).rejects.toEqual(failsWith('worktree_failed'));
     expect(repo.git(repo.dir, 'rev-parse', branch)).toBe(base);
@@ -1013,6 +1015,58 @@ describe('rollBackSessionWorktree', () => {
 });
 
 describe('prepareIgnoredFiles', () => {
+  it.each(['missing', 'empty'])(
+    'checks an initially %s system config before copying',
+    async (initial) => {
+      const repo = testRepo();
+      const config = join(repo.home, 'system');
+      if (initial === 'empty') writeFileSync(config, '');
+      const excludes = join(repo.home, 'git', 'ignore');
+      mkdirSync(dirname(excludes));
+      writeFileSync(excludes, '.env\n');
+      writeFileSync(join(repo.dir, '.env'), 'LOCAL=1\n');
+      vi.stubEnv('GIT_CONFIG_NOSYSTEM', '0');
+      vi.stubEnv('GIT_CONFIG_SYSTEM', config);
+      vi.stubEnv('GIT_CONFIG_GLOBAL', join(repo.home, 'global'));
+      vi.stubEnv('XDG_CONFIG_HOME', repo.home);
+      try {
+        const made = await create(repo, { deferCopy: true });
+        const selection = await made.checkDestination!();
+        expect(selection.hasFiles).toBe(true);
+        writeFileSync(config, `[core]\n excludesFile = ${slashed(join(repo.home, 'other'))}\n`);
+        expect(() => selection.copy()).toThrow(/ignore rules/);
+        expect(existsSync(join(made.created.path, '.env'))).toBe(false);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
+  it.each(['include', 'excludesFile'])(
+    'permits a dangling %s until the target appears',
+    async (kind) => {
+      const repo = testRepo();
+      commit(repo, { '.gitignore': '.env\n' });
+      writeFileSync(join(repo.dir, '.env'), 'LOCAL=1\n');
+      const target = join(repo.home, 'missing');
+      const link = join(repo.home, 'link');
+      symlinkSync(target, link, 'file');
+      repo.git(
+        repo.dir,
+        'config',
+        kind === 'include' ? 'include.path' : 'core.excludesFile',
+        slashed(link),
+      );
+      const made = await create(repo, { deferCopy: true });
+      const selection = await made.checkDestination!();
+      expect(selection.hasFiles).toBe(true);
+      writeFileSync(target, '# new rules\n');
+      expect(() => selection.copy()).toThrow(/ignore rules/);
+      expect(existsSync(join(made.created.path, '.env'))).toBe(false);
+      expect((await made.checkDestination!()).copy()).toEqual(['.env']);
+    },
+  );
+
   it.each(['global', 'default', 'included', 'empty include', 'symlink'])(
     'refuses a deferred copy when the %s ignore source changes',
     async (source) => {
