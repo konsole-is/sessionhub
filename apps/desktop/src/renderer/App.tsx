@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import type { Project, Session } from '@sessionhub/protocol';
 import type { NoticeSource } from '../shared/bridge.ts';
 import { bridge, request } from './api/bridge.ts';
@@ -183,11 +184,12 @@ export function App() {
   }
   // The session whose prompt bar is open. Another session shows its bar closed.
   const [promptsFor, setPromptsFor] = useState<string | null>(null);
-  const selected = selectedStart
-    ? null
-    : (sessions.find((session) => session.id === selectedId) ??
-      sessions.find((session) => session.id === rows[0]) ??
-      null);
+  const selected =
+    selectedStart && !readyId
+      ? null
+      : (sessions.find((session) => session.id === selection) ??
+        sessions.find((session) => session.id === rows[0]) ??
+        null);
   // A bar that a switch to another session unmounted stays closed when the session shows again.
   const [shownSession, setShownSession] = useState(selected?.id ?? null);
   if ((selected?.id ?? null) !== shownSession) {
@@ -199,7 +201,7 @@ export function App() {
         .length
     : 0;
   const runningBelow = selected ? liveBelow(sessions, selected.id) : 0;
-  const currentId = readyId ?? selected?.id ?? null;
+  const currentId = selected?.id ?? null;
 
   const {
     reader,
@@ -235,7 +237,7 @@ export function App() {
   }, [selection]);
 
   // The main process shows no notification about this session while the window has the focus.
-  const shownId = view === 'session' ? (selected?.id ?? null) : null;
+  const shownId = view === 'session' && !selectedStart ? currentId : null;
   useEffect(() => bridge().alerts.setShownSession(shownId), [shownId]);
   // A clicked notification opens its entry once: the owner who leaves the Git tab or the
   // session and comes back sees the tab as they left it.
@@ -432,7 +434,10 @@ export function App() {
         event.stopPropagation();
         if (view !== 'session' || !selected) return;
         // The overlay shows on the agent terminal.
-        if (talk({ kind: 'keydown', repeat: event.repeat }, selected.id)) setTab('terminal');
+        if (talk({ kind: 'keydown', repeat: event.repeat }, selected.id)) {
+          if (readyId) setSelectedId(readyId);
+          setTab('terminal');
+        }
         return;
       }
       const action = appShortcut(input, shortcutMap);
@@ -466,12 +471,15 @@ export function App() {
         setTab(previous.tab);
         return;
       }
+      const target = event.target instanceof Element ? event.target : null;
+      const key = action ? null : focusKey(input, shortcutMap);
+      const rowAction = key && 'letter' in key && target?.getAttribute('aria-current') === 'true';
+      // Session shortcuts need the header and its actions mounted before this event returns.
+      if (readyId && (action || rowAction)) flushSync(() => setSelectedId(readyId));
       const header = sessionActions.current;
       if (!action) {
-        const target = event.target instanceof Element ? event.target : null;
         // The open More menu takes its own keys, its letters included.
         if (!target || target.closest('[role="menu"]')) return;
-        const key = focusKey(input, shortcutMap);
         if (!key) return;
         if ('move' in key) {
           if (!key.plain && !input.inTerminal && selectionAt(target)) return;
@@ -582,6 +590,7 @@ export function App() {
     select,
     order,
     currentId,
+    readyId,
     selected,
     openShell,
     shortcutMap,
@@ -695,9 +704,7 @@ export function App() {
               <StartingView
                 key={selectedStart.key}
                 start={selectedStart}
-                animationsEnabled={
-                  !config.isPending && config.data?.sessionLoadingAnimations !== false
-                }
+                animationsEnabled={config.data?.sessionLoadingAnimations === true}
                 readyId={readyId}
                 onOpen={setSelectedId}
                 onRetry={() => starts.retry(selectedStart.key)}

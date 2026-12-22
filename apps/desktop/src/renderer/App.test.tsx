@@ -4091,6 +4091,7 @@ describe('App: starting a session', () => {
       'sessions.list': () => [...listed],
       'overview.get': ({ sessionId }) =>
         overviewOf({ session: listed.find((item) => item.id === sessionId)! }),
+      'sessions.stop': () => null,
       'launcher.search': () => folders,
       'sessions.create': async (params) => {
         const made = await create(params);
@@ -4165,6 +4166,30 @@ describe('App: starting a session', () => {
     },
   );
 
+  it('stops the ready session when Alt+S interrupts the finale', async () => {
+    const { refresh, request } = startSetup(async () =>
+      session({ id: 's9', title: 'widgets-api' }),
+    );
+    await screen.findByRole('heading', { name: 'Add retries' });
+    await launch();
+    await refresh();
+    await screen.findByText('Session ready');
+    press({ code: 'KeyS', key: 's', altKey: true });
+    expect(request).toHaveBeenCalledWith('sessions.stop', { sessionId: 's9' });
+    expect(screen.queryByText('Session ready')).not.toBeInTheDocument();
+  });
+
+  it('renames the ready session from its focused sidebar row during the finale', async () => {
+    const { refresh } = startSetup(async () => session({ id: 's9', title: 'widgets-api' }));
+    await screen.findByRole('heading', { name: 'Add retries' });
+    await launch();
+    await refresh();
+    await screen.findByText('Session ready');
+    act(() => screen.getByRole('button', { name: /widgets-api/, current: true }).focus());
+    press({ code: 'KeyR', key: 'r' });
+    expect(screen.getByRole('textbox', { name: 'Session title' })).toHaveFocus();
+  });
+
   it('opens and focuses Overview when its shortcut interrupts the finale', async () => {
     const { refresh } = startSetup(async () => session({ id: 's9', title: 'widgets-api' }));
     await screen.findByRole('heading', { name: 'Add retries' });
@@ -4212,6 +4237,19 @@ describe('App: starting a session', () => {
     await screen.findByRole('tab', { name: 'Terminal' }, { timeout: 6500 });
     expect(screen.queryByRole('img', { name: /Sessionhub.*USB/i })).not.toBeInTheDocument();
   }, 8000);
+
+  it('skips animation when an older daemon cannot save the preference', async () => {
+    const config = defaultConfig();
+    Reflect.deleteProperty(config, 'sessionLoadingAnimations');
+    const { refresh } = startSetup(async () => session({ id: 's9', title: 'widgets-api' }), config);
+    await screen.findByRole('heading', { name: 'Add retries' });
+    await launch();
+    const status = within(screen.getByRole('main')).getByRole('status');
+    expect(status.querySelector('canvas')).toBeNull();
+    await refresh();
+    await waitFor(() => expect(status).not.toBeInTheDocument(), { timeout: 700 });
+    expect(screen.getByRole('tab', { name: 'Terminal' })).toBeInTheDocument();
+  });
 
   it.each([0, 0.5])('skips all loading animations when disabled for a roll of %s', async (roll) => {
     vi.mocked(Math.random).mockReturnValue(roll);
