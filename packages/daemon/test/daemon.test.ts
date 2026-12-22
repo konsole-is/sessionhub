@@ -1022,6 +1022,7 @@ describe('daemon over its socket', () => {
         tool: 'add_artifact',
         args: { kind: 'pr', title: 'PR', url: 'https://github.com/acme/widgets/pull/9' },
       });
+      expect(daemon.sessions.get(session.id).done?.summary).toBe('Done.');
     } finally {
       release.resolve();
       await stop;
@@ -2377,7 +2378,7 @@ describe('daemon over its socket', () => {
       agents: { claude: { command: fakeAgentCommand, resume: null } },
     });
     const { session } = await startSession();
-    daemon.store.updateSession(session.id, { agentSessionId: 'claude-id', state: 'idle' });
+    daemon.store.updateSession(session.id, { state: 'idle' });
     const shell = await daemon.sessions.openShell(session.id);
     const wait = daemon.host.waitForExit.bind(daemon.host);
     let release!: () => void;
@@ -2393,8 +2394,13 @@ describe('daemon over its socket', () => {
     const stop = daemon.sessions.stop(session.id);
     try {
       await waitFor(() => closing && daemon.sessions.agentShellPid(session.id) === null);
+      await client.request(
+        'hooks.event',
+        hookEvent('SessionStart', { session_id: 'new-id' }, { sessionEnv: session.id }),
+      );
+      expect(daemon.sessions.get(session.id).agentSessionId).toBe('new-id');
       await client.request('hooks.event', hookEvent('SessionEnd', {}, { sessionEnv: session.id }));
-      await client.request('hooks.event', hookEvent('SessionEnd', { session_id: 'claude-id' }));
+      await client.request('hooks.event', hookEvent('SessionEnd', { session_id: 'new-id' }));
       expect(daemon.sessions.get(session.id).state).not.toBe('ended');
       await expect(daemon.sessions.openShell(session.id)).rejects.toMatchObject({
         code: 'invalid',
@@ -2417,12 +2423,8 @@ describe('daemon over its socket', () => {
     const file = join(repo, 'job.pid');
     await waitFor(() => existsSync(file) && readFileSync(file, 'utf8').trim() !== '');
     const pid = Number(readFileSync(file, 'utf8'));
-    try {
-      await daemon.sessions.stop(session.id);
-      await expectStopped(pid);
-    } finally {
-      if (isAlive(pid)) process.kill(pid, 'SIGKILL');
-    }
+    await daemon.sessions.stop(session.id);
+    await expectStopped(pid);
   });
 
   it.skipIf(process.platform === 'win32')(
@@ -2464,7 +2466,6 @@ describe('daemon over its socket', () => {
         await expectStopped(pid);
       } finally {
         signal.mockRestore();
-        if (isAlive(pid)) kill(pid, 'SIGKILL');
       }
     },
   );
@@ -2480,7 +2481,7 @@ describe('daemon over its socket', () => {
       setTimeout(() => process.exit(), 30000);
       const server = require('node:net').createServer();
       server.listen(0, '127.0.0.1', () => {
-        require('node:fs').writeFileSync(process.argv[2], JSON.stringify({pid: process.pid, port: server.address().port}));
+        require('node:fs').writeFileSync(process.argv[2], String(server.address().port));
       });
     `,
       );
@@ -2493,7 +2494,6 @@ describe('daemon over its socket', () => {
       child.unref();
     `,
       );
-      const servers: number[] = [];
       async function launch(id: string, name: string, agent = false) {
         if (!agent) {
           const shell = await daemon.sessions.openShell(id);
@@ -2502,14 +2502,12 @@ describe('daemon over its socket', () => {
         await waitFor(
           () => (agent || existsSync(join(repo, name + '.done'))) && existsSync(join(repo, name)),
         );
-        const server: { pid: number; port: number } = JSON.parse(
-          readFileSync(join(repo, name), 'utf8'),
-        );
-        servers.push(server.pid);
-        return server;
+        const file = join(repo, name);
+        await waitFor(() => readFileSync(file, 'utf8').trim() !== '');
+        return Number(readFileSync(file, 'utf8'));
       }
+      const second = await startSession();
       try {
-        const second = await startSession();
         const other = await launch(second.session.id, 'other');
         if (source === 'agent') {
           await setConfig({
@@ -2524,17 +2522,17 @@ describe('daemon over its socket', () => {
         const probe = createServer();
         await new Promise<void>((resolve, reject) => {
           probe.once('error', reject);
-          probe.listen(own.port, '127.0.0.1', () => probe.close(() => resolve()));
+          probe.listen(own, '127.0.0.1', () => probe.close(() => resolve()));
         });
         await new Promise<void>((resolve, reject) => {
-          const socket = connect(other.port, '127.0.0.1', () => {
+          const socket = connect(other, '127.0.0.1', () => {
             socket.destroy();
             resolve();
           });
           socket.once('error', reject);
         });
       } finally {
-        for (const pid of servers) if (isAlive(pid)) process.kill(pid, 'SIGKILL');
+        await daemon.sessions.stop(second.session.id);
       }
     },
   );
@@ -2564,12 +2562,8 @@ describe('daemon over its socket', () => {
     const ready = join(repo, 'ready');
     await waitFor(() => existsSync(ready) && readFileSync(ready, 'utf8').trim() !== '');
     const pid = Number(readFileSync(ready, 'utf8'));
-    try {
-      await daemon.sessions.stop(session.id);
-      await expectStopped(pid);
-    } finally {
-      if (isAlive(pid)) process.kill(pid, 'SIGKILL');
-    }
+    await daemon.sessions.stop(session.id);
+    await expectStopped(pid);
   });
 
   async function expectStopped(pid: number) {

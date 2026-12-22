@@ -297,7 +297,7 @@ export class ClaudeAdapter {
     // The shutdown hook can arrive while Stop still waits for the other terminals.
     if (!session) return null;
     const closing = this.ignoreHook(session.id, event);
-    if (closing && event.event !== 'PostToolUse' && event.event !== 'Stop') return null;
+    if (closing && event.event === 'SessionEnd') return null;
     if (
       !session.outside &&
       !session.hooksSeen &&
@@ -413,13 +413,17 @@ export class ClaudeAdapter {
     const accepted = session.outside || this.fromRecordedAgent(session, event, payload, spooled);
     if (!session.outside) this.noteHookClaude(session.id, event);
     if (!accepted) return null;
+    const patch: Partial<SessionRecord> = { hooksSeen: true };
+    if (!this.stale && !delayed) {
+      if (payload.session_id) patch.agentSessionId = payload.session_id;
+      if (payload.transcript_path) patch.transcriptPath = payload.transcript_path;
+      if (event.configDir) patch.configDir = event.configDir;
+    }
     if (closing) {
+      this.store.updateSession(session.id, patch);
       if (event.event === 'Stop')
-        this.collectReplies(
-          { ...session, transcriptPath: payload.transcript_path ?? session.transcriptPath },
-          event.agent,
-        );
-      else this.collectArtifacts(session, payload, 'closing');
+        this.collectReplies(this.store.getSession(session.id)!, event.agent);
+      if (event.event === 'PostToolUse') this.collectArtifacts(session, payload, 'closing');
       overviewChanged(this.notifier, this.store, session.id);
       return null;
     }
@@ -497,16 +501,10 @@ export class ClaudeAdapter {
     const inbox = this.stale ? undefined : this.inboxOf(session, event, payload);
     // An event from the spool can only take an inbox away.
     if (inbox === null || (inbox && !spooled)) this.setInbox(session.id, inbox);
-    const patch: Partial<SessionRecord> = { hooksSeen: true };
     if (!this.stale) {
       if (session.state !== 'needs_you') this.pendingTools.delete(session.id);
       else if (this.recovering && saved?.pending)
         this.pendingTools.set(session.id, new Map(saved.pending));
-      if (!delayed) {
-        if (payload.session_id) patch.agentSessionId = payload.session_id;
-        if (payload.transcript_path) patch.transcriptPath = payload.transcript_path;
-        if (event.configDir) patch.configDir = event.configDir;
-      }
     }
     if (event.ancestors.length)
       patch.ancestors = [...new Set([...session.ancestors, ...event.ancestors])];
