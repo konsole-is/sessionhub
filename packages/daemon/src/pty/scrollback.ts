@@ -108,8 +108,8 @@ export class Scrollback {
   /** Restores the screen and input modes for a new client without advancing the output offset. */
   async replay(): Promise<string> {
     if (!this.screen || !this.hasSavedScreen) return this.cut.prefix() + this.text();
-    // The prompt can outlast the retained output. Keep recent commands intact for
-    // features such as hyperlink targets that the screen serializer omits.
+    // The prompt can outlast the retained output. Keep recent commands intact
+    // so that a client can finish parsing them as more output arrives.
     const suffix = this.saved.prefix(true) + this.text().slice(this.savedLength);
     return (await this.screen.serialize()) + suffix;
   }
@@ -188,6 +188,36 @@ class TerminalModes {
   }
 }
 
+// xterm 6 exposes OSC 8 destinations only through its internal link service.
+type LinkSource = {
+  _core?: { _oscLinkService?: { getLinkData(id: number): { uri: string } | undefined } };
+};
+
+function linkId(cell?: xterm.IBufferCell): number | undefined {
+  const data = cell as { hasExtendedAttrs?(): number; extended?: { urlId: number } } | undefined;
+  return data?.hasExtendedAttrs?.() ? data.extended?.urlId : undefined;
+}
+
+function preserveLinks(line: xterm.IBufferLine, terminal: LinkSource): void {
+  const getCell = line.getCell.bind(line);
+  line.getCell = (col, reuse) => {
+    const cell = getCell(col, reuse);
+    const id = linkId(cell);
+    if (!cell || !id || !cell.getWidth() || !cell.getChars()) return cell;
+    const uri = terminal._core?._oscLinkService?.getLinkData(id)?.uri;
+    if (!uri) return cell;
+    const next = col + cell.getWidth();
+    const open = linkId(getCell(col - 1)) !== id ? '\x1b]8;;' + uri + '\x07' : '';
+    const close = next >= line.length || linkId(getCell(next)) !== id ? '\x1b]8;;\x07' : '';
+    if (!open && !close) return cell;
+    // The serializer reuses its cells. Decorate a separate copy for this character.
+    const linked = getCell(col)!;
+    const text = open + cell.getChars() + close;
+    linked.getChars = () => text;
+    return linked;
+  };
+}
+
 class AlternateScreen {
   private readonly terminal: xterm.Terminal;
   private readonly serializer = new SerializeAddon();
@@ -208,6 +238,7 @@ class AlternateScreen {
       const line = getLine(row);
       if (line && line.length > this.terminal.cols)
         Object.defineProperty(line, 'length', { value: this.terminal.cols });
+      if (line) preserveLinks(line, this.terminal as LinkSource);
       return line;
     };
     this.terminal.loadAddon(this.serializer);
@@ -232,7 +263,9 @@ class AlternateScreen {
         // alternate screen starts with default colors and sets its own pen at the end.
         const screen = this.serializer.serialize().replace('\x1b[?1049h', '\x1b[0m\x1b[?1049h');
         const { cursorX, cursorY } = this.terminal.buffer.active;
-        resolve(screen + this.region + `\x1b[${cursorY + 1};${cursorX + 1}H`);
+        // Moving the cursor explicitly cancels a pending wrap at the right margin.
+        const cursor = cursorX === this.terminal.cols ? '' : `\x1b[${cursorY + 1};${cursorX + 1}H`;
+        resolve(screen + this.region + cursor);
       });
     });
   }

@@ -10,6 +10,28 @@ async function replay(scrollback: Scrollback, cols = 10, extra = '') {
 }
 
 describe('Scrollback', () => {
+  it('wraps the next character when the last saved edit filled the row', async () => {
+    const scrollback = new Scrollback(25, { cols: 10, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h\x1b[2;1H› 12345678');
+    scrollback.append('9\x1b[Hworking');
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(1)?.translateToString(true)).toBe('› 12345678');
+    expect(terminal.buffer.active.getLine(2)?.translateToString(true)).toBe('9');
+    terminal.dispose();
+  });
+
+  it('keeps a clickable link on a resized screen', async () => {
+    const scrollback = new Scrollback(50, { cols: 10, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h\x1b[2;1H› prompt' + '\x1b[H'.repeat(10));
+    const link = '\x1b]8;;https://x.co\x07link\x1b]8;;\x07';
+    scrollback.append('\x1b[3;1H' + link + ' after');
+    scrollback.resize(11, 5);
+    expect(await scrollback.replay()).toContain(link);
+    const terminal = await replay(scrollback, 11);
+    expect(terminal.buffer.active.getLine(2)?.translateToString(true)).toBe('link after');
+    terminal.dispose();
+  });
+
   it('resumes typing at the exact column above a full-width footer', async () => {
     const scrollback = new Scrollback(8, { cols: 10, rows: 5, pause() {}, resume() {} });
     scrollback.append('\x1b[?1049h\x1b[3;1H› prompt\x1b[4;1H1234567890\x1b[3;3H');

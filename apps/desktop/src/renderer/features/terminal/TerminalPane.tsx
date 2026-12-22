@@ -390,11 +390,11 @@ export function TerminalPane({
         // then break the program's redraws, and the damage stays after the pane shows.
         const measurable = element.clientWidth > 0 && element.clientHeight > 0;
         attachedEnd = end;
-        if (screen && cols && rows && measurable && (cols !== term.cols || rows !== term.rows)) {
+        if (screen && cols && rows) {
           // A serialized screen has line breaks at its original width. Keep this
           // temporary size local and fit again before parsing any live output.
           restoringScreen = true;
-          term.resize(cols, rows);
+          if (cols !== term.cols || rows !== term.rows) term.resize(cols, rows);
           term.write(buffer, () => {
             restoringScreen = false;
             if (!disposed && element.clientWidth && element.clientHeight) fit.fit();

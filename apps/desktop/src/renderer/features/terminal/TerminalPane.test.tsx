@@ -8,6 +8,7 @@ import type { FileLink, FileLinkSource } from './useFileLinks.tsx';
 import { installBridge } from '../../test/bridge.ts';
 
 const terminals: FakeTerminal[] = [];
+const fit = vi.fn();
 
 interface FakeLinkProvider {
   provideLinks(y: number, callback: (links: ILink[] | undefined) => void): void;
@@ -89,13 +90,17 @@ class FakeTerminal {
   }
   attachCustomKeyEventHandler() {}
   onData() {}
-  onResize() {}
+  private resized = (_: { cols: number; rows: number }) => {};
+  onResize(listener: typeof this.resized) {
+    this.resized = listener;
+  }
   focus() {}
   hasSelection() {
     return false;
   }
   resize(cols: number, rows: number) {
     this.written.push(`[resize ${cols}x${rows}]`);
+    this.resized({ cols, rows });
   }
   write(data: string, callback?: () => void) {
     this.written.push(data);
@@ -110,7 +115,7 @@ class FakeTerminal {
 vi.mock('@xterm/xterm', () => ({ Terminal: FakeTerminal }));
 vi.mock('@xterm/addon-fit', () => ({
   FitAddon: class {
-    fit() {}
+    fit = fit;
   },
 }));
 vi.mock('@xterm/xterm/css/xterm.css', () => ({}));
@@ -408,19 +413,48 @@ describe('TerminalPane', () => {
       }
     });
 
-    it('draws a restored screen at its original width before fitting the visible pane', async () => {
-      const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
-      const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
-      try {
-        const reply = attachWith();
-        await emit('!', 3);
-        await reply({ buffer: 'abc', end: 3, cols: 120, rows: 32, screen: true });
-        expect(terminals.at(-1)!.written).toEqual(['[resize 120x32]', 'abc', '!']);
-      } finally {
-        width.mockRestore();
-        height.mockRestore();
-      }
-    });
+    it.each([true, false])(
+      'fits only after drawing the saved screen when initially visible is %s',
+      async (visible) => {
+        const width = vi
+          .spyOn(HTMLElement.prototype, 'clientWidth', 'get')
+          .mockReturnValue(visible ? 800 : 0);
+        const height = vi
+          .spyOn(HTMLElement.prototype, 'clientHeight', 'get')
+          .mockReturnValue(visible ? 600 : 0);
+        try {
+          const reply = attachWith();
+          const terminal = terminals.at(-1)!;
+          fit.mockClear();
+          let parsed: (() => void) | undefined;
+          vi.spyOn(terminal, 'write').mockImplementationOnce((text, done) => {
+            terminal.written.push(text);
+            parsed = done;
+          });
+          await emit('!', 3);
+          await reply({ buffer: 'abc', end: 3, cols: 120, rows: 32, screen: true });
+          expect(terminal.written).toEqual(['[resize 120x32]', 'abc', '!']);
+          expect(window.sessionhub!.request).not.toHaveBeenCalledWith(
+            'terminals.resize',
+            expect.anything(),
+          );
+          expect(fit).not.toHaveBeenCalled();
+          width.mockReturnValue(800);
+          height.mockReturnValue(600);
+          parsed!();
+          expect(fit).toHaveBeenCalledOnce();
+          terminal.resize(90, 25);
+          expect(window.sessionhub!.request).toHaveBeenCalledWith('terminals.resize', {
+            terminalId: 't1',
+            cols: 90,
+            rows: 25,
+          });
+        } finally {
+          width.mockRestore();
+          height.mockRestore();
+        }
+      },
+    );
 
     it('writes every output when the daemon sends no positions', async () => {
       const reply = attachWith();
