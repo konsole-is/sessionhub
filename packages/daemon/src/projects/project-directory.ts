@@ -186,7 +186,7 @@ function windowsApi() {
     if (status !== 0) throw new Error('Cannot open project file: ' + status);
     return output[0]!;
   }
-  function checkedInfo(handle: number, expected: BigIntStats) {
+  function checkedInfo(handle: number, expected: BigIntStats, checkSize = true) {
     const data = Buffer.alloc(52);
     if (!info(handle, data)) throw new Error('Cannot verify project file.');
     const flags = data.readUInt32LE(0);
@@ -201,7 +201,7 @@ function windowsApi() {
       Boolean(flags & directory) !== expected.isDirectory() ||
       volume !== BigInt.asUintN(32, expected.dev) ||
       id !== BigInt.asUintN(64, expected.ino) ||
-      (expected.isFile() && (links !== 1 || size !== expected.size))
+      (expected.isFile() && (links !== 1 || (checkSize && size !== expected.size)))
     )
       throw new Error('Project file changed.');
     return { id: identity(handle, volume, id), flags };
@@ -211,11 +211,11 @@ function windowsApi() {
     name: string,
     expected: BigIntStats,
     id: string,
-    mode: 'read' | 'permissions',
+    mode: 'read' | 'replace' | 'restore',
   ) {
-    const handle = relativeFile(root, name, mode);
+    const handle = relativeFile(root, name, mode === 'read' ? 'read' : 'permissions');
     try {
-      const current = checkedInfo(handle, expected);
+      const current = checkedInfo(handle, expected, mode !== 'restore');
       if (current.id !== id) throw new Error('Project file changed.');
       return { handle, flags: current.flags };
     } catch (error) {
@@ -239,7 +239,13 @@ function windowsApi() {
     close,
     pathIdentity,
     setReadOnly(root: number, name: string, expected: BigIntStats, id: string, enabled: boolean) {
-      const { handle, flags } = checkedFile(root, name, expected, id, 'permissions');
+      const { handle, flags } = checkedFile(
+        root,
+        name,
+        expected,
+        id,
+        enabled ? 'restore' : 'replace',
+      );
       try {
         const normal = 0x80;
         const basicInfo = 0;

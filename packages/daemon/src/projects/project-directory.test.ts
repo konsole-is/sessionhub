@@ -104,7 +104,12 @@ it('allows a busy writer during permission recovery but excludes it from snapsho
   try {
     const id = 'FAT32/2/7';
     await expect(api.readFile(handle, 'plan.md', file, id)).rejects.toThrow(/Cannot open/);
-    api.setReadOnly(handle, 'plan.md', file, id, true);
+    const beforeWrite = { ...file, size: 12n } as BigIntStats;
+    expect(() => api.setReadOnly(handle, 'plan.md', beforeWrite, 'FAT32/2/8', true)).toThrow(
+      /changed/,
+    );
+    expect(setInfo).not.toHaveBeenCalled();
+    api.setReadOnly(handle, 'plan.md', beforeWrite, id, true);
     const basic = Buffer.alloc(40);
     basic.writeUInt32LE(0x21, 32);
     expect(setInfo).toHaveBeenCalledWith(3, 0, basic, 40);

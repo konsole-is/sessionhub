@@ -21,6 +21,7 @@ import { emptyProjectDesign, type ProjectDecision, type ProjectView } from '@ses
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { windowsLacks } from '../../../../test/platform.ts';
 import { memoryStore } from '../../test/helpers.ts';
+import { pinDirectory } from './project-directory.ts';
 import { ProjectMirror } from './project-mirror.ts';
 import { ProjectFiles } from './project-files.ts';
 
@@ -497,6 +498,35 @@ describe('ProjectFiles', () => {
     },
   );
 
+  it.skipIf(windowsLacks('file modes'))(
+    'regenerates a read-only export when an ACL denies reads',
+    async () => {
+      const design = emptyProjectDesign();
+      await files.sync('p', view, design);
+      const path = join(current, 'plan.md');
+      const original = statSync(path, { bigint: true }).ino;
+      const dir = pinDirectory(current, statSync(current, { bigint: true }));
+      try {
+        if (dir.kind !== 'posix') throw new Error('Expected a POSIX directory');
+        if (process.platform === 'linux') vi.spyOn(os, 'platform').mockReturnValue('darwin');
+        const { source } = dir.api;
+        vi.spyOn(dir.api, 'source').mockImplementation((fd, name) => {
+          if (name === 'plan.md' && statSync(path, { bigint: true }).ino === original)
+            throw Object.assign(new Error('Read denied'), { code: 'EACCES' });
+          return source(fd, name);
+        });
+        expect(await files.sync('p', view, design)).toBe(true);
+        expect(statSync(path, { bigint: true }).ino).not.toBe(original);
+        expect(statSync(path).mode & 0o222).toBe(0);
+        expect(readFileSync(path, 'utf8')).toContain('Ship the API');
+        expect(files.searchDirectory('p')).toBe(current);
+      } finally {
+        vi.restoreAllMocks();
+        dir.close();
+      }
+    },
+  );
+
   it('withholds search when the opened export has a different identity despite identical bytes', async () => {
     const design = emptyProjectDesign();
     await files.sync('p', view, design);
@@ -686,18 +716,12 @@ describe('ProjectFiles', () => {
       vi.spyOn(os, 'platform').mockReturnValue('win32');
       await files.sync('p', view, design);
       const previous = readFileSync(path, 'utf8');
-      let failed = false;
       vi.spyOn(fs, 'lstatSync').mockImplementation(((name, options) => {
-        if (!failed && name === path && statSync(path).mode & 0o222) {
-          failed = true;
-          throw new Error('Temporary inspection failure');
-        }
+        if (name === path && statSync(path).mode & 0o222) throw new Error('Inspection unavailable');
         return lstatSync(name, options);
       }) as typeof lstatSync);
       const updated = { ...view, project: { ...view.project, summary: 'Updated' } };
-      await expect(files.sync('p', updated, design)).rejects.toThrow(
-        'Temporary inspection failure',
-      );
+      await expect(files.sync('p', updated, design)).rejects.toThrow('Inspection unavailable');
       expect(readFileSync(path, 'utf8')).toBe(previous);
       expect(statSync(path).mode & 0o222).toBe(0);
     } finally {
@@ -724,6 +748,29 @@ describe('ProjectFiles', () => {
       expect(statSync(path).mode & 0o222).toBe(0);
     } finally {
       if (writer !== undefined) fs.closeSync(writer);
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('leaves a different file untouched if Windows blocks replacement after the destination changes', async () => {
+    const fs = await import('node:fs');
+    const design = emptyProjectDesign();
+    const path = join(current, 'plan.md');
+    const moved = join(state, 'moved.md');
+    try {
+      vi.spyOn(os, 'platform').mockReturnValue('win32');
+      await files.sync('p', view, design);
+      const { renameSync } = fs;
+      vi.spyOn(fs, 'renameSync').mockImplementation(() => {
+        renameSync(path, moved);
+        writeFileSync(path, 'different file');
+        throw new Error('Target busy');
+      });
+      const updated = { ...view, project: { ...view.project, summary: 'Updated' } };
+      await expect(files.sync('p', updated, design)).rejects.toThrow(AggregateError);
+      expect(readFileSync(path, 'utf8')).toBe('different file');
+      expect(statSync(path).mode & 0o222).not.toBe(0);
+    } finally {
       vi.restoreAllMocks();
     }
   });

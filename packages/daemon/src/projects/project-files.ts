@@ -5,7 +5,6 @@ import {
   constants,
   lstatSync,
   fstatSync,
-  openSync,
   closeSync,
   fchmodSync,
   fsync,
@@ -158,11 +157,18 @@ async function ensure(path: string): Promise<void> {
 
 function setVerifiedMode(path: string, expected: BigIntStats, id: string, mode: number) {
   const parent = pinned(dirname(path));
-  if (parent?.kind === 'windows')
+  if (!parent) throw new Error('Unpinned project file directory.');
+  if (parent.kind === 'windows')
     return parent.api.setReadOnly(parent.handle, basename(path), expected, id, mode === 0o400);
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  const fd = parent.api.source(parent.fd, basename(path));
   try {
-    if (stamp(fstatSync(fd, { bigint: true })) !== stamp(expected))
+    const info = fstatSync(fd, { bigint: true });
+    if (
+      !info.isFile() ||
+      info.nlink !== 1n ||
+      fileIdentity(path, info) !== id ||
+      (mode === 0o600 && stamp(info) !== stamp(expected))
+    )
       throw new Error('Project file changed during replacement.');
     fchmodSync(fd, mode);
   } finally {
@@ -184,20 +190,23 @@ async function move(from: string, to: string) {
   if (!old || !old.isFile() || old.nlink !== 1n || old.mode & 0o222n) return renameSync(from, to);
   // Windows requires a writable destination with no open handles during replacement.
   const id = fileIdentity(to, old);
-  const original = () => {
+  setVerifiedMode(to, old, id, 0o600);
+  try {
     check();
     const now = lstatSync(to, { bigint: true });
     if (!now.isFile() || now.nlink !== 1n || fileIdentity(to, now) !== id)
       throw new Error('Project file changed during replacement.');
-    return now;
-  };
-  try {
-    setVerifiedMode(to, old, id, 0o600);
-    original();
     renameSync(from, to);
   } catch (error) {
-    const current = original();
-    if (current.mode & 0o222n) setVerifiedMode(to, current, id, 0o400);
+    try {
+      setVerifiedMode(to, old, id, 0o400);
+    } catch (restoreError) {
+      throw new AggregateError(
+        [error, restoreError],
+        'Could not replace the project file or restore its read-only mode.',
+        { cause: restoreError },
+      );
+    }
     throw error;
   }
 }
@@ -365,7 +374,10 @@ async function recoverEntry(project: string, path: string) {
 async function replace(staging: string, target: string, bytes: Buffer, recoveryRoot?: string) {
   const existing = await entry(target);
   if (existing?.isFile()) {
-    const current = await verifiedStamp(target, bytes);
+    const current = await verifiedStamp(target, bytes).catch((error: NodeJS.ErrnoException) => {
+      if (recoveryRoot && error.code === 'EACCES') return undefined;
+      throw error;
+    });
     if (current) return current;
   }
   const name = `.${randomUUID()}.tmp`;
