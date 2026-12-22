@@ -165,14 +165,14 @@ export function AgentRequest({
 }) {
   const { session, artifactRequest: asked, artifacts } = overview;
   const [expanded, setExpanded] = useState(false);
-  const [focused, setFocused] = useState<string | null>(null);
-  if (!expanded && focused && requests.slice(1).some(({ id }) => id === focused)) setExpanded(true);
+  const [focused, setFocused] = useState<{ id: string; git: boolean } | null>(null);
+  if (!expanded && focused && requests.slice(1).some(({ id }) => id === focused.id))
+    setExpanded(true);
   const gitAction = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (
-      focused &&
-      (focused === 'review' || focused.startsWith('review:')) &&
-      !requests.some(({ id }) => id === focused) &&
+      focused?.git &&
+      !requests.some(({ id }) => id === focused.id) &&
       document.activeElement === document.body
     )
       gitAction.current?.focus();
@@ -193,7 +193,11 @@ export function AgentRequest({
         const item = review?.item;
         const git = !session.review && session.attentionKind === 'review';
         return (
-          <div key={id} onFocus={() => setFocused(id)} onBlur={() => setFocused(null)}>
+          <div
+            key={id}
+            onFocus={() => setFocused({ id, git: !!review || git })}
+            onBlur={() => setFocused(null)}
+          >
             <div className={styles.requestLabel}>
               <Icon
                 name={item?.kind === 'pr' ? 'pullRequest' : item ? 'issue' : 'comment'}

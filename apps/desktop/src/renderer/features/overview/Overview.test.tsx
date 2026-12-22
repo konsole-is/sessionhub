@@ -135,32 +135,35 @@ describe('Overview', () => {
     expect(screen.queryByText('Retry?')).toBeNull();
   });
 
-  it('keeps focus on the Git action when the question finishes loading', async () => {
-    installBridge({
-      'overview.get': () =>
-        overview({
-          session: session({
-            state: 'needs_you',
-            attentionKind: 'review',
-            attention: REVIEW_QUESTION_NOTICE,
+  it.each([REVIEW_QUESTION_NOTICE, '1 thing waits for you in the Git tab'])(
+    'keeps focus on the Git action when a question replaces "%s"',
+    async (attention) => {
+      installBridge({
+        'overview.get': () =>
+          overview({
+            session: session({
+              state: 'needs_you',
+              attentionKind: 'review',
+              attention,
+            }),
           }),
-        }),
-      'git.get': () => new Promise(() => {}),
-    });
-    const { client } = renderWithQueries(
-      <Overview sessionId="s1" onShowSession={vi.fn()} onOpenGit={vi.fn()} />,
-    );
-    const link = await screen.findByRole('button', { name: 'Open Git' });
-    act(() => link.focus());
-    act(() => {
-      client.setQueryData(keys.git('s1'), {
-        items: [prItem(7, { waiting: [{ ...waitingComment(), question: 'Retry?' }] })],
-        hosts: [],
-        threads: [],
+        'git.get': () => new Promise(() => {}),
       });
-    });
-    expect(await screen.findByRole('button', { name: 'Open comment' })).toHaveFocus();
-  });
+      const { client } = renderWithQueries(
+        <Overview sessionId="s1" onShowSession={vi.fn()} onOpenGit={vi.fn()} />,
+      );
+      const link = await screen.findByRole('button', { name: 'Open Git' });
+      act(() => link.focus());
+      act(() => {
+        client.setQueryData(keys.git('s1'), {
+          items: [prItem(7, { waiting: [{ ...waitingComment(), question: 'Retry?' }] })],
+          hosts: [],
+          threads: [],
+        });
+      });
+      expect(await screen.findByRole('button', { name: 'Open comment' })).toHaveFocus();
+    },
+  );
 
   it('shows an artifact note even if it matches a collapsed question', async () => {
     installBridge({
