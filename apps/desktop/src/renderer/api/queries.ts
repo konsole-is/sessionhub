@@ -166,26 +166,27 @@ export function useChangePatch(
       );
   }, [client, sessionId, version, outdated]);
   // The line composer lives in its row. Keep that row mounted during an edit.
-  const content =
-    data && !summary?.symlink && !source.isPlaceholderData ? (source.data ?? null) : null;
-  const [last, setLast] = useState({ sessionId, root, path, data, content });
+  const symlink = !!summary?.symlink;
+  const content = data && !source.isPlaceholderData ? (source.data ?? null) : null;
+  const current = { sessionId, root, path, data, symlink, content };
+  const [last, setLast] = useState(current);
   const sameFile = last.sessionId === sessionId && last.root === root && last.path === path;
+  const previous = last.symlink && !wholeFile ? null : last.content;
   const missingSource =
-    !summary?.symlink &&
     source.data === undefined &&
-    last.content !== null &&
+    previous !== null &&
     data?.status !== 'deleted' &&
-    (wholeFile || !isFileTooLarge(source.error, path));
+    (wholeFile || (!symlink && !isFileTooLarge(source.error, path)));
   if (version && sameFile && last.data && (!data || source.isPlaceholderData || missingSource))
     return {
       data: last.data,
-      content: last.content,
+      content: previous,
       error,
       isFetching: isFetching || source.isFetching,
     };
-  if (!sameFile || last.data !== data || last.content !== content)
-    setLast({ sessionId, root, path, data, content });
-  return { data, content, error, isFetching };
+  if (!sameFile || last.data !== data || last.content !== content || last.symlink !== symlink)
+    setLast(current);
+  return { data, content: symlink && !wholeFile ? null : content, error, isFetching };
 }
 
 export const useTerminals = (sessionId: string) =>

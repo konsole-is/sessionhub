@@ -847,30 +847,104 @@ describe('on-demand patches', () => {
     expect(screen.queryByText(/Comments on lines that the diff does not show/)).toBeNull();
   });
 
-  it('shows a dangling symlink patch when it replaces an open regular file', async () => {
-    let link = false;
-    const replacement = changedLine(1);
-    replacement.lines = [{ kind: 'add', text: 'missing-target', newNo: 1, oldNo: null }];
-    installBridge({
-      'changes.get': () => {
-        const list = listed(link ? 'link' : 'regular');
-        if (link) list.workspaces[0]!.diff[0]!.symlink = true;
-        return list;
-      },
-      'changes.patch': () => (link ? diffFile({ hunks: [replacement] }) : diffFile()),
-      'files.read': () => {
-        if (link) throw new RpcError('Missing target', 'not_found');
-        return { content: fileContent };
-      },
-    });
-    const { client } = renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
-    await screen.findByRole('button', { name: /12 unchanged lines/ });
-    link = true;
-    await act(() => client.invalidateQueries({ queryKey: keys.changes('s1') }));
-    await waitFor(() => expect(screen.getByRole('article')).toHaveTextContent('missing-target'));
-    expect(screen.queryByRole('button', { name: 'Select line 5' })).toBeNull();
-    expect(screen.queryByText(/Showing the last loaded/)).toBeNull();
-  });
+  it.each([
+    ['Diff', 'regular', 'link'],
+    ['Whole file', 'regular', 'link'],
+    ['Whole file', 'link', 'regular'],
+  ] as const)(
+    'keeps %s comments and replies while the %s to %s patch loads and fails',
+    async (mode, original, replacement) => {
+      let version: string = original;
+      const pending = Promise.withResolvers<ReturnType<typeof diffFile>>();
+      installBridge({
+        'changes.get': () => {
+          const list = listed(version);
+          if (version === 'link') list.workspaces[0]!.diff[0]!.symlink = true;
+          return { ...list, threads: [thread({ fromLine: 14, toLine: 14 })] };
+        },
+        'changes.patch': () => (version === replacement ? pending.promise : diffFile()),
+        'files.read': () => ({
+          content:
+            version === replacement ? 'short replacement' : fileContent.replace('line 12', version),
+        }),
+      });
+      const { client } = renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+      client.setQueryDefaults(keys.patches, { retryDelay: 0 });
+      const user = userEvent.setup();
+      const name = mode === 'Diff' ? /12 unchanged lines/ : 'Whole file';
+      await user.click(await screen.findByRole('button', { name }));
+      await user.click(await screen.findByRole('button', { name: 'Select line 12' }));
+      const comment = screen.getByRole('textbox', { name: /on line 12/ });
+      const reply = screen.getByRole('textbox', { name: 'Reply to the session' });
+      await user.type(comment, 'My comment');
+      await user.type(reply, 'My reply');
+      const checkDrafts = () => {
+        expect(comment).toBeInTheDocument();
+        expect(comment).toHaveValue('My comment');
+        expect(reply).toBeInTheDocument();
+        expect(reply).toHaveValue('My reply');
+      };
+      version = replacement;
+      await act(() => client.invalidateQueries({ queryKey: keys.changes('s1') }));
+      await screen.findByText(/Loading diff/);
+      const key = keys.file(
+        's1',
+        '/work/widgets-api',
+        'retry.go',
+        'head',
+        'files',
+        replacement === 'link' ? null : replacement,
+      );
+      await waitFor(() => expect(client.getQueryData(key)).toBe('short replacement'));
+      checkDrafts();
+      expect(document.querySelector('[data-line="12"]')).toHaveTextContent(original);
+      await act(async () => pending.reject(new Error('Cannot refresh patch')));
+      expect(await screen.findByText(/Cannot refresh patch/)).toHaveTextContent('last loaded');
+      checkDrafts();
+      version = 'recovered';
+      await act(() => client.invalidateQueries({ queryKey: keys.changes('s1') }));
+      await waitFor(() =>
+        expect(document.querySelector('[data-line="12"]')).toHaveTextContent('recovered'),
+      );
+      checkDrafts();
+    },
+  );
+
+  it.each(['Diff', 'Whole file'])(
+    'shows a dangling symlink patch after replacing a regular file open in %s',
+    async (mode) => {
+      let link = false;
+      const replacement = changedLine(1);
+      replacement.lines = [{ kind: 'add', text: 'missing-target', newNo: 1, oldNo: null }];
+      installBridge({
+        'changes.get': () => {
+          const list = listed(link ? 'link' : 'regular');
+          if (link) list.workspaces[0]!.diff[0]!.symlink = true;
+          return list;
+        },
+        'changes.patch': () => (link ? diffFile({ hunks: [replacement] }) : diffFile()),
+        'files.read': () => {
+          if (link) throw new RpcError('Missing target', 'not_found');
+          return { content: fileContent };
+        },
+      });
+      const { client } = renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+      if (mode === 'Whole file') {
+        await userEvent.click(await screen.findByRole('button', { name: 'Whole file' }));
+        await screen.findByRole('button', { name: 'Select line 12' });
+      } else await screen.findByRole('button', { name: /12 unchanged lines/ });
+      link = true;
+      await act(() => client.invalidateQueries({ queryKey: keys.changes('s1') }));
+      if (mode === 'Whole file') {
+        await screen.findByText(/last loaded file.*Missing target/);
+        expect(document.querySelector('[data-line="12"]')).toHaveTextContent('line 12');
+        await userEvent.click(screen.getByRole('button', { name: 'Diff' }));
+      }
+      await waitFor(() => expect(screen.getByRole('article')).toHaveTextContent('missing-target'));
+      expect(screen.queryByRole('button', { name: 'Select line 5' })).toBeNull();
+      expect(screen.queryByText(/Showing the last loaded/)).toBeNull();
+    },
+  );
 
   it('keeps a Whole file draft when a shorter source arrives before a failed patch', async () => {
     let edited = false;

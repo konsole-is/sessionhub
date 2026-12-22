@@ -367,12 +367,7 @@ export function FileView({
   const diff = patch.data ?? summary;
   const deleted = diff?.status === 'deleted';
   const { error } = read;
-  const paired = summary?.patchVersion && !summary.symlink;
-  const content = paired
-    ? patch.content
-    : summary?.symlink && mode === 'diff'
-      ? null
-      : (read.data ?? null);
+  const content = summary?.patchVersion ? patch.content : (read.data ?? null);
   const previousSource = read.data === undefined && content !== null;
   const refreshError = patch.error ?? (previousSource ? error : null);
   const oversizedFile = mode === 'file' && isFileTooLarge(error, file.path);
@@ -472,7 +467,7 @@ export function FileView({
       <ErrorText error={review.error} />
       <ErrorText
         error={
-          refreshError && patch.data && (mode === 'diff' || paired || previousSource)
+          refreshError && patch.data
             ? `Showing the last loaded ${mode}. ${refreshError.message}`
             : (refreshError?.message ?? null)
         }
