@@ -34,6 +34,9 @@
 </g>
 <circle cx="100" cy="90" r="58" fill="#FF4FC8"></circle>
 <path d="M50 118 C56 136 74 146 100 146 C126 146 144 136 150 118 Z" fill="#FF4FC8"></path>
+<g data-face="">
+<path data-rim="" opacity="0" d="M51 83 A50 50 0 0 1 86 42 M98 40 L102 40" fill="none" stroke="#FFB2E7" stroke-width="7" stroke-linecap="round"></path>
+<g>
 <g data-eyes="">
 <circle cx="76" cy="92" r="19" fill="#FFFFFF"></circle>
 <circle cx="124" cy="92" r="19" fill="#FFFFFF"></circle>
@@ -47,6 +50,8 @@
 </g>
 </g>
 <path data-smile="" d="M93 120 Q100 126 107 120" fill="none" stroke="#1B1D2B" stroke-width="4" stroke-linecap="round"></path>
+</g>
+</g>
 <g data-shades="">
 <path data-trails="" opacity="0" d="M-36 81 H40 M-70 92 H32 M-10 103 H42" stroke="#FF4FC8" stroke-width="3" stroke-linecap="round"/>
 <rect x="50" y="72" width="46" height="40" rx="15" fill="#1B1D2B"></rect>

@@ -1,9 +1,11 @@
+.still,
 .octopus {
   position: relative;
   height: min(146px, 60%);
   aspect-ratio: 184 / 176;
 }
 
+.still svg,
 .octopus svg {
   display: block;
   height: 100%;

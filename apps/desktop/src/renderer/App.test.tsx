@@ -4068,6 +4068,11 @@ describe('App side column of the terminal', () => {
 });
 
 describe('App: starting a session', () => {
+  beforeEach(() => {
+    const roll = vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    onTestFinished(() => roll.mockRestore());
+  });
+
   const folders = [
     { path: '/work/widgets-api', name: 'widgets-api', kind: 'repo' as const, detail: '~/work' },
   ];
@@ -4076,9 +4081,13 @@ describe('App: starting a session', () => {
    * The app with one live session, and a sessions list that holds what `create` returns once
    * `refresh` runs, as the daemon's notice of a change does.
    */
-  const startSetup = (create: (params: { inMainCheckout?: boolean }) => Promise<Session>) => {
+  const startSetup = (
+    create: (params: { inMainCheckout?: boolean }) => Promise<Session>,
+    config = defaultConfig(),
+  ) => {
     const listed = [session({ id: 's1', title: 'Add retries' })];
     const bridge = setup([], {
+      'config.get': () => config,
       'sessions.list': () => [...listed],
       'launcher.search': () => folders,
       'sessions.create': async (params) => {
@@ -4139,7 +4148,37 @@ describe('App: starting a session', () => {
     expect(screen.getByRole('heading', { name: 'Add retries' })).toBeInTheDocument();
   });
 
-  it('opens the terminal without waiting for the finale with reduced motion', async () => {
+  it('plays the USB surprise on a fast launch and then opens the terminal', async () => {
+    vi.mocked(Math.random).mockReturnValue(0);
+    const { refresh } = startSetup(async () => session({ id: 's9', title: 'widgets-api' }));
+    await screen.findByRole('heading', { name: 'Add retries' });
+    await launch();
+    await refresh();
+    expect(await screen.findByRole('img', { name: /Sessionhub.*USB/i })).toBeVisible();
+    expect(screen.queryByRole('tab', { name: 'Terminal' })).not.toBeInTheDocument();
+    await screen.findByRole('tab', { name: 'Terminal' }, { timeout: 6500 });
+    expect(screen.queryByRole('img', { name: /Sessionhub.*USB/i })).not.toBeInTheDocument();
+  }, 8000);
+
+  it.each([0, 0.5])('skips all loading animations when disabled for a roll of %s', async (roll) => {
+    vi.mocked(Math.random).mockReturnValue(roll);
+    const { refresh } = startSetup(async () => session({ id: 's9', title: 'widgets-api' }), {
+      ...defaultConfig(),
+      sessionLoadingAnimations: false,
+    });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    await launch();
+    const status = within(screen.getByRole('main')).getByRole('status');
+    expect(status).toHaveTextContent('Preparing the session');
+    expect(within(status).getByRole('img', { name: 'Sessionhub' })).toBeVisible();
+    expect(status.querySelector('canvas')).toBeNull();
+    await refresh();
+    await waitFor(() => expect(status).not.toBeInTheDocument(), { timeout: 700 });
+    expect(screen.getByRole('tab', { name: 'Terminal' })).toBeInTheDocument();
+  });
+
+  it.each([0, 0.5])('skips the finale with reduced motion for a roll of %s', async (roll) => {
+    vi.mocked(Math.random).mockReturnValue(roll);
     vi.stubGlobal('matchMedia', (query: string) => ({
       matches: query === '(prefers-reduced-motion: reduce)',
       addEventListener: vi.fn(),

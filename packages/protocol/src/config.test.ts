@@ -2,6 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_CI_INSTRUCTIONS, DEFAULT_CI_RULE } from './agent-instructions.ts';
 import { configSchema } from './config.ts';
 
+describe('configSchema session loading animations', () => {
+  it('enables animations for existing files and preserves an explicit opt-out', () => {
+    expect(configSchema.parse({}).sessionLoadingAnimations).toBe(true);
+    expect(configSchema.parse({ sessionLoadingAnimations: false }).sessionLoadingAnimations).toBe(
+      false,
+    );
+  });
+});
+
 describe('configSchema reviews CI results', () => {
   it('turns CI results on with the default rule and instructions', () => {
     const { reviews } = configSchema.parse({});

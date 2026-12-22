@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import styles from './Octopus.module.css';
 
-const alphabet = '0123456789ABCDEFｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜ';
+export const alphabet = '0123456789ABCDEFｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜ';
 
 function drawRain(ctx: CanvasRenderingContext2D, width: number, height: number, time: number) {
   ctx.clearRect(0, 0, width, height);
@@ -28,16 +28,29 @@ function drawRain(ctx: CanvasRenderingContext2D, width: number, height: number, 
 }
 
 export function MatrixRain() {
+  return <MatrixCanvas className={styles.rain} drawFrame={drawRain} />;
+}
+
+export function MatrixCanvas({
+  className,
+  drawFrame,
+  fps = 30,
+}: {
+  className: string | undefined;
+  drawFrame: typeof drawRain;
+  fps?: number;
+}) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = ref.current;
     if (!canvas || !window.matchMedia) return;
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const start = performance.now();
     let frame = 0;
     let last = -Infinity;
     const draw = (now: number) => {
       const { clientWidth: width, clientHeight: height } = canvas;
-      if (width && height && now - last >= 1000 / 30) {
+      if (width && height && now - last >= 1000 / fps - 0.5) {
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
         const scale = Math.min(window.devicePixelRatio, 2);
@@ -48,7 +61,9 @@ export function MatrixRain() {
           canvas.height = h;
           ctx.setTransform(scale, 0, 0, scale, 0, 0);
         }
-        drawRain(ctx, width, height, now / 1000);
+        ctx.save();
+        drawFrame(ctx, width, height, Math.max(0, now - start) / 1000);
+        ctx.restore();
         last = now;
       }
       frame = requestAnimationFrame(draw);
@@ -63,6 +78,6 @@ export function MatrixRain() {
       motion.removeEventListener('change', update);
       cancelAnimationFrame(frame);
     };
-  }, []);
-  return <canvas ref={ref} className={styles.rain} aria-hidden="true" />;
+  }, [drawFrame, fps]);
+  return <canvas ref={ref} className={className} aria-hidden="true" />;
 }

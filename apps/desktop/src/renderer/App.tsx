@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { Project, Session } from '@sessionhub/protocol';
 import type { NoticeSource } from '../shared/bridge.ts';
 import { bridge, request } from './api/bridge.ts';
-import { useProjects, useSessions } from './api/queries.ts';
+import { useConfig, useProjects, useSessions } from './api/queries.ts';
 import { useKeyedAction } from './api/useAction.ts';
 import { useConnection } from './api/useConnection.ts';
 import { Kbd } from './components/Kbd.tsx';
@@ -92,6 +92,7 @@ export function App() {
   const connection = useConnection();
   const { data: sessions = noSessions, isFetching: loadingSessions } = useSessions();
   const projects = useProjects();
+  const config = useConfig();
   const grouped = useMemo(() => groupSessions(sessions, projects), [sessions, projects]);
   // A daemon without projects leaves projectId out of each session.
   const projectsSupported =
@@ -692,6 +693,9 @@ export function App() {
               <StartingView
                 key={selectedStart.key}
                 start={selectedStart}
+                animationsEnabled={
+                  !config.isPending && config.data?.sessionLoadingAnimations !== false
+                }
                 readyId={readyId}
                 onOpen={setSelectedId}
                 onRetry={() => starts.retry(selectedStart.key)}

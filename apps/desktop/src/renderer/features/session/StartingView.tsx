@@ -1,9 +1,10 @@
-import { useEffect, useRef, type CSSProperties } from 'react';
+import { useEffect, useRef, useSyncExternalStore, type CSSProperties } from 'react';
 import logo from '../../assets/logo.svg?raw';
 import { focusFirstInOrder, useFocusZone } from '../../keys/FocusZones.tsx';
 import { pageZone } from '../../keys/focus-map.ts';
 import { Button } from '../../components/Button.tsx';
 import type { Start } from '../launcher/starts.ts';
+import { UsbLaunch } from './UsbLaunch.tsx';
 import { MatrixRain } from './MatrixRain.tsx';
 import { tabs } from './SessionView.tsx';
 import styles from './Session.module.css';
@@ -11,6 +12,7 @@ import mascot from './Octopus.module.css';
 
 interface StartingViewProps {
   start: Start;
+  animationsEnabled: boolean;
   readyId: string | null;
   onOpen: (sessionId: string) => void;
   onRetry: () => void;
@@ -24,22 +26,43 @@ const streams = [42, 55, 34, 52, 39, 61, 43, 56, 68, 47, 59, 38, 63, 48, 54, 42,
 );
 const finaleMs = 950;
 const artwork = { __html: logo };
+const motionQuery = '(prefers-reduced-motion: reduce)';
+
+function subscribeMotion(change: () => void) {
+  const media = window.matchMedia?.(motionQuery);
+  media?.addEventListener('change', change);
+  return () => media?.removeEventListener('change', change);
+}
 
 /**
  * When the session appears in the list, play the finale before opening it.
  * Leaving this view cancels the handoff so it cannot change the next selection.
  */
-export function StartingView({ start, readyId, onOpen, onRetry, onDismiss }: StartingViewProps) {
+export function StartingView({
+  start,
+  animationsEnabled,
+  readyId,
+  onOpen,
+  onRetry,
+  onDismiss,
+}: StartingViewProps) {
   const failed = start.error !== null;
+  const reduced = useSyncExternalStore(
+    subscribeMotion,
+    () => window.matchMedia?.(motionQuery).matches,
+  );
+  const animate = animationsEnabled && !reduced;
+  const usb = animate && start.animation === 'usb';
+  const finishing = animate && !!readyId;
   useEffect(() => {
-    if (!readyId || failed) return;
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    if (!readyId || failed || usb) return;
+    if (!animate) {
       onOpen(readyId);
       return;
     }
     const timer = window.setTimeout(() => onOpen(readyId), finaleMs);
     return () => window.clearTimeout(timer);
-  }, [readyId, failed, onOpen]);
+  }, [readyId, failed, usb, animate, onOpen]);
   const page = useRef<HTMLElement>(null);
   // While it starts, the view has no control, so the view itself takes the focus.
   useFocusZone(pageZone, page, () => focusFirstInOrder(page.current) || page.current?.focus());
@@ -75,15 +98,17 @@ export function StartingView({ start, readyId, onOpen, onRetry, onDismiss }: Sta
               <Button onClick={onDismiss}>Close</Button>
             </div>
           </div>
+        ) : usb ? (
+          <UsbLaunch readyId={readyId} onOpen={onOpen} />
         ) : (
           <div
             className={styles.loading}
             role="status"
-            data-ready={!!readyId}
+            data-ready={finishing}
             style={{ '--finale': `${finaleMs}ms` } as CSSProperties}
           >
-            <MatrixRain />
-            {readyId && (
+            {animate && <MatrixRain />}
+            {finishing && (
               <div className={mascot.sweep} aria-hidden="true">
                 {streams.map((stream) => (
                   <span key={stream}>{stream}</span>
@@ -93,11 +118,11 @@ export function StartingView({ start, readyId, onOpen, onRetry, onDismiss }: Sta
             <div
               role="img"
               aria-label="Sessionhub"
-              className={mascot.octopus}
+              className={animate ? mascot.octopus : mascot.still}
               dangerouslySetInnerHTML={artwork}
             />
             <div className={styles.caption}>
-              {readyId ? 'Session ready' : 'Preparing the session'}
+              {finishing ? 'Session ready' : 'Preparing the session'}
             </div>
           </div>
         )}

@@ -14,6 +14,7 @@ const meta = {
   args: {
     start: {
       key: 'start:1',
+      animation: 'matrix',
       name: opened.title,
       cwd: opened.cwd,
       agent: opened.agent,
@@ -21,6 +22,7 @@ const meta = {
       error: null,
       retry: null,
     },
+    animationsEnabled: true,
     readyId: null,
     onOpen: () => {},
     onRetry: () => {},
@@ -112,6 +114,16 @@ export const Loading: Story = {
       },
     } satisfies StoryBridgeOptions,
   },
+};
+
+export const USB: Story = {
+  ...Loading,
+  args: { start: { ...meta.args.start, animation: 'usb' } },
+};
+
+export const AnimationsOff: Story = {
+  ...Loading,
+  args: { animationsEnabled: false },
 };
 
 export const Failed: Story = {

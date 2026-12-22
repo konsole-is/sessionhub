@@ -28,6 +28,16 @@ const openSection = async (user: ReturnType<typeof userEvent.setup>, name: strin
   user.click(await findTab(name));
 
 describe('SettingsView', () => {
+  it('saves the session loading animations switch in General', async () => {
+    const { user, saveConfig } = setup();
+    const toggle = await screen.findByRole('switch', { name: 'Session loading animations' });
+    expect(toggle).toBeChecked();
+    await user.click(toggle);
+    expect(savedConfig(saveConfig).sessionLoadingAnimations).toBe(false);
+    await user.click(toggle);
+    expect(savedConfig(saveConfig).sessionLoadingAnimations).toBe(true);
+  });
+
   it('keeps Claude configuration folders in Agents and out of General', async () => {
     const { user, saveConfig } = setup();
     await findTab('General');
