@@ -2903,8 +2903,8 @@ describe('daemon over its socket', () => {
     expect(daemon.store.activityOf([session.id], 1)).toMatchObject([{ text: 'Ended' }]);
   });
 
-  it.each(['hook', 'tool'])(
-    'a new PR from a %s invalidates Done during agent exit',
+  it.each(['PR hook', 'PR tool', 'prompt'])(
+    'a new %s invalidates Done during agent exit',
     async (source) => {
       const { session, terminal } = await startSession();
       const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
@@ -2919,7 +2919,16 @@ describe('daemon over its socket', () => {
       await closing.promise;
       const url = 'https://github.com/acme/widgets/pull/42';
       try {
-        if (source === 'hook') {
+        if (source === 'prompt') {
+          await client.request(
+            'hooks.event',
+            hookEvent(
+              'UserPromptSubmit',
+              { prompt: 'Check the ports' },
+              { sessionEnv: session.id },
+            ),
+          );
+        } else if (source === 'PR hook') {
           await client.request(
             'hooks.event',
             hookEvent(

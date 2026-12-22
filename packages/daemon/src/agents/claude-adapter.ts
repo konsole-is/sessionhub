@@ -425,7 +425,7 @@ export class ClaudeAdapter {
       patch.ancestors = [...new Set([...session.ancestors, ...event.ancestors])];
     // A Stop can be newer than the prompt that invalidated a completion report.
     if (
-      !closing &&
+      closing !== 'Stopped' &&
       event.event === 'UserPromptSubmit' &&
       session.done &&
       session.state !== 'archived' &&
