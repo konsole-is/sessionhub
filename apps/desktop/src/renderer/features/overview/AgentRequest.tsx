@@ -207,7 +207,11 @@ export function AgentRequest({
             </div>
             {id === 'review' && gitItems ? (
               <p>The review question isn’t listed here.</p>
-            ) : (review || session.attentionKind === 'question') && /https?:\/\//i.test(text) ? (
+            ) : (review ||
+                session.attentionKind === 'question' ||
+                session.attentionKind === null ||
+                (session.attentionKind === undefined && !/^Wants to /.test(text))) &&
+              /https?:\/\//i.test(text) ? (
               <Markdown text={text} />
             ) : (
               <p>{text}</p>

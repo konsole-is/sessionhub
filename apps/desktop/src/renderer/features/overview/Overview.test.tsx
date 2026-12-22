@@ -197,21 +197,24 @@ describe('Overview', () => {
     expect(screen.getByText('Check the plan?')).toBeVisible();
   });
 
-  it('opens a link in a question without sending an answer', async () => {
-    const { openUrl } = installBridge({
-      'overview.get': () =>
-        overview({
-          session: session({
-            state: 'needs_you',
-            attentionKind: 'question',
-            attention: 'Does [the preview](https://example.com/preview) look right?',
+  it.each(['question', null] as const)(
+    'opens a link in a question with attention kind %s',
+    async (attentionKind) => {
+      const { openUrl } = installBridge({
+        'overview.get': () =>
+          overview({
+            session: session({
+              state: 'needs_you',
+              attentionKind,
+              attention: 'Does [the preview](https://example.com/preview) look right?',
+            }),
           }),
-        }),
-    });
-    show();
-    await userEvent.setup().click(await screen.findByRole('link', { name: 'the preview' }));
-    expect(openUrl).toHaveBeenCalledWith('https://example.com/preview');
-  });
+      });
+      show();
+      await userEvent.setup().click(await screen.findByRole('link', { name: 'the preview' }));
+      expect(openUrl).toHaveBeenCalledWith('https://example.com/preview');
+    },
+  );
 
   it('opens tracked reviews in Git and untracked preview URLs in the browser', async () => {
     const item = prItem(10);
