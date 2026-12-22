@@ -27,6 +27,7 @@ import { messageRule } from '../src/agents/message-label.ts';
 import { PROJECT_LAUNCH_RULE } from '../src/agents/project-skill.ts';
 import { Daemon, FIRST_SNAPSHOT_WAIT_MS, type DaemonOptions } from '../src/daemon.ts';
 import { HostRegistry } from '../src/hosts/registry.ts';
+import { readProcesses } from '../src/pty/background-commands.ts';
 import * as sessionPrograms from '../src/pty/session-programs.ts';
 import type { TerminalHost } from '../src/pty/terminal-host.ts';
 import { ciDelivery } from '../src/review/ci-sender.ts';
@@ -1002,6 +1003,20 @@ describe('daemon over its socket', () => {
       const answer = await client.request('hooks.event', hookEvent('Stop', {}, env));
       expect(answer).toBeNull();
       expect(daemon.sessions.get(session.id).done?.summary).toBe('Done.');
+      const url = 'https://github.com/acme/widgets/pull/8';
+      await client.request(
+        'hooks.event',
+        hookEvent(
+          'PostToolUse',
+          {
+            tool_name: 'Bash',
+            tool_input: { command: 'gh pr create --fill' },
+            tool_response: { stdout: url },
+          },
+          env,
+        ),
+      );
+      expect(daemon.store.artifactsOf([session.id])).toMatchObject([{ kind: 'pr', url }]);
       await client.request('mcp.call', {
         caller,
         tool: 'add_artifact',
@@ -2382,7 +2397,7 @@ describe('daemon over its socket', () => {
     const pid = Number(readFileSync(file, 'utf8'));
     try {
       await daemon.sessions.stop(session.id);
-      expect(isAlive(pid)).toBe(false);
+      await expectStopped(pid);
     } finally {
       if (isAlive(pid)) process.kill(pid, 'SIGKILL');
     }
@@ -2424,7 +2439,7 @@ describe('daemon over its socket', () => {
           scan.mockRestore();
         }
         await daemon.sessions.stop(session.id);
-        expect(isAlive(pid)).toBe(false);
+        await expectStopped(pid);
       } finally {
         signal.mockRestore();
         if (isAlive(pid)) kill(pid, 'SIGKILL');
@@ -2489,7 +2504,13 @@ describe('daemon over its socket', () => {
           probe.once('error', reject);
           probe.listen(own.port, '127.0.0.1', () => probe.close(() => resolve()));
         });
-        expect(isAlive(other.pid)).toBe(true);
+        await new Promise<void>((resolve, reject) => {
+          const socket = connect(other.port, '127.0.0.1', () => {
+            socket.destroy();
+            resolve();
+          });
+          socket.once('error', reject);
+        });
       } finally {
         for (const pid of servers) if (isAlive(pid)) process.kill(pid, 'SIGKILL');
       }
@@ -2523,11 +2544,18 @@ describe('daemon over its socket', () => {
     const pid = Number(readFileSync(ready, 'utf8'));
     try {
       await daemon.sessions.stop(session.id);
-      expect(isAlive(pid)).toBe(false);
+      await expectStopped(pid);
     } finally {
       if (isAlive(pid)) process.kill(pid, 'SIGKILL');
     }
   });
+
+  async function expectStopped(pid: number) {
+    if (!isAlive(pid)) return;
+    const processes = await readProcesses();
+    expect(processes.some((row) => row.pid === process.pid)).toBe(true);
+    expect(processes.some((row) => row.pid === pid && !row.zombie)).toBe(false);
+  }
 
   it('moves a done session to the Ended group when the owner stops it, and keeps the report', async () => {
     const report = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };

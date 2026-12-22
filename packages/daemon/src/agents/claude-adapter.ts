@@ -295,7 +295,9 @@ export class ClaudeAdapter {
       delete payload.session_id;
     const session = this.resolveSession(event, payload);
     // The shutdown hook can arrive while Stop still waits for the other terminals.
-    if (!session || this.ignoreHook(session.id, event)) return null;
+    if (!session) return null;
+    const closing = this.ignoreHook(session.id, event);
+    if (closing && event.event !== 'PostToolUse') return null;
     if (
       !session.outside &&
       !session.hooksSeen &&
@@ -395,7 +397,7 @@ export class ClaudeAdapter {
       const active = this.recovering ? saved?.codexTurnId : this.codexTurns.get(session.id);
       if (active && payload.turn_id && payload.turn_id !== active && !turnBoundary) return null;
       if (!session.outside) {
-        if (!this.agentProcessRunning(session.id) && !spooled) return null;
+        if (!closing && !this.agentProcessRunning(session.id) && !spooled) return null;
         if (event.event !== 'SessionStart' && payload.session_id !== session.agentSessionId)
           return null;
       }
@@ -411,6 +413,11 @@ export class ClaudeAdapter {
     const accepted = session.outside || this.fromRecordedAgent(session, event, payload, spooled);
     if (!session.outside) this.noteHookClaude(session.id, event);
     if (!accepted) return null;
+    if (closing) {
+      this.collectArtifacts(session, payload, 'closing');
+      overviewChanged(this.notifier, this.store, session.id);
+      return null;
+    }
     // A Stop can be newer than the prompt that invalidated a completion report.
     if (
       event.event === 'UserPromptSubmit' &&
@@ -1129,7 +1136,11 @@ export class ClaudeAdapter {
    * Links Claude artifacts and the issue or pull request the call opened.
    * The agent can register existing issues and pull requests with add_artifact.
    */
-  private collectArtifacts(session: SessionRecord, payload: Payload, replayedAt?: number): void {
+  private collectArtifacts(
+    session: SessionRecord,
+    payload: Payload,
+    replayedAt?: number | 'closing',
+  ): void {
     this.turns?.noteTool(session.id, payload.tool_name, payload.tool_input);
     const links = createdItems(payload.tool_name, payload.tool_input, payload.tool_response);
     links.push(...findClaudeArtifacts([payload.tool_response, payload.tool_input]));
@@ -1152,6 +1163,7 @@ export class ClaudeAdapter {
     }
     if (
       addedPullRequest &&
+      replayedAt !== 'closing' &&
       (replayedAt === undefined || !session.done || replayedAt > session.done.at)
     )
       endDoneForPullRequest(this.store, session.id, (id) => this.turns?.dropDone(id));
