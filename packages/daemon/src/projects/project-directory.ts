@@ -9,7 +9,8 @@ function posixApi() {
   const koffi = native();
   const libc = koffi.load(null);
   const open = libc.func('int openat(int, str, int, ...)');
-  const mkdir = libc.func('int mkdirat(int, str, uint32)');
+  const mode = process.platform === 'darwin' ? 'uint16' : 'uint32';
+  const mkdir = libc.func(`int mkdirat(int, str, ${mode})`);
   const rename = libc.func('int renameat(int, str, int, str)');
   const unlink = libc.func('int unlinkat(int, str, int)');
   const cloexec = process.platform === 'darwin' ? 0x01000000 : 0x80000;
@@ -88,17 +89,49 @@ function windowsApi() {
     'intptr __stdcall CreateFileW(str16, uint32, uint32, void *, uint32, uint32, intptr)',
   );
   const info = kernel.func('int __stdcall GetFileInformationByHandle(intptr, _Out_ uint8 *)');
+  const infoEx = kernel.func(
+    'int __stdcall GetFileInformationByHandleEx(intptr, int, _Out_ uint8 *, uint32)',
+  );
   const shareRead = 1;
   const shareWrite = 2;
+  const shareDelete = 4;
   const readAttributes = 0x80;
   const openReparsePoint = 0x00200000;
+  const openExisting = 3;
+  const backupSemantics = 0x02000000;
+  function identity(handle: number) {
+    // ReFS needs the full 128-bit file ID alongside the volume serial number.
+    const fileIdInfo = 18;
+    const data = Buffer.alloc(24);
+    if (!infoEx(handle, fileIdInfo, data, data.length))
+      throw new Error('Cannot verify project file identity.');
+    return data.toString('hex');
+  }
+  function pathIdentity(path: string, expected: BigIntStats) {
+    const handle = open(
+      toNamespacedPath(path),
+      readAttributes,
+      shareRead | shareWrite | shareDelete,
+      null,
+      openExisting,
+      backupSemantics | openReparsePoint,
+      0,
+    ) as number;
+    if (handle === -1) throw new Error('Cannot inspect project file.');
+    try {
+      checkHandle(handle, expected);
+      return identity(handle);
+    } finally {
+      close(handle);
+    }
+  }
   function relativeFile(root: number, name: string, mode: 'read' | 'create') {
     const genericWrite = 0x40000000;
     const readData = 0x01;
     const synchronize = 0x00100000;
     const caseInsensitive = 0x40;
     const readOnly = 1;
-    const openExisting = 1;
+    const fileOpen = 1;
     const createNew = 2;
     const nonDirectoryFile = 0x40;
     const synchronousIoNonAlert = 0x20;
@@ -130,7 +163,7 @@ function windowsApi() {
       null,
       reading ? 0 : readOnly,
       reading ? shareRead : 0,
-      reading ? openExisting : createNew,
+      reading ? fileOpen : createNew,
       nonDirectoryFile | synchronousIoNonAlert | (reading ? openReparsePoint : writeThrough),
       null,
       0,
@@ -157,6 +190,17 @@ function windowsApi() {
     )
       throw new Error('Project file changed.');
   }
+  function checkedFile(root: number, name: string, expected: BigIntStats, id: string) {
+    const handle = relativeFile(root, name, 'read');
+    try {
+      checkHandle(handle, expected);
+      if (identity(handle) !== id) throw new Error('Project file changed.');
+      return handle;
+    } catch (error) {
+      close(handle);
+      throw error;
+    }
+  }
   async function transfer(operation: 'read' | 'write', handle: number, bytes: Buffer) {
     if (!bytes.length) return;
     const count = [0];
@@ -171,12 +215,13 @@ function windowsApi() {
   }
   return {
     close,
+    pathIdentity,
+    checkedFile,
     directory(path: string, expected: BigIntStats) {
+      const id = pathIdentity(path, expected);
       // Attribute-only access would not enforce the sharing restrictions.
       const listDirectory = 0x01;
       const traverse = 0x20;
-      const openExisting = 3;
-      const backupSemantics = 0x02000000;
       const handle = open(
         toNamespacedPath(path),
         listDirectory | traverse | readAttributes,
@@ -190,6 +235,7 @@ function windowsApi() {
       if (handle === -1) throw new Error('Cannot pin project directory.');
       try {
         checkHandle(handle, expected);
+        if (identity(handle) !== id) throw new Error('Project directory changed.');
         return handle;
       } catch (error) {
         close(handle);
@@ -199,10 +245,9 @@ function windowsApi() {
     create(root: number, name: string) {
       return relativeFile(root, name, 'create');
     },
-    async readSource(root: number, name: string, expected: BigIntStats) {
-      const handle = relativeFile(root, name, 'read');
+    async readFile(root: number, name: string, expected: BigIntStats, id: string) {
+      const handle = checkedFile(root, name, expected, id);
       try {
-        checkHandle(handle, expected);
         const bytes = Buffer.alloc(Number(expected.size));
         await transfer('read', handle, bytes);
         checkHandle(handle, expected);
@@ -217,6 +262,11 @@ function windowsApi() {
 
 let posix: ReturnType<typeof posixApi> | undefined;
 let windows: ReturnType<typeof windowsApi> | undefined;
+
+export function fileIdentity(path: string, info: BigIntStats): string {
+  if (process.platform === 'win32') return (windows ??= windowsApi()).pathIdentity(path, info);
+  return `${info.dev}/${info.ino}`;
+}
 
 export type PinnedDirectory = ReturnType<typeof pinDirectory>;
 

@@ -19,7 +19,6 @@ import * as os from 'node:os';
 import { join } from 'node:path';
 import { emptyProjectDesign, type ProjectDecision, type ProjectView } from '@sessionhub/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import * as regular from '../fs/regular-file.ts';
 import { windowsLacks } from '../../../../test/platform.ts';
 import { memoryStore } from '../../test/helpers.ts';
 import { ProjectMirror } from './project-mirror.ts';
@@ -232,6 +231,21 @@ describe('ProjectFiles', () => {
     await files.prune('p', [published]);
     expect(await files.read('p', published)).toEqual(Buffer.from('abc'));
     await expect(files.read('p', abandoned)).rejects.toMatchObject({ code: 'unavailable' });
+  });
+
+  it('rejects a snapshot if the opened file differs from the one inspected, even with identical bytes', async () => {
+    const file = await share();
+    const promises = await import('node:fs/promises');
+    const { lstat } = promises;
+    const spy = vi
+      .spyOn(promises, 'lstat')
+      .mockImplementation(((path, options) =>
+        lstat(String(path).endsWith(file.digest) ? source : path, options)) as typeof lstat);
+    try {
+      await expect(files.read('p', file)).rejects.toMatchObject({ code: 'unavailable' });
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('does not trust an altered snapshot even when its size still matches', async () => {
@@ -478,23 +492,26 @@ describe('ProjectFiles', () => {
       const design = emptyProjectDesign();
       design.files.push(await share());
       await files.sync('p', view, design);
-      const read = regular.readRegularFileAsync;
-      let swapped = false;
-      const spy = vi
-        .spyOn(regular, 'readRegularFileAsync')
-        .mockImplementation(async (path, limit, options) => {
-          const file = await read(path, limit, options);
-          if (!swapped && path.endsWith(name) && file) {
-            swapped = true;
-            chmodSync(path, 0o600);
-            writeFileSync(path, Buffer.alloc(file.bytes.length, 65));
-            chmodSync(path, 0o400);
-          }
-          return file;
-        });
+      files = new ProjectFiles(state);
+      const promises = await import('node:fs/promises');
+      const { lstat } = promises;
+      let inspections = 0;
+      const spy = vi.spyOn(promises, 'lstat').mockImplementation(((path, options) => {
+        if (
+          typeof path === 'string' &&
+          path.endsWith(name) &&
+          options?.bigint &&
+          ++inspections === 2
+        ) {
+          chmodSync(path, 0o600);
+          writeFileSync(path, Buffer.alloc(statSync(path).size, 65));
+          chmodSync(path, 0o400);
+        }
+        return lstat(path, options);
+      }) as typeof lstat);
       try {
         await expect(files.sync('p', view, design)).rejects.toThrow(/changed/);
-        expect(swapped).toBe(true);
+        expect(inspections).toBe(2);
         expect(files.searchDirectory('p')).toBeUndefined();
         expect(await files.sync('p', view, design)).toBe(true);
         expect(files.searchDirectory('p')).toBe(current);
@@ -558,12 +575,12 @@ describe('ProjectFiles', () => {
     const plan = join(current, 'plan.md');
     chmodSync(current, 0o700);
     unlinkSync(plan);
-    const read = regular.readRegularFileAsync;
+    const promises = await import('node:fs/promises');
+    const { lstat } = promises;
     const spy = vi
-      .spyOn(regular, 'readRegularFileAsync')
-      .mockImplementation(async (path, limit, options) =>
-        path.endsWith('.tmp') ? null : read(path, limit, options),
-      );
+      .spyOn(promises, 'lstat')
+      .mockImplementation(((path, options) =>
+        lstat(String(path).endsWith('.tmp') ? source : path, options)) as typeof lstat);
     try {
       await expect(files.sync('p', view, design)).rejects.toThrow('Could not verify');
     } finally {
@@ -621,6 +638,34 @@ describe('ProjectFiles', () => {
       await files.sync('p', updated, design);
       const path = join(current, 'plan.md');
       expect(readFileSync(path, 'utf8')).toContain('Updated');
+      expect(statSync(path).mode & 0o222).toBe(0);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('restores read-only mode if the Windows check before rename fails', async () => {
+    const fs = await import('node:fs');
+    const { lstatSync } = fs;
+    const design = emptyProjectDesign();
+    const path = join(current, 'plan.md');
+    try {
+      vi.spyOn(os, 'platform').mockReturnValue('win32');
+      await files.sync('p', view, design);
+      const previous = readFileSync(path, 'utf8');
+      let failed = false;
+      vi.spyOn(fs, 'lstatSync').mockImplementation(((name, options) => {
+        if (!failed && name === path && statSync(path).mode & 0o222) {
+          failed = true;
+          throw new Error('Temporary inspection failure');
+        }
+        return lstatSync(name, options);
+      }) as typeof lstatSync);
+      const updated = { ...view, project: { ...view.project, summary: 'Updated' } };
+      await expect(files.sync('p', updated, design)).rejects.toThrow(
+        'Temporary inspection failure',
+      );
+      expect(readFileSync(path, 'utf8')).toBe(previous);
       expect(statSync(path).mode & 0o222).toBe(0);
     } finally {
       vi.restoreAllMocks();

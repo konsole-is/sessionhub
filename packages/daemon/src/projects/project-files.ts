@@ -30,9 +30,8 @@ import {
   type ProjectView,
 } from '@sessionhub/protocol';
 import { promisify } from 'node:util';
-import { pinDirectory, type PinnedDirectory } from './project-directory.ts';
+import { fileIdentity, pinDirectory, type PinnedDirectory } from './project-directory.ts';
 import { isBelow, leadsToOtherShare } from '../fs/folders.ts';
-import { readRegularFileAsync } from '../fs/regular-file.ts';
 
 const LIMIT = 16 * 1024 * 1024;
 const FILES_PER_PASS = 32;
@@ -43,6 +42,15 @@ function stamp(info: BigIntStats) {
     '/',
   );
 }
+
+function pathStamp(path: string, info: BigIntStats, id = fileIdentity(path, info)) {
+  return `${id}/${stamp(info)}`;
+}
+
+function matchesStamp(path: string, info: BigIntStats, expected: string | undefined) {
+  return info.isFile() && info.nlink === 1n && pathStamp(path, info) === expected;
+}
+
 const exportsInCurrent = new Set([
   'plan.md',
   'design.md',
@@ -148,14 +156,24 @@ async function ensure(path: string): Promise<void> {
   }
 }
 
-function setVerifiedMode(path: string, expected: BigIntStats, mode: number) {
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+function setVerifiedMode(path: string, expected: BigIntStats, id: string, mode: number) {
+  const parent = pinned(dirname(path));
+  const guard =
+    parent?.kind === 'windows'
+      ? parent.api.checkedFile(parent.handle, basename(path), expected, id)
+      : undefined;
   try {
-    if (stamp(fstatSync(fd, { bigint: true })) !== stamp(expected))
-      throw new Error('Project file changed during replacement.');
-    fchmodSync(fd, mode);
+    const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const actual = fstatSync(fd, { bigint: true });
+      if (stamp(actual) !== stamp(expected))
+        throw new Error('Project file changed during replacement.');
+      fchmodSync(fd, mode);
+    } finally {
+      closeSync(fd);
+    }
   } finally {
-    closeSync(fd);
+    if (guard !== undefined && parent?.kind === 'windows') parent.api.close(guard);
   }
 }
 
@@ -172,21 +190,21 @@ async function move(from: string, to: string) {
   const old = platform() === 'win32' && lstatSync(to, { throwIfNoEntry: false, bigint: true });
   if (!old || !old.isFile() || old.nlink !== 1n || old.mode & 0o222n) return renameSync(from, to);
   // Windows requires a writable destination with no open handles during replacement.
-  setVerifiedMode(to, old, 0o600);
-  check();
-  const writable = lstatSync(to, { bigint: true });
-  if (
-    !writable.isFile() ||
-    writable.nlink !== 1n ||
-    writable.dev !== old.dev ||
-    writable.ino !== old.ino
-  )
-    throw new Error('Project file changed during replacement.');
+  const id = fileIdentity(to, old);
+  const original = () => {
+    check();
+    const now = lstatSync(to, { bigint: true });
+    if (!now.isFile() || now.nlink !== 1n || fileIdentity(to, now) !== id)
+      throw new Error('Project file changed during replacement.');
+    return now;
+  };
   try {
+    setVerifiedMode(to, old, id, 0o600);
+    original();
     renameSync(from, to);
   } catch (error) {
-    check();
-    setVerifiedMode(to, writable, 0o400);
+    const current = original();
+    if (current.mode & 0o222n) setVerifiedMode(to, current, id, 0o400);
     throw error;
   }
 }
@@ -225,9 +243,9 @@ async function inExport(path: string, run: (dir: string) => Promise<unknown>): P
 const openDescriptor = promisify(openFd);
 const readDescriptor = promisify(read);
 
-async function readSource(dir: string, name: string, expected: BigIntStats) {
+async function readPinned(dir: string, name: string, expected: BigIntStats, id: string) {
   const pin = pinned(dir);
-  if (pin?.kind === 'windows') return pin.api.readSource(pin.handle, name, expected);
+  if (pin?.kind === 'windows') return pin.api.readFile(pin.handle, name, expected, id);
   const fd = pin
     ? pin.api.source(pin.fd, name)
     : await openDescriptor(
@@ -237,7 +255,7 @@ async function readSource(dir: string, name: string, expected: BigIntStats) {
   try {
     const check = () => {
       if (stamp(fstatSync(fd, { bigint: true })) !== stamp(expected))
-        throw new Error('Project source changed.');
+        throw new Error('Project file changed.');
     };
     check();
     const bytes = Buffer.alloc(Number(expected.size));
@@ -252,6 +270,15 @@ async function readSource(dir: string, name: string, expected: BigIntStats) {
   } finally {
     closeSync(fd);
   }
+}
+
+async function readChecked(path: string, info: BigIntStats) {
+  const id = fileIdentity(path, info);
+  const bytes = await readPinned(dirname(path), basename(path), info, id);
+  const verified = pathStamp(path, info, id);
+  if (pathStamp(path, await lstat(path, { bigint: true })) !== verified)
+    throw new Error('Project file changed during verification.');
+  return { bytes, verified };
 }
 
 async function sourceBytes(path: string, roots: string[] | null): Promise<Buffer> {
@@ -278,9 +305,7 @@ async function sourceBytes(path: string, roots: string[] | null): Promise<Buffer
     const before = await lstat(input, { bigint: true });
     if (!before.isFile() || before.nlink !== 1n) throw invalid;
     if (before.size > LIMIT) throw new RpcError('Project files may be at most 16 MiB.', 'invalid');
-    const bytes = await readSource(dir, basename(full), before);
-    if (stamp(await lstat(input, { bigint: true })) !== stamp(before)) throw invalid;
-    return bytes;
+    return (await readChecked(input, before)).bytes;
   }
   try {
     return await (parts.length ? descend(root, 0) : inDirectory(root, (dir) => descend(dir, 0)));
@@ -299,12 +324,8 @@ async function verifiedStamp(path: string, bytes: Buffer) {
     (platform() === 'win32' ? (before.mode & 0o222n) !== 0n : (before.mode & 0o777n) !== 0o400n)
   )
     return;
-  const data = await readRegularFileAsync(path, bytes.length);
-  if (!data || data.truncated || !data.bytes.equals(bytes)) return;
-  const verified = stamp(before);
-  if (stamp(await lstat(path, { bigint: true })) !== verified)
-    throw new Error('Project file changed during verification.');
-  return verified;
+  const data = await readChecked(path, before);
+  return data.bytes.equals(bytes) ? data.verified : undefined;
 }
 
 const write = promisify(writeFile);
@@ -365,8 +386,7 @@ async function replace(staging: string, target: string, bytes: Buffer, recoveryR
       await handle.close();
     }
     directories.getStore()?.check();
-    const verified = await readRegularFileAsync(temp, bytes.length);
-    if (!verified || verified.truncated || !verified.bytes.equals(bytes))
+    if (!(await verifiedStamp(temp, bytes)))
       throw new Error('Could not verify the saved project file.');
     if (recoveryRoot && existing?.isDirectory()) await recoverEntry(recoveryRoot, target);
     await move(temp, target);
@@ -382,18 +402,15 @@ async function replace(staging: string, target: string, bytes: Buffer, recoveryR
 
 async function readBlob(dir: string, file: ProjectFile): Promise<Buffer> {
   const path = join(dir, blob(file));
-  const info = await entry(path);
-  if (info?.isFile() && info.nlink === 1 && info.size === file.size && info.size <= LIMIT) {
-    const data = await readRegularFileAsync(path, LIMIT);
-    if (
-      data &&
-      !data.truncated &&
-      data.bytes.length === file.size &&
-      digest(data.bytes) === file.digest
-    )
-      return data.bytes;
-  }
-  throw new RpcError(`File ${reference(file)} is unavailable.`, 'unavailable');
+  const unavailable = new RpcError(`File ${reference(file)} is unavailable.`, 'unavailable');
+  const info = await lstat(path, { bigint: true }).catch((error: unknown) => {
+    throw missing(error) ? unavailable : error;
+  });
+  if (!info.isFile() || info.nlink !== 1n || info.size > LIMIT || info.size !== BigInt(file.size))
+    throw unavailable;
+  const { bytes } = await readChecked(path, info);
+  if (digest(bytes) !== file.digest) throw unavailable;
+  return bytes;
 }
 
 async function erase(path: string): Promise<void> {
@@ -433,15 +450,16 @@ export class ProjectFiles {
       const entries = readdirSync(references);
       if (entries.length !== verified.size) return;
       for (const name of entries) {
-        const info = lstatSync(join(references, name), { bigint: true });
-        if (!info.isFile() || info.nlink !== 1n || stamp(info) !== verified.get(name)?.stamp)
-          return;
+        const file = join(references, name);
+        const info = lstatSync(file, { bigint: true });
+        if (!matchesStamp(file, info, verified.get(name)?.stamp)) return;
       }
       const stamps = this.documentStamps.get(projectId);
       for (const name of exportsInCurrent) {
         if (name === 'references') continue;
-        const info = lstatSync(join(path, name), { bigint: true });
-        if (!info.isFile() || info.nlink !== 1n || stamp(info) !== stamps?.get(name)) return;
+        const file = join(path, name);
+        const info = lstatSync(file, { bigint: true });
+        if (!matchesStamp(file, info, stamps?.get(name))) return;
       }
       return path;
     } catch {
@@ -559,9 +577,10 @@ export class ProjectFiles {
             else if (item.isFile()) present.add(item.name);
           }
           for (const [name, copy] of verified) {
+            const path = join(refs, name);
             if (
               !present.has(name) ||
-              stamp(await lstat(join(refs, name), { bigint: true })) !== copy.stamp
+              !matchesStamp(path, await lstat(path, { bigint: true }), copy.stamp)
             )
               verified.delete(name);
           }
