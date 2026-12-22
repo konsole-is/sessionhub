@@ -683,8 +683,9 @@ export class SessionService {
     const archived: string[] = [];
     const parents: string[] = [];
     const projectAnswers: Promise<void>[] = [];
+    let results: PromiseSettledResult<void>[];
     try {
-      await Promise.all(
+      results = await Promise.allSettled(
         ids.map((id) =>
           this.inTurn(id, async () => {
             const before = this.get(id).state;
@@ -705,12 +706,22 @@ export class SessionService {
       for (const id of marked) this.archiving.delete(id);
     }
     if (running === 'keep') this.tellKeptSessions(parents);
+    await this.finishArchive(archived, projectAnswers, results);
+  }
+
+  private async finishArchive(
+    archived: string[],
+    projectAnswers: Promise<void>[],
+    results: PromiseSettledResult<void>[],
+  ): Promise<void> {
     this.notifier.changed('sessions');
     await Promise.all(projectAnswers);
     for (const id of archived) this.removeCiLogs(id);
     for (const id of archived) await this.unpinReview(id);
-    // After every session of the archive stopped, none of them works in a worktree any more.
+    // A worktree can belong to several sessions. Wait for all stops before removing it.
     for (const id of archived) await this.removeCreatedWorktree(id, archived);
+    const failure = results.find((result) => result.status === 'rejected');
+    if (failure) throw failure.reason;
   }
 
   /** Writes, in the activity of each live session that a session of `parents` started, that its parent was archived. */
@@ -966,8 +977,9 @@ export class SessionService {
     for (const id of ids) this.archiving.add(id);
     const archived: string[] = [];
     const projectAnswers: Promise<void>[] = [];
+    let results: PromiseSettledResult<void>[];
     try {
-      await Promise.all(
+      results = await Promise.allSettled(
         ids.map((id) =>
           this.inTurn(id, async () => {
             if (this.store.getSession(id)?.state !== 'ended') return;
@@ -983,11 +995,7 @@ export class SessionService {
     } finally {
       for (const id of ids) this.archiving.delete(id);
     }
-    this.notifier.changed('sessions');
-    await Promise.all(projectAnswers);
-    for (const id of archived) this.removeCiLogs(id);
-    for (const id of archived) await this.unpinReview(id);
-    for (const id of archived) await this.removeCreatedWorktree(id, archived);
+    await this.finishArchive(archived, projectAnswers, results);
     return archived.length;
   }
 

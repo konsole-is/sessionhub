@@ -592,7 +592,12 @@ export class Daemon {
         ]).catch(() => null),
       ]);
       // An interrupt, another turn or a replacement terminal makes this answer stale.
-      if (this.pendingStops.get(session.id) !== event || agentRun() !== run) return null;
+      if (
+        this.pendingStops.get(session.id) !== event ||
+        agentRun() !== run ||
+        this.sessions.isStopping(session.id)
+      )
+        return null;
       // Taking a result marks it sent, so a stale Stop must leave it for the next turn.
       const ci = this.ciSender.take(
         session.id,

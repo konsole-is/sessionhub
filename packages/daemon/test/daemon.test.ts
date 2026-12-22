@@ -983,14 +983,31 @@ describe('daemon over its socket', () => {
     });
     const watch = (daemon as unknown as { checkoutWatch: { check: () => Promise<string | null> } })
       .checkoutWatch;
-    const check = vi.spyOn(watch, 'check').mockImplementation(async () => {
-      daemon.store.updateSession(session.id, { state: 'ended' });
+    const closing = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const wait = daemon.host.waitForExit.bind(daemon.host);
+    vi.spyOn(daemon.host, 'waitForExit').mockImplementation(async (id, timeout) => {
+      closing.resolve();
+      await release.promise;
+      await wait(id, timeout);
+    });
+    let stop: Promise<void> | undefined;
+    vi.spyOn(watch, 'check').mockImplementation(async () => {
+      stop = daemon.sessions.stop(session.id);
+      await closing.promise;
       return 'A warning.';
     });
-    const answer = await client.request('hooks.event', hookEvent('Stop', {}, env));
-    check.mockRestore();
-    expect(JSON.parse(answer!.stdout).reason).not.toContain('call end_turn again');
-    expect(daemon.store.getSession(session.id)!.done).not.toBeNull();
+    try {
+      const answer = await client.request('hooks.event', hookEvent('Stop', {}, env));
+      expect(answer).toBeNull();
+    } finally {
+      release.resolve();
+      await stop;
+    }
+    expect(daemon.sessions.get(session.id)).toMatchObject({
+      state: 'ended',
+      done: { summary: 'Done.' },
+    });
   });
 
   it('leaves a reopened session alone when the Stop of its old run returns', async () => {
@@ -4721,6 +4738,38 @@ describe('daemon over its socket', () => {
       expect(await client.request('worktrees.list', { sessionId: parent.id })).toEqual([]);
       expect(daemon.store.getSession(parent.id)!.createdWorktree).toBeNull();
     });
+
+    it.each(['archive', 'archiveEnded'] as const)(
+      '%s finishes other worktrees when one stop fails',
+      async (method) => {
+        const created = sessionWorktree('other0a0');
+        const parent = await client.request('sessions.create', { cwd: repo });
+        const child = await daemon.sessions.create({
+          cwd: created.path,
+          prompt: 'A',
+          parentId: parent.id,
+        });
+        daemon.store.updateSession(child.id, { createdWorktree: created });
+        if (method === 'archiveEnded') {
+          await daemon.sessions.stop(parent.id);
+          await daemon.sessions.stop(child.id);
+        }
+        const terminal = daemon.sessions.agentTerminal(parent.id)!;
+        const wait = daemon.host.waitForExit.bind(daemon.host);
+        vi.spyOn(daemon.host, 'waitForExit').mockImplementation(async (id, timeout) => {
+          await wait(id, timeout);
+          if (id === terminal.id) throw new Error('stop failed');
+        });
+        const archive =
+          method === 'archive'
+            ? daemon.sessions.archive(parent.id, 'archive')
+            : daemon.sessions.archiveEnded([parent.id, child.id]);
+        await expect(archive).rejects.toThrow('stop failed');
+        expect(daemon.sessions.get(parent.id).state).not.toBe('archived');
+        expect(daemon.sessions.get(child.id).state).toBe('archived');
+        expect(existsSync(created.path)).toBe(false);
+      },
+    );
 
     it('removes the unused worktree of an ended session that the sidebar clears', async () => {
       const created = sessionWorktree('ended0e0');
