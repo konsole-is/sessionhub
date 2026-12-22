@@ -147,3 +147,15 @@ it('skips a Unix pid reused during the environment scan', async () => {
   await stop();
   expect(signal).not.toHaveBeenCalled();
 });
+
+it('shares a fresh process list across concurrent stops on macOS', async () => {
+  Object.defineProperty(process, 'platform', { value: 'darwin' });
+  const self = { ...daemon, pgid: 1, tpgid: 1 };
+  const read = vi.spyOn(processList, 'readProcesses').mockResolvedValue([self]);
+  const stops = await Promise.all(
+    Array.from({ length: 100 }, (_, id) => trackSessionPrograms(String(id), [], new Map())),
+  );
+  expect(read).toHaveBeenCalledTimes(1);
+  await Promise.all(stops.map((stop) => stop()));
+  expect(read).toHaveBeenCalledTimes(3);
+});

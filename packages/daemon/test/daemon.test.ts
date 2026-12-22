@@ -2418,10 +2418,12 @@ describe('daemon over its socket', () => {
     },
   );
 
-  it('frees a detached server port on stop and keeps another session in the same folder running', async () => {
-    writeFileSync(
-      join(repo, 'server.cjs'),
-      `
+  it.each(['agent', 'shell'])(
+    'frees a detached server port from the %s and keeps another session in the same folder running',
+    async (source) => {
+      writeFileSync(
+        join(repo, 'server.cjs'),
+        `
       process.on('SIGHUP', () => {});
       process.on('SIGTERM', () => {});
       setTimeout(() => process.exit(), 30000);
@@ -2430,43 +2432,55 @@ describe('daemon over its socket', () => {
         require('node:fs').writeFileSync(process.argv[2], JSON.stringify({pid: process.pid, port: server.address().port}));
       });
     `,
-    );
-    writeFileSync(
-      join(repo, 'launch.cjs'),
-      `
+      );
+      writeFileSync(
+        join(repo, 'launch.cjs'),
+        `
       const child = require('node:child_process').spawn(process.execPath, ['server.cjs', process.argv[2]], {
         detached: true, stdio: 'ignore',
       });
       child.unref();
     `,
-    );
-    const servers: number[] = [];
-    async function launch(id: string, name: string) {
-      const shell = await daemon.sessions.openShell(id);
-      daemon.host.write(shell.id, `node launch.cjs ${name} && echo launched > ${name}.done\r`);
-      await waitFor(() => existsSync(join(repo, name + '.done')) && existsSync(join(repo, name)));
-      const server: { pid: number; port: number } = JSON.parse(
-        readFileSync(join(repo, name), 'utf8'),
       );
-      servers.push(server.pid);
-      return server;
-    }
-    try {
-      const first = await startSession();
-      const second = await startSession();
-      const other = await launch(second.session.id, 'other');
-      const own = await launch(first.session.id, 'own');
-      await client.request('sessions.stop', { sessionId: first.session.id });
-      const probe = createServer();
-      await new Promise<void>((resolve, reject) => {
-        probe.once('error', reject);
-        probe.listen(own.port, '127.0.0.1', () => probe.close(() => resolve()));
-      });
-      expect(isAlive(other.pid)).toBe(true);
-    } finally {
-      for (const pid of servers) if (isAlive(pid)) process.kill(pid, 'SIGKILL');
-    }
-  });
+      const servers: number[] = [];
+      async function launch(id: string, name: string, agent = false) {
+        if (!agent) {
+          const shell = await daemon.sessions.openShell(id);
+          daemon.host.write(shell.id, `node launch.cjs ${name} && echo launched > ${name}.done\r`);
+        }
+        await waitFor(
+          () => (agent || existsSync(join(repo, name + '.done'))) && existsSync(join(repo, name)),
+        );
+        const server: { pid: number; port: number } = JSON.parse(
+          readFileSync(join(repo, name), 'utf8'),
+        );
+        servers.push(server.pid);
+        return server;
+      }
+      try {
+        const second = await startSession();
+        const other = await launch(second.session.id, 'other');
+        if (source === 'agent') {
+          await setConfig({
+            agents: {
+              fake: { command: `node launch.cjs own && ${fakeAgentCommand}`, resume: null },
+            },
+          });
+        }
+        const first = await startSession();
+        const own = await launch(first.session.id, 'own', source === 'agent');
+        await client.request('sessions.stop', { sessionId: first.session.id });
+        const probe = createServer();
+        await new Promise<void>((resolve, reject) => {
+          probe.once('error', reject);
+          probe.listen(own.port, '127.0.0.1', () => probe.close(() => resolve()));
+        });
+        expect(isAlive(other.pid)).toBe(true);
+      } finally {
+        for (const pid of servers) if (isAlive(pid)) process.kill(pid, 'SIGKILL');
+      }
+    },
+  );
 
   it('stops a detached child with a filtered environment while its launcher is still running', async () => {
     const { session } = await startSession();

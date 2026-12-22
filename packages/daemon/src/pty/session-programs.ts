@@ -13,6 +13,25 @@ const OWNER = 'SESSIONHUB_PROCESS_OWNER=';
 const GRACE_MS = 500;
 const STOP_MS = 2000;
 
+let lastScan = Promise.resolve();
+let queuedScan: ReturnType<typeof readProcesses> | undefined;
+
+function unixProcesses() {
+  // A bulk archive can exhaust file descriptors with one ps per session. Only share a
+  // scan that has not started yet, so it includes programs launched before the request.
+  if (!queuedScan) {
+    queuedScan = lastScan.then(() => {
+      queuedScan = undefined;
+      return readProcesses();
+    });
+    lastScan = queuedScan.then(
+      () => {},
+      () => {},
+    );
+  }
+  return queuedScan;
+}
+
 function owner(pid: number): string | undefined {
   if (process.platform === 'win32')
     return windowsProcessEnvironment(pid)?.find((entry) => entry.startsWith(OWNER));
@@ -31,7 +50,7 @@ function owner(pid: number): string | undefined {
 
 async function programs(variable: string, known: Map<number, string>, shells: number[] = []) {
   const windows = process.platform === 'win32';
-  const rows = windows ? windowsProgramsAtStop() : await readProcesses();
+  const rows = windows ? windowsProgramsAtStop() : await unixProcesses();
   if (!rows.some((row) => row.pid === process.pid))
     throw new RpcError('Could not list processes.', 'unavailable');
 
@@ -95,7 +114,7 @@ export async function trackSessionPrograms(
       const starts =
         process.platform === 'win32'
           ? null
-          : new Map((await readProcesses()).map((row) => [row.pid, row.started]));
+          : new Map((await unixProcesses()).map((row) => [row.pid, row.started]));
       const now = performance.now();
       start ??= now;
       if (forced && now - start >= STOP_MS) break;
