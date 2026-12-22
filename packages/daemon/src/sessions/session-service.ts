@@ -281,12 +281,12 @@ function gitLayout(folder: string) {
   }
 }
 
-function siblingIdentity(cwd: string) {
+function siblingIdentity(cwd: string, worktrees: string[]) {
   const layout = gitLayout(cwd);
   if (!layout) return null;
   const roots = layout.filter((entry) => entry.fileChangedAt !== null).map((entry) => entry.root);
   const checkout = siblingCheckoutIdentity(cwd, roots);
-  return checkout && { ...checkout, layout };
+  return checkout && { ...checkout, layout, worktrees };
 }
 
 /** How long sendToAgent waits after the text before it presses Enter, and after the Enter. */
@@ -572,7 +572,7 @@ export class SessionService {
           const error = refusal ?? (siblingOf && this.siblingRefusal(siblingOf, params));
           if (error) throw error;
           this.rejectReservedWorktree(realPathOrSame(placed.cwd), id);
-          if (siblingOf) identity = siblingIdentity(placed.cwd);
+          if (siblingOf) identity = siblingIdentity(placed.cwd, worktrees);
           if (!unchanged())
             throw new RpcError('The worktree changed during setup', 'worktree_in_use');
           for (const [index, path] of worktrees.entries()) {
@@ -664,6 +664,7 @@ export class SessionService {
       unchanged,
     }: Awaited<typeof placing>): Promise<Session> => {
       await firstSnapshot;
+      if (this.startsClosed) throw new RpcError('Launch cancelled by shutdown.', 'unavailable');
       const { beforeLaunch } = internal;
       if (beforeLaunch) {
         try {
@@ -924,7 +925,8 @@ export class SessionService {
     this.store.transaction(() => {
       this.markStopped(id);
       // A later archive cannot prove that the path still holds the interrupted checkout.
-      this.store.updateSession(id, { createdWorktree: null });
+      if (!this.get(id).createdWorktree?.untrustedCode)
+        this.store.updateSession(id, { createdWorktree: null });
       this.store.setValue(pendingTrustKey(id), null);
       this.store.setValue(pendingLaunchKey(id), 'cancelled');
     });
@@ -1129,6 +1131,11 @@ export class SessionService {
     archived: string[],
     sibling?: StartingSibling,
   ): Promise<void> {
+    if (
+      sibling?.createdWorktree?.untrustedCode ||
+      (!sibling && this.store.value(pendingLaunchKey(sessionId)))
+    )
+      return;
     const created = sibling ? sibling.createdWorktree : this.get(sessionId).createdWorktree;
     if (!created) return;
     const unchanged = sibling?.unchanged;
@@ -1344,12 +1351,15 @@ export class SessionService {
     const session = this.get(sessionId);
     const cancelled = this.store.value(pendingLaunchKey(sessionId)) === 'cancelled';
     const saved = cancelled && this.store.value(siblingCheckoutKey(sessionId));
-    const original = cancelled && siblingIdentity(session.cwd);
-    const sibling: StartingSibling | undefined = original
+    const original: ReturnType<typeof siblingIdentity> = saved ? JSON.parse(saved) : null;
+    const sibling: StartingSibling | undefined = original?.worktrees
       ? {
           createdWorktree: null,
-          worktrees: original.checkouts.map(({ root, owner }) => ({ path: root, marked: owner })),
-          unchanged: () => !!saved && JSON.stringify(siblingIdentity(session.cwd)) === saved,
+          worktrees: original.checkouts
+            .filter(({ root }) => original.worktrees.includes(root))
+            .map(({ root, owner }) => ({ path: root, marked: owner })),
+          unchanged: () =>
+            isDeepStrictEqual(siblingIdentity(session.cwd, original.worktrees), original),
           claim: undefined,
         }
       : undefined;
@@ -1408,8 +1418,10 @@ export class SessionService {
           const direct = sibling.worktrees[0]!;
           if (original && direct.path === original.layout[0]?.root && direct.marked !== sessionId) {
             const marker = await sessionMarkerFile(direct.path);
-            if (!marker) throw new RpcError('Cannot verify the worktree owner.', 'worktree_in_use');
-            sibling.claim = claimAtLaunch(direct.path, marker, direct.marked, sessionId);
+            if (marker === undefined)
+              throw new RpcError('Cannot verify the worktree owner.', 'worktree_in_use');
+            if (marker)
+              sibling.claim = claimAtLaunch(direct.path, marker, direct.marked, sessionId);
           }
           const processes = await this.processFolders().catch(() => null);
           if (!processes)
@@ -2780,6 +2792,7 @@ export class SessionService {
     let launched: boolean;
     try {
       launched = await this.launchInShell(record, launch, extraEnv, mayStart, trust);
+      if (this.startsClosed) throw new RpcError('Launch cancelled by shutdown.', 'unavailable');
       if (
         !launched &&
         !this.stopping &&
@@ -2791,6 +2804,7 @@ export class SessionService {
         this.host.kill(record.id);
         await this.host.waitForExit(record.id, TERMINAL_EXIT_MS);
       }
+      if (this.startsClosed) throw error;
       this.store.deleteTerminal(record.id);
       this.onTerminalExit(record.id, record);
       throw error;
@@ -2864,7 +2878,8 @@ export class SessionService {
       command = basename(shell.shell) === 'fish' ? foreground : `( eval ${shellQuote(command)} )`;
     }
     let available = true;
-    const canLaunch = () => available && mayStart() && this.host.isAlive(record.id);
+    const canLaunch = () =>
+      !this.startsClosed && available && mayStart() && this.host.isAlive(record.id);
     const checkOccupancy = async () => {
       if (!canLaunch()) return false;
       if (!sibling?.worktrees.length) return true;
@@ -2881,6 +2896,7 @@ export class SessionService {
     if (prepare) {
       if (!(await checkOccupancy())) return false;
       const trustError = await prepare(canLaunch, checkOccupancy);
+      if (this.startsClosed) return false;
       if (trustError)
         this.store.addActivity(
           record.sessionId,

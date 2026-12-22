@@ -63,7 +63,11 @@ export interface SessionWorktreeOptions {
 }
 
 type Destination = Pick<CreatedWorktree, 'path' | 'branch' | 'baseCommit'>;
-export type WorktreeRegistration = Destination & { sessionId: string; mainCheckout: string };
+export type WorktreeRegistration = Destination & {
+  sessionId: string;
+  mainCheckout: string;
+  indexLock?: string;
+};
 
 export interface SessionWorktree {
   checkout: Awaited<ReturnType<typeof captureCheckout>>;
@@ -120,7 +124,7 @@ export async function createSessionWorktree(
         await options.reservePath?.(path);
         const registration = { mainCheckout, sessionId, path, branch, baseCommit: base.commit };
         options.recordRegistration?.(registration);
-        return await addWorktree(registration, signal, options.canRollBack);
+        return await addWorktree(registration, options);
       } finally {
         reservedFolders.delete(path);
       }
@@ -342,6 +346,13 @@ export async function recoverRegistration(
     '--git-common-dir',
   ]);
   if (!common || dirname(checkout.gitDir) !== join(pathFromGit(common), 'worktrees')) return;
+  const marker = join(checkout.gitDir, MARKER_FILE);
+  if (
+    checkout.unchanged() &&
+    readMarker(marker) === sessionId &&
+    ownsIndexLock(checkout.gitDir, sessionId, registration.indexLock)
+  )
+    unlinkSync(join(checkout.gitDir, 'index.lock'));
   if (!(await canRollBack(path))) {
     if (checkout.unchanged() && ownsRegistrationLock(checkout.gitDir, sessionId))
       await git(mainCheckout, ['worktree', 'unlock', path]);
@@ -352,7 +363,6 @@ export async function recoverRegistration(
     !(await unlockRegistration(registration, checkout))
   )
     return;
-  const marker = join(checkout.gitDir, MARKER_FILE);
   if (readMarker(marker) !== sessionId) return;
   const partial = !occupied(join(checkout.gitDir, 'index')) || onlyGitFile(path);
   if (!partial) return;
@@ -365,9 +375,9 @@ export async function recoverRegistration(
 
 async function addWorktree(
   made: WorktreeRegistration,
-  signal: AbortSignal | undefined,
-  canRollBack: SessionWorktreeOptions['canRollBack'],
+  options: SessionWorktreeOptions,
 ): Promise<SessionWorktree['checkout']> {
+  const { signal, canRollBack } = options;
   const { mainCheckout, sessionId } = made;
   const folderExisted = occupied(made.path);
   if (folderExisted) throw new Error(`The worktree folder ${made.path} is already occupied`);
@@ -438,7 +448,7 @@ async function addWorktree(
       checkOwner();
     };
     await checkCheckout();
-    await initializeIndex(made, gitDir, env, checkOwner, checkCheckout, signal);
+    await initializeIndex(made, gitDir, env, checkOwner, checkCheckout, options);
   } catch (error) {
     if (signal?.aborted) throw error;
     const gitDir = registrationLockFolder(made);
@@ -461,7 +471,7 @@ async function initializeIndex(
   env: NodeJS.ProcessEnv,
   checkOwner: () => void,
   checkCheckout: () => Promise<void>,
-  signal?: AbortSignal,
+  { signal, recordRegistration }: SessionWorktreeOptions,
 ) {
   const stage = mkdtempSync(join(gitDir, 'sessionhub-index-'));
   const sameStage = captureFolder(stage);
@@ -499,10 +509,12 @@ async function initializeIndex(
     signal?.throwIfAborted();
     await checkCheckout();
     if (!sameStage()) throw new Error('The temporary index folder changed');
-    writeFileSync(lock, '', { flag: 'wx' });
+    writeFileSync(lock, registrationReason(made.sessionId), { flag: 'wx' });
     const stamp = indexStamp(gitDir, 'index.lock');
-    const ownsLock = () => stamp !== null && indexStamp(gitDir, 'index.lock') === stamp;
+    const ownsLock = () => ownsIndexLock(gitDir, made.sessionId, stamp);
     try {
+      if (!stamp) throw new Error('The checkout lost its index lock');
+      recordRegistration?.({ ...made, indexLock: stamp });
       if (occupied(index)) throw new Error('The checkout already has an index');
       // checkout-index without --force refuses files saved since registration.
       await git(
@@ -684,6 +696,19 @@ export async function rollBackSessionWorktree(
 function onlyGitFile(path: string): boolean {
   const entries = readdirSync(path);
   return entries.length === 1 && entries[0] === '.git';
+}
+
+function ownsIndexLock(
+  gitDir: string,
+  sessionId: string,
+  stamp: string | null | undefined,
+): boolean {
+  return (
+    !!stamp &&
+    readRegularFile(join(gitDir, 'index.lock'), SHORT_FILE_BYTES)?.bytes.toString() ===
+      registrationReason(sessionId) &&
+    indexStamp(gitDir, 'index.lock') === stamp
+  );
 }
 
 function indexStamp(gitDir: string, name = 'index'): string | null {

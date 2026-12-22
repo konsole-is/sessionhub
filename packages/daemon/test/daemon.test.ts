@@ -5678,6 +5678,49 @@ describe('daemon over its socket', () => {
     expect(daemon.store.liveIndependentCount('tree')).toBe(10);
   });
 
+  it('links only verified late results from before a denied independent restart', async () => {
+    const { session } = await startSession();
+    const restarted = { sessionEnv: session.id, ...agentChain(session.id) };
+    const env = {
+      ...restarted,
+      ancestors: restarted.ancestors.map((pid, i) => (i === 1 ? 2 ** 22 + 5 : pid)),
+    };
+    daemon.store.updateSession(session.id, { independentOrigin: 'tree' });
+    const at = Date.now();
+    daemon.claude.handle(hookEvent('SessionStart', { session_id: 'first' }, { ...env, at }));
+    daemon.claude.handle(hookEvent('SessionEnd', { session_id: 'first' }, { ...env, at: at + 2 }));
+    for (let i = 0; i < 10; i++)
+      daemon.store.insertSession(sessionRecord({ id: `other-${i}`, independentOrigin: 'tree' }));
+    daemon.claude.handle(
+      hookEvent('SessionStart', { session_id: 'second' }, { ...restarted, at: at + 3 }),
+    );
+    const url = 'https://github.com/acme/app/pull/7';
+    const result = (id: string, time: number, ancestors = env.ancestors) =>
+      daemon.claude.handle(
+        hookEvent(
+          'PostToolUse',
+          {
+            session_id: id,
+            tool_name: 'Bash',
+            tool_input: { command: 'gh pr create --fill' },
+            tool_response: { stdout: url },
+          },
+          { ...env, ancestors, at: time },
+        ),
+        true,
+      );
+    result('second', at + 1);
+    result('first', at + 4);
+    result('first', at + 1, restarted.ancestors);
+    expect(daemon.store.artifactsOf([session.id])).toEqual([]);
+    result('first', at + 1);
+    expect(daemon.store.artifactsOf([session.id])).toMatchObject([{ kind: 'pr', url }]);
+    expect(daemon.sessions.get(session.id)).toMatchObject({
+      state: 'ended',
+      agentSessionId: 'first',
+    });
+  });
+
   it('keeps a queued PR link from an ended independent session at capacity', () => {
     const url = 'https://github.com/acme/app/pull/7';
     const done = { delivered: [], leftOut: [], summary: 'Complete', at: 30, clearedAt: null };
@@ -7360,6 +7403,36 @@ describe('daemon over its socket', () => {
       });
     };
 
+    it('keeps a cancelled review checkout isolated after archive and restart', async () => {
+      await turnOn();
+      await setConfig({
+        agents: {
+          fake: { command: fakeAgentCommand, resume: null },
+          claude: { command: 'claude', resume: null },
+        },
+      });
+      await expect(
+        daemon.sessions.create({ cwd: repo, agent: 'claude' }, 'owner', {
+          alwaysWorktree: true,
+          untrustedCode: true,
+          beforeLaunch: async ({ cwd }) => {
+            const dir = execFileSync('git', ['rev-parse', '--absolute-git-dir'], {
+              cwd,
+              encoding: 'utf8',
+            }).trim();
+            writeFileSync(join(dir, MARKER_FILE), 'new-owner');
+          },
+        }),
+      ).rejects.toThrow(/cancelled/i);
+      const [review] = daemon.store.listSessions();
+      expect(review!.state).toBe('archived');
+      await restartDaemon();
+      expect(existsSync(join(review!.cwd, 'restore.go'))).toBe(true);
+      await expect(daemon.sessions.create({ cwd: review!.cwd, agent: 'fake' })).rejects.toThrow(
+        /untrusted/,
+      );
+    });
+
     const checkoutChanges = [
       ['sibling', 'snapshot'],
       ['sibling', 'shell'],
@@ -8177,6 +8250,38 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
       },
     );
 
+    it('reopens a sibling in a separate main checkout without claiming it as a linked worktree', async () => {
+      const caller = await daemon.sessions.create({ cwd: repo });
+      const cwd = separateMainCheckout();
+      changeDuringShellStart(() => daemon.sessions.beginStop());
+      await expect(
+        daemon.sessions.create({ cwd, inMainCheckout: true }, 'agent', { siblingOf: caller.id }),
+      ).rejects.toThrow(/cancelled/i);
+      const sibling = daemon.store.listSessions().find((s) => s.id !== caller.id)!;
+      await restartDaemon(undefined, { processFolders: async () => [cwd] });
+      await expect(daemon.sessions.reopen(sibling.id)).resolves.toMatchObject({ cwd });
+      expect(existsSync(join(home, 'separate.git', MARKER_FILE))).toBe(false);
+    });
+
+    it('reopens an interrupted sibling in a submodule without transferring a marker', async () => {
+      const caller = await daemon.sessions.create({ cwd: repo });
+      const main = separateMainCheckout();
+      execFileSync(
+        'git',
+        ['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', repo, 'lib'],
+        { cwd: main, env: gitTestEnv },
+      );
+      const cwd = join(main, 'lib');
+      changeDuringShellStart(() => daemon.sessions.beginStop());
+      await expect(
+        daemon.sessions.create({ cwd }, 'agent', { siblingOf: caller.id }),
+      ).rejects.toThrow(/cancelled/i);
+      const sibling = daemon.store.listSessions().find((s) => s.id !== caller.id)!;
+      await restartDaemon();
+      await expect(daemon.sessions.reopen(sibling.id)).resolves.toMatchObject({ cwd });
+      expect(existsSync(join(home, 'separate.git', 'modules', 'lib', MARKER_FILE))).toBe(false);
+    });
+
     it.each(['unchanged', 'owner changed', 'private directory replaced'])(
       'rechecks an interrupted sibling checkout during reopen (%s)',
       async (kind) => {
@@ -8290,6 +8395,41 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
         });
         expect(daemon.sessions.terminals(pending.id).some((t) => t.alive)).toBe(false);
         if (placement === 'root') expect(daemon.store.liveIndependentCount(parent.id)).toBe(1);
+      },
+    );
+
+    it.each(['scan', 'shell error'])(
+      'avoids SQLite when a late %s finishes after shutdown',
+      async (stage) => {
+        const entered = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        await restartDaemon(undefined, {
+          processFolders: async (pid?: number) => {
+            if (pid) {
+              entered.resolve();
+              await release.promise;
+            }
+            return [];
+          },
+        });
+        const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+        const cwd = linkedWorktree();
+        if (stage === 'shell error')
+          vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async () => {
+            entered.resolve();
+            await release.promise;
+            throw new Error('shell failed');
+          });
+        const start = daemon.sessions.create({ cwd }, 'agent', { siblingOf: caller.id });
+        try {
+          await entered.promise;
+          daemon.sessions.beginStop();
+          await daemon.sessions.settleStarts(1);
+          await daemon.stop();
+        } finally {
+          release.resolve();
+        }
+        await expect(start).rejects.toThrow(stage === 'scan' ? /cancelled/i : /shell failed/);
       },
     );
 
@@ -8614,6 +8754,9 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
       ['staged edit', 'read-tree'],
       ['index lock', 'read-tree'],
       ['checkout-index', 'checkout-index'],
+      ['abandoned index lock', 'checkout-index'],
+      ['published index lock', 'rev-parse'],
+      ['replacement index lock', 'checkout-index'],
       ['new owner', 'checkout-index'],
       ['other branch', 'update-ref'],
     ] as const)(
@@ -8626,6 +8769,8 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
         const spy = vi.spyOn(gitCommands, 'git').mockImplementation(async (dir, args, ...rest) => {
           const pause =
             args[0] === command &&
+            (command !== 'rev-parse' ||
+              (args[1] === '--verify' && dir !== repo && existsSync(join(dir, 'restore.go')))) &&
             (command !== 'worktree' || args[1] === 'add') &&
             (command !== 'update-ref' || args.includes('--create-reflog'));
           const result = await git(dir, args, ...rest);
@@ -8651,6 +8796,19 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
           expect(stopped).toBe(true);
           spy.mockRestore();
           await daemon.stop();
+          if (stage.endsWith(' index lock')) {
+            const lock = join(run('-C', path, 'rev-parse', '--absolute-git-dir'), 'index.lock');
+            expect(existsSync(lock)).toBe(true);
+            if (stage === 'replacement index lock') {
+              renameSync(lock, lock + '.old');
+              writeFileSync(lock, readFileSync(lock + '.old'));
+            }
+            await startDaemon();
+            await waitFor(() => daemon.store.value('pendingWorktrees') === null);
+            expect(existsSync(lock)).toBe(stage === 'replacement index lock');
+            expect(existsSync(join(path, 'restore.go'))).toBe(true);
+            return;
+          }
           if (stage === 'foreign lock') {
             run('worktree', 'unlock', path);
             run('worktree', 'lock', '--reason', 'another owner', path);

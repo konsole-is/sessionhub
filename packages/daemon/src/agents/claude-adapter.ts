@@ -160,7 +160,12 @@ const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh', 'fish', 'powershell'
 interface HookClaude {
   pid: number;
   index: number;
-  restart?: { id: string; at: number; transcriptPath: string | null };
+  restart?: {
+    id: string;
+    at: number;
+    transcriptPath: string | null;
+    previousPid: number | undefined;
+  };
 }
 
 /**
@@ -413,6 +418,20 @@ export class ClaudeAdapter {
     if (restart && event.event !== 'SessionStart') {
       const own = hookClaude(event);
       if (
+        event.event === 'PostToolUse' &&
+        event.at < restart.at &&
+        payload.session_id &&
+        payload.session_id === session.agentSessionId &&
+        own &&
+        own.pid === restart.previousPid &&
+        this.startedInAgentTerminal(session.id, event, own)
+      ) {
+        this.collectArtifacts(session, payload, 'artifacts-only');
+        this.notifier.changed('sessions', session.id);
+        overviewChanged(this.notifier, this.store, session.id);
+        return session;
+      }
+      if (
         (spooled && (this.stale || event.at <= this.startedAt() || event.at < restart.at)) ||
         payload.session_id !== restart.id ||
         !own ||
@@ -471,6 +490,7 @@ export class ClaudeAdapter {
             restart: {
               id: payload.session_id,
               at: event.at,
+              previousPid: restart ? restart.previousPid : recorded?.pid,
               transcriptPath: payload.transcript_path ?? null,
             },
           });
@@ -1210,15 +1230,20 @@ export class ClaudeAdapter {
    * Links Claude artifacts and the issue or pull request the call opened.
    * The agent can register existing issues and pull requests with add_artifact.
    */
-  private collectArtifacts(session: SessionRecord, payload: Payload, replayedAt?: number): void {
-    this.turns?.noteTool(session.id, payload.tool_name, payload.tool_input);
+  private collectArtifacts(
+    session: SessionRecord,
+    payload: Payload,
+    replayedAt?: number | 'artifacts-only',
+  ): void {
+    const artifactsOnly = replayedAt === 'artifacts-only';
+    if (!artifactsOnly) this.turns?.noteTool(session.id, payload.tool_name, payload.tool_input);
     const links = createdItems(payload.tool_name, payload.tool_input, payload.tool_response);
     links.push(...findClaudeArtifacts([payload.tool_response, payload.tool_input]));
     let addedPullRequest = false;
     for (const link of links) {
       // The pull request of a review session is never the session's own work.
       if (link.kind === 'pr' && isReviewSession(this.store, session.id)) continue;
-      if (link.kind === 'pr') this.turns?.notePullRequest(session.id, link.url);
+      if (!artifactsOnly && link.kind === 'pr') this.turns?.notePullRequest(session.id, link.url);
       const { created } = this.store.addArtifact(session.id, {
         kind: link.kind,
         title: link.title,
@@ -1233,6 +1258,7 @@ export class ClaudeAdapter {
     }
     if (
       addedPullRequest &&
+      !artifactsOnly &&
       (replayedAt === undefined || !session.done || replayedAt > session.done.at)
     )
       endDoneForPullRequest(this.store, session.id, (id) => this.turns?.dropDone(id));
