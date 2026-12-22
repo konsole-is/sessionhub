@@ -22,7 +22,7 @@ import { HostUnavailableError } from '../hosts/code-host.ts';
 import { readMainCheckout } from '../worktrees/main-checkout-watch.ts';
 import { HostRegistry } from '../hosts/registry.ts';
 import { gitTestEnv, testRepoWithPullRequest } from '../worktrees/test-repo.ts';
-import { fakeClaude, waitFor } from '../../test/review-daemon.ts';
+import { fakeClaude, waitFor, waitForAgentArgs } from '../../test/review-daemon.ts';
 
 describe('review sessions', manyGitCommands, () => {
   let repo: ReturnType<typeof testRepoWithPullRequest>;
@@ -390,12 +390,7 @@ describe('review sessions', manyGitCommands, () => {
     });
     const session = await start();
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });
-    await waitFor(() => daemon.host.buffer(terminal!.id).includes('args: '));
-    const line = daemon.host
-      .buffer(terminal!.id)
-      .split('\n')
-      .find((text) => text.startsWith('args: '))!;
-    const args = JSON.parse(line.slice('args: '.length).trim()) as string[];
+    const args = await waitForAgentArgs(() => daemon.host.buffer(terminal!.id));
     const at = args.indexOf('--setting-sources');
     expect(at).toBeGreaterThanOrEqual(0);
     // The agent has no prompt template, so the prompt comes last. A flag ends the values of
@@ -451,24 +446,14 @@ describe('review sessions', manyGitCommands, () => {
       (terminal) => terminal.kind === 'agent',
     );
     expect(agents).toHaveLength(1);
-    const argLines = () =>
-      daemon.host
-        .buffer(agents[0]!.id)
+    const output = () => daemon.host.buffer(agents[0]!.id);
+    const args = await waitForAgentArgs(output);
+    expect(
+      output()
         .split('\n')
-        .filter((text) => text.startsWith('args: '));
-    const parses = (text: string) => {
-      try {
-        JSON.parse(text.slice('args: '.length).trim());
-        return true;
-      } catch {
-        return false;
-      }
-    };
-    // The terminal can hold half of the line for a moment, so wait until it is whole.
-    await waitFor(() => argLines().some(parses));
-    const lines = argLines();
-    expect(lines).toHaveLength(1);
-    expect(JSON.parse(lines[0]!.slice('args: '.length).trim())).toContain('--strict-mcp-config');
+        .filter((line) => line.startsWith('args: ')),
+    ).toHaveLength(1);
+    expect(args).toContain('--strict-mcp-config');
   });
 
   it.each([
@@ -496,12 +481,7 @@ describe('review sessions', manyGitCommands, () => {
           (terminal) => terminal.kind === 'agent',
         );
         const terminal = agents.at(-1)!;
-        await waitFor(() => daemon.host.buffer(terminal.id).includes('args: '));
-        const line = daemon.host
-          .buffer(terminal.id)
-          .split('\n')
-          .findLast((text) => text.startsWith('args: '))!;
-        return JSON.parse(line.slice('args: '.length).trim()) as string[];
+        return waitForAgentArgs(() => daemon.host.buffer(terminal.id));
       };
       const review = await start();
       mkdirSync(join(review.cwd, 'sub'));

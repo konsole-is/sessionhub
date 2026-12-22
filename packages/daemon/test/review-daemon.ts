@@ -6,6 +6,7 @@ import { waitTimeout } from '../../../test/timeouts.ts';
 import type { RpcClient, Session } from '@sessionhub/protocol';
 import { connectToDaemon } from '@sessionhub/protocol/node';
 import { Daemon } from '../src/daemon.ts';
+import { stripAnsi } from '../src/pty/scrollback.ts';
 import { HostRegistry } from '../src/hosts/registry.ts';
 import { testRepoWithPullRequest } from '../src/worktrees/test-repo.ts';
 import { FakeCodeHost } from './fake-code-host.ts';
@@ -103,4 +104,27 @@ export function waitFor(check: () => boolean, timeoutMs = waitTimeout): Promise<
     };
     tick();
   });
+}
+
+/** Waits for the fake agent's latest argument list, even if the terminal splits it across reads or rows. */
+export async function waitForAgentArgs(buffer: () => string): Promise<string[]> {
+  let args: string[] | undefined;
+  await waitFor(() => {
+    const lines = stripAnsi(buffer()).split('\n');
+    const start = lines.findLastIndex((line) => line.startsWith('args: '));
+    if (start < 0) return false;
+    let json = '';
+    for (const line of lines.slice(start)) {
+      json += line.replaceAll('\r', '');
+      if (!json.endsWith(']')) continue;
+      try {
+        args = JSON.parse(json.slice('args: '.length)) as string[];
+        return true;
+      } catch {
+        // A closing bracket can belong to a prompt that the terminal has only partly delivered.
+      }
+    }
+    return false;
+  });
+  return args!;
 }

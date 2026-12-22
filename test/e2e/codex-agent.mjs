@@ -6,7 +6,7 @@ import { createInterface } from 'node:readline';
 // Like Codex, one native process starts a fresh shell for each hook and writes JSON to stdin.
 const { hooks } = JSON.parse(readFileSync(join(process.cwd(), '.codex', 'hooks.json'), 'utf8'));
 function hook(event) {
-  const command = hooks[event][0].hooks[0].command;
+  const { command, timeout } = hooks[event][0].hooks[0];
   const input = JSON.stringify({
     session_id: 'thread',
     hook_event_name: event,
@@ -18,7 +18,16 @@ function hook(event) {
     ? join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
     : '/bin/sh';
   const args = windows ? ['-NoProfile', '-NonInteractive', '-Command', command] : ['-c', command];
-  execFileSync(shell, args, { input, stdio: ['pipe', 'inherit', 'inherit'], timeout: 5000 });
+  try {
+    // The Windows runner can spend over five seconds starting PowerShell and Node.
+    execFileSync(shell, args, {
+      input,
+      stdio: ['pipe', 'inherit', 'inherit'],
+      timeout: Math.max(10_000, timeout * 1000),
+    });
+  } catch (cause) {
+    throw new Error(`Codex hook ${event} failed`, { cause });
+  }
   console.log(`Sent ${event}`);
 }
 
