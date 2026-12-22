@@ -6424,7 +6424,7 @@ describe('daemon over its socket', () => {
         expect(readFileSync(join(nested, '.env'), 'utf8')).toBe('LOCAL=1\n');
         expect(
           execFileSync('git', ['branch', '--list', 'session/*'], { cwd: nested, encoding: 'utf8' }),
-        ).toBe('');
+        ).toMatch(/session\/[a-f0-9]{8}/);
         expect(daemon.store.listSessions()).toHaveLength(1);
       },
     );
@@ -6519,7 +6519,7 @@ describe('daemon over its socket', () => {
       expect(daemon.store.listSessions()).toHaveLength(1);
       const git = (...args: string[]) =>
         execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
-      expect(git('branch', '--list', 'session/*')).toBe('');
+      expect(git('branch', '--list', 'session/*')).toMatch(/session\/[a-f0-9]{8}/);
       expect(git('worktree', 'list', '--porcelain')).not.toContain(`${repo}-`);
     });
 
@@ -8023,8 +8023,7 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
           await startDaemon();
           await waitFor(() => daemon.store.value('pendingWorktrees') === null);
           const keepFolder = ['new owner', 'staged edit', 'index lock'].includes(stage);
-          const kept = keepFolder || stage === 'other branch';
-          expect(run('branch', '--list', branch) !== '').toBe(kept);
+          expect(run('branch', '--list', branch)).toContain(branch);
           expect(existsSync(path)).toBe(keepFolder);
           expect(daemon.store.listSessions()).toHaveLength(0);
         } finally {
@@ -8065,7 +8064,7 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
           await waitFor(() => existsSync(ready));
           daemon.sessions.beginStop();
           await daemon.sessions.settleStarts(3000);
-          expect(git('branch', '--list', 'session/*')).toBe('');
+          expect(git('branch', '--list', 'session/*')).toMatch(/session\/[a-f0-9]{8}/);
           expect(git('worktree', 'list', '--porcelain')).not.toContain(`${repo}-`);
           expect(await start).toBeInstanceOf(Error);
         } finally {

@@ -71,7 +71,6 @@ import {
   captureLinkedCheckout,
   createSessionWorktree,
   recoverRegistration,
-  registrationReason,
   rollBackSessionWorktree,
   type SessionWorktree,
   type WorktreeRegistration,
@@ -474,6 +473,7 @@ export class SessionService {
       const linked = repo?.worktree ? realPath(repo.worktree) : null;
       // A sibling reserves the checkout at insertion and transfers the marker at launch.
       return this.inAdmission(linked, async () => {
+        if (parentId) this.requireUnarchivedParent(parentId);
         const placed = await this.placeSession(id, folder, repo, agent, params, internal);
         let claim: (() => boolean) | undefined;
         const checks = placed.checkout ? [placed.checkout.unchanged] : [];
@@ -1115,7 +1115,6 @@ export class SessionService {
       created,
       sessionUses || reservedUses || processUses || folders === null,
       unchanged,
-      unchanged ? registrationReason(sessionId) : undefined,
     );
     const what = `worktree ${created.path} and its branch ${created.branch}`;
     const removed = result === 'removed' || result === 'branch-kept';
@@ -1127,7 +1126,9 @@ export class SessionService {
     else if (result === 'branch-kept')
       this.store.addActivity(
         sessionId,
-        `Removed the unused worktree ${created.path}, but git did not delete its branch ${created.branch}`,
+        unchanged
+          ? `Removed the cancelled launch’s worktree ${created.path} and kept branch ${created.branch}`
+          : `Removed the unused worktree ${created.path}, but git did not delete its branch ${created.branch}`,
       );
     else if (result === 'holds-worktree')
       this.store.addActivity(sessionId, `Kept the ${what}, because another worktree is inside it`);
@@ -2395,11 +2396,16 @@ export class SessionService {
     });
   }
 
-  /** Throws when a session cannot start a child session now. */
-  private checkParent(parentId: string): void {
+  private requireUnarchivedParent(parentId: string): SessionRecord {
     const parent = this.get(parentId);
     if (parent.state === 'archived' || this.archiving.has(parentId))
       throw new RpcError('the parent session is archived', 'invalid');
+    return parent;
+  }
+
+  /** Throws when a session cannot start a child session now. */
+  private checkParent(parentId: string): void {
+    const parent = this.requireUnarchivedParent(parentId);
     let depth = 0;
     for (let up = parent.parentId; up && depth < MAX_NESTING; depth++)
       up = this.store.getSession(up)?.parentId ?? null;

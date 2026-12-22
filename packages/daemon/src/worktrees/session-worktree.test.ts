@@ -477,7 +477,7 @@ describe('createSessionWorktree', () => {
 
   // root reads a file of mode 000.
   it.skipIf(process.getuid?.() === 0 || windowsLacks('file modes'))(
-    'removes the worktree and its branch when a later step fails',
+    'removes the worktree but keeps its published branch when a later step fails',
     async () => {
       const repo = testRepo();
       commit(repo, { '.gitignore': '.env\n' });
@@ -486,7 +486,7 @@ describe('createSessionWorktree', () => {
       chmodSync(join(repo.dir, '.env'), 0o000);
       await expect(create(repo)).rejects.toEqual(failsWith('worktree_failed'));
       expect(existsSync(join(repo.home, 'widgets-3f9a2c1d'))).toBe(false);
-      expect(repo.git(repo.dir, 'branch', '--list', 'session/*')).toBe('');
+      expect(repo.git(repo.dir, 'branch', '--list', 'session/*').trim()).toBe('session/3f9a2c1d');
       expect(repo.git(repo.dir, 'worktree', 'list', '--porcelain')).not.toContain(
         'widgets-3f9a2c1d',
       );
@@ -536,7 +536,7 @@ describe('createSessionWorktree', () => {
     }
     expect(existsSync(marker)).toBe(false);
     expect(existsSync(join(repo.home, 'widgets-3f9a2c1d'))).toBe(false);
-    expect(repo.git(repo.dir, 'branch', '--list', 'session/*')).toBe('');
+    expect(repo.git(repo.dir, 'branch', '--list', 'session/*').trim()).toBe('session/3f9a2c1d');
   });
 
   it(
@@ -834,13 +834,13 @@ describe('rollBackSessionWorktree', () => {
     return { ...(await captureCheckout({ path, branch, baseCommit })), folderExisted: false };
   }
 
-  it('unregisters an empty partial checkout and removes its branch', async () => {
+  it('unregisters an empty partial checkout and keeps its branch', async () => {
     const repo = testRepo();
     const checkout = await unpopulatedCheckout(repo);
     await rollBackSessionWorktree(repo.dir, checkout);
     expect(existsSync(checkout.path)).toBe(false);
     expect(existsSync(checkout.gitDir!)).toBe(false);
-    expect(repo.git(repo.dir, 'branch', '--list', checkout.branch)).toBe('');
+    expect(repo.git(repo.dir, 'rev-parse', checkout.branch)).toBe(checkout.baseCommit);
   });
 
   it('leaves a locked partial checkout registered', async () => {
@@ -1032,7 +1032,7 @@ describe('rollBackSessionWorktree', () => {
   });
 
   it.each([false, true])(
-    'checks branch ownership after failed add (replaced: %s)',
+    'keeps the published branch after failed add (replaced: %s)',
     async (replace) => {
       const repo = testRepo();
       const branch = 'session/3f9a2c1d';
@@ -1047,14 +1047,14 @@ describe('rollBackSessionWorktree', () => {
       });
       try {
         await expect(create(repo)).rejects.toThrow('registration failed');
-        expect(repo.git(repo.dir, 'branch', '--list', branch).trim()).toBe(replace ? branch : '');
+        expect(repo.git(repo.dir, 'branch', '--list', branch).trim()).toBe(branch);
       } finally {
         spy.mockRestore();
       }
     },
   );
 
-  it('removes its own branch when another process occupies the destination', async () => {
+  it('creates no branch if another process already occupies the destination', async () => {
     const repo = testRepo();
     const folder = join(repo.home, 'widgets-3f9a2c1d');
     await expect(

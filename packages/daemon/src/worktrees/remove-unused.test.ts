@@ -36,6 +36,13 @@ describe('removeUnusedWorktree', () => {
     expect(branchExists()).toBe(false);
   });
 
+  it('keeps the published branch when cancelling a clean launch', async () => {
+    const { created, branchExists } = sessionWorktree();
+    expect(await removeUnusedWorktree(created, false, () => true)).toBe('branch-kept');
+    expect(existsSync(created.path)).toBe(false);
+    expect(branchExists()).toBe(true);
+  });
+
   it('keeps a clean checkout when the final identity check fails', async () => {
     const { created, branchExists } = sessionWorktree();
     expect(await removeUnusedWorktree(created, false, () => false)).toBe('kept');

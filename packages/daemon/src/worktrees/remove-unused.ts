@@ -9,7 +9,7 @@ import { isWithin, realPathOrSame } from '../fs/folders.ts';
 /**
  * Removes the worktree and branch only at the base commit on the original branch, with
  * no upstream, local edits, checked-out submodules or other sessions using it. Supply the
- * identity check for a cancelled launch, when ignored files also prevent removal.
+ * identity check for a cancelled launch to retain the branch and any ignored files.
  * Never forces removal. 'kept' means nothing changed. It returns 'branch-kept'
  * when git removed the folder but not the branch, and 'holds-worktree', with nothing
  * changed, when the folder contains another checkout.
@@ -18,7 +18,6 @@ export async function removeUnusedWorktree(
   created: CreatedWorktree,
   inUseByOtherSession: boolean,
   unchanged?: () => boolean,
-  expectedReason?: string,
 ): Promise<'removed' | 'kept' | 'branch-kept' | 'holds-worktree'> {
   if (inUseByOtherSession) return 'kept';
   // A filter program of the repository's configuration would run in the daemon when git
@@ -38,7 +37,9 @@ export async function removeUnusedWorktree(
   if (nested) return 'holds-worktree';
   if (unchanged && (!(await hasNoIgnoredFiles(created.path)) || !unchanged())) return 'kept';
   if ((await tryGit(gitDir, ['worktree', 'remove', created.path], env)) === null) return 'kept';
-  return (await deleteBranchAt(gitDir, created.branch, created.baseCommit, env, expectedReason))
+  // Git can check the tip at deletion, but a new checkout or same-tip replacement can race rollback.
+  if (unchanged) return 'branch-kept';
+  return (await deleteBranchAt(gitDir, created.branch, created.baseCommit, env))
     ? 'removed'
     : 'branch-kept';
 }
@@ -50,24 +51,19 @@ export async function hasNoIgnoredFiles(path: string): Promise<boolean> {
 }
 
 /**
- * Deletes the branch only if no worktree uses it and it still points at `commit`.
- * When supplied, the last reflog entry must also match the launch. Returns whether git deleted it.
+ * For ordinary archive only. Checks for other checkouts before asking Git to delete the
+ * branch at `commit`. Returns whether Git deleted it.
  */
 export async function deleteBranchAt(
   cwd: string,
   branch: string,
   commit: string,
   env?: NodeJS.ProcessEnv,
-  expectedReason?: string,
 ): Promise<boolean> {
   // `update-ref -d` also deletes a branch that another worktree has checked out.
   const worktrees = await worktreeList(cwd, env);
   if (!worktrees || worktrees.some((tree) => tree.branch === `refs/heads/${branch}`)) return false;
   const ref = `refs/heads/${branch}`;
-  if (expectedReason) {
-    const last = await tryGit(cwd, ['reflog', 'show', '-1', '--format=%H %gs', ref], env);
-    if (last !== `${commit} ${expectedReason}`) return false;
-  }
   // `git branch -d` would compare with HEAD of the main checkout, which a base from a fresh
   // fetch is often ahead of. Deleting with the expected old value needs no such check.
   return (await tryGit(cwd, ['update-ref', '--no-deref', '-d', ref, commit])) !== null;
