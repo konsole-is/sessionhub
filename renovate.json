@@ -1,0 +1,17 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", ":maintainLockFilesWeekly"],
+  "minimumReleaseAge": "30 days",
+  "minimumReleaseAgePackageManagerSync": true,
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "minimumReleaseAge": null
+  },
+  "platformAutomerge": false,
+  "packageRules": [
+    {
+      "matchUpdateTypes": ["minor", "patch", "digest", "lockfileUpdate", "lockFileMaintenance"],
+      "automerge": true
+    }
+  ]
+}

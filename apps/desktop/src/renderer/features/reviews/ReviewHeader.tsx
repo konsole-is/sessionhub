@@ -27,6 +27,26 @@ export function ReviewHeader({ view }: { view: ReviewView }) {
   const pr = view.pullRequest;
   const [event, setEvent] = useState<ReviewEvent>('comment');
   const [body, setBody] = useState('');
+  // The time of the last proposal that the box saw, and whether the box still holds it as is.
+  const [seenProposal, setSeenProposal] = useState<number | null>(null);
+  const [fromProposal, setFromProposal] = useState(false);
+  const [edited, setEdited] = useState(false);
+  const proposal = view.proposedReview ?? null;
+  if (proposal && proposal.at !== seenProposal) {
+    setSeenProposal(proposal.at);
+    // A new proposal never replaces a text or a verdict that the owner chose.
+    if (!edited) {
+      setBody(proposal.body);
+      setEvent(proposal.event);
+      setFromProposal(true);
+    }
+  }
+  // New commits retract the proposal: an untouched copy would approve code nobody reviewed.
+  if (!proposal && fromProposal) {
+    setBody('');
+    setEvent('comment');
+    setFromProposal(false);
+  }
   const propose = useAction();
   const submit = useAction();
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -37,6 +57,7 @@ export function ReviewHeader({ view }: { view: ReviewView }) {
   const files = view.workspace.diff.length;
 
   const send = () => {
+    const sent = seenProposal;
     setSubmitError(null);
     void submit
       .run(async () => {
@@ -46,6 +67,7 @@ export function ReviewHeader({ view }: { view: ReviewView }) {
             event: chosen,
             body,
             head: view.head,
+            base: view.base,
           });
         } catch (failure) {
           if (failure instanceof RpcError && failure.code === 'outdated') {
@@ -55,7 +77,15 @@ export function ReviewHeader({ view }: { view: ReviewView }) {
           throw failure;
         }
       })
-      .then((ok) => ok && setBody(''));
+      .then((ok) => {
+        if (!ok) return;
+        setBody('');
+        setEvent('comment');
+        setFromProposal(false);
+        setEdited(false);
+        // A proposal that arrived during the Submit fills the box again.
+        setSeenProposal((seen) => (seen === sent ? seen : null));
+      });
   };
 
   return (
@@ -94,7 +124,13 @@ export function ReviewHeader({ view }: { view: ReviewView }) {
         <select
           aria-label="Verdict"
           value={chosen}
-          onChange={(change) => setEvent(change.target.value as ReviewEvent)}
+          // A Submit sends this verdict and text, and clears the text when it succeeds.
+          disabled={submit.busy}
+          onChange={(change) => {
+            setEvent(change.target.value as ReviewEvent);
+            setFromProposal(false);
+            setEdited(true);
+          }}
         >
           {offered.map((verdict) => (
             <option key={verdict.event} value={verdict.event}>
@@ -105,10 +141,16 @@ export function ReviewHeader({ view }: { view: ReviewView }) {
         <textarea
           aria-label="Review text"
           placeholder="Review text (optional)"
-          rows={1}
+          rows={fromProposal ? 4 : 1}
           className={styles.reviewText}
+          data-proposed={fromProposal || undefined}
+          readOnly={submit.busy}
           value={body}
-          onChange={(change) => setBody(change.target.value)}
+          onChange={(change) => {
+            setBody(change.target.value);
+            setFromProposal(false);
+            setEdited(true);
+          }}
         />
         <Button
           size="sm"
@@ -120,6 +162,11 @@ export function ReviewHeader({ view }: { view: ReviewView }) {
           Submit review · {plural(count, 'comment')}
         </Button>
       </div>
+      {fromProposal && (
+        <p className={styles.muted}>
+          The review session proposed this text and verdict. Edit them before you submit.
+        </p>
+      )}
       {ended && (
         <p className={styles.muted}>This pull request is {pr.state}. You cannot submit a review.</p>
       )}

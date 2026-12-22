@@ -13,6 +13,7 @@ import { ACTIVITY_KEPT, Store } from './store.ts';
 function toVersion3(db: Database): void {
   dropProjectTables(db);
   db.exec(`
+    ALTER TABLE status_reports DROP COLUMN briefing;
     DROP TABLE turn_results; ALTER TABLE sessions DROP COLUMN uses_codex;
     DROP TABLE artifact_requests;
     ALTER TABLE activity DROP COLUMN kind;
@@ -329,8 +330,8 @@ describe('Store', () => {
     const version = (old.db.prepare('PRAGMA user_version').get() as { user_version: number })
       .user_version;
     old.db
-      .exec(`DROP TABLE turn_results; ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions; ALTER TABLE sessions DROP COLUMN uses_codex; DROP TABLE artifact_requests; ALTER TABLE activity DROP COLUMN kind;
-       PRAGMA user_version = ${version - 5};`);
+      .exec(`ALTER TABLE status_reports DROP COLUMN briefing; ALTER TABLE reviews DROP COLUMN proposed_review; ALTER TABLE host_questions DROP COLUMN session_id; ALTER TABLE host_questions DROP COLUMN comment_id; ALTER TABLE host_questions DROP COLUMN answers_from; ALTER TABLE host_questions DROP COLUMN closed_at; DROP TABLE turn_results; ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions; ALTER TABLE sessions DROP COLUMN uses_codex; DROP TABLE artifact_requests; ALTER TABLE activity DROP COLUMN kind;
+       PRAGMA user_version = ${version - 7};`);
     old.db.close();
     const store = new Store(openDatabase(file));
     const entries = store.activityOf(['a']).reverse();
@@ -760,8 +761,8 @@ describe('Store projects', () => {
     fresh.insertSession(sessionRecord({ id: 'a' }));
     dropProjectTables(fresh.db);
     fresh.db
-      .exec(`DROP TABLE turn_results; ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions; ALTER TABLE sessions DROP COLUMN uses_codex; DROP TABLE artifact_requests; ALTER TABLE activity DROP COLUMN kind;
-       PRAGMA user_version = ${version - 6}`);
+      .exec(`ALTER TABLE status_reports DROP COLUMN briefing; ALTER TABLE reviews DROP COLUMN proposed_review; ALTER TABLE host_questions DROP COLUMN session_id; ALTER TABLE host_questions DROP COLUMN comment_id; ALTER TABLE host_questions DROP COLUMN answers_from; ALTER TABLE host_questions DROP COLUMN closed_at; DROP TABLE turn_results; ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions; ALTER TABLE sessions DROP COLUMN uses_codex; DROP TABLE artifact_requests; ALTER TABLE activity DROP COLUMN kind;
+       PRAGMA user_version = ${version - 8}`);
     fresh.db.close();
     const store = new Store(openDatabase(file));
     expect(store.getSession('a')).not.toBeNull();

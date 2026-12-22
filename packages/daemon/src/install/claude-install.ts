@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { RpcError, type InstallStatus } from '@sessionhub/protocol';
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
 import { PROJECT_SKILL_MARKDOWN, PROJECT_SKILL_NAME } from '../agents/project-skill.ts';
+import { REVIEW_SKILL_MARKDOWN, REVIEW_SKILL_NAME } from '../agents/review-skill.ts';
 import { SKILL_MARKDOWN, SKILL_NAME } from '../agents/skill.ts';
 import { expandHome } from '../config.ts';
 import { writeAtomically } from '../fs/atomic-write.ts';
@@ -240,6 +241,7 @@ function readSettings(file: string): Settings {
 const SKILLS: ReadonlyMap<string, string> = new Map([
   [SKILL_NAME, SKILL_MARKDOWN],
   [PROJECT_SKILL_NAME, PROJECT_SKILL_MARKDOWN],
+  [REVIEW_SKILL_NAME, REVIEW_SKILL_MARKDOWN],
 ]);
 
 /** The file of a skill in a Claude configuration folder, by default of the sessionhub skill. */

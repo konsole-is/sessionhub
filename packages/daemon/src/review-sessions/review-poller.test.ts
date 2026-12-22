@@ -688,7 +688,7 @@ describe('the review poller', manyGitCommands, () => {
         env.daemon.store,
         env.daemon.notifier,
         env.daemon.store.getSession(session.id)!,
-        [{ path: 'added.txt', line: 1, body: 'An old view.' }],
+        { comments: [{ path: 'added.txt', line: 1, body: 'An old view.' }] },
       );
       expect(answerText).toContain('Recorded 1 proposals.');
       const view = await get();

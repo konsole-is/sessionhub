@@ -6,10 +6,10 @@ import {
   type HostItem,
   type Thread,
   RpcError,
-  type WaitingEntry,
 } from '@sessionhub/protocol';
 
 import { lastHostText, type ReviewService } from '../review/review-service.ts';
+import type { DueEntry } from '../review/waiting.ts';
 import { replyCopy } from '../changes/thread-copies.ts';
 import { changesChanged, gitChanged, type Notifier } from '../notifier.ts';
 import type { Store } from '../store/store.ts';
@@ -25,7 +25,7 @@ const REVIEW_GUIDE = [
 /** The blocks of auto-fix for one item. */
 function groupReviewBlocks(
   item: HostItem,
-  parts: Array<{ entry: WaitingEntry; block: string }>,
+  parts: Array<{ entry: DueEntry; block: string }>,
 ): string[] {
   const threads = item.pullRequest?.threads ?? [];
   const reviews = new Set((item.pullRequest?.reviews ?? []).map((review) => review.id));
@@ -45,6 +45,10 @@ function groupReviewBlocks(
     return group;
   };
   for (const { entry, block } of parts) {
+    if (entry.answer) {
+      slots.push(block);
+      continue;
+    }
     if (entry.kind === 'review') {
       groupOf(entry.id, '').head = block;
       continue;
@@ -84,6 +88,10 @@ const PRIVATE_DISCUSSION =
 
 const NO_TRACKING_SESSION =
   'no running session tracks this pull request; reopen one to answer here';
+
+/** What the agent does with the owner's reply to its question on the code host `hostName`. */
+const hostReplyInstruction = (hostName: string) =>
+  `The owner replied to your question on ${hostName}. If the reply settles it, act on it: make the change that it asks for, if any, and push it, then answer with reply_to_comment and resolved: true. Your answer is posted on ${hostName}. If the reply does not settle it, such as when it asks you something, do not change code: call ask_owner again with what the owner needs to decide.`;
 
 /** What the owner sends from the Git tab: an entry of the item `key`, to ask about or to fix. */
 export interface AskParams {
@@ -319,13 +327,14 @@ export class ThreadService {
   /**
    * Sends what auto-fix found on the items of the session `sessionId` as Send to fix does, in
    * as few messages as fit, with the owner's instructions at the end of each. A review thread
-   * that the session has no copy of stays waiting. Records what it sent, and resolves with
-   * the ids it sent by item key. Sends nothing, and records nothing, when the agent does not
-   * take the messages.
+   * that the session has no copy of stays waiting. An answer of the owner closes its question,
+   * and the discussion unless that is private or a private message still waits. Records what it
+   * sent, and resolves with the ids it sent by item key. Sends nothing, and records
+   * nothing, when the agent does not take the messages.
    */
   sendAutoFix(
     sessionId: string,
-    due: Array<{ item: HostItem; entries: WaitingEntry[] }>,
+    due: Array<{ item: HostItem; entries: DueEntry[] }>,
     instructions: string,
   ): Map<string, string[]> {
     if (!this.sessions.agentRunning(sessionId))
@@ -336,13 +345,28 @@ export class ThreadService {
       const sent = new Map<string, string[]>();
       const items: AutoFixItem[] = [];
       for (const { item, entries } of due) {
-        const parts: Array<{ entry: WaitingEntry; block: string }> = [];
+        const parts: Array<{ entry: DueEntry; block: string }> = [];
         for (const entry of entries) {
           const threadId =
             entry.kind === 'thread'
               ? this.store.findHostThread(sessionId, entry.threadId!)
               : this.entryThread(item, sessionId, { kind: entry.kind, id: entry.id });
           if (threadId === null) continue;
+          const { answer } = entry;
+          if (answer?.privateId) {
+            this.store.clearHostQuestion(item.key, entry.threadId!);
+            parts.push({
+              entry,
+              block: formatComment(
+                { ...this.get(threadId), id: answer.privateId },
+                '',
+                { author: `${entry.author!.login}, the owner`, text: answer.text },
+                `Your pending question: ${answer.question}\nThe owner replied to it on ${item.hostName}. ${PRIVATE_DISCUSSION}`,
+              ),
+            });
+            sent.set(item.key, [...(sent.get(item.key) ?? []), entry.id]);
+            continue;
+          }
           // The agent still owes an answer to the text that it got, and that answer would
           // count for this edit too. The edit waits until then.
           if ((entry.kind === 'comment' || entry.kind === 'review') && this.get(threadId).fix)
@@ -353,7 +377,23 @@ export class ThreadService {
           if (entry.kind === 'comment' || entry.kind === 'review')
             this.refreshQuote(threadId, quote);
           const thread = this.get(threadId);
-          parts.push({ entry, block: formatComment(thread, '', quote) });
+          if (answer) {
+            this.store.clearHostQuestion(item.key, entry.threadId!);
+            const copies = this.copiesOf(thread);
+            if (!copies.some((copy) => copy.messages.some((m) => m.privateReplyPending)))
+              this.store.closeDiscussion(item.key, entry.threadId!);
+          }
+          parts.push({
+            entry,
+            block: answer
+              ? formatComment(
+                  thread,
+                  '',
+                  { author: `${quote.author}, the owner`, text: answer.text },
+                  `Your pending question: ${answer.question}\n${hostReplyInstruction(item.hostName)}`,
+                )
+              : formatComment(thread, '', quote),
+          });
           // The pull request snapshot can reach auto-fix before its comments reach the thread.
           const quoteId = quote.hostId
             ? (thread.messages.find((m) => m.hostId === quote.hostId)?.id ??
@@ -453,7 +493,7 @@ export class ThreadService {
       });
       const at = Date.now();
       this.store.openDiscussion(key, ref, at);
-      this.store.setHostQuestion(key, ref, question, at);
+      this.store.setHostQuestion(key, ref, question, at, { sessionId, commentId });
       if (commentId > 0) {
         this.store.updateThread(threadId, { fix: false });
         this.posting.delete(threadId);

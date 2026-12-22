@@ -62,13 +62,13 @@ export const settingsTabs: readonly SettingsTab[] = [
   {
     id: 'general',
     label: 'General',
-    description:
-      'Where sessionhub looks for repositories, and the apps that it opens for a session.',
+    description: 'How you find repositories, start sessions and open them in other apps.',
     groups: [
       {
         id: 'launcher',
         title: 'Launcher',
-        description: 'The folders that Ctrl Space searches for repositories.',
+        description:
+          'Where Ctrl Space looks for repositories and what you see when a session starts.',
       },
       {
         id: 'apps',

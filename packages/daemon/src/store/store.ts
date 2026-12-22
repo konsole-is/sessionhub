@@ -1,4 +1,5 @@
 import type {
+  Briefing,
   Activity,
   ActivityKind,
   ActivityTone,
@@ -27,6 +28,7 @@ import type {
   IssueDetail,
   PullRequestDetail,
   HostReviewThread,
+  ProposedReview,
   ReviewComment,
   SessionReview,
 } from '@sessionhub/protocol';
@@ -58,6 +60,18 @@ export interface HostFix {
   fixedAt: number;
   reviewedAt: number | null;
   reopenedAt: number | null;
+}
+
+/** A question of a session that a reply of the owner on the code host can answer. */
+export interface AnswerableQuestion {
+  text: string;
+  sessionId: string;
+  /** The id of the private message that the session asked about, negative, or null. */
+  privateId: number | null;
+  /** The time of the first question that the owner did not answer yet. */
+  from: number;
+  /** When the owner closed the question in the app, or null while it is open. */
+  closedAt: number | null;
 }
 
 export interface HostItemRecord {
@@ -164,6 +178,8 @@ export interface ReviewRecord {
   proposedOnce: boolean;
   pendingReview: boolean;
   hostThreads: HostReviewThread[];
+  /** The overall text and verdict that the review session proposes, until a Submit sends one. */
+  proposedReview: ProposedReview | null;
   createdAt: number;
 }
 
@@ -191,6 +207,7 @@ const reviewColumns: Record<keyof Omit<ReviewRecord, 'sessionId'>, string> = {
   proposedOnce: 'proposed_once',
   pendingReview: 'pending_review',
   hostThreads: 'host_threads',
+  proposedReview: 'proposed_review',
   createdAt: 'created_at',
 };
 
@@ -230,6 +247,7 @@ function toReview(row: Row): ReviewRecord {
     proposedOnce: row.proposed_once === 1,
     pendingReview: row.pending_review === 1,
     hostThreads: json<HostReviewThread[]>(row.host_threads, []),
+    proposedReview: json<ProposedReview | null>(row.proposed_review, null),
     createdAt: row.created_at as number,
   };
 }
@@ -567,14 +585,29 @@ export class Store {
 
   // Status and activity
 
-  setStatus(sessionId: string, summary: string, phases: Phase[], diagram: string | null): void {
+  /** Stores the report of the session. A null diagram or briefing keeps the stored one. */
+  setStatus(
+    sessionId: string,
+    summary: string,
+    phases: Phase[],
+    diagram: string | null,
+    briefing: Briefing | null = null,
+  ): void {
     this.db
       .prepare(
-        `INSERT INTO status_reports (session_id, summary, phases, diagram, at) VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO status_reports (session_id, summary, phases, diagram, briefing, at) VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT (session_id) DO UPDATE SET summary = excluded.summary, phases = excluded.phases,
-         diagram = COALESCE(excluded.diagram, status_reports.diagram), at = excluded.at`,
+         diagram = COALESCE(excluded.diagram, status_reports.diagram),
+         briefing = COALESCE(excluded.briefing, status_reports.briefing), at = excluded.at`,
       )
-      .run(sessionId, summary, JSON.stringify(phases), diagram, Date.now());
+      .run(
+        sessionId,
+        summary,
+        JSON.stringify(phases),
+        diagram,
+        briefing && JSON.stringify(briefing),
+        Date.now(),
+      );
   }
 
   /** Replaces the phases of the stored report and keeps its summary, diagram and time. */
@@ -593,6 +626,7 @@ export class Store {
       summary: row.summary as string,
       phases: json<Phase[]>(row.phases, []),
       diagram: str(row.diagram),
+      briefing: json<Briefing | null>(row.briefing, null),
       at: row.at as number,
     };
   }
@@ -1024,25 +1058,72 @@ export class Store {
 
   /**
    * Records the question that a session asked the owner about an entry of the item `key`.
-   * `ref` is the id of the review thread, of the comment or review, or "conflict".
+   * `ref` is the id of the review thread, of the comment or review, or "conflict". It takes
+   * the place of an earlier question about that entry, and an answer to an earlier question
+   * that is still open answers this one.
    */
-  setHostQuestion(key: string, ref: string, question: string, at: number): void {
+  setHostQuestion(
+    key: string,
+    ref: string,
+    question: string,
+    at: number,
+    by: { sessionId: string; commentId: number } | null = null,
+  ): void {
     this.db
       .prepare(
-        `INSERT INTO host_questions (key, ref, question, asked_at) VALUES (?, ?, ?, ?)
-         ON CONFLICT (key, ref) DO UPDATE SET question = excluded.question, asked_at = excluded.asked_at`,
+        `INSERT INTO host_questions (key, ref, question, asked_at, answers_from, session_id, comment_id)
+         VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6)
+         ON CONFLICT (key, ref) DO UPDATE SET question = ?3, asked_at = ?4, session_id = ?5,
+           comment_id = ?6,
+           answers_from = CASE WHEN closed_at IS NULL THEN COALESCE(answers_from, asked_at) ELSE ?4 END,
+           closed_at = NULL`,
       )
-      .run(key, ref, question, at);
+      .run(key, ref, question, at, by?.sessionId ?? null, by?.commentId ?? null);
+  }
+
+  /**
+   * Closes an open question at the time `at` without an answer in the app. A reply that the owner
+   * wrote on the code host before that time still answers it.
+   */
+  closeHostQuestion(key: string, ref: string, at: number): void {
+    this.db
+      .prepare(
+        'UPDATE host_questions SET closed_at = ? WHERE key = ? AND ref = ? AND closed_at IS NULL',
+      )
+      .run(at, key, ref);
+  }
+
+  /** The open and closed questions whose asker is known, by item key and then by ref. */
+  answerableQuestions(): Map<string, Map<string, AnswerableQuestion>> {
+    const questions = new Map<string, Map<string, AnswerableQuestion>>();
+    // A question from before the column can be private, so its answer must not start a fix.
+    for (const row of this.db
+      .prepare('SELECT * FROM host_questions WHERE session_id IS NOT NULL')
+      .all() as Row[]) {
+      const key = row.key as string;
+      const item = questions.get(key) ?? new Map<string, AnswerableQuestion>();
+      item.set(row.ref as string, {
+        text: row.question as string,
+        sessionId: row.session_id as string,
+        privateId: (row.comment_id as number) < 0 ? (row.comment_id as number) : null,
+        from: (row.answers_from ?? row.asked_at) as number,
+        closedAt: (row.closed_at as number | null) ?? null,
+      });
+      questions.set(key, item);
+    }
+    return questions;
   }
 
   clearHostQuestion(key: string, ref: string): void {
     this.db.prepare('DELETE FROM host_questions WHERE key = ? AND ref = ?').run(key, ref);
   }
 
-  /** The questions of the sessions, by item key and then by ref. */
+  /** The open questions of the sessions, by item key and then by ref. */
   hostQuestions(): Map<string, Map<string, { text: string; at: number }>> {
     const questions = new Map<string, Map<string, { text: string; at: number }>>();
-    for (const row of this.db.prepare('SELECT * FROM host_questions').all() as Row[]) {
+    for (const row of this.db
+      .prepare('SELECT * FROM host_questions WHERE closed_at IS NULL')
+      .all() as Row[]) {
       const key = row.key as string;
       const item = questions.get(key) ?? new Map<string, { text: string; at: number }>();
       item.set(row.ref as string, { text: row.question as string, at: row.asked_at as number });

@@ -208,7 +208,7 @@ describe('the migration of the heads of private threads', () => {
         user_version: number;
       };
       store.db.exec(
-        `ALTER TABLE threads DROP COLUMN written_at; ALTER TABLE reviews DROP COLUMN notified_head;
+        `ALTER TABLE status_reports DROP COLUMN briefing; ALTER TABLE reviews DROP COLUMN proposed_review; ALTER TABLE threads DROP COLUMN written_at; ALTER TABLE reviews DROP COLUMN notified_head;
         ALTER TABLE sessions DROP COLUMN model;
         DROP TABLE projects; DROP TABLE project_events; DROP TABLE project_steps;
         DROP TABLE project_sessions; DROP TABLE project_repositories;
@@ -216,8 +216,9 @@ describe('the migration of the heads of private threads', () => {
         ALTER TABLE activity DROP COLUMN kind;
         DROP TABLE turn_results; ALTER TABLE sessions DROP COLUMN uses_codex;
         DROP TABLE artifact_requests;
+        ALTER TABLE host_questions DROP COLUMN session_id; ALTER TABLE host_questions DROP COLUMN comment_id; ALTER TABLE host_questions DROP COLUMN answers_from; ALTER TABLE host_questions DROP COLUMN closed_at;
         ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions;
-        PRAGMA user_version = ${version - 9};`,
+        PRAGMA user_version = ${version - 11};`,
       );
       store.db.close();
       const migrated = new Store(openDatabase(file));
@@ -240,13 +241,15 @@ it('keeps only pending questions as open discussions across an upgrade and resta
       user_version: number;
     };
     old.db.exec(
-      `DROP TABLE turn_results; ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions; PRAGMA user_version = ${version - 2};`,
+      `ALTER TABLE status_reports DROP COLUMN briefing; ALTER TABLE reviews DROP COLUMN proposed_review; ALTER TABLE host_questions DROP COLUMN session_id; ALTER TABLE host_questions DROP COLUMN comment_id; ALTER TABLE host_questions DROP COLUMN answers_from; ALTER TABLE host_questions DROP COLUMN closed_at; DROP TABLE turn_results; ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions; PRAGMA user_version = ${version - 4};`,
     );
     old.db
       .prepare('INSERT INTO host_items (key,detail) VALUES (?,?)')
       .run('pr', JSON.stringify({ threads: [{ id: 'thread', comments: [{ id: 'last' }] }] }));
     for (const ref of ['pending', 'closed', 'thread'])
-      old.setHostQuestion('pr', ref, 'Proceed?', 10);
+      old.db
+        .prepare('INSERT INTO host_questions (key, ref, question, asked_at) VALUES (?, ?, ?, ?)')
+        .run('pr', ref, 'Proceed?', 10);
     old.markHostItemRead('pr', ['closed', 'last'], 11);
     old.db.close();
     const upgraded = new Store(openDatabase(file));

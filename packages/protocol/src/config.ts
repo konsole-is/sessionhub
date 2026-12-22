@@ -239,6 +239,7 @@ export const configSchema = z.preprocess(
       })
       .default({ model: 'moonshine-base' }),
     reviews: reviewsSchema,
+    sessionLoadingAnimations: z.boolean().default(true),
     /** Minimizing the main window shows the floating panel. */
     panelOnMinimize: z.boolean().default(true),
     /**

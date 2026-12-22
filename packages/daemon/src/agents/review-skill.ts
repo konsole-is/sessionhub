@@ -1,0 +1,178 @@
+import { REVIEW_SKILL_NAME } from '@sessionhub/protocol';
+
+/**
+ * The review skill: how an agent works in a review session, whose worktree is at the head of a
+ * pull request that the session reads and does not change. `install` writes it beside the
+ * sessionhub skill. The start prompt of a review session tells the agent to load it, and carries
+ * the short form, `REVIEW_RULE`, for agents that take no skills.
+ */
+export { REVIEW_SKILL_NAME };
+
+export const REVIEW_SKILL_MARKDOWN = `---
+name: ${REVIEW_SKILL_NAME}
+description: Use in a review session, when a message starts with [sessionhub review ...], before you write the briefing or the summary of a review session, and when new commits arrive on the pull request that you review.
+---
+
+# Reviewing a pull request in sessionhub
+
+A review session reads a pull request of someone else. Your worktree is at the head of
+the pull request. You do not change files, commit or push.
+
+The owner uses the session to understand the pull request before reading its code, and
+to decide what to say to its author. The owner reads the Overview tab first. It shows
+your briefing, your summary and your phases. Everything there is about the pull
+request, not about your work. "I checked out the new head and ran the tests" tells the
+owner nothing. "Restores now find only backups whose names carry the new prefix" does.
+
+## At the start
+
+1. Call \`explain_changes\` to group the files of the pull request into changes.
+2. Read what the pull request stands on: its body, its linked issues and their parent
+   issues, the documentation of the repository about the parts that it changes, and its
+   commit messages. Read the code that it changes and the code that calls it.
+3. Call \`read_status\`, then \`report_status\` with the \`briefing\`, a \`summary\` and
+   one phase.
+
+## The briefing
+
+The briefing gives the owner a picture of the pull request to agree with before the
+code. It has six sections, in this order. Each section leads into the next: the
+background explains what the bigger picture needs, the bigger picture explains why the
+intent matters, and so on. Write each section so that it makes sense to someone who
+has read only the sections above it.
+
+| Section | It answers | Length |
+| --- | --- | --- |
+| \`background\` | What must I know about this system for the pull request to make sense? | 2 to 4 sentences |
+| \`bigger_picture\` | Which larger goal is this part of, and why does that goal exist? | 2 to 4 sentences |
+| \`intent\` | What does this pull request set out to do within that goal? | 1 to 3 sentences |
+| \`how_it_works\` | How does the new behavior work, step by step? | 2 to 4 steps of at most 25 words |
+| \`consequences\` | What changes for users, operators and other code once this merges? | 0 to 5 points |
+| \`open_questions\` | What is wrong, risky or unknown? | 0 to 5 points |
+
+### Write behavior, not names
+
+A reader who has not seen the code cannot follow the names of files, functions, types
+or variables. Describe what the code does, in the words of the domain: backups,
+snapshots, restores, sessions, requests. Leave the names to the line links of the
+points, which open the code.
+
+- Not: "\`VerifyZeebe\` folds the snapshot states into one \`BackupState\`."
+- But: "The check then gives one answer for the whole backup: usable, still running,
+  or broken."
+
+Use one word for one thing in the whole briefing, and the word that the pull request
+or its issues use. If the issue says "backup", do not also write "snapshot set".
+
+### Each section
+
+- \`background\`: the parts of the system that the pull request touches, and how they
+  work today. Explain only what the later sections need. Do not explain the pull
+  request here.
+- \`bigger_picture\`: the goal that the pull request serves, as its issues, their
+  parent issues or the documentation state it. Say why that goal exists: what a user
+  or a customer can do when it is done.
+- \`intent\`: what this pull request adds or changes for that goal, in one or two
+  sentences that the author would agree with.
+- \`how_it_works\`: a numbered list of two to four steps, in the order that they
+  happen. Each step is one sentence of at most 25 words that says what happens, in the
+  words of the domain, such as "The editor saves the draft each time the writer stops
+  typing for a second." Then one sentence that says what is different from before. The rules for each case,
+  error texts and helper changes belong in the change summaries of \`explain_changes\`,
+  where the owner reads them beside the code.
+- \`consequences\`: what will be true after the merge that was not true before. Each
+  point names who or what it affects and how. Look for:
+  - a new dependency, such as a storage layout, a format or another service that the
+    code now relies on, and what breaks if that changes;
+  - behavior that changes for existing users, such as a stricter check, a new default,
+    or something that worked before and now fails;
+  - a new way to fail, such as a call that can time out or a check that can block;
+  - a cost, such as more reads, a slower start or more storage.
+
+  A consequence is certain if the code is correct. Do not put a doubt here.
+- \`open_questions\`: bugs, risks and unknowns. Each point says what can go wrong or
+  what nobody knows, and when it matters. Write a question only when the answer
+  changes the review.
+
+Each of \`consequences\` and \`open_questions\` is a list of \`points\`. A point gives the
+changed lines that it comes from: \`path\`, \`line\` and an optional \`from_line\`, on
+the new side of the diff. The owner opens them from the point. Give a point without lines only when no line causes
+it, such as a question about a missing test.
+
+### Sources, and what is not stated
+
+Each section lists its \`sources\`: the pull request body, an issue with its URL, a
+documentation file, or "code" for what you concluded from the code yourself.
+
+- Do not guess a section. When nothing that you read states the bigger picture or the
+  intent, send \`text\` null. The owner then sees "Not stated in the pull request or its
+  issues." That is more useful than a goal that you made up, because the owner can
+  ask the author.
+- A section from "code" only is your conclusion. Write it as one: "The code suggests
+  that…".
+- When the pull request body and the code disagree, say so in \`open_questions\`.
+
+## The summary
+
+The \`summary\` is the short form of the briefing, for the owner who scans many
+sessions. It has two sentences. The first says what the pull request does, in the words
+of the intent. The second names the one consequence or open question that matters most.
+
+## Phases
+
+Keep one phase for the review, such as "Review #42", with a one-sentence \`note\` on where
+it stands, such as "Two open questions; no proposals yet". Add a step for a concern only
+when the owner must decide on it. Do not add phases for rounds, new heads or questions.
+
+## New commits
+
+When a message says that new commits arrived, check out the new head and call
+\`explain_changes\` again. Then send the whole \`briefing\` again: change the sections
+that the new commits change, drop the open questions that they settle, and keep the rest
+word for word. Say in the \`summary\` what the new commits changed.
+
+## Answers in chat
+
+The last message of a turn is what the owner sees when no summary exists yet. Write it
+about the pull request, its risks and the answer to the question, not about the steps
+that you took. When an answer changes your picture of the pull request, update the
+briefing too.
+
+## explain_changes
+
+Group the files of the pull request into changes. The \`summary\` of each change says what
+it does in the pull request and why, in the words of the briefing, so that the owner can
+review the groups in order. It does not say what you think of it. Put your concerns in
+\`open_questions\`, or in proposals when the owner asks for them.
+
+## Questions
+
+A message that starts with [sessionhub comment N ...] is a private question of the owner
+about lines of the pull request. Answer it with \`reply_to_comment\`. The author never sees
+these questions or your answers.
+
+## Writing up the review
+
+Propose review comments with \`propose_review_comments\` only when the owner asks for
+them, such as "write up what we discussed" or "propose comments for the whole PR". The
+owner accepts, edits or rejects each proposal, and only the owner submits the review.
+
+When the owner asks you to write up a discussion:
+
+1. Leave out each point that a reviewer already made in an open thread of the pull
+   request. The message that asks for proposals lists those threads.
+2. Put each comment on the changed lines that cause it. For a point about the whole pull
+   request, such as a missing test, use the overall comment instead.
+3. Propose the overall comment and a verdict in the same call, in \`review\`: a \`body\` with
+   what the review found, in two to four sentences, and a \`verdict\` of \`approve\`,
+   \`request_changes\` or \`comment\`. The owner finds both in the Submit box, and a new
+   proposal replaces them until the owner edits the box.
+
+When the owner asks for changes to a proposal, propose a new one. The owner rejects the
+old one.
+
+## end_turn
+
+End each turn with \`end_turn\`. Use \`waiting_for: "nothing"\` after you answered or
+updated the briefing, and "answer" when you need the owner to decide something.
+`;

@@ -2,6 +2,7 @@ import { basename } from 'node:path';
 import type {
   DiffFile,
   ParamsOf,
+  ProposedReview,
   RepositoryRow,
   ResultOf,
   ReviewComment,
@@ -269,6 +270,7 @@ export class ReviewSessionService {
               reviewedHead: null,
               proposedOnce: false,
               pendingReview: false,
+              proposedReview: null,
               hostThreads: [],
               createdAt: Date.now(),
             });
@@ -377,6 +379,10 @@ export class ReviewSessionService {
         .map(publicComment),
       proposedOnce: review.proposedOnce,
       pendingReview: review.pendingReview,
+      proposedReview:
+        review.proposedReview?.head === review.head && review.proposedReview.base === review.base
+          ? review.proposedReview
+          : null,
     };
   }
 
@@ -654,7 +660,7 @@ export class ReviewSessionService {
   /**
    * Sends one review of the pull request with every draft that is not outdated, and marks
    * those drafts as submitted. Refuses before any call to the host: with `outdated` a `head`
-   * that is not the pinned head, and with `invalid` an `approve` or `request_changes` on the
+   * that is not the pinned head or a `base` that is not the pinned base, and with `invalid` an `approve` or `request_changes` on the
    * owner's own pull request, a merged or closed pull request, and a Submit while another
    * Submit of the review runs. Rejects with `pending_review` while the owner has a pending
    * review on the host. A failure changes no comment and no field of the review. A draft or a
@@ -683,12 +689,15 @@ export class ReviewSessionService {
     event,
     body,
     head,
+    base,
   }: ParamsOf<'reviews.submit'>): Promise<ResultOf<'reviews.submit'>> {
     const review = this.reviewOf(sessionId);
     // A draft written at an earlier head goes out only at the lines of the same code now.
     if (this.behindHead(review)) await this.moveNow(review);
     if (head !== review.head)
       throw new RpcError(`the pinned head is ${review.head}, not ${head}`, 'outdated');
+    if (base !== undefined && base !== review.base)
+      throw new RpcError(`the pinned base is ${review.base}, not ${base}`, 'outdated');
     if (review.isOwn && event !== 'comment')
       throw new RpcError('on your own pull request, GitHub takes only a Comment review', 'invalid');
     if (review.state === 'merged' || review.state === 'closed')
@@ -726,7 +735,12 @@ export class ReviewSessionService {
     });
     // The turn kept every comment as it was read, so these are the bodies that went out.
     for (const draft of drafts) this.store.updateReviewComment(draft.id, { state: 'submitted' });
-    this.store.updateReview(sessionId, { reviewedHead: review.head, pendingReview: false });
+    // The proposed overall comment went out, as is or as the owner changed it.
+    this.store.updateReview(sessionId, {
+      reviewedHead: review.head,
+      pendingReview: false,
+      proposedReview: null,
+    });
     this.notifier.changed('reviews', sessionId);
     return { submitted: drafts.length };
   }
@@ -773,18 +787,27 @@ export class ReviewSessionService {
   }
 
   /**
-   * Stores the proposals `rows` of the agent of the review session `sessionId` in a turn of the
-   * review. A proposal written at an earlier pinned head moves to the pinned head in the same
-   * turn, or turns outdated, as `moveToHead` says.
+   * Stores the proposals `rows` of the agent of the review session `sessionId`, and `overall` in
+   * place of the proposed overall comment, in a turn of the review, after a Submit that runs.
+   * Answers whether it kept `overall`: it keeps it only when `overall` reviewed the pinned diff.
+   * A proposal written at an earlier pinned head moves to the pinned head in the same turn, or
+   * turns outdated, as `moveToHead` says.
    */
-  storeProposals(sessionId: string, rows: ProposalRow[]): Promise<void> {
+  storeProposals(
+    sessionId: string,
+    rows: ProposalRow[],
+    overall: ProposedReview | null = null,
+  ): Promise<boolean> {
     return this.inTurn(sessionId, async () => {
       for (const row of rows) this.store.insertReviewComment(sessionId, row);
       const review = this.reviewOf(sessionId);
+      const kept = overall !== null && overall.head === review.head && overall.base === review.base;
+      if (kept) this.store.updateReview(sessionId, { proposedReview: overall });
       if (this.behindHead(review)) await this.moveNow(review);
       // The agent checked the lines before this turn, against a diff that can be gone.
       await this.outdateOutsideDiffNow(sessionId);
       this.notifier.changed('reviews', sessionId);
+      return kept;
     });
   }
 

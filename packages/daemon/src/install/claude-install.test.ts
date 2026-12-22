@@ -16,6 +16,7 @@ import { describe, expect, it } from 'vitest';
 import { slashed, windowsLacks } from '../../../../test/platform.ts';
 import { withFirstOnPath, writeProgram } from '../../test/fake-program.ts';
 import { PROJECT_SKILL_MARKDOWN } from '../agents/project-skill.ts';
+import { REVIEW_SKILL_MARKDOWN } from '../agents/review-skill.ts';
 import {
   HOOK_EVENTS,
   hookCommandLine,
@@ -200,6 +201,9 @@ describe('install', () => {
     expect(readFileSync(join(dir, 'skills', 'sessionhub-project', 'SKILL.md'), 'utf8')).toBe(
       PROJECT_SKILL_MARKDOWN,
     );
+    expect(readFileSync(join(dir, 'skills', 'sessionhub-review', 'SKILL.md'), 'utf8')).toBe(
+      REVIEW_SKILL_MARKDOWN,
+    );
     expect(readFileSync(calls, 'utf8')).toContain(
       `${dir} mcp add --scope user sessionhub -- /opt/sessionhub/bin/sessionhub mcp`,
     );
@@ -346,6 +350,7 @@ describe('uninstall', () => {
       expect(statSync(join(dir, 'settings.json')).mode & 0o777).toBe(0o664);
     expect(existsSync(join(dir, 'skills', 'sessionhub'))).toBe(false);
     expect(existsSync(join(dir, 'skills', 'sessionhub-project'))).toBe(false);
+    expect(existsSync(join(dir, 'skills', 'sessionhub-review'))).toBe(false);
     expect(readFileSync(calls, 'utf8')).toBe('mcp remove --scope user sessionhub\n');
   });
 

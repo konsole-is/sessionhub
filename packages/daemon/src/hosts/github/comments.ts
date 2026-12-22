@@ -17,6 +17,8 @@ export interface CommentNode {
   body: string;
   createdAt: string;
   lastEditedAt?: string | null;
+  /** Only on a comment of a review thread. */
+  state?: 'PENDING' | 'SUBMITTED';
   author: UserNode | null;
 }
 
@@ -44,6 +46,7 @@ export function toComment(node: CommentNode): HostComment {
     body: node.body,
     createdAt: Date.parse(node.createdAt),
     editedAt: node.lastEditedAt ? Date.parse(node.lastEditedAt) : null,
+    ...(node.state === 'PENDING' ? { pending: true } : {}),
   };
 }
 

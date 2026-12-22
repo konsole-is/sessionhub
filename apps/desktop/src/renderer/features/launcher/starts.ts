@@ -22,6 +22,7 @@ export interface Retry {
 export interface Start {
   /** Not a session id, so it never matches a session. */
   key: string;
+  animation: 'matrix' | 'usb';
   name: string;
   cwd: string;
   agent: string | undefined;
@@ -115,7 +116,17 @@ export function useStarts(): Starts {
     ({ cwd, name, agent, inMainCheckout, projectId }: StartRequest) => {
       count.current += 1;
       const key = `${KEY_PREFIX}${count.current}`;
-      write(key, { key, name, cwd, agent, projectId, sessionId: null, error: null, retry: null });
+      write(key, {
+        key,
+        animation: Math.random() < 0.01 ? 'usb' : 'matrix',
+        name,
+        cwd,
+        agent,
+        projectId,
+        sessionId: null,
+        error: null,
+        retry: null,
+      });
       // Without inMainCheckout, the daemon starts a session in a main checkout in a new
       // session worktree when the repository's setting says so.
       send(key, { ...(inMainCheckout ? { inMainCheckout: true } : {}), warnIfWorktreeInUse: true });
