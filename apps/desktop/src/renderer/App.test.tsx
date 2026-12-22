@@ -731,8 +731,19 @@ describe('App focus zones', () => {
       await user.keyboard(keys);
       await screen.findByRole('heading', { name: 'Fix login' });
       expect(await agentTextarea()).toHaveFocus();
+      await user.keyboard('{Shift>}{ArrowLeft}{Backspace}{/Shift}');
+      await screen.findByRole('heading', { name: 'Add retries' });
+      await waitFor(() => expect(document.querySelector('[data-session-id="s1"]')).toHaveFocus());
     },
   );
+
+  it('keeps focus on the only session row when there is no other session to switch to', async () => {
+    setup([session({ id: 's1', state: 'idle' })], liveTerminals());
+    expect(await agentTextarea()).toHaveFocus();
+    const user = userEvent.setup();
+    await user.keyboard('{Shift>}{ArrowLeft}{/Shift}{Alt>}{ArrowDown}{/Alt}');
+    expect(document.querySelector('[data-session-id="s1"]')).toHaveFocus();
+  });
 
   it('opens another session from the agent terminal with Shift Left, Down and Enter', async () => {
     setup(twoSessions, liveTerminals());

@@ -230,11 +230,12 @@ export function App() {
   const zones = useZoneRegistry();
   const switchSession = useCallback(
     (sessionId: string) => {
+      select(sessionId);
+      if (sessionId === currentId) return;
       const active = document.activeElement;
       if (active instanceof HTMLElement && zones.zoneOf(active)?.kind === 'sessions') active.blur();
-      select(sessionId);
     },
-    [select, zones],
+    [select, currentId, zones],
   );
   const openProject = (id: string) => {
     if (view !== 'project' || projectId !== id) remember();
