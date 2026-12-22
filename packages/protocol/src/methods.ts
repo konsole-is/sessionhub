@@ -382,7 +382,8 @@ export interface Methods {
    * Submit of the review runs. A failure leaves every draft a draft.
    */
   'reviews.submit': {
-    params: { sessionId: string; event: ReviewEvent; body: string; head: string };
+    /** `head` and `base` are the pins of the diff that the owner reviewed. */
+    params: { sessionId: string; event: ReviewEvent; body: string; head: string; base?: string };
     result: { submitted: number };
   };
   'projects.review': {

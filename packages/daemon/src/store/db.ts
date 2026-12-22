@@ -385,6 +385,8 @@ const migrations: string[] = [
   ALTER TABLE host_questions ADD COLUMN comment_id INTEGER;
   ALTER TABLE host_questions ADD COLUMN answers_from INTEGER;
   ALTER TABLE host_questions ADD COLUMN closed_at INTEGER;`,
+  `ALTER TABLE status_reports ADD COLUMN briefing TEXT;
+  ALTER TABLE reviews ADD COLUMN proposed_review TEXT;`,
   `CREATE TABLE project_designs (project_id TEXT PRIMARY KEY, body TEXT NOT NULL);
   CREATE TABLE project_updates (
     project_id TEXT NOT NULL, session_id TEXT NOT NULL, seq INTEGER NOT NULL,

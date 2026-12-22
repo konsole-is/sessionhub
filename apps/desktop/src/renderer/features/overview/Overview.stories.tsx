@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import type { Overview as OverviewData } from '@sessionhub/protocol';
-import { activity, artifacts, session } from '../../stories/fixtures.ts';
+import { activity, artifacts, backupBriefing, session } from '../../stories/fixtures.ts';
 import type { StoryHandlers } from '../../stories/storyBridge.ts';
 import { Overview } from './Overview.tsx';
 
@@ -72,6 +72,27 @@ export const Starting: Story = {
   parameters: preview({
     session: session({ state: 'working' }),
     status: null,
+    lastMessage: null,
+    children: [],
+    artifacts: [],
+    activity: [],
+  }),
+};
+
+/** A review session: a short summary, then the briefing that leads into the code. */
+export const Review: Story = {
+  parameters: preview({
+    session: session({ state: 'idle', title: '#6505 Add shared backup health verification' }),
+    status: {
+      at: Date.now(),
+      summary:
+        'Adds one shared check of the health of a backup, which runs before a restore uses it. What matters most: restores now depend on how the engine names its snapshots, so a change of that layout breaks them.',
+      phases: [
+        { title: 'Review #6505', state: 'doing', note: 'Two open questions; no proposals yet.' },
+      ],
+      diagram: null,
+      briefing: backupBriefing,
+    },
     lastMessage: null,
     children: [],
     artifacts: [],

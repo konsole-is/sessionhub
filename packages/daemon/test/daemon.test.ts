@@ -37,7 +37,7 @@ import { gitTestEnv } from '../src/worktrees/test-repo.ts';
 import { FakeCodeHost, prRead } from './fake-code-host.ts';
 import { writeProgram } from './fake-program.ts';
 import { fakeAgent, fakeAgentCommand, fakeCodex, oneLine, sessionRecord } from './helpers.ts';
-import { fakeClaude, waitFor } from './review-daemon.ts';
+import { fakeClaude, waitFor, waitForAgentArgs } from './review-daemon.ts';
 import { SUBMIT_DELAY_MS } from '../src/sessions/session-service.ts';
 
 /** Waits while the daemon reads the files of the session at the start of a turn. */
@@ -1172,7 +1172,7 @@ describe('daemon over its socket', () => {
       defaultAgent: 'work',
     });
     const { session, terminal } = await startSession();
-    await waitFor(() => daemon.host.buffer(terminal.id).includes('args: '));
+    await waitForAgentArgs(() => daemon.host.buffer(terminal.id));
     expect(daemon.host.buffer(terminal.id)).toContain('args: ["--profile","work","--no-daemon"]');
     await client.request(
       'hooks.event',
@@ -1647,6 +1647,7 @@ describe('daemon over its socket', () => {
   });
 
   it('counts the files of a worktree made in the turn in the reminder at its Stop', async () => {
+    await restartDaemon(undefined, { reminderTimeoutMs: 20_000 });
     const session = await client.request('sessions.create', { cwd: repo });
     const env = { sessionEnv: session.id };
     await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
@@ -2053,7 +2054,7 @@ describe('daemon over its socket', () => {
     const prompt = `please review\x15touch ${marker}\r\x03touch ${marker}\n'"$HOME`;
     const session = await client.request('sessions.create', { cwd: repo, prompt });
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });
-    await waitFor(() => daemon.host.buffer(terminal!.id).includes('args: '));
+    await waitForAgentArgs(() => daemon.host.buffer(terminal!.id));
     expect(daemon.host.buffer(terminal!.id)).toContain(`args: ${JSON.stringify([prompt])}`);
     expect(existsSync(marker)).toBe(false);
   });
@@ -2509,7 +2510,7 @@ describe('daemon over its socket', () => {
     daemon.store.updateSession(session.id, { agentSessionId: id });
     await client.request('sessions.reopen', { sessionId: session.id });
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });
-    await waitFor(() => daemon.host.buffer(terminal!.id).includes('args: '));
+    await waitForAgentArgs(() => daemon.host.buffer(terminal!.id));
     expect(daemon.host.buffer(terminal!.id)).toContain(
       `args: ${JSON.stringify(['--resume', id, id])}`,
     );
@@ -2526,7 +2527,7 @@ describe('daemon over its socket', () => {
     });
     const agentArgs = async (sessionId: string) => {
       const [terminal] = await client.request('terminals.list', { sessionId });
-      await waitFor(() => daemon.host.buffer(terminal!.id).includes('args: '));
+      await waitForAgentArgs(() => daemon.host.buffer(terminal!.id));
       return daemon.host.buffer(terminal!.id);
     };
 
@@ -4399,7 +4400,7 @@ describe('daemon over its socket', () => {
       await restartDaemon();
       await waitFor(() => !daemon.sessions.get(session.id).needsReopen);
       const [agent] = await client.request('terminals.list', { sessionId: session.id });
-      await waitFor(() => daemon.host.buffer(agent!.id).includes('args: '));
+      await waitForAgentArgs(() => daemon.host.buffer(agent!.id));
       expect(oneLine(daemon.host.buffer(agent!.id))).toContain('args: ["--resume","original"]');
       expect(daemon.sessions.get(session.id)).toMatchObject({ state, ...wait });
       await client.request(
@@ -5485,7 +5486,7 @@ describe('daemon over its socket', () => {
     await setConfig({ agents: { codex: { command: `${codex} ${fakeAgent}`, resume: null } } });
     const session = await client.request('sessions.create', { cwd: repo, agent: 'codex' });
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });
-    await waitFor(() => daemon.host.buffer(terminal!.id).includes('args: ["--no-daemon"]'));
+    expect(await waitForAgentArgs(() => daemon.host.buffer(terminal!.id))).toEqual(['--no-daemon']);
 
     const threadId = '01a289eb-65e1-7433-8a5f-46b2d51483c5';
     await client.request('hooks.event', {
@@ -5515,9 +5516,7 @@ describe('daemon over its socket', () => {
       join(paths.stateDir, 'agent-instructions', `${sessionId}.md`);
     const argsOf = async (sessionId: string) => {
       const [terminal] = await client.request('terminals.list', { sessionId });
-      const printed = () => /args: (\[.*?\])/.exec(oneLine(daemon.host.buffer(terminal!.id)))?.[1];
-      await waitFor(() => printed() !== undefined);
-      return JSON.parse(printed()!) as string[];
+      return waitForAgentArgs(() => daemon.host.buffer(terminal!.id));
     };
     /** The instructions of the session without the rule about messages, and that rule. */
     const instructionsOf = (sessionId: string) => {
@@ -5666,7 +5665,7 @@ describe('daemon over its socket', () => {
     });
     const session = await client.request('sessions.create', { cwd: repo, prompt: '--version' });
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });
-    await waitFor(() => daemon.host.buffer(terminal!.id).includes('args: '));
+    await waitForAgentArgs(() => daemon.host.buffer(terminal!.id));
     expect(daemon.host.buffer(terminal!.id)).toContain(
       `args: ${JSON.stringify(['--', '--version'])}`,
     );
