@@ -323,8 +323,18 @@ export function TerminalView({
   const git = useGit(session.id);
   const gitItems = git.data?.items;
   const current = overview.data?.session;
-  const requests = useAgentRequests(current, gitItems, choice?.prompts);
-  const promptTimes = useMemo(() => new Map(requests.map(({ id, at }) => [id, at])), [requests]);
+  const seen = choice?.prompts;
+  const requests = useAgentRequests(current, gitItems, seen);
+  const prompts = useMemo(() => {
+    if (!current) return seen;
+    const times = new Map(requests.map(({ id, at }) => [id, at]));
+    if (!gitItems && seen) {
+      for (const [id, at] of seen) {
+        if (id.startsWith('review:')) times.set(id, at);
+      }
+    }
+    return times;
+  }, [requests, current, gitItems, seen]);
   const phases = overview.data?.status?.phases ?? [];
   // A failed read of the overview counts as no phases, so the shells show as before.
   const phasesKnown = overview.isSuccess || overview.isError;
@@ -350,7 +360,6 @@ export function TerminalView({
   const asked = overview.data?.artifactRequest?.id;
   // Until the overview loads, the request that was open before the view closed stays known.
   const opened = asked ?? choice?.request ?? null;
-  const prompts = current ? promptTimes : choice?.prompts;
   const choose = useCallback(
     (side: Side) =>
       onSide({

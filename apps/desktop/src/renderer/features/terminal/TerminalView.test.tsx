@@ -786,6 +786,35 @@ describe('TerminalView side column', () => {
     expect(screen.getByText('Retry?')).toBeVisible();
   });
 
+  it('keeps the chosen panel when the same Git question reloads after Overview', async () => {
+    const { client } = setup(0, undefined, twoPhases);
+    await phasesRegion();
+    const git = {
+      items: [prItem(7, { waiting: [{ ...waitingComment(), question: 'Retry?' }] })],
+      hosts: [],
+      threads: [],
+    };
+    act(() => {
+      client.setQueryData(keys.git('s1'), git);
+    });
+    expect(await screen.findByText('Retry?')).toBeVisible();
+    await userEvent.click(await sideTab(/Phases/));
+    act(() => visibleTextarea(agentRegion()).focus());
+    let finish!: () => void;
+    installBridge({
+      'git.get': () =>
+        new Promise<typeof git>((resolve) => {
+          finish = () => resolve(git);
+        }),
+    });
+    const loading = client.resetQueries({ queryKey: keys.git('s1') });
+    await waitFor(() => expect(screen.queryByRole('tab', { name: /Repositories/ })).toBeNull());
+    finish();
+    await act(() => loading);
+    await sideTab(/Repositories/);
+    expect(await sideTab(/Phases/)).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('does not reopen Activity when Git clears a question before Overview refreshes', async () => {
     const { client } = setup(0, undefined, twoPhases);
     await phasesRegion();

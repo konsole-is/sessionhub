@@ -4124,6 +4124,39 @@ describe('App side column of the terminal', () => {
     expect(screen.getByRole('region', { name: 'Phases' })).toHaveFocus();
   });
 
+  it('returns to the selected phase link past hidden controls on Ctrl+P', async () => {
+    const { client } = withPhasesAndShell();
+    const user = userEvent.setup();
+    const agent = await agentTextarea();
+    await screen.findByRole('region', { name: 'Shell' });
+    act(() => {
+      client.setQueryData(
+        keys.overview('s1'),
+        overviewOf({
+          status: {
+            summary: 'Working',
+            phases: ['first.ts', 'second.ts'].map((path) => ({
+              title: path,
+              state: 'doing' as const,
+              links: [{ kind: 'file' as const, path }],
+            })),
+            diagram: null,
+            at: Date.now(),
+          },
+        }),
+      );
+    });
+    await user.click(await screen.findByRole('tab', { name: 'Phases' }));
+    const panel = await screen.findByRole('region', { name: 'Phases' });
+    const [first, second] = within(panel).getAllByRole('link');
+    act(() => first!.focus());
+    await user.keyboard('{ArrowDown}');
+    expect(second).toHaveFocus();
+    act(() => agent.focus());
+    await user.keyboard('{Control>}p{/Control}');
+    expect(second).toHaveFocus();
+  });
+
   it('can open an overflow section without focusing its tab or the overflow menu', async () => {
     withPhasesAndShell();
     const user = userEvent.setup();

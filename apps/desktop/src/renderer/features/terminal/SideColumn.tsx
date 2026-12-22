@@ -44,12 +44,13 @@ export function SidePreview({ side }: { side: Side }) {
 
 function focusContents(body: HTMLElement | null) {
   if (!body) return;
-  const request = body.querySelector<HTMLElement>('[data-agent-request]');
+  const first = (selector: string) =>
+    [...body.querySelectorAll<HTMLElement>(selector)].find((item) => !item.closest('[hidden]'));
   const item =
-    request?.querySelector<HTMLElement>('button:enabled, a[href]') ??
-    request ??
-    body.querySelector<HTMLElement>('[data-asked="true"] a') ??
-    body.querySelector<HTMLElement>(
+    first('[data-agent-request] :is(button:enabled, a[href])') ??
+    first('[data-agent-request]') ??
+    first('[data-asked="true"] a') ??
+    first(
       ':is([tabindex="0"], button, a[href]):not([tabindex="-1"], :disabled, [aria-pressed], [role="radio"])',
     );
   (item ?? body).focus();
