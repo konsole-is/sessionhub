@@ -116,7 +116,7 @@ function stamp(full: string) {
 }
 
 function gitlinkHead(root: string, path: string) {
-  return tryGit(root, ['--git-dir', join(root, path, '.git'), 'rev-parse', '--verify', 'HEAD']);
+  return tryGit(root, ['--git-dir', `${path}/.git`, 'rev-parse', '--verify', 'HEAD']);
 }
 
 function sourceVersion(root: string, path: string, state: Entry['state']) {

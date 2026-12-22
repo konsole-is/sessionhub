@@ -718,14 +718,15 @@ describe('loading a Changes list before opening a file', () => {
   it('updates the patch version when an unstaged submodule changes commits', async () => {
     const { dir, git } = repo();
     const sub = repo();
-    git('-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', sub.dir, 'sub');
+    const path = 'modules/sub';
+    git('-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', sub.dir, path);
     git('commit', '-qm', 'track submodule');
     const { changes, session } = service(dir);
     const advance = async (text: string) => {
-      writeFileSync(join(dir, 'sub', 'base.txt'), text);
+      writeFileSync(join(dir, path, 'base.txt'), text);
       git(
         '-C',
-        'sub',
+        path,
         '-c',
         'user.name=Test',
         '-c',
@@ -734,21 +735,22 @@ describe('loading a Changes list before opening a file', () => {
         '-qam',
         text,
       );
-      const [file] = (await changes.view(session, 'summary')).workspaces[0]!.diff;
+      const { diff } = (await changes.view(session, 'summary')).workspaces[0]!;
+      const file = diff.find((entry) => entry.path === path);
       return file!.patchVersion!;
     };
     const first = await advance('first');
     const second = await advance('second');
     expect(second).not.toBe(first);
-    await expect(changes.patch(session, dir, 'sub', first)).rejects.toMatchObject({
+    await expect(changes.patch(session, dir, path, first)).rejects.toMatchObject({
       code: 'outdated',
     });
-    await expect(changes.readFile(session, dir, 'sub', false, second)).rejects.toMatchObject({
+    await expect(changes.readFile(session, dir, path, false, second)).rejects.toMatchObject({
       code: 'not_found',
     });
-    const patch = await changes.patch(session, dir, 'sub', second);
+    const patch = await changes.patch(session, dir, path, second);
     expect(patch.hunks[0]!.lines.at(-1)!.text).toBe(
-      'Subproject commit ' + git('-C', 'sub', 'rev-parse', 'HEAD'),
+      'Subproject commit ' + git('-C', path, 'rev-parse', 'HEAD'),
     );
   });
 
