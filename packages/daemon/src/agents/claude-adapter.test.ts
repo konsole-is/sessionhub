@@ -147,6 +147,37 @@ describe('ClaudeAdapter', () => {
     expect(store.getSession('hosted')?.agentSessionId).toBe('new');
   });
 
+  it.each([false, true])(
+    'keeps the completion report when startup replays a prompt handled during Stop (spooled=%s)',
+    (spooled) => {
+      const store = memoryStore();
+      const options = {
+        store,
+        notifier: quietNotifier(),
+        savedCopiesDir: tmpdir(),
+        agentProcessRunning: () => false,
+        agentShellPid: () => null,
+      };
+      const adapter = new ClaudeAdapter({ ...options, shutdown: () => 'Stopped' });
+      const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
+      store.insertSession(sessionRecord({ id: 'hosted', state: 'idle', done }));
+      const prompt = hook(
+        'UserPromptSubmit',
+        { prompt: 'Check the ports' },
+        { sessionEnv: 'hosted' },
+      );
+      adapter.handle(prompt, spooled);
+      expect(store.activityShown('hosted', [], 0).map((entry) => entry.text)).toContain(
+        'Check the ports',
+      );
+      const report = { ...done, clearedAt: 2000 };
+      store.updateSession('hosted', { state: 'ended', done: report });
+      const restarted = new ClaudeAdapter({ ...options, startedAt: () => 3000 });
+      restarted.handle(prompt, true, true);
+      expect(store.getSession('hosted')).toMatchObject({ state: 'ended', done: report });
+    },
+  );
+
   it('ignores a saved Claude exit once the replacement shell exists', () => {
     const store = memoryStore();
     const adapter = new ClaudeAdapter({

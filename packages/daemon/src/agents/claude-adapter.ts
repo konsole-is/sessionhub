@@ -501,6 +501,13 @@ export class ClaudeAdapter {
     }
     if (event.event === 'SessionEnd') this.turns?.forget(session.id);
     if (closing) {
+      if (closing === 'Stopped' && !session.outside && event.event === 'UserPromptSubmit') {
+        // A replay after restart no longer knows that Stop protected the report.
+        this.saveHooks(session.id, {
+          ...(saved ?? { at: event.at, ids: [] }),
+          boundaries: boundaries.slice(-TURN_BOUNDARIES_KEPT),
+        });
+      }
       this.store.updateSession(session.id, patch);
       if (!spooled && patch.agentSessionId) this.newestSocketAt.set(session.id, event.at);
       if (event.event === 'Stop')
