@@ -97,11 +97,19 @@ export class Scrollback {
 
   resize(cols: number, rows: number): void {
     if (!this.size) return this.resizeScreen(cols, rows);
-    const last = this.resizes.at(-1);
-    if (last?.offset === this.end) this.resizes.pop();
     const previous = this.resizes.at(-1);
-    if ((previous?.cols ?? this.cols) !== cols || (previous?.rows ?? this.rows) !== rows)
-      this.resizes.push({ offset: this.end, cols, rows });
+    if ((previous?.cols ?? this.cols) === cols && (previous?.rows ?? this.rows) === rows) return;
+    this.resizes.push({ offset: this.end, cols, rows });
+    // The first resize resets scroll margins. The narrowest and shortest
+    // sizes can clip cells even if the drag returns to its starting size.
+    if (this.resizes.at(-5)?.offset === this.end) {
+      const drag = this.resizes.splice(-5);
+      const narrowest = drag.reduce((a, b) => (a.cols <= b.cols ? a : b));
+      const shortest = drag.reduce((a, b) => (a.rows <= b.rows ? a : b));
+      this.resizes.push(
+        ...drag.filter((size, i) => i === 0 || i === 4 || size === narrowest || size === shortest),
+      );
+    }
   }
 
   private resizeScreen(cols: number, rows: number): void {
@@ -229,8 +237,15 @@ class AlternateScreen {
     const getLine = alternate.getLine.bind(alternate);
     alternate.getLine = (row) => {
       const line = getLine(row);
-      if (line && line.length > this.terminal.cols)
+      if (line && line.length > this.terminal.cols) {
+        const edge = this.terminal.cols - 1;
         Object.defineProperty(line, 'length', { value: this.terminal.cols });
+        if (line.getCell(edge)?.getWidth() === 2) {
+          const getCell = line.getCell.bind(line);
+          line.getCell = (col, cell) =>
+            col === edge ? alternate.getNullCell() : getCell(col, cell);
+        }
+      }
       return line;
     };
     this.terminal.loadAddon(this.serializer);

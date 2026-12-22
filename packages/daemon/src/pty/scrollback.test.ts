@@ -17,6 +17,28 @@ async function replay(scrollback: Scrollback, cols = 10, extra = '') {
 }
 
 describe('Scrollback', () => {
+  it('keeps a clipped wide character from wrapping over the prompt', async () => {
+    const scrollback = new Scrollback(30, { cols: 13, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h123456789你\x1b[2;1H› prompt');
+    scrollback.resize(10, 5);
+    scrollback.append('\x1b[2;9H!');
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(1)?.translateToString(true)).toBe('› prompt!');
+    terminal.dispose();
+  });
+
+  it('resets the margins even if a resize returns to the original width between writes', async () => {
+    const scrollback = new Scrollback(10, { cols: 14, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h\x1b[1;4r\x1b[1;1H› prompt\x1b[4;1Hnext');
+    for (let cols = 15; cols < 80; cols++) scrollback.resize(cols, 5);
+    scrollback.resize(14, 5);
+    scrollback.append('\r\nmore');
+    const terminal = await replay(scrollback, 14);
+    expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toBe('› prompt');
+    expect(terminal.buffer.active.getLine(4)?.translateToString(true)).toBe('more');
+    terminal.dispose();
+  });
+
   it.each(['\x1b[?1049l\x1b[?1049h', '\x1b[!p', '\x1bc\x1b[?1049h'])(
     'keeps the prompt after the scroll region resets (case %#)',
     async (reset) => {
