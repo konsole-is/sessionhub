@@ -309,10 +309,11 @@ export class Daemon {
       notifier: this.notifier,
       savedCopiesDir: this.paths.savedCopies,
       agentProcessRunning: (id) => this.sessions.agentProcessRunning(id),
-      ignoreHook: (id, event) => {
-        if (this.sessions.isStopping(id)) return true;
+      shutdown: (id, event) => {
+        const reason = this.sessions.stopReason(id);
+        if (reason) return reason;
         const scan = this.sessions.stopScan(id);
-        if (!scan || event.event !== 'SessionEnd') return false;
+        if (!scan || event.event !== 'SessionEnd') return undefined;
         void scan
           .then((result) => {
             if (result !== 'skipped' || this.stopping) return;
@@ -324,7 +325,7 @@ export class Daemon {
           .catch((error: Error) => {
             process.stderr.write(`could not apply SessionEnd for ${id}: ${error.message}\n`);
           });
-        return true;
+        return 'scanning';
       },
       isCodex: (agent) => this.sessions.isCodex(agent),
       agentShellPid: (id) => this.sessions.agentShellPid(id),

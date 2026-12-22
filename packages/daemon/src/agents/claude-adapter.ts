@@ -135,7 +135,10 @@ export interface ClaudeAdapterOptions {
   notifier: Notifier;
   savedCopiesDir: string;
   isCodex?: (agent: string) => boolean;
-  ignoreHook?: (sessionId: string, event: HookEventParams) => boolean;
+  shutdown?: (
+    sessionId: string,
+    event: HookEventParams,
+  ) => 'Stopped' | 'Ended' | 'scanning' | undefined;
   /** SessionService.agentProcessRunning. */
   agentProcessRunning: (sessionId: string) => boolean;
   /** SessionService.agentShellPid. */
@@ -248,7 +251,7 @@ export class ClaudeAdapter {
   private turnUpdated = false;
   private recovering = false;
   private readonly isCodex: (agent: string) => boolean;
-  private readonly ignoreHook: (sessionId: string, event: HookEventParams) => boolean;
+  private readonly shutdown: ClaudeAdapterOptions['shutdown'];
   private readonly codexTurns = new Map<string, string>();
   private readonly pendingTools = new Map<string, Map<string | null, PendingTool>>();
   /** The last Codex turn of each session that asked for a permission, and who answers it. */
@@ -266,7 +269,7 @@ export class ClaudeAdapter {
 
   constructor(options: ClaudeAdapterOptions) {
     this.isCodex = options.isCodex ?? ((agent) => agent === 'codex');
-    this.ignoreHook = options.ignoreHook ?? (() => false);
+    this.shutdown = options.shutdown;
     this.store = options.store;
     this.notifier = options.notifier;
     this.savedCopiesDir = options.savedCopiesDir;
@@ -296,7 +299,7 @@ export class ClaudeAdapter {
     const session = this.resolveSession(event, payload);
     if (!session) return null;
     // The shutdown hook can arrive while Stop still waits for the other terminals.
-    const closing = this.ignoreHook(session.id, event);
+    const closing = this.shutdown?.(session.id, event);
     if (
       !session.outside &&
       !session.hooksSeen &&
@@ -502,7 +505,12 @@ export class ClaudeAdapter {
       if (!spooled && patch.agentSessionId) this.newestSocketAt.set(session.id, event.at);
       if (event.event === 'Stop')
         this.collectReplies(this.store.getSession(session.id)!, event.agent);
-      if (event.event === 'PostToolUse') this.collectArtifacts(session, payload, 'closing');
+      if (event.event === 'PostToolUse')
+        this.collectArtifacts(
+          session,
+          payload,
+          closing === 'Stopped' ? 'closing' : spooled ? event.at : undefined,
+        );
       this.notifier.changed('sessions');
       overviewChanged(this.notifier, this.store, session.id);
       return null;

@@ -2903,6 +2903,50 @@ describe('daemon over its socket', () => {
     expect(daemon.store.activityOf([session.id], 1)).toMatchObject([{ text: 'Ended' }]);
   });
 
+  it.each(['hook', 'tool'])(
+    'a new PR from a %s invalidates Done during agent exit',
+    async (source) => {
+      const { session, terminal } = await startSession();
+      const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
+      daemon.store.updateSession(session.id, { state: 'idle', done });
+      const closing = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      vi.spyOn(daemon.host, 'waitForExit').mockImplementationOnce(async () => {
+        closing.resolve();
+        await release.promise;
+      });
+      daemon.host.write(terminal.id, 'quit\rexit\r');
+      await closing.promise;
+      const url = 'https://github.com/acme/widgets/pull/42';
+      try {
+        if (source === 'hook') {
+          await client.request(
+            'hooks.event',
+            hookEvent(
+              'PostToolUse',
+              {
+                tool_name: 'Bash',
+                tool_input: { command: 'gh pr create --fill' },
+                tool_response: { stdout: url },
+              },
+              { sessionEnv: session.id },
+            ),
+          );
+        } else {
+          await client.request('mcp.call', {
+            caller: { sessionEnv: session.id, parentPid: 0 },
+            tool: 'add_artifact',
+            args: { kind: 'pr', title: 'PR', url },
+          });
+        }
+      } finally {
+        release.resolve();
+        await daemon.sessions.settleStops();
+      }
+      expect(daemon.sessions.get(session.id)).toMatchObject({ state: 'ended', done: null });
+    },
+  );
+
   it('clears the same done report when agent exit finishes before Clear runs', async () => {
     const { session, terminal } = await startSession();
     const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };

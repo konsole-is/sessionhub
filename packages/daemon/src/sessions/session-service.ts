@@ -256,7 +256,10 @@ export class SessionService {
   private loggedUnreadableProcesses = false;
   private readonly queues = new Map<string, Promise<unknown>>();
   private readonly archiving = new Map<string, Promise<void>>();
-  private readonly closing = new Map<string, Promise<'closing' | 'skipped'> | 'closing'>();
+  private readonly closing = new Map<
+    string,
+    Promise<'closing' | 'skipped'> | 'Stopped' | 'Ended'
+  >();
   private readonly remainingPrograms = new Map<string, Map<number, string>>();
   private readonly stops = new Set<Promise<unknown>>();
   /** The number of children of each session that are starting and not yet stored. */
@@ -669,7 +672,7 @@ export class SessionService {
       const stopPrograms = await trackSessionPrograms(sessionId, shells, known);
       session = this.get(sessionId);
       if (eligible && !eligible(session)) return false;
-      this.closing.set(sessionId, 'closing');
+      this.closing.set(sessionId, reason);
       scanned.resolve('closing');
       for (const terminal of terminals) this.host.kill(terminal.id);
       await Promise.all(
@@ -704,12 +707,17 @@ export class SessionService {
   }
 
   isStopping(sessionId: string): boolean {
-    return this.closing.get(sessionId) === 'closing';
+    return this.stopReason(sessionId) !== undefined;
+  }
+
+  stopReason(sessionId: string): 'Stopped' | 'Ended' | undefined {
+    const phase = this.closing.get(sessionId);
+    return typeof phase === 'string' ? phase : undefined;
   }
 
   stopScan(sessionId: string): Promise<'closing' | 'skipped'> | undefined {
     const scan = this.closing.get(sessionId);
-    return scan === 'closing' ? undefined : scan;
+    return typeof scan === 'string' ? undefined : scan;
   }
 
   /**
@@ -2323,7 +2331,7 @@ export class SessionService {
     if (terminal.kind === 'agent') {
       const session = this.store.getSession(terminal.sessionId);
       const scan = this.closing.get(terminal.sessionId);
-      if (!this.stopping && session && scan !== 'closing' && session.state !== 'archived') {
+      if (!this.stopping && session && typeof scan !== 'string' && session.state !== 'archived') {
         void this.queueStop(session.id, async () => {
           if (scan && (await scan) === 'closing') return;
           // A reopen can replace the agent while its old terminal closes.

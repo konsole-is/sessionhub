@@ -750,7 +750,7 @@ export class McpTools {
       created &&
       args.kind === 'pr' &&
       args.url &&
-      !this.sessions.isStopping(session.id) &&
+      this.sessions.stopReason(session.id) !== 'Stopped' &&
       endDoneForPullRequest(this.store, session.id, (id) => this.dropDone(id))
     )
       this.notifier.changed('sessions');

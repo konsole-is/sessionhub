@@ -86,7 +86,7 @@ describe('ClaudeAdapter', () => {
       savedCopiesDir: tmpdir(),
       agentProcessRunning: () => false,
       agentShellPid: () => null,
-      ignoreHook: () => closing,
+      shutdown: () => (closing ? 'Stopped' : undefined),
     });
     store.insertSession(sessionRecord({ id: 'hosted', state: 'starting' }));
     const env = { sessionEnv: 'hosted', ...chain(910, [SHELL, 'bash']) };
@@ -2197,7 +2197,7 @@ describe('collectTranscriptReplies', () => {
       savedCopiesDir: tmpdir(),
       agentProcessRunning: () => false,
       agentShellPid: () => null,
-      ignoreHook: () => true,
+      shutdown: () => 'Stopped',
     });
     write([
       user('10:01:00', `[sessionhub comment ${id} · f0.go line 1]\nQuestion`),
@@ -2570,7 +2570,7 @@ describe('Codex hooks', () => {
       savedCopiesDir: tmpdir(),
       agentProcessRunning: () => true,
       agentShellPid: () => SHELL,
-      ignoreHook: () => closing,
+      shutdown: () => (closing ? 'Stopped' : undefined),
     });
     store.insertSession(sessionRecord({ id: 'hosted', agent: 'codex', agentSessionId: 'main' }));
     const send = (event: string, payload: Record<string, unknown>) =>
