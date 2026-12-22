@@ -504,7 +504,7 @@ export function FileView({
       ) : diff?.tooLarge && mode === 'diff' ? (
         <p className={styles.muted}>This change is too large to show.</p>
       ) : summary?.patchVersion && !patch.data ? (
-        patch.error && <FocusedDiscussion threads={threads} focusedThread={focusedThread} />
+        <FocusedDiscussion threads={threads} focusedThread={focusedThread} />
       ) : (
         <CommentableCode
           key={`${workspace.root}/${file.path}`}

@@ -1378,6 +1378,7 @@ describe('on-demand patches', () => {
   );
 
   it('waits for the first successful patch before offering file comments or line replies', async () => {
+    Element.prototype.scrollIntoView = vi.fn();
     const retry = Promise.withResolvers<ReturnType<typeof diffFile>>();
     let recovering = false;
     installBridge({
@@ -1397,13 +1398,14 @@ describe('on-demand patches', () => {
     expect(reply()).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: '1 open comment' }));
     await userEvent.click(screen.getByRole('button', { name: /retry.go.*Line 20/ }));
-    await waitFor(() =>
-      expect(screen.getByRole('region', { name: /Comment.*Line 20/ })).toHaveFocus(),
-    );
+    const discussion = screen.getByRole('region', { name: /Comment.*Line 20/ });
+    await waitFor(() => expect(discussion).toHaveFocus());
     expect(reply()).toBeNull();
     recovering = true;
     act(() => invalidateTopic(client, 'changes', 's1'));
     await screen.findByText(/Loading diff/);
+    expect(discussion).toBeVisible();
+    expect(discussion).toHaveFocus();
     expect(comment()).toBeNull();
     expect(reply()).toBeNull();
     await act(async () => retry.resolve(diffFile()));
