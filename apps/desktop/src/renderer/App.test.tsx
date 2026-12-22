@@ -4061,6 +4061,207 @@ describe('App side column of the terminal', () => {
       shiftKey: true,
     });
 
+  const preview = () => screen.getByRole('status', { name: 'Session panel' });
+
+  it('marks the current section first and wraps through all sections before opening one', async () => {
+    withPhasesAndShell();
+    const shell = await screen.findByRole('region', { name: 'Shell' });
+    const agent = await agentTextarea();
+    act(() => agent.focus());
+    const user = userEvent.setup();
+    await user.keyboard('{Control>}p');
+    expect(preview()).toHaveTextContent('Shells');
+    await user.keyboard('p');
+    expect(preview()).toHaveTextContent('Phases');
+    await user.keyboard('p');
+    expect(preview()).toHaveTextContent('Repositories');
+    expect(shell).toBeVisible();
+    expect(agent).toHaveFocus();
+    await user.keyboard('{Shift>}p{/Shift}{/Control}');
+    expect(screen.getByRole('region', { name: 'Phases' })).toHaveFocus();
+  });
+
+  it('can open an overflow section without focusing its tab or the overflow menu', async () => {
+    withPhasesAndShell();
+    const user = userEvent.setup();
+    await screen.findByRole('region', { name: 'Shell' });
+    const row = screen.getByRole('tablist', { name: 'Side column' });
+    Object.defineProperty(row, 'clientWidth', { value: 120 });
+    for (const tab of within(row).getAllByRole('tab'))
+      vi.spyOn(tab, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 34));
+    const agent = await agentTextarea();
+    act(() => agent.focus());
+    await user.keyboard('{Control>}ppp');
+    expect(screen.getByRole('button', { name: 'More tabs' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    expect(within(row).queryByRole('tab', { name: 'Repositories' })).toBeNull();
+    expect(preview()).toHaveTextContent('Repositories');
+    expect(agent).toHaveFocus();
+    await user.keyboard('{/Control}');
+    const panel = screen.getByRole('region', { name: 'Repositories' });
+    expect(within(panel).getByRole('link', { name: /PR #7/ })).toHaveFocus();
+  });
+
+  it('keeps the original tab when a question arrives during a canceled switch', async () => {
+    const { client } = withPhasesAndShell();
+    const shell = await screen.findByRole('region', { name: 'Shell' });
+    const user = userEvent.setup();
+    const agent = await agentTextarea();
+    act(() => agent.focus());
+    await user.keyboard('{Control>}pp');
+    act(() => {
+      client.setQueryData(
+        keys.overview('s1'),
+        overviewOf({
+          session: session({ state: 'needs_you', attention: 'Allow this?' }),
+        }),
+      );
+    });
+    await waitFor(() => expect(screen.queryByRole('tab', { name: 'Phases' })).toBeNull());
+    await user.keyboard('{Escape}{/Control}');
+    expect(shell).toBeVisible();
+    expect(agent).toHaveFocus();
+  });
+
+  it.each(['Escape', 'blur'])(
+    'cancels the panel switch on %s and keeps the draft',
+    async (cancel) => {
+      withPhasesAndShell();
+      await screen.findByRole('region', { name: 'Shell' });
+      const agent = await agentTextarea();
+      act(() => agent.focus());
+      const user = userEvent.setup();
+      await user.keyboard('draft{Control>}pp');
+      expect(preview()).toHaveTextContent('Phases');
+      if (cancel === 'Escape') await user.keyboard('{Escape}');
+      else fireEvent.blur(window);
+      await user.keyboard('{/Control}');
+      expect(screen.getByRole('region', { name: 'Shell' })).toBeVisible();
+      expect(agent).toHaveFocus();
+      expect(agent).toHaveValue('draft');
+    },
+  );
+
+  it('marks a minimized panel without switching sections when it reopens', async () => {
+    const { client } = withPhasesAndShell();
+    const user = userEvent.setup();
+    await screen.findByRole('region', { name: 'Shell' });
+    await user.click(screen.getByRole('button', { name: 'Minimize session panel' }));
+    act(() => {
+      client.setQueryData(
+        keys.overview('s1'),
+        overviewOf({
+          session: session({ state: 'needs_you', attention: 'Retry?', attentionKind: 'question' }),
+        }),
+      );
+    });
+    const show = screen.getByRole('button', { name: 'Show session panel' });
+    expect(
+      await within(show).findByRole('img', { name: 'The agent asks you to look' }),
+    ).toBeVisible();
+    await user.click(show);
+    expect(screen.getByRole('region', { name: 'Shell' })).toBeVisible();
+    await user.click(screen.getByRole('tab', { name: /Activity/ }));
+    expect(screen.getByText('Retry?')).toBeVisible();
+  });
+
+  it('restores a minimized panel on release and leaves arrow keys to the focused shell', async () => {
+    withPhasesAndShell();
+    const shell = await waitForTextarea(await screen.findByRole('region', { name: 'Shell' }));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Minimize session panel' }));
+    await user.keyboard('{Control>}p');
+    expect(preview()).toHaveTextContent('Shells');
+    expect(shell).not.toBeVisible();
+    await user.keyboard('{/Control}');
+    expect(shell).toBeVisible();
+    expect(shell).toHaveFocus();
+    expect(press({ key: 'ArrowUp', code: 'ArrowUp' })).toBe(true);
+  });
+
+  it('focuses Activity messages in Overview, keeps the current item and leaves activation to Enter', async () => {
+    const history = { toEnd: 'END', pageUp: 'PAGE', up: 'UP', down: 'DOWN', messageMark: '❯ ' };
+    setup([session({ state: 'idle' })], {
+      ...liveTerminals(),
+      'terminals.list': () => [terminal({ id: 'agent', history })],
+      'overview.get': () =>
+        overviewOf({
+          artifacts: [],
+          activity: [
+            { id: 2, sessionId: 's1', at: 2, kind: 'message', tone: 'info', text: 'Retry this' },
+            { id: 1, sessionId: 's1', at: 1, kind: 'message', tone: 'info', text: 'Run tests' },
+          ],
+        }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Overview' }));
+    const first = await screen.findByRole('button', { name: /Retry this/ });
+    const second = screen.getByRole('button', { name: /Run tests/ });
+    await user.keyboard('{Control>}p{/Control}');
+    expect(first).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(second).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(screen.getByRole('button', { name: 'All' })).toHaveFocus();
+    await user.keyboard('{Control>}p{/Control}');
+    expect(second).toHaveFocus();
+    await user.keyboard('{ArrowUp}');
+    expect(first).toHaveFocus();
+    expect(screen.getByRole('tab', { name: 'Overview', selected: true })).toBeVisible();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('tab', { name: 'Terminal', selected: true })).toBeVisible();
+  });
+
+  it('starts on a waiting answer and moves between answers and messages without sending one', async () => {
+    const waiting = session({
+      state: 'needs_you',
+      attentionKind: 'question',
+      attention: 'Merge it?',
+      attentionOptions: ['Merge now', 'Wait for CI'],
+    });
+    const history = { toEnd: 'END', pageUp: 'PAGE', up: 'UP', down: 'DOWN', messageMark: '❯ ' };
+    const { request } = setup([waiting], {
+      ...liveTerminals(),
+      'terminals.list': () => [terminal({ id: 'agent', history })],
+      'overview.get': () =>
+        overviewOf({
+          session: waiting,
+          activity: [
+            { id: 1, sessionId: 's1', at: 1, kind: 'message', tone: 'info', text: 'Run tests' },
+          ],
+        }),
+      'sessions.choose': () => true,
+    });
+    const user = userEvent.setup();
+    const answer = await screen.findByRole('button', { name: 'Wait for CI' });
+    await user.keyboard('{Control>}p{/Control}');
+    expect(screen.getByRole('button', { name: 'Merge now' })).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(answer).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('button', { name: /Run tests/ })).toHaveFocus();
+    await user.keyboard('{ArrowUp}');
+    expect(answer).toHaveFocus();
+    expect(callsOf(request, 'sessions.choose')).toHaveLength(0);
+    await user.keyboard('{Enter}');
+    expect(request).toHaveBeenCalledWith('sessions.choose', { sessionId: 's1', option: 1 });
+  });
+
+  it('leaves Ctrl+P to the terminal when the panel shortcut moves to Alt+J', async () => {
+    setup([session({ state: 'idle' })], {
+      ...liveTerminals(),
+      'config.get': () => ({ ...defaultConfig(), shortcuts: { switchPanel: 'Alt+J' } }),
+      'overview.get': () => overviewOf({ artifacts: [] }),
+    });
+    const agent = await agentTextarea();
+    act(() => agent.focus());
+    expect(press({ code: 'KeyP', key: 'p', ctrlKey: true })).toBe(true);
+    await userEvent.keyboard('{Alt>}j{/Alt}');
+    expect(screen.getByRole('region', { name: 'Activity' })).toHaveFocus();
+  });
+
   it('goes through the tabs of the column on Ctrl+Shift+P', async () => {
     withPhasesAndShell();
     await screen.findByRole('tab', { name: /^Shells 1$/ });

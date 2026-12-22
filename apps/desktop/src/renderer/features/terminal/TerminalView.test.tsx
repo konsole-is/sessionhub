@@ -13,6 +13,7 @@ import {
   type SessionState,
   type Terminal,
 } from '@sessionhub/protocol';
+import { keys } from '../../api/queries.ts';
 import { Dialog } from '../../components/Dialog.tsx';
 import { FocusZonesProvider, useZoneRegistry } from '../../keys/FocusZones.tsx';
 import { installBridge } from '../../test/bridge.ts';
@@ -659,6 +660,62 @@ describe('TerminalView side column', () => {
       },
     };
   };
+  it('opens Activity once per request and keeps quick answers under both filters', async () => {
+    const choose = vi.fn(() => true);
+    const data = withPhases(twoPhases);
+    installBridge({ ...data, 'sessions.choose': choose });
+    const { client } = renderWithQueries(<Harness />);
+    const user = userEvent.setup();
+    await phasesRegion();
+    const ask = () =>
+      act(() => {
+        client.setQueryData(keys.overview('s1'), {
+          ...data['overview.get'](),
+          session: session({
+            state: 'needs_you',
+            attention: 'Retry?',
+            attentionKind: 'question',
+            attentionOptions: ['Once', 'Never'],
+          }),
+        });
+      });
+    ask();
+    const prompt = await screen.findByRole('region', { name: 'Needs you' });
+    const filter = screen.getByRole('button', { name: 'My messages' });
+    expect(filter.compareDocumentPosition(prompt) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await user.click(filter);
+    await user.click(within(prompt).getByRole('button', { name: 'Never' }));
+    expect(choose).toHaveBeenCalledWith({ sessionId: 's1', option: 1 });
+    await user.click(await sideTab(/Phases/));
+    act(() => (document.activeElement as HTMLElement).blur());
+    ask();
+    expect(await phasesRegion()).toBeVisible();
+    expect(within(await sideTab(/Activity/)).getByRole('img')).toBeVisible();
+    act(() => {
+      client.setQueryData(keys.overview('s1'), data['overview.get']());
+    });
+    expect(within(await sideTab(/Activity/)).queryByRole('img')).toBeNull();
+    ask();
+    expect(await screen.findByText('Retry?')).toBeVisible();
+  });
+
+  it('leaves a focused shell in place even after focus moves away', async () => {
+    const { client } = setup(1, undefined, twoPhases);
+    const [row] = await rows();
+    const input = visibleTextarea(row!);
+    input.focus();
+    act(() => {
+      client.setQueryData(keys.overview('s1'), {
+        ...withPhases(twoPhases)['overview.get'](),
+        session: session({ state: 'needs_you', attention: 'Retry?', attentionKind: 'question' }),
+      });
+    });
+    expect(within(await sideTab(/Activity/)).getByRole('img')).toBeVisible();
+    expect(input).toHaveFocus();
+    input.blur();
+    expect(await sideTab(/Shells/)).toHaveAttribute('aria-selected', 'true');
+  });
+
   const plan = artifact({ id: 7, title: 'Retry plan' });
   const sideTabNames = () =>
     within(screen.getByRole('tablist', { name: 'Side column' }))
@@ -727,7 +784,7 @@ describe('TerminalView side column', () => {
     await userEvent.click(await sideTab(/Artifacts/));
     act(() => activity.focus());
     act(() =>
-      client.setQueryData(['overview', 's1'], withPhases(twoPhases, [plan])['overview.get']()),
+      client.setQueryData(keys.overview('s1'), withPhases(twoPhases, [plan])['overview.get']()),
     );
     await sideTab(/Phases/);
     expect(activity).toHaveFocus();
@@ -786,7 +843,7 @@ describe('TerminalView side column', () => {
     const shells = screen.getByRole('button', { name: /Shells/ });
     expect(shells).toHaveFocus();
     act(() =>
-      client.setQueryData(['overview', 's1'], withPhases(twoPhases, [plan])['overview.get']()),
+      client.setQueryData(keys.overview('s1'), withPhases(twoPhases, [plan])['overview.get']()),
     );
     await screen.findByRole('button', { name: 'Activity' });
     expect(shells).toHaveFocus();
@@ -850,7 +907,7 @@ describe('TerminalView side column', () => {
     const link = await screen.findByRole('link', { name: 'Retry plan' });
     act(() => link.focus());
     act(() =>
-      client.setQueryData(['overview', 's1'], withPhases(twoPhases, [plan])['overview.get']()),
+      client.setQueryData(keys.overview('s1'), withPhases(twoPhases, [plan])['overview.get']()),
     );
     expect(await sideTab(/^Phases$/)).toHaveAttribute('aria-selected', 'false');
     expect(link).toHaveFocus();
@@ -894,7 +951,7 @@ describe('TerminalView side column', () => {
         const before = withPhases(twoPhases)['overview.get']();
         const sentNow = { ...before.activity[0]!, id: 2, sessionId, text: 'And now?' };
         act(() =>
-          client.setQueryData(['overview', 's1'], {
+          client.setQueryData(keys.overview('s1'), {
             ...before,
             activity: [sentNow, ...before.activity],
           }),
@@ -1019,7 +1076,7 @@ describe('TerminalView side column', () => {
     });
     const arrives = (client: QueryClient, request: ArtifactRequest | null) =>
       act(() =>
-        client.setQueryData(['overview', 's1'], {
+        client.setQueryData(keys.overview('s1'), {
           ...withPhases(twoPhases, [plan])['overview.get'](),
           artifactRequest: request,
         }),
@@ -1040,7 +1097,7 @@ describe('TerminalView side column', () => {
       const { client } = setupArtifacts(twoPhases, [], artifacts);
       await userEvent.click(await sideTab(/^Phases$/));
       act(() =>
-        client.setQueryData(['overview', 's1'], {
+        client.setQueryData(keys.overview('s1'), {
           ...withPhases(twoPhases, artifacts)['overview.get'](),
           artifactRequest: { ...asks(1), artifactIds: [7, 8] },
         }),

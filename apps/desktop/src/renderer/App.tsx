@@ -135,7 +135,10 @@ export function App() {
     (sessionId: string) => (choice: SideChoice) =>
       setSides((all) => {
         const before = all[sessionId];
-        const same = before?.side === choice.side && before.request === choice.request;
+        const same =
+          before?.side === choice.side &&
+          before.request === choice.request &&
+          before.prompts === choice.prompts;
         return same ? all : { ...all, [sessionId]: choice };
       }),
     [],
@@ -450,7 +453,28 @@ export function App() {
         }
         return;
       }
-      const action = appShortcut(input, shortcutMap);
+      const panel = sideActions.current;
+      if (panel?.switching && event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        panel.endSwitch(false);
+        return;
+      }
+      const binding = shortcutMap.get('switchPanel')?.key;
+      const backwards =
+        panel?.switching &&
+        binding &&
+        input.shiftKey !== binding.shift &&
+        appShortcut({ ...input, shiftKey: binding.shift }, shortcutMap) === 'switchPanel';
+      const action = backwards ? 'switchPanel' : appShortcut(input, shortcutMap);
+      if (action === 'switchPanel') {
+        if (!panel || (tab !== 'terminal' && tab !== 'overview') || switchTarget) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) panel.preview(!!backwards);
+        return;
+      }
+      if (panel?.switching && (action || event.code === 'Tab')) panel.endSwitch(false);
       if (action === 'back') {
         if (
           event.defaultPrevented ||
@@ -614,6 +638,7 @@ export function App() {
     selected,
     openShell,
     shortcutMap,
+    switchTarget,
     view,
     goToZone,
     moveFocus,
@@ -625,19 +650,32 @@ export function App() {
 
   useEffect(() => {
     const onKeyUp = (event: KeyboardEvent) => {
+      const binding = shortcutMap.get('switchPanel')?.key;
+      if (
+        sideActions.current?.switching &&
+        binding &&
+        ((event.key === 'Control' && binding.ctrl) ||
+          (event.key === 'Alt' && binding.alt) ||
+          (event.key === 'Meta' && binding.mod))
+      ) {
+        sideActions.current.endSwitch(!dialogOrInboxOpen() && !reader.file);
+      }
       if (!releasesTalk(event, shortcutMap) || !talk({ kind: 'keyup' }, null)) return;
       event.preventDefault();
       event.stopPropagation();
     };
     // While the window has no focus, the keyup of a held key never comes.
-    const onBlur = () => void talk({ kind: 'blur' }, null);
+    const onBlur = () => {
+      sideActions.current?.endSwitch(false);
+      talk({ kind: 'blur' }, null);
+    };
     window.addEventListener('keyup', onKeyUp, true);
     window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('keyup', onKeyUp, true);
       window.removeEventListener('blur', onBlur);
     };
-  }, [shortcutMap, talk]);
+  }, [shortcutMap, talk, reader.file]);
 
   const openSettings = useCallback(() => {
     if (view !== 'settings') remember();
@@ -780,10 +818,10 @@ export function App() {
                     },
                   });
                 }}
-                onOpenGitItem={(url) => {
+                onOpenGit={(target) => {
                   remember();
                   setTab('git');
-                  setGitTarget({ sessionId: selected.id, url, nonce: Date.now() });
+                  setGitTarget({ sessionId: selected.id, ...target, nonce: Date.now() });
                 }}
                 onOpenFile={(path, line) => {
                   remember();

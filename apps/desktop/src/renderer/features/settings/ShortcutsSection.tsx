@@ -26,6 +26,7 @@ const actionLabels: Record<ActionId, string> = {
   shell: 'Open a shell',
   closeShell: 'Close the focused or last used shell',
   phases: 'Show the next tab beside the agent terminal',
+  switchPanel: 'Switch and focus a session panel tab',
   nextShellTab: 'Next shell tab in a row',
   prevShellTab: 'Previous shell tab in a row',
   back: 'Back',

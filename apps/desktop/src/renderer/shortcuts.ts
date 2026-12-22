@@ -20,6 +20,7 @@ const appActions = new Set<ActionId>([
   'shell',
   'closeShell',
   'phases',
+  'switchPanel',
   'back',
   'prevSession',
   'nextSession',

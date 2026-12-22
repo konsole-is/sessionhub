@@ -9,7 +9,7 @@ import {
 import type { Artifact, HostItem, Overview, Session } from '@sessionhub/protocol';
 import { useArrowList } from '../../keys/useArrowList.ts';
 import { AskedDot } from '../../components/AskedDot.tsx';
-import { focusFirstInOrder, useFocusZone } from '../../keys/FocusZones.tsx';
+import { useFocusZone } from '../../keys/FocusZones.tsx';
 import { Activity, type MessageJump } from '../overview/Activity.tsx';
 import { useWorktrees } from '../../api/queries.ts';
 import { Worktrees } from '../overview/Worktrees.tsx';
@@ -33,6 +33,28 @@ const labels: Record<Panel, string> = {
   shells: 'Shells',
 };
 
+/** Keeps the marked tab visible even in the overflow menu or a minimized panel. */
+export function SidePreview({ side }: { side: Side }) {
+  return (
+    <div role="status" aria-label="Session panel" className={styles.sidePreview}>
+      {labels[side]}
+    </div>
+  );
+}
+
+function focusContents(body: HTMLElement | null) {
+  if (!body) return;
+  const request = body.querySelector<HTMLElement>('[data-agent-request]');
+  const item =
+    request?.querySelector<HTMLElement>('button:enabled, a[href]') ??
+    request ??
+    body.querySelector<HTMLElement>('[data-asked="true"] a') ??
+    body.querySelector<HTMLElement>(
+      ':is([tabindex="0"], button, a[href]):not([tabindex="-1"], :disabled, [aria-pressed], [role="radio"])',
+    );
+  (item ?? body).focus();
+}
+
 /**
  * The column to the right of the agent terminal, with a tab for each side that it offers. The
  * children are the shells. They stay mounted while another side shows, and hide themselves.
@@ -41,11 +63,13 @@ export function SideColumn({
   session,
   overview,
   gitItems = [],
+  agentRequest,
   gitArtifacts = [],
   onShowSession,
   links,
   sides,
   side,
+  marked = null,
   shellCount,
   onSide,
   onOpenThreads,
@@ -59,6 +83,7 @@ export function SideColumn({
 }: {
   session: Session;
   gitItems?: HostItem[];
+  agentRequest?: ReactNode;
   gitArtifacts?: Artifact[];
   onShowSession?: ((id: string) => void) | undefined;
   /** Undefined while it loads. */
@@ -66,6 +91,7 @@ export function SideColumn({
   links: PhaseLinkContext;
   sides: readonly Side[];
   side: Side;
+  marked?: Side | null;
   shellCount: number;
   onSide: (side: Side, revealRequest?: boolean) => void;
   /** Opens the Changes tab at the review threads of a pull request. */
@@ -86,10 +112,8 @@ export function SideColumn({
   const body = useRef<HTMLElement>(null);
   // A side can have no control, such as phases without steps or links. Then the side itself
   // takes the focus.
-  useFocusZone(
-    minimized || side === 'shells' ? null : { kind: 'sideBody' },
-    body,
-    () => focusFirstInOrder(body.current) || body.current?.focus(),
+  useFocusZone(minimized || side === 'shells' ? null : { kind: 'sideBody' }, body, () =>
+    focusContents(body.current),
   );
   const openArtifact = useArtifactOpener(
     visible && side === 'repositories',
@@ -130,8 +154,13 @@ export function SideColumn({
       style={style}
       sides={sides}
       side={side}
+      marked={marked}
       counts={counts}
-      asked={{ artifacts: !!artifactRequest, repositories: !!gitRequest }}
+      asked={{
+        artifacts: !!artifactRequest,
+        repositories: !!gitRequest,
+        activity: !!agentRequest && (!asked || session.state === 'needs_you'),
+      }}
       onSide={onSide}
       persistent={children}
     >
@@ -188,7 +217,12 @@ export function SideColumn({
             <Worktrees sessionId={session.id} worktrees={worktrees ?? []} />
           )
         ) : (
-          <Activity sessionId={session.id} activity={overview?.activity ?? []} jump={jump} />
+          <Activity
+            sessionId={session.id}
+            activity={overview?.activity ?? []}
+            jump={jump}
+            request={agentRequest}
+          />
         ))}
     </SidePanel>
   );
@@ -197,6 +231,7 @@ export function SideColumn({
 interface PanelTabs<T extends Panel> {
   sides: readonly T[];
   side: T;
+  marked?: T | null;
   counts: Partial<Record<Panel, number>>;
   asked?: Partial<Record<Panel, boolean>>;
   onSide: (side: T) => void;
@@ -250,7 +285,14 @@ export function SidePanel<T extends Panel>({
   );
 }
 
-function SideTabs<T extends Panel>({ sides, side, counts, asked = {}, onSide }: PanelTabs<T>) {
+function SideTabs<T extends Panel>({
+  sides,
+  side,
+  marked,
+  counts,
+  asked = {},
+  onSide,
+}: PanelTabs<T>) {
   const list = useRef<HTMLDivElement>(null);
   const more = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -294,7 +336,7 @@ function SideTabs<T extends Panel>({ sides, side, counts, asked = {}, onSide }: 
   }, [sides, side, open]);
 
   const hidden = overflow.filter((item) => item !== side && sides.includes(item));
-  const askedInMenu = (['artifacts', 'repositories'] as const)
+  const askedInMenu = (['artifacts', 'repositories', 'activity'] as const)
     .filter((item) => asked[item] && hidden.some((id) => id === item))
     .join(' and ');
   const expanded = open && hidden.length > 0;
@@ -348,6 +390,7 @@ function SideTabs<T extends Panel>({ sides, side, counts, asked = {}, onSide }: 
             type="button"
             key={item}
             role="tab"
+            data-switch-target={item === marked || undefined}
             hidden={hidden.includes(item)}
             aria-selected={side === item}
             tabIndex={side === item ? 0 : -1}

@@ -2,10 +2,12 @@ import { useId, useRef, useState, type Ref } from 'react';
 import type { Session } from '@sessionhub/protocol';
 import { IconButton } from '../../components/Button.tsx';
 import { Icon } from '../../components/Icon.tsx';
-import { useGit } from '../../api/queries.ts';
+import { AskedDot } from '../../components/AskedDot.tsx';
+import { requestsFor } from '../overview/AgentRequest.tsx';
+import { useGit, useOverview } from '../../api/queries.ts';
 import { ChangesView } from '../changes/ChangesView.tsx';
 import { GitView } from '../git/GitView.tsx';
-import type { GitTarget } from '../git/target.ts';
+import type { GitTarget, OpenGit } from '../git/target.ts';
 import { waitingCount } from '../git/git.ts';
 import type { ThreadFocus } from '../changes/focus.ts';
 import { ReviewView } from '../reviews/ReviewView.tsx';
@@ -59,8 +61,8 @@ interface SessionViewProps {
   onShowSession: (sessionId: string) => void;
   /** Opens the Changes tab at the review threads of `prUrl`, or at one of them. */
   onOpenThreads: (prUrl: string, hostThreadId?: string) => void;
-  /** Opens a pull request or an issue in the Git tab, by its URL. */
-  onOpenGitItem?: (url: string) => void;
+  /** Opens Git at a linked item or at the discussion that needs an answer. */
+  onOpenGit?: OpenGit;
   /** Opens a file in the Changes tab, at a line when it has one. */
   onOpenFile?: (path: string, line?: number) => void;
   connectionEpoch: number;
@@ -97,7 +99,7 @@ export function SessionView({
   onOverviewResult,
   onShowSession,
   onOpenThreads,
-  onOpenGitItem,
+  onOpenGit,
   onOpenFile,
   connectionEpoch,
   shell,
@@ -135,7 +137,14 @@ export function SessionView({
     setRovingTab(tab);
   }
   // The Git tab pulses while anything of the session or its children waits for the owner.
-  const waiting = waitingCount(useGit(session.id).data?.items ?? []);
+  const items = useGit(session.id).data?.items ?? [];
+  const waiting = waitingCount(items);
+  const overview = useOverview(session.id).data;
+  const hiddenRequest =
+    minimized &&
+    tab === 'terminal' &&
+    overview &&
+    (overview.artifactRequest || requestsFor(overview.session, items).length > 0);
   const tabRow = useRef<HTMLDivElement>(null);
   const openPanel = useRef<HTMLDivElement>(null);
   useFocusZone({ kind: 'tabs' }, tabRow);
@@ -204,6 +213,7 @@ export function SessionView({
             onClick={() => onMinimized?.(!minimized)}
           >
             <Icon name={minimized ? 'panel' : 'panelOpen'} />
+            {hiddenRequest && <AskedDot />}
           </IconButton>
         )}
       </div>
@@ -239,7 +249,7 @@ export function SessionView({
             {...(promptsOpen !== undefined ? { promptsOpen } : {})}
             {...(onPrompts ? { onPrompts } : {})}
             {...(onOpenPromptSettings ? { onOpenPromptSettings } : {})}
-            {...(onOpenGitItem ? { onOpenGitItem } : {})}
+            {...(onOpenGit ? { onOpenGit } : {})}
             {...(onOpenFile ? { onOpenFile } : {})}
           />
         </div>

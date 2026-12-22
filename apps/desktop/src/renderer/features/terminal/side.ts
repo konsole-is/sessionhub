@@ -6,6 +6,8 @@ export interface SideChoice {
   side: Side;
   /** The id of the request, or null when none came yet. */
   request: number | null;
+  /** Live prompts that have had their one chance to open Activity. */
+  prompts?: string[];
 }
 
 /** What a session has for the column. */
@@ -38,7 +40,8 @@ export function shownSide(chosen: Side | null, sides: readonly Side[]): Side | n
   return byDefault.find((side) => sides.includes(side)) ?? null;
 }
 
-/** The side of the tab after this one. The first follows the last. */
-export function nextSide(side: Side, sides: readonly Side[]): Side {
-  return sides[(sides.indexOf(side) + 1) % sides.length] ?? side;
+/** Wraps from the last tab to the first, or from the first to the last when going back. */
+export function nextSide(side: Side, sides: readonly Side[], backwards = false): Side {
+  const step = backwards ? -1 : 1;
+  return sides[(sides.indexOf(side) + step + sides.length) % sides.length] ?? side;
 }

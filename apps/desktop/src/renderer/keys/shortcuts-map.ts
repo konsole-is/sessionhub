@@ -10,6 +10,7 @@ export type ActionId =
   | 'shell'
   | 'closeShell'
   | 'phases'
+  | 'switchPanel'
   | 'back'
   | 'prevSession'
   | 'nextSession'
@@ -77,6 +78,7 @@ export function defaultShortcuts(platform: Platform): Record<ShortcutId, string>
     shell: 'Ctrl+`',
     closeShell: 'Mod+Shift+W',
     phases: 'Mod+Shift+P',
+    switchPanel: 'Ctrl+P',
     back: 'Shift+Backspace',
     prevSession: 'Alt+ArrowUp',
     nextSession: 'Alt+ArrowDown',

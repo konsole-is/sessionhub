@@ -1,4 +1,5 @@
 .layout {
+  position: relative;
   display: flex;
   height: 100%;
   background: var(--bg);
@@ -101,6 +102,26 @@
 
 .sideTabs button[aria-selected='true'] {
   color: var(--text);
+}
+
+.sideTabs button[data-switch-target] {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  color: var(--text);
+}
+
+.sidePreview {
+  position: absolute;
+  z-index: 3;
+  top: 48px;
+  right: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 6px 20px #0008;
+  pointer-events: none;
 }
 
 /* A saved split can shrink below the drag minimum when the window narrows. */

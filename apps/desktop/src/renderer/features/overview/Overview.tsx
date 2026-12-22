@@ -1,10 +1,8 @@
-import { useEffect, useRef, type Ref } from 'react';
+import { useEffect, useRef } from 'react';
 import type { Session } from '@sessionhub/protocol';
-import { request } from '../../api/bridge.ts';
+import { AgentRequest, requestsFor } from './AgentRequest.tsx';
+import type { OpenGit } from '../git/target.ts';
 import { useGit, useOverview } from '../../api/queries.ts';
-import { useAction } from '../../api/useAction.ts';
-import { Button } from '../../components/Button.tsx';
-import { ErrorText } from '../../components/ErrorText.tsx';
 import { isDone, stateLabel } from '../../components/sessionState.ts';
 import { StateDot } from '../../components/StateDot.tsx';
 import { ago } from '../../components/format.ts';
@@ -22,8 +20,7 @@ interface OverviewProps {
   onResult?: ((loaded: boolean) => void) | undefined;
   onShowSession: (sessionId: string) => void;
   onShowArtifact?: (id: number) => void;
-  /** Opens a pull request or an issue that the Git tab lists, by its URL. */
-  onOpenGitItem?: (url: string) => void;
+  onOpenGit?: OpenGit;
   /** Opens a file in the Changes tab, or in the Review tab of a review session, at a line. */
   onOpenFile?: (path: string, line?: number) => void;
 }
@@ -31,67 +28,6 @@ interface OverviewProps {
 function reportedAt(at: number, now: number): string {
   const age = ago(at, now);
   return age === 'now' ? 'reported just now' : `reported ${age} ago`;
-}
-
-function Attention({
-  session,
-  canAnswer,
-  ref,
-}: {
-  session: Session;
-  canAnswer: boolean;
-  ref: Ref<HTMLElement>;
-}) {
-  const action = useAction();
-  if (session.state !== 'needs_you' || !session.attention) return null;
-  // An older daemon sends no attentionKind, and its permission prompts start with "Wants to ".
-  const isPermission =
-    session.attentionKind === undefined
-      ? /^Wants to /.test(session.attention)
-      : session.attentionKind === 'permission';
-  const answer = (allow: boolean) =>
-    void action.run(async () => {
-      if (!(await request('sessions.answer', { sessionId: session.id, allow })))
-        throw new Error('The prompt is gone, or the agent is not running. Answer in the terminal.');
-    });
-  const options = session.attentionKind === 'question' ? (session.attentionOptions ?? []) : [];
-  const choose = (option: number) =>
-    void action.run(async () => {
-      if (!(await request('sessions.choose', { sessionId: session.id, option })))
-        throw new Error(
-          'The question is gone, or the agent is not running. Answer in the terminal.',
-        );
-    });
-  return (
-    <section ref={ref} className={styles.attention} aria-label="Needs you">
-      <p>{session.attention}</p>
-      {options.length > 0 && !session.outside && (
-        <div className={styles.actions}>
-          {options.map((option, index) => (
-            <Button
-              key={option}
-              variant={index === 0 ? 'primary' : 'default'}
-              aria-disabled={action.busy}
-              onClick={() => choose(index)}
-            >
-              {option}
-            </Button>
-          ))}
-        </div>
-      )}
-      {isPermission && canAnswer && !session.outside && (
-        <div className={styles.actions}>
-          <Button variant="primary" aria-disabled={action.busy} onClick={() => answer(true)}>
-            Allow once
-          </Button>
-          <Button aria-disabled={action.busy} onClick={() => answer(false)}>
-            Deny
-          </Button>
-        </div>
-      )}
-      <ErrorText error={action.error} />
-    </section>
-  );
 }
 
 /** What a waiting session waits on outside, and for how long. */
@@ -116,7 +52,7 @@ export function Overview({
   onResult,
   onShowSession,
   onShowArtifact,
-  onOpenGitItem,
+  onOpenGit,
   onOpenFile,
 }: OverviewProps) {
   const { data: overview, error, isFetching, isPending, isSuccess } = useOverview(sessionId);
@@ -135,7 +71,7 @@ export function Overview({
   const links = phaseLinkContext(artifacts, git?.items ?? [], {
     cwd: session.cwd,
     asked: overview.artifactRequest,
-    onOpenGitItem,
+    onOpenGitItem: onOpenGit && ((url) => onOpenGit({ url })),
     onOpenFile,
     onShowArtifact,
   });
@@ -152,12 +88,13 @@ export function Overview({
       {session.projectId && (
         <SessionPendingChanges projectId={session.projectId} sessionId={session.id} />
       )}
-      {/* A new prompt gets a fresh Attention, without the error of the last answer. */}
-      <Attention
+      <AgentRequest
         ref={prompt}
-        canAnswer={overview.canAnswerPermission ?? session.agent !== 'codex'}
-        key={session.state === 'needs_you' ? (session.attention ?? '') : ''}
-        session={session}
+        overview={overview}
+        requests={requestsFor(session, git?.items)}
+        gitItems={git?.items}
+        onOpenGit={onOpenGit}
+        onOpenFile={onOpenFile}
       />
       <Waiting session={session} now={now} />
       <DoneCard session={session} links={links} />

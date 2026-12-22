@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { isFromOwner, type Activity as Entry } from '@sessionhub/protocol';
 import { Chip, ChipRow } from '../../components/Chip.tsx';
 import { when } from '../../components/format.ts';
@@ -51,23 +51,28 @@ export interface MessageJump {
 /**
  * What the session did and what the owner sent to it, newest first, with a filter for the
  * messages of the owner. A message that the owner sent to a session below this one is an
- * entry like the others. With jump, each message of the owner is a button.
+ * entry like the others. With jump, each message of the owner is a button. Up and Down
+ * move between the actions of the request and the messages that have buttons.
  */
 export function Activity({
   sessionId,
   activity,
   jump,
+  request,
 }: {
   sessionId: string;
   activity: Entry[];
   jump?: MessageJump;
+  request?: ReactNode;
 }) {
   const [filter, setFilter] = useState<Filter>(() =>
     localStorage.getItem(FILTER) === 'mine' ? 'mine' : 'all',
   );
-  const list = useRef<HTMLOListElement>(null);
-  // Down and Up move between the messages that the terminal can scroll to.
-  useArrowList(list, { items: 'button' });
+  const list = useRef<HTMLDivElement>(null);
+  useArrowList(list, {
+    items: 'button, a[href], [data-agent-request]:not(:has(button, a[href]))',
+    rows: true,
+  });
   const choose = (next: Filter) => {
     setFilter(next);
     localStorage.setItem(FILTER, next);
@@ -85,54 +90,57 @@ export function Activity({
           My messages
         </Chip>
       </ChipRow>
-      {shown.length === 0 ? (
-        <p className={styles.empty}>
-          {filter === 'mine'
-            ? 'The messages that you send to the agent appear here.'
-            : 'What the session does appears here.'}
-        </p>
-      ) : (
-        <ol ref={list} className={styles.activity}>
-          {shown.map((entry) => {
-            const mine = isMine(entry);
-            const at = jump?.entryId === entry.id;
-            const content = (
-              <>
-                <span className={styles.time}>{when(entry.at)}</span>
-                <span className={styles.entryText}>
-                  {entry.kind === 'message' && !mine && ASKED}
-                  {entry.text}
-                </span>
-              </>
-            );
-            return (
-              <li key={entry.id} data-tone={entry.tone} data-mine={mine || undefined}>
-                {mine && jump ? (
-                  <button
-                    type="button"
-                    className={styles.jump}
-                    title="Scroll the terminal to this message"
-                    aria-current={(at && !jump.missing) || undefined}
-                    onClick={() => jump.onJump(entry)}
-                  >
-                    {content}
-                    <span className={styles.go} aria-hidden="true">
-                      ←
-                    </span>
-                  </button>
-                ) : (
-                  content
-                )}
-                {at && jump?.missing && (
-                  <p className={styles.gone} role="status">
-                    Couldn’t find this message in the terminal.
-                  </p>
-                )}
-              </li>
-            );
-          })}
-        </ol>
-      )}
+      <div ref={list} style={{ display: 'contents' }}>
+        {request && <div className={styles.pinned}>{request}</div>}
+        {shown.length === 0 ? (
+          <p className={styles.empty}>
+            {filter === 'mine'
+              ? 'The messages that you send to the agent appear here.'
+              : 'What the session does appears here.'}
+          </p>
+        ) : (
+          <ol className={styles.activity}>
+            {shown.map((entry) => {
+              const mine = isMine(entry);
+              const at = jump?.entryId === entry.id;
+              const content = (
+                <>
+                  <span className={styles.time}>{when(entry.at)}</span>
+                  <span className={styles.entryText}>
+                    {entry.kind === 'message' && !mine && ASKED}
+                    {entry.text}
+                  </span>
+                </>
+              );
+              return (
+                <li key={entry.id} data-tone={entry.tone} data-mine={mine || undefined}>
+                  {mine && jump ? (
+                    <button
+                      type="button"
+                      className={styles.jump}
+                      title="Scroll the terminal to this message"
+                      aria-current={(at && !jump.missing) || undefined}
+                      onClick={() => jump.onJump(entry)}
+                    >
+                      {content}
+                      <span className={styles.go} aria-hidden="true">
+                        ←
+                      </span>
+                    </button>
+                  ) : (
+                    content
+                  )}
+                  {at && jump?.missing && (
+                    <p className={styles.gone} role="status">
+                      Couldn’t find this message in the terminal.
+                    </p>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        )}
+      </div>
     </>
   );
 }

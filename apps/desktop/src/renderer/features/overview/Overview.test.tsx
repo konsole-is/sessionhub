@@ -5,12 +5,13 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Overview as OverviewData } from '@sessionhub/protocol';
+import { prItem } from '../../test/git.ts';
 import { keys } from '../../api/queries.ts';
 import { claimMove } from '../../keys/FocusZones.tsx';
 import { installBridge } from '../../test/bridge.ts';
 import { pendingChange, projectView, session, touch } from '../../test/fixtures.ts';
 import { renderWithQueries } from '../../test/render.tsx';
-import { backupBriefing } from '../../stories/fixtures.ts';
+import { artifact, backupBriefing } from '../../stories/fixtures.ts';
 import { Overview } from './Overview.tsx';
 
 const overview = (patch: Partial<OverviewData> = {}): OverviewData => ({
@@ -43,6 +44,108 @@ const show = (initial: SideChoice | null = null) =>
   renderWithQueries(<Workspace initial={initial} />);
 
 describe('Overview', () => {
+  it('opens the exact Git entry and keeps older questions in this session available', async () => {
+    const open = vi.fn();
+    const entry = { kind: 'thread' as const, id: 'reply', threadId: 'scan' };
+    const waiting = { ...entry, author: null, at: 5, askedAt: 30, question: 'Retry the scan?' };
+    installBridge({
+      'overview.get': () =>
+        overview({
+          session: session({ state: 'needs_you', attention: 'Check Git', attentionKind: 'review' }),
+        }),
+      'git.get': () => ({
+        items: [
+          prItem(7, { waiting: [{ ...waiting, at: 10, askedAt: 20, question: 'Keep logs?' }] }),
+          prItem(8, { waiting: [waiting] }),
+          prItem(9, {
+            ownerSessionId: 'child',
+            waiting: [{ ...waiting, question: 'Child only?' }],
+          }),
+        ],
+        hosts: [],
+        threads: [],
+      }),
+    });
+    const user = userEvent.setup();
+    renderWithQueries(<Overview sessionId="s1" onShowSession={vi.fn()} onOpenGit={open} />);
+    expect(await screen.findByText('Retry the scan?')).toBeVisible();
+    expect(screen.queryByText('Check Git')).toBeNull();
+    expect(screen.queryByText('Keep logs?')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Open review thread' }));
+    expect(open).toHaveBeenCalledWith({ key: prItem(8).key, entry });
+    await user.click(screen.getByRole('button', { name: /1 more/ }));
+    expect(screen.getByText('Keep logs?')).toBeVisible();
+    expect(screen.queryByText('Child only?')).toBeNull();
+  });
+
+  it('opens a link in a question without sending an answer', async () => {
+    const { openUrl } = installBridge({
+      'overview.get': () =>
+        overview({
+          session: session({
+            state: 'needs_you',
+            attentionKind: 'question',
+            attention: 'Does [the preview](https://example.com/preview) look right?',
+          }),
+        }),
+    });
+    show();
+    await userEvent.setup().click(await screen.findByRole('link', { name: 'the preview' }));
+    expect(openUrl).toHaveBeenCalledWith('https://example.com/preview');
+  });
+
+  it('opens tracked reviews in Git and untracked preview URLs in the browser', async () => {
+    const item = prItem(10);
+    const open = vi.fn();
+    const { openUrl } = installBridge({
+      'git.get': () => ({ items: [item], hosts: [], threads: [] }),
+      'overview.get': () =>
+        overview({
+          artifacts: [
+            artifact({ id: 1, title: 'Review', kind: 'pr', url: item.url }),
+            artifact({ id: 2, title: 'Preview', url: 'https://example.com/preview' }),
+            artifact({
+              id: 3,
+              title: 'Related issue',
+              kind: 'issue',
+              url: 'https://github.com/acme/widgets/issues/8',
+            }),
+          ],
+          artifactRequest: {
+            id: 2,
+            sessionId: 's1',
+            artifactIds: [1, 2, 3, 4],
+            at: 1,
+            note: 'Check the result.',
+          },
+        }),
+    });
+    const user = userEvent.setup();
+    renderWithQueries(<Overview sessionId="s1" onShowSession={vi.fn()} onOpenGit={open} />);
+    const request = within(await screen.findByRole('region', { name: 'Needs you' }));
+    expect(request.getByText('This item is no longer available.')).toBeVisible();
+    await user.click(request.getByRole('button', { name: 'Review' }));
+    expect(open).toHaveBeenCalledWith({ url: item.url });
+    await user.click(request.getByRole('button', { name: 'Preview' }));
+    expect(openUrl).toHaveBeenCalledWith('https://example.com/preview');
+    await user.click(request.getByRole('button', { name: 'Related issue' }));
+    expect(openUrl).toHaveBeenCalledWith('https://github.com/acme/widgets/issues/8');
+  });
+
+  it('offers the Git tab when a review no longer has a matching entry', async () => {
+    const open = vi.fn();
+    installBridge({
+      'overview.get': () =>
+        overview({
+          session: session({ state: 'needs_you', attention: 'Check Git', attentionKind: 'review' }),
+        }),
+      'git.get': () => ({ items: [], hosts: [], threads: [] }),
+    });
+    renderWithQueries(<Overview sessionId="s1" onShowSession={vi.fn()} onOpenGit={open} />);
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Open Git' }));
+    expect(open).toHaveBeenCalledWith({});
+  });
+
   it('shows why an answer to a permission prompt failed', async () => {
     installBridge({
       'overview.get': () =>
