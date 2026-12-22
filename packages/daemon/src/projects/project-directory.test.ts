@@ -34,6 +34,10 @@ async function windowsDirectory(fileSystem?: string) {
   bind.mockImplementation((signature: string, method?: string) => {
     if (method === 'NtCreateFile')
       return (out: number[], ...args: unknown[]) => {
+        if (args[0] === (0x00100000 | 0x80 | 0x01)) {
+          expect(args[5]).toBe(1);
+          return -1;
+        }
         if (args[5] !== 7 || args[0] !== (0x00100000 | 0x80 | 0x100)) return -1;
         out[0] = 3;
         return 0;
