@@ -20,6 +20,7 @@ import { join } from 'node:path';
 import { emptyProjectDesign, type ProjectDecision, type ProjectView } from '@sessionhub/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { windowsLacks } from '../../../../test/platform.ts';
+import { waitTimeout } from '../../../../test/timeouts.ts';
 import { memoryStore } from '../../test/helpers.ts';
 import { pinDirectory } from './project-directory.ts';
 import { ProjectMirror } from './project-mirror.ts';
@@ -460,14 +461,18 @@ describe('ProjectFiles', () => {
       for (let version = 1; version <= 40; version++)
         design.files.push(await files.snapshot('p', source, [workspace], { ...metadata, version }));
       store.saveProjectState(project, () => 1);
-      mirror.schedule('p');
-      await vi.waitFor(() => expect(mirror.searchLocation('p')).toHaveProperty('directory'));
-      expect(mirror.searchLocation('p')).toEqual({
-        directory: current,
-        directory_status: 'partial',
-      });
-      mirror.schedule('p');
-      await vi.waitFor(() => expect(mirror.searchLocation('p')).toEqual({ directory: current }));
+      const repairBatch = () => {
+        mirror.schedule('p');
+        return vi.waitUntil(
+          () => {
+            const location = mirror.searchLocation('p');
+            return location.directory_status === 'syncing' ? undefined : location;
+          },
+          { timeout: waitTimeout },
+        );
+      };
+      expect(await repairBatch()).toEqual({ directory: current, directory_status: 'partial' });
+      expect(await repairBatch()).toEqual({ directory: current });
     } finally {
       await mirror.stop();
       store.db.close();
