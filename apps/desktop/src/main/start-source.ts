@@ -12,14 +12,13 @@ export function sourceArgs(
   return args;
 }
 
-if (import.meta.main) {
-  const env = process.env;
-  const args = sourceArgs(process.platform, env, readX11Setting());
-  if (process.argv[2] === 'dev' || !process.execve) {
-    // Hot reload needs a server. On Windows electron-vite also forwards termination signals.
+export async function startSource(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, dev: boolean) {
+  const args = sourceArgs(platform, env, readX11Setting());
+  if (dev || (platform !== 'linux' && platform !== 'darwin') || !process.execve) {
+    // Node exposes execve even on platforms where calling it throws.
     env.ELECTRON_CLI_ARGS = JSON.stringify(args);
     const { createServer, preview } = await import('electron-vite');
-    if (process.argv[2] === 'dev') await createServer({}, {});
+    if (dev) await createServer({}, {});
     else await preview({}, { skipBuild: true });
   } else {
     // Replace Node so a source build has no idle launcher and receives signals directly.
@@ -28,3 +27,5 @@ if (import.meta.main) {
     process.execve(electron, [electron, env.ELECTRON_ENTRY || '.', ...args], env);
   }
 }
+
+if (import.meta.main) await startSource(process.platform, process.env, process.argv[2] === 'dev');

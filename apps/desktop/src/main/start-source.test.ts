@@ -2,12 +2,25 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
-import { sourceArgs } from './start-source.ts';
+import { describe, expect, it, vi } from 'vitest';
+import { sourceArgs, startSource } from './start-source.ts';
 import { X11_SWITCH } from './x11-setting.ts';
+
+const vite = vi.hoisted(() => ({ preview: vi.fn(), createServer: vi.fn() }));
+vi.mock('electron-vite', () => vite);
 
 describe('source launches', () => {
   const wayland = { WAYLAND_DISPLAY: 'wayland-0', ELECTRON_CLI_ARGS: '["--trace-warnings"]' };
+
+  it('uses the preview server on Windows even when Node exposes execve', async () => {
+    await startSource('win32', { ELECTRON_EXEC_PATH: '/missing/executable' }, false);
+    expect(vite.preview).toHaveBeenCalledWith({}, { skipBuild: true });
+  });
+
+  it('keeps the development server running for hot reload', async () => {
+    await startSource('linux', {}, true);
+    expect(vite.createServer).toHaveBeenCalledOnce();
+  });
 
   it('uses the same switch as the restart fallback and keeps existing flags', () => {
     const args = sourceArgs('linux', wayland, true);
