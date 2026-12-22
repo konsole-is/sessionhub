@@ -2712,34 +2712,85 @@ describe('daemon over its socket', () => {
     },
   );
 
-  it('stops a detached child with a filtered environment while its launcher is still running', async () => {
-    const { session } = await startSession();
-    const shell = await daemon.sessions.openShell(session.id);
-    writeFileSync(
-      join(repo, 'parent.cjs'),
-      `
+  it.skipIf(process.platform === 'win32')(
+    'frees a detached server port inherited from a launcher during SIGHUP',
+    async () => {
+      const { session } = await startSession();
+      const shell = await daemon.sessions.openShell(session.id);
+      writeFileSync(
+        join(repo, 'shutdown.cjs'),
+        `
+        const fs = require('node:fs');
+        const server = require('node:net').createServer();
+        process.once('SIGHUP', () => {
+          const child = require('node:child_process').spawn(process.execPath, ['-e',
+            'setTimeout(() => {}, 15000)'], {
+            env: {}, detached: true, stdio: ['ignore', 'ignore', 'ignore', server._handle.fd],
+          });
+          fs.writeFileSync('spawned', String(child.pid));
+          child.unref();
+          process.exit();
+        });
+        server.listen(0, '127.0.0.1', () => fs.writeFileSync('port', String(server.address().port)));
+        `,
+      );
+      daemon.host.write(shell.id, 'exec node shutdown.cjs\r');
+      const portFile = join(repo, 'port');
+      await waitFor(() => existsSync(portFile) && !!readFileSync(portFile, 'utf8'));
+      const port = Number(readFileSync(portFile, 'utf8'));
+      await client.request('sessions.stop', { sessionId: session.id });
+      expect(daemon.sessions.get(session.id).state).toBe('ended');
+      const pid = Number(readFileSync(join(repo, 'spawned'), 'utf8'));
+      expect(pid).toBeGreaterThan(1);
+      await expectStopped(pid);
+      const probe = createServer();
+      await new Promise<void>((resolve, reject) => {
+        probe.once('error', reject);
+        probe.listen(port, '127.0.0.1', () => probe.close(() => resolve()));
+      });
+    },
+  );
+
+  it.each(['running', 'gone'])(
+    'stops a detached child with a filtered environment when its launcher is %s',
+    async (launcher) => {
+      const { session } = await startSession();
+      const shell = await daemon.sessions.openShell(session.id);
+      writeFileSync(
+        join(repo, 'parent.cjs'),
+        `
       const env = { ...process.env };
       delete env.SESSIONHUB_PROCESS_OWNER;
-      require('node:child_process').spawn(process.execPath, ['child.cjs'], {
+      const child = require('node:child_process').spawn(process.execPath, ['child.cjs'], {
         detached: true, stdio: 'ignore', env,
       });
+      if (${launcher === 'gone'}) child.unref();
     `,
-    );
-    writeFileSync(
-      join(repo, 'child.cjs'),
-      `
+      );
+      writeFileSync(
+        join(repo, 'child.cjs'),
+        `
       process.on('SIGTERM', () => {});
       setTimeout(() => process.exit(), 30000);
       require('node:fs').writeFileSync('ready', String(process.pid));
     `,
-    );
-    daemon.host.write(shell.id, 'node parent.cjs\r');
-    const ready = join(repo, 'ready');
-    await waitFor(() => existsSync(ready) && readFileSync(ready, 'utf8').trim() !== '');
-    const pid = Number(readFileSync(ready, 'utf8'));
-    await daemon.sessions.stop(session.id);
-    await expectStopped(pid);
-  });
+      );
+      const replaceShell = launcher === 'gone' && process.platform !== 'win32';
+      daemon.host.write(
+        shell.id,
+        replaceShell ? 'exec node parent.cjs\r' : 'node parent.cjs && echo done > parent.done\r',
+      );
+      const ready = join(repo, 'ready');
+      await waitFor(() => existsSync(ready) && readFileSync(ready, 'utf8').trim() !== '');
+      const pid = Number(readFileSync(ready, 'utf8'));
+      if (launcher === 'gone')
+        await waitFor(() =>
+          replaceShell ? !daemon.host.isAlive(shell.id) : existsSync(join(repo, 'parent.done')),
+        );
+      await daemon.sessions.stop(session.id);
+      await expectStopped(pid);
+    },
+  );
 
   async function expectStopped(pid: number) {
     if (!isAlive(pid)) return;

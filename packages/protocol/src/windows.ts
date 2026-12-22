@@ -44,6 +44,10 @@ function load() {
     ),
     createJob: kernel32.func('intptr __stdcall CreateJobObjectW(void*, void*)'),
     assignToJob: kernel32.func('bool __stdcall AssignProcessToJobObject(intptr, intptr)'),
+    inJob: kernel32.func('bool __stdcall IsProcessInJob(intptr, intptr, _Out_ uint8*)'),
+    jobInfo: kernel32.func(
+      'bool __stdcall QueryInformationJobObject(intptr, int32, _Out_ uint8*, uint32, void*)',
+    ),
     endJob: kernel32.func('bool __stdcall TerminateJobObject(intptr, uint32)'),
     terminate: kernel32.func('bool __stdcall TerminateProcess(intptr, uint32)'),
     times: kernel32.func(
@@ -163,6 +167,44 @@ export function windowsJob(): WindowsJob {
     },
     end: () => void endJob(job, 1),
     close: () => void close(job),
+  };
+}
+
+/** Tracks detached descendants after their console and parent disappear. */
+export function windowsSessionJob() {
+  const { open, close, createJob, inJob, jobInfo, assignToJob, times } = (api ??= load());
+  const job = createJob(null, null) as number;
+  if (!job) throw new Error('Could not create a session job.');
+  let closed = false;
+  function member(pid: number, started: string, add: boolean) {
+    if (closed) return false;
+    const access =
+      PROCESS_QUERY_LIMITED_INFORMATION | (add ? PROCESS_TERMINATE | PROCESS_SET_QUOTA : 0);
+    const handle = open(access, false, pid) as number;
+    if (!handle) return false;
+    try {
+      if (startTime(times, handle)?.toString() !== started) return false;
+      const result = Buffer.alloc(4);
+      if (inJob(handle, job, result) && result.readInt32LE()) return true;
+      return add && assignToJob(job, handle);
+    } finally {
+      close(handle);
+    }
+  }
+  return {
+    add: (pid: number, started: string) => member(pid, started, true),
+    includes: (pid: number, started: string) => member(pid, started, false),
+    remain() {
+      // JobObjectBasicAccountingInformation includes processes missing from the snapshot.
+      const accounting = Buffer.alloc(48);
+      if (closed || !jobInfo(job, 1, accounting, accounting.length, null))
+        throw new Error('Could not check the session job.');
+      return accounting.readUInt32LE(40) !== 0;
+    },
+    close() {
+      if (!closed) close(job);
+      closed = true;
+    },
   };
 }
 

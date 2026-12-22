@@ -5,7 +5,7 @@ import { assert, expect, it } from 'vitest';
 import { macProcessInfo } from '@sessionhub/protocol/node';
 import { endWindowsProgram, windowsProgramsAtStop } from '@sessionhub/protocol/windows';
 import { readProcesses } from './background-commands.ts';
-import { trackSessionPrograms } from './session-programs.ts';
+import { ProcessFamily, trackSessionPrograms } from './session-programs.ts';
 
 async function identity(pid: number) {
   if (process.platform === 'darwin') return macProcessInfo(pid);
@@ -55,12 +55,13 @@ it('stops the marked program and spares a live PID whose start time differs by o
     }
 
     const stale = String(started - 1n);
-    const known = new Map([[pid, stale]]);
-    const stop = await trackSessionPrograms(session, [], known);
+    const family = new ProcessFamily();
+    family.known.set(pid, stale);
+    const stop = await trackSessionPrograms(session, [], family);
     const marked = await identity(owned.pid!);
     assert(marked?.started);
-    expect(known.get(owned.pid!)).toBe(marked.started);
-    expect(known.get(pid)).toBe(stale);
+    expect(family.known.get(owned.pid!)).toBe(marked.started);
+    expect(family.known.get(pid)).toBe(stale);
     if (process.platform === 'win32') endWindowsProgram(pid, stale);
     await stop();
     await exited;
@@ -80,8 +81,9 @@ it('forces a stubborn program to exit and spares a known PID marked for another 
     await Promise.all([once(owned.stdout, 'data'), once(other.stdout, 'data')]);
     const info = await identity(other.pid!);
     assert(info?.started);
-    const known = new Map([[other.pid!, info.started]]);
-    const stop = await trackSessionPrograms(session, [], known);
+    const family = new ProcessFamily();
+    family.known.set(other.pid!, info.started);
+    const stop = await trackSessionPrograms(session, [], family);
     await stop();
     await exited;
     if (process.platform === 'win32') expect(owned.exitCode).toBe(1);

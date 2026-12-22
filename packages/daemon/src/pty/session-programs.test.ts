@@ -3,17 +3,19 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { windowsProgramsAtStop } from '@sessionhub/protocol/windows';
 import { macProcessInfo, macProcessVariable } from '@sessionhub/protocol/node';
 import * as processList from './background-commands.ts';
-import { trackSessionPrograms } from './session-programs.ts';
+import { ProcessFamily, trackSessionPrograms } from './session-programs.ts';
 
 const daemon = { pid: process.pid, ppid: 0, started: '1' };
 const launcher = { pid: 101, ppid: process.pid, started: '10' };
 const programs = vi.hoisted(() => [] as { pid: number; ppid: number; started: string }[]);
 
 vi.mock('@sessionhub/protocol/windows', () => ({
+  windowsProcesses: () => programs.map((row) => ({ ...row, name: 'bash' })),
   windowsProgramsAtStop: vi.fn(() => programs),
   windowsProcessStart: (pid: number) => programs.find((row) => row.pid === pid)?.started,
   windowsProcessEnvironment: (pid: number) => {
-    if (pid === 101) return ['SESSIONHUB_PROCESS_OWNER=own'];
+    if (pid === 101 || pid === 107)
+      return ['SESSIONHUB_PROCESS_OWNER=own', 'SESSIONHUB_TERMINAL=t'];
     if (pid === 102) return ['SESSIONHUB_PROCESS_OWNER='];
     if (pid === 104) return ['SESSIONHUB_PROCESS_OWNER=other'];
     return [];
@@ -87,12 +89,12 @@ it.each(['linux', 'darwin', 'win32'])(
       .mockResolvedValueOnce([self, orphan])
       .mockResolvedValue([self]);
     const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
-    const known = new Map<number, string>();
-    const stop = await trackSessionPrograms('own', [], known);
+    const family = new ProcessFamily();
+    const stop = await trackSessionPrograms('own', [], family);
     programs.splice(1, 1);
     await stop();
-    expect(known.has(child.pid)).toBe(false);
-    expect(known.has(parent.pid)).toBe(false);
+    expect(family.known.has(child.pid)).toBe(false);
+    expect(family.known.has(parent.pid)).toBe(false);
     expect(programs).toContain(orphan);
     expect(signal).not.toHaveBeenCalled();
   },
@@ -105,7 +107,7 @@ it('remembers Windows descendants across terminal exit and skips reused ids and 
     { pid: 104, ppid: 101, started: '12' },
     { pid: 105, ppid: 101, started: '13' },
   );
-  const stop = await trackSessionPrograms('own', [launcher], new Map());
+  const stop = await trackSessionPrograms('own', [launcher], new ProcessFamily());
   programs.splice(1, 1);
   programs.find((row) => row.pid === 105)!.started = '20';
   await stop();
@@ -128,11 +130,11 @@ it.each(['linux', 'darwin'])(
       .mockResolvedValueOnce([self, replacement])
       .mockResolvedValue([self]);
     const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
-    const known = new Map<number, string>();
-    const stop = await trackSessionPrograms('own', [shell], known);
+    const family = new ProcessFamily();
+    const stop = await trackSessionPrograms('own', [shell], family);
     await stop();
     expect(signal).not.toHaveBeenCalled();
-    expect(known.has(shell.pid)).toBe(false);
+    expect(family.known.has(shell.pid)).toBe(false);
   },
 );
 
@@ -161,12 +163,12 @@ it.each(['known', 'shell', 'descendant'])(
       .mockResolvedValueOnce([self, orphan])
       .mockResolvedValue([self]);
     const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
-    const known = new Map<number, string>();
-    if (source === 'known') known.set(parent.pid, parent.started);
+    const family = new ProcessFamily();
+    if (source === 'known') family.known.set(parent.pid, parent.started);
     const shells = source === 'shell' ? [parent] : [root];
-    const stop = await trackSessionPrograms('own', shells, known);
+    const stop = await trackSessionPrograms('own', shells, family);
     await stop();
-    expect(known.has(child.pid)).toBe(false);
+    expect(family.known.has(child.pid)).toBe(false);
     expect(signal).not.toHaveBeenCalled();
   },
 );
@@ -187,7 +189,7 @@ it.each(['linux', 'darwin'])(
     const read = vi.spyOn(processList, 'readProcesses');
     read.mockResolvedValueOnce([self, older, child, parent]);
     const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
-    const stop = await trackSessionPrograms('own', [parent], new Map());
+    const stop = await trackSessionPrograms('own', [parent], new ProcessFamily());
     older.ppid = 1;
     child.ppid = 1;
     read
@@ -200,15 +202,51 @@ it.each(['linux', 'darwin'])(
 );
 
 it('catches a marked Windows program that appeared between snapshots', async () => {
-  const stop = await trackSessionPrograms('own', [launcher], new Map());
+  const stop = await trackSessionPrograms('own', [launcher], new ProcessFamily());
   programs.splice(1, 1, { ...launcher, started: '20' });
   vi.mocked(windowsProgramsAtStop).mockReturnValueOnce([daemon]);
   await stop();
   expect(programs).toEqual([daemon]);
 });
 
+it('tracks both Git Bash processes at launch without attaching another terminal', () => {
+  programs.push(
+    { pid: 107, ppid: 101, started: '11' },
+    { pid: 104, ppid: process.pid, started: '12' },
+  );
+  const family = new ProcessFamily();
+  const add = vi.fn(() => true);
+  family.job = { add, includes: () => false, remain: () => false, close: vi.fn() };
+  family.attachWindowsShell(101, 'SESSIONHUB_TERMINAL=t');
+  expect(add.mock.calls).toEqual([
+    [101, '10'],
+    [107, '11'],
+  ]);
+});
+
+it('keeps waiting when a Windows job still has a process missing from both scans', async () => {
+  const family = new ProcessFamily();
+  const child = { pid: 108, ppid: launcher.pid, started: '12' };
+  const remain = vi.fn(() => programs.includes(child));
+  family.job = { add: () => true, includes: (pid) => pid === child.pid, remain, close: vi.fn() };
+  const stop = await trackSessionPrograms('own', [launcher], family);
+  programs.splice(1, 1, child);
+  vi.mocked(windowsProgramsAtStop).mockReturnValueOnce([daemon]).mockReturnValueOnce([daemon]);
+  await stop();
+  expect(programs).toEqual([daemon]);
+});
+
+it('keeps a Windows launcher alive for retry when it cannot join the job', async () => {
+  const family = new ProcessFamily();
+  family.job = { add: () => false, includes: () => false, remain: () => false, close: vi.fn() };
+  await expect(trackSessionPrograms('own', [], family)).rejects.toMatchObject({
+    code: 'unavailable',
+  });
+  expect(programs).toContain(launcher);
+});
+
 it('checks for exit after the final wait before reporting a timeout', async () => {
-  const stop = await trackSessionPrograms('own', [launcher], new Map());
+  const stop = await trackSessionPrograms('own', [launcher], new ProcessFamily());
   vi.mocked(windowsProgramsAtStop)
     .mockReturnValueOnce([daemon, launcher])
     .mockReturnValueOnce([daemon, launcher]);
@@ -222,7 +260,7 @@ it('checks for exit after the final wait before reporting a timeout', async () =
 
 it('rejects a partial macOS process list after ps fails', async () => {
   Object.defineProperty(process, 'platform', { value: 'darwin' });
-  await expect(trackSessionPrograms('own', [], new Map())).rejects.toThrow(
+  await expect(trackSessionPrograms('own', [], new ProcessFamily())).rejects.toThrow(
     'Could not list processes',
   );
 });
@@ -238,7 +276,7 @@ it('rechecks an empty Unix scan when the parent exits as its child starts', asyn
     .mockResolvedValueOnce([self, child])
     .mockResolvedValue([self]);
   const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
-  const stop = await trackSessionPrograms('own', [], new Map());
+  const stop = await trackSessionPrograms('own', [], new ProcessFamily());
   await stop();
   expect(signal).toHaveBeenCalledWith(child.pid, 'SIGTERM');
 });
@@ -255,7 +293,7 @@ it('attempts termination even when a slow process scan takes the entire timeout'
     .mockResolvedValueOnce([self, child])
     .mockResolvedValue([self]);
   const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
-  const stop = await trackSessionPrograms('own', [launcher], new Map());
+  const stop = await trackSessionPrograms('own', [launcher], new ProcessFamily());
   vi.spyOn(performance, 'now').mockReturnValueOnce(0).mockReturnValue(2100);
   await stop();
   expect(signal.mock.calls).toEqual([
@@ -272,7 +310,7 @@ it('accepts a Unix exit during the last scan at the timeout', async () => {
   for (let i = 0; i < 6; i++) read.mockResolvedValueOnce([self, child]);
   read.mockResolvedValue([self]);
   vi.spyOn(process, 'kill').mockReturnValue(true);
-  const stop = await trackSessionPrograms('own', [launcher], new Map());
+  const stop = await trackSessionPrograms('own', [launcher], new ProcessFamily());
   vi.spyOn(performance, 'now')
     .mockReturnValueOnce(0)
     .mockReturnValueOnce(600)
@@ -282,7 +320,7 @@ it('accepts a Unix exit during the last scan at the timeout', async () => {
 
 it('retains the identity of an unmarked job missing from one snapshot', async () => {
   programs.push({ pid: 102, ppid: 101, started: '11' });
-  const stop = await trackSessionPrograms('own', [launcher], new Map());
+  const stop = await trackSessionPrograms('own', [launcher], new ProcessFamily());
   programs.splice(1, 1);
   vi.mocked(windowsProgramsAtStop).mockReturnValueOnce([daemon]);
   await stop();
@@ -309,7 +347,9 @@ it.each(['SIGTERM', 'SIGKILL'])(
       .mockResolvedValue([self, replacement]);
     current.mockReturnValue(replacement);
     const kill = vi.spyOn(process, 'kill').mockReturnValue(true);
-    const stop = await trackSessionPrograms('own', [], new Map([[child.pid, child.started]]));
+    const family = new ProcessFamily();
+    family.known.set(child.pid, child.started);
+    const stop = await trackSessionPrograms('own', [], family);
     vi.spyOn(performance, 'now').mockReturnValueOnce(0).mockReturnValue(600);
     await stop();
     expect(kill.mock.calls).toEqual(signal === 'SIGTERM' ? [] : [[child.pid, 'SIGTERM']]);
@@ -336,7 +376,7 @@ it.each([1, 2, 3, 4])(
       .mockResolvedValueOnce([self, child])
       .mockResolvedValue([self]);
     const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
-    const stop = await trackSessionPrograms('own', [], new Map());
+    const stop = await trackSessionPrograms('own', [], new ProcessFamily());
     await stop();
     expect(signal).not.toHaveBeenCalled();
   },
@@ -360,9 +400,29 @@ it('remembers a child first seen while checking the launcher before a signal', a
     .mockResolvedValueOnce([self, orphan])
     .mockResolvedValue([self]);
   const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
-  const stop = await trackSessionPrograms('own', [], new Map());
+  const stop = await trackSessionPrograms('own', [], new ProcessFamily());
   await stop();
   expect(signal).toHaveBeenCalledWith(worker.pid, 'SIGTERM');
+});
+
+it('tracks an orphan by its original macOS parent and ignores a different parent with the same PID', async () => {
+  Object.defineProperty(process, 'platform', { value: 'darwin' });
+  const self = { ...daemon, pgid: 1, tpgid: 1 };
+  const parent = { ...launcher, pgid: 2, tpgid: 2, uniqueId: 55n };
+  const orphan = { ...parent, pid: 102, ppid: 1, started: '12', uniqueId: 57n, parentId: 55n };
+  const other = { ...orphan, pid: 103, uniqueId: 58n, parentId: 56n };
+  vi.mocked(macProcessVariable).mockReturnValue(undefined);
+  programs.splice(1, 1, parent);
+  const read = vi.spyOn(processList, 'readProcesses').mockResolvedValueOnce([self, parent]);
+  const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
+  const stop = await trackSessionPrograms('own', [parent], new ProcessFamily());
+  programs.splice(1, 1, orphan, other);
+  read
+    .mockResolvedValueOnce([self, orphan, other])
+    .mockResolvedValueOnce([self, orphan, other])
+    .mockResolvedValue([self, other]);
+  await stop();
+  expect(signal.mock.calls).toEqual([[orphan.pid, 'SIGTERM']]);
 });
 
 it('shares a fresh process list across concurrent stops on macOS', async () => {
@@ -372,7 +432,9 @@ it('shares a fresh process list across concurrent stops on macOS', async () => {
   vi.mocked(macProcessVariable).mockClear();
   const read = vi.spyOn(processList, 'readProcesses').mockResolvedValue([self, other]);
   const stops = await Promise.all(
-    Array.from({ length: 100 }, (_, id) => trackSessionPrograms(String(id), [], new Map())),
+    Array.from({ length: 100 }, (_, id) =>
+      trackSessionPrograms(String(id), [], new ProcessFamily()),
+    ),
   );
   expect(read).toHaveBeenCalledTimes(1);
   await Promise.all(stops.map((stop) => stop()));

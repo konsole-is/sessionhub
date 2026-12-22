@@ -14,17 +14,30 @@ function load() {
 let api: ReturnType<typeof load> | undefined;
 const CTL_KERN = 1;
 const KERN_PROCARGS2 = 49;
-const PROC_PIDTBSDINFO = 3;
+const PROC_PIDT_BSDINFOWITHUNIQID = 18;
 
 /** The macOS parent and start time in microseconds, or undefined if unreadable. */
-export function macProcessInfo(pid: number) {
+export function macProcessInfo(pid: number):
+  | {
+      ppid: number;
+      started: string;
+      uniqueId?: bigint;
+      parentId?: bigint;
+    }
+  | undefined {
   api ??= load();
-  // Darwin's sys/proc_info.h puts the two 64-bit start fields last in proc_bsdinfo.
-  const info = Buffer.alloc(136);
-  if (api.pidinfo(pid, PROC_PIDTBSDINFO, 0, info, info.length) !== info.length) return undefined;
+  // Darwin's proc_bsdinfowithuniqid appends proc_uniqidentifierinfo to proc_bsdinfo.
+  const info = Buffer.alloc(136 + 56);
+  if (api.pidinfo(pid, PROC_PIDT_BSDINFOWITHUNIQID, 0, info, info.length) !== info.length)
+    return undefined;
   const seconds = info.readBigUInt64LE(120);
   const micros = info.readBigUInt64LE(128);
-  return { ppid: info.readUInt32LE(16), started: String(seconds * 1_000_000n + micros) };
+  return {
+    ppid: info.readUInt32LE(16),
+    started: String(seconds * 1_000_000n + micros),
+    uniqueId: info.readBigUInt64LE(152),
+    parentId: info.readBigUInt64LE(160),
+  };
 }
 
 /** On macOS, returns the NAME=value entry for a prefix of the form NAME=, if readable. */

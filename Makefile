@@ -7,6 +7,20 @@ BIN_DIR ?= $(HOME)/.local/bin
 
 .DEFAULT_GOAL := help
 
+ifeq ($(shell node -p process.platform),linux)
+REAPER := packages/daemon/out/session-reaper
+deps test test-session-programs e2e coverage link-cli: $(REAPER)
+build dev: apps/desktop/out/session-reaper
+
+$(REAPER): packages/daemon/src/pty/session-reaper.c
+	mkdir -p $(@D)
+	$(CC) -O2 -Wall -Wextra -o $@ $<
+
+apps/desktop/out/session-reaper: $(REAPER)
+	mkdir -p $(@D)
+	cp $< $@
+endif
+
 .PHONY: help
 help: ## List the targets.
 	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'

@@ -5,10 +5,12 @@ import { macProcessInfo, macProcessVariable } from '@sessionhub/protocol/node';
 import {
   endWindowsProgram,
   windowsProcessEnvironment,
+  windowsProcesses,
   windowsProcessStart,
   windowsProgramsAtStop,
+  type windowsSessionJob,
 } from '@sessionhub/protocol/windows';
-import { linuxProcess, readProcesses } from './background-commands.ts';
+import { linuxProcess, readProcesses, type ProcessRow } from './background-commands.ts';
 
 const OWNER = 'SESSIONHUB_PROCESS_OWNER=';
 const GRACE_MS = 500;
@@ -17,7 +19,12 @@ const STOP_MS = 2000;
 let lastScan = Promise.resolve();
 let queuedScan: ReturnType<typeof scan> | undefined;
 
-async function processesAtStop() {
+type Program = Pick<ProcessRow, 'pid' | 'ppid' | 'started' | 'zombie'> & {
+  uniqueId?: bigint;
+  parentId?: bigint;
+};
+
+async function processesAtStop(): Promise<Program[]> {
   if (process.platform === 'win32') return windowsProgramsAtStop();
   const rows = await readProcesses();
   if (process.platform !== 'darwin') return rows;
@@ -45,7 +52,7 @@ async function scan() {
     const marker = owner(pid);
     // A replacement's marker must never give us the previous process's children.
     if (marker && marker !== OWNER && currentStart(pid) !== started) return [];
-    return [{ pid, ppid, started, marker }];
+    return [{ pid, ppid, started, marker, uniqueId: row.uniqueId, parentId: row.parentId }];
   });
 }
 
@@ -88,33 +95,64 @@ function owner(pid: number): string | undefined {
   }
 }
 
+export class ProcessFamily {
+  readonly known = new Map<number, string>();
+  readonly reapers = new Map<number, string>();
+  readonly macParents = new Set<bigint>();
+  job?: ReturnType<typeof windowsSessionJob>;
+  failed = false;
+
+  attachWindowsShell(pid: number, variable: string) {
+    if (!this.job) return;
+    // Git's bin/bash.exe can start usr/bin/bash.exe before ConPTY reports its PID.
+    for (const row of windowsProcesses()) {
+      if (row.pid !== pid && !/^bash$/i.test(row.name)) continue;
+      const started = windowsProcessStart(row.pid);
+      if (!started || !windowsProcessEnvironment(row.pid)?.includes(variable)) continue;
+      this.job.add(row.pid, started);
+    }
+  }
+}
+
 type Shell = { pid: number; started: string };
 
-async function programs(variable: string, known: Map<number, string>, shells: Shell[] = []) {
+async function programs(variable: string, family: ProcessFamily, shells: Shell[] = []) {
+  const { known, macParents, reapers } = family;
   const windows = process.platform === 'win32';
   const rows = await nextScan();
 
   const own = new Map<number, string>();
-  const unmarked: { pid: number; ppid: number; started: string }[] = [];
-  for (const { pid, ppid, started, marker } of rows) {
+  const unmarked: typeof rows = [];
+  for (const row of rows) {
+    const { pid, ppid, started, marker, parentId } = row;
     if (marker && marker !== OWNER && marker !== variable) continue;
     if (
       marker === variable ||
       known.get(pid) === started ||
+      reapers.get(pid) === started ||
+      family.job?.includes(pid, started) ||
+      (parentId && macParents.has(parentId)) ||
       (!windows &&
         ppid === process.pid &&
         shells.some((shell) => shell.pid === pid && shell.started === started))
     ) {
       own.set(pid, started);
-    } else unmarked.push({ pid, ppid, started });
+    } else unmarked.push(row);
   }
   const children = Map.groupBy(unmarked, (row) => row.ppid);
+  const macIds = new Map<number, bigint>();
+  if (process.platform === 'darwin') {
+    for (const row of rows) if (row.uniqueId) macIds.set(row.pid, row.uniqueId);
+  }
   const numericStarts = windows || process.platform === 'linux' || process.platform === 'darwin';
   // A Map iterator also visits the children added during the walk.
   for (const [pid, started] of own) {
+    const uniqueId = macIds.get(pid);
+    if (uniqueId) macParents.add(uniqueId);
     const candidates = children.get(pid);
     if (!candidates || (numericStarts && currentStart(pid) !== started)) continue;
     for (const child of candidates) {
+      if (child.parentId && child.parentId !== uniqueId) continue;
       // Parent IDs can outlive the parent on Windows or be reused mid-scan on Unix.
       if (numericStarts && BigInt(child.started) < BigInt(started)) continue;
       own.set(child.pid, child.started);
@@ -126,35 +164,43 @@ async function programs(variable: string, known: Map<number, string>, shells: Sh
 
 /**
  * Call before closing the terminals, then call the returned function after they exit.
- * Reuse the same map on retry. A child that cleared its environment loses its parent
- * when the terminal exits. Detached servers can still carry the owner variable.
+ * Reuse the family from launch on retry, even after the terminals have exited.
  */
 export async function trackSessionPrograms(
   sessionId: string,
   shells: Shell[],
-  known: Map<number, string>,
+  family: ProcessFamily,
 ): Promise<() => Promise<void>> {
   const variable = OWNER + sessionId;
-  await programs(variable, known, shells);
+  const initial = await programs(variable, family, shells);
+  if (family.job) {
+    for (const [pid, started] of initial) {
+      if (family.job.includes(pid, started) || family.job.add(pid, started)) continue;
+      if (currentStart(pid) === started)
+        throw new RpcError('Could not track a session program before closing.', 'unavailable');
+    }
+  }
 
   return async () => {
     let start: number | undefined;
     let forced = false;
     const signaled = new Map<number, string>();
     for (;;) {
-      let current = await programs(variable, known);
+      let current = await programs(variable, family);
       // A launcher can exit while the scan runs, before it sees the new server.
-      if (!current.size) current = await programs(variable, known);
-      if (!current.size) return;
-      const starts = process.platform === 'win32' ? null : await programs(variable, known);
+      if (!current.size) current = await programs(variable, family);
+      if (!current.size && !family.job?.remain() && !family.reapers.size) return;
+      const starts = process.platform === 'win32' ? null : await programs(variable, family);
       const now = performance.now();
       start ??= now;
       if (forced && now - start >= STOP_MS) {
-        if (starts?.size === 0 && !(await programs(variable, known)).size) return;
+        if (starts?.size === 0 && !family.reapers.size && !(await programs(variable, family)).size)
+          return;
         break;
       }
       forced = process.platform === 'win32' || now - start >= GRACE_MS;
       for (const [pid, started] of current) {
+        if (family.reapers.get(pid) === started) continue;
         if (!starts) {
           endWindowsProgram(pid, started);
         } else {

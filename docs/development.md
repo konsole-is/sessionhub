@@ -16,6 +16,8 @@ Inside the renderer, `components` holds shared UI parts, and `features` holds on
 
 The Makefile is the one entry point, and CI runs the same targets. Run `make` to list them.
 
+On Linux, install a C compiler (`cc`) before you run `make deps`. That target also builds the terminal helper that tracks detached processes. The Linux app package includes the compiled helper.
+
 ```sh
 make deps        # install the dependencies from the lockfile
 make check       # lint, typecheck, test and build, as CI does

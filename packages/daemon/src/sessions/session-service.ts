@@ -48,7 +48,7 @@ import {
 } from '../pty/background-commands.ts';
 import type { ProjectService } from '../projects/project-service.ts';
 import { findGitBash } from '../pty/git-bash.ts';
-import { trackSessionPrograms } from '../pty/session-programs.ts';
+import { ProcessFamily, trackSessionPrograms } from '../pty/session-programs.ts';
 import { excludePrompt, shellStateFiles } from '../pty/shell-state.ts';
 import type { SpawnOptions, TerminalHost } from '../pty/terminal-host.ts';
 import type { SessionRecord, Store, TerminalRecord } from '../store/store.ts';
@@ -268,10 +268,7 @@ export class SessionService {
   private readonly queues = new Map<string, Promise<unknown>>();
   private readonly archiving = new Map<string, Promise<void>>();
   private readonly closing = new Map<string, Promise<StopScan> | 'Stopped' | 'Ended'>();
-  private readonly remainingPrograms = new Map<
-    string,
-    { known: Map<number, string>; failed: boolean }
-  >();
+  private readonly remainingPrograms = new Map<string, ProcessFamily>();
   private readonly stops = new Set<Promise<unknown>>();
   /** The number of children of each session that are starting and not yet stored. */
   private readonly startingChildren = new Map<string, number>();
@@ -665,6 +662,18 @@ export class SessionService {
   /** After beginStop, wait for accepted stops before closing the terminals and the store. */
   async settleStops(): Promise<void> {
     await Promise.allSettled(this.stops);
+    if (this.stopping) {
+      for (const family of this.remainingPrograms.values()) family.job?.close();
+    }
+  }
+
+  private family(sessionId: string): ProcessFamily {
+    let family = this.remainingPrograms.get(sessionId);
+    if (!family) {
+      family = new ProcessFamily();
+      this.remainingPrograms.set(sessionId, family);
+    }
+    return family;
   }
 
   private async stopNow(
@@ -675,18 +684,14 @@ export class SessionService {
     let session = this.get(sessionId);
     if (eligible && !eligible(session)) return false;
     const terminals = this.store.terminalsOf(sessionId);
-    const programs = this.remainingPrograms.get(sessionId) ?? {
-      known: new Map<number, string>(),
-      failed: false,
-    };
-    this.remainingPrograms.set(sessionId, programs);
+    const programs = this.family(sessionId);
     const scanned = Promise.withResolvers<StopScan>();
     this.closing.set(sessionId, scanned.promise);
     try {
       const shells = terminals
         .map(({ id }) => this.host.shellIdentity(id))
         .filter((shell) => shell !== null);
-      const stopPrograms = await trackSessionPrograms(sessionId, shells, programs.known);
+      const stopPrograms = await trackSessionPrograms(sessionId, shells, programs);
       session = this.get(sessionId);
       if (eligible && !eligible(session)) {
         scanned.resolve('skipped');
@@ -704,6 +709,7 @@ export class SessionService {
           'A terminal is still running. Try stopping the session again.',
           'unavailable',
         );
+      programs.job?.close();
       this.remainingPrograms.delete(sessionId);
     } catch (error) {
       programs.failed = true;
@@ -2362,6 +2368,7 @@ export class SessionService {
     const history = terminalHistoryOf(command);
     if (history) this.histories.set(record.id, history);
     this.host.spawn({
+      family: this.family(record.sessionId),
       id: record.id,
       ...shell,
       cwd: session.cwd,
@@ -2394,6 +2401,7 @@ export class SessionService {
 
   private spawnShell(record: TerminalRecord): void {
     this.host.spawn({
+      family: this.family(record.sessionId),
       id: record.id,
       ...this.shellCommand(record.id),
       cwd: record.cwd,

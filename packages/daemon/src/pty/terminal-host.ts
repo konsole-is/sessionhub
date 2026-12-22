@@ -1,11 +1,16 @@
+import { accessSync, constants } from 'node:fs';
+import { findPackageJSON } from 'node:module';
+import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { EventEmitter } from 'node:events';
 import { RpcError, type ResultOf } from '@sessionhub/protocol';
 import {
   windowsTerminalPrograms,
+  windowsSessionJob,
   type WindowsTerminalPrograms,
 } from '@sessionhub/protocol/windows';
+import { macProcessInfo } from '@sessionhub/protocol/node';
 import * as pty from 'node-pty';
 import {
   type ForegroundGroupReader,
@@ -13,7 +18,8 @@ import {
   foregroundGroupsFromPs,
 } from './process-group.ts';
 import { Scrollback } from './scrollback.ts';
-import { currentStart } from './session-programs.ts';
+import { linuxProcess } from './background-commands.ts';
+import { currentStart, type ProcessFamily } from './session-programs.ts';
 import type { TerminalReplays } from './terminal-replays.ts';
 import { readShellState, removeShellState } from './shell-state.ts';
 import { makeSpawnHelperExecutable } from './spawn-helper.ts';
@@ -24,6 +30,7 @@ export interface SpawnOptions {
   args: string[];
   cwd: string;
   env: Record<string, string>;
+  family?: ProcessFamily;
   cols?: number;
   rows?: number;
   /** On Windows, the file where the shell writes whether it runs a command. */
@@ -33,6 +40,7 @@ export interface SpawnOptions {
 interface Running {
   generation: number;
   process: pty.IPty;
+  supervised: boolean;
   started: string | undefined;
   scrollback: Scrollback;
   stateFile: string | null;
@@ -99,7 +107,15 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     this.checkedHelper = true;
     const windows = process.platform === 'win32';
     const mark = windows ? randomUUID() : '';
-    const child = pty.spawn(options.shell, options.args, {
+    if (windows && options.family) options.family.job ??= windowsSessionJob();
+    const supervised = process.platform === 'linux' && !!options.family;
+    let { shell, args } = options;
+    if (supervised) {
+      args = [shell, ...args];
+      shell = join(dirname(findPackageJSON('.', import.meta.url)!), 'out', 'session-reaper');
+      accessSync(shell, constants.X_OK);
+    }
+    const child = pty.spawn(shell, args, {
       name: 'xterm-256color',
       cols: options.cols ?? 120,
       rows: options.rows ?? 32,
@@ -109,7 +125,12 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     let started: string | undefined;
     if (checksShellStart()) {
       try {
-        started = currentStart(child.pid);
+        if (process.platform === 'darwin' && options.family) {
+          const info = macProcessInfo(child.pid);
+          started = info?.started;
+          if (info?.uniqueId && info.ppid === process.pid)
+            options.family.macParents.add(info.uniqueId);
+        } else started = currentStart(child.pid);
       } catch (error) {
         process.stderr.write(`could not identify the shell: ${(error as Error).message}\n`);
       }
@@ -119,6 +140,7 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     const entry: Running = {
       generation: ++this.generation,
       process: child,
+      supervised,
       started,
       scrollback: new Scrollback(undefined, child),
       stateFile: options.stateFile ?? null,
@@ -132,13 +154,23 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
       }, GROUPS_REFRESH_MS);
       this.groupsTimer.unref();
     }
+    // ConPTY reports the shell PID asynchronously, before the first prompt.
+    let attach = windows ? options.family : undefined;
     child.onData((data) => {
       if (this.running.get(options.id) !== entry) return;
+      if (attach && child.pid) {
+        try {
+          attach.attachWindowsShell(child.pid, `SESSIONHUB_TERMINAL=${mark}`);
+        } catch (error) {
+          process.stderr.write(`could not track the terminal: ${(error as Error).message}\n`);
+        }
+        attach = undefined;
+      }
       const start = entry.scrollback.end;
       entry.scrollback.append(data);
       this.emit('data', options.id, data, start, entry.generation);
     });
-    child.onExit(({ exitCode }) => {
+    const exitedShell = (exitCode: number) => {
       markExited();
       if (!closed.has(child)) entry.programs?.close();
       // A shell tab that reopens keeps its id, so a new process can hold it by now.
@@ -151,6 +183,26 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
         this.groupsTimer = null;
       }
       this.emit('exit', options.id, exitCode, entry.generation);
+    };
+    let monitor: NodeJS.Timeout | undefined;
+    if (supervised && started) {
+      const reapers = options.family!.reapers;
+      reapers.set(child.pid, started);
+      // node-pty reports the subreaper's exit. The shell can finish much earlier.
+      monitor = setInterval(() => {
+        const row = linuxProcess(child.pid);
+        if (row?.started === started && row.name?.startsWith('exit:')) {
+          clearInterval(monitor);
+          exitedShell(Number(row.name.slice(5)));
+        }
+      }, 200);
+      monitor.unref();
+    }
+    child.onExit(({ exitCode }) => {
+      clearInterval(monitor);
+      const reapers = options.family?.reapers;
+      if (started && reapers?.get(child.pid) === started) reapers.delete(child.pid);
+      exitedShell(exitCode);
     });
   }
 
@@ -248,10 +300,17 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
   }
 
   pid(id: string): number | null {
-    return this.running.get(id)?.process.pid ?? null;
+    const entry = this.running.get(id);
+    if (!entry) return null;
+    const pid = entry.process.pid;
+    if (!entry.supervised) return pid;
+    const row = linuxProcess(pid);
+    return row?.started === entry.started && row?.name?.startsWith('shell:')
+      ? Number(row.name.slice(6))
+      : null;
   }
 
-  /** The Unix shell identity recorded at launch, if available. */
+  /** The Unix terminal root recorded at launch, if available. */
   shellIdentity(id: string) {
     const entry = this.running.get(id);
     return entry?.started ? { pid: entry.process.pid, started: entry.started } : null;
@@ -340,12 +399,13 @@ const closing = new Set<WindowsTerminalPrograms>();
  * and SIGKILL also ends its programs at once.
  */
 function signal(
-  { process: terminal, programs, started }: Running,
+  { process: terminal, programs, started, supervised }: Running,
   name: 'SIGHUP' | 'SIGKILL',
 ): void {
   try {
     if (checksShellStart() && (!started || currentStart(terminal.pid) !== started)) return;
-    if (process.platform !== 'win32') return terminal.kill(name);
+    if (process.platform !== 'win32')
+      return terminal.kill(supervised && name === 'SIGKILL' ? 'SIGUSR1' : name);
     if (!closed.has(terminal)) {
       closed.add(terminal);
       terminal.kill();
