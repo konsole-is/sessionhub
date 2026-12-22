@@ -5,7 +5,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { REVIEW_QUESTION_NOTICE, type Overview as OverviewData } from '@sessionhub/protocol';
-import { prItem, waitingComment } from '../../test/git.ts';
+import { issueItem, prItem, waitingComment } from '../../test/git.ts';
 import { keys } from '../../api/queries.ts';
 import { claimMove } from '../../keys/FocusZones.tsx';
 import { installBridge } from '../../test/bridge.ts';
@@ -218,9 +218,10 @@ describe('Overview', () => {
 
   it('opens tracked reviews in Git and untracked preview URLs in the browser', async () => {
     const item = prItem(10);
+    const url = 'https://github.com/acme/widgets/issues/8#issuecomment-123';
     const open = vi.fn();
     const { openUrl } = installBridge({
-      'git.get': () => ({ items: [item], hosts: [], threads: [] }),
+      'git.get': () => ({ items: [item, issueItem(8, { url })], hosts: [], threads: [] }),
       'overview.get': () =>
         overview({
           artifacts: [
@@ -237,11 +238,12 @@ describe('Overview', () => {
               kind: 'issue',
               url: 'https://github.com/acme/widgets/issues/8',
             }),
+            artifact({ id: 5, title: 'Specific comment', kind: 'issue', url }),
           ],
           artifactRequest: {
             id: 2,
             sessionId: 's1',
-            artifactIds: [1, 2, 3, 4],
+            artifactIds: [1, 2, 3, 4, 5],
             at: 1,
             note: 'Check the result.',
           },
@@ -257,6 +259,8 @@ describe('Overview', () => {
     expect(openUrl).toHaveBeenCalledWith('https://example.com/preview');
     await user.click(request.getByRole('button', { name: 'Related issue' }));
     expect(openUrl).toHaveBeenCalledWith('https://github.com/acme/widgets/issues/8');
+    await user.click(request.getByRole('button', { name: 'Specific comment' }));
+    expect(openUrl).toHaveBeenCalledWith(url);
   });
 
   it('offers the Git tab when a review no longer has a matching entry', async () => {

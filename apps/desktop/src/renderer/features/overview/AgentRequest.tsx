@@ -13,7 +13,7 @@ import { Icon } from '../../components/Icon.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import type { OpenGit } from '../git/target.ts';
 import { useArtifactOpener } from './Artifacts.tsx';
-import { linkKey } from '../terminal/repositoryItems.ts';
+import { isGitItemUrl, linkKey } from '../terminal/repositoryItems.ts';
 import { Markdown } from './Markdown.tsx';
 import { markArtifactOpened } from './opened.ts';
 import styles from './Overview.module.css';
@@ -273,6 +273,7 @@ export function AgentRequest({
                     const url = artifact.url;
                     const tracked =
                       url &&
+                      isGitItemUrl(url) &&
                       !session.review &&
                       (artifact.kind === 'pr' || artifact.kind === 'issue')
                         ? gitItems?.find((item) => linkKey(item.url) === linkKey(url))
