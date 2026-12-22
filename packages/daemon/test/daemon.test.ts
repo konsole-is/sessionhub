@@ -6345,6 +6345,7 @@ describe('daemon over its socket', () => {
         });
       await expect(start()).rejects.toMatchObject({ code: 'worktree_in_use' });
       daemon.sessions.closeTerminal(shell.id);
+      await waitFor(() => !folderUse.isHeldOpen(owner.cwd));
       await expect(start()).resolves.toContain(owner.cwd);
     });
 
@@ -7207,6 +7208,25 @@ describe('daemon over its socket', () => {
       expect(daemon.store.listSessions()).toHaveLength(1);
     });
 
+    it('keeps the branch reflog after a commit and reset during a cancelled sibling launch', async () => {
+      const { release, reading } = await holdMainCheckoutReads(async () => []);
+      const owner = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+      const start = daemon.sessions.create({ cwd: repo }, 'agent', { siblingOf: owner.id });
+      await reading;
+      const sibling = daemon.store.listSessions().find((s) => s.id !== owner.id)!;
+      const { path, branch, baseCommit } = sibling.createdWorktree!;
+      const git = (...args: string[]) =>
+        execFileSync('git', args, { cwd: repo, env: gitTestEnv, encoding: 'utf8' }).trim();
+      git('-C', path, 'commit', '--allow-empty', '-qm', 'saved');
+      const saved = git('rev-parse', branch);
+      git('-C', path, 'reset', '--soft', baseCommit);
+      const archive = daemon.sessions.archive(sibling.id, 'archive');
+      release();
+      await Promise.all([archive, expect(start).rejects.toThrow(/cancelled/i)]);
+      expect(existsSync(path)).toBe(false);
+      expect(git('rev-parse', branch + '@{1}')).toBe(saved);
+    });
+
     it('keeps a checkout claimed during cleanup of a cancelled sibling launch', async () => {
       const processFolders = vi.fn(async () => [] as string[]);
       const { release, reading } = await holdMainCheckoutReads(processFolders);
@@ -7401,6 +7421,7 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
       const cwd = linkedWorktree();
       const ended = await daemon.sessions.create({ cwd });
       await daemon.sessions.stop(ended.id);
+      await waitFor(() => !folderUse.isHeldOpen(cwd));
       let reopen: PromiseSettledResult<unknown> | undefined;
       changeDuringShellStart(async () => {
         [reopen] = await Promise.allSettled([daemon.sessions.reopen(ended.id)]);
@@ -7419,6 +7440,7 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
       const cwd = linkedWorktree();
       const ended = await daemon.sessions.create({ cwd });
       await daemon.sessions.stop(ended.id);
+      await waitFor(() => !folderUse.isHeldOpen(cwd));
       const start = () => daemon.sessions.create({ cwd }, 'agent', { siblingOf: caller.id });
       let attempt: PromiseSettledResult<unknown> | undefined;
       vi.spyOn(daemon.sessions, 'refreshAgents').mockImplementationOnce(async () => {
@@ -7428,6 +7450,7 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
       expect(attempt).toMatchObject({ status: 'rejected', reason: { code: 'worktree_in_use' } });
       await expect(start()).rejects.toMatchObject({ code: 'worktree_in_use' });
       await daemon.sessions.stop(ended.id);
+      await waitFor(() => !folderUse.isHeldOpen(cwd));
       await expect(start()).resolves.toMatchObject({ cwd });
     });
 
@@ -7474,6 +7497,7 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
       const cwd = linkedWorktree();
       const ended = await daemon.sessions.create({ cwd });
       await daemon.sessions.stop(ended.id);
+      await waitFor(() => !folderUse.isHeldOpen(cwd));
       const before = daemon.sessions.terminals(ended.id);
       let attempts: PromiseSettledResult<unknown>[] = [];
       changeDuringShellStart(async () => {
@@ -7737,6 +7761,54 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
         expect(attempt).toMatchObject({ status: 'rejected', reason: { code: 'worktree_in_use' } });
         expect(daemon.sessions.get(caller.id).workspaces).not.toContain(sibling.cwd);
         await expect(declare(sibling.cwd)).resolves.toContain(sibling.cwd);
+      },
+    );
+
+    it.each([
+      ['main', 'lookup'],
+      ['plain', 'lookup'],
+      ['main', 'shell'],
+      ['plain', 'shell'],
+    ])(
+      'refuses a sibling launch when a %s folder becomes a linked checkout during %s',
+      async (kind, stage) => {
+        const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+        const cwd = join(home, 'target');
+        mkdirSync(cwd);
+        if (kind === 'main') gitRepo(cwd);
+        const replace = () => {
+          renameSync(cwd, join(home, 'moved'));
+          execFileSync('git', ['worktree', 'add', '-q', cwd, '-b', 'taken'], {
+            cwd: repo,
+            env: gitTestEnv,
+          });
+        };
+        const writes = vi.spyOn(daemon.host, 'write');
+        const lookup = gitCommands.repository;
+        const spy = vi.spyOn(gitCommands, 'repository');
+        try {
+          if (stage === 'shell') {
+            const spawn = daemon.host.spawn.bind(daemon.host);
+            vi.spyOn(daemon.host, 'spawn').mockImplementationOnce((options) => {
+              replace();
+              return spawn(options);
+            });
+          } else
+            spy.mockImplementationOnce(async (dir) => {
+              const result = await lookup(dir);
+              replace();
+              return result;
+            });
+          const start = daemon.sessions.create({ cwd, inMainCheckout: true }, 'agent', {
+            siblingOf: caller.id,
+          });
+          if (stage === 'shell') await expect(start).rejects.toThrow(/cancelled/i);
+          else await expect(start).rejects.toMatchObject({ code: 'worktree_in_use' });
+          expect(writes).not.toHaveBeenCalled();
+          expect(existsSync(join(cwd, 'restore.go'))).toBe(true);
+        } finally {
+          spy.mockRestore();
+        }
       },
     );
 

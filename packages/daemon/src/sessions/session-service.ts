@@ -71,6 +71,7 @@ import {
   captureLinkedCheckout,
   createSessionWorktree,
   recoverRegistration,
+  registrationReason,
   rollBackSessionWorktree,
   type SessionWorktree,
   type WorktreeRegistration,
@@ -468,6 +469,7 @@ export class SessionService {
     const id = randomUUID();
     const releasePlace = this.reserveStart(key);
     const placing = (async () => {
+      const originalFolder = siblingOf ? captureFolder(folder) : undefined;
       const repo = await this.repositoryOf(folder);
       const linked = repo?.worktree ? realPath(repo.worktree) : null;
       // A sibling reserves the checkout at insertion and transfers the marker at launch.
@@ -475,6 +477,7 @@ export class SessionService {
         const placed = await this.placeSession(id, folder, repo, agent, params, internal);
         let claim: (() => boolean) | undefined;
         const checks = placed.checkout ? [placed.checkout.unchanged] : [];
+        if (originalFolder && !placed.createdWorktree) checks.push(originalFolder);
         const unchanged = () => checks.every((check) => check());
         const worktrees = linked ? [linked] : [];
         const admitted: StartingSibling['worktrees'] = [];
@@ -487,7 +490,7 @@ export class SessionService {
               if (path !== placed.createdWorktree?.path)
                 checks.push(captureLinkedCheckout(path).unchanged);
             }
-            if (worktrees.length && !worktrees.includes(placed.cwd))
+            if (placed.createdWorktree && placed.cwd !== placed.createdWorktree.path)
               checks.push(captureFolder(placed.cwd));
           }
           const cwd = realPathOrSame(placed.cwd);
@@ -1112,6 +1115,7 @@ export class SessionService {
       created,
       sessionUses || reservedUses || processUses || folders === null,
       unchanged,
+      unchanged ? registrationReason(sessionId) : undefined,
     );
     const what = `worktree ${created.path} and its branch ${created.branch}`;
     const removed = result === 'removed' || result === 'branch-kept';
@@ -2554,11 +2558,11 @@ export class SessionService {
   /** How to start the owner's shell in the terminal `terminalId`: on Windows, Git Bash. */
   private shellCommand(
     terminalId: string,
-    releaseFolder = false,
+    checkout?: string,
   ): Pick<SpawnOptions, 'shell' | 'args' | 'stateFile'> {
     if (process.platform !== 'win32') return { shell: this.ownShell(), args: ['-i'] };
     const shell = findGitBash(this.env);
-    const { rcFile, stateFile } = shellStateFiles(this.shellStateDir, terminalId, releaseFolder);
+    const { rcFile, stateFile } = shellStateFiles(this.shellStateDir, terminalId, checkout);
     return { shell, args: ['--rcfile', rcFile.replaceAll('\\', '/'), '-i'], stateFile };
   }
 
@@ -2659,10 +2663,10 @@ export class SessionService {
     trust?: SessionWorktree['trust'],
   ): Promise<boolean> {
     const sibling = this.startingSiblings.get(record.sessionId);
-    // On Windows a shell locks its current folder, masking other locks during the final probe.
+    // The Windows launcher can keep its initial folder locked even after Bash leaves it.
     const enterAfterCheck = process.platform === 'win32' && !!sibling?.worktrees.length;
     if (enterAfterCheck && sibling.worktrees.some(({ path }) => isHeldOpen(path))) return false;
-    const shell = this.shellCommand(record.id, enterAfterCheck);
+    const shell = this.shellCommand(record.id, enterAfterCheck ? record.cwd : undefined);
     this.store.insertTerminal(record);
     this.launches.set(record.id, {
       command,
@@ -2674,7 +2678,7 @@ export class SessionService {
     this.host.spawn({
       id: record.id,
       ...shell,
-      cwd: record.cwd,
+      cwd: enterAfterCheck ? this.shellStateDir : record.cwd,
       env: { ...this.terminalEnv(record.sessionId), ...extraEnv },
     });
     // Typing the command into the user's own shell applies the shell profile,

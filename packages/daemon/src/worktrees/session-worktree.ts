@@ -1,7 +1,7 @@
-import { randomUUID } from 'node:crypto';
 import {
   linkSync,
   lstatSync,
+  mkdtempSync,
   readdirSync,
   renameSync,
   rmdirSync,
@@ -21,7 +21,7 @@ import { expandHome } from '../config.ts';
 import { readRegularFile } from '../fs/regular-file.ts';
 import { defaultBranch, fetchFromOrigin, git, tryGit, withoutRepoFilters } from '../git/git.ts';
 import { prepareIgnoredFiles, type IgnoredFileSelection } from './copy-ignored-files.ts';
-import { MARKER_FILE } from './hooks.ts';
+import { MARKER_FILE, markerOwnerPath, readMarker } from './hooks.ts';
 import { deleteBranchAt, hasNoIgnoredFiles, holdsWorktree } from './remove-unused.ts';
 import { SESSION_BRANCH_PREFIX, shortId } from './session-worktree-names.ts';
 import { isBelow, pathFromGit, realPath } from '../fs/folders.ts';
@@ -210,7 +210,9 @@ export async function writeSessionMarker(worktree: string, sessionId: string): P
 }
 
 function writeMarker(marker: string, sessionId: string, expected?: string | null): boolean {
-  const owner = marker + '.' + randomUUID();
+  const stage = mkdtempSync(marker + '.');
+  const owner = join(stage, 'owner');
+  let publishedDirectory = false;
   try {
     writeFileSync(owner, `${sessionId}\n`, { flag: 'wx', mode: 0o600 });
     // Both writers create a first claim exclusively. Only the daemon transfers
@@ -225,18 +227,23 @@ function writeMarker(marker: string, sessionId: string, expected?: string | null
           !['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EXDEV', 'EMLINK'].includes(code)
         )
           throw error;
-        writeFileSync(marker, `${sessionId}\n`, { flag: 'wx', mode: 0o600 });
+        // A directory rename cannot replace a file or another nonempty claim.
+        renameSync(stage, marker);
+        publishedDirectory = true;
       }
     } else {
       if (expected !== undefined && readMarker(marker) !== expected) return false;
-      renameSync(owner, marker);
+      renameSync(owner, markerOwnerPath(marker));
     }
     return true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
     throw error;
   } finally {
-    if (occupied(owner)) unlinkSync(owner);
+    if (!publishedDirectory) {
+      if (occupied(owner)) unlinkSync(owner);
+      rmdirSync(stage);
+    }
   }
 }
 
@@ -265,12 +272,6 @@ export async function sessionMarkerFile(worktree: string) {
   };
 }
 
-function readMarker(file: string): string | null {
-  const marker = readRegularFile(file, SHORT_FILE_BYTES);
-  if (!marker || marker.truncated) return null;
-  return marker.bytes.toString('utf8').trim() || null;
-}
-
 async function linkedGitFolder(folder: string): Promise<string | null | undefined> {
   const output = await tryGit(folder, [
     'rev-parse',
@@ -284,7 +285,7 @@ async function linkedGitFolder(folder: string): Promise<string | null | undefine
   return gitDir;
 }
 
-const registrationReason = (id: string) => `sessionhub registration ${id}`;
+export const registrationReason = (id: string) => `sessionhub registration ${id}`;
 
 async function unlockRegistration(
   registration: WorktreeRegistration,
@@ -294,7 +295,13 @@ async function unlockRegistration(
   const { mainCheckout, path, sessionId } = registration;
   if (!checkout.gitDir || !checkout.unchanged()) return false;
   const lock = join(checkout.gitDir, 'locked');
-  if (readMarker(lock) !== registrationReason(sessionId)) return false;
+  const reason = readRegularFile(lock, SHORT_FILE_BYTES);
+  if (
+    !reason ||
+    reason.truncated ||
+    reason.bytes.toString('utf8').trim() !== registrationReason(sessionId)
+  )
+    return false;
   const file = join(checkout.gitDir, MARKER_FILE);
   if (readMarker(file) !== sessionId && !writeMarker(file, sessionId, null)) return false;
   await git(mainCheckout, ['worktree', 'unlock', path], undefined, undefined, undefined, signal);

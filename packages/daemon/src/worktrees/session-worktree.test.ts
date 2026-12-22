@@ -17,6 +17,7 @@ import type { RepositoryWorktreeSettings } from '@sessionhub/protocol';
 import type { WorktreePreparer } from '../agents/worktree-preparers.ts';
 import * as gitCommands from '../git/git.ts';
 import { prepareIgnoredFiles } from './copy-ignored-files.ts';
+import { worktreeMaker } from './git-worktrees.ts';
 import { MARKER_FILE } from './hooks.ts';
 import {
   captureCheckout,
@@ -113,8 +114,43 @@ describe('createSessionWorktree', () => {
       const marker = (await sessionMarkerFile(checkout.path))!;
       expect(marker.replace(null, 'other')).toBe(false);
       expect(marker.read()).toBe(sessionId);
+      expect(marker.replace(sessionId, 'next')).toBe(true);
+      expect(await worktreeMaker(checkout.path)).toBe('next');
     } finally {
       spy.mockRestore();
+    }
+  });
+
+  it('retries a failed marker publication without hard links', async () => {
+    const repo = testRepo();
+    const path = join(repo.home, 'manual');
+    repo.git(repo.dir, 'worktree', 'add', '-q', '-b', 'manual', path);
+    const file = join(repo.git(path, 'rev-parse', '--absolute-git-dir'), MARKER_FILE);
+    const marker = (await sessionMarkerFile(path))!;
+    const fs = await import('node:fs');
+    const link = vi.spyOn(fs, 'linkSync').mockImplementation(() => {
+      throw Object.assign(new Error('unsupported'), { code: 'ENOTSUP' });
+    });
+    const write = fs.writeFileSync;
+    const failed = vi.spyOn(fs, 'writeFileSync').mockImplementation((target, ...rest) => {
+      if (target !== file) return write(target, ...rest);
+      write(target, 'partial');
+      throw new Error('disk full');
+    });
+    const rename = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
+      throw new Error('disk full');
+    });
+    try {
+      expect(marker.replace(null, sessionId)).toBe(false);
+      expect(existsSync(file)).toBe(false);
+      failed.mockRestore();
+      rename.mockRestore();
+      expect(marker.replace(null, sessionId)).toBe(true);
+      expect(marker.read()).toBe(sessionId);
+    } finally {
+      failed.mockRestore();
+      rename.mockRestore();
+      link.mockRestore();
     }
   });
 
@@ -1156,13 +1192,14 @@ describe('prepareIgnoredFiles', () => {
   );
 
   it.each(['include', 'excludesFile'])(
-    'permits a dangling %s until the target appears',
+    'permits a dangling %s when Git can still read the ignore rules',
     async (kind) => {
       const repo = testRepo();
       commit(repo, { '.gitignore': '.env\n' });
       writeFileSync(join(repo.dir, '.env'), 'LOCAL=1\n');
       const target = join(repo.home, 'missing');
       const link = join(repo.home, 'link');
+      const made = await create(repo, { deferCopy: true });
       symlinkSync(target, link, 'file');
       repo.git(
         repo.dir,
@@ -1170,7 +1207,18 @@ describe('prepareIgnoredFiles', () => {
         kind === 'include' ? 'include.path' : 'core.excludesFile',
         slashed(link),
       );
-      const made = await create(repo, { deferCopy: true });
+      const probe = spawnSync('git', ['check-ignore', '.env'], {
+        cwd: made.created.path,
+        env: gitTestEnv,
+      });
+      if (probe.status === 128) {
+        await expect(made.checkDestination!()).rejects.toThrow();
+        expect(existsSync(join(made.created.path, '.env'))).toBe(false);
+        writeFileSync(target, '# new rules\n');
+        expect((await made.checkDestination!()).copy()).toEqual(['.env']);
+        return;
+      }
+      expect(probe.status).toBe(0);
       const selection = await made.checkDestination!();
       expect(selection.hasFiles).toBe(true);
       writeFileSync(target, '# new rules\n');
@@ -1264,17 +1312,13 @@ describe('prepareIgnoredFiles', () => {
     }
   });
 
-  it.skipIf(process.getuid?.() === 0)('throws when git cannot list the ignored files', async () => {
+  it('throws when git cannot list the ignored files', async () => {
     const repo = testRepo();
     commit(repo, { '.gitignore': '.env\n' });
     writeFileSync(join(repo.dir, '.env'), 'A=1\n');
     const to = join(repo.home, 'to');
     mkdirSync(to);
-    chmodSync(join(repo.dir, '.git/index'), 0o000);
-    try {
-      await expect(prepareIgnoredFiles(repo.dir, to, ['.env'], () => true)).rejects.toThrow();
-    } finally {
-      chmodSync(join(repo.dir, '.git/index'), 0o644);
-    }
+    writeFileSync(join(repo.dir, '.git/index'), 'invalid index');
+    await expect(prepareIgnoredFiles(repo.dir, to, ['.env'], () => true)).rejects.toThrow(/index/);
   });
 });

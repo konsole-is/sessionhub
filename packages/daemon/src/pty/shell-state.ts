@@ -1,5 +1,5 @@
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { shellQuote } from '@sessionhub/protocol/node';
 import { makePrivateDir } from '../private-dir.ts';
 
@@ -27,8 +27,9 @@ PROMPT_COMMAND+=(__sessionhub_release)`;
  */
 const rcText = (
   stateFile: string,
-  releaseTo?: string,
+  checkout?: string,
 ) => `# sessionhub writes this file for each terminal.
+${checkout ? `builtin cd -- ${inBash(checkout)} || exit 1` : ''}
 CHERE_INVOKING=1
 [ -f /etc/profile ] && . /etc/profile
 if [ -f ~/.bash_profile ]; then . ~/.bash_profile
@@ -40,14 +41,14 @@ unset CHERE_INVOKING
 __sessionhub_state=${inBash(stateFile)}
 __sessionhub_idle() { local status=$?; printf idle >| "$__sessionhub_state"; return $status; }
 PS0='$(printf busy >| "$__sessionhub_state")'"\${PS0-}"
-${releaseTo ? releaseAfterPrompt(releaseTo) : 'PROMPT_COMMAND="__sessionhub_idle${PROMPT_COMMAND:+; $PROMPT_COMMAND}"'}
+${checkout ? releaseAfterPrompt(dirname(stateFile)) : 'PROMPT_COMMAND="__sessionhub_idle${PROMPT_COMMAND:+; $PROMPT_COMMAND}"'}
 `;
 
-/** With releaseFolder, Bash leaves the checkout for the private folder after the first prompt hooks. */
+/** Bash enters the optional checkout before profiles and leaves it after the first prompt hooks. */
 export function shellStateFiles(
   dir: string,
   terminalId: string,
-  releaseFolder = false,
+  checkout?: string,
 ): ShellStateFiles {
   makePrivateDir(dir);
   const files = {
@@ -55,7 +56,7 @@ export function shellStateFiles(
     stateFile: join(dir, `${terminalId}.state`),
   };
   rmSync(files.stateFile, { force: true });
-  writeFileSync(files.rcFile, rcText(files.stateFile, releaseFolder ? dir : undefined), {
+  writeFileSync(files.rcFile, rcText(files.stateFile, checkout), {
     mode: 0o600,
   });
   return files;

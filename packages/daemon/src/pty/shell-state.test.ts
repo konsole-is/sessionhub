@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { slashed } from '../../../../test/platform.ts';
+import { isHeldOpen } from '../worktrees/folders-in-use.ts';
 import { findGitBash } from './git-bash.ts';
 import { excludePrompt, readShellState, shellStateFiles } from './shell-state.ts';
 import { TerminalHost } from './terminal-host.ts';
@@ -72,13 +73,13 @@ describe.skipIf(process.platform === 'darwin')(
       const home = newFolder();
       writeFileSync(join(home, '.bashrc'), bashrc);
       const states = join(newFolder(), 'shells');
-      const { rcFile, stateFile } = shellStateFiles(states, 't', releaseFolder);
+      const { rcFile, stateFile } = shellStateFiles(states, 't', releaseFolder ? cwd : undefined);
       host = new TerminalHost();
       host.spawn({
         id: 't',
         shell: windows ? findGitBash() : '/bin/bash',
         args: ['--rcfile', slashed(rcFile), '-i'],
-        cwd,
+        cwd: releaseFolder ? states : cwd,
         env: { ...(process.env as Record<string, string>), HOME: home, ...env },
         stateFile,
       });
@@ -185,6 +186,7 @@ PROMPT_COMMAND=(true 'if [[ $loaded == yes && -f project.txt ]]; then export PRO
         cwd,
         true,
       );
+      expect(isHeldOpen(cwd)).toBe(false);
       host.write('t', 'echo "$PROJECT_READY" > ready.txt\r');
       await vi.waitFor(() =>
         expect(readFileSync(join(states, 'ready.txt'), 'utf8').trim()).toBe('yes'),

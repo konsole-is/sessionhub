@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { GIT_HOOK_NAMES, hookEnv, installGitHooks, MARKER_FILE } from './hooks.ts';
+import { worktreeMaker } from './git-worktrees.ts';
 import { windowsLacks } from '../../../../test/platform.ts';
 
 /** The environment of a git command in a test: no global or system configuration. */
@@ -123,8 +124,8 @@ describe('the marker of a new worktree', () => {
 
   it.each([false, true])(
     'claims without hard links and preserves a concurrent owner (%s)',
-    (race) => {
-      const { top, dir, plain, agent, hooks } = setup();
+    async (race) => {
+      const { top, plain, agent, hooks } = setup();
       const path = join(top, 'wt');
       plain('worktree', 'add', '-q', path, '-b', 'feat/b');
       const script = join(hooks, 'post-checkout');
@@ -135,11 +136,31 @@ describe('the marker of a new worktree', () => {
       );
       const result = agent(['hook', 'run', 'post-checkout', '--', '0000', 'abcd', '1'], {}, path);
       expect(result.status).toBe(0);
-      expect(readFileSync(join(dir, '.git', 'worktrees', 'wt', MARKER_FILE), 'utf8')).toBe(
-        race ? 'other\n' : 's-1\n',
-      );
+      expect(await worktreeMaker(path)).toBe(race ? 'other' : 's-1');
     },
   );
+
+  it('leaves only the winning claim when two hooks publish without hard links', () => {
+    const { top, dir, plain, agent, hooks } = setup();
+    const path = join(top, 'wt');
+    plain('worktree', 'add', '-q', path, '-b', 'feat/b');
+    const script = join(hooks, 'post-checkout');
+    const compete = `ln() { return 1; }
+mv() {
+  if [ "$1" = -T ]; then return 1; fi
+  mkdir "$marker" && echo other > "$marker/owner"
+  command mv "$@"
+}`;
+    writeFileSync(
+      script,
+      readFileSync(script, 'utf8').replace('#!/bin/sh', '#!/bin/sh\n' + compete),
+    );
+    const result = agent(['hook', 'run', 'post-checkout', '--', '0000', 'abcd', '1'], {}, path);
+    expect(result.status).toBe(0);
+    const marker = join(dir, '.git', 'worktrees', 'wt', MARKER_FILE);
+    expect(readdirSync(marker)).toEqual(['owner']);
+    expect(readFileSync(join(marker, 'owner'), 'utf8')).toBe('other\n');
+  });
 
   it('cleans up a failed marker write and lets the next hook claim it', () => {
     const { top, dir, plain, agent, hooks } = setup();
@@ -150,6 +171,11 @@ describe('the marker of a new worktree', () => {
     const script = join(hooks, 'post-checkout');
     const original = readFileSync(script, 'utf8');
     writeFileSync(script, original.replace('#!/bin/sh', '#!/bin/sh\nprintf() { return 1; }'));
+    expect(agent(args, {}, path).status).toBe(0);
+    expect(readdirSync(gitDir).filter((name) => name.startsWith(MARKER_FILE))).toEqual([]);
+    const failPublish =
+      'ln() { return 1; }\nmv() { return 1; }\nprintf() { if [ -s "$owner" ]; then echo partial; return 1; fi; command printf "$@"; }';
+    writeFileSync(script, original.replace('#!/bin/sh', '#!/bin/sh\n' + failPublish));
     expect(agent(args, {}, path).status).toBe(0);
     expect(readdirSync(gitDir).filter((name) => name.startsWith(MARKER_FILE))).toEqual([]);
     writeFileSync(script, original);
