@@ -75,6 +75,7 @@ import {
 } from '../worktrees/session-worktree.ts';
 import { isHeldOpen, processFolders, sessionUsesFolder } from '../worktrees/folders-in-use.ts';
 import { removeUnusedWorktree } from '../worktrees/remove-unused.ts';
+import type { IgnoredFileSelection } from '../worktrees/copy-ignored-files.ts';
 import { isWithin, realPath, realPathOrSame } from '../fs/folders.ts';
 
 export interface SessionServiceOptions {
@@ -133,6 +134,19 @@ const PROCESSES_FRESH_MS = 2000;
 
 /** The largest start prompt, in bytes. Linux refuses a larger variable at exec. */
 export const PROMPT_LIMIT_BYTES = 100 * 1024;
+
+function copyFailure(error: unknown): never {
+  const message = error instanceof Error ? error.message : String(error);
+  throw new RpcError(`Could not copy ignored files: ${message}`, 'worktree_failed');
+}
+
+function noteCopies(notes: string[], copied: string[], notIgnored: string[]): void {
+  if (copied.length) notes.push(`Copied from the main checkout: ${copied.join(', ')}`);
+  if (notIgnored.length)
+    notes.push(
+      `Did not copy, because the session worktree does not ignore them: ${notIgnored.join(', ')}`,
+    );
+}
 
 /** Throws when text holds a control character, a line feed or a tab included. */
 function rejectControlCharacters(text: string, what: string): void {
@@ -465,10 +479,13 @@ export class SessionService {
           const cwd = realPathOrSame(placed.cwd);
           let markers: Awaited<ReturnType<typeof sessionMarkerFile>>[];
           let processes: string[];
+          let selection: IgnoredFileSelection | undefined;
           do {
             await this.waitForCleanup(cwd);
             processes = siblingOf && worktrees.length ? await this.processFolders() : [];
             markers = await Promise.all(worktrees.map(sessionMarkerFile));
+            if (placed.checkDestination)
+              selection = await placed.checkDestination().catch(copyFailure);
           } while (this.cleanupHolding(cwd));
           // A cleanup can leave the folder in use. Check holders and insert without yielding.
           const refusal = this.stopping
@@ -489,8 +506,11 @@ export class SessionService {
             if (siblingOf && marker === undefined)
               throw new RpcError(`Git cannot read the worktree at ${path}`, 'worktree_failed');
             const marked = marker?.read() ?? null;
-            if (path === placed.createdWorktree?.path && marked !== id)
-              throw new RpcError(`The owner of ${path} changed during setup`, 'worktree_in_use');
+            if (path === placed.createdWorktree?.path) {
+              if (marked !== id)
+                throw new RpcError(`The owner of ${path} changed during setup`, 'worktree_in_use');
+              checks.push(() => marker?.read() === id);
+            }
             const holders = this.liveHolders(path, marked);
             if ((siblingOf || params.warnIfWorktreeInUse) && holders.length > 0)
               throw new RpcError(
@@ -507,7 +527,13 @@ export class SessionService {
               `Could not claim ${linked}. Use a fresh worktree.`,
               'worktree_in_use',
             );
-          placed.finishCopy?.();
+          if (selection) {
+            try {
+              noteCopies(placed.notes, selection.copy(), selection.notIgnored);
+            } catch (error) {
+              copyFailure(error);
+            }
+          }
         } catch (error) {
           if (placed.checkout)
             await rollBackSessionWorktree(repo!.main, placed.checkout, (path) =>
@@ -2080,7 +2106,7 @@ export class SessionService {
     createdWorktree: CreatedWorktree | null;
     notes: string[];
     checkout?: SessionWorktree['checkout'];
-    finishCopy?: () => void;
+    checkDestination?: SessionWorktree['checkDestination'];
     trust?: SessionWorktree['trust'];
   }> {
     const inPlace = { cwd: folder, createdWorktree: null, notes: [] };
@@ -2127,14 +2153,7 @@ export class SessionService {
     });
     const { path, branch } = made.created;
     const notes = [`Created the worktree ${path} on the branch ${branch} from ${made.baseNote}`];
-    const noteCopied = (files: string[]) => {
-      if (files.length > 0) notes.push(`Copied from the main checkout: ${files.join(', ')}`);
-    };
-    noteCopied(made.copied);
-    if (made.notIgnored.length > 0)
-      notes.push(
-        `Did not copy, because the session worktree does not ignore them: ${made.notIgnored.join(', ')}`,
-      );
+    noteCopies(notes, made.copied, made.notIgnored);
     if (made.cwd === path && folder !== mainCheckout)
       notes.push(
         `The folder ${relative(mainCheckout, folder)} does not exist on the base, so the session starts at the root of the worktree`,
@@ -2143,15 +2162,7 @@ export class SessionService {
       cwd: made.cwd,
       createdWorktree: made.created,
       checkout: made.checkout,
-      finishCopy: () => {
-        if (!made.pendingCopy) return;
-        try {
-          noteCopied(made.pendingCopy());
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          throw new RpcError(`Could not copy ignored files: ${message}`, 'worktree_failed');
-        }
-      },
+      ...(made.checkDestination ? { checkDestination: made.checkDestination } : {}),
       notes,
       trust: made.trust,
     };

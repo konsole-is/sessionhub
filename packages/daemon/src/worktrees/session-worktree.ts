@@ -20,7 +20,7 @@ import { preparerFor, type WorktreePreparer } from '../agents/worktree-preparers
 import { expandHome } from '../config.ts';
 import { readRegularFile } from '../fs/regular-file.ts';
 import { defaultBranch, fetchFromOrigin, git, tryGit, withoutRepoFilters } from '../git/git.ts';
-import { prepareIgnoredFiles } from './copy-ignored-files.ts';
+import { prepareIgnoredFiles, type IgnoredFileSelection } from './copy-ignored-files.ts';
 import { MARKER_FILE } from './hooks.ts';
 import { deleteBranchAt, hasNoIgnoredFiles, holdsWorktree } from './remove-unused.ts';
 import { SESSION_BRANCH_PREFIX, shortId } from './session-worktree-names.ts';
@@ -74,8 +74,8 @@ export interface SessionWorktree {
   cwd: string;
   /** The files copied from the main checkout, relative to the repository root. */
   copied: string[];
-  /** When deferred, call once after admission to copy the files and get their relative paths. */
-  pendingCopy?: () => string[];
+  /** For deferred copies, await this check immediately before the final admission checks. */
+  checkDestination?: () => Promise<IgnoredFileSelection>;
   /** The files that the patterns name but that the worktree does not ignore, not copied. */
   notIgnored: string[];
   /** The base for the activity log, such as "origin/main", with the reason of a fallback. */
@@ -134,14 +134,15 @@ export async function createSessionWorktree(
     if (!unchanged() || !marker?.replace(null, sessionId))
       throw new Error('The worktree changed during creation');
     const preparer = (options.preparerFor ?? preparerFor)(options.agent);
-    const { copy, notIgnored } = await prepareIgnoredFiles(
+    const checkDestination = await prepareIgnoredFiles(
       mainCheckout,
       path,
       [...settings.copyFiles, ...(preparer?.extraCopyFiles ?? [])],
       unchanged,
     );
+    const selection = options.deferCopy ? undefined : await checkDestination();
     signal?.throwIfAborted();
-    const copied = options.deferCopy ? [] : copy();
+    const copied = selection?.copy() ?? [];
     return {
       checkout: made,
       created: {
@@ -154,8 +155,8 @@ export async function createSessionWorktree(
       },
       cwd: sameSubfolder(options.startFolder, mainCheckout, path),
       copied,
-      ...(options.deferCopy ? { pendingCopy: copy } : {}),
-      notIgnored,
+      ...(options.deferCopy ? { checkDestination } : {}),
+      notIgnored: selection?.notIgnored ?? [],
       baseNote: base.note,
       trust: async (mayLaunch) => {
         if (!preparer || options.untrustedCode) return null;

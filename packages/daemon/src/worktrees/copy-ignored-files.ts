@@ -87,10 +87,15 @@ async function matching(root: string, patterns: readonly string[], paths: string
   return found;
 }
 
+export interface IgnoredFileSelection {
+  copy: () => string[];
+  notIgnored: string[];
+}
+
 /**
- * Selects ignored files matching `patterns` in `from`. Call `copy` after admission to
- * write them synchronously in `to` and get their paths relative to `from`. Files that
- * Git does not ignore in `to` go in `notIgnored` and are never copied.
+ * Selects ignored files matching `patterns` in `from`. Await the returned check just
+ * before admission, then call `copy` without yielding to get the copied relative paths.
+ * Files Git does not ignore in `to` go in `notIgnored` and are never copied.
  * `patterns` use git's ignore syntax: they apply in list order, the last one that matches a
  * path decides, and one that starts with "!" takes a path out. A pattern without a slash
  * does not look into a folder that git ignores as a whole, unless it names that folder.
@@ -102,9 +107,9 @@ export async function prepareIgnoredFiles(
   to: string,
   patterns: readonly string[],
   unchanged: () => boolean,
-): Promise<{ copy: () => string[]; notIgnored: string[] }> {
+): Promise<() => Promise<IgnoredFileSelection>> {
   const active = patterns.filter((pattern) => !/[\r\n]/.test(pattern));
-  if (active.length === 0) return { copy: () => [], notIgnored: [] };
+  if (active.length === 0) return async () => ({ copy: () => [], notIgnored: [] });
   const candidates = new Set<string>();
   for (const entry of await ignoredFiles(from)) {
     if (!entry.endsWith('/')) candidates.add(entry);
@@ -113,11 +118,10 @@ export async function prepareIgnoredFiles(
   }
   const target = realPath(to);
   const matched = (await matching(from, active, [...candidates])).sort();
-  const ignored = new Set(await ignoredIn(to, matched));
-  const copy = () => {
+  const copy = (files: string[]) => {
     if (!unchanged()) throw new Error('The worktree changed before copying ignored files');
     const copied: string[] = [];
-    for (const path of matched.filter((file) => ignored.has(file))) {
+    for (const path of files) {
       const destination = join(to, path);
       if (exists(destination) || !insideFolder(target, dirname(destination))) continue;
       mkdirSync(dirname(destination), { recursive: true });
@@ -130,7 +134,13 @@ export async function prepareIgnoredFiles(
     }
     return copied;
   };
-  return { copy, notIgnored: matched.filter((file) => !ignored.has(file)) };
+  return async () => {
+    const ignored = new Set(await ignoredIn(to, matched));
+    return {
+      copy: () => copy(matched.filter((file) => ignored.has(file))),
+      notIgnored: matched.filter((file) => !ignored.has(file)),
+    };
+  };
 }
 
 /**

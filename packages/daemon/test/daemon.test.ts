@@ -6355,6 +6355,24 @@ describe('daemon over its socket', () => {
       expect(activityOf(sibling.id)).toContain('Copied from the main checkout: .env');
     });
 
+    it('skips a file that stops being ignored during a sibling launch', async () => {
+      await restartDaemon(() => {}, {
+        processFolders: async () => {
+          writeFileSync(join(linkedCheckout(), '.gitignore'), '!.env\n');
+          return [];
+        },
+      });
+      await turnOn();
+      addIgnoredEnv(repo);
+      const owner = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+      const sibling = await daemon.sessions.create({ cwd: repo }, 'agent', { siblingOf: owner.id });
+      expect(existsSync(join(sibling.cwd, '.env'))).toBe(false);
+      expect(activityOf(sibling.id)).toContain(
+        'Did not copy, because the session worktree does not ignore them: .env',
+      );
+      expect(activityOf(sibling.id)).not.toContain('Copied from the main checkout: .env');
+    });
+
     it('rolls back a sibling launch when the selected file disappears before copying', async () => {
       const source = join(repo, '.env');
       await restartDaemon(() => {}, {
@@ -6850,12 +6868,13 @@ describe('daemon over its socket', () => {
      * Restarts the daemon with a main checkout read that waits until `release` is called.
      * `reading` resolves when a read starts.
      */
-    const holdMainCheckoutReads = async () => {
+    const holdMainCheckoutReads = async (processFolders?: DaemonOptions['processFolders']) => {
       let release = () => {};
       const hold = new Promise<void>((done) => (release = done));
       let started = () => {};
       const reading = new Promise<void>((done) => (started = done));
       await restartDaemon(() => {}, {
+        ...(processFolders ? { processFolders } : {}),
         readMainCheckout: async (main) => {
           started();
           await hold;
@@ -7006,6 +7025,30 @@ describe('daemon over its socket', () => {
       ).rejects.toMatchObject({ code: 'worktree_in_use' });
       expect(readFileSync(marker, 'utf8')).toBe(owner);
       expect(daemon.store.listSessions()).toHaveLength(1);
+    });
+
+    it('keeps a checkout claimed during cleanup of a cancelled sibling launch', async () => {
+      const processFolders = vi.fn(async () => [] as string[]);
+      const { release, reading } = await holdMainCheckoutReads(processFolders);
+      const owner = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+      const start = daemon.sessions.create({ cwd: repo }, 'agent', { siblingOf: owner.id });
+      await reading;
+      const sibling = daemon.store.listSessions().find((s) => s.id !== owner.id)!;
+      const { path, branch } = sibling.createdWorktree!;
+      const git = (...args: string[]) =>
+        execFileSync('git', args, { cwd: path, encoding: 'utf8' }).trim();
+      const marker = join(git('rev-parse', '--absolute-git-dir'), MARKER_FILE);
+      processFolders.mockImplementationOnce(async () => {
+        writeFileSync(marker, owner.id);
+        return [];
+      });
+      const archive = daemon.sessions.archive(sibling.id, 'archive');
+      release();
+      await Promise.all([archive, expect(start).rejects.toThrow(/cancelled/i)]);
+      expect(existsSync(join(path, 'restore.go'))).toBe(true);
+      expect(readFileSync(marker, 'utf8')).toBe(owner.id);
+      expect(git('branch', '--show-current')).toBe(branch);
+      expect(daemon.sessions.get(sibling.id).createdWorktree).toBeNull();
     });
 
     it('keeps a checkout claimed during the rollback process scan', async () => {
