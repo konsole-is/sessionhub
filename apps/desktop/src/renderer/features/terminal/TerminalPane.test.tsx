@@ -394,6 +394,19 @@ describe('TerminalPane', () => {
       expect(terminals.at(-1)!.written.at(-1)).toBe('new shell');
     });
 
+    it('keeps new shell output when the previous shell exits during attach', async () => {
+      const reply = attachWith();
+      await emit('old', 0);
+      await exit();
+      await emit('new', 0);
+      await reply({ buffer: 'old', end: 3 });
+      expect(terminals.at(-1)!.written).toEqual([
+        'old',
+        expect.stringContaining('process ended'),
+        'new',
+      ]);
+    });
+
     it('takes the size that the output was drawn for before it writes, while it is hidden', async () => {
       const reply = attachWith();
       await emit('d', 3);

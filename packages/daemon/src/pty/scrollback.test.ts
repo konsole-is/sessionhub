@@ -17,6 +17,32 @@ async function replay(scrollback: Scrollback, cols = 10, extra = '') {
 }
 
 describe('Scrollback', () => {
+  it('enables focus reporting just once on attach', async () => {
+    const scrollback = new Scrollback(10);
+    scrollback.append('\x1b[?1049h\x1b[?1004h› prompt');
+    scrollback.append('\x1b[Hworking');
+    expect((await scrollback.replay()).buffer.split('\x1b[?1004h')).toHaveLength(2);
+  });
+
+  it('resumes typing relative to the origin of the scroll region', async () => {
+    const scrollback = new Scrollback(10, { cols: 10, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h\x1b[2;5r\x1b[?6h\x1b[3;1H› prompt');
+    scrollback.append('!');
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(3)?.translateToString(true)).toBe('› prompt!');
+    terminal.dispose();
+  });
+
+  it('keeps the background of the last cell after a color reset', async () => {
+    const scrollback = new Scrollback(10, { cols: 10, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h\x1b[48;5;235m› prompt  \x1b[0m');
+    scrollback.append('!');
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(0)?.getCell(9)?.getBgColor()).toBe(235);
+    expect(terminal.buffer.active.getLine(1)?.translateToString(true)).toBe('!');
+    terminal.dispose();
+  });
+
   it('does not collect a marker for every discarded redraw of the same link', async () => {
     const scrollback = new Scrollback(40);
     const writes = vi.spyOn(xterm.Terminal.prototype, 'write');

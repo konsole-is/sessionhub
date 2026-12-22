@@ -361,7 +361,7 @@ export function TerminalPane({
     element.addEventListener('wheel', stopJump, { capture: true, passive: true });
 
     // Output that arrives before the scrollback is written waits, so it keeps its order.
-    let pending: Array<{ data: string; start?: number }> | null = [];
+    let pending: Array<() => void> | null = [];
     // Where the attached scrollback ends. The main process does not keep the order of the attach
     // reply and the output events, so output that the scrollback holds can come before or after it.
     let attachedEnd: number | undefined;
@@ -372,14 +372,18 @@ export function TerminalPane({
     };
     const offData = bridge().on('terminal.data', (event) => {
       if (event.terminalId !== terminalId) return;
-      if (pending) pending.push(event);
+      if (pending) pending.push(() => show(event));
       else show(event);
     });
-    const offExit = bridge().on('terminal.exit', (event) => {
-      if (event.terminalId !== terminalId) return;
+    const showExit = () => {
       term.write('\r\n\x1b[2m[the process ended]\x1b[0m\r\n');
       // A shell that reopens keeps the terminal id, and its output counts from 0 again.
       attachedEnd = undefined;
+    };
+    const offExit = bridge().on('terminal.exit', (event) => {
+      if (event.terminalId !== terminalId) return;
+      if (pending) pending.push(showExit);
+      else showExit();
     });
     let restoringScreen = false;
     void request('terminals.attach', { terminalId })
@@ -411,7 +415,7 @@ export function TerminalPane({
           if (!measurable && cols && rows) term.resize(cols, rows);
           term.write(buffer);
         }
-        for (const event of pending ?? []) show(event);
+        for (const display of pending ?? []) display();
         pending = null;
       })
       .catch(() => (pending = null));

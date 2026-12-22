@@ -203,6 +203,8 @@ class AlternateScreen {
   private readonly terminal: xterm.Terminal;
   private readonly serializer = new SerializeAddon();
   private region = '';
+  private scrollTop = 0;
+  private trailingStyle = '';
 
   constructor(cols: number, rows: number) {
     this.terminal = new xterm.Terminal({ cols, rows, scrollback: 0, allowProposedApi: true });
@@ -212,6 +214,7 @@ class AlternateScreen {
     this.terminal.parser.registerOscHandler(8, () => true);
     this.terminal.parser.registerCsiHandler({ final: 'r' }, (params) => {
       this.region = `\x1b[${params.join(';')}r`;
+      this.scrollTop = (Number(params[0]) || 1) - 1;
       return false;
     });
     // Narrowing the alternate screen leaves hidden cells at the end of each
@@ -228,24 +231,34 @@ class AlternateScreen {
   }
 
   write(data: string, done: () => void): void {
-    this.terminal.write(data, done);
+    // A style reset after a full row belongs after the character that restores wrapping.
+    const input = this.trailingStyle + data;
+    // eslint-disable-next-line no-control-regex
+    this.trailingStyle = /(?:\x1b\[[0-9;:]*m)+$/.exec(input.slice(-128))?.[0] ?? '';
+    this.terminal.write(input.slice(0, input.length - this.trailingStyle.length), done);
   }
 
   // Queue both operations with writes so that later output cannot change an earlier snapshot.
   resize(cols: number, rows: number): void {
     this.terminal.write('', () => {
       this.region = '';
+      this.scrollTop = 0;
       this.terminal.resize(cols, rows);
     });
   }
 
   serialize(): Promise<string> {
+    const style = this.trailingStyle;
     return new Promise((resolve) => {
       this.terminal.write('', () => {
         // The serializer ends the normal screen with the current pen color. The
         // alternate screen starts with default colors and sets its own pen at the end.
-        const screen = this.serializer.serialize().replace('\x1b[?1049h', '\x1b[0m\x1b[?1049h');
+        const screen = this.serializer
+          .serialize()
+          .replace('\x1b[?1049h', '\x1b[0m\x1b[?1049h')
+          .replace('\x1b[?1004h', '');
         const { cursorX, cursorY } = this.terminal.buffer.active;
+        const row = cursorY - (this.terminal.modes.originMode ? this.scrollTop : 0);
         let column = cursorX;
         let last = '';
         // Only printing the final character restores a pending wrap at the right margin.
@@ -255,7 +268,7 @@ class AlternateScreen {
           if (line?.getCell(column)?.getWidth() === 0) column--;
           last = line?.getCell(column)?.getChars() ?? '';
         }
-        resolve(screen + this.region + `\x1b[${cursorY + 1};${column + 1}H` + last);
+        resolve(screen + this.region + `\x1b[${row + 1};${column + 1}H` + last + style);
       });
     });
   }
