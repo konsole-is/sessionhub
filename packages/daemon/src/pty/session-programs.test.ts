@@ -64,6 +64,31 @@ it('remembers Windows descendants across terminal exit and skips reused ids and 
   expect(programs.map((row) => row.pid)).toEqual([process.pid, 103, 104, 105]);
 });
 
+it.each(['linux', 'darwin'])(
+  'skips an older process after its parent ID was reused on %s',
+  async (platform) => {
+    Object.defineProperty(process, 'platform', { value: platform });
+    const self = { ...daemon, pgid: 1, tpgid: 1 };
+    const parent = { ...launcher, pid: 8000001, pgid: 2, tpgid: 2 };
+    const older = { ...parent, pid: 8000002, ppid: parent.pid, started: '9' };
+    const child = { ...parent, pid: 8000003, ppid: parent.pid };
+    programs.push(older, child, parent);
+    vi.mocked(macProcessVariable).mockReturnValue(undefined);
+    const read = vi.spyOn(processList, 'readProcesses');
+    read.mockResolvedValueOnce([self, older, child, parent]);
+    const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
+    const stop = await trackSessionPrograms('own', [parent.pid], new Map());
+    older.ppid = 1;
+    child.ppid = 1;
+    read
+      .mockResolvedValueOnce([self, older, child])
+      .mockResolvedValueOnce([self, older, child])
+      .mockResolvedValue([self]);
+    await stop();
+    expect(signal.mock.calls).toEqual([[child.pid, 'SIGTERM']]);
+  },
+);
+
 it('catches a marked Windows program that appeared between snapshots', async () => {
   const stop = await trackSessionPrograms('own', [101], new Map());
   programs.splice(1, 1, { ...launcher, started: '20' });

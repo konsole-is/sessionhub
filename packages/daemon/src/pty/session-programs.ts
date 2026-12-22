@@ -94,11 +94,12 @@ async function programs(variable: string, known: Map<number, string>, shells: nu
     } else unmarked.push({ pid, ppid, started });
   }
   const children = Map.groupBy(unmarked, (row) => row.ppid);
+  const numericStarts = windows || process.platform === 'linux' || process.platform === 'darwin';
   // A Map iterator also visits the children added during the walk.
   for (const [pid, started] of own) {
     for (const child of children.get(pid) ?? []) {
-      // Windows keeps a dead parent's id even when a newer process has taken it.
-      if (windows && BigInt(child.started) < BigInt(started)) continue;
+      // Parent IDs can outlive the parent on Windows or be reused mid-scan on Unix.
+      if (numericStarts && BigInt(child.started) < BigInt(started)) continue;
       own.set(child.pid, child.started);
     }
   }
