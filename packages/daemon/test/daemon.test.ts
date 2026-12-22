@@ -2640,6 +2640,25 @@ describe('daemon over its socket', () => {
     expect(daemon.sessions.terminals(session.id).filter((terminal) => terminal.alive)).toEqual([]);
   });
 
+  it('finishes a reopen when a queued archive cannot scan processes', async () => {
+    const { session } = await startSession();
+    await daemon.sessions.stop(session.id);
+    const scan = vi
+      .spyOn(sessionPrograms, 'trackSessionPrograms')
+      .mockRejectedValueOnce(new Error('scan failed'));
+    const writes = vi.spyOn(daemon.host, 'write');
+    try {
+      const reopen = daemon.sessions.reopen(session.id);
+      await expect(daemon.sessions.archive(session.id, 'archive')).rejects.toThrow('scan failed');
+      await reopen;
+      const id = daemon.sessions.agentTerminal(session.id)!.id;
+      expect(writes).toHaveBeenCalledWith(id, expect.stringContaining('fake-agent.mjs'));
+    } finally {
+      writes.mockRestore();
+      scan.mockRestore();
+    }
+  });
+
   it('refuses to reopen an archived session, also between two archives', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const first = daemon.sessions.archive(session.id, 'archive');

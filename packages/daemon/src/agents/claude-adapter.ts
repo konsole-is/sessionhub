@@ -297,7 +297,7 @@ export class ClaudeAdapter {
     // The shutdown hook can arrive while Stop still waits for the other terminals.
     if (!session) return null;
     const closing = this.ignoreHook(session.id, event);
-    if (closing && event.event !== 'PostToolUse') return null;
+    if (closing && event.event !== 'PostToolUse' && event.event !== 'Stop') return null;
     if (
       !session.outside &&
       !session.hooksSeen &&
@@ -414,7 +414,12 @@ export class ClaudeAdapter {
     if (!session.outside) this.noteHookClaude(session.id, event);
     if (!accepted) return null;
     if (closing) {
-      this.collectArtifacts(session, payload, 'closing');
+      if (event.event === 'Stop')
+        this.collectReplies(
+          { ...session, transcriptPath: payload.transcript_path ?? session.transcriptPath },
+          event.agent,
+        );
+      else this.collectArtifacts(session, payload, 'closing');
       overviewChanged(this.notifier, this.store, session.id);
       return null;
     }
@@ -644,13 +649,7 @@ export class ClaudeAdapter {
         else if (said?.waitingFor === 'external' && said.waitingOn)
           this.waitOn(session, truncate(said.waitingOn, 160), event.at);
         else this.setState(session, 'idle');
-        const current = this.store.getSession(session.id)!;
-        const turn = this.turnComments.get(session.id) ?? null;
-        this.turnComments.delete(session.id);
-        if (collectTranscriptReplies(this.store, current, turn, event.agent) > 0) {
-          changesChanged(this.notifier, this.store, session.id);
-          gitChanged(this.notifier, this.store, session.id);
-        }
+        this.collectReplies(this.store.getSession(session.id)!, event.agent);
         break;
       }
       case 'Interrupt':
@@ -736,6 +735,15 @@ export class ClaudeAdapter {
     this.notifier.changed('sessions');
     overviewChanged(this.notifier, this.store, session.id);
     return this.stale ? null : current;
+  }
+
+  private collectReplies(session: SessionRecord, agent: string): void {
+    const turn = this.turnComments.get(session.id) ?? null;
+    this.turnComments.delete(session.id);
+    if (collectTranscriptReplies(this.store, session, turn, agent) > 0) {
+      changesChanged(this.notifier, this.store, session.id);
+      gitChanged(this.notifier, this.store, session.id);
+    }
   }
 
   private saveHooks(

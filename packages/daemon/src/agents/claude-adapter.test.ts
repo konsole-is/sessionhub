@@ -2167,6 +2167,26 @@ describe('collectTranscriptReplies', () => {
     return { store, session, threads, write, last };
   }
 
+  it('keeps a transcript reply when Stop arrives during terminal shutdown', () => {
+    const { store, session, threads, write, last } = setupThreads(1);
+    const id = threads[0]!;
+    const adapter = new ClaudeAdapter({
+      store,
+      notifier: quietNotifier(),
+      savedCopiesDir: tmpdir(),
+      agentProcessRunning: () => false,
+      agentShellPid: () => null,
+      ignoreHook: () => true,
+    });
+    write([
+      user('10:01:00', `[sessionhub comment ${id} · f0.go line 1]\nQuestion`),
+      agent('10:02:00', 'Answer'),
+    ]);
+    expect(adapter.handle(hook('Stop', {}, { sessionEnv: session.id }))).toBeNull();
+    expect(last(id).body).toBe('Answer');
+    expect(store.getSession(session.id)?.state).toBe(session.state);
+  });
+
   it('recovers the final Codex answer once after a restart', () => {
     const { store, session, threads, write, last } = setupThreads(1);
     const id = threads[0]!;

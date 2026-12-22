@@ -1167,6 +1167,7 @@ export class SessionService {
           ...(model !== null ? { SESSIONHUB_MODEL: model } : {}),
           ...(codex && session.configDir ? { CODEX_HOME: session.configDir } : {}),
         },
+        'reopen',
       );
     }
     for (const terminal of terminals) {
@@ -2239,9 +2240,10 @@ export class SessionService {
     return { SESSIONHUB_PROMPT: prompt, ...exclusion };
   }
 
-  /** False once the daemon stops, or once the session is archived, being archived or ended. */
-  private mayLaunch(sessionId: string): boolean {
-    if (this.stopping || this.closing.has(sessionId) || this.archiving.has(sessionId)) return false;
+  /** Reopen shares a queue with archive. The initial launch runs outside that queue. */
+  private mayLaunch(sessionId: string, action: 'start' | 'reopen' = 'start'): boolean {
+    if (this.stopping || this.closing.has(sessionId)) return false;
+    if (action === 'start' && this.archiving.has(sessionId)) return false;
     const session = this.store.getSession(sessionId);
     return !!session && session.state !== 'archived' && session.state !== 'ended';
   }
@@ -2250,6 +2252,7 @@ export class SessionService {
     session: SessionRecord,
     command: string,
     extraEnv: Record<string, string> = {},
+    action: 'start' | 'reopen' = 'start',
   ): Promise<void> {
     const record: TerminalRecord = {
       id: randomUUID(),
@@ -2288,7 +2291,7 @@ export class SessionService {
       command = basename(shell.shell) === 'fish' ? foreground : `( eval ${shellQuote(command)} )`;
     }
     // The normal stop or archive closes the shell.
-    if (this.mayLaunch(session.id)) this.host.write(record.id, command + '\r');
+    if (this.mayLaunch(session.id, action)) this.host.write(record.id, command + '\r');
     terminalsChanged(this.notifier, this.store, session.id);
     // A running agent takes replies to review threads, which changes their firstReply.
     changesChanged(this.notifier, this.store, session.id);
