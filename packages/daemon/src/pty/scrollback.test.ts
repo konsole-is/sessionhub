@@ -610,4 +610,14 @@ describe('Scrollback', () => {
   it('removes colour, cursor and title sequences', () => {
     expect(stripAnsi('\x1b[1;31mred\x1b[0m \x1b[?25l\x1b]0;title\x07done')).toBe('red done');
   });
+
+  it('keeps error lines searchable after colon-separated colour codes', () => {
+    expect(stripAnsi('\x1b[38:5:196merror: \x1b[38:2::255:0:0mfailed\x1b[0m')).toBe(
+      'error: failed',
+    );
+  });
+
+  it('removes character set selections without changing the text between them', () => {
+    expect(stripAnsi('\x1b(Berror: failed\x1b(0')).toBe('error: failed');
+  });
 });

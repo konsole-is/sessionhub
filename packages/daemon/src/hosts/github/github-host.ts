@@ -1,4 +1,5 @@
 import { run } from '../../processes/command.ts';
+import { stripAnsi } from '../../pty/scrollback.ts';
 import {
   HostUnavailableError,
   itemKey,
@@ -358,12 +359,21 @@ export class GithubHost implements CodeHost {
     };
   }
 
+  /** The Actions job log as plain text, without terminal formatting. */
   async checkLog(slug: string, logId: string): Promise<string> {
-    const { stdout } = await run('gh', ['api', `repos/${slug}/actions/jobs/${logId}/logs`], {
-      maxBuffer: 64 * 1024 * 1024,
-      timeout: 120_000,
+    const args = ['api', `repos/${slug}/actions/jobs/${logId}/logs`];
+    const options = { maxBuffer: 64 * 1024 * 1024, timeout: 120_000 };
+    const flag = '--allow-escape-sequences';
+    const { stdout } = await run('gh', [...args, flag], options).catch((error: unknown) => {
+      // Older versions of gh accept formatted output but reject the flag.
+      const stderr = (error as { stderr?: string }).stderr;
+      if (!stderr?.startsWith(`unknown flag: ${flag}`)) throw error;
+      return run('gh', args, options);
     });
-    return stdout;
+    // An unfinished escape can leave stray controls or swallow errors on later lines.
+    return stdout
+      .replaceAll(/[\p{Cc}--[\t\r\n]][^\r\n]*/gv, stripAnsi)
+      .replaceAll(/[\p{Cc}--[\t\r\n]]/gv, '');
   }
 
   async openPullRequests(slugs: string[]): Promise<Map<string, HostRepositoryPullRequests>> {
