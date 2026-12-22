@@ -199,8 +199,8 @@ describe('GitView', () => {
       'Write the notes1',
     ]);
     await user.click(screen.getByRole('menuitemradio', { name: /Fix import/ }));
-    expect(screen.getByRole('button', { name: /^Session/ })).toHaveTextContent(
-      'Session: Fix import',
+    expect(screen.getByRole('button', { name: 'Session: Fix import' })).toHaveTextContent(
+      'Fix import',
     );
     expect(numbers(list())).toEqual(['#9', '#7']);
 
@@ -504,6 +504,20 @@ describe('GitView with the keyboard', () => {
     expect(screen.getByRole('button', { name: /#7\s*Export widgets/ })).toHaveFocus();
     expect(move('up')).toBe(true);
     expect(screen.getByRole('radio', { name: 'All' })).toHaveFocus();
+  });
+
+  it('reaches Group by before the Repository and Session menus with Shift Down', async () => {
+    showTree([prItem(5), from(prItem(6, { repo: 'acme/docs' }), 'c1')]);
+    const grouping = await screen.findByRole('group', { name: 'Group by' });
+    act(() => screen.getByRole('radio', { name: 'All' }).focus());
+    move('down');
+    expect(within(grouping).getByRole('button', { name: 'Session' })).toHaveFocus();
+    for (const name of ['Repository', 'Session']) {
+      move('down');
+      expect(screen.getByRole('button', { name, expanded: false })).toHaveFocus();
+    }
+    move('down');
+    expect(rowOf(/#5/)).toHaveFocus();
   });
 
   it('passes through the Session menu between the filters and the rows', async () => {

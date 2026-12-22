@@ -32,3 +32,15 @@
   top: var(--space-2);
   right: var(--space-2);
 }
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-3);
+}
+
+.actions button:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

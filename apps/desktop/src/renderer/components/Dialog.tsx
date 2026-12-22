@@ -1,4 +1,10 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import {
+  useEffect,
+  useRef,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  type Ref,
+} from 'react';
 import { IconButton } from './Button.tsx';
 import { Icon } from './Icon.tsx';
 import styles from './Dialog.module.css';
@@ -141,6 +147,51 @@ export function Dialog({
           <Icon name="close" size={14} />
         </IconButton>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Left and Right cycle through the enabled buttons in this row. Enter activates the
+ * focused button. Fields and radio groups belong outside the row and keep their own keys.
+ */
+export function DialogActions({
+  children,
+  ref,
+}: {
+  children: ReactNode;
+  ref?: Ref<HTMLDivElement>;
+}) {
+  const moveFocus = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    if (
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey
+    )
+      return;
+    if (!(event.target instanceof HTMLButtonElement)) return;
+    const buttons = [
+      ...event.currentTarget.querySelectorAll<HTMLButtonElement>(
+        'button:enabled:not([aria-disabled="true"])',
+      ),
+    ];
+    if (!buttons.length) return;
+    const index = buttons.indexOf(event.target);
+    const next =
+      event.key === 'ArrowRight'
+        ? (buttons[index + 1] ?? buttons[0])
+        : (buttons[index - 1] ?? buttons.at(-1));
+    event.preventDefault();
+    event.stopPropagation();
+    next?.focus();
+  };
+  return (
+    <div ref={ref} className={styles.actions} onKeyDown={moveFocus}>
+      {children}
     </div>
   );
 }

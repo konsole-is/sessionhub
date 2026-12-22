@@ -217,8 +217,9 @@ describe('the migration of the heads of private threads', () => {
         ALTER TABLE activity DROP COLUMN kind;
         DROP TABLE turn_results; ALTER TABLE sessions DROP COLUMN uses_codex;
         DROP TABLE artifact_requests;
+        ALTER TABLE host_questions DROP COLUMN session_id; ALTER TABLE host_questions DROP COLUMN comment_id; ALTER TABLE host_questions DROP COLUMN answers_from; ALTER TABLE host_questions DROP COLUMN closed_at;
         ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions;
-        PRAGMA user_version = ${version - 10};`,
+        PRAGMA user_version = ${version - 11};`,
       );
       store.db.close();
       const migrated = new Store(openDatabase(file));
@@ -241,13 +242,18 @@ it('keeps only pending questions as open discussions across an upgrade and resta
       user_version: number;
     };
     old.db.exec(
-      `DROP TABLE project_designs; DROP TABLE project_updates; DROP TABLE project_discussions; DROP TABLE turn_results; ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions; PRAGMA user_version = ${version - 3};`,
+      `DROP TABLE project_designs; DROP TABLE project_updates; DROP TABLE project_discussions;
+       ALTER TABLE host_questions DROP COLUMN session_id; ALTER TABLE host_questions DROP COLUMN comment_id; ALTER TABLE host_questions DROP COLUMN answers_from; ALTER TABLE host_questions DROP COLUMN closed_at;
+       DROP TABLE turn_results; ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions;
+       PRAGMA user_version = ${version - 4};`,
     );
     old.db
       .prepare('INSERT INTO host_items (key,detail) VALUES (?,?)')
       .run('pr', JSON.stringify({ threads: [{ id: 'thread', comments: [{ id: 'last' }] }] }));
     for (const ref of ['pending', 'closed', 'thread'])
-      old.setHostQuestion('pr', ref, 'Proceed?', 10);
+      old.db
+        .prepare('INSERT INTO host_questions (key, ref, question, asked_at) VALUES (?, ?, ?, ?)')
+        .run('pr', ref, 'Proceed?', 10);
     old.markHostItemRead('pr', ['closed', 'last'], 11);
     old.db.close();
     const upgraded = new Store(openDatabase(file));

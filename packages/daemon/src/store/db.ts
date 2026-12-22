@@ -379,6 +379,12 @@ const migrations: string[] = [
     at INTEGER NOT NULL,
     PRIMARY KEY (session_id, request_key)
   ) WITHOUT ROWID;`,
+  // Who asked, the comment that the question is about (negative for a private message), from
+  // when a reply on the code host answers the question, and when the owner closed it in the app.
+  `ALTER TABLE host_questions ADD COLUMN session_id TEXT;
+  ALTER TABLE host_questions ADD COLUMN comment_id INTEGER;
+  ALTER TABLE host_questions ADD COLUMN answers_from INTEGER;
+  ALTER TABLE host_questions ADD COLUMN closed_at INTEGER;`,
   `CREATE TABLE project_designs (project_id TEXT PRIMARY KEY, body TEXT NOT NULL);
   CREATE TABLE project_updates (
     project_id TEXT NOT NULL, session_id TEXT NOT NULL, seq INTEGER NOT NULL,

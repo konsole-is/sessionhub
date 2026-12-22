@@ -1,17 +1,5 @@
-.body {
-  padding: var(--space-4) var(--space-5) var(--space-5);
-  color: var(--text-soft);
-}
-
-.title {
-  margin: 0 0 var(--space-2);
-  color: var(--text);
-  font-size: var(--text-xl);
-  font-weight: 500;
-}
-
 .list {
-  margin: var(--space-2) 0 var(--space-4);
+  margin: 0;
   padding-left: var(--space-4);
 }
 

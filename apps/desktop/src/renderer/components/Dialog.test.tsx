@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { Dialog } from './Dialog.tsx';
+import { Dialog, DialogActions } from './Dialog.tsx';
 
 describe('Dialog', () => {
   it('focuses the first control of its content', () => {
@@ -137,5 +137,49 @@ describe('Dialog', () => {
     await userEvent.setup().click(screen.getByRole('button', { name: 'Close' }));
     fireEvent.mouseDown(screen.getByRole('dialog').parentElement!);
     expect(onClose).not.toHaveBeenCalled();
+  });
+});
+
+describe('DialogActions', () => {
+  it('wraps in either direction, skipping unavailable choices and the Close button', async () => {
+    const user = userEvent.setup();
+    const start = vi.fn();
+    render(
+      <Dialog label="Setup" onClose={vi.fn()}>
+        <DialogActions>
+          <button>Cancel</button>
+          <button disabled>Repair</button>
+          <button aria-disabled="true">Connect</button>
+          <button onClick={start}>Start</button>
+        </DialogActions>
+      </Dialog>,
+    );
+    const cancel = screen.getByRole('button', { name: 'Cancel' });
+    const launch = screen.getByRole('button', { name: 'Start' });
+    await user.keyboard('{ArrowLeft}');
+    expect(launch).toHaveFocus();
+    await user.keyboard('{ArrowRight}');
+    expect(cancel).toHaveFocus();
+    await user.keyboard('{ArrowRight}');
+    expect(launch).toHaveFocus();
+    await user.keyboard('{ArrowLeft}');
+    expect(cancel).toHaveFocus();
+    expect(start).not.toHaveBeenCalled();
+    await user.keyboard('{ArrowRight}{Enter}');
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the arrow keys to the text field while editing', async () => {
+    render(
+      <Dialog label="Project" onClose={vi.fn()}>
+        <input aria-label="Name" defaultValue="ab" />
+        <DialogActions>
+          <button>Cancel</button>
+          <button>Create</button>
+        </DialogActions>
+      </Dialog>,
+    );
+    await userEvent.setup().keyboard('{End}{ArrowLeft}c');
+    expect(screen.getByRole('textbox')).toHaveValue('acb');
   });
 });

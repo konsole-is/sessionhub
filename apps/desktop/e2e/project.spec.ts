@@ -356,8 +356,20 @@ test('command edits wait for Save and only apply after confirmation in Sessionhu
     await expect(confirm.getByText(changed, { exact: true })).toBeVisible();
     expect(await readCommand()).toBe(original);
     const closed = confirm.waitForEvent('close');
-    if (action === 'Escape') await confirm.keyboard.press('Escape');
-    else await confirm.getByRole('button', { name: action, exact: true }).click();
+    if (action === 'Escape') {
+      await confirm.keyboard.press('Escape');
+    } else {
+      const cancel = confirm.getByRole('button', { name: 'Cancel' });
+      await expect(cancel).toBeFocused();
+      await confirm.keyboard.press('ArrowRight');
+      await expect(confirm.getByRole('button', { name: 'Save' })).toBeFocused();
+      if (action === 'Cancel') {
+        await confirm.keyboard.press('ArrowLeft');
+        await expect(cancel).toBeFocused();
+      }
+      // Enter closes the window on keydown, before Playwright can send keyup.
+      await confirm.keyboard.down('Enter');
+    }
     await closed;
     if (action !== 'Save') await expect(field).toHaveValue(original);
   }
