@@ -75,13 +75,13 @@ export class Scrollback {
 
   private trackScreen(data: string): void {
     if (!data) return;
-    const start = this.cut.update(data);
+    const input = this.cut.update(data);
     if (!this.cut.alternate) {
       this.screen = undefined;
       return;
     }
-    const input = this.screen ? data : start;
     this.screen ??= new AlternateScreen(this.cols, this.rows);
+    if (!input) return;
     const length = input.length;
     this.changePending(length);
     this.screen.write(input, () => this.changePending(-length));
@@ -160,7 +160,9 @@ const modeGroup = new Map([
 // eslint-disable-next-line no-control-regex
 const modeSequence = /\x1bc|\x1b\[\?([0-9;]+)([hl])/g;
 // eslint-disable-next-line no-control-regex
-const partialSequence = /\x1b(?:\[[0-?]*[ -/]*|\]8;[^\x07\x1b]*\x1b?)?$/;
+const partialSequence = /\x1b(?:\[[0-?]*[ -/]*|\][^\x07\x1b]*\x1b?)?$/;
+// eslint-disable-next-line no-control-regex
+const trailingStyle = /(?:\x1b\[[0-9;:]*m|\x1b\[\?2026l)+$/;
 
 class TerminalModes {
   private readonly modes = new Map<string, number>();
@@ -172,6 +174,7 @@ class TerminalModes {
 
   update(chunk: string): string {
     const data = this.partial + chunk;
+    const continuing = this.alternate;
     let start = 0;
     for (const match of data.matchAll(modeSequence)) {
       if (!match[1]) {
@@ -181,13 +184,24 @@ class TerminalModes {
       for (const mode of match[1].split(';').map(Number)) {
         const group = modeGroup.get(mode);
         if (!group) continue;
-        if (group === 'screen' && match[2] === 'h') start = match.index;
+        if (group === 'screen' && !this.alternate && match[2] === 'h') start = match.index;
         if (match[2] === (group === 'cursor' ? 'l' : 'h')) this.modes.set(group, mode);
         else this.modes.delete(group);
       }
     }
-    this.partial = partialSequence.exec(data.slice(-128))?.[0] ?? '';
-    return data.slice(start);
+    const partial = partialSequence.exec(data)?.[0] ?? '';
+    let end = data.length - partial.length;
+    // A style reset after a full row belongs after the character that restores wrapping.
+    const style = trailingStyle.exec(data.slice(Math.max(0, end - 128), end));
+    if (style) end -= style[0].length;
+    // Keep an oversized, unfinished OSC inside an ignored command until its terminator.
+    let pending = partial;
+    if (partial.length > 8192) {
+      pending = partial.startsWith('\x1b]') ? '\x1b]99999;' : '';
+      if (partial.endsWith('\x1b')) pending += '\x1b';
+    }
+    this.partial = (style?.[0] ?? '') + pending;
+    return data.slice(continuing ? 0 : start, end);
   }
 
   prefix(serialized = false): string {
@@ -204,7 +218,6 @@ class AlternateScreen {
   private readonly serializer = new SerializeAddon();
   private region = '';
   private scrollTop = 0;
-  private trailingStyle = '';
 
   constructor(cols: number, rows: number) {
     this.terminal = new xterm.Terminal({ cols, rows, scrollback: 0, allowProposedApi: true });
@@ -231,11 +244,7 @@ class AlternateScreen {
   }
 
   write(data: string, done: () => void): void {
-    // A style reset after a full row belongs after the character that restores wrapping.
-    const input = this.trailingStyle + data;
-    // eslint-disable-next-line no-control-regex
-    this.trailingStyle = /(?:\x1b\[[0-9;:]*m)+$/.exec(input.slice(-128))?.[0] ?? '';
-    this.terminal.write(input.slice(0, input.length - this.trailingStyle.length), done);
+    this.terminal.write(data, done);
   }
 
   // Queue both operations with writes so that later output cannot change an earlier snapshot.
@@ -248,7 +257,6 @@ class AlternateScreen {
   }
 
   serialize(): Promise<string> {
-    const style = this.trailingStyle;
     return new Promise((resolve) => {
       this.terminal.write('', () => {
         // The serializer ends the normal screen with the current pen color. The
@@ -268,7 +276,7 @@ class AlternateScreen {
           if (line?.getCell(column)?.getWidth() === 0) column--;
           last = line?.getCell(column)?.getChars() ?? '';
         }
-        resolve(screen + this.region + `\x1b[${row + 1};${column + 1}H` + last + style);
+        resolve(screen + this.region + `\x1b[${row + 1};${column + 1}H` + last);
       });
     });
   }

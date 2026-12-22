@@ -17,6 +17,29 @@ async function replay(scrollback: Scrollback, cols = 10, extra = '') {
 }
 
 describe('Scrollback', () => {
+  it('keeps the prompt when a program enables the alternate screen twice', async () => {
+    const scrollback = new Scrollback(35, { cols: 10, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h\x1b[3;1H› prompt\x1b[?1049h\x1b[H');
+    scrollback.append('working');
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(2)?.translateToString(true)).toBe('› prompt');
+    terminal.dispose();
+  });
+
+  it.each([
+    '\x1b]0;title',
+    '\x1b]8',
+    '\x1b]8;;file:///' + 'a'.repeat(200),
+    '\x1b]0;' + 'x'.repeat(9000),
+  ])('keeps a split title or link off the draft (case %#)', async (prefix) => {
+    const scrollback = new Scrollback(20, { cols: 10, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h\x1b[3;1H› draft\x1b[3;3H' + prefix);
+    scrollback.append('suffix\x07\x1b[Hworking');
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(2)?.translateToString(true)).toBe('› draft');
+    terminal.dispose();
+  });
+
   it('enables focus reporting just once on attach', async () => {
     const scrollback = new Scrollback(10);
     scrollback.append('\x1b[?1049h\x1b[?1004h› prompt');
@@ -35,7 +58,7 @@ describe('Scrollback', () => {
 
   it('keeps the background of the last cell after a color reset', async () => {
     const scrollback = new Scrollback(10, { cols: 10, rows: 5, pause() {}, resume() {} });
-    scrollback.append('\x1b[?1049h\x1b[48;5;235m› prompt  \x1b[0m');
+    scrollback.append('\x1b[?1049h\x1b[48;5;235m› prompt  \x1b[0m\x1b[?2026l');
     scrollback.append('!');
     const terminal = await replay(scrollback);
     expect(terminal.buffer.active.getLine(0)?.getCell(9)?.getBgColor()).toBe(235);
