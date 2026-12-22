@@ -128,7 +128,7 @@ function operation(words: string[]) {
 
 function shellUrls(command: string, response: unknown, stdout: unknown, failed: boolean) {
   const script = command
-    .replace(/<<-?[ \t]*['"]?([\w-]+)(?![\w-])['"]?([^\n]*)\n[\s\S]*?^\t*\1[ \t]*$/gm, '$2')
+    .replace(/(<<-?[ \t]*['"]?([\w-]+)(?![\w-])[^\n]*)\n[\s\S]*?^\t*\2[ \t]*$/gm, '$1')
     .replace(/^[ \t]*cat[ \t]*>[^;|&\n]+/gm, '');
   const commands = bashCommands(script).map((part) => ({ ...part, action: operation(part.words) }));
   const actions = commands.map(({ action, separator, redirects }, index) => {

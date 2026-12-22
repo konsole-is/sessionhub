@@ -1431,6 +1431,28 @@ ISSUE-BODY`,
       );
       expect(tracked()).toEqual([pr]);
     });
+
+    it('ignores a URL read by jq from a heredoc that overrides the creation response', () => {
+      const { bash, tracked } = session();
+      bash(
+        `gh api repos/acme/app/issues -f title=Fix | jq -r .html_url <<'OLD-ISSUE'
+{"html_url":"${issue(1)}"}
+OLD-ISSUE`,
+        issue(1),
+      );
+      expect(tracked()).toEqual([]);
+    });
+
+    it('tracks the response when a heredoc supplies the API request before a pipe to jq', () => {
+      const { bash, tracked } = session();
+      bash(
+        `gh api repos/acme/app/issues --input - <<'REQUEST' | jq -r .html_url
+{"title":"Fix","body":"See ${issue(1)}"}
+REQUEST`,
+        issue(2),
+      );
+      expect(tracked()).toEqual([issue(2)]);
+    });
   });
 
   it('does not add a pull request as an artifact of a review session', () => {
