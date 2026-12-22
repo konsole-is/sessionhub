@@ -30,7 +30,7 @@ make electron    # download the Electron binary when it is missing (make dev and
 make punctuation-model # download the punctuation model that the app ships (make dev, make start and make dist run it)
 ```
 
-Pull requests that change the packaging, launcher, bundled CLI or workspace packages run `.github/workflows/package.yml`. It tests the packaged app on Linux, Windows and Apple silicon Macs. The smoke test shares a file through the packaged daemon, checks that it repairs an edited read-only copy and verifies that deleting the project removes its files. The release workflow also tests the Intel Mac build under Rosetta 2.
+Pull requests that change the packaging, launcher, bundled CLI or workspace packages run `.github/workflows/package.yml`. It tests the packaged app on Linux, Windows, Apple silicon Macs and Intel Macs. The smoke test shares a file through the packaged daemon, checks that it repairs an edited read-only copy and verifies that deleting the project removes its files.
 
 Use the Node.js and pnpm versions in `.tool-versions`. Node.js runs the TypeScript sources of the packages directly, so the daemon and the command line tool have no build step. `tsconfig.base.json` sets erasable syntax only: do not use enums, namespaces or constructor parameter properties. Imports name the `.ts` file.
 
@@ -105,7 +105,9 @@ A release packages the app for Linux, macOS and Windows and publishes the packag
    git push origin v0.2.0
    ```
 
-The tag starts `.github/workflows/release.yml`. It checks that the tag matches both version files, runs `make dist` on Linux, macOS and Windows, runs `scripts/smoke-test-package.sh` against each package (the x64 macOS app under Rosetta 2, because the macOS runner is arm64) and `scripts/test-windows-installer.sh` against the installer, and publishes a release with the `.deb`, the two `.dmg` files, the `.exe` installer and a `SHA256SUMS` file. To package and test the app on all systems without a release, run the Release workflow by hand from the Actions tab. To test a package locally, run `make dist` and then the smoke test with the launcher in `apps/desktop/dist`, for example `scripts/smoke-test-package.sh apps/desktop/dist/linux-unpacked/resources/bin/sessionhub`.
+The tag starts `.github/workflows/release.yml`. It checks that the tag matches both version files and runs `make dist` on Linux, macOS and Windows. Each package runs through `scripts/smoke-test-package.sh`. On Windows, `scripts/test-windows-installer.sh` installs the app first. In both the pull request and release workflows, an Apple silicon Mac builds the two Mac packages and tests the arm64 app. An Intel Mac mounts the x64 disk image and runs the smoke test on the app it contains.
+
+Once all package tests pass, the release workflow publishes the `.deb`, the two `.dmg` files, the `.exe` installer and a `SHA256SUMS` file. To package and test the app on all systems without publishing, run the Release workflow by hand from the Actions tab. To test a package locally, run `make dist` and then the smoke test with the launcher in `apps/desktop/dist`, for example `scripts/smoke-test-package.sh apps/desktop/dist/linux-unpacked/resources/bin/sessionhub`.
 
 The macOS packages have an ad-hoc signature and are not notarized, because the project has no Apple Developer certificate. The Windows installer has no signature. The README tells users how to open them.
 
