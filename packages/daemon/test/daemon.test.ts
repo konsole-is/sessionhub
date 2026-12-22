@@ -2372,46 +2372,59 @@ describe('daemon over its socket', () => {
     expect(await cleared).toBe(2);
   });
 
-  it('keeps the session open until the last terminal finishes closing', async () => {
-    await setConfig({
-      defaultAgent: 'claude',
-      agents: { claude: { command: fakeAgentCommand, resume: null } },
-    });
-    const { session } = await startSession();
-    daemon.store.updateSession(session.id, { state: 'idle' });
-    const shell = await daemon.sessions.openShell(session.id);
-    const wait = daemon.host.waitForExit.bind(daemon.host);
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => (release = resolve));
-    let closing = false;
-    vi.spyOn(daemon.host, 'waitForExit').mockImplementation(async (id, timeout) => {
-      await wait(id, timeout);
-      if (id === shell.id) {
-        closing = true;
-        await held;
-      }
-    });
-    const stop = daemon.sessions.stop(session.id);
-    try {
-      await waitFor(() => closing && daemon.sessions.agentShellPid(session.id) === null);
-      await client.request(
-        'hooks.event',
-        hookEvent('SessionStart', { session_id: 'new-id' }, { sessionEnv: session.id }),
-      );
-      expect(daemon.sessions.get(session.id).agentSessionId).toBe('new-id');
-      await client.request('hooks.event', hookEvent('SessionEnd', {}, { sessionEnv: session.id }));
-      await client.request('hooks.event', hookEvent('SessionEnd', { session_id: 'new-id' }));
-      expect(daemon.sessions.get(session.id).state).not.toBe('ended');
-      await expect(daemon.sessions.openShell(session.id)).rejects.toMatchObject({
-        code: 'invalid',
+  it.each(['SessionStart', 'SessionEnd'])(
+    'keeps the session open until the last terminal finishes closing after %s',
+    async (hook) => {
+      await setConfig({
+        defaultAgent: 'claude',
+        agents: { claude: { command: fakeAgentCommand, resume: null } },
       });
-    } finally {
-      release();
-      await stop;
-    }
-    expect(daemon.sessions.get(session.id).state).toBe('ended');
-    expect(daemon.store.activityOf([session.id], 1)).toMatchObject([{ text: 'Stopped' }]);
-  });
+      const { session } = await startSession();
+      daemon.store.updateSession(session.id, { state: 'idle' });
+      const shell = await daemon.sessions.openShell(session.id);
+      const wait = daemon.host.waitForExit.bind(daemon.host);
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      let closing = false;
+      vi.spyOn(daemon.host, 'waitForExit').mockImplementation(async (id, timeout) => {
+        await wait(id, timeout);
+        if (id === shell.id) {
+          closing = true;
+          await held;
+        }
+      });
+      const stop = daemon.sessions.stop(session.id);
+      try {
+        await waitFor(() => closing && daemon.sessions.agentShellPid(session.id) === null);
+        await client.request(
+          'hooks.event',
+          hookEvent(hook, { session_id: 'new-id' }, { sessionEnv: session.id }),
+        );
+        expect(daemon.sessions.get(session.id).agentSessionId).toBe('new-id');
+        await client.request(
+          'hooks.event',
+          hookEvent('UserPromptSubmit', { prompt: 'Check the ports' }, { sessionEnv: session.id }),
+        );
+        expect(daemon.store.activityShown(session.id, [], 0).map((entry) => entry.text)).toContain(
+          'Check the ports',
+        );
+        await client.request(
+          'hooks.event',
+          hookEvent('SessionEnd', {}, { sessionEnv: session.id }),
+        );
+        await client.request('hooks.event', hookEvent('SessionEnd', { session_id: 'new-id' }));
+        expect(daemon.sessions.get(session.id).state).not.toBe('ended');
+        await expect(daemon.sessions.openShell(session.id)).rejects.toMatchObject({
+          code: 'invalid',
+        });
+      } finally {
+        release();
+        await stop;
+      }
+      expect(daemon.sessions.get(session.id).state).toBe('ended');
+      expect(daemon.store.activityOf([session.id], 1)).toMatchObject([{ text: 'Stopped' }]);
+    },
+  );
 
   it.skipIf(process.platform === 'win32')('stops a job that cleared its environment', async () => {
     const { session } = await startSession();

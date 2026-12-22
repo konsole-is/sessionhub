@@ -294,10 +294,9 @@ export class ClaudeAdapter {
     if (payload.session_id !== undefined && !AGENT_SESSION_ID.test(payload.session_id))
       delete payload.session_id;
     const session = this.resolveSession(event, payload);
-    // The shutdown hook can arrive while Stop still waits for the other terminals.
     if (!session) return null;
+    // The shutdown hook can arrive while Stop still waits for the other terminals.
     const closing = this.ignoreHook(session.id, event);
-    if (closing && event.event === 'SessionEnd') return null;
     if (
       !session.outside &&
       !session.hooksSeen &&
@@ -419,16 +418,11 @@ export class ClaudeAdapter {
       if (payload.transcript_path) patch.transcriptPath = payload.transcript_path;
       if (event.configDir) patch.configDir = event.configDir;
     }
-    if (closing) {
-      this.store.updateSession(session.id, patch);
-      if (event.event === 'Stop')
-        this.collectReplies(this.store.getSession(session.id)!, event.agent);
-      if (event.event === 'PostToolUse') this.collectArtifacts(session, payload, 'closing');
-      overviewChanged(this.notifier, this.store, session.id);
-      return null;
-    }
+    if (event.ancestors.length)
+      patch.ancestors = [...new Set([...session.ancestors, ...event.ancestors])];
     // A Stop can be newer than the prompt that invalidated a completion report.
     if (
+      !closing &&
       event.event === 'UserPromptSubmit' &&
       session.done &&
       session.state !== 'archived' &&
@@ -446,6 +440,15 @@ export class ClaudeAdapter {
             .some((message) => message.at === event.at && message.text === text);
         if (!recorded) this.store.addOwnerMessage(session.id, text, event.at);
       }
+    }
+    if (closing) {
+      this.store.updateSession(session.id, patch);
+      if (event.event === 'Stop')
+        this.collectReplies(this.store.getSession(session.id)!, event.agent);
+      if (event.event === 'PostToolUse') this.collectArtifacts(session, payload, 'closing');
+      this.notifier.changed('sessions');
+      overviewChanged(this.notifier, this.store, session.id);
+      return null;
     }
     const boundary = turnBoundary || endsTurn;
     const boundaries = saved?.boundaries ?? [];
@@ -506,8 +509,6 @@ export class ClaudeAdapter {
       else if (this.recovering && saved?.pending)
         this.pendingTools.set(session.id, new Map(saved.pending));
     }
-    if (event.ancestors.length)
-      patch.ancestors = [...new Set([...session.ancestors, ...event.ancestors])];
     this.store.updateSession(session.id, patch);
 
     this.turnUpdated = false;
