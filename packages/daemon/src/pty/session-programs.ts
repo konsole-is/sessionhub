@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { RpcError } from '@sessionhub/protocol';
-import { macProcessVariable } from '@sessionhub/protocol/node';
+import { macProcessInfo, macProcessVariable } from '@sessionhub/protocol/node';
 import {
   endWindowsProgram,
   windowsProcessEnvironment,
@@ -16,8 +16,19 @@ const STOP_MS = 2000;
 let lastScan = Promise.resolve();
 let queuedScan: ReturnType<typeof scan> | undefined;
 
+async function processesAtStop() {
+  if (process.platform === 'win32') return windowsProgramsAtStop();
+  const rows = await readProcesses();
+  if (process.platform !== 'darwin') return rows;
+  // macOS ps rounds start times to seconds. A PID can be reused within that second.
+  return rows.flatMap((row) => {
+    const info = macProcessInfo(row.pid);
+    return info ? [{ ...row, ...info }] : [];
+  });
+}
+
 async function scan() {
-  const rows = process.platform === 'win32' ? windowsProgramsAtStop() : await readProcesses();
+  const rows = await processesAtStop();
   if (!rows.some((row) => row.pid === process.pid))
     throw new RpcError('Could not list processes.', 'unavailable');
   return { rows, markers: new Map<number, string | undefined>() };
@@ -131,6 +142,7 @@ export async function trackSessionPrograms(
         } else {
           if (starts.get(pid) !== started) continue;
           if (!forced && signaled.get(pid) === started) continue;
+          if (process.platform === 'darwin' && macProcessInfo(pid)?.started !== started) continue;
           try {
             process.kill(pid, forced ? 'SIGKILL' : 'SIGTERM');
             signaled.set(pid, started);

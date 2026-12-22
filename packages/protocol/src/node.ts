@@ -17,7 +17,7 @@ import { RpcClient, type RequestOptions, type Transport } from './rpc.ts';
 import { requireProof } from './server-proof.ts';
 
 export { answerChallenge, requireProof } from './server-proof.ts';
-export { macProcessVariable } from './macos.ts';
+export { macProcessInfo, macProcessVariable } from './macos.ts';
 
 export function availableAgents(env: NodeJS.ProcessEnv): ('claude' | 'codex')[] {
   const extensions = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', '.com'] : [''];

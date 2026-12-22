@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { windowsProgramsAtStop } from '@sessionhub/protocol/windows';
-import { macProcessVariable } from '@sessionhub/protocol/node';
+import { macProcessInfo, macProcessVariable } from '@sessionhub/protocol/node';
 import * as processList from './background-commands.ts';
 import { trackSessionPrograms } from './session-programs.ts';
 
@@ -33,6 +33,7 @@ vi.mock('node:child_process', async (original) => ({
 }));
 
 vi.mock('@sessionhub/protocol/node', () => ({
+  macProcessInfo: vi.fn((pid: number) => programs.find((row) => row.pid === pid)),
   macProcessVariable: vi.fn(() => 'SESSIONHUB_PROCESS_OWNER=own'),
 }));
 
@@ -43,6 +44,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.mocked(macProcessInfo).mockReset();
   vi.mocked(macProcessVariable).mockReset();
   Object.defineProperty(process, 'platform', { value: platform });
   vi.restoreAllMocks();
@@ -152,20 +154,31 @@ it('retains the identity of an unmarked job missing from one snapshot', async ()
   expect(programs).toEqual([daemon]);
 });
 
-it('skips a Unix pid reused during the environment scan', async () => {
-  Object.defineProperty(process, 'platform', { value: 'darwin' });
-  const self = { ...daemon, pgid: 1, tpgid: 1 };
-  const child = { ...launcher, pgid: 2, tpgid: 2 };
-  vi.spyOn(processList, 'readProcesses')
-    .mockResolvedValueOnce([self, child])
-    .mockResolvedValueOnce([self, child])
-    .mockResolvedValueOnce([self, { ...child, started: '21' }])
-    .mockResolvedValue([self]);
-  const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
-  const stop = await trackSessionPrograms('own', [], new Map());
-  await stop();
-  expect(signal).not.toHaveBeenCalled();
-});
+it.each([1, 2, 3])(
+  'skips a macOS pid reused within one second after read %i',
+  async (reuseAfter) => {
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
+    const self = { ...daemon, pgid: 1, tpgid: 1 };
+    const child = { ...launcher, ppid: 1, pgid: 2, tpgid: 2 };
+    let reads = 0;
+    vi.mocked(macProcessInfo).mockImplementation((pid) => {
+      if (pid === process.pid) return daemon;
+      return { ...child, started: ++reads <= reuseAfter ? '10000001' : '10000002' };
+    });
+    vi.mocked(macProcessVariable)
+      .mockReturnValueOnce('SESSIONHUB_PROCESS_OWNER=own')
+      .mockReturnValue(undefined);
+    vi.spyOn(processList, 'readProcesses')
+      .mockResolvedValueOnce([self, child])
+      .mockResolvedValueOnce([self, child])
+      .mockResolvedValueOnce([self, child])
+      .mockResolvedValue([self]);
+    const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
+    const stop = await trackSessionPrograms('own', [], new Map());
+    await stop();
+    expect(signal).not.toHaveBeenCalled();
+  },
+);
 
 it('remembers a child first seen while checking the launcher before a signal', async () => {
   Object.defineProperty(process, 'platform', { value: 'darwin' });
@@ -173,6 +186,7 @@ it('remembers a child first seen while checking the launcher before a signal', a
   const parent = { ...launcher, pgid: 2, tpgid: 2 };
   const worker = { ...parent, pid: 102, ppid: parent.pid, started: '11' };
   const orphan = { ...worker, ppid: 1 };
+  programs.push(worker);
   vi.mocked(macProcessVariable).mockImplementation((pid) =>
     pid === parent.pid ? 'SESSIONHUB_PROCESS_OWNER=own' : undefined,
   );

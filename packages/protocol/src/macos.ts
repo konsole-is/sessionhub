@@ -4,16 +4,33 @@ import type * as Koffi from 'koffi';
 function load() {
   const koffi = createRequire(import.meta.url)('koffi') as typeof Koffi;
   const libc = koffi.load('/usr/lib/libSystem.B.dylib');
-  return libc.func('int sysctl(int*, unsigned int, void*, size_t*, void*, size_t)');
+  const libproc = koffi.load('/usr/lib/libproc.dylib');
+  return {
+    sysctl: libc.func('int sysctl(int*, unsigned int, void*, size_t*, void*, size_t)'),
+    pidinfo: libproc.func('int proc_pidinfo(int, int, uint64_t, void*, int)'),
+  };
 }
 
-let sysctl: ReturnType<typeof load> | undefined;
+let api: ReturnType<typeof load> | undefined;
 const CTL_KERN = 1;
 const KERN_PROCARGS2 = 49;
+const PROC_PIDTBSDINFO = 3;
+
+/** The macOS parent and start time in microseconds, or undefined if unreadable. */
+export function macProcessInfo(pid: number) {
+  api ??= load();
+  // Darwin's sys/proc_info.h puts the two 64-bit start fields last in proc_bsdinfo.
+  const info = Buffer.alloc(136);
+  if (api.pidinfo(pid, PROC_PIDTBSDINFO, 0, info, info.length) !== info.length) return undefined;
+  const seconds = info.readBigUInt64LE(120);
+  const micros = info.readBigUInt64LE(128);
+  return { ppid: info.readUInt32LE(16), started: String(seconds * 1_000_000n + micros) };
+}
 
 /** On macOS, returns the NAME=value entry for a prefix of the form NAME=, if readable. */
 export function macProcessVariable(pid: number, prefix: string): string | undefined {
-  sysctl ??= load();
+  api ??= load();
+  const { sysctl } = api;
   const mib = new Int32Array([CTL_KERN, KERN_PROCARGS2, pid]);
   const size = Buffer.alloc(8);
   if (sysctl(mib, mib.length, null, size, null, 0) !== 0) return undefined;
