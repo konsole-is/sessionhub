@@ -89,6 +89,8 @@ export const useWorktrees = (sessionId: string, active: boolean) =>
 /** The query of a session's Changes view, for a read outside a component. */
 export const changesQuery = (sessionId: string) => ({
   queryKey: keys.changes(sessionId),
+  // Terminal links can reuse a list for five seconds between lookups.
+  gcTime: 5000,
   queryFn: () => request('changes.get', { sessionId }).then(changesFromOlderDaemon),
 });
 
@@ -143,6 +145,7 @@ export const useFile = (
   const source = use(FileSourceContext);
   return useQuery({
     queryKey: keys.file(sessionId, root, path ?? '', side, source.name, source.pin?.(side) ?? null),
+    gcTime: 0,
     queryFn: () => source.read(sessionId, root, path!, side),
     enabled: path !== null && active,
   });
@@ -152,6 +155,7 @@ export const useFile = (
 export const useReview = (sessionId: string, active = true) =>
   useQuery({
     queryKey: keys.review(sessionId),
+    gcTime: 0,
     queryFn: () => request('reviews.get', { sessionId }),
     enabled: active,
   });
