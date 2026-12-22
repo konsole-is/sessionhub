@@ -13,14 +13,23 @@ async function identity(pid: number) {
   return rows.find((row) => row.pid === pid);
 }
 
-function start(owner?: string) {
-  return spawn(
-    process.execPath,
-    ['-e', 'process.stdout.write("!"); process.stdin.pipe(process.stdout)'],
-    {
-      env: { ...process.env, SESSIONHUB_PROCESS_OWNER: owner },
-    },
-  );
+function start(owner?: string, ignoreTerm = false) {
+  const script = `
+    if (${ignoreTerm}) process.on('SIGTERM', () => {});
+    process.stdout.write('!');
+    process.stdin.pipe(process.stdout);
+  `;
+  return spawn(process.execPath, ['-e', script], {
+    env: { ...process.env, SESSIONHUB_PROCESS_OWNER: owner },
+  });
+}
+
+async function expectResponsive(child: ReturnType<typeof start>) {
+  expect(child.exitCode).toBeNull();
+  expect(child.signalCode).toBeNull();
+  const reply = once(child.stdout, 'data');
+  child.stdin.write('?');
+  expect(String((await reply)[0])).toBe('?');
 }
 
 it('stops the marked program and spares a live PID whose start time differs by one tick', async () => {
@@ -55,13 +64,31 @@ it('stops the marked program and spares a live PID whose start time differs by o
     if (process.platform === 'win32') endWindowsProgram(pid, stale);
     await stop();
     await exited;
-    expect(other.exitCode).toBeNull();
-    expect(other.signalCode).toBeNull();
-    const reply = once(other.stdout, 'data');
-    other.stdin.write('?');
-    expect(String((await reply)[0])).toBe('?');
+    await expectResponsive(other);
   } finally {
     owned.kill();
+    other.kill();
+  }
+});
+
+it('forces a stubborn program to exit and spares a known PID marked for another session', async () => {
+  const session = randomUUID();
+  const owned = start(session, true);
+  const other = start(randomUUID());
+  const exited = once(owned, 'exit');
+  try {
+    await Promise.all([once(owned.stdout, 'data'), once(other.stdout, 'data')]);
+    const info = await identity(other.pid!);
+    assert(info?.started);
+    const known = new Map([[other.pid!, info.started]]);
+    const stop = await trackSessionPrograms(session, [], known);
+    await stop();
+    await exited;
+    if (process.platform === 'win32') expect(owned.exitCode).toBe(1);
+    else expect(owned.signalCode).toBe('SIGKILL');
+    await expectResponsive(other);
+  } finally {
+    owned.kill('SIGKILL');
     other.kill();
   }
 });
