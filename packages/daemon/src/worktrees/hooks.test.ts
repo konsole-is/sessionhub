@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   statSync,
@@ -102,7 +103,7 @@ describe('installGitHooks', () => {
 
 describe('the marker of a new worktree', () => {
   it.each([false, true])(
-    'forwards the hook without claiming a locked marker (exists: %s)',
+    'forwards the hook despite an abandoned lock and preserves any claim (exists: %s)',
     (exists) => {
       const { top, dir, plain, agent } = setup();
       const path = join(top, 'wt');
@@ -115,10 +116,29 @@ describe('the marker of a new worktree', () => {
       expect(result.status).toBe(0);
       expect(result.stderr).toContain('forwarded');
       if (exists) expect(readFileSync(marker, 'utf8')).toBe('current\n');
-      else expect(existsSync(marker)).toBe(false);
+      else expect(readFileSync(marker, 'utf8')).toBe('s-1\n');
       expect(existsSync(marker + '.lock')).toBe(true);
     },
   );
+
+  it('cleans up a failed marker write and lets the next hook claim it', () => {
+    const { top, dir, plain, agent, hooks } = setup();
+    const path = join(top, 'wt');
+    plain('worktree', 'add', '-q', path, '-b', 'feat/b');
+    const gitDir = join(dir, '.git', 'worktrees', 'wt');
+    const args = ['hook', 'run', 'post-checkout', '--', '0000', 'abcd', '1'];
+    const script = join(hooks, 'post-checkout');
+    const original = readFileSync(script, 'utf8');
+    writeFileSync(
+      script,
+      original.replace('#!/bin/sh', '#!/bin/sh\nmv() { return 1; }\nln() { return 1; }'),
+    );
+    expect(agent(args, {}, path).status).toBe(0);
+    expect(readdirSync(gitDir).filter((name) => name.startsWith(MARKER_FILE))).toEqual([]);
+    writeFileSync(script, original);
+    expect(agent(args, {}, path).status).toBe(0);
+    expect(readFileSync(join(gitDir, MARKER_FILE), 'utf8')).toBe('s-1\n');
+  });
 
   it('names the session that made the worktree, in its private git folder', () => {
     const { top, dir, agent } = setup();

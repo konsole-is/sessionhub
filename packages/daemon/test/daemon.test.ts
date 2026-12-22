@@ -7017,6 +7017,58 @@ describe('daemon over its socket', () => {
       return { release, reading, launches };
     };
 
+    it.each(['same', 'replaced', 'revoked', 'claimed'])(
+      'rechecks pending trust after shutdown before the first launch (%s)',
+      async (stage) => {
+        const { release, reading } = await holdMainCheckoutReads();
+        const configDir = join(home, 'agent-config');
+        mkdirSync(configDir);
+        const record = join(configDir, '.claude.json');
+        const main = realpathSync(repo);
+        writeFileSync(
+          record,
+          JSON.stringify({ projects: { [main]: { hasTrustDialogAccepted: true } } }),
+        );
+        await setConfig({
+          agents: {
+            fake: { command: fakeAgentCommand, resume: null },
+            claude: { command: fakeAgentCommand, resume: null },
+          },
+        });
+        vi.stubEnv('CLAUDE_CONFIG_DIR', configDir);
+        try {
+          const start = daemon.sessions.create({ cwd: repo, agent: 'claude' });
+          await reading;
+          daemon.sessions.beginStop();
+          release();
+          const session = await start;
+          const { path, branch } = daemon.sessions.get(session.id).createdWorktree!;
+          expect(readFileSync(record, 'utf8')).not.toContain(JSON.stringify(path));
+          await restartDaemon(() => {
+            const git = (...args: string[]) =>
+              execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+            if (stage === 'revoked') writeFileSync(record, '{"projects":{}}');
+            if (stage === 'replaced') {
+              git('worktree', 'remove', path);
+              git('worktree', 'add', '-q', path, branch);
+            }
+            if (stage === 'claimed' || stage === 'replaced') {
+              const dir = git('-C', path, 'rev-parse', '--absolute-git-dir');
+              writeFileSync(join(dir, MARKER_FILE), stage === 'claimed' ? 'other' : session.id);
+            }
+          });
+          await waitFor(() => !daemon.sessions.get(session.id).needsReopen);
+          const data = JSON.parse(readFileSync(record, 'utf8')) as {
+            projects: Record<string, { hasTrustDialogAccepted?: boolean }>;
+          };
+          expect(data.projects[path]?.hasTrustDialogAccepted === true).toBe(stage === 'same');
+        } finally {
+          release();
+          vi.unstubAllEnvs();
+        }
+      },
+    );
+
     it('starts no agent for a child whose parent is archived while the start waits', async () => {
       const parent = await client.request('sessions.create', { cwd: repo, inMainCheckout: true });
       const { release, reading, launches } = await holdMainCheckoutReads();
@@ -7838,7 +7890,7 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
       expect(git('worktree', 'list', '--porcelain')).not.toContain(`${repo}-`);
     });
 
-    it.each(['branch', 'add', 'reset', 'new owner', 'other branch'])(
+    it.each(['branch', 'add', 'checkout-index', 'new owner', 'other branch'])(
       'bounds shutdown and checks the owner on restart after an interrupted %s',
       async (stage) => {
         await turnOn();
@@ -7852,7 +7904,7 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
                 (args[0] === 'update-ref' && args.includes('--create-reflog'))
               : stage === 'add'
                 ? args[1] === 'add'
-                : args[0] === 'reset';
+                : args[0] === 'checkout-index';
           const result = await git(dir, args, ...rest);
           if (pause) {
             ready.resolve();
@@ -7899,7 +7951,7 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
       },
     );
 
-    it.each(['branch', 'add', 'reset'])(
+    it.each(['branch', 'add', 'read-tree'])(
       'cleans up a start when the daemon stops during the %s step',
       async (step) => {
         await turnOn();
@@ -7908,7 +7960,7 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
         const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
         const ready = join(home, 'git-ready');
         const pause =
-          step === 'reset'
+          step === 'read-tree'
             ? `touch '${slashed(ready)}'; sleep 20`
             : `'${real}' "$@" || exit 1; touch '${slashed(ready)}'; sleep 0.5; exit 0`;
         writeProgram(

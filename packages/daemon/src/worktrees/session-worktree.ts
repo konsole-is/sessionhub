@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import {
+  linkSync,
   lstatSync,
-  mkdirSync,
   readdirSync,
   renameSync,
   rmdirSync,
@@ -155,21 +156,13 @@ export async function createSessionWorktree(
       ...(options.deferCopy ? { checkDestination } : {}),
       notIgnored: selection?.notIgnored ?? [],
       baseNote: base.note,
-      trust: async (mayLaunch, afterWait) => {
-        if (!preparer || options.untrustedCode) return null;
-        try {
-          await preparer.trust(
-            mainCheckout,
-            path,
-            options.configDir,
-            () => unchanged() && (!mayLaunch || mayLaunch()),
-            afterWait,
-          );
-          return null;
-        } catch (error) {
-          return error instanceof Error ? error.message : String(error);
-        }
-      },
+      trust: worktreeTrust(
+        options.untrustedCode ? null : preparer,
+        mainCheckout,
+        path,
+        options.configDir,
+        unchanged,
+      ),
     };
   } catch (error) {
     if (made) await rollBackSessionWorktree(mainCheckout, made, options.canRollBack);
@@ -179,6 +172,30 @@ export async function createSessionWorktree(
       'worktree_failed',
     );
   }
+}
+
+export function worktreeTrust(
+  preparer: WorktreePreparer | null,
+  main: string,
+  path: string,
+  configDir: string | null,
+  unchanged: () => boolean,
+): SessionWorktree['trust'] {
+  return async (mayLaunch, afterWait) => {
+    if (!preparer || !unchanged()) return null;
+    try {
+      await preparer.trust(
+        main,
+        path,
+        configDir,
+        () => unchanged() && (!mayLaunch || mayLaunch()),
+        afterWait,
+      );
+      return null;
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
+  };
 }
 
 /**
@@ -193,24 +210,22 @@ export async function writeSessionMarker(worktree: string, sessionId: string): P
 }
 
 function writeMarker(marker: string, sessionId: string, expected?: string | null): boolean {
-  const lock = marker + '.lock';
-  const owner = join(lock, 'owner');
+  const owner = marker + '.' + randomUUID();
   try {
-    mkdirSync(lock, { mode: 0o700 });
+    writeFileSync(owner, `${sessionId}\n`, { flag: 'wx', mode: 0o600 });
+    // Both writers link a first claim without overwriting. Only the daemon transfers
+    // an existing marker, with no gap in which the hook could claim it.
+    if (expected === null) linkSync(owner, marker);
+    else {
+      if (expected !== undefined && readMarker(marker) !== expected) return false;
+      renameSync(owner, marker);
+    }
+    return true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
     throw error;
-  }
-  try {
-    if (expected !== undefined && readMarker(marker) !== expected) return false;
-    if (expected === null && occupied(marker)) return false;
-    // A symlink at the marker could name any file: replace it and never write through it.
-    writeFileSync(owner, `${sessionId}\n`, { flag: 'wx' });
-    renameSync(owner, marker);
-    return true;
   } finally {
     if (occupied(owner)) unlinkSync(owner);
-    rmdirSync(lock);
   }
 }
 
@@ -286,7 +301,7 @@ export async function recoverRegistration(
   const last = await tryGit(mainCheckout, ['reflog', 'show', '-1', '--format=%H %gs', ref]);
   if (last !== `${baseCommit} ${registrationReason(sessionId)}`) return;
   if (!occupied(path)) {
-    await deleteBranchAt(mainCheckout, branch, baseCommit);
+    await deleteRegistrationBranch(mainCheckout, registration);
     return;
   }
   const checkout = captureCheckout(registration);
@@ -363,26 +378,28 @@ async function addWorktree(
     );
     checkout = captureCheckout(made);
     signal?.throwIfAborted();
-    if (!(await unlockRegistration(made, checkout, signal)))
+    if (!checkout.gitDir || !(await unlockRegistration(made, checkout, signal)))
       throw new Error('The worktree changed during registration');
     // The configuration on the new branch can turn on more filters, such as
     // through includeIf "onbranch:", so the list comes from the worktree.
     const env = await withoutRepoFilters(made.path);
-    if (!checkout.unchanged()) throw new Error('The worktree changed before checkout');
-    await git(
-      made.path,
-      ['reset', '--hard', '--quiet', '--no-recurse-submodules'],
-      undefined,
-      env,
-      undefined,
-      signal,
-    );
+    if (occupied(join(checkout.gitDir, 'index')))
+      throw new Error('The checkout already has an index');
+    // checkout-index without --force refuses files saved since registration.
+    for (const args of [
+      ['read-tree', made.baseCommit],
+      ['checkout-index', '--all', '--index'],
+    ]) {
+      if (!checkout.unchanged() || readMarker(join(checkout.gitDir, MARKER_FILE)) !== sessionId)
+        throw new Error('The worktree changed before checkout');
+      await git(made.path, args, undefined, env, undefined, signal);
+    }
   } catch (error) {
     if (signal?.aborted) throw error;
     // A failed add can leave a branch, but the folder may belong to a competing add.
     if (checkout)
       await rollBackSessionWorktree(mainCheckout, { ...checkout, folderExisted }, canRollBack);
-    else await deleteBranchAt(mainCheckout, made.branch, made.baseCommit);
+    else await deleteRegistrationBranch(mainCheckout, made);
     throw error;
   }
   return checkout;
@@ -483,9 +500,25 @@ function sameSubfolder(startFolder: string, mainCheckout: string, worktree: stri
   return worktree;
 }
 
-async function cleanUpMissingCheckout(mainCheckout: string, made: Destination): Promise<void> {
+function deleteRegistrationBranch(
+  mainCheckout: string,
+  made: Destination & { sessionId?: string },
+) {
+  return deleteBranchAt(
+    mainCheckout,
+    made.branch,
+    made.baseCommit,
+    undefined,
+    made.sessionId ? registrationReason(made.sessionId) : undefined,
+  );
+}
+
+async function cleanUpMissingCheckout(
+  mainCheckout: string,
+  made: SessionWorktree['checkout'],
+): Promise<void> {
   try {
-    if (!occupied(made.path)) await deleteBranchAt(mainCheckout, made.branch, made.baseCommit);
+    if (!occupied(made.path)) await deleteRegistrationBranch(mainCheckout, made);
   } catch {
     return;
   }
@@ -529,7 +562,7 @@ export async function rollBackSessionWorktree(
   if (made.folderExisted === false && !removeUnpopulatedCheckout(made.path, gitDir)) return;
   if ((await tryGit(mainCheckout, ['worktree', 'remove', made.path], env ?? undefined)) === null)
     return;
-  await deleteBranchAt(mainCheckout, made.branch, made.baseCommit);
+  await deleteRegistrationBranch(mainCheckout, made);
 }
 
 // Git sees staged deletions in an empty --no-checkout worktree. It can unregister a missing one.
@@ -569,7 +602,7 @@ function occupied(path: string): boolean {
 }
 
 /** Capture immediately after Git adds the checkout, before any further work. */
-export function captureCheckout(made: Destination) {
+export function captureCheckout(made: Destination & { sessionId?: string }) {
   return { ...made, ...captureLinkedCheckout(made.path, made.branch) };
 }
 
@@ -588,26 +621,29 @@ export function captureLinkedCheckout(path: string, branch?: string) {
   };
 }
 
+function folderIdentity(path: string): string | null {
+  try {
+    const stat = lstatSync(path, { bigint: true });
+    return stat.isDirectory() ? `${stat.dev}:${stat.ino}:${stat.birthtimeNs}` : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The check fails for a missing or replaced folder, even when Git reuses its name. */
 export function captureFolder(path: string): () => boolean {
-  const identity = () => {
-    try {
-      const stat = lstatSync(path, { bigint: true });
-      return stat.isDirectory() ? stat : null;
-    } catch {
-      return null;
-    }
-  };
-  const original = identity();
-  return () => {
-    const now = identity();
-    return (
-      !!original &&
-      now?.dev === original.dev &&
-      now.ino === original.ino &&
-      now.birthtimeNs === original.birthtimeNs
-    );
-  };
+  const original = folderIdentity(path);
+  return () => original !== null && folderIdentity(path) === original;
+}
+
+/** A restart may extend trust only to the same checkout of the same repository. */
+export function trustIdentity(created: CreatedWorktree, sessionId: string): string | null {
+  if (!created.mainCheckout || created.untrustedCode) return null;
+  const identity = checkoutIdentity(created.path);
+  if (!identity || identity.head !== `ref: refs/heads/${created.branch}`) return null;
+  if (readMarker(join(identity.gitDir, MARKER_FILE)) !== sessionId) return null;
+  const folders = [created.mainCheckout, created.path, identity.gitDir].map(folderIdentity);
+  return folders.includes(null) ? null : JSON.stringify(folders);
 }
 
 function checkoutIdentity(path: string) {

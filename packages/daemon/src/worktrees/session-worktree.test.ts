@@ -85,6 +85,25 @@ function addOrigin(repo: Repo): string {
 const failsWith = (code: string) => expect.objectContaining({ code });
 
 describe('createSessionWorktree', () => {
+  it('preserves a file saved at a tracked path during registration', async () => {
+    const repo = testRepo();
+    const folder = join(repo.home, 'widgets-3f9a2c1d');
+    const file = join(folder, 'base.txt');
+    const git = gitCommands.git;
+    const spy = vi.spyOn(gitCommands, 'git').mockImplementation(async (cwd, args, ...rest) => {
+      const result = await git(cwd, args, ...rest);
+      if (args[1] === 'add') writeFileSync(file, 'local notes\n');
+      return result;
+    });
+    try {
+      await expect(create(repo)).rejects.toEqual(failsWith('worktree_failed'));
+      expect(readFileSync(file, 'utf8')).toBe('local notes\n');
+      expect(repo.git(folder, 'branch', '--show-current')).toBe('session/3f9a2c1d');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('creates <repo>-<id> on session/<id> from origin/<default branch>, without upstream', async () => {
     const repo = testRepo();
     const remoteTip = addOrigin(repo);
@@ -678,14 +697,31 @@ describe('sessionMarker', () => {
     expect(readFileSync(markerPath, 'utf8')).toBe('new-owner');
   });
 
-  it('refuses to transfer a marker while the post-checkout hook holds its lock', async () => {
+  it('can transfer a marker after a writer dies with its temporary file', async () => {
     const { linked, markerPath } = linkedWorktree();
     writeFileSync(markerPath, 'previous');
     const marker = (await sessionMarkerFile(linked))!;
     mkdirSync(markerPath + '.lock');
-    expect(marker.replace('previous', sessionId)).toBe(false);
-    expect(marker.read()).toBe('previous');
-    expect(existsSync(markerPath + '.lock')).toBe(true);
+    writeFileSync(join(markerPath + '.lock', 'owner'), 'unfinished');
+    expect(marker.replace('previous', sessionId)).toBe(true);
+    expect(marker.read()).toBe(sessionId);
+  });
+
+  it('keeps a hook claim made while the daemon publishes its first marker', async () => {
+    const { linked, markerPath } = linkedWorktree();
+    const marker = (await sessionMarkerFile(linked))!;
+    const fs = await import('node:fs');
+    const link = fs.linkSync;
+    const spy = vi.spyOn(fs, 'linkSync').mockImplementationOnce((source, dest) => {
+      writeFileSync(markerPath, 'hook-owner');
+      link(source, dest);
+    });
+    try {
+      expect(marker.replace(null, sessionId)).toBe(false);
+      expect(marker.read()).toBe('hook-owner');
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('returns null at once for a marker longer than a session id can be', async () => {
@@ -756,7 +792,7 @@ describe('rollBackSessionWorktree', () => {
   });
 
   it.each(['untracked', 'ignored', 'edited'])(
-    'keeps an %s file saved during a failed reset and its branch',
+    'keeps an %s file saved during a failed checkout and its branch',
     async (kind) => {
       const repo = testRepo();
       const path = join(repo.home, 'widgets-3f9a2c1d');
@@ -765,13 +801,13 @@ describe('rollBackSessionWorktree', () => {
       if (kind === 'ignored') commit(repo, { '.gitignore': 'notes.txt\n' });
       const git = gitCommands.git;
       const spy = vi.spyOn(gitCommands, 'git').mockImplementation(async (cwd, args, ...rest) => {
-        if (args[0] !== 'reset') return git(cwd, args, ...rest);
+        if (args[0] !== 'checkout-index') return git(cwd, args, ...rest);
         if (kind !== 'untracked') await git(cwd, args, ...rest);
         writeFileSync(file, 'work in progress\n');
-        throw new Error('reset interrupted');
+        throw new Error('checkout interrupted');
       });
       try {
-        await expect(create(repo)).rejects.toThrow('reset interrupted');
+        await expect(create(repo)).rejects.toThrow('checkout interrupted');
       } finally {
         spy.mockRestore();
       }
@@ -914,6 +950,29 @@ describe('rollBackSessionWorktree', () => {
     ).rejects.toEqual(failsWith('worktree_failed'));
     expect(repo.git(repo.dir, 'rev-parse', branch)).toBe(base);
   });
+
+  it.each([false, true])(
+    'checks branch ownership after failed add (replaced: %s)',
+    async (replace) => {
+      const repo = testRepo();
+      const branch = 'session/3f9a2c1d';
+      const git = gitCommands.git;
+      const spy = vi.spyOn(gitCommands, 'git').mockImplementation(async (cwd, args, ...rest) => {
+        if (args[1] !== 'add') return git(cwd, args, ...rest);
+        if (replace) {
+          repo.git(cwd, 'branch', '-D', branch);
+          repo.git(cwd, 'branch', branch);
+        }
+        throw new Error('registration failed');
+      });
+      try {
+        await expect(create(repo)).rejects.toThrow('registration failed');
+        expect(repo.git(repo.dir, 'branch', '--list', branch).trim()).toBe(replace ? branch : '');
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
 
   it('removes its own branch when another process occupies the destination', async () => {
     const repo = testRepo();

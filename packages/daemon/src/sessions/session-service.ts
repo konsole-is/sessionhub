@@ -25,6 +25,7 @@ import {
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
 import { codexLaunchPrompt } from '../agents/codex-events.ts';
 import { terminalHistoryOf } from '../agents/terminal-history.ts';
+import { preparerFor } from '../agents/worktree-preparers.ts';
 import type { AgentLaunch } from '../agents/inbox-of.ts';
 import { instructionsFor, isDirectClaude } from '../agents/launch-instructions.ts';
 import { PROJECT_LAUNCH_RULE } from '../agents/project-skill.ts';
@@ -74,6 +75,8 @@ import {
   type SessionWorktree,
   type WorktreeRegistration,
   sessionMarkerFile,
+  trustIdentity,
+  worktreeTrust,
 } from '../worktrees/session-worktree.ts';
 import { isHeldOpen, processFolders, sessionUsesFolder } from '../worktrees/folders-in-use.ts';
 import { removeUnusedWorktree } from '../worktrees/remove-unused.ts';
@@ -132,6 +135,7 @@ const SETTLE_STARTS_MS = 4000;
 const PROCESSES_FRESH_MS = 2000;
 
 const pendingSiblingKey = (id: string) => `pendingSiblingLaunch:${id}`;
+const pendingTrustKey = (id: string) => `pendingWorktreeTrust:${id}`;
 
 /** The largest start prompt, in bytes. Linux refuses a larger variable at exec. */
 export const PROMPT_LIMIT_BYTES = 100 * 1024;
@@ -552,6 +556,8 @@ export class SessionService {
         const inserted = this.store.transaction(() => {
           this.forgetRegistration(id);
           if (siblingOf) this.store.setValue(pendingSiblingKey(id), '1');
+          else if (placed.createdWorktree)
+            this.store.setValue(pendingTrustKey(id), trustIdentity(placed.createdWorktree, id));
           return this.insertNewSession(
             id,
             folder,
@@ -2627,6 +2633,24 @@ export class SessionService {
     return launched;
   }
 
+  private pendingTrust(id: string): SessionWorktree['trust'] | undefined {
+    const identity = this.store.value(pendingTrustKey(id));
+    if (!identity) return;
+    const session = this.get(id);
+    const created = session.createdWorktree;
+    if (!created?.mainCheckout || this.inUntrustedCode(session.cwd)) return;
+    const codex = this.isCodex(session.agent);
+    if (codex && (!session.configDir || this.codexHome(session.agent) !== session.configDir))
+      return;
+    return worktreeTrust(
+      preparerFor(codex ? 'codex' : session.agent),
+      created.mainCheckout,
+      created.path,
+      session.configDir,
+      () => trustIdentity(created, id) === identity,
+    );
+  }
+
   private async launchInShell(
     record: TerminalRecord,
     { command, hosted }: { command: string; hosted: HostedLaunch | undefined },
@@ -2674,11 +2698,15 @@ export class SessionService {
       available = shellPid !== null && (await this.noOtherProcesses(sibling, shellPid));
       return canLaunch();
     };
-    if (trust && canLaunch()) {
-      const trustError = await this.inTurn(record.sessionId, async () => {
+    if (!canLaunch()) return false;
+    const prepare = trust ?? this.pendingTrust(record.sessionId);
+    if (prepare) {
+      const setup = async () => {
         if (!(await checkOccupancy())) return null;
-        return trust(canLaunch, checkOccupancy);
-      });
+        return prepare(canLaunch, checkOccupancy);
+      };
+      // Reopen already holds the session queue.
+      const trustError = trust ? await this.inTurn(record.sessionId, setup) : await setup();
       if (trustError)
         this.store.addActivity(
           record.sessionId,
@@ -2700,6 +2728,8 @@ export class SessionService {
       this.host.write(record.id, enter + (launch?.command ?? command) + '\r');
       if (this.startingSiblings.delete(record.sessionId))
         this.store.setValue(pendingSiblingKey(record.sessionId), null);
+      else if (trust || this.store.value(pendingTrustKey(record.sessionId)))
+        this.store.setValue(pendingTrustKey(record.sessionId), null);
       return true;
     }
     return false;

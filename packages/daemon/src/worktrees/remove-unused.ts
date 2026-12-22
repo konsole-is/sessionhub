@@ -50,20 +50,26 @@ export async function hasNoIgnoredFiles(path: string): Promise<boolean> {
 
 /**
  * Deletes the branch only if no worktree uses it and it still points at `commit`.
- * Returns whether git deleted it.
+ * When supplied, the last reflog entry must also match the launch. Returns whether git deleted it.
  */
 export async function deleteBranchAt(
   cwd: string,
   branch: string,
   commit: string,
   env?: NodeJS.ProcessEnv,
+  expectedReason?: string,
 ): Promise<boolean> {
   // `update-ref -d` also deletes a branch that another worktree has checked out.
   const worktrees = await worktreeList(cwd, env);
   if (!worktrees || worktrees.some((tree) => tree.branch === `refs/heads/${branch}`)) return false;
+  const ref = `refs/heads/${branch}`;
+  if (expectedReason) {
+    const last = await tryGit(cwd, ['reflog', 'show', '-1', '--format=%H %gs', ref], env);
+    if (last !== `${commit} ${expectedReason}`) return false;
+  }
   // `git branch -d` would compare with HEAD of the main checkout, which a base from a fresh
   // fetch is often ahead of. Deleting with the expected old value needs no such check.
-  return (await tryGit(cwd, ['update-ref', '-d', `refs/heads/${branch}`, commit])) !== null;
+  return (await tryGit(cwd, ['update-ref', '--no-deref', '-d', ref, commit])) !== null;
 }
 
 /**
