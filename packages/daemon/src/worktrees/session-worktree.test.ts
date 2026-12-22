@@ -692,6 +692,35 @@ describe('rollBackSessionWorktree', () => {
     expect(repo.git(repo.dir, 'rev-parse', created.branch)).toBe(created.baseCommit);
   });
 
+  it.each([1, 2])('keeps a replacement checkout during rollback guard %i', async (replaceAt) => {
+    const repo = testRepo();
+    const { created } = await create(repo);
+    const moved = join(repo.home, 'moved');
+    if (replaceAt === 2) writeFileSync(join(created.path, 'base.txt'), 'unfinished\n');
+    let checks = 0;
+    await rollBackSessionWorktree(repo.dir, { ...created, folderExisted: false }, async (path) => {
+      if (++checks === replaceAt) {
+        repo.git(repo.dir, 'worktree', 'move', path, moved);
+        repo.git(repo.dir, 'worktree', 'add', '-q', path, '-b', 'replacement');
+      }
+      return true;
+    });
+    expect(checks).toBe(replaceAt);
+    expect(repo.git(created.path, 'branch', '--show-current')).toBe('replacement');
+    expect(repo.git(moved, 'rev-parse', 'HEAD')).toBe(created.baseCommit);
+  });
+
+  it('keeps a replacement checkout when Git reuses the private directory name', async () => {
+    const repo = testRepo();
+    const { created } = await create(repo);
+    await rollBackSessionWorktree(repo.dir, created, async (path) => {
+      repo.git(repo.dir, 'worktree', 'remove', path);
+      repo.git(repo.dir, 'worktree', 'add', '-q', path, '-b', 'replacement');
+      return true;
+    });
+    expect(repo.git(created.path, 'branch', '--show-current')).toBe('replacement');
+  });
+
   it('keeps a folder that is a worktree of another repository', async () => {
     const one = testRepo('one');
     const two = testRepo('two');

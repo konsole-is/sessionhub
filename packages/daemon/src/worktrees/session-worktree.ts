@@ -349,15 +349,30 @@ export async function rollBackSessionWorktree(
   made: Pick<CreatedWorktree, 'path' | 'branch' | 'baseCommit'> & { folderExisted?: boolean },
   canRollBack?: SessionWorktreeOptions['canRollBack'],
 ): Promise<void> {
-  // git status in the worktree runs the filters that its own configuration turns on.
-  let hasGitFile: boolean;
-  try {
-    hasGitFile = occupied(join(made.path, '.git'));
-  } catch {
-    hasGitFile = false;
+  const original = checkoutIdentity(made.path, made.branch);
+  if (!original) {
+    try {
+      if (made.folderExisted === false && !occupied(made.path))
+        await deleteBranchAt(mainCheckout, made.branch, made.baseCommit);
+    } catch {
+      return;
+    }
+    return;
   }
-  const env = await withoutRepoFilters(hasGitFile ? made.path : mainCheckout).catch(() => null);
+  const { gitDir } = original;
+  const unchanged = () => {
+    const now = checkoutIdentity(made.path, made.branch);
+    return (
+      now?.gitDir === gitDir &&
+      now.dev === original.dev &&
+      now.ino === original.ino &&
+      now.birthtimeNs === original.birthtimeNs
+    );
+  };
+  // git status in the worktree runs the filters that its own configuration turns on.
+  const env = await withoutRepoFilters(made.path).catch(() => null);
   if (canRollBack && !(await canRollBack(made.path).catch(() => false))) return;
+  if (!unchanged()) return;
   if (!env || (await tryGit(mainCheckout, ['worktree', 'remove', made.path], env)) === null) {
     if (made.folderExisted !== false) return;
     const common = await tryGit(mainCheckout, [
@@ -365,17 +380,14 @@ export async function rollBackSessionWorktree(
       '--path-format=absolute',
       '--git-common-dir',
     ]);
-    const gitDir = privateGitFolder(made.path);
+    if (!common || dirname(gitDir) !== join(pathFromGit(common), 'worktrees')) return;
     if (canRollBack && !(await canRollBack(made.path).catch(() => false))) return;
-    const ours = Boolean(
-      common && gitDir && dirname(gitDir) === join(pathFromGit(common), 'worktrees'),
-    );
+    if (!unchanged()) return;
     try {
-      if (ours || (!gitDir && !made.folderExisted))
-        rmSync(made.path, { recursive: true, force: true });
-      if (ours) rmSync(gitDir!, { recursive: true, force: true });
+      rmSync(made.path, { recursive: true, force: true });
+      rmSync(gitDir, { recursive: true, force: true });
     } catch {
-      // A parent of the folder is a file, so there is no folder.
+      return;
     }
   }
   await deleteBranchAt(mainCheckout, made.branch, made.baseCommit);
@@ -393,14 +405,18 @@ function occupied(path: string): boolean {
   }
 }
 
-/** The private git folder that the `.git` file of the worktree `path` names. */
-function privateGitFolder(path: string): string | null {
+/** Git can reuse the private folder name when a new checkout replaces the old one. */
+function checkoutIdentity(path: string, branch: string) {
   try {
+    const { dev, ino, birthtimeNs } = lstatSync(path, { bigint: true });
     const line =
       readRegularFile(join(path, '.git'), SHORT_FILE_BYTES)?.bytes.toString('utf8').trim() ?? '';
     if (!line.startsWith('gitdir: ')) return null;
     const folder = pathFromGit(line.slice('gitdir: '.length));
-    return isAbsolute(folder) ? folder : resolve(path, folder);
+    const gitDir = isAbsolute(folder) ? folder : resolve(path, folder);
+    const head = readRegularFile(join(gitDir, 'HEAD'), SHORT_FILE_BYTES);
+    if (head?.bytes.toString('utf8').trim() !== `ref: refs/heads/${branch}`) return null;
+    return { gitDir, dev, ino, birthtimeNs };
   } catch {
     return null;
   }
