@@ -6046,6 +6046,7 @@ describe('daemon over its socket', () => {
     });
 
     it('refuses a sibling launch while an ended session has a live shell in the worktree', async () => {
+      await restartDaemon(() => {}, { processFolders: async () => [] });
       await turnOn();
       const owner = await daemon.sessions.create({ cwd: repo });
       await daemon.sessions.stop(owner.id);
@@ -6081,6 +6082,27 @@ describe('daemon over its socket', () => {
           prompt: 'Improve search',
         }),
       ).rejects.toMatchObject({ code: 'worktree_in_use' });
+    });
+
+    it('refuses a sibling launch while an external process works inside a linked checkout', async () => {
+      const linked = join(home, 'manual');
+      execFileSync('git', ['worktree', 'add', '-q', linked, '-b', 'manual'], { cwd: repo });
+      mkdirSync(join(linked, 'nested'));
+      const marker = join(repo, '.git/worktrees/manual', MARKER_FILE);
+      writeFileSync(marker, 'previous-owner\n');
+      const folders = [realpathSync(join(linked, 'nested'))];
+      await restartDaemon(() => {}, { processFolders: async () => folders });
+      const caller = await daemon.sessions.create({ cwd: repo });
+      const start = () =>
+        daemon.mcp.call({ sessionEnv: caller.id, parentPid: 0 }, 'spawn_sibling_session', {
+          placement: 'root',
+          cwd: linked,
+          prompt: 'Improve search',
+        });
+      await expect(start()).rejects.toMatchObject({ code: 'worktree_in_use' });
+      expect(readFileSync(marker, 'utf8').trim()).toBe('previous-owner');
+      folders.pop();
+      await expect(start()).resolves.toContain(realpathSync(linked));
     });
 
     it.skipIf(process.platform === 'win32').each(['absolute', 'relative'])(

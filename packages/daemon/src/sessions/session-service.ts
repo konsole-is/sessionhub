@@ -436,11 +436,13 @@ export class SessionService {
           worktrees.push(...(await this.enclosingWorktrees(repo.worktree ?? repo.main)));
         const cwd = realPathOrSame(placed.cwd);
         let checked: { path: string; marked: string | null }[];
+        let processes: string[];
         do {
           await this.waitForCleanup(cwd);
           checked = await Promise.all(
             worktrees.map(async (path) => ({ path, marked: await sessionMarker(path) })),
           );
+          processes = siblingOf && worktrees.length ? await this.processFolders() : [];
         } while (this.cleanupHolding(cwd));
         // A cleanup can leave the folder in use. Check holders and insert without yielding.
         const refusal = this.stopping
@@ -466,6 +468,7 @@ export class SessionService {
               `${holders.map((holder) => `"${holder.title}"`).join(', ')} already works in ${path}`,
               'worktree_in_use',
             );
+          if (siblingOf) this.checkSiblingWorktree(path, processes);
           if (path === linked && holders.length === 0) mark = true;
         }
         const inserted = this.insertNewSession(
@@ -2011,6 +2014,17 @@ export class SessionService {
       root = enclosing;
     }
     return worktrees;
+  }
+
+  private checkSiblingWorktree(
+    worktree: string,
+    processes: string[],
+  ): void {
+    if (processes.some((path) => isWithin(worktree, path)))
+      throw new RpcError(
+        `A process works in ${worktree}. Use a fresh worktree.`,
+        'worktree_in_use',
+      );
   }
 
   /**
