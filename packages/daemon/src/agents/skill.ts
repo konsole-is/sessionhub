@@ -1,8 +1,8 @@
 /**
- * The sessionhub skill for Claude Code. `install` writes it to
+ * The sessionhub skill for Claude Code and Codex. `install` writes it to
  * `<config folder>/skills/sessionhub/SKILL.md`. The MCP server instructions carry the
- * short rules in every session. This skill holds the longer guidance, which Claude
- * loads only when it reports to sessionhub.
+ * short rules in every session. This skill holds the longer guidance, which agents
+ * load when they need it.
  */
 export const SKILL_NAME = 'sessionhub';
 
@@ -16,7 +16,7 @@ export const END_TURN_CHOICES = `Use waiting_for "answer" with your question whe
 
 export const SKILL_MARKDOWN = `---
 name: sessionhub
-description: Use when you call a sessionhub MCP tool (read_status, report_status, explain_changes, link_tests, report_coverage, add_artifact, show_artifacts, reply_to_comment, ask_owner, propose_review_comments, spawn_session, send_to_session, declare_workspace, name_session, end_turn), when a message starts with [sessionhub comment N ...] or [sessionhub message from session ...], when you invite the owner to try previews or review work in a sessionhub session, or before you push a branch whose name starts with session/.
+description: Use when deciding where to start another session, when you call a sessionhub MCP tool (read_status, report_status, explain_changes, link_tests, report_coverage, add_artifact, show_artifacts, reply_to_comment, ask_owner, propose_review_comments, spawn_session, spawn_sibling_session, send_to_session, declare_workspace, name_session, end_turn), when a message starts with [sessionhub comment N ...] or [sessionhub message from session ...], when you invite the owner to try previews or review work in a sessionhub session, or before you push a branch whose name starts with session/.
 ---
 
 # Reporting to sessionhub
@@ -131,7 +131,7 @@ in one hunk of the diff of the pull request, on the new side. sessionhub names e
 comment that it refuses, and why. If your worktree is not at the head of the pull
 request, it refuses all of them and tells you which commit to check out.
 
-## add_artifact, show_artifacts, spawn_session, send_to_session and declare_workspace
+## add_artifact, show_artifacts, send_to_session and declare_workspace
 
 - Use \`add_artifact\` for each pull request or issue you create. To track an existing
   one the session works on, use the same tool. Give its full URL, title and kind
@@ -150,14 +150,31 @@ request, it refuses all of them and tells you which commit to check out.
   For example, to compare three Storybook pages when one is already listed, add the
   other two, then show all three together with “Start with the full list and compare
   the spacing in the loading and empty states.”
-- \`spawn_session\`: start a child session in another repository for work that belongs
-  there. Give it a complete first prompt and a short task name.
 - \`send_to_session\`: send a message to your parent session, or to one of your direct
   child sessions by its id. Leave out \`session_id\` to reach your parent. A child tells
   its parent when its work is done or when it is blocked. A parent gives a child more
   work. \`read_status\` lists your parent and children with their ids and states.
 - \`declare_workspace\`: call it before you change files in a folder outside the
   session folder, so that the Changes tab shows those files.
+
+## Starting another session
+
+Which task needs the result? Use that task to choose where to start the session,
+even when both tasks concern the same repository.
+
+- For part of your own task, start a child with \`spawn_session\`. It joins your project if you have one.
+- For another part of your parent's task, use \`spawn_sibling_session\` with \`placement: "parent"\`.
+  Check \`read_status\` for a live parent first. The sibling joins that parent's project, if any.
+- For an independent topic, use \`spawn_sibling_session\` with \`placement: "root"\`.
+  It starts at the top level, outside the project, even when you have a parent.
+
+Give the session a short task name and a self-contained first prompt with the goal and
+context it needs. You can message your children directly. You cannot message a
+sibling or an independent session. For a separate branch, see Session worktrees below.
+
+Sessions can nest three levels below a top-level session. Each parent can have ten
+live children. An original tree and the independent sessions it starts share a
+limit of ten live independent sessions. Ending or archiving a session frees its slot.
 
 ## Messages from other sessions
 
@@ -185,12 +202,14 @@ For example, the task is to retry failed restores, on the branch \`session/3f9a2
 Look at the branch names that \`git branch -r\` lists, choose a name in the same style
 for this task, run \`git branch -m <name>\`, and then push.
 
-A child session that you start with \`spawn_session\` starts in the folder that you pass
-as \`cwd\`. If you pass the folder of your own worktree, the child works on your branch.
-If you pass the main checkout, sessionhub creates a session worktree on a separate
-branch for the child, when the setting of the repository is on. Two sessions that edit
-one worktree at the same time can overwrite each other's changes. A child that shares
-your own worktree must work on other files, or wait until you stop.
+Both tools resolve a relative \`cwd\` from your own session. For a separate branch,
+pass the main checkout with session worktrees enabled. With worktrees off, a main
+checkout stays shared. \`spawn_sibling_session\` refuses a linked worktree in use.
+
+If you pass your own worktree to \`spawn_session\`, the child works on your branch.
+Two sessions that edit one worktree at the same time can overwrite each other's
+changes. A child that shares your worktree must work on other files or wait until
+you stop.
 
 ## end_turn
 

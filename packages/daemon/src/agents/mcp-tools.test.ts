@@ -847,6 +847,46 @@ describe('guidance on session worktrees', () => {
   });
 });
 
+describe('McpTools spawn_sibling_session', () => {
+  const caller = { sessionEnv: 'caller', parentPid: 0 };
+  const args = { cwd: '.', prompt: 'Write the guide' };
+
+  it('teaches agents how to place work that belongs to the parent or to neither task', () => {
+    for (const text of [SKILL_MARKDOWN, toolDescriptions.spawn_sibling_session]) {
+      expect(text).toContain('spawn_session');
+      expect(text).toContain('parent');
+      expect(text).toContain('root');
+      expect(text).toContain('independent');
+    }
+    expect(SKILL_MARKDOWN).toContain('spawn_sibling_session');
+  });
+
+  it.each([undefined, 'child'])(
+    'requires an explicit valid placement, got %s',
+    async (placement) => {
+      const { store, tools } = setup();
+      store.insertSession(sessionRecord({ id: 'caller' }));
+      await expect(
+        tools.call(caller, 'spawn_sibling_session', { ...args, placement }),
+      ).rejects.toThrow(/placement/);
+      expect(store.listSessions()).toHaveLength(1);
+    },
+  );
+
+  it.each([null, 'ended', 'archived'] as const)(
+    'refuses parent placement when the parent is %s',
+    async (state) => {
+      const { store, tools } = setup();
+      if (state) store.insertSession(sessionRecord({ id: 'parent', state }));
+      store.insertSession(sessionRecord({ id: 'caller', parentId: state ? 'parent' : null }));
+      await expect(
+        tools.call(caller, 'spawn_sibling_session', { ...args, placement: 'parent' }),
+      ).rejects.toThrow(/parent.*root/);
+      expect(store.listSessions()).toHaveLength(state ? 2 : 1);
+    },
+  );
+});
+
 describe('McpTools send_to_session', () => {
   function family() {
     const context = setup();

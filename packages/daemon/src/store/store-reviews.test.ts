@@ -208,7 +208,7 @@ describe('the migration of the heads of private threads', () => {
         user_version: number;
       };
       store.db.exec(
-        `ALTER TABLE status_reports DROP COLUMN briefing; ALTER TABLE reviews DROP COLUMN proposed_review; ALTER TABLE threads DROP COLUMN written_at; ALTER TABLE reviews DROP COLUMN notified_head;
+        `ALTER TABLE sessions DROP COLUMN independent_origin; ALTER TABLE status_reports DROP COLUMN briefing; ALTER TABLE reviews DROP COLUMN proposed_review; ALTER TABLE threads DROP COLUMN written_at; ALTER TABLE reviews DROP COLUMN notified_head;
         ALTER TABLE sessions DROP COLUMN model;
         DROP TABLE projects; DROP TABLE project_events; DROP TABLE project_steps;
         DROP TABLE project_sessions; DROP TABLE project_repositories;
@@ -218,7 +218,7 @@ describe('the migration of the heads of private threads', () => {
         DROP TABLE artifact_requests;
         ALTER TABLE host_questions DROP COLUMN session_id; ALTER TABLE host_questions DROP COLUMN comment_id; ALTER TABLE host_questions DROP COLUMN answers_from; ALTER TABLE host_questions DROP COLUMN closed_at;
         ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions;
-        PRAGMA user_version = ${version - 11};`,
+        PRAGMA user_version = ${version - 12};`,
       );
       store.db.close();
       const migrated = new Store(openDatabase(file));
@@ -241,7 +241,7 @@ it('keeps only pending questions as open discussions across an upgrade and resta
       user_version: number;
     };
     old.db.exec(
-      `ALTER TABLE status_reports DROP COLUMN briefing; ALTER TABLE reviews DROP COLUMN proposed_review; ALTER TABLE host_questions DROP COLUMN session_id; ALTER TABLE host_questions DROP COLUMN comment_id; ALTER TABLE host_questions DROP COLUMN answers_from; ALTER TABLE host_questions DROP COLUMN closed_at; DROP TABLE turn_results; ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions; PRAGMA user_version = ${version - 4};`,
+      `ALTER TABLE sessions DROP COLUMN independent_origin; ALTER TABLE status_reports DROP COLUMN briefing; ALTER TABLE reviews DROP COLUMN proposed_review; ALTER TABLE host_questions DROP COLUMN session_id; ALTER TABLE host_questions DROP COLUMN comment_id; ALTER TABLE host_questions DROP COLUMN answers_from; ALTER TABLE host_questions DROP COLUMN closed_at; DROP TABLE turn_results; ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions; PRAGMA user_version = ${version - 5};`,
     );
     old.db
       .prepare('INSERT INTO host_items (key,detail) VALUES (?,?)')

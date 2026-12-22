@@ -5864,6 +5864,43 @@ describe('daemon over its socket', () => {
       expect(text).toContain(child.cwd);
     });
 
+    it('refuses a sibling launch into a busy worktree and gives a fresh branch from the main checkout', async () => {
+      await turnOn();
+      const session = await daemon.sessions.create({ cwd: repo });
+      const start = (cwd: string) =>
+        daemon.mcp.call({ sessionEnv: session.id, parentPid: 0 }, 'spawn_sibling_session', {
+          placement: 'root',
+          cwd,
+          prompt: 'Improve the docs',
+        });
+      await expect(start('.')).rejects.toMatchObject({ code: 'worktree_in_use' });
+      const reply = await start(repo);
+      const root = daemon.sessions.get(/Started session (\S+) /.exec(reply)![1]!);
+      expect(root.createdWorktree?.branch).toBe(`session/${shortOf(root.id)}`);
+      expect(root.cwd).not.toBe(session.cwd);
+      expect(reply).toContain(root.cwd);
+    });
+
+    it('counts chained and concurrent independent starts against the original tree’s limit', async () => {
+      const top = await daemon.sessions.create({ cwd: repo });
+      const start = async (sessionEnv: string) => {
+        const reply = await daemon.mcp.call({ sessionEnv, parentPid: 0 }, 'spawn_sibling_session', {
+          placement: 'root',
+          cwd: repo,
+          prompt: 'Start independent work',
+        });
+        return /Started session (\S+) /.exec(reply)![1]!;
+      };
+      const next = await start(top.id);
+      const child = await daemon.sessions.create({ cwd: repo, parentId: next });
+      for (let i = 0; i < 8; i++) await start(top.id);
+      const results = await Promise.allSettled([start(top.id), start(child.id)]);
+      expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+      await expect(start(next)).rejects.toThrow(/10 independent/);
+      await daemon.sessions.archive(next, 'archive');
+      await expect(start(top.id)).resolves.toBeTruthy();
+    });
+
     it('lets only one of two children start at once when one place is left', async () => {
       const parent = await client.request('sessions.create', { cwd: repo });
       for (let i = 0; i < 9; i++)

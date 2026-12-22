@@ -387,6 +387,7 @@ const migrations: string[] = [
   ALTER TABLE host_questions ADD COLUMN closed_at INTEGER;`,
   `ALTER TABLE status_reports ADD COLUMN briefing TEXT;
   ALTER TABLE reviews ADD COLUMN proposed_review TEXT;`,
+  `ALTER TABLE sessions ADD COLUMN independent_origin TEXT;`,
 ];
 
 export type Database = DatabaseSync;

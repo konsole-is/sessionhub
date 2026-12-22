@@ -171,6 +171,7 @@ function programName(path: string): string {
 export function publicSession(record: SessionRecord): Session {
   const {
     ancestors: _ancestors,
+    independentOrigin: _independentOrigin,
     titleBy: _titleBy,
     createdWorktree: _createdWorktree,
     ...session
@@ -180,6 +181,8 @@ export function publicSession(record: SessionRecord): Session {
 
 /** Options of a session start that only the daemon gives, not a client. */
 export interface InternalCreateOptions {
+  /** Caller of spawn_sibling_session. With no parent the start counts against its original tree. */
+  siblingOf?: string;
   /** The commit at which the new session worktree starts, in place of the default branch. */
   worktreeAt?: string;
   /**
@@ -255,8 +258,8 @@ export class SessionService {
   private loggedUnreadableProcesses = false;
   private readonly queues = new Map<string, Promise<unknown>>();
   private readonly archiving = new Set<string>();
-  /** The number of children of each session that are starting and not yet stored. */
-  private readonly startingChildren = new Map<string, number>();
+  /** Reservations for launches that await placement. Children and independent starts have separate limits. */
+  private readonly pendingStarts = new Map<string, number>();
   /** The starts that have not launched their agent, failed or given up yet. */
   private readonly placings = new Set<Promise<unknown>>();
   /** The starts whose session is stored and whose agent is not launched yet, by session. */
@@ -387,7 +390,21 @@ export class SessionService {
     if (this.stopping) throw new RpcError('sessionhub is stopping', 'unavailable');
     for (let wait = this.cleanupOf(params); wait; wait = this.cleanupOf(params)) await wait;
     const parentId = params.parentId ?? null;
+    const { siblingOf } = internal;
+    const invalidSibling = siblingOf && this.siblingRefusal(siblingOf, params);
+    if (invalidSibling) throw invalidSibling;
     if (parentId) this.checkParent(parentId);
+    const origin = siblingOf && !parentId ? this.independentOrigin(siblingOf) : null;
+    const key = origin ? `root:${origin}` : parentId;
+    if (
+      origin &&
+      key &&
+      this.store.liveIndependentCount(origin) + this.startingCount(key) >= MAX_LIVE_CHILDREN
+    )
+      throw new RpcError(
+        `The original session tree can run at most ${MAX_LIVE_CHILDREN} independent sessions at a time. Wait for one to end.`,
+        'invalid',
+      );
     if (params.projectId !== undefined && !this.store.project(params.projectId))
       throw new RpcError(`no project ${params.projectId}`, 'not_found');
     const folder = this.absoluteFolder(params.cwd, parentId);
@@ -409,16 +426,14 @@ export class SessionService {
       }
     }
     const id = randomUUID();
-    // Holds a place among the parent's children while the start awaits, so that
-    // starts at the same time cannot pass the limit together.
-    if (parentId) this.startingChildren.set(parentId, this.startingCount(parentId) + 1);
-    let placeHeld = parentId !== null;
+    if (key) this.pendingStarts.set(key, this.startingCount(key) + 1);
+    let placeHeld = key !== null;
     const releasePlace = () => {
-      if (!placeHeld || !parentId) return;
+      if (!placeHeld || !key) return;
       placeHeld = false;
-      const count = this.startingCount(parentId) - 1;
-      if (count > 0) this.startingChildren.set(parentId, count);
-      else this.startingChildren.delete(parentId);
+      const count = this.startingCount(key) - 1;
+      if (count > 0) this.pendingStarts.set(key, count);
+      else this.pendingStarts.delete(key);
     };
     let firstSnapshot: Promise<void> | undefined;
     const placing = (async () => {
@@ -439,10 +454,11 @@ export class SessionService {
               : !existsSync(placed.cwd)
                 ? new RpcError(`${placed.cwd} is not a folder`, 'invalid')
                 : null;
-        if (refusal) {
+        const error = refusal ?? (siblingOf && this.siblingRefusal(siblingOf, params));
+        if (error) {
           if (placed.createdWorktree)
             await rollBackSessionWorktree(realPath(repo!.main), placed.createdWorktree);
-          throw refusal;
+          throw error;
         }
         const inserted = this.insertNewSession(
           id,
@@ -453,6 +469,7 @@ export class SessionService {
           usesCodex,
           model,
           parentId,
+          origin,
           placed,
         );
         if (params.projectId !== undefined) this.projects?.addSession(params.projectId, id);
@@ -532,6 +549,7 @@ export class SessionService {
     usesCodex: boolean,
     model: string | null,
     parentId: string | null,
+    origin: string | null,
     placed: { cwd: string; createdWorktree: CreatedWorktree | null; notes: string[] },
   ): SessionRecord {
     const { cwd, createdWorktree, notes } = placed;
@@ -546,6 +564,7 @@ export class SessionService {
       state: 'starting',
       outside: false,
       parentId,
+      ...(origin ? { independentOrigin: origin } : {}),
       agentSessionId: null,
       configDir: this.codexHome(agent),
       transcriptPath: null,
@@ -571,9 +590,28 @@ export class SessionService {
     return record;
   }
 
-  /** The children of the session `parentId` that are starting and not yet stored. */
-  private startingCount(parentId: string): number {
-    return this.startingChildren.get(parentId) ?? 0;
+  private startingCount(key: string): number {
+    return this.pendingStarts.get(key) ?? 0;
+  }
+
+  private independentOrigin(callerId: string): string {
+    const root = this.get(this.store.ancestorsOf(callerId).at(-1) ?? callerId);
+    return root.independentOrigin ?? root.id;
+  }
+
+  // A session can stop or change projects while Git prepares the new worktree.
+  private siblingRefusal(callerId: string, params: CreateSessionParams): RpcError | null {
+    if (!this.mayLaunch(callerId))
+      return new RpcError('The calling session has stopped.', 'invalid');
+    if (!params.parentId) return null;
+    if (!this.mayLaunch(params.parentId))
+      return new RpcError('No live parent. Use root only for independent work.', 'invalid');
+    if (this.get(params.parentId).projectId !== (params.projectId ?? null))
+      return new RpcError(
+        'The parent changed projects. Check read_status and try again.',
+        'invalid',
+      );
+    return null;
   }
 
   /**
