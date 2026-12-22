@@ -1,11 +1,11 @@
 import { Fragment, use, useMemo, useState, type ReactNode } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type { Change, ChangeFile, LineNote, Thread, Workspace } from '@sessionhub/protocol';
-import { RpcError } from '@sessionhub/protocol';
 import { bridge, request } from '../../api/bridge.ts';
 import {
   FileSourceContext,
   filesSource,
+  isFileTooLarge,
   keys,
   useChangePatch,
   useFile,
@@ -301,11 +301,7 @@ export function FileFallback({
   error: Error | null;
   message: string;
 }) {
-  const tooLarge =
-    error instanceof RpcError &&
-    (error.code === 'too_large' ||
-      (error.code === 'invalid' && error.message === `${path} is too large to show`));
-  if (error && !tooLarge) return <ErrorText error={error.message} />;
+  if (error && !isFileTooLarge(error, path)) return <ErrorText error={error.message} />;
   return (
     <div>
       <p className={styles.muted}>{error?.message ?? message}</p>
@@ -364,7 +360,9 @@ export function FileView({
         ? null
         : patch.content;
   const noPreview =
-    diff?.binary || (diff?.tooLarge && (mode === 'diff' || (error !== null && !previousSource)));
+    diff?.binary ||
+    (mode === 'file' && isFileTooLarge(error, file.path)) ||
+    (diff?.tooLarge && (mode === 'diff' || (error !== null && !previousSource)));
   const local = !deleted && source === filesSource;
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   // Kept here, so that the diff shows the draft's line after a switch from the whole file.

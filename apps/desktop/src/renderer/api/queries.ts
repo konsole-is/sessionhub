@@ -1,4 +1,4 @@
-import { createContext, use, useState } from 'react';
+import { createContext, use, useEffect, useState } from 'react';
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import {
   RpcError,
@@ -117,36 +117,51 @@ export const useChanges = (sessionId: string, active = true) => {
   };
 };
 
+export function isFileTooLarge(error: Error | null, path: string) {
+  return (
+    error instanceof RpcError &&
+    (error.code === 'too_large' ||
+      (error.code === 'invalid' && error.message === `${path} is too large to show`))
+  );
+}
+
+function isOutdated(error: Error | null) {
+  return error instanceof RpcError && error.code === 'outdated';
+}
+
 export function useChangePatch(
   sessionId: string,
   root: string,
   path: string,
   version: string | undefined,
   active: boolean,
-  source: { data: string | null | undefined; isPlaceholderData: boolean; isFetching: boolean },
+  source: Pick<ReturnType<typeof useFile>, 'data' | 'error' | 'isPlaceholderData' | 'isFetching'>,
 ) {
   const client = useQueryClient();
   const { data, error, isFetching } = useQuery<DiffFile>({
     queryKey: [...keys.patches, sessionId, root, path, version],
     enabled: active && !!version,
     gcTime: 0,
-    retry: (count, error) => count < 1 && !(error instanceof RpcError && error.code === 'outdated'),
-    queryFn: async ({ signal }) => {
-      try {
-        return await request('changes.patch', { sessionId, root, path, version: version! });
-      } catch (error) {
-        if (!signal.aborted && error instanceof RpcError && error.code === 'outdated')
-          await client.invalidateQueries({ queryKey: keys.changes(sessionId) });
-        throw error;
-      }
-    },
+    retry: (count, error) => count < 1 && !isOutdated(error),
+    queryFn: () => request('changes.patch', { sessionId, root, path, version: version! }),
   });
+  const outdated = isOutdated(error) || isOutdated(source.error);
+  useEffect(() => {
+    if (version && outdated)
+      void client.invalidateQueries(
+        { queryKey: keys.changes(sessionId) },
+        { cancelRefetch: false },
+      );
+  }, [client, sessionId, version, outdated]);
   // The line composer lives in its row. Keep that row mounted during an edit.
   const content = data && !source.isPlaceholderData ? (source.data ?? null) : null;
   const [last, setLast] = useState({ sessionId, root, path, data, content });
   const sameFile = last.sessionId === sessionId && last.root === root && last.path === path;
   const missingSource =
-    source.data === undefined && last.content !== null && data?.status !== 'deleted';
+    source.data === undefined &&
+    last.content !== null &&
+    data?.status !== 'deleted' &&
+    !isFileTooLarge(source.error, path);
   if (version && sameFile && last.data && (!data || source.isPlaceholderData || missingSource))
     return {
       data: last.data,

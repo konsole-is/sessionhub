@@ -1061,8 +1061,9 @@ describe('on-demand patches', () => {
         if (version === 'a') throw new RpcError('Changed', 'outdated');
         return { content: updated };
       });
+      const get = vi.fn(() => (edited ? summary.promise : listed()));
       installBridge({
-        'changes.get': () => (edited ? summary.promise : listed()),
+        'changes.get': get,
         'changes.patch': () => diffFile({ hunks: [changedLine(5)] }),
         'files.read': read,
       });
@@ -1080,6 +1081,74 @@ describe('on-demand patches', () => {
       await userEvent.click(await screen.findByRole('button', { name: /24 unchanged lines/ }));
       expect(read).toHaveBeenLastCalledWith(expect.objectContaining({ version: 'edited' }));
       expect(document.querySelector('[data-line="12"]')).toHaveTextContent('updated context');
+      expect(get).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each(['text', 'tooLarge', 'binary'])(
+    'shows the current %s change when the source grows beyond the read limit',
+    async (kind) => {
+      let large = false;
+      const replacement =
+        kind === 'text'
+          ? diffFile({ hunks: [changedLine(25)] })
+          : diffFile({ hunks: [], binary: kind === 'binary', tooLarge: kind === 'tooLarge' });
+      installBridge({
+        'changes.get': () => listed(large ? 'large' : 'a'),
+        'changes.patch': () => (large ? replacement : diffFile()),
+        'files.read': () => {
+          if (large) throw new RpcError('retry.go is too large to show', 'too_large');
+          return { content: fileContent };
+        },
+      });
+      const { client } = renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+      await screen.findByRole('button', { name: /9 unchanged lines/ });
+      large = true;
+      await act(() => client.invalidateQueries({ queryKey: keys.changes('s1') }));
+      const name = kind === 'text' ? 'Select line 25' : 'Open externally';
+      await screen.findByRole('button', { name });
+      expect(screen.queryByRole('button', { name: 'Select line 5' })).toBeNull();
+      expect(screen.queryByText(/Showing the last loaded/)).toBeNull();
+      await userEvent.click(screen.getByRole('button', { name: 'Whole file' }));
+      expect(screen.getByRole('button', { name: 'Open externally' })).toBeInTheDocument();
+    },
+  );
+
+  it.each(['edited', 'unchanged'])(
+    'refreshes the parent summary once after a successful patch and an outdated source (%s)',
+    async (result) => {
+      const firstRead = Promise.withResolvers<{ content: string }>();
+      let version = 'a';
+      const get = vi.fn(() => {
+        const view = listed(version);
+        view.workspaces[0]!.sessionId = 'child';
+        return view;
+      });
+      const read = vi.fn(({ version }: { version?: string }) =>
+        version === 'a' ? firstRead.promise : { content: fileContent },
+      );
+      installBridge({
+        'changes.get': get,
+        'changes.patch': ({ version }) =>
+          diffFile({ hunks: [changedLine(version === 'a' ? 5 : 25)] }),
+        'files.read': read,
+      });
+      const { client } = renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+      await screen.findByRole('button', { name: 'Select line 5' });
+      if (result === 'edited') version = 'edited';
+      await act(async () => firstRead.reject(new RpcError('Changed', 'outdated')));
+      await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(client.isFetching()).toBe(0));
+      if (result === 'edited') {
+        await screen.findByRole('button', { name: 'Select line 25' });
+        expect(read).toHaveBeenLastCalledWith(
+          expect.objectContaining({ sessionId: 'child', version }),
+        );
+      } else {
+        await frames();
+        expect(read).toHaveBeenCalledTimes(1);
+      }
+      expect(get).toHaveBeenCalledTimes(2);
     },
   );
 });
