@@ -177,8 +177,6 @@ const modeGroup = new Map([
 const modeSequence = /\x1bc|\x1b\[!p|\x1b\[\?([0-9;]+)([hl])/g;
 // eslint-disable-next-line no-control-regex
 const partialSequence = /\x1b(?:\[[0-?]*[ -/]*|\][^\x07\x1b]*\x1b?)?$/;
-// eslint-disable-next-line no-control-regex
-const trailingStyle = /(?:\x1b\[[0-9;:]*m|\x1b\[\?2026l)+$/;
 
 class TerminalModes {
   private readonly modes = new Map<string, number>();
@@ -215,17 +213,14 @@ class TerminalModes {
       }
     }
     const partial = partialSequence.exec(data)?.[0] ?? '';
-    let end = data.length - partial.length;
-    // A style reset after a full row belongs after the character that restores wrapping.
-    const style = trailingStyle.exec(data.slice(Math.max(0, end - 128), end));
-    if (style) end -= style[0].length;
+    const end = data.length - partial.length;
     // Keep an oversized, unfinished OSC inside an ignored command until its terminator.
     let pending = partial;
     if (partial.length > 8192) {
       pending = partial.startsWith('\x1b]') ? '\x1b]99999;' : '';
       if (partial.endsWith('\x1b')) pending += '\x1b';
     }
-    this.partial = (style?.[0] ?? '') + pending;
+    this.partial = pending;
     return continuing ? data.slice(0, end) : initialModes + data.slice(start, end);
   }
 
@@ -264,8 +259,11 @@ class AlternateScreen {
           value: (row: number) => {
             const line = buffer.getLine(row);
             if (line && line.length < width) {
+              Object.defineProperty(line, 'length', { value: width });
+              const blank = buffer.getNullCell();
+              blank.getWidth = () => 1;
               const getCell = line.getCell.bind(line);
-              line.getCell = (col, cell) => getCell(col, cell) ?? buffer.getNullCell();
+              line.getCell = (col, cell) => getCell(col, cell) ?? blank;
             }
             return line;
           },
@@ -281,6 +279,33 @@ class AlternateScreen {
       }),
     );
     return serializer.serialize();
+  }
+
+  // The pen can change after the rightmost cell was printed. Serialize that
+  // cell by itself so the replay restores both its style and the current pen.
+  private serializeCell(line: xterm.IBufferLine, column: number): string {
+    const normal = Object.create(this.terminal.buffer.active, {
+      getLine: {
+        value: () => ({
+          getCell: (_: number, cell?: xterm.IBufferCell) => line.getCell(column, cell),
+        }),
+      },
+    });
+    const serializer = new SerializeAddon();
+    serializer.activate(
+      Object.create(this.terminal, {
+        cols: { value: 1 },
+        buffer: { value: { normal } },
+      }),
+    );
+    return (
+      '\x1b[0m' +
+      serializer.serialize({
+        range: { start: 0, end: 0 },
+        excludeAltBuffer: true,
+        excludeModes: true,
+      })
+    );
   }
 
   write(data: string, done: () => void): void {
@@ -323,7 +348,7 @@ class AlternateScreen {
           const line = this.terminal.buffer.active.getLine(cursorY);
           column--;
           if (line?.getCell(column)?.getWidth() === 0) column--;
-          last = line?.getCell(column)?.getChars() ?? '';
+          if (line) last = this.serializeCell(line, column);
         }
         resolve({ width, content, cursor: region + `\x1b[${row + 1};${column + 1}H` + last });
       });

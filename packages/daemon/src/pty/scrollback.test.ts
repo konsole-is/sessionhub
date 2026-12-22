@@ -17,6 +17,17 @@ async function replay(scrollback: Scrollback, cols = 10, extra = '') {
 }
 
 describe('Scrollback', () => {
+  it('keeps new wrapped rows below older wide rows after a resize', async () => {
+    const scrollback = new Scrollback(40, { cols: 20, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h');
+    scrollback.resize(10, 7);
+    scrollback.append('\x1b[6;1H1234567890long row\x1b[7;1H› prompt');
+    scrollback.append('\x1b[Hworking');
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(6)?.translateToString(true)).toBe('› prompt');
+    terminal.dispose();
+  });
+
   it('reveals the entire saved draft when a narrow pane widens again', async () => {
     const scrollback = new Scrollback(20, { cols: 20, rows: 5, pause() {}, resume() {} });
     scrollback.append('\x1b[?1049h\x1b[2;1H› draft text here\x1b[5;1H› draft text here');
@@ -144,7 +155,7 @@ describe('Scrollback', () => {
 
   it('keeps the background of the last cell after a color reset', async () => {
     const scrollback = new Scrollback(10, { cols: 10, rows: 5, pause() {}, resume() {} });
-    scrollback.append('\x1b[?1049h\x1b[48;5;235m› prompt  \x1b[0m\x1b[?2026l');
+    scrollback.append('\x1b[?1049h\x1b[48;5;235m› prompt  \x1b[0m\x1b[?2026l\x1b[?25h');
     scrollback.append('!');
     const terminal = await replay(scrollback);
     expect(terminal.buffer.active.getLine(0)?.getCell(9)?.getBgColor()).toBe(235);
