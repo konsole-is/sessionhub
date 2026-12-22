@@ -875,6 +875,14 @@ describe('TerminalView side column', () => {
     await act(() => client.invalidateQueries({ queryKey: keys.git('s1') }));
     await waitFor(() => expect(screen.queryByRole('tab', { name: /Repositories/ })).toBeNull());
     expect(screen.getByRole('tab', { name: /Phases/ })).toHaveAttribute('aria-selected', 'true');
+    act(() => {
+      client.setQueryData(keys.git('s1'), {
+        items: [prItem(8, { waiting: [{ ...waitingComment(), question: 'Commit?' }] })],
+        hosts: [],
+        threads: [],
+      });
+    });
+    expect(await screen.findByText('Commit?')).toBeVisible();
   });
 
   it('does not open Activity behind the notifications inbox or after it closes', async () => {

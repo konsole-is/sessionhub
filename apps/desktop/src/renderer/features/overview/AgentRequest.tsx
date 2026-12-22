@@ -202,7 +202,7 @@ export function AgentRequest({
               Needs you{item && ' · ' + (item.kind === 'pr' ? 'PR' : 'Issue') + ' #' + item.number}
             </div>
             {id === 'review' && gitItems ? (
-              <p>The review question is no longer available.</p>
+              <p>The review question isn’t listed here.</p>
             ) : (review || session.attentionKind === 'question') && /https?:\/\//i.test(text) ? (
               <Markdown text={text} />
             ) : (

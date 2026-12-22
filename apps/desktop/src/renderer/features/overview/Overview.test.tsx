@@ -274,7 +274,7 @@ describe('Overview', () => {
     expect(screen.queryByRole('button', { name: 'Open comment' })).toBeNull();
     await userEvent.setup().click(await screen.findByRole('button', { name: 'Open Git' }));
     expect(open).toHaveBeenCalledWith({});
-    expect(screen.getByText('The review question is no longer available.')).toBeVisible();
+    expect(screen.getByText('The review question isn’t listed here.')).toBeVisible();
   });
 
   it('shows why an answer to a permission prompt failed', async () => {

@@ -332,9 +332,11 @@ export function TerminalView({
       if (current.attentionKind === 'review' && !review && id !== 'review') continue;
       times.set(id, at);
     }
-    if (!gitItems && seen) {
+    if (seen && (!gitItems || times.has('review'))) {
       for (const [id, at] of seen) {
-        if (id.startsWith('review:')) times.set(id, at);
+        if (!id.startsWith('review:')) continue;
+        times.delete('review');
+        times.set(id, at);
       }
     }
     return times;
@@ -471,8 +473,6 @@ export function TerminalView({
       prompts &&
       [...prompts.keys()].some((id) => {
         if (previous?.has(id)) return false;
-        if (id === 'review')
-          return !previous || ![...previous.keys()].some((seen) => seen.startsWith('review:'));
         return !id.startsWith('review:') || !previous?.has('review');
       });
     const removed = prompts && previous && [...previous.keys()].some((id) => !prompts.has(id));
