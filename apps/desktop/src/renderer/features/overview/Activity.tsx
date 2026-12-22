@@ -81,7 +81,7 @@ export function Activity({
   const entries = activity.map(withKind);
   const shown = filter === 'mine' ? entries.filter(isMine) : entries;
   return (
-    <>
+    <div className={styles.activityPane}>
       <ChipRow>
         <Chip pressed={filter === 'all'} onClick={() => choose('all')}>
           All
@@ -141,6 +141,6 @@ export function Activity({
           </ol>
         )}
       </div>
-    </>
+    </div>
   );
 }

@@ -233,6 +233,12 @@ export function buildShortcutMap(
     const key = text === null ? null : parseKey(text);
     if (text !== null && key) map.set(id, { text, key: platformKey(key, platform) });
   }
+  const panel = map.get('switchPanel');
+  if (panel && !Object.hasOwn(overrides, 'switchPanel')) {
+    for (const [id, entry] of map) {
+      if (id !== 'switchPanel' && sameParsedKey(entry.key, panel.key)) map.delete('switchPanel');
+    }
+  }
   return map;
 }
 

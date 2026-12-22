@@ -700,6 +700,32 @@ describe('TerminalView side column', () => {
     expect(await screen.findByText('Retry?')).toBeVisible();
   });
 
+  it('keeps the shell when a review arrives before its Git details and focus moves away', async () => {
+    const { client } = setup(1, undefined, twoPhases);
+    const [row] = await rows();
+    const input = visibleTextarea(row!);
+    act(() => input.focus());
+    act(() => {
+      client.setQueryData(keys.overview('s1'), {
+        ...withPhases(twoPhases)['overview.get'](),
+        session: session({ state: 'needs_you', attention: 'Check Git', attentionKind: 'review' }),
+      });
+    });
+    expect(await within(await sideTab(/Activity/)).findByRole('img')).toBeVisible();
+    act(() => visibleTextarea(agentRegion()).focus());
+    act(() => {
+      client.setQueryData(keys.git('s1'), {
+        items: [prItem(7, { waiting: [{ ...waitingComment(), question: 'Retry?' }] })],
+        hosts: [],
+        threads: [],
+      });
+    });
+    expect(await sideTab(/Repositories/)).toBeVisible();
+    expect(screen.getByRole('tab', { name: /Shells/ })).toHaveAttribute('aria-selected', 'true');
+    await userEvent.click(await sideTab(/Activity/));
+    expect(screen.getByText('Retry?')).toBeVisible();
+  });
+
   it('does not reopen Activity when Git clears a question before Overview refreshes', async () => {
     const { client } = setup(0, undefined, twoPhases);
     await phasesRegion();

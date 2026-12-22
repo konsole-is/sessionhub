@@ -42,22 +42,23 @@ export function requestsFor(session: Session, items: HostItem[] = []): Prompt[] 
       const { kind, threadId, id, question, askedAt } = entry;
       if (!question) continue;
       prompts.push({
-        id: JSON.stringify([item.key, kind, threadId ?? id, askedAt, question]),
+        id: 'review:' + JSON.stringify([item.key, kind, threadId ?? id, askedAt, question]),
         text: question,
         review: { item, entry },
         at: askedAt ?? entry.at,
       });
     }
   }
-  prompts.sort((a, b) => b.at - a.at);
   if (attention && (!review || !prompts.length)) {
     prompts.unshift({
-      id: JSON.stringify([session.attentionKind, attention, session.attentionOptions]),
+      id: review
+        ? 'review'
+        : JSON.stringify([session.attentionKind, attention, session.attentionOptions]),
       text: attention,
       at: session.updatedAt,
     });
   }
-  return prompts;
+  return prompts.sort((a, b) => b.at - a.at);
 }
 
 function Answers({ session, canAnswer }: { session: Session; canAnswer: boolean }) {

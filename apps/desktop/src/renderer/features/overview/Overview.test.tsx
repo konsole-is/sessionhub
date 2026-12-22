@@ -78,6 +78,28 @@ describe('Overview', () => {
     expect(screen.queryByText('Child only?')).toBeNull();
   });
 
+  it('shows a newer review question before a standalone question and keeps both actionable', async () => {
+    const item = prItem(7, { waiting: [{ ...waitingComment(), question: 'Retry?', askedAt: 20 }] });
+    installBridge({
+      'overview.get': () =>
+        overview({
+          session: session({
+            state: 'needs_you',
+            attention: 'Continue?',
+            attentionKind: 'question',
+            attentionOptions: ['Yes', 'No'],
+            updatedAt: 10,
+          }),
+        }),
+      'git.get': () => ({ items: [item], hosts: [], threads: [] }),
+    });
+    renderWithQueries(<Overview sessionId="s1" onShowSession={vi.fn()} onOpenGit={vi.fn()} />);
+    expect(await screen.findByRole('button', { name: 'Open comment' })).toBeVisible();
+    expect(screen.queryByText('Continue?')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: /1 more/ }));
+    expect(screen.getByRole('button', { name: 'Yes' })).toBeVisible();
+  });
+
   it('keeps focus on a waiting question when a newer one arrives', async () => {
     const first = prItem(7, { waiting: [{ ...waitingComment(), question: 'Retry?', askedAt: 1 }] });
     const second = prItem(8, { waiting: [{ ...waitingComment(), question: 'Wait?', askedAt: 2 }] });

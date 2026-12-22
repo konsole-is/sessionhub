@@ -120,6 +120,12 @@ describe('parseKey', () => {
 });
 
 describe('buildShortcutMap and matchShortcut', () => {
+  it('keeps an existing Ctrl+P override when the panel shortcut gains its default', () => {
+    const map = buildShortcutMap({ prompts: 'Mod+P' }, 'other');
+    expect(matchShortcut(map, key({ code: 'KeyP', ctrlKey: true }))).toBe('prompts');
+    expect(map.has('switchPanel')).toBe(false);
+  });
+
   const linux = buildShortcutMap({}, 'other');
   const mac = buildShortcutMap({}, 'mac');
 

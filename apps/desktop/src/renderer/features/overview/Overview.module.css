@@ -73,14 +73,21 @@
   color: var(--attention);
 }
 
+.activityPane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
 .pinned {
-  position: sticky;
-  top: 0;
-  z-index: 1;
+  flex: none;
   max-height: 55%;
   overflow: auto;
   padding-bottom: var(--space-3);
-  background: var(--bg);
+}
+
+.activityPane .activity {
+  overflow: auto;
 }
 
 .attention > * {

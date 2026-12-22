@@ -327,13 +327,7 @@ export function TerminalView({
     () => (current ? requestsFor(current, gitItems) : []),
     [current, gitItems],
   );
-  const promptIds = useMemo(
-    () =>
-      requests
-        .filter((prompt) => prompt.review || current?.attentionKind !== 'review')
-        .map(({ id }) => id),
-    [current, requests],
-  );
+  const promptIds = useMemo(() => requests.map(({ id }) => id), [requests]);
   const phases = overview.data?.status?.phases ?? [];
   // A failed read of the overview counts as no phases, so the shells show as before.
   const phasesKnown = overview.isSuccess || overview.isError;
@@ -359,8 +353,7 @@ export function TerminalView({
   const asked = overview.data?.artifactRequest?.id;
   // Until the overview loads, the request that was open before the view closed stays known.
   const opened = asked ?? choice?.request ?? null;
-  const prompts =
-    !current || (current.attentionKind === 'review' && git.isPending) ? choice?.prompts : promptIds;
+  const prompts = current ? promptIds : choice?.prompts;
   const choose = useCallback(
     (side: Side) =>
       onSide({
@@ -464,7 +457,11 @@ export function TerminalView({
     if (!sideShown) return;
     const artifact = asked !== undefined && asked !== choice?.request;
     const previous = choice?.prompts;
-    const added = prompts?.some((id) => !previous?.includes(id));
+    const added = prompts?.some((id) => {
+      if (previous?.includes(id)) return false;
+      if (id === 'review') return !previous?.some((seen) => seen.startsWith('review:'));
+      return !id.startsWith('review:') || !previous?.includes('review');
+    });
     const removed = prompts && previous?.some((id) => !prompts.includes(id));
     if (!artifact && !added && !removed) return;
     const inColumn = layout.current
