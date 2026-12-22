@@ -552,12 +552,9 @@
   position: static;
 }
 .menus [role='menu'] {
+  width: 100%;
   max-height: min(45vh, 400px);
   overflow: auto;
-}
-.menus > div:nth-child(2) [role='menu'] {
-  left: auto;
-  right: 0;
 }
 .grouping,
 .total {

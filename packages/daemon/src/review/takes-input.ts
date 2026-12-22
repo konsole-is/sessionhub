@@ -41,13 +41,21 @@ export function takesInput(session: SessionRecord, sendWhen: 'idle' | 'now'): bo
 /**
  * The text `instructions` for a message to `session`, with a reminder of the question that
  * the agent asked the owner, if one waits. The message starts a new turn, which takes the
- * question off the screen of the owner, so the agent must ask it again.
+ * question off the screen of the owner, so the agent must ask it again. `answers` is true when
+ * the message holds an answer of the owner, which can settle that question too.
  */
-export function withOpenQuestion(instructions: string, session: SessionRecord): string {
+export function withOpenQuestion(
+  instructions: string,
+  session: SessionRecord,
+  answers = false,
+): string {
   if (session.state !== 'needs_you' || session.attentionKind !== 'question') return instructions;
+  const relation = answers
+    ? 'The answer of the owner above can settle it, in whole or in part.'
+    : 'This message is not the answer.';
   return [
     instructions.trim(),
-    `Note from sessionhub: your question to the owner still waits for an answer: "${session.attention ?? ''}" This message is not the answer. If you still need one after this work, ask again with end_turn, waiting_for "answer", and the same options.`,
+    `Note from sessionhub: your question to the owner still waits for an answer: "${session.attention ?? ''}" ${relation} If you still need one after this work, ask again with end_turn, waiting_for "answer", and the same options.`,
   ].join('\n\n');
 }
 

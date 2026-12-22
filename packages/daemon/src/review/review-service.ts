@@ -1,6 +1,7 @@
 import type {
   Config,
   GitView,
+  HostComment,
   HostItem,
   HostState,
   IssueDetail,
@@ -31,9 +32,11 @@ import { isDue, isFinal, itemMembers, type ItemMember, type TrackedItem } from '
 import {
   discussionEntry,
   entryIds,
+  hostAnswers,
   mergeStatus,
   waitingEntries,
   withDiscussions,
+  type DueEntry,
   type WaitingOptions,
 } from './waiting.ts';
 import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../notifier.ts';
@@ -762,21 +765,27 @@ export class ReviewService {
   }
 
   /**
-   * The entries that auto-fix can send, by owning session: those that wait for the owner
-   * and that auto-fix neither sent nor found waiting when it was turned on.
+   * The entries that auto-fix can send, by owning session: those that wait for the owner, and
+   * the owner's answers on the code host, each for the session that asked. Leaves out what auto-fix
+   * sent or found waiting when it was turned on.
    */
-  autoFixDue(): Map<string, Array<{ key: string; entries: WaitingEntry[] }>> {
-    const due = new Map<string, Array<{ key: string; entries: WaitingEntry[] }>>();
+  autoFixDue(): Map<string, Array<{ key: string; entries: DueEntry[] }>> {
+    const due = new Map<string, Array<{ key: string; entries: DueEntry[] }>>();
     const sends = this.store.hostSends(true);
     for (const { member, entries } of this.candidates()) {
       const sent = sends.get(member.key);
       const fresh = entries.filter(
         (entry) =>
-          !sent?.has(entry.id) && !this.store.hasDiscussion(member.key, entry.threadId ?? entry.id),
+          !sent?.has(entry.id) &&
+          (entry.answer !== undefined ||
+            !this.store.hasDiscussion(member.key, entry.threadId ?? entry.id)),
       );
-      if (fresh.length === 0) continue;
-      const owner = member.ownerSessionId;
-      due.set(owner, [...(due.get(owner) ?? []), { key: member.key, entries: fresh }]);
+      const bySession = Map.groupBy(
+        fresh,
+        ({ answer }) => answer?.sessionId ?? member.ownerSessionId,
+      );
+      for (const [id, entries] of bySession)
+        due.set(id, [...(due.get(id) ?? []), { key: member.key, entries }]);
     }
     return due;
   }
@@ -826,27 +835,57 @@ export class ReviewService {
     this.store.replaceHostSkips(skips, Date.now());
   }
 
-  /** The entries of each owned item that would wait for the owner if auto-fix sent nothing. */
-  private candidates(): Array<{ member: ItemMember; entries: WaitingEntry[] }> {
+  /**
+   * The entries of each owned item that would wait for the owner if auto-fix sent nothing, and
+   * the owner's answers on the code host.
+   */
+  private candidates(): Array<{ member: ItemMember; entries: DueEntry[] }> {
     const rows = this.store.hostItems();
     const marks = this.store.hostItemMarks();
     const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
       this.hosts.parseItemUrl(url),
     );
-    const found: Array<{ member: ItemMember; entries: WaitingEntry[] }> = [];
+    const questions = this.store.answerableQuestions();
+    const found: Array<{ member: ItemMember; entries: DueEntry[] }> = [];
     for (const member of members.values()) {
       const row = rows.get(member.key);
       const viewer = this.viewers.get(member.ref.host);
       if (member.linkedOnly || !viewer || !row?.detail || !row.baselined) continue;
-      const entries = waitingEntries(row.detail, viewer, marks.get(member.key) ?? new Map(), {
+      const waiting = waitingEntries(row.detail, viewer, marks.get(member.key) ?? new Map(), {
         reopened: reopenedOf(this.store.hostFixes().get(member.key)),
         waits: this.config().reviews.waits,
         waitingBots: this.config().reviews.waitingBots,
         botReviewsFrom: Number(this.store.value('botReviewsFrom')),
       });
+      const answers = hostAnswers(
+        row.detail,
+        viewer,
+        questions.get(member.key) ?? new Map(),
+        (threadId, comment) => this.postedHere(threadId, comment),
+      );
+      const entries: DueEntry[] = [...waiting, ...answers];
       if (entries.length > 0) found.push({ member, entries });
     }
     return found;
+  }
+
+  /** Whether sessionhub posted `comment` in the review thread `hostThreadId` of a code host. */
+  private postedHere(hostThreadId: string, comment: HostComment): boolean {
+    if (this.store.postedHostIds(hostThreadId).has(comment.id)) return true;
+    // A post that still runs, or that failed after the host took it, has no id here. A restart
+    // forgets both, but the label of an agent's post still tells it from the owner's text.
+    return this.store
+      .hostThreadCopies(hostThreadId)
+      .some((thread) =>
+        thread.messages.some(
+          (message) =>
+            message.hostId === undefined &&
+            (message.author === 'agent' ||
+              this.posting.has(message.id) ||
+              this.uncertain.has(message.id)) &&
+            publicReply(thread, message) === comment.body,
+        ),
+      );
   }
 
   /** Tells the views of the item `key` that it changed, after a write outside this service. */
@@ -999,7 +1038,7 @@ export class ReviewService {
     const entry = detail && discussionEntry(detail, ref, now);
     this.store.transaction(() => {
       this.store.closeDiscussion(key, ref);
-      this.store.clearHostQuestion(key, ref);
+      this.store.closeHostQuestion(key, ref, now);
       if (
         entry &&
         (entry.kind !== 'conflict' ||

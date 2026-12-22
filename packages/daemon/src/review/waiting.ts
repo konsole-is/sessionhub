@@ -5,6 +5,7 @@ import type {
   PullRequestDetail,
   WaitingEntry,
 } from '@sessionhub/protocol';
+import type { AnswerableQuestion } from '../store/store.ts';
 
 /** When the owner read each comment or review, by its id. */
 export type ReadMarks = Map<string, number>;
@@ -54,6 +55,61 @@ export interface WaitingOptions {
    * thread, of the comment or review, or "conflict". The question stays visible throughout an open discussion.
    */
   questions?: ReadonlyMap<string, { text: string; at: number }>;
+}
+
+/** An entry that auto-fix can send. */
+export interface DueEntry extends WaitingEntry {
+  /** Set when the owner answered a question of the session in the review thread on the host. */
+  answer?: {
+    question: string;
+    text: string;
+    sessionId: string;
+    /** The private message that the question is about, by its negative id. */
+    privateId: number | null;
+  };
+}
+
+/**
+ * The review threads in which the owner, `viewer`, replied to a question of a session on the
+ * code host. The session posts under the same login, so `posted` tells whether sessionhub
+ * posted a comment of a thread. Resolved threads count too, and a draft of a review does not.
+ */
+export function hostAnswers(
+  detail: PullRequestDetail | IssueDetail,
+  viewer: string,
+  questions: ReadonlyMap<string, AnswerableQuestion>,
+  posted: (threadId: string, comment: HostComment) => boolean,
+): DueEntry[] {
+  if (!('threads' in detail)) return [];
+  return detail.threads.flatMap((thread) => {
+    const question = questions.get(thread.id);
+    if (!question) return [];
+    const answers = thread.comments.filter(
+      (comment) =>
+        comment.author.login.toLowerCase() === viewer.toLowerCase() &&
+        comment.createdAt >= question.from &&
+        (question.closedAt === null || comment.createdAt <= question.closedAt) &&
+        !comment.pending &&
+        !posted(thread.id, comment),
+    );
+    const last = answers.at(-1);
+    if (!last) return [];
+    return [
+      {
+        kind: 'thread' as const,
+        id: last.id,
+        threadId: thread.id,
+        author: last.author,
+        at: last.createdAt,
+        answer: {
+          question: question.text,
+          sessionId: question.sessionId,
+          privateId: question.privateId,
+          text: answers.map((comment) => comment.body).join('\n\n'),
+        },
+      },
+    ];
+  });
 }
 
 /**

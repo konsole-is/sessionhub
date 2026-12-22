@@ -97,8 +97,7 @@ export function GitView({
   const [width, setWidth] = useStoredWidth(LIST_WIDTH_KEY, LIST_WIDTH);
   const rows = useRef<HTMLDivElement>(null);
   const filterRow = useRef<HTMLDivElement>(null);
-  // Shift and an arrow move between the filters, the Session menu and the rows, and across to
-  // the parts of the open item.
+  // Shift and an arrow follow the controls down the list and across to the open item.
   const layout = useRef<HTMLDivElement>(null);
   useParts(layout);
 
@@ -307,6 +306,17 @@ export function GitView({
             </button>
           ))}
         </div>
+        {showRepos && showSessions && (
+          <div role="group" data-part aria-label="Group by" className={styles.grouping}>
+            Group by
+            <button aria-pressed={!repoFirst} onClick={() => setRepoFirst(false)}>
+              Session
+            </button>
+            <button aria-pressed={repoFirst} onClick={() => setRepoFirst(true)}>
+              Repository
+            </button>
+          </div>
+        )}
         <div className={styles.menus}>
           {multipleRepos && (
             <FilterMenu
@@ -327,17 +337,6 @@ export function GitView({
             />
           )}
         </div>
-        {showRepos && showSessions && (
-          <div role="group" data-part aria-label="Group by" className={styles.grouping}>
-            Group by
-            <button aria-pressed={!repoFirst} onClick={() => setRepoFirst(false)}>
-              Session
-            </button>
-            <button aria-pressed={repoFirst} onClick={() => setRepoFirst(true)}>
-              Repository
-            </button>
-          </div>
-        )}
         {(multipleRepos || multipleSessions || filter !== 'all') && (
           <div className={styles.total}>
             {shown.length} {shown.length === 1 ? 'item' : 'items'}

@@ -36,13 +36,15 @@ describe('FilterMenu', () => {
     const user = userEvent.setup();
     const onPick = vi.fn();
     render(<Menu onPick={onPick} />);
-    expect(button()).toHaveTextContent(/^Session\s*▾$/);
+    expect(button()).toHaveTextContent(/^Session$/);
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
 
     await user.click(button());
     await user.click(screen.getByRole('menuitemradio', { name: /Write the notes/ }));
     expect(onPick).toHaveBeenCalledWith('s2');
-    expect(button()).toHaveTextContent('Session: Write the notes');
+    expect(button()).toHaveTextContent(/^Write the notes$/);
+    expect(button()).toHaveAccessibleName('Session: Write the notes');
+    expect(button()).toHaveAttribute('title', 'Session: Write the notes');
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
     expect(button()).toHaveFocus();
   });
@@ -81,7 +83,7 @@ describe('FilterMenu', () => {
     await user.keyboard('{ArrowUp}');
     expect(entries[2]).toHaveFocus();
     await user.keyboard('{Home}{ArrowDown}{Enter}');
-    expect(button()).toHaveTextContent('Session: This session');
+    expect(button()).toHaveAccessibleName('Session: This session');
   });
 
   it('closes on Escape with the focus on its button, and keeps the choice', async () => {
@@ -91,7 +93,7 @@ describe('FilterMenu', () => {
     await user.keyboard('{ArrowUp}{Escape}');
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
     expect(button()).toHaveFocus();
-    expect(button()).toHaveTextContent('Session: Write the notes');
+    expect(button()).toHaveAccessibleName('Session: Write the notes');
   });
 
   it('closes on Escape when Shift and Tab moved the focus back to its button', async () => {
