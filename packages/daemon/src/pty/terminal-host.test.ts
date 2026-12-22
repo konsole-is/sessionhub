@@ -33,9 +33,40 @@ vi.mock('node-pty', () => ({
 vi.mock('./spawn-helper.ts', () => ({ makeSpawnHelperExecutable: () => {} }));
 
 const { TerminalHost } = await import('./terminal-host.ts');
+const { TerminalReplays } = await import('./terminal-replays.ts');
 
 describe('TerminalHost', () => {
   afterEach(() => void vi.restoreAllMocks());
+
+  it('can attach another pane when many previous replays are still draining', () => {
+    const replays = new TerminalReplays();
+    for (let i = 0; i < 100; i++) {
+      const { buffer, replayId } = replays.start('agent', ['old', 'new'].values());
+      expect(buffer).toBe(replayId ? 'old' : 'oldnew');
+    }
+    replays.detach('agent');
+  });
+
+  it('replays a fixed snapshot for two panes while more output arrives', () => {
+    const host = new TerminalHost();
+    const replays = new TerminalReplays();
+    host.spawn({ id: 'agent', shell: '/bin/sh', args: [], cwd: '/', env: {} });
+    const child = ptys.at(-1)!;
+    const output = '星'.repeat(160_000);
+    child.output(output);
+    const first = host.snapshot('agent', replays);
+    const second = host.snapshot('agent', replays);
+    expect(first.buffer.length).toBeLessThan(output.length);
+    expect(first.end).toBe(output.length);
+    child.output('another line');
+    expect(first.buffer + replays.read('agent', first.replayId!).buffer).toBe(output);
+    expect(() => replays.read('agent', first.replayId!)).toThrow();
+    expect(() => new TerminalReplays().read('agent', second.replayId!)).toThrow();
+    expect(() => replays.read('other', second.replayId!)).toThrow();
+    replays.detach('agent');
+    expect(() => replays.read('agent', second.replayId!)).toThrow();
+    expect(host.snapshot('agent').buffer).toBe(output + 'another line');
+  });
 
   it('restores full-screen mouse reporting when a client reattaches after output was trimmed', () => {
     const host = new TerminalHost();

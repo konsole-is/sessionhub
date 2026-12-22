@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { EventEmitter } from 'node:events';
-import { RpcError } from '@sessionhub/protocol';
+import { RpcError, type ResultOf } from '@sessionhub/protocol';
 import {
   windowsTerminalPrograms,
   type WindowsTerminalPrograms,
@@ -13,6 +13,7 @@ import {
   foregroundGroupsFromPs,
 } from './process-group.ts';
 import { Scrollback } from './scrollback.ts';
+import type { TerminalReplays } from './terminal-replays.ts';
 import { readShellState, removeShellState } from './shell-state.ts';
 import { makeSpawnHelperExecutable } from './spawn-helper.ts';
 
@@ -156,12 +157,12 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
    * The buffer, the position of its end, and the size that the output was drawn for, for a
    * client that attaches. The size is absent when the terminal does not run.
    */
-  snapshot(id: string): { buffer: string; end: number; cols?: number; rows?: number } {
+  snapshot(id: string, replays?: TerminalReplays): ResultOf<'terminals.attach'> {
     const entry = this.running.get(id);
     if (!entry) return { buffer: '', end: 0 };
     const { scrollback, process } = entry;
     return {
-      buffer: scrollback.replay(),
+      ...(replays ? replays.start(id, scrollback.pages()) : { buffer: scrollback.replay() }),
       end: scrollback.end,
       cols: process.cols,
       rows: process.rows,
@@ -271,7 +272,7 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
       return;
     }
     return new Promise((resolve) => {
-      if (this.buffer(id).length > 0) return resolve();
+      if (this.running.get(id)?.scrollback.end) return resolve();
       const done = () => {
         clearTimeout(timer);
         this.off('data', onData);

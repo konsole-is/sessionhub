@@ -1,10 +1,46 @@
+import { promisify } from 'node:util';
+import { deflateRaw, inflateRawSync } from 'node:zlib';
+
+const compress = promisify(deflateRaw);
+const blockSize = 64 * 1024;
+const pageSize = 96 * 1024;
+
+interface Block {
+  data: string | Buffer;
+  /** Original write boundaries, so compression cannot change the eviction policy. */
+  ends: number[];
+  sealed: boolean;
+}
+
+function unpack(data: string | Buffer): string {
+  return typeof data === 'string' ? data : inflateRawSync(data).toString('utf16le');
+}
+
+function* replayPages(prefix: string, blocks: (string | Buffer)[], cut: number) {
+  let page = prefix;
+  for (const data of blocks) {
+    page += unpack(data).slice(cut);
+    cut = 0;
+    while (page.length > pageSize) {
+      const high = page.charCodeAt(pageSize - 1);
+      const end = high >= 0xd800 && high <= 0xdbff ? pageSize - 1 : pageSize;
+      yield page.slice(0, end);
+      page = page.slice(end);
+    }
+  }
+  if (page) yield page;
+}
+
 /**
  * Keeps the newest output of a terminal up to a size limit, so that a client
  * that attaches later can redraw the screen.
  */
 export class Scrollback {
-  private chunks: string[] = [];
+  private blocks: Block[] = [];
+  private cut = 0;
+  private firstWrite = 0;
   private size = 0;
+  private packing?: Promise<number>;
   private readonly modes = new Map<string, number>();
   private partial = '';
   /** The length of all the output so far, also the part that the limit dropped. */
@@ -16,25 +52,63 @@ export class Scrollback {
   }
 
   append(data: string): void {
+    if (!data) return;
     this.end += data.length;
-    this.chunks.push(data);
     this.size += data.length;
-    if (this.size <= this.limit) return;
-    while (this.size > this.limit && this.chunks.length > 1) {
-      const dropped = this.chunks.shift()!;
-      this.rememberModes(dropped);
-      this.size -= dropped.length;
+    const tail = this.blocks.at(-1);
+    if (tail && typeof tail.data === 'string' && tail.data.length < blockSize) {
+      tail.data += data;
+      tail.ends.push(tail.data.length);
+    } else {
+      this.blocks.push({ data, ends: [data.length], sealed: false });
+      if (tail && !this.packing) void this.compressOlder();
     }
-    if (this.size <= this.limit) return;
-    const only = this.chunks[0]!;
-    let kept = only.slice(only.length - this.limit);
-    // The cut can fall inside an escape sequence, which a client would draw as text.
-    // Starting after the next line break avoids that when the kept output has one.
-    const newline = kept.indexOf('\n');
-    if (newline !== -1) kept = kept.slice(newline + 1);
-    this.rememberModes(only.slice(0, only.length - kept.length));
-    this.chunks = [kept];
-    this.size = kept.length;
+    while (this.size > this.limit) {
+      const block = this.blocks[0]!;
+      const text = unpack(block.data);
+      block.data = text;
+      let end = block.ends[this.firstWrite++]!;
+      if (this.blocks.length === 1 && this.firstWrite === block.ends.length) {
+        // A single oversized write can start mid-escape after clipping. Keep the next full line.
+        const start = text.length - this.limit;
+        const newline = text.indexOf('\n', start);
+        end = newline < 0 ? start : newline + 1;
+        this.firstWrite--;
+      }
+      this.rememberModes(text.slice(this.cut, end));
+      this.size -= end - this.cut;
+      this.cut = end;
+      if (end === text.length) {
+        this.blocks.shift();
+        this.firstWrite = this.cut = 0;
+      }
+    }
+  }
+
+  /** Packs closed blocks off the input path and reports how many bytes the strings saved. */
+  compressOlder(): Promise<number> {
+    return (this.packing ??= this.pack().finally(() => {
+      this.packing = undefined;
+    }));
+  }
+
+  private async pack(): Promise<number> {
+    let saved = 0;
+    for (;;) {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const block = this.blocks.find((b) => !b.sealed);
+      if (!block || block === this.blocks.at(-1)) return saved;
+      block.sealed = true;
+      if (typeof block.data !== 'string' || (block === this.blocks[0] && this.cut)) continue;
+      const text = block.data;
+      // UTF-16 also preserves a surrogate pair split across separate pty writes.
+      const packed = await compress(Buffer.from(text, 'utf16le'), { level: 1 }).catch(() => null);
+      if (!packed || packed.length >= text.length || !this.blocks.includes(block)) continue;
+      if (block === this.blocks[0] && this.cut) continue;
+      // zlib can return a short view of a much larger output buffer.
+      block.data = Buffer.from(packed);
+      saved += text.length - packed.length;
+    }
   }
 
   // Track the modes at the cut. The retained output can switch them again during replay.
@@ -55,22 +129,57 @@ export class Scrollback {
     this.partial = partialMode.exec(data.slice(-64))?.[0] ?? '';
   }
 
+  private prefix(): string {
+    return Array.from(this.modes.values(), (mode) => `\x1b[?${mode}h`).join('') + this.partial;
+  }
+
   /** Restores the screen and input modes for a new client without advancing the output offset. */
   replay(): string {
-    const prefix = Array.from(this.modes.values(), (mode) => `\x1b[?${mode}h`).join('');
-    return prefix + this.partial + this.text();
+    return this.prefix() + this.text();
+  }
+
+  /** Freeze the cut and block references before any more output can arrive. */
+  pages(): IterableIterator<string> {
+    return replayPages(
+      this.prefix(),
+      this.blocks.map((block) => block.data),
+      this.cut,
+    );
   }
 
   text(): string {
-    return this.chunks.join('');
+    return this.blocks.map((block, i) => unpack(block.data).slice(i === 0 ? this.cut : 0)).join('');
   }
 
   /** The last lines of output without escape sequences, for checks on the screen. */
   tail(lines: number): string {
-    const plain = stripAnsi(this.text());
-    return plain.split(/\r?\n/).slice(-lines).join('\n');
+    const recent: string[] = [];
+    let found = 0;
+    for (let i = this.blocks.length - 1; i >= 0; i--) {
+      const text = unpack(this.blocks[i]!.data).slice(i === 0 ? this.cut : 0);
+      recent.push(text);
+      let index = text.length;
+      while (found < lines && (index = text.lastIndexOf('\n', index - 1)) !== -1) {
+        found++;
+        if (index === 0) break;
+      }
+      if (lines > 0 && found >= lines) break;
+    }
+    const raw = recent.reverse().join('');
+    const visible = stripAnsi(raw).split(/\r?\n/);
+    // A terminal title can hide newlines or start in an older block.
+    if (
+      recent.length < this.blocks.length &&
+      (visible.length <= lines || possibleTitleEnd.test(raw))
+    ) {
+      return stripAnsi(this.text()).split(/\r?\n/).slice(-lines).join('\n');
+    }
+    return visible.slice(-lines).join('\n');
   }
 }
+
+// eslint-disable-next-line no-control-regex
+const possibleTitleEnd = /^[^\x07\x1b]*(?:\x07|\x1b\\)/;
 
 // eslint-disable-next-line no-control-regex
 const ansi = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[@-Z\\-_]/g;

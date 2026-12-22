@@ -361,11 +361,18 @@ export function TerminalPane({
     element.addEventListener('wheel', stopJump, { capture: true, passive: true });
 
     // Output that arrives before the scrollback is written waits, so it keeps its order.
-    let pending: Array<{ data: string; start?: number }> | null = [];
+    type Output = { data: string; start?: number } | 'exit';
+    let pending: Output[] | null = [];
     // Where the attached scrollback ends. The main process does not keep the order of the attach
     // reply and the output events, so output that the scrollback holds can come before or after it.
     let attachedEnd: number | undefined;
-    const show = ({ data, start }: { data: string; start?: number }) => {
+    const show = (event: Output) => {
+      if (event === 'exit') {
+        // A reopened shell keeps its id and starts counting output from zero.
+        attachedEnd = undefined;
+        return term.write('\r\n\x1b[2m[the process ended]\x1b[0m\r\n');
+      }
+      const { data, start } = event;
       if (attachedEnd === undefined || start === undefined) return term.write(data);
       if (start + data.length <= attachedEnd) return;
       term.write(start < attachedEnd ? data.slice(attachedEnd - start) : data);
@@ -377,24 +384,54 @@ export function TerminalPane({
     });
     const offExit = bridge().on('terminal.exit', (event) => {
       if (event.terminalId !== terminalId) return;
-      term.write('\r\n\x1b[2m[the process ended]\x1b[0m\r\n');
-      // A shell that reopens keeps the terminal id, and its output counts from 0 again.
-      attachedEnd = undefined;
+      if (pending) pending.push('exit');
+      else show('exit');
     });
-    void request('terminals.attach', { terminalId })
-      .then(({ buffer, end, cols, rows }) => {
+    let currentReplay: string | undefined;
+    const cancelReplay = () => {
+      if (currentReplay) {
+        void request('terminals.replay', {
+          terminalId,
+          replayId: currentReplay,
+          cancel: true,
+        }).catch(() => {});
+        currentReplay = undefined;
+      }
+    };
+    const flush = () => {
+      if (!disposed) for (const event of pending ?? []) show(event);
+      pending = null;
+    };
+    const page = ({ buffer, replayId }: { buffer: string; replayId?: string }) => {
+      currentReplay = replayId;
+      if (disposed) return cancelReplay();
+      if (!replayId) {
+        term.write(buffer);
+        flush();
+        return;
+      }
+      term.write(buffer, () => {
         if (disposed) return;
+        void request('terminals.replay', { terminalId, replayId })
+          .then(page)
+          .catch(() => {
+            cancelReplay();
+            flush();
+          });
+      });
+    };
+    void request('terminals.attach', { terminalId, paged: true })
+      .then(({ buffer, end, cols, rows, replayId }) => {
+        if (disposed) return page({ buffer, replayId });
         // A hidden pane cannot measure its box, so it would draw the output at the default
         // 80x24 while the program drew it for the size of the pseudo-terminal. Wrapped lines
         // then break the program's redraws, and the damage stays after the pane shows.
         const measurable = element.clientWidth > 0 && element.clientHeight > 0;
         if (!measurable && cols && rows) term.resize(cols, rows);
         attachedEnd = end;
-        term.write(buffer);
-        for (const event of pending ?? []) show(event);
-        pending = null;
+        page({ buffer, replayId });
       })
-      .catch(() => (pending = null));
+      .catch(flush);
 
     // On the second screen, where a full-screen program such as Claude Code draws, the
     // terminal still offers a scrollbar over the history of the first screen. A drag there
@@ -427,6 +464,7 @@ export function TerminalPane({
       element.removeEventListener('wheel', stopJump, true);
       offData();
       offExit();
+      cancelReplay();
       void request('terminals.detach', { terminalId }).catch(() => {});
       terminal.current = null;
       term.dispose();

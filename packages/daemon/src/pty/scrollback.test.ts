@@ -2,6 +2,57 @@ import { describe, expect, it } from 'vitest';
 import { Scrollback, stripAnsi } from './scrollback.ts';
 
 describe('Scrollback', () => {
+  it('compresses older output losslessly and keeps the original cuts on eviction', async () => {
+    const scrollback = new Scrollback(210_000);
+    const first = '\x1b[?1049h' + '𐐷'.repeat(20_000);
+    const second = 'c'.repeat(40_000);
+    const last = 'd'.repeat(120_000);
+    for (const data of [first, second, last]) scrollback.append(data);
+    expect(await scrollback.compressOlder()).toBeGreaterThan(32_000);
+    expect(scrollback.text()).toBe(first + second + last);
+    scrollback.append('z'.repeat(21_000));
+    expect(scrollback.replay()).toBe('\x1b[?1049h' + second + last + 'z'.repeat(21_000));
+    expect(scrollback.end).toBe(first.length + second.length + last.length + 21_000);
+  });
+
+  it('takes an immutable snapshot with bounded pages and does not split a surrogate pair', () => {
+    const scrollback = new Scrollback(300_000);
+    const text = 'x'.repeat(98_303) + '😀' + 'a'.repeat(180_000);
+    scrollback.append(text);
+    const snapshot = scrollback.pages();
+    scrollback.append('next'.repeat(60_000));
+    const pages = [...snapshot];
+    expect(pages.length).toBeGreaterThan(1);
+    expect(pages.every((page) => page.length <= 98_304 && page.isWellFormed())).toBe(true);
+    expect(pages.join('')).toBe(text);
+  });
+
+  it('reads recent lines across blocks and a multiline terminal title', async () => {
+    const scrollback = new Scrollback();
+    scrollback.append('first\n' + 'a'.repeat(70_000) + '\nscreen\x1b]title\n');
+    scrollback.append('extra\ntext\x07 end\r\nlast');
+    await scrollback.compressOlder();
+    expect(scrollback.tail(2)).toBe('screen end\nlast');
+    expect(scrollback.tail(1)).toBe('last');
+  });
+
+  it('counts only visible newlines when a title spans several lines in the last block', () => {
+    const scrollback = new Scrollback();
+    scrollback.append('x'.repeat(70_000) + '\nfirst\n');
+    scrollback.append('before\x1b]title\nmore\ntext\x07after');
+    expect(scrollback.tail(2)).toBe('first\nbeforeafter');
+  });
+
+  it('keeps new output when history rolls over during compression', async () => {
+    const scrollback = new Scrollback(150_000);
+    scrollback.append('a'.repeat(80_000));
+    scrollback.append('b'.repeat(70_000));
+    const packing = scrollback.compressOlder();
+    scrollback.append('c'.repeat(65_000));
+    await packing;
+    expect(scrollback.text()).toBe('b'.repeat(70_000) + 'c'.repeat(65_000));
+  });
+
   it('keeps all output below the limit', () => {
     const scrollback = new Scrollback(100);
     scrollback.append('one ');

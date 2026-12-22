@@ -175,8 +175,14 @@ export interface Methods {
    */
   /** `cols` and `rows` give the size of the pseudo-terminal that the agent draws for. */
   'terminals.attach': {
-    params: { terminalId: string };
-    result: { buffer: string; end?: number; cols?: number; rows?: number };
+    /** Older daemons ignore paged and send the full snapshot without a replayId. */
+    params: { terminalId: string; paged?: boolean };
+    result: { buffer: string; end?: number; cols?: number; rows?: number; replayId?: string };
+  };
+  /** Read the next page after draining the previous one, or release an unfinished replay. */
+  'terminals.replay': {
+    params: { terminalId: string; replayId: string; cancel?: boolean };
+    result: { buffer: string; replayId?: string };
   };
   'terminals.detach': { params: { terminalId: string }; result: null };
   'terminals.write': { params: { terminalId: string; data: string }; result: null };

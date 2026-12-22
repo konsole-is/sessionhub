@@ -483,6 +483,37 @@ describe('daemon over its socket', () => {
     },
   );
 
+  it('replays a large terminal through the socket and releases a cancelled snapshot', async () => {
+    const terminalId = 'scrollback';
+    daemon.host.spawn({
+      id: terminalId,
+      shell: process.execPath,
+      args: ['-e', 'process.stdout.write("abc12345".repeat(40000)+"done"); process.stdin.resume()'],
+      env: { PATH: process.env.PATH ?? '' },
+      cwd: repo,
+    });
+    await waitFor(() => daemon.host.buffer(terminalId).includes('done'));
+    const legacy = await client.request('terminals.attach', { terminalId });
+    const first = await client.request('terminals.attach', { terminalId, paged: true });
+    expect(first.replayId).toBeDefined();
+    expect(first.end).toBe(legacy.end);
+    let text = first.buffer;
+    let id = first.replayId;
+    while (id) {
+      const page = await client.request('terminals.replay', { terminalId, replayId: id });
+      expect(page.buffer.length).toBeLessThanOrEqual(96 * 1024);
+      text += page.buffer;
+      id = page.replayId;
+    }
+    expect(text).toBe(legacy.buffer);
+    const next = await client.request('terminals.attach', { terminalId, paged: true });
+    const request = { terminalId, replayId: next.replayId! };
+    await client.request('terminals.replay', { ...request, cancel: true });
+    await expect(client.request('terminals.replay', request)).rejects.toMatchObject({
+      code: 'not_found',
+    });
+  });
+
   it('starts an agent in a terminal and streams its output to an attached client', async () => {
     const session = await client.request('sessions.create', { cwd: repo, title: 'Restore loop' });
     expect(session).toMatchObject({
