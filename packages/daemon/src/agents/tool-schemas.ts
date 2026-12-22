@@ -1,3 +1,4 @@
+import { designTools, designDescriptions } from './design-tools.ts';
 import { z } from 'zod';
 import { PROJECT_RULE } from '@sessionhub/protocol';
 import { hostLinks } from '../hosts/links.ts';
@@ -239,6 +240,7 @@ export const toolSchemas = {
         'Only in a review session: the picture of the pull request that the owner reads before the code, in six sections that each lead into the next. Write behavior in the words of the domain, not names of files, functions or variables. Send the whole briefing each time; leave it out to keep the current one.',
       ),
   }),
+  ...designTools,
   read_project: z.object({}),
   propose_plan_change: z.object({
     changes: z
@@ -513,6 +515,7 @@ export const toolSchemas = {
 export type ToolName = keyof typeof toolSchemas;
 
 export const toolDescriptions: Record<ToolName, string> = {
+  ...designDescriptions,
   read_status:
     'Read the summary, phases, diagram and, in a review session, briefing that the sessionhub overview shows now, in the shape that report_status takes, to change them with report_status. reportedAt is the time of that report, and parent and children are the sessions that send_to_session reaches; report_status ignores them.',
   report_status:

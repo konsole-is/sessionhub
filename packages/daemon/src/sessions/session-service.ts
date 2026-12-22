@@ -673,6 +673,7 @@ export class SessionService {
         attention: null,
         needsReopen: false,
       });
+      this.projects?.discussionEnded(sessionId, true);
       this.store.addActivity(sessionId, 'Stopped', 'done');
     }
     // A stop moves a done session from the Done group to Ended, and keeps its report.
@@ -1782,10 +1783,10 @@ export class SessionService {
         if (session.needsReopen) this.store.updateSession(session.id, { needsReopen: false });
         continue;
       }
-      if (session.done) {
+      if (session.done || this.projects?.discussions.of(session.id)) {
         this.store.updateSession(session.id, {
           state: 'ended',
-          endedAt: session.done.at,
+          endedAt: session.done?.at ?? Date.now(),
           needsReopen: false,
           attention: null,
         });
@@ -2250,6 +2251,7 @@ export class SessionService {
           endedAt: Date.now(),
           attention: null,
         });
+        this.projects?.discussionEnded(session.id, true);
         this.store.addActivity(session.id, 'Ended', 'done');
       }
       this.notifier.changed('sessions');

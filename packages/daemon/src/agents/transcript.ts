@@ -1,5 +1,5 @@
 import { codexTask } from './codex-events.ts';
-import { readRegularFile } from '../fs/regular-file.ts';
+import { matchingLinesFromEnd, readRegularFile } from '../fs/regular-file.ts';
 
 export interface TranscriptMessage {
   at: number;
@@ -123,12 +123,10 @@ export function transcriptEntries(
  */
 export function codexReviewsItself(file: string, turnId?: string | null): boolean {
   // Codex writes the settings at the start of a turn, and a long turn can write megabytes.
-  const lines = readTail(file, 16_000_000)?.split('\n') ?? [];
-  for (const line of lines.reverse()) {
-    if (!line.includes('"turn_context"')) continue;
+  for (const line of matchingLinesFromEnd(file, 16_000_000, '"turn_context"')) {
     let entry: { type?: string; payload?: { turn_id?: string; approvals_reviewer?: string } };
     try {
-      entry = JSON.parse(line);
+      entry = JSON.parse(line.toString('utf8'));
     } catch {
       continue;
     }

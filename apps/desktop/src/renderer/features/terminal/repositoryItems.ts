@@ -51,7 +51,11 @@ function location(url: string) {
 }
 
 /** Keep artifact links usable before git.get returns and after a failed read. */
-export function repositoryItems(items: HostItem[], artifacts: Artifact[], sessionId: string) {
+export function repositoryItems(
+  items: HostItem[],
+  artifacts: Artifact[],
+  sessionId: string | null,
+) {
   const byUrl = Map.groupBy(artifacts, artifactKey);
 
   const localLinks = new Map<string, string>();
@@ -82,7 +86,7 @@ export function repositoryItems(items: HostItem[], artifacts: Artifact[], sessio
       kind: item.kind,
       number: item.number,
       state: item.pullRequest || item.issue ? itemState(item) : (cached?.state ?? 'unknown'),
-      source: sourceSession(item, sessionId),
+      source: sessionId === null ? item.ownerSessionId : sourceSession(item, sessionId),
       repo,
       name: item.repo,
       base: item.pullRequest?.baseRefName ?? cached?.baseRefName,

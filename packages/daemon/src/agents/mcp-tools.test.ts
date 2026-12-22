@@ -1,5 +1,14 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -11,6 +20,7 @@ import {
   type PullRequestStatus,
 } from '@sessionhub/protocol';
 import { windowsLacks } from '../../../../test/platform.ts';
+import { ProjectFiles } from '../projects/project-files.ts';
 import { memoryStore, quietNotifier, reviewRecord, sessionRecord } from '../../test/helpers.ts';
 import { ChangesService } from '../changes/changes-service.ts';
 import * as gitModule from '../git/git.ts';
@@ -29,7 +39,7 @@ import { SKILL_MARKDOWN } from './skill.ts';
 import { serverInstructions, toolDescriptions, toolSchemas } from './tool-schemas.ts';
 import { END_TURN_CHOICES } from './turn-reports.ts';
 
-function setup(options: Pick<McpToolsOptions, 'pullRequestStates'> = {}) {
+function setup(options: Pick<McpToolsOptions, 'pullRequestStates'> = {}, stateDir?: string) {
   const store = memoryStore();
   const notifier = quietNotifier();
   const config = () => defaultConfig();
@@ -46,7 +56,7 @@ function setup(options: Pick<McpToolsOptions, 'pullRequestStates'> = {}) {
     deviceSeed: Buffer.alloc(32),
     devicePublicKey: '00',
   };
-  const projects = new ProjectService({ store, identity, sessions, notify: () => {} });
+  const projects = new ProjectService({ store, identity, sessions, stateDir, notify: () => {} });
   const tools = new McpTools({
     store,
     sessions,
@@ -2430,6 +2440,11 @@ describe('project tools', () => {
     const read = JSON.parse(await tools.call(as('b'), 'read_project', {}));
     expect(read).toEqual({
       project: { name: 'Export', summary: 'CSV export' },
+      design: [],
+      decisions: [],
+      phases: [],
+      shared_files: [],
+      unread_changes: [],
       steps: [
         {
           id: stepId,
@@ -2451,7 +2466,7 @@ describe('project tools', () => {
   });
 
   it('keeps the artifact link of a step in read_project after the step goes to another session', async () => {
-    const { tools, projects, projectId, stepId } = projectSetup();
+    const { tools, projects, projectId, stepId, store } = projectSetup();
     const doc = 'https://docs.example.com/export';
     await tools.call(as('b'), 'add_artifact', { kind: 'other', title: 'Export doc', url: doc });
     await tools.call(as('b'), 'report_status', {
@@ -2466,8 +2481,10 @@ describe('project tools', () => {
       changes: [{ kind: 'assign', stepId, sessionId: 'a' }],
       sessionId: 'b',
     });
+    const history = vi.spyOn(store, 'projectEvents');
     const read = JSON.parse(await tools.call(as('a'), 'read_project', {}));
     expect(read.steps[0]).toMatchObject({ session: 'Plan (Ana)', mine: true, links: [doc] });
+    expect(history).not.toHaveBeenCalled();
   });
 
   it('keeps the step links of a project made from a session through read_status and report_status', async () => {
@@ -2675,6 +2692,500 @@ describe('project tools', () => {
     projects.changePlan({ projectId, changes: [{ kind: 'summary', text: 'New' }], sessionId: 'a' });
     const answer = await tools.call(as('b'), 'report_status', { summary: 'Export' });
     expect(answer.split('\n').at(-1)).toBe(PROJECT_CHANGED_NOTE);
+  });
+});
+
+describe('project design across sessions', () => {
+  function projectSetup(stateDir?: string, cwd = stateDir) {
+    const { store, projects, tools } = setup({}, stateDir);
+    const id = projects.create({ name: 'Cache operator' }).id;
+    for (const sessionId of ['api', 'docs', 'other', 'outside']) {
+      store.insertSession(sessionRecord({ id: sessionId, ...(cwd && { cwd }) }));
+      if (sessionId !== 'outside') projects.addSession(id, sessionId);
+    }
+    const call = (sessionEnv: string, name: string, args: unknown = {}) =>
+      tools.call({ sessionEnv, parentPid: 0 }, name, args);
+    return { store, projects, id, call };
+  }
+  const first = {
+    request_id: 'initial',
+    summary: 'Manage caches',
+    sections: [{ id: 'api', title: 'CacheCluster API', body: 'Rolling' }],
+    steps: [{ id: 'guide', title: 'Guide', session_id: 'docs' }],
+    links: [{ step_id: 'guide', section_ids: ['api'], reason: 'Document defaults' }],
+  };
+  it('refuses to share a different file when a parent segment follows a link', async () => {
+    const state = realpathSync(mkdtempSync(join(tmpdir(), 'project-source-')));
+    const cwd = join(state, 'session');
+    const { call, projects, id, store } = projectSetup(state, cwd);
+    try {
+      const nested = join(cwd, 'sub', 'nested');
+      mkdirSync(nested, { recursive: true });
+      symlinkSync(nested, join(cwd, 'link'), 'junction');
+      writeFileSync(join(cwd, 'draft.md'), 'Private');
+      writeFileSync(join(cwd, 'sub', 'draft.md'), 'To share');
+      await expect(call('api', 'share_project_file', { path: 'link/../draft.md' })).rejects.toThrow(
+        /parent|regular file/i,
+      );
+      expect(projects.get(id).design?.files ?? []).toEqual([]);
+      await call('api', 'share_project_file', { path: 'sub/draft.md' });
+      const file = projects.get(id).design!.files[0]!;
+      expect(await projects.readFile({ projectId: id, fileId: file.id, version: 1 })).toEqual({
+        content: 'To share',
+      });
+    } finally {
+      await projects.stop();
+      await projects.deleteProject(id);
+      store.db.close();
+      rmSync(state, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps healthy shared files searchable after losing an earlier snapshot', async () => {
+    const state = realpathSync(mkdtempSync(join(tmpdir(), 'project-partial-')));
+    const { call, projects, id, store } = projectSetup(state);
+    try {
+      const path = join(state, 'draft.md');
+      writeFileSync(path, 'Old');
+      await call('api', 'share_project_file', { path });
+      const original = projects.get(id).design!.files[0]!;
+      writeFileSync(path, 'New');
+      await projects.share({ projectId: id, path, fileId: original.id, expectedVersion: 1 }, 'api');
+      await vi.waitFor(() =>
+        expect(projects.mirror!.searchLocation(id)).toHaveProperty('directory'),
+      );
+      const latest = projects.get(id).design!.files[1]!;
+      await new ProjectFiles(state).prune(id, [latest]);
+      projects.mirror!.schedule(id);
+      await vi.waitFor(async () => {
+        const result = JSON.parse(await call('docs', 'read_project'));
+        expect(result.directory_status).toBe('partial');
+        const index = JSON.parse(readFileSync(join(result.directory, 'index.json'), 'utf8'));
+        expect(index.unavailable).toEqual([{ id: original.id, version: 1 }]);
+        expect(index.files).toHaveLength(1);
+        expect(readFileSync(join(result.directory, index.files[0].path), 'utf8')).toBe('New');
+      });
+      writeFileSync(path, 'Newest');
+      await projects.share({ projectId: id, path, fileId: original.id, expectedVersion: 2 }, 'api');
+      await vi.waitFor(async () => {
+        const result = JSON.parse(await call('docs', 'read_project'));
+        expect(result.directory_status).toBe('partial');
+        const index = JSON.parse(readFileSync(join(result.directory, 'index.json'), 'utf8'));
+        expect(index.files.map((file: { version: number }) => file.version)).toEqual([2, 3]);
+      });
+    } finally {
+      await projects.stop();
+      await projects.deleteProject(id);
+      store.db.close();
+      rmSync(state, { recursive: true, force: true });
+    }
+  });
+
+  it('withholds the search directory immediately after a symlink substitution', async () => {
+    const state = realpathSync(mkdtempSync(join(tmpdir(), 'project-search-')));
+    const { call, projects, id, store } = projectSetup(state);
+    try {
+      await call('api', 'publish_project', first);
+      const current = join(state, 'project-files', id, 'current');
+      projects.mirror!.schedule(id);
+      expect(projects.mirror!.searchLocation(id)).toEqual({ directory_status: 'syncing' });
+      await vi.waitFor(async () => {
+        expect(JSON.parse(await call('docs', 'read_project')).directory).toBe(current);
+      });
+      await projects.stop();
+      const moved = current + '-saved';
+      renameSync(current, moved);
+      symlinkSync(moved, current, 'junction');
+      const overview = JSON.parse(await call('docs', 'read_project'));
+      rmSync(current);
+      renameSync(moved, current);
+      expect(overview.directory).toBeUndefined();
+      expect(overview.directory_status).toBe('unavailable');
+      expect(overview.steps[0].title).toBe('Guide');
+    } finally {
+      await projects.stop();
+      await projects.deleteProject(id);
+      store.db.close();
+      rmSync(state, { recursive: true, force: true });
+    }
+  });
+
+  it('returns the original publication receipt after later edits and rebuild', async () => {
+    const { call, projects, id } = projectSetup();
+    const receipt = await call('api', 'publish_project', first);
+    const section = projects.get(id).design!.sections[0]!;
+    await call('api', 'clarify_design', {
+      section_id: section.id,
+      base_revision: 1,
+      notes: 'Example',
+      reason: 'Explain',
+    });
+    projects.rebuild(id);
+    expect(await call('api', 'publish_project', first)).toEqual(receipt);
+    expect(projects.get(id).design!.sections[0]!.revision).toBe(2);
+  });
+
+  it('distinguishes notes and earlier discussion from current requirements in search', async () => {
+    const { call, id, projects } = projectSetup();
+    await call('api', 'publish_project', first);
+    const section = projects.get(id).design!.sections[0]!;
+    await call('api', 'clarify_design', {
+      section_id: section.id,
+      base_revision: 1,
+      reason: 'Explain',
+      notes: 'Sample only',
+    });
+    const proposal = {
+      title: 'Update policy',
+      reason: 'Avoid restarts',
+      alternatives: 'Rolling',
+      consequences: 'Opt in',
+      sections: [
+        {
+          section_id: section.id,
+          base_revision: 2,
+          title: section.title,
+          body: 'Manual',
+          notes: 'Sample only',
+        },
+      ],
+    };
+    const { decision_id } = JSON.parse(await call('api', 'propose_decision', proposal));
+    await call('docs', 'comment_on_decision', {
+      decision_id,
+      revision: 1,
+      text: 'Discarded suggestion',
+    });
+    await call('api', 'revise_decision', {
+      decision_id,
+      revision: 1,
+      proposal: { ...proposal, title: 'New policy' },
+    });
+    projects.review(id, { kind: 'accept', decisionId: decision_id, revision: 2 });
+    const find = async (query: string) =>
+      JSON.parse(await call('docs', 'search_project', { query })).matches;
+    expect(await find('Discarded')).toMatchObject([
+      { kind: 'comment', id: decision_id, revision: 1, revision_status: 'superseded' },
+    ]);
+    expect(await find('Sample only')).toMatchObject([
+      { kind: 'supporting notes', id: section.id, revision: 3 },
+    ]);
+    expect(await find('Manual')).toMatchObject([{ kind: 'design', id: section.id, revision: 3 }]);
+    expect(await find('New policy')).toMatchObject([
+      { kind: 'decision (accepted)', id: decision_id, revision: 2 },
+    ]);
+  });
+
+  it('revises the proposal returned by read_decision with phase and step links intact', async () => {
+    const { call, id, projects } = projectSetup();
+    await call('api', 'publish_project', first);
+    const overview = JSON.parse(await call('api', 'read_project'));
+    const view = projects.get(id);
+    const step_id = view.steps[0]!.id;
+    const section_ids = [view.design!.sections[0]!.id];
+    const draft = JSON.parse(
+      await call('api', 'propose_decision', {
+        title: 'Document policy',
+        reason: 'Explain defaults',
+        alternatives: 'Omit examples',
+        consequences: 'Test the examples',
+        phases: [
+          {
+            ...overview.phases[0],
+            title: 'Docs',
+            section_ids,
+            reason: 'Follow policy',
+          },
+        ],
+        links: [{ step_id, section_ids, reason: 'Explain the API default' }],
+      }),
+    );
+    const decision_id = draft.decision_id;
+    const original = JSON.parse(await call('api', 'read_decision', { decision_id }));
+    await call('api', 'revise_decision', {
+      decision_id,
+      revision: original.revision,
+      proposal: { ...original.proposal, reason: 'Explain the opt-in rule' },
+    });
+    const revised = JSON.parse(await call('api', 'read_decision', { decision_id }));
+    expect(revised.revision).toBe(2);
+    expect(revised.proposal).toEqual({ ...original.proposal, reason: 'Explain the opt-in rule' });
+    expect(revised.after.phases).toEqual(original.after.phases);
+    expect(revised.after.links).toEqual(original.after.links);
+  });
+
+  it('keeps phase and step reasons separate in a focused change', async () => {
+    const { call, projects, id } = projectSetup();
+    const phase = { id: 'build', title: 'Build', step_ids: ['guide'], section_ids: ['api'] };
+    const plan = {
+      ...first,
+      sections: [...first.sections, { id: 'style', title: 'Layout', body: 'Three columns' }],
+      links: [{ step_id: 'guide', section_ids: ['style'], reason: 'Compare screenshots' }],
+    };
+    await expect(call('api', 'publish_project', { ...plan, phases: [phase] })).rejects.toThrow(
+      /reason/i,
+    );
+    await call('api', 'publish_project', {
+      ...plan,
+      phases: [{ ...phase, reason: 'Use the API defaults' }],
+    });
+    const [api, style] = projects.get(id).design!.sections;
+    const step_id = projects.get(id).steps[0]!.id;
+    const step = JSON.parse(await call('docs', 'read_step', { step_id }));
+    expect(step.phase_reason).toBe('Use the API defaults');
+    expect(step.reason).toBe('Compare screenshots');
+    const draft = JSON.parse(
+      await call('api', 'propose_decision', {
+        title: 'Opt in',
+        reason: 'Avoid restarts',
+        alternatives: 'Auto',
+        consequences: 'Manual upgrades',
+        sections: [{ section_id: api!.id, base_revision: 1, title: api!.title, body: 'Manual' }],
+      }),
+    );
+    projects.review(id, { kind: 'accept', decisionId: draft.decision_id, revision: 1 });
+    const change_id = projects.get(id).design!.decisions[0]!.outcome!.changeId;
+    const change = JSON.parse(await call('docs', 'read_change', { change_id }));
+    expect(change.links).toMatchObject([
+      { step_id, reason: 'Compare screenshots', links: { section_ids: [style!.id] } },
+      {
+        step_id,
+        phase_id: step.phase_id,
+        reason: 'Use the API defaults',
+        links: { section_ids: [api!.id] },
+      },
+    ]);
+  });
+
+  it('distinguishes direct links from shared phase rules when editing step links', async () => {
+    const { call, projects, id } = projectSetup();
+    await call('api', 'publish_project', {
+      ...first,
+      sections: [...first.sections, { id: 'tests', title: 'Testing', body: 'Test both defaults' }],
+      steps: [...first.steps, { id: 'verify', title: 'Check defaults', session_id: 'other' }],
+      phases: [
+        {
+          id: 'build',
+          title: 'Build',
+          reason: 'Follow the API',
+          step_ids: ['guide', 'verify'],
+          section_ids: ['api'],
+        },
+      ],
+    });
+    const [guide, verify] = projects.get(id).steps;
+    const own = JSON.parse(await call('api', 'read_step', { step_id: guide!.id }));
+    const inherited = JSON.parse(await call('api', 'read_step', { step_id: verify!.id }));
+    expect(own.sections).toEqual(inherited.sections);
+    expect(own.direct_links).toEqual({
+      section_ids: [own.sections[0].id],
+      decision_ids: [],
+      files: [],
+    });
+    expect(inherited.direct_links).toEqual({ section_ids: [], decision_ids: [], files: [] });
+    const tests = projects.get(id).design!.sections[1]!.id;
+    const draft = JSON.parse(
+      await call('api', 'propose_decision', {
+        title: 'Require upgrade checks',
+        reason: 'Keep examples valid',
+        alternatives: 'Manual review',
+        consequences: 'Check the guide before release',
+        links: [
+          {
+            step_id: guide!.id,
+            reason: own.reason,
+            ...own.direct_links,
+            section_ids: [...own.direct_links.section_ids, tests],
+          },
+        ],
+      }),
+    );
+    projects.review(id, { kind: 'accept', decisionId: draft.decision_id, revision: 1 });
+    const updated = JSON.parse(await call('api', 'read_step', { step_id: guide!.id }));
+    expect(updated.direct_links.section_ids).toEqual([own.sections[0].id, tests]);
+    expect(updated.direct_links.decision_ids).toEqual([draft.decision_id]);
+  });
+
+  it('points from a correction to the change that ended its project-wide scope', async () => {
+    const { call, projects, id } = projectSetup();
+    await call('api', 'publish_project', first);
+    const sectionId = projects.get(id).design!.sections[0]!.id;
+    const edit = (baseRevision: number, body: string) => ({
+      sectionId,
+      baseRevision,
+      body,
+      title: 'CacheCluster API',
+      notes: '',
+      global: false,
+    });
+    const approve = (decisionId: string) =>
+      projects.review(id, { kind: 'accept', decisionId, revision: 1 })!.outcome!.changeId;
+    const proposal = {
+      title: 'Use manual upgrades',
+      reason: 'Reduce disruption',
+      alternatives: 'Rolling',
+      consequences: 'Wait for approval',
+      sections: [edit(1, 'Manual')],
+      links: [],
+      plan: [],
+    };
+    const rule = projects.review(id, { kind: 'propose', proposal: { ...proposal, global: true } })!;
+    approve(rule.id);
+    const correction = projects.review(id, {
+      kind: 'correct',
+      decisionId: rule.id,
+      reason: 'Explain omission',
+      section: edit(2, 'Manual if omitted'),
+    })!;
+    projects.review(id, {
+      kind: 'comment',
+      decisionId: correction.id,
+      revision: 1,
+      text: 'Check omission',
+    });
+    const change_id = approve(correction.id);
+    const search = async () =>
+      JSON.parse(await call('docs', 'search_project', { query: 'omission' })).matches;
+    expect(await search()).toMatchObject([
+      { kind: 'correction (accepted)' },
+      { kind: 'comment', revision_status: 'current' },
+    ]);
+    const replacement = projects.review(id, {
+      kind: 'propose',
+      proposal: { ...proposal, replaces: rule.id, sections: [edit(3, 'Manual for new caches')] },
+    })!;
+    const later = approve(replacement.id);
+    expect(await search()).toMatchObject([
+      { kind: 'correction (superseded)' },
+      { kind: 'comment', revision_status: 'superseded' },
+    ]);
+    const update = JSON.parse(await call('other', 'read_change', { change_id }));
+    expect(update.superseded_by).toMatchObject([{ change_id: later, section_ids: [sectionId] }]);
+    const end = JSON.parse(await call('other', 'read_change', { change_id: later }));
+    expect(end.sections).toEqual([]);
+    expect(end.ends_global_scope).toBe(true);
+    const restored = projects.review(id, {
+      kind: 'propose',
+      proposal: {
+        ...proposal,
+        global: true,
+        amends: replacement.id,
+        sections: [edit(4, 'Manual for every cache')],
+      },
+    })!;
+    const latest = approve(restored.id);
+    const withdrawal = JSON.parse(await call('other', 'read_change', { change_id: later }));
+    expect(withdrawal.superseded_by).toMatchObject([
+      { change_id: latest, section_ids: [sectionId] },
+    ]);
+  });
+
+  it('shows later summary changes when a session reads an earlier one', async () => {
+    const { call, projects, id } = projectSetup();
+    await call('api', 'publish_project', first);
+    function changeSummary(text: string) {
+      const decision = projects.review(id, {
+        kind: 'propose',
+        proposal: {
+          title: 'Update scope',
+          reason: 'Wider support',
+          global: true,
+          alternatives: '',
+          consequences: '',
+          sections: [],
+          links: [],
+          plan: [{ kind: 'summary', text }],
+        },
+      })!;
+      return projects.review(id, { kind: 'accept', decisionId: decision.id, revision: 1 })!.outcome!
+        .changeId;
+    }
+    const change_id = changeSummary('Manage caches and queues');
+    const later = changeSummary('Manage queues');
+    const update = JSON.parse(await call('other', 'read_change', { change_id }));
+    expect(update.superseded_by).toEqual([
+      { change_id: later, summary: true, section_ids: [], step_ids: [] },
+    ]);
+    expect(update.summary).toEqual({ before: first.summary, after: 'Manage caches and queues' });
+  });
+
+  it('reports a superseding reassignment when reading a section-only update', async () => {
+    const { call, projects, id } = projectSetup();
+    await call('api', 'publish_project', first);
+    const change_id = JSON.parse(await call('docs', 'read_project')).unread_changes[0];
+    const stepId = projects.get(id).steps[0]!.id;
+    const decision = projects.review(id, {
+      kind: 'propose',
+      proposal: {
+        title: 'Transfer',
+        reason: 'Handoff',
+        alternatives: '',
+        consequences: '',
+        sections: [],
+        links: [],
+        plan: [{ kind: 'assign', stepId, sessionId: 'other' }],
+      },
+    })!;
+    const approved = projects.review(id, { kind: 'accept', decisionId: decision.id, revision: 1 })!;
+    const update = JSON.parse(await call('docs', 'read_change', { change_id }));
+    expect(update.superseded_by).toEqual([
+      { change_id: approved.outcome!.changeId, section_ids: [], step_ids: [stepId] },
+    ]);
+  });
+  it('stops sharing project data with an archived discussion session', async () => {
+    const { call, store, id } = projectSetup();
+    await call('api', 'publish_project', first);
+    store.db
+      .prepare('INSERT INTO project_discussions(project_id,decision_id,session_id) VALUES(?,?,?)')
+      .run(id, '001', 'outside');
+    expect(JSON.parse(await call('outside', 'read_project')).project.name).toBe('Cache operator');
+    expect(await call('outside', 'read_status')).toContain('Cache operator');
+    store.updateSession('outside', { state: 'archived' });
+    await expect(call('outside', 'read_project')).rejects.toThrow('not in a project');
+    expect(await call('outside', 'read_status')).not.toContain('Cache operator');
+  });
+
+  it('keeps accepted edits, targeted reads and a discussion across rebuilds', async () => {
+    const { call, projects, id } = projectSetup();
+    await expect(call('outside', 'publish_project', first)).rejects.toThrow();
+    await call('api', 'publish_project', first);
+    await call('api', 'publish_project', first);
+    const step = projects.get(id).steps[0]!;
+    const section = projects.get(id).design!.sections[0]!;
+    const context = JSON.parse(await call('docs', 'read_step', { step_id: step.id }));
+    expect(context.sections[0].body).toBe('Rolling');
+    const example = '    policy:\n      default: Manual';
+    await call('api', 'propose_decision', {
+      title: 'Opt in',
+      reason: 'Avoid restarts',
+      alternatives: 'Auto',
+      consequences: example,
+      sections: [
+        { section_id: section.id, base_revision: 1, title: section.title, body: 'Manual' },
+      ],
+    });
+    const decision = projects.get(id).design!.decisions[0]!;
+    const reply = { decision_id: decision.id, revision: 1 };
+    await expect(call('docs', 'comment_on_decision', { ...reply, text: '   ' })).rejects.toThrow();
+    await call('docs', 'comment_on_decision', { ...reply, text: example });
+    expect(projects.get(id).design!.sections[0]!.body).toBe('Rolling');
+    projects.review(id, { kind: 'accept', decisionId: decision.id, revision: 1, text: 'Ship' });
+    const before = projects.get(id);
+    projects.rebuild(id);
+    expect(projects.get(id)).toEqual(before);
+    expect(before.design!.decisions[0]).toMatchObject({
+      proposal: { consequences: example },
+      comments: [{ text: example }, { text: 'Ship' }],
+    });
+    expect(before.design!.sections[0]!.body).toBe('Manual');
+    const changeId = before.design!.decisions[0]!.outcome!.changeId;
+    const overview = JSON.parse(await call('docs', 'read_project'));
+    expect(overview.unread_changes).toContain(changeId);
+    await expect(call('other', 'read_change', { change_id: changeId })).rejects.toThrow();
+    const change = JSON.parse(await call('docs', 'read_change', { change_id: changeId }));
+    expect(change.sections[0].before.body).toBe('Rolling');
+    expect(change.sections[0].after.body).toBe('Manual');
+    expect(JSON.parse(await call('docs', 'read_project')).unread_changes).not.toContain(changeId);
   });
 });
 

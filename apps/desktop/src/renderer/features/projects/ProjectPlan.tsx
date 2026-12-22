@@ -1,12 +1,20 @@
-import { useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import type { PhaseLink, PhaseState, PlanChange, ProjectStep, Session } from '@sessionhub/protocol';
+import { useRef, useState, type ReactNode, type FormEvent, type KeyboardEvent } from 'react';
+import type {
+  DesignPhase,
+  PhaseLink,
+  PhaseState,
+  PlanChange,
+  ProjectStep,
+  Session,
+} from '@sessionhub/protocol';
 import { phaseLinks } from '@sessionhub/protocol';
 import { useOverview } from '../../api/queries.ts';
 import { Button, IconButton } from '../../components/Button.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { useArrowList } from '../../keys/useArrowList.ts';
-import { LinkLabel, type PhaseLinkContext } from '../overview/Phases.tsx';
+import { PhaseLinkRows, PhaseRow, StateMark, type PhaseLinkContext } from '../overview/Phases.tsx';
 import overview from '../overview/Overview.module.css';
+import { number } from './ProjectLinks.tsx';
 import styles from './ProjectPlan.module.css';
 
 const stateLabel: Record<PhaseState, string> = {
@@ -16,11 +24,23 @@ const stateLabel: Record<PhaseState, string> = {
   next: 'Next',
 };
 
+function phaseState(steps: ProjectStep[]): PhaseState {
+  if (steps.some((step) => step.state === 'waiting')) return 'waiting';
+  if (steps.every((step) => step.state === 'done')) return 'done';
+  if (steps.every((step) => step.state === 'next')) return 'next';
+  return 'doing';
+}
+
 interface ProjectPlanProps {
   /** The steps in plan order. */
   steps: ProjectStep[];
   /** The sessions of the project: the titles of the holders, and the choices of the assign menu. */
   sessions: Session[];
+  git?: PhaseLinkContext;
+  renderLinks?: (step: ProjectStep) => ReactNode;
+  renderEmptyPhase?: (phase: DesignPhase) => ReactNode;
+  phases?: DesignPhase[];
+  phaseChoices?: [Map<string, boolean>, (choices: Map<string, boolean>) => void];
   /** Gets each edit as the one plan change that makes it, and resolves false when it failed. */
   onChange: (changes: PlanChange[]) => Promise<boolean>;
   /** True while a change runs: the plan takes no edit until it ends. */
@@ -37,13 +57,47 @@ export function ProjectPlan({
   steps,
   sessions,
   onChange,
+  git,
+  renderLinks,
+  renderEmptyPhase,
+  phases = [],
+  phaseChoices,
   busy = false,
   onOpenSession,
 }: ProjectPlanProps) {
   const [title, setTitle] = useState('');
   // Down and Up move between the steps, and Tab goes into the step with the focus.
   const list = useRef<HTMLOListElement>(null);
-  useArrowList(list, { items: '[data-plan-step]', rows: true });
+  const local = useState(new Map<string, boolean>());
+  const [chosen, setChosen] = phaseChoices ?? local;
+  const byStep = new Map(
+    phases.flatMap((phase) => phase.stepIds.map((id) => [id, phase] as const)),
+  );
+  function moveUp(index: number): PlanChange[] {
+    const above = steps[index - 1];
+    if (!above) return [];
+    const step = steps[index]!;
+    const prior = byStep.get(above.id);
+    // A move inherits the phase of its predecessor, even at a phase boundary.
+    if (prior && prior.stepIds[0] === above.id) {
+      const swap: PlanChange = { kind: 'move', stepId: above.id, after: step.id };
+      if (prior === byStep.get(step.id)) return [swap];
+      return [{ kind: 'move', stepId: step.id, after: above.id }, swap];
+    }
+    return [{ kind: 'move', stepId: step.id, after: steps[index - 2]?.id ?? null }];
+  }
+  const grouped = Map.groupBy(
+    steps.map((step, index) => ({ step, index })),
+    ({ step }) => byStep.get(step.id),
+  );
+  const groups: typeof grouped = new Map(
+    phases.map((phase) => [phase, grouped.get(phase) ?? []] as const),
+  );
+  if (grouped.has(undefined)) groups.set(undefined, grouped.get(undefined)!);
+  useArrowList(list, {
+    items: '[data-plan-step], [data-phase-control][aria-expanded]',
+    rows: true,
+  });
   const add = (event: FormEvent) => {
     event.preventDefault();
     const text = title.trim();
@@ -56,23 +110,53 @@ export function ProjectPlan({
   };
   return (
     <>
-      {steps.length === 0 ? (
+      {groups.size === 0 ? (
         <p className={overview.empty}>The plan has no steps yet.</p>
       ) : (
-        <ol ref={list} className={overview.phases}>
-          {steps.map((step, index) => (
-            <StepRow
-              key={step.id}
-              step={step}
-              // A step moves up behind the one two rows above it, and to the top from the second row.
-              above={index === 0 ? undefined : (steps[index - 2]?.id ?? null)}
-              below={steps[index + 1]?.id}
-              sessions={sessions}
-              onChange={onChange}
-              busy={busy}
-              onOpenSession={onOpenSession}
-            />
-          ))}
+        <ol ref={list} className={overview.phases} data-compact={phases.length > 0 || undefined}>
+          {[...groups].map(([phase, rows]) => {
+            const children = rows.map(({ step, index }, position) => (
+              <StepRow
+                key={step.id}
+                git={git}
+                position={phase ? position + 1 : undefined}
+                links={renderLinks?.(step)}
+                step={step}
+                moveUp={moveUp(index)}
+                below={steps[index + 1]?.id}
+                sessions={sessions}
+                onChange={onChange}
+                busy={busy}
+                onOpenSession={onOpenSession}
+              />
+            ));
+            if (!phase) return children;
+            const items = rows.map(({ step }) => step);
+            const state = items.length ? phaseState(items) : 'next';
+            const open =
+              chosen.get(phase.id) ??
+              (state === 'doing' || state === 'waiting' || groups.size === 1);
+            return (
+              <PhaseRow
+                key={phase.id}
+                phaseKey={phase.id}
+                phase={{ title: phase.title, state, items }}
+                links={{}}
+                compact
+                open={open}
+                onToggle={() => setChosen(new Map(chosen).set(phase.id, !open))}
+              >
+                {items.length ? (
+                  children
+                ) : (
+                  <>
+                    <p className={overview.muted}>No steps yet</p>
+                    {renderEmptyPhase?.(phase)}
+                  </>
+                )}
+              </PhaseRow>
+            );
+          })}
         </ol>
       )}
       <form className={styles.add} onSubmit={add}>
@@ -92,17 +176,22 @@ export function ProjectPlan({
 }
 
 function StepRow({
+  git,
+  position,
+  links,
   step,
-  above,
+  moveUp,
   below,
   sessions,
   onChange,
   busy,
   onOpenSession,
 }: {
+  git: PhaseLinkContext | undefined;
+  position: number | undefined;
+  links: ReactNode;
   step: ProjectStep;
-  /** The `after` of a move up: undefined for the first step. */
-  above: string | null | undefined;
+  moveUp: PlanChange[];
   /** The step below, or undefined for the last step. */
   below: string | undefined;
   sessions: Session[];
@@ -111,19 +200,24 @@ function StepRow({
   onOpenSession: (sessionId: string) => void;
 }) {
   const [renaming, setRenaming] = useState(false);
+  const [editing, setEditing] = useState(false);
   const holder = step.sessionId
     ? sessions.find((session) => session.id === step.sessionId)
     : undefined;
   const name = `"${step.title}"`;
   return (
     <li
-      className={`${overview.phase} ${styles.step}`}
+      className={`${position ? overview.phaseItem : overview.phase} ${styles.step}`}
       data-state={step.state}
       data-step-id={step.id}
       data-plan-step
     >
-      <span className={overview.phaseMark} aria-hidden="true" />
-      <div className={overview.phaseBody}>
+      {position ? (
+        <StateMark state={step.state} />
+      ) : (
+        <span className={overview.phaseMark} aria-hidden="true" />
+      )}
+      <div className={position ? styles.itemBody : overview.phaseBody}>
         {renaming ? (
           <RenameField
             step={step}
@@ -135,8 +229,16 @@ function StepRow({
             }}
           />
         ) : (
-          <div className={overview.phaseTitle}>
-            {step.title} <span className={overview.muted}>· {stateLabel[step.state]}</span>
+          <div className={position ? undefined : overview.phaseTitle}>
+            {position && (
+              <>
+                <span className={styles.position}>Step {number(position)}</span>{' '}
+              </>
+            )}
+            {step.title}
+            {(!position || step.state === 'waiting') && (
+              <span className={overview.muted}> · {stateLabel[step.state]}</span>
+            )}
             {holder && (
               <>
                 <span className={overview.muted}> · </span>
@@ -150,68 +252,82 @@ function StepRow({
               </>
             )}
             <StepLinks
+              git={git}
               links={phaseLinks(step)}
               holderId={holder?.id ?? null}
               onOpenSession={onOpenSession}
             />
           </div>
         )}
+        {links}
       </div>
-      <div className={styles.actions}>
-        <select
-          aria-label={`Session of ${name}`}
-          value={holder?.id ?? ''}
-          disabled={busy}
-          onChange={(event) =>
-            void onChange([
-              { kind: 'assign', stepId: step.id, sessionId: event.target.value || null },
-            ])
-          }
-        >
-          <option value="">Nobody</option>
-          {sessions.map((session) => (
-            <option key={session.id} value={session.id}>
-              {session.title}
-            </option>
-          ))}
-        </select>
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-label={`Rename ${name}`}
-          disabled={busy}
-          onClick={() => setRenaming(true)}
-        >
-          Rename
-        </Button>
+      {position && (
         <IconButton
-          label={`Move ${name} up`}
-          disabled={busy || above === undefined}
-          onClick={() =>
-            above !== undefined && void onChange([{ kind: 'move', stepId: step.id, after: above }])
-          }
+          className={styles.more}
+          label={`Step actions for ${name}`}
+          aria-expanded={editing}
+          onClick={() => setEditing(!editing)}
         >
-          <Icon name="up" size={14} />
+          <Icon name="more" size={14} />
         </IconButton>
-        <IconButton
-          label={`Move ${name} down`}
-          disabled={busy || below === undefined}
-          onClick={() =>
-            below !== undefined && void onChange([{ kind: 'move', stepId: step.id, after: below }])
-          }
-        >
-          <Icon name="down" size={14} />
-        </IconButton>
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-label={`Remove ${name}`}
-          disabled={busy}
-          onClick={() => void onChange([{ kind: 'remove', stepId: step.id }])}
-        >
-          Remove
-        </Button>
-      </div>
+      )}
+      {(!position || editing) && (
+        <div className={styles.actions}>
+          {position && <span>Assign to</span>}
+          <select
+            aria-label={`Session of ${name}`}
+            value={holder?.id ?? ''}
+            disabled={busy}
+            onChange={(event) =>
+              void onChange([
+                { kind: 'assign', stepId: step.id, sessionId: event.target.value || null },
+              ])
+            }
+          >
+            <option value="">Nobody</option>
+            {sessions.map((session) => (
+              <option key={session.id} value={session.id}>
+                {session.title}
+              </option>
+            ))}
+          </select>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={`Rename ${name}`}
+            disabled={busy}
+            onClick={() => setRenaming(true)}
+          >
+            Rename
+          </Button>
+          <IconButton
+            label={`Move ${name} up`}
+            disabled={busy || !moveUp.length}
+            onClick={() => void onChange(moveUp)}
+          >
+            <Icon name="up" size={14} />
+          </IconButton>
+          <IconButton
+            label={`Move ${name} down`}
+            disabled={busy || below === undefined}
+            onClick={() =>
+              below !== undefined &&
+              void onChange([{ kind: 'move', stepId: step.id, after: below }])
+            }
+          >
+            <Icon name="down" size={14} />
+          </IconButton>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={`Remove ${name}`}
+            disabled={busy}
+            onClick={() => void onChange([{ kind: 'remove', stepId: step.id }])}
+          >
+            Remove
+          </Button>
+        </div>
+      )}
     </li>
   );
 }
@@ -221,53 +337,47 @@ function StepRow({
  * step, so a click on one opens that session. Without a holder, they do not show.
  */
 function StepLinks({
+  git = {},
   links,
   holderId,
   onOpenSession,
 }: {
   links: PhaseLink[];
+  git: PhaseLinkContext | undefined;
   holderId: string | null;
   onOpenSession: (sessionId: string) => void;
 }) {
   if (holderId === null)
     return (
-      <LinkLabels
+      <PhaseLinkRows
         links={links.filter((link) => link.kind !== 'file' && link.kind !== 'artifact')}
-        context={{}}
+        context={git}
       />
     );
   const open = () => onOpenSession(holderId);
   if (links.some((link) => link.kind === 'artifact'))
-    return <HolderArtifactLinks links={links} holderId={holderId} open={open} />;
-  return <LinkLabels links={links} context={{ onOpenFile: open }} />;
+    return <HolderArtifactLinks git={git} links={links} holderId={holderId} open={open} />;
+  return <PhaseLinkRows links={links} context={{ ...git, onOpenFile: open }} />;
 }
 
 /** The links of a step with the artifacts of its holder, which name each artifact link. */
 function HolderArtifactLinks({
+  git,
   links,
   holderId,
   open,
 }: {
   links: PhaseLink[];
+  git: PhaseLinkContext;
   holderId: string;
   open: () => void;
 }) {
   const { data } = useOverview(holderId);
   return (
-    <LinkLabels
+    <PhaseLinkRows
       links={links}
-      context={{ artifacts: data?.artifacts ?? [], onOpenFile: open, onShowArtifact: open }}
+      context={{ ...git, artifacts: data?.artifacts ?? [], onOpenFile: open, onShowArtifact: open }}
     />
-  );
-}
-
-function LinkLabels({ links, context }: { links: PhaseLink[]; context: PhaseLinkContext }) {
-  return (
-    <>
-      {links.map((link, index) => (
-        <LinkLabel key={index} link={link} context={context} />
-      ))}
-    </>
   );
 }
 
