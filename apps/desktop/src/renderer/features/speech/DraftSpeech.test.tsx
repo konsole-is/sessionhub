@@ -17,7 +17,7 @@ function setup(post: () => Promise<null> = async () => null) {
     'config.get': () => defaultConfig(),
     'git.reply': post,
   });
-  const close = vi.fn();
+  const close = vi.fn((done?: () => void) => done?.());
   vi.mocked(openRecorder).mockImplementation(async (_, level) => {
     level(0.6);
     return { close };

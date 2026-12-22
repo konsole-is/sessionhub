@@ -59,7 +59,7 @@ vi.mock('./features/speech/recorder.ts', () => ({
     async (onSamples: (samples: Float32Array) => void, onLevel: (level: number) => void) => {
       onSamples(new Float32Array(800));
       onLevel(0);
-      return { close: vi.fn() };
+      return { close: (done?: () => void) => done?.() };
     },
   ),
 }));
@@ -4175,7 +4175,10 @@ describe('App: starting a session', () => {
     await waitFor(() => expect(document.querySelector('.xterm-helper-textarea')).toHaveFocus(), {
       timeout,
     });
-    expect(request).toHaveBeenCalledWith('terminals.attach', { terminalId: 'new-agent' });
+    expect(request).toHaveBeenCalledWith('terminals.attach', {
+      terminalId: 'new-agent',
+      paged: true,
+    });
   };
 
   it('shows the octopus while the daemon prepares the session', async () => {
@@ -4891,6 +4894,24 @@ describe('session panel visibility and file links', () => {
 describe('App Back', () => {
   const back = { key: 'Backspace', code: 'Backspace', shiftKey: true };
   beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+
+  it('retraces project side panels before leaving the project', async () => {
+    setup([session({ projectId: 'p1' })], {
+      'projects.list': () => [projectView().project],
+      'projects.get': () => projectView({ sessionIds: ['s1'] }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /^Session export/ }));
+    await screen.findByRole('region', { name: 'Session export' });
+    await user.click(screen.getByRole('tab', { name: /Artifacts/ }));
+    await user.click(screen.getByRole('tab', { name: 'Activity' }));
+    press(back);
+    expect(screen.getByRole('tab', { name: /Artifacts/, selected: true })).toBeVisible();
+    press(back);
+    expect(screen.getByRole('tab', { name: 'Repositories', selected: true })).toBeVisible();
+    press(back);
+    expect(screen.getByRole('tab', { name: 'Terminal', selected: true })).toBeVisible();
+  });
 
   it('restores the Open in Changes button of the originating thread', async () => {
     const threads = [hostThread(), hostThread({ id: 'PRRT_2', path: 'second.go' })];

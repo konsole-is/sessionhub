@@ -10,6 +10,7 @@ import './styles/global.css';
 const client = new QueryClient({
   defaultOptions: { queries: { staleTime: Infinity, retry: 1, refetchOnWindowFocus: false } },
 });
+client.setQueryDefaults(['project-discussion-draft'], { gcTime: Infinity });
 connectQueries(client);
 
 const isPanel = window.location.hash === '#panel';

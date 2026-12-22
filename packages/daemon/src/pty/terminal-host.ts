@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { EventEmitter } from 'node:events';
-import { RpcError } from '@sessionhub/protocol';
+import { RpcError, type ResultOf } from '@sessionhub/protocol';
 import {
   windowsTerminalPrograms,
   type WindowsTerminalPrograms,
@@ -13,6 +13,7 @@ import {
   foregroundGroupsFromPs,
 } from './process-group.ts';
 import { Scrollback } from './scrollback.ts';
+import type { TerminalReplays } from './terminal-replays.ts';
 import { readShellState, removeShellState } from './shell-state.ts';
 import { makeSpawnHelperExecutable } from './spawn-helper.ts';
 
@@ -29,6 +30,7 @@ export interface SpawnOptions {
 }
 
 interface Running {
+  generation: number;
   process: pty.IPty;
   scrollback: Scrollback;
   stateFile: string | null;
@@ -39,8 +41,8 @@ interface Running {
 
 export interface TerminalHostEvents {
   /** `start` is the position of `data` in all the output of the terminal. */
-  data: [id: string, data: string, start: number];
-  exit: [id: string, code: number | null];
+  data: [id: string, data: string, start: number, generation: number];
+  exit: [id: string, code: number | null, generation: number];
 }
 
 const GROUPS_REFRESH_MS = 1000;
@@ -57,6 +59,7 @@ export interface TerminalHostOptions {
 /** Runs the pseudo-terminals of all sessions and keeps their recent output. */
 export class TerminalHost extends EventEmitter<TerminalHostEvents> {
   private readonly running = new Map<string, Running>();
+  private generation = 0;
   private checkedHelper = false;
   private closingAll = false;
   private readonly readGroups: ForegroundGroupReader | null;
@@ -100,8 +103,9 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     let markExited = () => {};
     const exited = new Promise<void>((resolve) => (markExited = resolve));
     const entry: Running = {
+      generation: ++this.generation,
       process: child,
-      scrollback: new Scrollback(),
+      scrollback: new Scrollback(undefined, child),
       stateFile: options.stateFile ?? null,
       exited,
       programs: windows ? programsOfNewest(`SESSIONHUB_TERMINAL=${mark}`) : null,
@@ -117,7 +121,7 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
       if (this.running.get(options.id) !== entry) return;
       const start = entry.scrollback.end;
       entry.scrollback.append(data);
-      this.emit('data', options.id, data, start);
+      this.emit('data', options.id, data, start, entry.generation);
     });
     child.onExit(({ exitCode }) => {
       markExited();
@@ -131,7 +135,7 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
         clearInterval(this.groupsTimer);
         this.groupsTimer = null;
       }
-      this.emit('exit', options.id, exitCode);
+      this.emit('exit', options.id, exitCode, entry.generation);
     });
   }
 
@@ -145,7 +149,12 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
 
   resize(id: string, cols: number, rows: number): void {
     const entry = this.running.get(id);
-    if (entry && cols > 0 && rows > 0) entry.process.resize(Math.floor(cols), Math.floor(rows));
+    if (!entry || !(cols >= 1 && rows >= 1)) return;
+    cols = Math.floor(cols);
+    rows = Math.floor(rows);
+    entry.process.resize(cols, rows);
+    // On Windows node-pty can defer the resize until the first output arrives.
+    entry.scrollback.resize(cols, rows);
   }
 
   buffer(id: string): string {
@@ -156,16 +165,14 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
    * The buffer, the position of its end, and the size that the output was drawn for, for a
    * client that attaches. The size is absent when the terminal does not run.
    */
-  snapshot(id: string): { buffer: string; end: number; cols?: number; rows?: number } {
+  async snapshot(id: string, replays?: TerminalReplays): Promise<ResultOf<'terminals.attach'>> {
     const entry = this.running.get(id);
     if (!entry) return { buffer: '', end: 0 };
-    const { scrollback, process } = entry;
-    return {
-      buffer: scrollback.replay(),
-      end: scrollback.end,
-      cols: process.cols,
-      rows: process.rows,
-    };
+    const { scrollback } = entry;
+    const { cols, rows } = scrollback.currentSize;
+    const snapshot = { end: scrollback.end, generation: entry.generation, cols, rows };
+    if (!replays) return { ...snapshot, ...(await scrollback.replay()) };
+    return { ...snapshot, ...(await replays.start(id, scrollback.pagedReplay())) };
   }
 
   screenTail(id: string, lines = 30): string {

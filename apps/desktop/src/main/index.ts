@@ -31,7 +31,7 @@ import { DaemonConnection, workspaceCli } from './daemon-connection.ts';
 import { onPageEnd } from './terminal-attachments.ts';
 import { loginShellPath } from './login-shell.ts';
 import { installMenu } from './menu.ts';
-import { openInEditor, openTarget } from './open-path.ts';
+import { openInEditor, openTarget, projectReference } from './open-path.ts';
 import { checkRendererMethod } from './renderer-methods.ts';
 import { restartDaemon } from './restart-daemon.ts';
 import { confirmCommands } from './confirm-commands.ts';
@@ -260,11 +260,10 @@ function speechModel(model: unknown): SpeechModelId {
 
 function registerSpeech(speech: SpeechService): void {
   const userData = app.getPath('userData');
-  handle(channels.speechStart, (event, model: unknown) =>
-    speechReply(() => speech.start(event.sender, speechModel(model))),
+  handle(channels.speechStart, (event, model: unknown, request: number) =>
+    speechReply(() => speech.start(event.sender, speechModel(model), request)),
   );
-  handle(channels.speechStop, () => speechReply(() => speech.stop()));
-  handle(channels.speechCancel, () => speechReply(() => speech.cancel()));
+  handle(channels.speechCancel, (event) => speechReply(() => speech.forgetSender(event.sender.id)));
   handle(channels.speechListModels, () => speechReply(() => listModels(userData)));
   handle(channels.speechDeleteModel, (_event, model: unknown) =>
     speechReply(() => deleteModel(userData, speechModel(model))),
@@ -277,9 +276,32 @@ function registerSpeech(speech: SpeechService): void {
 }
 
 function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inbox: Inbox): void {
+  const selected = new WeakMap<Electron.WebContents, string>();
+  handle(channels.revealProjectFile, async (event, params: ParamsOf<'projects.file'>) => {
+    const saved = await connection.request('projects.file', params, event.sender.id);
+    shell.showItemInFolder(projectReference(saved));
+  });
+  handle(channels.pickProjectFile, async (event) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    selected.delete(event.sender);
+    if (!window) return null;
+    const { filePaths } = await dialog.showOpenDialog(window, {
+      title: 'Share a file with the project',
+      buttonLabel: 'Share file',
+      properties: ['openFile'],
+    });
+    if (filePaths[0]) selected.set(event.sender, filePaths[0]);
+    return filePaths[0] ?? null;
+  });
   handle(channels.request, async (event, method: unknown, params: unknown) => {
     try {
       checkRendererMethod(method);
+      if (method === 'projects.share') {
+        const path = selected.get(event.sender);
+        selected.delete(event.sender);
+        if (!path || path !== (params as { path?: unknown })?.path)
+          throw new RpcError('Choose a project file first.', 'invalid');
+      }
       const result = await connection.request(method, params as never, event.sender.id);
       if (method === 'git.resolveDiscussion')
         inbox.markDiscussionRead(params as ParamsOf<typeof method>);

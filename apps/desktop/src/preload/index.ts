@@ -23,34 +23,45 @@ const speechListeners = new Set<(event: SpeechEvent) => void>();
 const emitSpeech = (event: SpeechEvent) => {
   for (const listener of speechListeners) listener(event);
 };
-// The port of the open run. The page sends its audio on it and gets the text back.
-let speechPort: MessagePort | null = null;
-
-function dropSpeechPort(): void {
-  speechPort?.close();
-  speechPort = null;
+interface SpeechRun {
+  id: number;
+  ready: PromiseWithResolvers<void>;
+  port?: MessagePort;
 }
 
-ipcRenderer.on(channels.speechPort, (event) => {
-  dropSpeechPort();
+let requests = 0;
+let speechRun: SpeechRun | null = null;
+
+function dropSpeechRun(error?: unknown): void {
+  if (!speechRun) return;
+  if (speechRun.port) speechRun.port.close();
+  else speechRun.ready.reject(error ?? new Error('Speech to text was cancelled.'));
+  speechRun = null;
+}
+
+ipcRenderer.on(channels.speechPort, (event, id: number) => {
   const port = event.ports[0];
   if (!port) return;
-  speechPort = port;
+  const run = speechRun;
+  if (!run || run.id !== id) return port.close();
+  run.port = port;
   port.onmessage = (message) => {
+    if (speechRun !== run) return;
     const data = message.data as SpeechEvent;
+    if (data.type === 'final' || data.type === 'error') dropSpeechRun();
     emitSpeech(data);
-    if (data.type === 'final' || data.type === 'error') {
-      if (speechPort === port) dropSpeechPort();
-    }
   };
+  run.ready.resolve();
 });
-ipcRenderer.on(channels.speechEvent, (_event, event: SpeechEvent) => {
-  // An error ends the run, also when it comes from the main process.
-  if (event.type === 'error') dropSpeechPort();
+ipcRenderer.on(channels.speechEvent, (_event, event: SpeechEvent, id: number) => {
+  if (speechRun?.id !== id) return;
+  if (event.type === 'error') dropSpeechRun(new Error(event.message));
   emitSpeech(event);
 });
 
 const bridge: Bridge = {
+  revealProjectFile: (params) => ipcRenderer.invoke(channels.revealProjectFile, params),
+  pickProjectFile: () => ipcRenderer.invoke(channels.pickProjectFile),
   platform: process.platform,
   async request(method, params) {
     const reply = (await ipcRenderer.invoke(channels.request, method, params)) as
@@ -108,11 +119,25 @@ const bridge: Bridge = {
     onPlaySound: (listener) => subscribe(channels.alertPlaySound, listener),
   },
   speech: {
-    start: (model) => speechCall(channels.speechStart, model),
-    pushAudio: (samples) => speechPort?.postMessage(samples),
-    stop: () => speechCall(channels.speechStop),
+    start(model) {
+      dropSpeechRun();
+      const run: SpeechRun = { id: ++requests, ready: Promise.withResolvers<void>() };
+      speechRun = run;
+      speechCall(channels.speechStart, model, run.id).catch((error: unknown) => {
+        if (speechRun !== run) return;
+        dropSpeechRun(error);
+        if (run.port)
+          emitSpeech({ type: 'error', reason: 'engine', message: (error as Error).message });
+      });
+      return run.ready.promise;
+    },
+    pushAudio: (samples) => speechRun?.port?.postMessage(samples),
+    async stop() {
+      // Only the audio port guarantees that stop follows every queued sample.
+      speechRun?.port?.postMessage('stop');
+    },
     cancel() {
-      dropSpeechPort();
+      dropSpeechRun();
       return speechCall(channels.speechCancel);
     },
     onEvent(listener) {

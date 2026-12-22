@@ -387,6 +387,17 @@ const migrations: string[] = [
   ALTER TABLE host_questions ADD COLUMN closed_at INTEGER;`,
   `ALTER TABLE status_reports ADD COLUMN briefing TEXT;
   ALTER TABLE reviews ADD COLUMN proposed_review TEXT;`,
+  `CREATE TABLE project_designs (project_id TEXT PRIMARY KEY, body TEXT NOT NULL);
+  CREATE TABLE project_updates (
+    project_id TEXT NOT NULL, session_id TEXT NOT NULL, seq INTEGER NOT NULL,
+    body TEXT NOT NULL, delivered INTEGER NOT NULL DEFAULT 0, acknowledged INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (project_id, session_id, seq)
+  );
+  CREATE INDEX project_updates_due ON project_updates(delivered,session_id);
+  CREATE TABLE project_discussions (
+    project_id TEXT NOT NULL, decision_id TEXT NOT NULL, session_id TEXT UNIQUE,
+    PRIMARY KEY (project_id, decision_id)
+  );`,
 ];
 
 export type Database = DatabaseSync;

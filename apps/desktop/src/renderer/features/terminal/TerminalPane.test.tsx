@@ -1,6 +1,7 @@
 import { createRef } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import type { Notifications, ResultOf } from '@sessionhub/protocol';
 import type { ILink, ILinkHandler } from '@xterm/xterm';
 import type { Bridge } from '../../../shared/bridge.ts';
 import type { TerminalHandle } from './TerminalPane.tsx';
@@ -8,6 +9,7 @@ import type { FileLink, FileLinkSource } from './useFileLinks.tsx';
 import { installBridge } from '../../test/bridge.ts';
 
 const terminals: FakeTerminal[] = [];
+const fit = vi.fn();
 
 interface FakeLinkProvider {
   provideLinks(y: number, callback: (links: ILink[] | undefined) => void): void;
@@ -68,8 +70,10 @@ class FakeTerminal {
     this.linkProviders.push(provider);
     return { dispose: () => this.disposedProviders++ };
   }
+  cols = 80;
+  private resizedRows?: number;
   get rows() {
-    return this.lines.length;
+    return this.resizedRows ?? this.lines.length;
   }
   rendered = () => {};
   onRender(listener: () => void) {
@@ -89,17 +93,27 @@ class FakeTerminal {
   }
   attachCustomKeyEventHandler() {}
   onData() {}
-  onResize() {}
+  private resized = (_: { cols: number; rows: number }) => {};
+  onResize(listener: typeof this.resized) {
+    this.resized = listener;
+  }
   focus() {}
   hasSelection() {
     return false;
   }
   resize(cols: number, rows: number) {
+    this.cols = cols;
+    this.resizedRows = rows;
     this.written.push(`[resize ${cols}x${rows}]`);
+    this.resized({ cols, rows });
   }
-  write(data: string) {
+  drained?: () => void;
+  hold = false;
+  write(data: string, callback?: () => void) {
     this.written.push(data);
     if (this.disposed) this.writesAfterDispose++;
+    if (this.hold) this.drained = callback;
+    else callback?.();
   }
   dispose() {
     this.disposed = true;
@@ -109,7 +123,7 @@ class FakeTerminal {
 vi.mock('@xterm/xterm', () => ({ Terminal: FakeTerminal }));
 vi.mock('@xterm/addon-fit', () => ({
   FitAddon: class {
-    fit() {}
+    fit = fit;
   },
 }));
 vi.mock('@xterm/xterm/css/xterm.css', () => ({}));
@@ -331,17 +345,21 @@ describe('TerminalPane', () => {
   });
 
   describe('output around the attach', () => {
-    type Listener = (event: { terminalId: string; data: string; start?: number }) => void;
-    let listeners: Listener[] = [];
-    let exitListeners: Array<(event: { terminalId: string; code: number | null }) => void> = [];
-    const emit = (data: string, start?: number) =>
-      act(() => listeners.forEach((listener) => listener({ terminalId: 't1', data, start })));
-    const exit = () =>
-      act(() => exitListeners.forEach((listener) => listener({ terminalId: 't1', code: 0 })));
-    const attachWith = () => {
-      let attach = (_: { buffer: string; end?: number; cols?: number; rows?: number }) => {};
+    let listeners: Array<(event: Notifications['terminal.data']) => void> = [];
+    let exitListeners: Array<(event: Notifications['terminal.exit']) => void> = [];
+    const emit = (data: string, start?: number, generation?: number) =>
+      act(() =>
+        listeners.forEach((listener) => listener({ terminalId: 't1', data, start, generation })),
+      );
+    const exit = (generation?: number) =>
+      act(() =>
+        exitListeners.forEach((listener) => listener({ terminalId: 't1', code: 0, generation })),
+      );
+    const attachWith = (read?: () => { buffer: string }) => {
+      let attach = (_: ResultOf<'terminals.attach'>) => {};
       installBridge({
         'terminals.attach': () => new Promise((resolve) => (attach = resolve)),
+        'terminals.replay': read ?? (() => ({ buffer: '' })),
         'terminals.detach': () => null,
       });
       listeners = [];
@@ -360,9 +378,73 @@ describe('TerminalPane', () => {
           connectionEpoch={1}
         />,
       );
-      return (reply: { buffer: string; end?: number; cols?: number; rows?: number }) =>
-        act(async () => attach(reply));
+      terminals.at(-1)!.hold = !!read;
+      return (reply: ResultOf<'terminals.attach'>) => act(async () => attach(reply));
     };
+
+    it('waits for xterm to drain each page and appends only new output after replay', async () => {
+      const read = vi.fn(() => ({ buffer: 'cd' }));
+      const reply = attachWith(read);
+      await reply({ buffer: 'ab', end: 4, replayId: 'r' });
+      const term = terminals.at(-1)!;
+      await emit('cdEF', 2);
+      expect(read).not.toHaveBeenCalled();
+      expect(term.written).toEqual(['ab']);
+      await act(async () => term.drained!());
+      expect(read).toHaveBeenCalledWith({ terminalId: 't1', replayId: 'r' });
+      expect(term.written).toEqual(['ab', 'cd', 'EF']);
+    });
+
+    it('finishes replay when a stalled pane receives a burst of live output', async () => {
+      const read = vi.fn(() => ({ buffer: 'cd' }));
+      const reply = attachWith(read);
+      await reply({ buffer: 'ab', end: 4, replayId: 'r' });
+      const term = terminals.at(-1)!;
+      const lateDrain = term.drained!;
+      const burst = 'x'.repeat(256 * 1024);
+      await emit(burst, 4);
+      expect(term.written).toHaveLength(3);
+      expect(term.written).toEqual(['ab', 'cd', burst]);
+      await act(async () => lateDrain());
+      expect(read).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the end marker and the next shell in order during replay', async () => {
+      const reply = attachWith(() => ({ buffer: 'cd' }));
+      await reply({ buffer: 'ab', end: 4, replayId: 'r' });
+      const term = terminals.at(-1)!;
+      await exit();
+      await emit('new', 0);
+      await act(async () => term.drained!());
+      expect(term.written).toEqual(['ab', 'cd', expect.stringContaining('process ended'), 'new']);
+    });
+
+    it('applies resizes in a later page at their snapshot offsets before new output', async () => {
+      const reply = attachWith(() => ({ buffer: 'ernew' }));
+      const term = terminals.at(-1)!;
+      await reply({
+        buffer: 'old',
+        end: 8,
+        replayId: 'r',
+        generation: 2,
+        sizes: [
+          { offset: 0, cols: 120, rows: 32 },
+          { offset: 5, cols: 80, rows: 25 },
+        ],
+      });
+      await emit('stale', 8, 1);
+      await emit('live', 8, 2);
+      term.hold = false;
+      await act(async () => term.drained!());
+      expect(term.written).toEqual([
+        '[resize 120x32]',
+        'old',
+        'er',
+        '[resize 80x25]',
+        'new',
+        'live',
+      ]);
+    });
 
     it('shows output that the attached buffer already holds once', async () => {
       const reply = attachWith();
@@ -382,6 +464,30 @@ describe('TerminalPane', () => {
       expect(terminals.at(-1)!.written.at(-1)).toBe('new shell');
     });
 
+    it('keeps new shell output when the previous shell exits during attach', async () => {
+      const reply = attachWith();
+      await emit('old', 0, 1);
+      await exit(1);
+      await emit('new', 0, 2);
+      await reply({ buffer: 'old', end: 3, generation: 1 });
+      expect(terminals.at(-1)!.written).toEqual([
+        'old',
+        expect.stringContaining('process ended'),
+        'new',
+      ]);
+    });
+
+    it('ignores a queued exit and late output from before the attached shell started', async () => {
+      const reply = attachWith();
+      await emit('old shell', 0, 1);
+      await exit(1);
+      await emit('new', 0, 2);
+      await reply({ buffer: 'new', end: 3, generation: 2 });
+      await exit(1);
+      await emit('new!', 0, 2);
+      expect(terminals.at(-1)!.written).toEqual(['new', '!']);
+    });
+
     it('takes the size that the output was drawn for before it writes, while it is hidden', async () => {
       const reply = attachWith();
       await emit('d', 3);
@@ -389,18 +495,224 @@ describe('TerminalPane', () => {
       expect(terminals.at(-1)!.written).toEqual(['[resize 120x32]', 'abc', 'd']);
     });
 
-    it('keeps the size that it fitted to its box while it is visible', async () => {
+    it('draws a visible pane at the shell size before fitting it to its box', async () => {
       const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
       const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
       try {
+        fit.mockImplementation(() => terminals.at(-1)!.resize(90, 25));
         const reply = attachWith();
+        expect(window.sessionhub!.request).not.toHaveBeenCalledWith(
+          'terminals.resize',
+          expect.anything(),
+        );
+        await emit('d', 3);
         await reply({ buffer: 'abc', end: 3, cols: 120, rows: 32 });
-        expect(terminals.at(-1)!.written).toEqual(['abc']);
+        expect(terminals.at(-1)!.written).toEqual([
+          '[resize 120x32]',
+          'abc',
+          'd',
+          '[resize 90x25]',
+        ]);
+        expect(window.sessionhub!.request).toHaveBeenLastCalledWith('terminals.resize', {
+          terminalId: 't1',
+          cols: 90,
+          rows: 25,
+        });
+      } finally {
+        fit.mockReset();
+        width.mockRestore();
+        height.mockRestore();
+      }
+    });
+
+    it.each([true, false])(
+      'fits only after drawing the saved screen when initially visible is %s',
+      async (visible) => {
+        const width = vi
+          .spyOn(HTMLElement.prototype, 'clientWidth', 'get')
+          .mockReturnValue(visible ? 800 : 0);
+        const height = vi
+          .spyOn(HTMLElement.prototype, 'clientHeight', 'get')
+          .mockReturnValue(visible ? 600 : 0);
+        try {
+          const reply = attachWith();
+          const terminal = terminals.at(-1)!;
+          fit.mockClear();
+          let parsed: (() => void) | undefined;
+          vi.spyOn(terminal, 'write').mockImplementationOnce((text, done) => {
+            terminal.written.push(text);
+            parsed = done;
+          });
+          await emit('!', 3);
+          await reply({
+            buffer: 'abc',
+            end: 3,
+            cols: 120,
+            rows: 32,
+            sizes: [{ offset: 0, cols: 120, rows: 32 }],
+          });
+          expect(terminal.written).toEqual(['[resize 120x32]', 'abc', '!']);
+          expect(window.sessionhub!.request).not.toHaveBeenCalledWith(
+            'terminals.resize',
+            expect.anything(),
+          );
+          expect(fit).not.toHaveBeenCalled();
+          width.mockReturnValue(800);
+          height.mockReturnValue(600);
+          parsed!();
+          expect(fit).toHaveBeenCalledOnce();
+          terminal.resize(90, 25);
+          expect(window.sessionhub!.request).toHaveBeenCalledWith('terminals.resize', {
+            terminalId: 't1',
+            cols: 90,
+            rows: 25,
+          });
+        } finally {
+          width.mockRestore();
+          height.mockRestore();
+        }
+      },
+    );
+
+    it('keeps the shell at the saved width when the final fit emits no resize', async () => {
+      const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(980);
+      const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+      try {
+        const reply = attachWith();
+        const terminal = terminals.at(-1)!;
+        terminal.resize(140, 32);
+        let parsed: (() => void) | undefined;
+        vi.spyOn(terminal, 'write').mockImplementationOnce((_, done) => {
+          parsed = done;
+        });
+        await reply({
+          buffer: 'abc',
+          end: 3,
+          cols: 120,
+          rows: 32,
+          sizes: [{ offset: 0, cols: 120, rows: 32 }],
+        });
+        expect(window.sessionhub!.request).not.toHaveBeenCalledWith(
+          'terminals.resize',
+          expect.anything(),
+        );
+        width.mockReturnValue(840);
+        fit.mockClear();
+        parsed!();
+        expect(fit).toHaveBeenCalledOnce();
+        expect(window.sessionhub!.request).not.toHaveBeenCalledWith(
+          'terminals.resize',
+          expect.anything(),
+        );
       } finally {
         width.mockRestore();
         height.mockRestore();
       }
     });
+
+    it('sends a deferred size after replay even if fitting leaves the pane unchanged', async () => {
+      const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(980);
+      const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+      try {
+        const reply = attachWith();
+        const terminal = terminals.at(-1)!;
+        const parse: Array<() => void> = [];
+        vi.spyOn(terminal, 'write').mockImplementation((_, done) => parse.push(() => done?.()));
+        await emit('!', 3);
+        await reply({
+          buffer: 'abc',
+          end: 3,
+          cols: 120,
+          rows: 32,
+          sizes: [{ offset: 0, cols: 120, rows: 32 }],
+        });
+        parse.shift()!();
+        terminal.resize(140, 32);
+        expect(window.sessionhub!.request).not.toHaveBeenCalledWith(
+          'terminals.resize',
+          expect.anything(),
+        );
+        parse.shift()!();
+        expect(window.sessionhub!.request).toHaveBeenLastCalledWith('terminals.resize', {
+          terminalId: 't1',
+          cols: 140,
+          rows: 32,
+        });
+      } finally {
+        width.mockRestore();
+        height.mockRestore();
+      }
+    });
+
+    it('replays a width change between edits at the recorded position', async () => {
+      const reply = attachWith();
+      await reply({
+        buffer: 'oldernew',
+        end: 90,
+        cols: 80,
+        rows: 25,
+        sizes: [
+          { offset: 0, cols: 120, rows: 32 },
+          { offset: 5, cols: 80, rows: 25 },
+        ],
+      });
+      expect(terminals.at(-1)!.written).toEqual([
+        '[resize 120x32]',
+        'older',
+        '[resize 80x25]',
+        'new',
+      ]);
+      expect(window.sessionhub!.request).not.toHaveBeenCalledWith(
+        'terminals.resize',
+        expect.anything(),
+      );
+    });
+
+    it.each([true, false])(
+      'parses buffered redraws before fitting a hidden pane with size history %s',
+      async (history) => {
+        const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(0);
+        const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(0);
+        try {
+          const reply = attachWith();
+          const terminal = terminals.at(-1)!;
+          const parse: Array<() => void> = [];
+          const drawn: Array<[string, number]> = [];
+          vi.spyOn(terminal, 'write').mockImplementation((text, done) => {
+            parse.push(() => {
+              drawn.push([text, terminal.rows]);
+              done?.();
+            });
+          });
+          fit.mockImplementation(() => terminal.resize(10, 3));
+          const prompt = '\x1b[3;1H› prompt';
+          const status = '\x1b[5;1Hworking';
+          await emit(status, prompt.length);
+          await reply({
+            buffer: prompt,
+            end: prompt.length,
+            cols: 10,
+            rows: 5,
+            sizes: history ? [{ offset: 0, cols: 10, rows: 5 }] : undefined,
+          });
+          width.mockReturnValue(100);
+          height.mockReturnValue(60);
+          parse.shift()!();
+          await emit('!', prompt.length + status.length);
+          while (parse.length) parse.shift()!();
+          expect(drawn).toEqual([
+            [prompt, 5],
+            [status, 5],
+            ['!', 5],
+          ]);
+          expect(terminal.rows).toBe(3);
+        } finally {
+          fit.mockReset();
+          width.mockRestore();
+          height.mockRestore();
+        }
+      },
+    );
 
     it('writes every output when the daemon sends no positions', async () => {
       const reply = attachWith();

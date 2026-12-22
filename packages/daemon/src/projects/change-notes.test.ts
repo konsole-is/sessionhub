@@ -25,6 +25,7 @@ describe('change notes', () => {
   let reached: boolean;
 
   let delayTyping: boolean;
+  let beforeSubmit: (() => void) | undefined;
   let pendingTyping: Array<() => void>;
   const type = (id: string, text: string, ready?: () => boolean) => {
     if (!ready || ready()) typed.push([id, text]);
@@ -32,6 +33,7 @@ describe('change notes', () => {
 
   beforeEach(() => {
     delayTyping = false;
+    beforeSubmit = undefined;
     pendingTyping = [];
     // Only the clock and the timer of a kept note are fake: the change events use setImmediate.
     vi.useFakeTimers({ now: 1_000_000, toFake: ['Date', 'setTimeout', 'clearTimeout'] });
@@ -46,7 +48,18 @@ describe('change notes', () => {
       agentRunning: () => true,
       refreshAgents: async () => {},
       takesMessage: (id: string) => !drafting.has(id),
-      deliverToAgent: async (id: string, text: string, options: { ready?: () => boolean } = {}) => {
+      deliverToAgent: async (
+        id: string,
+        text: string,
+        options: { ready?: () => boolean; canSubmit?: () => boolean } = {},
+      ) => {
+        if (beforeSubmit) {
+          if (!options.ready?.()) return false;
+          beforeSubmit();
+          if (options.canSubmit && !options.canSubmit()) return false;
+          typed.push([id, text]);
+          return true;
+        }
         // The typing waits for the text queued before it, then checks `ready`.
         if (delayTyping) pendingTyping.push(() => type(id, text, options.ready));
         else type(id, text, options.ready);
@@ -155,6 +168,78 @@ describe('change notes', () => {
   });
 
   describe('typed notes', () => {
+    it('releases an unsubmitted pointer before the daemon closes the store', async () => {
+      setState('b', { state: 'idle' });
+      projects.review(projectId, {
+        kind: 'publish',
+        requestId: 'first',
+        summary: 'Export',
+        sections: [{ id: 'api', title: 'API', notes: '', body: 'Export to CSV', global: true }],
+        links: [],
+        steps: [],
+        phases: [],
+      });
+      const pointer = projects.peekNote('b');
+      expect(pointer).toContain('read_change');
+      let due: string | null = null;
+      beforeSubmit = () => {
+        notes.stop();
+        due = projects.peekNote('b');
+      };
+      await notes.run();
+      await flush();
+      expect(due).toBe(pointer);
+      expect(typed).toEqual([]);
+      expect(projects.takeNote('b', Date.now())).toBe(pointer);
+    });
+
+    it('can retry a delayed pointer after another note went through the hook', () => {
+      projects.review(projectId, {
+        kind: 'publish',
+        requestId: 'first',
+        summary: 'Export',
+        sections: [{ id: 'api', title: 'API', notes: '', body: 'Export to CSV', global: true }],
+        links: [],
+        steps: [],
+        phases: [],
+      });
+      const delivery = projects.claimNote('b', Date.now())!;
+      expect(delivery.text).toContain('read_change');
+      changeByA();
+      expect(projects.takeNote('b', Date.now() + 60_000)).toBe(PROJECT_CHANGED_NOTE);
+      delivery.retry();
+      expect(projects.peekNote('b')).toBe(delivery.text);
+      expect(projects.takeNote('b', Date.now() + 61_000)).toBeNull();
+    });
+
+    it.each(['design', 'plan'])(
+      'cancels the queued %s note when the session leaves before Enter',
+      async (kind) => {
+        setState('b', { state: 'idle' });
+        if (kind === 'plan') changeByA();
+        else
+          projects.review(projectId, {
+            kind: 'publish',
+            requestId: 'first',
+            summary: 'Export',
+            sections: [{ id: 'api', title: 'API', notes: '', body: 'Export to CSV', global: true }],
+            links: [],
+            steps: [],
+            phases: [],
+          });
+        const leave = vi.fn(() => {
+          projects.request(projectId, { kind: 'leaveSession', sessionId: 'b' }, app);
+          projects.request(projectId, { kind: 'joinSession', sessionId: 'b' }, app);
+        });
+        beforeSubmit = leave;
+        await notes.run();
+        await flush();
+        expect(leave).toHaveBeenCalledOnce();
+        expect(typed).toEqual([]);
+        expect(projects.peekNote('b')).toBeNull();
+      },
+    );
+
     it('types the note into an idle session when a change lands', async () => {
       notes.start();
       setState('b', { state: 'idle' });

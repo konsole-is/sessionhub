@@ -1,3 +1,4 @@
+import type { DesignCommand, ProjectFile } from './project-design.ts';
 import type { Config } from './config.ts';
 import type {
   ChangesView,
@@ -26,6 +27,13 @@ import type {
   Worktree,
   WorktreeRemoval,
 } from './model.ts';
+
+/** Use this size from the given UTF-16 offset in the returned terminal buffer. */
+export interface ReplaySize {
+  offset: number;
+  cols: number;
+  rows: number;
+}
 
 /** Where an agent takes messages without typed input, as its own environment names it. */
 export interface AgentInboxAddress {
@@ -170,13 +178,28 @@ export interface Methods {
   'terminals.openShell': { params: { sessionId: string }; result: Terminal };
   'terminals.close': { params: { terminalId: string }; result: null };
   /**
-   * `end` is the position of the end of `buffer` in all the output of the terminal, counted in
-   * UTF-16 code units. An older daemon leaves it out.
+   * `end` counts UTF-16 code units from terminal startup through the entire snapshot,
+   * even when `buffer` holds only the first page. Older daemons can omit it.
    */
   /** `cols` and `rows` give the size of the pseudo-terminal that the agent draws for. */
   'terminals.attach': {
-    params: { terminalId: string };
-    result: { buffer: string; end?: number; cols?: number; rows?: number };
+    /** Older daemons ignore paged and send the full snapshot without a replayId. */
+    params: { terminalId: string; paged?: boolean };
+    result: {
+      buffer: string;
+      end?: number;
+      /** Increases when a new process takes over the same terminal id. */
+      generation?: number;
+      cols?: number;
+      rows?: number;
+      sizes?: ReplaySize[];
+      replayId?: string;
+    };
+  };
+  /** Read the next page after draining the previous one, or release an unfinished replay. */
+  'terminals.replay': {
+    params: { terminalId: string; replayId: string; cancel?: boolean };
+    result: { buffer: string; replayId?: string };
   };
   'terminals.detach': { params: { terminalId: string }; result: null };
   'terminals.write': { params: { terminalId: string; data: string }; result: null };
@@ -385,6 +408,24 @@ export interface Methods {
     params: { sessionId: string; event: ReviewEvent; body: string; head: string; base?: string };
     result: { submitted: number };
   };
+  'projects.review': {
+    params: {
+      projectId: string;
+      command:
+        | Extract<DesignCommand, { kind: 'accept' | 'reject' }>
+        | (Extract<DesignCommand, { kind: 'comment' }> & { replyTo?: never })
+        | { kind: 'retry'; decisionId: string; commentId: string };
+    };
+    result: null;
+  };
+  'projects.file': {
+    params: { projectId: string; fileId: string; version: number };
+    result: { content: string } | { reason: 'large' | 'binary'; path: string };
+  };
+  'projects.share': {
+    params: { projectId: string; path: string; fileId?: string; expectedVersion?: number };
+    result: ProjectFile;
+  };
   'projects.list': { params: Record<string, never>; result: Project[] };
   'projects.get': { params: { projectId: string }; result: ProjectView };
   /** With `fromSessionId`, that session joins, and each of its phases becomes a step that it holds. */
@@ -436,8 +477,8 @@ export type Topic =
 export interface Notifications {
   changed: { topic: Topic; sessionId: string | null };
   /** `start` is the position of `data` in all the output of the terminal, in UTF-16 code units. */
-  'terminal.data': { terminalId: string; data: string; start?: number };
-  'terminal.exit': { terminalId: string; code: number | null };
+  'terminal.data': { terminalId: string; data: string; start?: number; generation?: number };
+  'terminal.exit': { terminalId: string; code: number | null; generation?: number };
   /** Review feedback that the app shows as a desktop notification. */
   'git.alert': GitAlert;
   /** One alert per new or changed prompt while a session needs the owner outside Git. */

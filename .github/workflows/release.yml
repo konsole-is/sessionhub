@@ -21,8 +21,6 @@ jobs:
             launcher: apps/desktop/dist/linux-unpacked/resources/bin/sessionhub
           - os: macos-latest
             launcher: apps/desktop/dist/mac-arm64/sessionhub.app/Contents/Resources/bin/sessionhub
-            # macos-latest is arm64: the x64 app runs under Rosetta 2.
-            x64_launcher: apps/desktop/dist/mac/sessionhub.app/Contents/Resources/bin/sessionhub
           - os: windows-latest
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -33,7 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .tool-versions
@@ -52,16 +50,6 @@ jobs:
         run: scripts/smoke-test-package.sh "$LAUNCHER"
         env:
           LAUNCHER: ${{ matrix.launcher }}
-      - name: Smoke-test the x64 app under Rosetta 2
-        if: matrix.x64_launcher
-        # A cold launcher run of the x64 app took 3 to 5 s under Rosetta on the runner. The
-        # warm hook must still end under the 5 s limit that the installed hooks set.
-        env:
-          HOOK_LIMIT_MS: 4500
-          LAUNCHER: ${{ matrix.x64_launcher }}
-        run: |
-          arch -x86_64 /usr/bin/true 2>/dev/null || sudo softwareupdate --install-rosetta --agree-to-license
-          scripts/smoke-test-package.sh "$LAUNCHER"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: packages-${{ matrix.os }}
@@ -71,9 +59,13 @@ jobs:
             apps/desktop/dist/*.exe
           if-no-files-found: error
 
+  intel-mac:
+    needs: package
+    uses: ./.github/workflows/test-intel-mac.yml
+
   publish:
     if: github.ref_type == 'tag'
-    needs: package
+    needs: [package, intel-mac]
     runs-on: ubuntu-latest
     permissions:
       contents: write

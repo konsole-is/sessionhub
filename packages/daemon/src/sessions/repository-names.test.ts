@@ -13,7 +13,11 @@ describe('RepositoryNames', () => {
     expect(names.get(cwd)).toBeUndefined();
     expect(names.get(cwd)).toBeUndefined();
     await vi.waitFor(() => expect(onFound).toHaveBeenCalledTimes(1));
-    expect(names.get(cwd)).toEqual({ name: 'widgets-api', worktree: 'fix-restore' });
+    expect(names.get(cwd)).toEqual({
+      name: 'widgets-api',
+      path: '/home/test/widgets-api',
+      worktree: 'fix-restore',
+    });
     expect(lookup).toHaveBeenCalledTimes(1);
   });
 
@@ -43,7 +47,11 @@ describe('RepositoryNames', () => {
       main: '/home/test/widgets-api',
       submoduleGitDir: '/home/test/.git/modules/api',
     });
-    expect(names.get(cwd)).toEqual({ name: 'widgets-api', worktree: null });
+    expect(names.get(cwd)).toEqual({
+      name: 'widgets-api',
+      path: '/home/test/widgets-api',
+      worktree: null,
+    });
     expect(lookup).toHaveBeenCalledTimes(1);
   });
 });

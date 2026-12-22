@@ -66,9 +66,9 @@ export interface SpeechModelInfo {
  */
 export interface SpeechBridge {
   /**
-   * Opens a run with the model, and downloads and loads the model first when needed. Resolves
-   * when the engine takes audio. Rejects when the run was cancelled before that, or with the
-   * message of an error event.
+   * Resolves once the model is on disk and the page can send audio, even while the engine
+   * loads. Rejects on cancellation, a busy window, or a failed start. A later load failure
+   * ends the run with an error event.
    */
   start(model: SpeechModelId): Promise<void>;
   /** 16 kHz mono samples of the open run. Ignored when no run is open. */
@@ -86,6 +86,8 @@ export interface SpeechBridge {
 
 /** The API that the preload script gives the renderer as `window.sessionhub`. */
 export interface Bridge {
+  revealProjectFile(params: ParamsOf<'projects.file'>): Promise<void>;
+  pickProjectFile?: () => Promise<string | null>;
   /** The value of `process.platform` in the main process, such as "linux" or "darwin". */
   platform: string;
   /** Rejects with `{ message, code }`, not an Error, when the daemon refuses the call. */
@@ -173,12 +175,13 @@ export const channels = {
   /** The main process tells the main window to show a session. */
   showSession: 'sessionhub:show-session',
   speechStart: 'sessionhub:speech-start',
-  speechStop: 'sessionhub:speech-stop',
   speechCancel: 'sessionhub:speech-cancel',
   /** The main process sends a speech event to the page that started the run. */
   speechEvent: 'sessionhub:speech-event',
   speechListModels: 'sessionhub:speech-list-models',
   speechDeleteModel: 'sessionhub:speech-delete-model',
+  revealProjectFile: 'sessionhub:reveal-project-file',
+  pickProjectFile: 'sessionhub:pick-project-file',
   speechRequestMicrophone: 'sessionhub:speech-request-microphone',
   /** The main process gives the page the port that carries the audio of a run. */
   speechPort: 'sessionhub:speech-port',

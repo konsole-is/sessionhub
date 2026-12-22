@@ -37,6 +37,101 @@ const show = (shown: ProjectStep[] = steps, { busy = false, ok = true } = {}) =>
 const row = (title: string) => screen.getByText(title).closest('li')!;
 
 describe('ProjectPlan', () => {
+  it('shows the session phase markers and progress and restarts numbering for each phase', async () => {
+    const links = { sectionIds: [], decisionIds: [], files: [] };
+    render(
+      <ProjectPlan
+        phases={[
+          { id: 'api', title: 'Build the API', stepIds: ['a', 'b'], links },
+          { id: 'ui', title: 'Ship the UI', stepIds: ['c', 'd'], links },
+        ]}
+        steps={steps}
+        sessions={sessions}
+        onChange={vi.fn()}
+        onOpenSession={vi.fn()}
+      />,
+    );
+    const build = screen.getByRole('button', { name: /Build the API/ });
+    expect(within(build).getByRole('img', { name: 'Doing' })).toBeVisible();
+    expect(within(build).getByRole('img', { name: '2 steps, 1 done' })).toHaveTextContent('1/2');
+    expect(screen.getByRole('button', { name: /Ship the UI.*Waits for you/ })).toBeVisible();
+    const rows = screen.getAllByRole('listitem').filter((row) => row.hasAttribute('data-step-id'));
+    expect(within(rows[0]!).getByRole('img', { name: 'Done' })).toBeVisible();
+    for (const [i, item] of rows.entries()) {
+      expect(within(item).queryByRole('heading')).toBeNull();
+      expect(within(item).getByText(i % 2 ? 'Step 02' : 'Step 01')).toBeVisible();
+    }
+    rows[1]!.focus();
+    await userEvent.keyboard('{ArrowDown}');
+    expect(screen.getByRole('button', { name: /Ship the UI/ })).toHaveFocus();
+    await userEvent.keyboard('{ArrowDown}');
+    expect(rows[2]).toHaveFocus();
+  });
+
+  it('folds phases independently and keeps the number of completed steps visible', async () => {
+    const links = { sectionIds: [], decisionIds: [], files: [] };
+    const user = userEvent.setup();
+    render(
+      <ProjectPlan
+        phases={[
+          { id: 'api', title: 'Define API', stepIds: ['a'], links },
+          { id: 'build', title: 'Implement', stepIds: ['b', 'c'], links },
+          { id: 'docs', title: 'Publish', stepIds: ['d'], links },
+        ]}
+        steps={steps}
+        sessions={sessions}
+        onChange={vi.fn()}
+        onOpenSession={vi.fn()}
+      />,
+    );
+    const api = screen.getByRole('button', { name: /Define API/ });
+    expect(api).toHaveAttribute('aria-expanded', 'false');
+    expect(within(api).getByRole('img', { name: 'Done' })).toBeVisible();
+    expect(api).toHaveTextContent('1/1');
+    expect(screen.getByRole('button', { name: /Publish/ })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    const build = screen.getByRole('button', { name: /Implement/ });
+    expect(build).toHaveAttribute('aria-expanded', 'true');
+    await user.click(api);
+    expect(screen.getByText('Agree on the format')).toBeVisible();
+    build.focus();
+    await user.keyboard('{ArrowLeft}');
+    expect(screen.queryByRole('list', { name: 'Implement' })).toBeNull();
+    expect(screen.getByText('Agree on the format')).toBeVisible();
+    await user.keyboard('{ArrowRight}');
+    expect(screen.getByText('Export command')).toBeVisible();
+  });
+
+  it('keeps editing controls out of the phase text until the owner opens step actions', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn(async () => true);
+    render(
+      <ProjectPlan
+        phases={[
+          {
+            id: 'api',
+            title: 'Build',
+            stepIds: ['b'],
+            links: { sectionIds: [], decisionIds: [], files: [] },
+          },
+        ]}
+        steps={[steps[1]!]}
+        sessions={sessions}
+        onChange={onChange}
+        onOpenSession={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole('combobox')).toBeNull();
+    const actions = screen.getByRole('button', { name: /Step actions.*Export command/ });
+    await user.click(actions);
+    await user.selectOptions(screen.getByRole('combobox'), 's1');
+    expect(onChange).toHaveBeenCalledWith([{ kind: 'assign', stepId: 'b', sessionId: 's1' }]);
+    await user.click(actions);
+    expect(screen.queryByRole('combobox')).toBeNull();
+  });
+
   it('shows each step in plan order, with the mark and the label of its state', () => {
     show();
     const rows = screen.getAllByRole('listitem');
@@ -64,6 +159,55 @@ describe('ProjectPlan', () => {
     await user.click(screen.getByRole('button', { name: 'Remove "Export command"' }));
     expect(onChange).toHaveBeenCalledWith([{ kind: 'remove', stepId: 'b' }]);
   });
+
+  it('moves a step up into the adjacent single-step phase without skipping it', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn(async () => true);
+    render(
+      <ProjectPlan
+        phases={steps.map((step) => ({
+          id: step.id,
+          title: step.id,
+          stepIds: [step.id],
+          links: { sectionIds: [], decisionIds: [], files: [] },
+        }))}
+        steps={steps}
+        sessions={sessions}
+        onOpenSession={vi.fn()}
+        onChange={onChange}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Step actions for "Export button"' }));
+    await user.click(screen.getByRole('button', { name: 'Move "Export button" up' }));
+    expect(onChange).toHaveBeenCalledWith([
+      { kind: 'move', stepId: 'c', after: 'b' },
+      { kind: 'move', stepId: 'b', after: 'c' },
+    ]);
+  });
+
+  it.each([true, false])(
+    'moves the second step up without crossing the phase boundary (empty first phase %s)',
+    async (empty) => {
+      const links = { sectionIds: [], decisionIds: [], files: [] };
+      const user = userEvent.setup();
+      const onChange = vi.fn(async () => true);
+      render(
+        <ProjectPlan
+          phases={[
+            { id: 'api', title: 'Define API', stepIds: empty ? [] : ['a'], links },
+            { id: 'build', title: 'Implement', stepIds: ['b', 'c', 'd'], links },
+          ]}
+          steps={empty ? steps.slice(1) : steps}
+          sessions={sessions}
+          onOpenSession={vi.fn()}
+          onChange={onChange}
+        />,
+      );
+      await user.click(screen.getByRole('button', { name: 'Step actions for "Export button"' }));
+      await user.click(screen.getByRole('button', { name: 'Move "Export button" up' }));
+      expect(onChange).toHaveBeenCalledWith([{ kind: 'move', stepId: 'b', after: 'c' }]);
+    },
+  );
 
   it('moves a step up after the step two above it, and the second step to the top', async () => {
     const { onChange, user } = show();

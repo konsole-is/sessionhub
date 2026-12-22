@@ -1,9 +1,70 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import type * as NodeFs from 'node:fs';
+import { mkdtempSync, readSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { waitingFifo } from '../../test/helpers.ts';
-import { transcriptEntries } from './transcript.ts';
+import { codexReviewsItself, transcriptEntries } from './transcript.ts';
+
+vi.mock('node:fs', async (importOriginal) => {
+  const fs = await importOriginal<typeof NodeFs>();
+  return { ...fs, readSync: vi.fn(fs.readSync) };
+});
+
+describe('codexReviewsItself', () => {
+  const fileWith = (text: string) => {
+    const file = join(mkdtempSync(join(tmpdir(), 'rollout-')), 'session.jsonl');
+    writeFileSync(file, text);
+    return file;
+  };
+  const context = (turn: string, reviewer = 'auto_review') =>
+    JSON.stringify({
+      type: 'turn_context',
+      payload: { turn_id: turn, approvals_reviewer: reviewer },
+    });
+
+  it('stops reading once the latest setting is found near the end of a large transcript', () => {
+    const file = fileWith('{"type":"message"}\n'.repeat(100_000) + context('new'));
+    vi.mocked(readSync).mockClear();
+    expect(codexReviewsItself(file)).toBe(true);
+    const bytes = vi.mocked(readSync).mock.results.reduce((n, r) => n + Number(r.value), 0);
+    expect(bytes).toBeGreaterThan(0);
+    expect(bytes).toBeLessThanOrEqual(128 * 1024);
+  });
+
+  it('uses the newest matching turn across large records, malformed text and other turns', () => {
+    const turn = 'Þ'.repeat(140_000);
+    const file = fileWith(
+      [
+        context('a'),
+        context(turn),
+        context('a', 'user'),
+        'x'.repeat(300_000),
+        context('b'),
+        '{"type":"turn_context"',
+      ].join('\r\n'),
+    );
+    expect(codexReviewsItself(file, turn)).toBe(true);
+    expect(codexReviewsItself(file, 'a')).toBe(false);
+    expect(codexReviewsItself(file)).toBe(true);
+    expect(codexReviewsItself(file, 'missing')).toBe(false);
+  });
+
+  it('ignores a record that starts outside the search window', () => {
+    const file = fileWith(context('old') + '\n' + 'x'.repeat(16_000_000));
+    expect(codexReviewsItself(file, 'old')).toBe(false);
+  });
+
+  it('returns false for a missing transcript', () => {
+    expect(codexReviewsItself(join(fileWith(''), 'missing'))).toBe(false);
+  });
+
+  it('does not open a FIFO to look for turn settings', async () => {
+    const { fifo, opened } = waitingFifo();
+    expect(codexReviewsItself(fifo)).toBe(false);
+    expect(await opened()).toBe(false);
+  });
+});
 
 describe('transcriptEntries', () => {
   it('reads a Codex rollout once across duplicate records and an incomplete tail', () => {
