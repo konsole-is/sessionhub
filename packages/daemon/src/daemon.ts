@@ -5,7 +5,13 @@ import { installGitHooks } from './worktrees/hooks.ts';
 import { existsSync, unwatchFile, watchFile } from 'node:fs';
 import { readRegularFileAsync } from './fs/regular-file.ts';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import type { Config, HookAnswer, HookEventParams, Overview } from '@sessionhub/protocol';
+import type {
+  Config,
+  HookAnswer,
+  HookEventParams,
+  McpCallParams,
+  Overview,
+} from '@sessionhub/protocol';
 import { availableAgents, type CliCommand, type Paths } from '@sessionhub/protocol/node';
 import { closeOwnFolders } from './private-dir.ts';
 import {
@@ -17,6 +23,7 @@ import {
 } from '@sessionhub/protocol';
 import { ClaudeAdapter, collectTranscriptReplies } from './agents/claude-adapter.ts';
 import { inboxOf } from './agents/inbox-of.ts';
+import { HostedMcp } from './agents/hosted-mcp.ts';
 import { McpTools } from './agents/mcp-tools.ts';
 import { resolveOverviewLinks } from './agents/phase-links.ts';
 import { END_TURN_CHOICES, TurnReports } from './agents/turn-reports.ts';
@@ -122,6 +129,10 @@ export class Daemon {
   private readonly changeNotes: ChangeNotes;
   readonly worktrees: WorktreeService;
   readonly mcp: McpTools;
+  private readonly hostedMcp = new HostedMcp(
+    (token) => this.sessions.mcpSession(token),
+    (params) => this.callMcp(params),
+  );
   readonly claude: ClaudeAdapter;
   private readonly turns: TurnReports;
   private readonly checkoutWatch: MainCheckoutWatch;
@@ -164,6 +175,7 @@ export class Daemon {
     const gitHooksDir = join(this.paths.stateDir, 'git-hooks');
     installGitHooks(gitHooksDir);
     this.sessions = new SessionService({
+      mcpUrl: () => this.hostedMcp.url,
       recordPermissionAnswer: (session, allow) =>
         this.claude.recordPermissionAnswer(session, allow),
       store: this.store,
@@ -360,6 +372,7 @@ export class Daemon {
     // listen() fails when another daemon serves the socket. That daemon owns the
     // database, so nothing may write to it before this point.
     await this.server.listen(this.paths);
+    await this.hostedMcp.listen();
     this.startedAt = Date.now();
     this.claude.restoreOutsidePrompts();
     await this.drainSpool(true);
@@ -445,6 +458,7 @@ export class Daemon {
         this.reviews.stop();
         const polling = this.reviewPoller.stop();
         this.sessions.beginStop();
+        await this.hostedMcp.close();
         await this.sessions.settleStarts();
         // A reopen that runs on would start a terminal after killAll.
         await this.resuming;
@@ -687,6 +701,7 @@ export class Daemon {
         this.handledHooks.delete(this.handledHooks.values().next().value!);
     }
     const session = this.claude.handle(event, spooled, recovering);
+    if (session?.state === 'ended') this.sessions.revokeMcp(session.id);
     if (session && (event.event === 'Interrupt' || (spooled && event.event === 'Stop')))
       this.projects.discussionEnded(session.id);
     if (session && event.event === 'SessionEnd' && session.state === 'ended')
@@ -752,11 +767,15 @@ export class Daemon {
       'terminals.list': ({ sessionId }) => this.sessions.terminals(sessionId),
       'terminals.openShell': ({ sessionId }) => this.sessions.openShell(sessionId),
       'terminals.close': ({ terminalId }) => (this.sessions.closeTerminal(terminalId), null),
-      'terminals.attach': ({ terminalId }, connection) => {
+      'terminals.attach': ({ terminalId, paged }, connection) => {
+        const snapshot = this.host.snapshot(terminalId, paged ? connection.replays : undefined);
         connection.attached.add(terminalId);
-        return this.host.snapshot(terminalId);
+        return snapshot;
       },
+      'terminals.replay': ({ terminalId, replayId, cancel }, connection) =>
+        connection.replays.read(terminalId, replayId, cancel),
       'terminals.detach': ({ terminalId }, connection) => (
+        connection.replays.detach(terminalId),
         connection.attached.delete(terminalId),
         null
       ),
@@ -960,24 +979,26 @@ export class Daemon {
         return status;
       },
       'hooks.event': (event) => this.answerHook(event),
-      'mcp.call': async ({ caller, tool, args }) => {
-        let session: SessionRecord | null = null;
-        try {
-          session = this.mcp.resolveCaller(caller);
-        } catch {
-          // The call itself reports an unknown caller.
-        }
-        const text = await this.mcp.call(caller, tool, args);
-        if (!session) return { text };
-        this.turns.noteCall(session.id, tool, args);
-        const warning = await this.checkoutWatch.check(session, this.reminderTimeoutMs);
-        return { text: warning ? `${text}\n\n${warning}` : text };
-      },
+      'mcp.call': (params) => this.callMcp(params),
       'daemon.stop': () => {
         setImmediate(() => void this.stop());
         return null;
       },
     };
+  }
+
+  private async callMcp({ caller, tool, args }: McpCallParams) {
+    let session: SessionRecord | null = null;
+    try {
+      session = this.mcp.resolveCaller(caller);
+    } catch {
+      // The call itself reports an unknown caller.
+    }
+    const text = await this.mcp.call(caller, tool, args);
+    if (!session) return { text };
+    this.turns.noteCall(session.id, tool, args);
+    const warning = await this.checkoutWatch.check(session, this.reminderTimeoutMs);
+    return { text: warning ? `${text}\n\n${warning}` : text };
   }
 
   private claudeHome(home: string | null | undefined): string | null {

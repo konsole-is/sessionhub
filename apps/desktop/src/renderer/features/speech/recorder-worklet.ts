@@ -1,3 +1,5 @@
+export {};
+
 // Runs in the audio worklet scope, whose globals the DOM types do not hold.
 declare const sampleRate: number;
 declare class AudioWorkletProcessor {
@@ -15,8 +17,20 @@ const MESSAGE_SAMPLES = Math.round(sampleRate / 20);
 class RecorderProcessor extends AudioWorkletProcessor {
   private buffer = new Float32Array(MESSAGE_SAMPLES);
   private filled = 0;
+  private stopped = false;
+
+  constructor() {
+    super();
+    this.port.onmessage = ({ data }) => {
+      if (data !== 'stop' || this.stopped) return;
+      this.stopped = true;
+      if (this.filled) this.port.postMessage(this.buffer.slice(0, this.filled));
+      this.port.postMessage(null);
+    };
+  }
 
   process(inputs: Float32Array[][]): boolean {
+    if (this.stopped) return false;
     const channel = inputs[0]?.[0];
     if (!channel) return true;
     let read = 0;

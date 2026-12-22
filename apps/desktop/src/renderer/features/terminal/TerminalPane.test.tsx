@@ -107,10 +107,13 @@ class FakeTerminal {
     this.written.push(`[resize ${cols}x${rows}]`);
     this.resized({ cols, rows });
   }
+  drained?: () => void;
+  hold = false;
   write(data: string, callback?: () => void) {
     this.written.push(data);
     if (this.disposed) this.writesAfterDispose++;
-    callback?.();
+    if (this.hold) this.drained = callback;
+    else callback?.();
   }
   dispose() {
     this.disposed = true;
@@ -352,10 +355,11 @@ describe('TerminalPane', () => {
       act(() =>
         exitListeners.forEach((listener) => listener({ terminalId: 't1', code: 0, generation })),
       );
-    const attachWith = () => {
+    const attachWith = (read?: () => { buffer: string }) => {
       let attach = (_: ResultOf<'terminals.attach'>) => {};
       installBridge({
         'terminals.attach': () => new Promise((resolve) => (attach = resolve)),
+        'terminals.replay': read ?? (() => ({ buffer: '' })),
         'terminals.detach': () => null,
       });
       listeners = [];
@@ -374,8 +378,73 @@ describe('TerminalPane', () => {
           connectionEpoch={1}
         />,
       );
+      terminals.at(-1)!.hold = !!read;
       return (reply: ResultOf<'terminals.attach'>) => act(async () => attach(reply));
     };
+
+    it('waits for xterm to drain each page and appends only new output after replay', async () => {
+      const read = vi.fn(() => ({ buffer: 'cd' }));
+      const reply = attachWith(read);
+      await reply({ buffer: 'ab', end: 4, replayId: 'r' });
+      const term = terminals.at(-1)!;
+      await emit('cdEF', 2);
+      expect(read).not.toHaveBeenCalled();
+      expect(term.written).toEqual(['ab']);
+      await act(async () => term.drained!());
+      expect(read).toHaveBeenCalledWith({ terminalId: 't1', replayId: 'r' });
+      expect(term.written).toEqual(['ab', 'cd', 'EF']);
+    });
+
+    it('finishes replay when a stalled pane receives a burst of live output', async () => {
+      const read = vi.fn(() => ({ buffer: 'cd' }));
+      const reply = attachWith(read);
+      await reply({ buffer: 'ab', end: 4, replayId: 'r' });
+      const term = terminals.at(-1)!;
+      const lateDrain = term.drained!;
+      const burst = 'x'.repeat(256 * 1024);
+      await emit(burst, 4);
+      expect(term.written).toHaveLength(3);
+      expect(term.written).toEqual(['ab', 'cd', burst]);
+      await act(async () => lateDrain());
+      expect(read).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the end marker and the next shell in order during replay', async () => {
+      const reply = attachWith(() => ({ buffer: 'cd' }));
+      await reply({ buffer: 'ab', end: 4, replayId: 'r' });
+      const term = terminals.at(-1)!;
+      await exit();
+      await emit('new', 0);
+      await act(async () => term.drained!());
+      expect(term.written).toEqual(['ab', 'cd', expect.stringContaining('process ended'), 'new']);
+    });
+
+    it('applies resizes in a later page at their snapshot offsets before new output', async () => {
+      const reply = attachWith(() => ({ buffer: 'ernew' }));
+      const term = terminals.at(-1)!;
+      await reply({
+        buffer: 'old',
+        end: 8,
+        replayId: 'r',
+        generation: 2,
+        sizes: [
+          { offset: 0, cols: 120, rows: 32 },
+          { offset: 5, cols: 80, rows: 25 },
+        ],
+      });
+      await emit('stale', 8, 1);
+      await emit('live', 8, 2);
+      term.hold = false;
+      await act(async () => term.drained!());
+      expect(term.written).toEqual([
+        '[resize 120x32]',
+        'old',
+        'er',
+        '[resize 80x25]',
+        'new',
+        'live',
+      ]);
+    });
 
     it('shows output that the attached buffer already holds once', async () => {
       const reply = attachWith();

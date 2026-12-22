@@ -13,6 +13,7 @@ const newFolder = (name = 'sessionhub-shell-') => mkdtempSync(join(tmpdir(), nam
 describe('readShellState', () => {
   it.each([
     ['busy', 'busy'],
+    ['mcp', 'busy'],
     ['idle', 'idle'],
     ['', null],
     ['something else', null],
@@ -98,6 +99,18 @@ describe.skipIf(process.platform === 'darwin')(
       expect(host.runsJob('t')).toBe(true);
       host.write('t', '\x03');
       await becomes(host, false);
+    });
+
+    it('does not pass the hosted MCP job marker to the next foreground job', async () => {
+      const { host, stateFile } = await start();
+      host.write('t', 'printf mcp >| "$__sessionhub_state"; sleep 30\r');
+      await vi.waitFor(() => expect(readFileSync(stateFile, 'utf8')).toBe('mcp'));
+      expect(host.runsJob('t')).toBe(true);
+      host.write('t', '\x03');
+      await becomes(host, false);
+      host.write('t', 'sleep 30\r');
+      await becomes(host, true);
+      expect(readFileSync(stateFile, 'utf8')).toBe('busy');
     });
 
     it('is idle after Ctrl+Z, and busy again when the program comes back', async () => {

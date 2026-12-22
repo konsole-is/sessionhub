@@ -56,8 +56,9 @@ interface Run {
   target: SpeechTarget;
   /** The agent terminal that the final text goes to, found when the run starts. */
   terminalId: string | null;
-  stage: 'starting' | 'listening' | 'transcribing' | 'typing';
+  stage: 'starting' | 'listening' | 'draining' | 'transcribing' | 'typing';
   recorder: Recorder | null;
+  opening: AbortController;
   /** Whether audio came from the microphone. */
   heard: boolean;
   levels: number[];
@@ -90,6 +91,7 @@ export function useSpeechController(): SpeechController {
   const end = useCallback((run: Run, view: SpeechView) => {
     if (run.ended) return;
     run.ended = true;
+    run.opening.abort();
     run.recorder?.close();
     run.recorder = null;
     if (current.current !== run) return;
@@ -130,7 +132,7 @@ export function useSpeechController(): SpeechController {
         const config = await client.ensureQueryData(configQuery);
         if (run.ended) return;
         await speech.start(config.speech.model);
-        // A release that came just before the engine took audio left a run open there.
+        // A release can race the arrival of the audio port.
         if (run.ended) {
           if (!current.current) void speech.cancel().catch(ignore);
           return;
@@ -146,6 +148,8 @@ export function useSpeechController(): SpeechController {
             run.levels = [...run.levels, level].slice(-WAVE_BARS);
             if (run.recorder) showListening(run);
           },
+          navigator.mediaDevices,
+          run.opening.signal,
         );
         if (run.ended) {
           recorder.close();
@@ -177,6 +181,7 @@ export function useSpeechController(): SpeechController {
         const session = sessions?.find((each) => each.id === run.target);
         const live =
           session && isLive(session) && (await agentTerminal(run.target)) === run.terminalId;
+        if (run.ended) return;
         if (!live) return end(run, { phase: 'error', message: NOT_SENT_MESSAGE });
         await request('terminals.write', { terminalId: run.terminalId, data });
         end(run, idle);
@@ -194,6 +199,7 @@ export function useSpeechController(): SpeechController {
         terminalId: null,
         stage: 'starting',
         recorder: null,
+        opening: new AbortController(),
         heard: false,
         levels: [],
         samples: 0,
@@ -210,16 +216,24 @@ export function useSpeechController(): SpeechController {
     const run = current.current;
     if (!run) return;
     const speech = bridge().speech;
-    if (run.stage === 'starting') {
+    if (!run.recorder) {
       end(run, idle);
       void speech.cancel().catch(ignore);
-    } else if (run.stage === 'listening') {
-      run.recorder?.close();
+      return;
+    }
+    run.stage = 'draining';
+    run.recorder.close(() => {
+      if (run.ended) return;
       run.recorder = null;
+      if (!run.heard) {
+        end(run, idle);
+        void speech.cancel().catch(ignore);
+        return;
+      }
       run.stage = 'transcribing';
       show(run, { phase: 'transcribing', levels: run.levels });
       speech.stop().catch((error: unknown) => fail(run, error));
-    }
+    });
   }, [end, fail, show]);
 
   const cancelDraft = useCallback(

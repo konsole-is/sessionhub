@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { EventEmitter } from 'node:events';
-import { RpcError, type ReplaySize } from '@sessionhub/protocol';
+import { RpcError, type ResultOf } from '@sessionhub/protocol';
 import {
   windowsTerminalPrograms,
   type WindowsTerminalPrograms,
@@ -13,6 +13,7 @@ import {
   foregroundGroupsFromPs,
 } from './process-group.ts';
 import { Scrollback } from './scrollback.ts';
+import type { TerminalReplays } from './terminal-replays.ts';
 import { readShellState, removeShellState } from './shell-state.ts';
 import { makeSpawnHelperExecutable } from './spawn-helper.ts';
 
@@ -164,25 +165,14 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
    * The buffer, the position of its end, and the size that the output was drawn for, for a
    * client that attaches. The size is absent when the terminal does not run.
    */
-  async snapshot(id: string): Promise<{
-    buffer: string;
-    end: number;
-    generation?: number;
-    cols?: number;
-    rows?: number;
-    sizes?: ReplaySize[];
-  }> {
+  async snapshot(id: string, replays?: TerminalReplays): Promise<ResultOf<'terminals.attach'>> {
     const entry = this.running.get(id);
     if (!entry) return { buffer: '', end: 0 };
     const { scrollback } = entry;
     const { cols, rows } = scrollback.currentSize;
-    return {
-      end: scrollback.end,
-      generation: entry.generation,
-      cols,
-      rows,
-      ...(await scrollback.replay()),
-    };
+    const snapshot = { end: scrollback.end, generation: entry.generation, cols, rows };
+    if (!replays) return { ...snapshot, ...(await scrollback.replay()) };
+    return { ...snapshot, ...(await replays.start(id, scrollback.pagedReplay())) };
   }
 
   screenTail(id: string, lines = 30): string {
@@ -208,8 +198,15 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
       const state = readShellState(stateFile);
       return state === null ? null : state === 'busy';
     }
-    const group = this.readGroups ? this.groups.get(id) : foregroundGroupFromProc(pid);
-    return group === undefined || group === null ? null : group !== pid;
+    const group = this.foregroundGroup(id);
+    return group === null ? null : group !== pid;
+  }
+
+  /** Null for unreadable groups. Await refreshForeground first on macOS. */
+  foregroundGroup(id: string): number | null {
+    const pid = this.pid(id);
+    if (!pid || this.running.get(id)?.stateFile) return null;
+    return this.readGroups ? (this.groups.get(id) ?? null) : foregroundGroupFromProc(pid);
   }
 
   /** Resolves once runsJob answers from a read that started after this call. */

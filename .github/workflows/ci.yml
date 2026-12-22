@@ -50,6 +50,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -57,6 +58,18 @@ jobs:
           cache: pnpm
       - run: make deps
       - run: make e2e
+      - name: Check hosted MCP with Claude Code and Codex
+        shell: bash
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- .github/workflows/ci.yml packages/daemon/test/hosted-mcp.test.ts \
+            'packages/daemon/src/agents/*mcp*' packages/daemon/src/{daemon.ts,install,pty,sessions/session-service.ts} \
+            packages/protocol/src/agent-command.ts; then
+            exit 0
+          fi
+          npm install --prefix "$RUNNER_TEMP/agents" --no-audit --no-fund --no-save \
+            @anthropic-ai/claude-code@2.1.353 @openai/codex@0.179.0
+          export SESSIONHUB_MCP_CLIENTS="$RUNNER_TEMP/agents/node_modules/.bin"
+          pnpm exec vitest run --maxWorkers=1 packages/daemon/test/hosted-mcp.test.ts -t 'foreground credential with real'
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
