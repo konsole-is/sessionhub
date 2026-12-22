@@ -19,6 +19,7 @@ import {
   PROJECT_CHANGED_NOTE,
   PROJECT_RULE,
   type Config,
+  type Notifications,
   type RpcClient,
   type SessionAlert,
 } from '@sessionhub/protocol';
@@ -495,9 +496,9 @@ describe('daemon over its socket', () => {
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });
     // The client listens before it attaches, as the app does. The first output can come
     // before the attach reply is handled, and a listener added after it would miss that output.
-    const events: { data: string; start?: number }[] = [];
-    client.on('terminal.data', ({ terminalId, data, start }) => {
-      if (terminalId === terminal!.id) events.push({ data, start });
+    const events: Notifications['terminal.data'][] = [];
+    client.on('terminal.data', (event) => {
+      if (event.terminalId === terminal!.id) events.push(event);
     });
     const attached = await client.request('terminals.attach', { terminalId: terminal!.id });
     const output = () => attached.buffer + events.map(({ data }) => data).join('');
@@ -507,7 +508,9 @@ describe('daemon over its socket', () => {
     await waitFor(() => output().includes('got: hello'));
     // Each output starts where the buffer and the outputs before it end.
     let position = attached.end;
-    for (const { data, start } of events) {
+    expect(attached.generation).toBeTypeOf('number');
+    for (const { data, start, generation } of events) {
+      expect(generation).toBe(attached.generation);
       expect(start).toBe(position);
       position = start! + data.length;
     }
@@ -5684,7 +5687,7 @@ describe('daemon over its socket', () => {
     );
     await waitFor(() => slow.readableLength > 0);
     const chunk = 'x'.repeat(1024 * 1024);
-    for (let i = 0; i < 64; i++) daemon.host.emit('data', terminal!.id, chunk, i * chunk.length);
+    for (let i = 0; i < 64; i++) daemon.host.emit('data', terminal!.id, chunk, i * chunk.length, 1);
     slow.resume();
     slow.on('data', () => {});
     await closed;

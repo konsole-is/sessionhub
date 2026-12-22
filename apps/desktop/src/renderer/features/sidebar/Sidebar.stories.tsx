@@ -122,6 +122,7 @@ export const Starting: Story = {
     starts: [
       {
         key: 'start-1',
+        animation: 'matrix',
         name: 'website',
         cwd: '/work/website',
         agent: 'claude',
