@@ -4175,7 +4175,10 @@ describe('App: starting a session', () => {
     await waitFor(() => expect(document.querySelector('.xterm-helper-textarea')).toHaveFocus(), {
       timeout,
     });
-    expect(request).toHaveBeenCalledWith('terminals.attach', { terminalId: 'new-agent' });
+    expect(request).toHaveBeenCalledWith('terminals.attach', {
+      terminalId: 'new-agent',
+      paged: true,
+    });
   };
 
   it('shows the octopus while the daemon prepares the session', async () => {
