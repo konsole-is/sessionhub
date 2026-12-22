@@ -172,8 +172,7 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     const { cols, rows } = scrollback.currentSize;
     const snapshot = { end: scrollback.end, generation: entry.generation, cols, rows };
     if (!replays) return { ...snapshot, ...(await scrollback.replay()) };
-    const { pages, sizes } = await scrollback.pagedReplay();
-    return { ...snapshot, sizes, ...replays.start(id, pages) };
+    return { ...snapshot, ...(await replays.start(id, scrollback.pagedReplay())) };
   }
 
   screenTail(id: string, lines = 30): string {

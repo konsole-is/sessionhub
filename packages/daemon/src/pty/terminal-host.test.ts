@@ -44,12 +44,28 @@ const { TerminalReplays } = await import('./terminal-replays.ts');
 describe('TerminalHost', () => {
   afterEach(() => void vi.restoreAllMocks());
 
-  it('can attach another pane when many previous replays are still draining', () => {
+  it('can attach another pane when many previous replays are still draining', async () => {
     const replays = new TerminalReplays();
     for (let i = 0; i < 100; i++) {
-      const { buffer, replayId } = replays.start('agent', ['old', 'new'].values());
+      const { buffer, replayId } = await replays.start(
+        'agent',
+        Promise.resolve({ pages: ['old', 'new'].values() }),
+      );
       expect(buffer).toBe(replayId ? 'old' : 'oldnew');
     }
+    replays.detach('agent');
+  });
+
+  it('discards an unfinished snapshot when the client detaches before serialization', async () => {
+    const host = new TerminalHost();
+    const replays = new TerminalReplays();
+    host.spawn({ id: 'agent', shell: '/bin/sh', args: [], cwd: '/', env: {} });
+    ptys.at(-1)!.output('x'.repeat(160_000));
+    const abandoned = host.snapshot('agent', replays);
+    replays.detach('agent');
+    const fresh = host.snapshot('agent', replays);
+    expect((await abandoned).replayId).toBeUndefined();
+    expect((await fresh).replayId).toBeDefined();
     replays.detach('agent');
   });
 
