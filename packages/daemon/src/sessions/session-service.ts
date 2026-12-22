@@ -545,6 +545,8 @@ export class SessionService {
       return this.inAdmission(linked, async () => {
         this.startDeadline.signal.throwIfAborted();
         if (parentId) this.requireUnarchivedParent(parentId);
+        // A queued start's Git lookup can hold the folder open during the sibling's Windows launch.
+        this.rejectReservedWorktree(folder);
         const placed = await this.placeSession(id, folder, repo, agent, params, internal);
         let claim: StartingSibling['claim'];
         let identity: ReturnType<typeof siblingIdentity> = null;
