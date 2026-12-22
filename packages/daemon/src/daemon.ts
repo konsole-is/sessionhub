@@ -805,7 +805,9 @@ export class Daemon {
       ),
       'worktrees.remove': ({ sessionId, path }) =>
         this.worktrees.remove(this.sessions.get(sessionId), path),
-      'changes.get': ({ sessionId }) => this.changes.view(this.sessions.get(sessionId)),
+      'changes.get': ({ sessionId, mode }) => this.changes.view(this.sessions.get(sessionId), mode),
+      'changes.patch': ({ sessionId, root, path, version }) =>
+        this.changes.patch(this.sessions.get(sessionId), root, path, version),
       'git.get': ({ sessionId }) => this.reviews.gitView(sessionId),
       'git.reply': async ({ key, target, body }) => {
         await this.reviews.reply(key, target, body);
@@ -832,8 +834,14 @@ export class Daemon {
         this.reviews.markRead(key, ids);
         return null;
       },
-      'files.read': async ({ sessionId, root, path, requireUtf8 }) => ({
-        content: await this.changes.readFile(this.sessions.get(sessionId), root, path, requireUtf8),
+      'files.read': async ({ sessionId, root, path, requireUtf8, version }) => ({
+        content: await this.changes.readFile(
+          this.sessions.get(sessionId),
+          root,
+          path,
+          requireUtf8,
+          version,
+        ),
       }),
       'files.locate': async (params) => {
         if ('sessionId' in params) {

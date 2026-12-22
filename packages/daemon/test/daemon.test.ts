@@ -1612,6 +1612,30 @@ describe('daemon over its socket', () => {
     ).rejects.toMatchObject({ code: 'invalid' });
   });
 
+  it('offers the Changes list and reads a selected patch from its version', async () => {
+    const hello = await client.request('hello', { client: 'test' });
+    expect(hello.features).toContain('changes-summary');
+    const { id: sessionId } = await client.request('sessions.create', { cwd: repo });
+    writeFileSync(join(repo, 'notes.md'), '# Notes\n');
+    const view = await client.request('changes.get', { sessionId, mode: 'summary' });
+    const workspace = view.workspaces[0]!;
+    const summary = workspace.diff.find((file) => file.path === 'notes.md')!;
+    expect(summary).toMatchObject({ additions: 1, hunks: [], patchVersion: expect.any(String) });
+    const selection = {
+      sessionId,
+      root: workspace.root,
+      path: summary.path,
+      version: summary.patchVersion!,
+    };
+    const patch = await client.request('changes.patch', selection);
+    expect(patch.hunks).toMatchObject([{ lines: [{ text: '# Notes' }] }]);
+    expect(await client.request('files.read', selection)).toEqual({ content: '# Notes\n' });
+    writeFileSync(join(repo, 'notes.md'), 'Updated text');
+    await expect(client.request('files.read', selection)).rejects.toMatchObject({
+      code: 'outdated',
+    });
+  });
+
   it('groups changed files as the agent explained them, with unclaimed files first', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     writeFileSync(
@@ -1986,7 +2010,7 @@ describe('daemon over its socket', () => {
   });
   it('names in its hello that an archive can keep the sessions that still run', async () => {
     expect(await client.request('hello', { client: 'test' })).toMatchObject({
-      features: ['archive-keeps-running'],
+      features: expect.arrayContaining(['archive-keeps-running']),
     });
   });
   it('survives frames that are not requests and only calls its own methods', async () => {

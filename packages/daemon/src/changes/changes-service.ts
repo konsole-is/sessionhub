@@ -1,5 +1,5 @@
 import { isUtf8 } from 'node:buffer';
-import { existsSync, lstatSync, readlinkSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import type {
   Change,
@@ -12,11 +12,18 @@ import type {
   Workspace,
 } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
-import { toRanges } from '../coverage/parse.ts';
+import {
+  checkSourceVersion,
+  FileSummaries,
+  uncoveredRanges,
+  untrackedContent,
+  type FileDetails,
+  type SummaryRequest,
+} from './file-summaries.ts';
 import { classifyFile, fileMoves, importCandidates } from '../git/classify.ts';
 import { mergeHostCopies, type AgentRunning } from './thread-copies.ts';
 import { worktreeMaker } from '../worktrees/git-worktrees.ts';
-import { addedLines, parseDiff, untrackedFileDiff } from '../git/diff-parser.ts';
+import { parseDiff, untrackedFileDiff } from '../git/diff-parser.ts';
 import {
   currentBranch,
   headCommit,
@@ -52,7 +59,6 @@ import {
 
 /** More core files than this in one change is more than one person can review well. */
 export const TOO_BIG = 15;
-const MAX_UNTRACKED_BYTES = 1_000_000;
 const MAX_READ_BYTES = 8 * 1024 * 1024;
 /** The most paths that one `files.locate` request can name, so one request stays cheap. */
 const MAX_LOCATE_PATHS = 64;
@@ -65,32 +71,6 @@ interface RootRef {
 
 function readHead(path: string): string | null {
   return readRegularFile(path, 2000)?.bytes.toString('utf8') ?? null;
-}
-
-/**
- * The text of an untracked file as `git add` would store it: the target path of a symlink,
- * or the content of a regular file. Null for a binary or too large file. Undefined for
- * anything else, such as a FIFO, which git cannot add.
- */
-function untrackedContent(full: string): string | null | undefined {
-  let stat;
-  try {
-    stat = lstatSync(full);
-  } catch {
-    return undefined;
-  }
-  if (stat.isSymbolicLink()) {
-    try {
-      return readlinkSync(full, 'utf8');
-    } catch {
-      return undefined;
-    }
-  }
-  if (!stat.isFile()) return undefined;
-  const start = readRegularFile(full, MAX_UNTRACKED_BYTES);
-  if (!start) return undefined;
-  if (start.truncated || start.bytes.includes(0)) return null;
-  return start.bytes.toString('utf8');
 }
 
 function mtime(path: string): number | null {
@@ -203,17 +183,6 @@ async function workingFiles(root: string, base: Base): Promise<DiffFile[]> {
   return files;
 }
 
-/** Added lines that the newest full coverage report saw not run, as ranges. Null when the report does not cover the file. */
-function uncoveredRanges(
-  file: DiffFile,
-  coverage: CoverageRecord | null,
-): Array<[number, number]> | null {
-  const entry = coverage?.lines[file.path];
-  if (!entry) return null;
-  const missed = new Set(entry.missed);
-  return toRanges(addedLines(file).filter((line) => missed.has(line)));
-}
-
 function coverageIsStale(root: string, coverage: CoverageRecord | null): boolean {
   if (!coverage) return false;
   return Object.entries(coverage.fileTimes).some(([path, time]) => {
@@ -241,6 +210,7 @@ export type ClaimWorktrees = (session: SessionRecord, ownOnly?: boolean) => Prom
  */
 export class ChangesService {
   private readonly store: Store;
+  private readonly summaries = new FileSummaries();
   private readonly running: AgentRunning;
   private readonly mirrors: string | null;
   private readonly claimWorktrees: ClaimWorktrees;
@@ -356,9 +326,25 @@ export class ChangesService {
     throw new RpcError(`${root} is not a folder of this session`, 'invalid');
   }
 
-  async view(session: SessionRecord): Promise<ChangesView> {
+  async patch(
+    session: SessionRecord,
+    root: string,
+    path: string,
+    version: string,
+  ): Promise<DiffFile> {
+    const ref = (await this.roots(session)).find((item) => item.isGit && item.root === root);
+    if (!ref) throw new RpcError('The repository does not belong to this session.', 'invalid');
+    const base = await workspaceBase(
+      root,
+      await pullRequestBase(this.store, ref.sessionId, root),
+      this.mirrors,
+    );
+    return this.summaries.patch(root, base, path, version);
+  }
+
+  async view(session: SessionRecord, mode?: 'summary' | 'details'): Promise<ChangesView> {
     const workspaces: Workspace[] = [];
-    for (const ref of await this.roots(session)) workspaces.push(await this.workspace(ref));
+    for (const ref of await this.roots(session)) workspaces.push(await this.workspace(ref, mode));
     // Folders whose work is finished go last, so the open work stays at the top.
     workspaces.sort((a, b) => Number(finished(a)) - Number(finished(b)));
     // A comment, review text or conflict that the owner sent from the Git tab is not on code.
@@ -426,13 +412,16 @@ export class ChangesService {
     root: string,
     path: string,
     requireUtf8 = false,
+    version?: string,
   ): Promise<string> {
     const full = await this.resolveFile(session, root, path);
     const target = realPathOrNull(full);
     const folder = realPathOrNull(root);
     if (target === null || folder === null) throw new RpcError(`cannot read ${path}`, 'not_found');
     if (!isBelow(folder, target)) throw new RpcError('the path leaves the folder', 'invalid');
+    if (version !== undefined) checkSourceVersion(root, path, version);
     const start = await readRegularFileAsync(target, MAX_READ_BYTES);
+    if (version !== undefined) checkSourceVersion(root, path, version);
     if (!start) throw new RpcError(`cannot read ${path}`, 'not_found');
     if (start.truncated) throw new RpcError(`${path} is too large to show`, 'too_large');
     if (requireUtf8 && !isUtf8(start.bytes))
@@ -513,7 +502,37 @@ export class ChangesService {
     return { base, files, landed };
   }
 
-  private async workspace(ref: RootRef): Promise<Workspace> {
+  private async workspaceFiles(
+    root: string,
+    found: Awaited<ReturnType<typeof folderPullRequest>>,
+    request?: SummaryRequest,
+  ) {
+    if (request) {
+      const branch = found?.pr.baseRefName;
+      const base = await workspaceBase(
+        root,
+        found && branch ? { branch, slug: found.slug } : null,
+        this.mirrors,
+      );
+      return this.summaries.list(root, base, request);
+    }
+    const { base, files, landed } = await this.comparison(root, found);
+    const generated = await generatedByAttributes(
+      root,
+      files.map((file) => file.path),
+    );
+    const wanted = files.flatMap((file) => importCandidates(file) ?? []);
+    const before = [...new Set(wanted.flatMap((paths) => paths.before))];
+    const after = [...new Set(wanted.flatMap((paths) => paths.after))];
+    const moves = fileMoves(
+      files,
+      before.length > 0 ? await filesAt(root, base.commit!, before) : new Set(),
+      new Set(after.filter((path) => isFile(join(root, path)))),
+    );
+    return { base, files, landed, generated, moves, pending: false };
+  }
+
+  private async workspace(ref: RootRef, mode?: 'summary' | 'details'): Promise<Workspace> {
     const name = basename(ref.root);
     if (!ref.isGit) {
       return {
@@ -531,34 +550,28 @@ export class ChangesService {
       };
     }
     const found = await folderPullRequest(this.store, ref.sessionId, ref.root);
-    const { base, files, landed } = await this.comparison(ref.root, found);
-    const generated = await generatedByAttributes(
-      ref.root,
-      files.map((file) => file.path),
-    );
-    const coverage = this.store.latestCoverage(ref.sessionId, ref.root);
+    const coverage = mode === 'summary' ? null : this.store.latestCoverage(ref.sessionId, ref.root);
+    const request: SummaryRequest | undefined =
+      mode === 'summary'
+        ? { mode, coverageId: this.store.latestCoverageId(ref.sessionId, ref.root) }
+        : mode === 'details'
+          ? { mode, coverage }
+          : undefined;
     const links = this.store.testLinksOf(ref.sessionId, ref.root);
-    const wanted = files.flatMap((file) => importCandidates(file) ?? []);
-    const before = [...new Set(wanted.flatMap((paths) => paths.before))];
-    const after = [...new Set(wanted.flatMap((paths) => paths.after))];
-    const moves = fileMoves(
-      files,
-      before.length > 0 ? await filesAt(ref.root, base.commit!, before) : new Set(),
-      new Set(after.filter((path) => isFile(join(ref.root, path)))),
-    );
+    const comparison = await this.workspaceFiles(ref.root, found, request);
+    const { base, files, pending } = comparison;
     const changes = groupChanges({
+      ...comparison,
       root: ref.root,
-      files,
-      landed,
       landedRef: base.ref,
-      generated,
-      moves,
-      coverage,
+      coverage: mode ? null : coverage,
       links,
       reviewed: this.store.reviewedOf(ref.sessionId, ref.root),
       explanations: this.store.explanationsOf(ref.sessionId, ref.root),
       headOf: (file) =>
-        file.status === 'deleted' || file.binary ? null : readHead(join(ref.root, file.path)),
+        mode || file.status === 'deleted' || file.binary
+          ? null
+          : readHead(join(ref.root, file.path)),
     });
 
     return {
@@ -566,6 +579,7 @@ export class ChangesService {
       root: ref.root,
       name,
       isGit: true,
+      ...(pending ? { detailsPending: true } : {}),
       base: base.commit,
       baseRef: base.ref,
       branch: await currentBranch(ref.root),
@@ -580,6 +594,7 @@ export class ChangesService {
 
 /** What groupChanges reads about the changed files of one folder. */
 export interface ChangeInputs {
+  details?: Map<string, FileDetails>;
   root: string;
   files: DiffFile[];
   /** The paths of the files that the base branch has as they are here. */
@@ -612,7 +627,10 @@ export function groupChanges(inputs: ChangeInputs): Change[] {
     file: DiffFile,
     extra?: { readOrder?: number | undefined; note?: string | undefined },
   ): ChangeFile => {
-    const classification = classifyFile(file, inputs.headOf(file), generated.has(file.path), moves);
+    const detail = inputs.details?.get(file.path);
+    const classification =
+      detail?.classification ??
+      classifyFile(file, inputs.headOf(file), generated.has(file.path), moves);
     const role: FileRole = testPaths.has(file.path) ? 'test' : classification.role;
     return {
       path: file.path,
@@ -622,7 +640,8 @@ export function groupChanges(inputs: ChangeInputs): Change[] {
       note: extra?.note ?? (classification.reason ? classification.reason : null),
       noteBy: extra?.note ? 'agent' : classification.reason ? 'sessionhub' : null,
       tests: (linksByCode.get(file.path) ?? []).map((link) => toTestLink(root, link)),
-      uncovered: role === 'core' ? uncoveredRanges(file, coverage) : null,
+      uncovered:
+        role === 'core' ? (detail ? detail.uncovered : uncoveredRanges(file, coverage)) : null,
       reviewed: reviewed.has(file.path),
     };
   };

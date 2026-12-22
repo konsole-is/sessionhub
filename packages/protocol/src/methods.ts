@@ -2,6 +2,7 @@ import type { DesignCommand, ProjectFile } from './project-design.ts';
 import type { Config } from './config.ts';
 import type {
   ChangesView,
+  DiffFile,
   FileLocation,
   GitAlert,
   GitView,
@@ -216,7 +217,16 @@ export interface Methods {
    */
   'worktrees.remove': { params: { sessionId: string; path: string }; result: WorktreeRemoval };
   'overview.get': { params: { sessionId: string }; result: Overview };
-  'changes.get': { params: { sessionId: string }; result: ChangesView };
+  /** Omit mode for all patches. Request details if any summary has detailsPending. */
+  'changes.get': {
+    params: { sessionId: string; mode?: 'summary' | 'details' };
+    result: ChangesView;
+  };
+  /** Rejects with outdated if the file no longer matches the summary. */
+  'changes.patch': {
+    params: FileLocation & { sessionId: string; version: string };
+    result: DiffFile;
+  };
   'git.get': { params: { sessionId: string }; result: GitView };
   /** Closes the local discussion by review thread, comment or review id, or "conflict". */
   'git.resolveDiscussion': { params: { key: string; ref: string }; result: null };
@@ -267,7 +277,14 @@ export interface Methods {
     params: { key: string; body: string; expectedBody: string };
     result: null;
   };
-  'files.read': { params: ReadFileParams & { requireUtf8?: boolean }; result: { content: string } };
+  'files.read': {
+    params: ReadFileParams & {
+      requireUtf8?: boolean;
+      /** Pass a regular file's patchVersion to reject a changed source with `outdated`. */
+      version?: string;
+    };
+    result: { content: string };
+  };
   /**
    * Resolves up to 64 paths from a terminal or session folder. Each result names a regular
    * file inside the session's folders, or is null. Results follow the input order.

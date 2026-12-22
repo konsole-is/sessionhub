@@ -103,8 +103,9 @@ describe.skipIf(process.platform === 'darwin')(
 
     it('does not pass the hosted MCP job marker to the next foreground job', async () => {
       const { host, stateFile } = await start();
-      host.write('t', 'printf mcp >| "$__sessionhub_state"; sleep 30\r');
-      await vi.waitFor(() => expect(readFileSync(stateFile, 'utf8')).toBe('mcp'));
+      host.write('t', `printf mcp >| "$__sessionhub_state"; ${agent}\r`);
+      await vi.waitFor(() => expect(host.buffer('t')).toContain('agent runs'), { timeout: 15_000 });
+      expect(readFileSync(stateFile, 'utf8')).toBe('mcp');
       expect(host.runsJob('t')).toBe(true);
       host.write('t', '\x03');
       await becomes(host, false);

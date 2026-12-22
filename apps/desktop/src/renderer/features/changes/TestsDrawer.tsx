@@ -78,7 +78,7 @@ export function TestsDrawer({
           </div>
         );
       })}
-      {workspace.coverageAt !== null && uncovered === null && (
+      {!workspace.detailsPending && workspace.coverageAt !== null && uncovered === null && (
         <p className={styles.muted}>The latest coverage report does not include this file.</p>
       )}
       {workspace.coverageAt !== null && uncovered !== null && (

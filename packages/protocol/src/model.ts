@@ -766,6 +766,10 @@ export type FileStatus = 'added' | 'modified' | 'deleted' | 'renamed';
 export type FileRole = 'core' | 'generated' | 'mechanical' | 'test';
 
 export interface DiffFile {
+  /** A summary has empty hunks. Pass this version to changes.patch to read them. */
+  patchVersion?: string;
+  /** A symlink's patch version does not cover the target that files.read returns. */
+  symlink?: boolean;
   path: string;
   oldPath: string | null;
   status: FileStatus;
@@ -824,6 +828,8 @@ export interface Change {
 }
 
 export interface Workspace {
+  /** Roles, coverage and the landed group may change when the background checks finish. */
+  detailsPending?: boolean;
   /** The session that works in this folder. Comments on it go to that session. */
   sessionId: string;
   root: string;

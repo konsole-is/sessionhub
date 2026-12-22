@@ -1,7 +1,8 @@
-import { createContext, use } from 'react';
-import { useQuery, useQueries, type QueryClient } from '@tanstack/react-query';
+import { createContext, use, useLayoutEffect, useState } from 'react';
+import { useQuery, useQueries, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import {
   RpcError,
+  type DiffFile,
   type LauncherEntry,
   type Project,
   type RequestedReviews,
@@ -31,6 +32,7 @@ export const keys = {
     pin: string | null,
   ) => ['file', sessionId, root, path, side, source, pin] as const,
   allFiles: ['file'] as const,
+  patches: ['patch'] as const,
   restart: ['restart'] as const,
   install: ['install'] as const,
   installChange: ['installChange'] as const,
@@ -89,20 +91,103 @@ export const useWorktrees = (sessionId: string, active: boolean) =>
     refetchInterval: 30_000,
   });
 
-/**
- * With `active` false, the query keeps its data and does not refetch. When `active` turns true,
- * a query that went stale in the meantime refetches.
- */
-/** The query of a session's Changes view, for a read outside a component. */
+/** Terminal links share the file list without starting the background checks. */
 export const changesQuery = (sessionId: string) => ({
   queryKey: keys.changes(sessionId),
   // Terminal links can reuse a list for five seconds between lookups.
   gcTime: 5000,
-  queryFn: () => request('changes.get', { sessionId }).then(changesFromOlderDaemon),
+  queryFn: async () => {
+    const { features } = await bridge().daemonInfo();
+    const params = features.includes('changes-summary')
+      ? { sessionId, mode: 'summary' as const }
+      : { sessionId };
+    return changesFromOlderDaemon(await request('changes.get', params));
+  },
 });
 
-export const useChanges = (sessionId: string, active = true) =>
-  useQuery({ ...changesQuery(sessionId), enabled: active });
+/** Hidden tabs keep their data and refetch stale entries when they become active again. */
+export const useChanges = (sessionId: string, active = true) => {
+  const client = useQueryClient();
+  const summary = useQuery({ ...changesQuery(sessionId), enabled: active });
+  const pending = summary.data?.workspaces.some((workspace) => workspace.detailsPending);
+  // A check that finishes after the next summary belongs to the old list.
+  const generation = client.getQueryState(keys.changes(sessionId))?.dataUpdateCount;
+  const details = useQuery({
+    queryKey: ['changeDetails', sessionId, generation],
+    queryFn: () => request('changes.get', { sessionId, mode: 'details' }),
+    enabled: active && !!pending && !summary.isFetching,
+    gcTime: 0,
+  });
+  return {
+    data: details.data ?? summary.data,
+    summary: summary.data,
+    error: summary.error ?? details.error,
+    isStale: summary.isStale,
+    isFetching: summary.isFetching,
+  };
+};
+
+export function isFileTooLarge(error: Error | null, path: string) {
+  return (
+    error instanceof RpcError &&
+    (error.code === 'too_large' ||
+      (error.code === 'invalid' && error.message === `${path} is too large to show`))
+  );
+}
+
+function isOutdated(error: Error | null) {
+  return error instanceof RpcError && error.code === 'outdated';
+}
+
+export function useChangePatch(
+  sessionId: string,
+  root: string,
+  path: string,
+  summary: DiffFile | undefined,
+  active: boolean,
+  source: Pick<ReturnType<typeof useFile>, 'data' | 'error' | 'isPlaceholderData' | 'isFetching'>,
+  wholeFile: boolean,
+) {
+  const client = useQueryClient();
+  const version = summary?.patchVersion;
+  const { data, error, isFetching } = useQuery<DiffFile>({
+    queryKey: [...keys.patches, sessionId, root, path, version],
+    enabled: active && !!version,
+    gcTime: 0,
+    retry: (count, error) => count < 1 && !isOutdated(error),
+    queryFn: () => request('changes.patch', { sessionId, root, path, version: version! }),
+  });
+  const outdated = isOutdated(error) || isOutdated(source.error);
+  useLayoutEffect(() => {
+    if (version && outdated)
+      void client.invalidateQueries(
+        { queryKey: keys.changes(sessionId) },
+        { cancelRefetch: false },
+      );
+  }, [client, sessionId, version, outdated]);
+  // The line composer lives in its row. Keep that row mounted during an edit.
+  const symlink = !!summary?.symlink;
+  const content = data && !source.isPlaceholderData ? (source.data ?? null) : null;
+  const current = { sessionId, root, path, data, symlink, content };
+  const [last, setLast] = useState(current);
+  const sameFile = last.sessionId === sessionId && last.root === root && last.path === path;
+  const previous = last.symlink && !wholeFile ? null : last.content;
+  const missingSource =
+    source.data === undefined &&
+    previous !== null &&
+    data?.status !== 'deleted' &&
+    (wholeFile || (!symlink && !isFileTooLarge(source.error, path)));
+  if (version && sameFile && last.data && (!data || source.isPlaceholderData || missingSource))
+    return {
+      data: last.data,
+      content: previous,
+      error,
+      isFetching: isFetching || source.isFetching,
+    };
+  if (!sameFile || last.data !== data || last.content !== content || last.symlink !== symlink)
+    setLast(current);
+  return { data, content: symlink && !wholeFile ? null : content, error, isFetching };
+}
 
 export const useTerminals = (sessionId: string) =>
   useQuery({
@@ -120,7 +205,13 @@ export interface FileSource {
   /** False when `read` cannot give the base side. The file view then reads nothing for a deleted file. */
   readsBase: boolean;
   /** Null when the file does not exist on that side. */
-  read: (sessionId: string, root: string, path: string, side: FileSide) => Promise<string | null>;
+  read: (
+    sessionId: string,
+    root: string,
+    path: string,
+    side: FileSide,
+    version?: string,
+  ) => Promise<string | null>;
   /**
    * The commit that a side reads, for a source whose commits move. It is part of the query key,
    * so a new commit reads the file again.
@@ -132,8 +223,10 @@ export interface FileSource {
 export const filesSource: FileSource = {
   name: 'files',
   readsBase: false,
-  read: (sessionId, root, path) =>
-    request('files.read', { sessionId, root, path }).then((result) => result.content),
+  read: (sessionId, root, path, _side, version) =>
+    request('files.read', { sessionId, root, path, ...(version ? { version } : {}) }).then(
+      (result) => result.content,
+    ),
 };
 
 export const FileSourceContext = createContext<FileSource>(filesSource);
@@ -148,12 +241,31 @@ export const useFile = (
   path: string | null,
   active = true,
   side: FileSide = 'head',
+  version?: string,
 ) => {
   const source = use(FileSourceContext);
   return useQuery({
-    queryKey: keys.file(sessionId, root, path ?? '', side, source.name, source.pin?.(side) ?? null),
+    queryKey: keys.file(
+      sessionId,
+      root,
+      path ?? '',
+      side,
+      source.name,
+      version ?? source.pin?.(side) ?? null,
+    ),
     gcTime: 0,
-    queryFn: () => source.read(sessionId, root, path!, side),
+    placeholderData: (previous, query) => {
+      const key = query?.queryKey;
+      return version &&
+        key?.[1] === sessionId &&
+        key[2] === root &&
+        key[3] === path &&
+        key[4] === side &&
+        key[5] === source.name
+        ? previous
+        : undefined;
+    },
+    queryFn: () => source.read(sessionId, root, path!, side, version),
     enabled: path !== null && active,
   });
 };
@@ -256,7 +368,16 @@ export function invalidateTopic(
   }
   void client.invalidateQueries({ queryKey: sessionId ? [topic, sessionId] : [topic] });
   if (topic === 'changes') {
-    void client.invalidateQueries({ queryKey: keys.allFiles });
+    // Successful reads pinned to a summary version reload with that file's next edit.
+    void client.invalidateQueries({
+      queryKey: keys.allFiles,
+      predicate: ({ queryKey, state }) =>
+        queryKey[5] !== filesSource.name || !queryKey[6] || state.status === 'error',
+    });
+    void client.invalidateQueries({
+      queryKey: sessionId ? [...keys.patches, sessionId] : keys.patches,
+      predicate: ({ state }) => state.status === 'error',
+    });
     // The threads, the grouping and the reviewed marks of a review session send `changes`.
     void client.invalidateQueries({ queryKey: sessionId ? keys.review(sessionId) : ['reviews'] });
   }
