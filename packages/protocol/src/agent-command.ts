@@ -188,12 +188,12 @@ function shellWord(line: string, start: number, shell: string) {
 }
 
 /** Arguments of simple Bash commands, without redirects or expansion. Omit heredoc bodies first. */
-export function bashCommands(command: string): string[][] {
-  const commands: string[][] = [];
+export function bashCommands(command: string) {
+  const commands: Array<{ words: string[]; followedByFallback: boolean }> = [];
   let start = 0;
   while (start < command.length) {
     const { words, stop } = shellWords(command, 'bash', undefined, start);
-    if (words.length) commands.push(words);
+    if (words.length) commands.push({ words, followedByFallback: command.startsWith('||', stop) });
     const end = command[stop] === '#' ? command.indexOf('\n', stop) : stop;
     if (end === -1) break;
     start = end + 1;

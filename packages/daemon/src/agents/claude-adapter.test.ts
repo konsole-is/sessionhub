@@ -1320,6 +1320,21 @@ describe('ClaudeAdapter', () => {
       expect(tracked().sort()).toEqual([issue(2), pr]);
     });
 
+    it('keeps a created pull request when its description contains a quoted fallback operator', () => {
+      const { bash, tracked } = session();
+      const pr = 'https://github.com/acme/app/pull/42';
+      bash("git push origin HEAD && gh pr create --title Fix --body 'Handle a || b'", pr);
+      expect(tracked()).toEqual([pr]);
+    });
+
+    it('reads the new issue from an API response with headers', () => {
+      const { bash, tracked } = session();
+      const cmd = 'gh api --include repos/acme/app/issues -f title=Fix';
+      const json = JSON.stringify({ html_url: issue(1), body: issue(2) });
+      bash(cmd, `HTTP/2.0 201 Created\r\nLocation: ${issue(3)}\r\n\r\n${json}`);
+      expect(tracked()).toEqual([issue(1)]);
+    });
+
     it('ignores a pull request printed by a fallback after creation fails', () => {
       const { call, tracked } = session();
       const cmd = 'gh -R acme/app pr create --fill || gh -R acme/app pr view --json url -q .url';

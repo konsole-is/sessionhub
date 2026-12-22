@@ -5,9 +5,16 @@ it('keeps shell separators in arguments and skips comments between commands', ()
   expect(
     bashCommands("echo 'a;b' && gh api \\\n  -f 'title=x | y' # ignore; this\ncd app"),
   ).toEqual([
-    ['echo', 'a;b'],
-    ['gh', 'api', '-f', 'title=x | y'],
-    ['cd', 'app'],
+    { words: ['echo', 'a;b'], followedByFallback: false },
+    { words: ['gh', 'api', '-f', 'title=x | y'], followedByFallback: false },
+    { words: ['cd', 'app'], followedByFallback: false },
+  ]);
+});
+
+it('distinguishes a fallback from a quoted operator', () => {
+  expect(bashCommands("one || two 'x || y'")).toEqual([
+    { words: ['one'], followedByFallback: true },
+    { words: ['two', 'x || y'], followedByFallback: false },
   ]);
 });
 

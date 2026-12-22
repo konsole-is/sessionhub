@@ -41,9 +41,13 @@ function bareLink(text: string, kind: ItemKind): boolean {
 function createdUrlIn(value: unknown, kind: ItemKind, depth = 0): string | null {
   if (depth > 4 || value === null || value === undefined) return null;
   if (typeof value === 'string') {
-    if (bareLink(value.trim(), kind)) return value.trim();
+    const body = value
+      .trim()
+      .replace(/^HTTP\/[\d.]+ 201\b.*?\r?\n\r?\n/s, '')
+      .trim();
+    if (bareLink(body, kind)) return body;
     try {
-      return createdUrlIn(JSON.parse(value), kind, depth + 1);
+      return createdUrlIn(JSON.parse(body), kind, depth + 1);
     } catch {
       return null;
     }
@@ -126,9 +130,11 @@ function shellUrls(command: string, response: unknown, stdout: unknown) {
   const script = command
     .replace(/<<-?[ \t]*['"]?(\w+)['"]?([^\n]*)\n[\s\S]*?^\t*\1[ \t]*$/gm, '$2')
     .replace(/^[ \t]*cat[ \t]*>[^;|&\n]+/gm, '');
-  const actions = bashCommands(script).map(operation);
+  const commands = bashCommands(script);
+  const actions = commands.map(({ words }) => operation(words));
   // A fallback can succeed and print an existing item's URL after creation fails.
-  if (actions.includes(null) && script.includes('||')) return [];
+  if (commands.some(({ followedByFallback }, i) => followedByFallback && actions[i + 1] === null))
+    return [];
   const urls: (string | null)[] = [];
   const text = typeof stdout === 'string' ? stdout : flattenToText(response);
   // gh prints the new URL on its own line.
