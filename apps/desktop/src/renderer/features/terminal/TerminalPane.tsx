@@ -447,11 +447,14 @@ export function TerminalPane({
         attachedEnd = end;
         generation = attachedGeneration;
         shellSize = cols && rows ? { cols, rows } : undefined;
-        // Buffered redraws still target the old PTY size. Fitting early can
-        // clamp a footer redraw onto the prompt when the pane gets shorter.
+        // A hidden pane cannot measure its box. Wrapping at xterm's default
+        // 80x24 can corrupt partial redraws even after the pane becomes visible.
         const first = sizes?.[0] ?? shellSize;
-        if (first) term.resize(first.cols, first.rows);
-        else if (element.clientWidth && element.clientHeight) fit.fit();
+        if (first) {
+          // Buffered redraws still target the old PTY size. Fitting early can
+          // clamp a footer redraw onto the prompt when the pane gets shorter.
+          term.resize(first.cols, first.rows);
+        } else if (element.clientWidth && element.clientHeight) fit.fit();
         let position = 0;
         let resize = 1;
         const page = (data: string, id?: string) => {

@@ -222,6 +222,8 @@ export class Scrollback {
 
   /** Pages and resize offsets share one snapshot, even if the PTY writes during serialization. */
   async pagedReplay(): Promise<{ pages: IterableIterator<string>; sizes?: ReplaySize[] }> {
+    // Only the discarded prefix becomes a screen. Recent output can also
+    // contain shell history and links that a screen alone cannot reproduce.
     const blocks = this.blocks.map((block) => block.data);
     const skip = this.skip;
     const modes = this.cut.prefix();
