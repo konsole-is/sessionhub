@@ -75,3 +75,27 @@ it('refreshes the choices when the agent command changes profiles', async () => 
   await user.type(command, 'CLAUDE_CONFIG_DIR=~/work claude{Enter}');
   expect(await claude.findByRole('option', { name: 'Work' })).toBeInTheDocument();
 });
+
+it.each(['an older daemon', 'a previous list'])(
+  'offers manual entry when a refresh fails after %s',
+  async (previous) => {
+    const { user, expand, models } = setup();
+    if (previous === 'an older daemon')
+      vi.spyOn(window.sessionhub!, 'daemonInfo').mockResolvedValueOnce({
+        app: '1',
+        daemon: '0',
+        features: [],
+      });
+    const first = await expand('claude');
+    if (previous === 'an older daemon') await first.findByText(/Restart the daemon/);
+    else await first.findByRole('option', { name: 'Sonnet' });
+    await user.click(screen.getByRole('button', { name: 'claude' }));
+    models.mockImplementationOnce(() => {
+      throw new Error('CLI missing');
+    });
+    const next = await expand('claude');
+    await next.findByRole('button', { name: 'Retry' });
+    expect(next.queryByRole('option', { name: 'Sonnet' })).toBeNull();
+    expect(next.getByRole('option', { name: 'Custom model…' })).toBeInTheDocument();
+  },
+);

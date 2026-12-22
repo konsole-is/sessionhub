@@ -35,10 +35,11 @@ export function DefaultModel({
     refetchOnWindowFocus: false,
   });
 
-  if (models.data === null)
+  const choices = models.isSuccess ? models.data : [];
+  if (choices === null)
     return <p className={styles.hint}>Restart the daemon to set a default model.</p>;
 
-  const options = [{ value: '', label: 'Use agent default' }, ...(models.data ?? [])];
+  const options = [{ value: '', label: 'Use agent default' }, ...choices];
   if (value && !options.some((choice) => choice.value === value))
     options.push({ value, label: value });
   options.push({ value: CUSTOM, label: 'Custom model…' });
