@@ -66,26 +66,28 @@ async function programs(variable: string, known: Map<number, string>, shells: nu
       own.set(child.pid, child.started);
     }
   }
-  return own;
+  known.clear();
+  for (const [pid, started] of own) known.set(pid, started);
 }
 
 /**
  * Call before closing the terminals, then call the returned function after they exit.
- * A child can clear its environment, so remember descendants while the parents still
- * run. A detached server can lose its parent before Stop but keep the owner variable.
+ * Reuse the same map on retry. A child that cleared its environment loses its parent
+ * when the terminal exits. Detached servers can still carry the owner variable.
  */
 export async function trackSessionPrograms(
   sessionId: string,
   shells: number[],
+  known: Map<number, string>,
 ): Promise<() => Promise<void>> {
   const variable = OWNER + sessionId;
-  let known = await programs(variable, new Map(), shells);
+  await programs(variable, known, shells);
 
   return async () => {
     const start = performance.now();
     const signaled = new Map<number, string>();
     do {
-      known = await programs(variable, known);
+      await programs(variable, known);
       if (!known.size) return;
       const force = performance.now() - start >= GRACE_MS;
       for (const [pid, started] of known) {
@@ -97,7 +99,8 @@ export async function trackSessionPrograms(
             process.kill(pid, force ? 'SIGKILL' : 'SIGTERM');
             signaled.set(pid, started);
           } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+            const code = (error as NodeJS.ErrnoException).code;
+            if (code !== 'ESRCH' && code !== 'EPERM') throw error;
           }
         }
       }

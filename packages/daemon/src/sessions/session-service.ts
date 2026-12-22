@@ -257,6 +257,7 @@ export class SessionService {
   private readonly queues = new Map<string, Promise<unknown>>();
   private readonly archiving = new Set<string>();
   private readonly closing = new Set<string>();
+  private readonly remainingPrograms = new Map<string, Map<number, string>>();
   private readonly stops = new Set<Promise<unknown>>();
   /** The number of children of each session that are starting and not yet stored. */
   private readonly startingChildren = new Map<string, number>();
@@ -474,7 +475,7 @@ export class SessionService {
             await beforeLaunch(this.get(record.id));
           });
         } catch (error) {
-          await this.archive(record.id, 'archive');
+          await this.archiveNow(record.id, 'archive');
           throw error;
         }
       }
@@ -655,12 +656,15 @@ export class SessionService {
     this.closing.add(sessionId);
     try {
       const shells = terminals.map(({ id }) => this.host.pid(id)).filter((pid) => pid !== null);
-      const stopPrograms = await trackSessionPrograms(sessionId, shells);
+      const known = this.remainingPrograms.get(sessionId) ?? new Map<number, string>();
+      this.remainingPrograms.set(sessionId, known);
+      const stopPrograms = await trackSessionPrograms(sessionId, shells, known);
       for (const terminal of terminals) this.host.kill(terminal.id);
       await Promise.all(
         terminals.map((terminal) => this.host.waitForExit(terminal.id, TERMINAL_EXIT_MS)),
       );
       await stopPrograms();
+      this.remainingPrograms.delete(sessionId);
       if (terminals.some((terminal) => this.host.isAlive(terminal.id)))
         throw new RpcError(
           'A terminal is still running. Try stopping the session again.',
@@ -974,8 +978,14 @@ export class SessionService {
         stops.push(
           this.queueStop(id, async () => {
             const current = this.store.getSession(id);
-            if (current?.state !== session.state || current.outside) return false;
-            if (!current.done || current.done.clearedAt !== null) return false;
+            if (!current || current.outside) return false;
+            if (current.state !== session.state && current.state !== 'ended') return false;
+            if (
+              !current.done ||
+              current.done.clearedAt !== null ||
+              current.done.at !== session.done?.at
+            )
+              return false;
             await this.stopNow(id);
             return true;
           }),

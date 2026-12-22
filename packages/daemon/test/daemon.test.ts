@@ -2387,6 +2387,36 @@ describe('daemon over its socket', () => {
     }
   });
 
+  it.skipIf(process.platform === 'win32')(
+    'retries a job whose parent exited during a failed stop',
+    async () => {
+      const { session } = await startSession();
+      const shell = await daemon.sessions.openShell(session.id);
+      daemon.host.write(
+        shell.id,
+        `env -i /bin/sh -c 'trap "" HUP TERM; echo $$ > job.pid; exec sleep 30'\r`,
+      );
+      const file = join(repo, 'job.pid');
+      await waitFor(() => existsSync(file) && readFileSync(file, 'utf8').trim() !== '');
+      const pid = Number(readFileSync(file, 'utf8'));
+      const kill = process.kill.bind(process);
+      const signal = vi.spyOn(process, 'kill').mockImplementation((target, name) => {
+        if (target === pid && name) throw Object.assign(new Error('denied'), { code: 'EPERM' });
+        return kill(target, name);
+      });
+      try {
+        await expect(daemon.sessions.stop(session.id)).rejects.toThrow();
+        expect(daemon.sessions.get(session.id).state).not.toBe('ended');
+        signal.mockRestore();
+        await daemon.sessions.stop(session.id);
+        expect(isAlive(pid)).toBe(false);
+      } finally {
+        signal.mockRestore();
+        if (isAlive(pid)) kill(pid, 'SIGKILL');
+      }
+    },
+  );
+
   it('frees a detached server port on stop and keeps another session in the same folder running', async () => {
     writeFileSync(
       join(repo, 'server.cjs'),
@@ -2766,6 +2796,24 @@ describe('daemon over its socket', () => {
     expect(daemon.host.isAlive(shell.id)).toBe(false);
     expect(daemon.sessions.get(session.id).endedAt).toEqual(expect.any(Number));
     expect(daemon.store.activityOf([session.id], 1)).toMatchObject([{ text: 'Ended' }]);
+  });
+
+  it('clears the same done report when agent exit finishes before Clear runs', async () => {
+    const { session, terminal } = await startSession();
+    const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
+    daemon.store.updateSession(session.id, { state: 'idle', done });
+    const closing = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    vi.spyOn(daemon.host, 'waitForExit').mockImplementationOnce(async () => {
+      closing.resolve();
+      await release.promise;
+    });
+    daemon.host.write(terminal.id, 'quit\rexit\r');
+    await closing.promise;
+    const cleared = daemon.sessions.clearDone([session.id]);
+    release.resolve();
+    expect(await cleared).toBe(1);
+    expect(daemon.sessions.get(session.id).done?.clearedAt).toEqual(expect.any(Number));
   });
 
   it('starts the agent and the shell tabs again when a reopen follows a stop at once', async () => {
@@ -4437,6 +4485,23 @@ describe('daemon over its socket', () => {
     await Promise.all([stop, restarting]);
     expect(daemon.sessions.get(session.id).state).toBe('ended');
     expect(daemon.sessions.agentShellPid(session.id)).toBeNull();
+  });
+
+  it('archives a failed start when shutdown begins during its launch hook', async () => {
+    const starting = Promise.withResolvers<string>();
+    const release = Promise.withResolvers<void>();
+    const start = daemon.sessions.create({ cwd: repo }, 'owner', {
+      beforeLaunch: async ({ id }) => {
+        starting.resolve(id);
+        await release.promise;
+        throw new Error('pin failed');
+      },
+    });
+    const id = await starting.promise;
+    const restarting = restartDaemon();
+    release.resolve();
+    await Promise.all([expect(start).rejects.toThrow('pin failed'), restarting]);
+    expect(daemon.sessions.get(id).state).toBe('archived');
   });
 
   it('keeps a session that the owner stopped in Ended after a restart', async () => {

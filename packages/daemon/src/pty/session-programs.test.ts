@@ -27,7 +27,7 @@ it('remembers Windows descendants across terminal exit and skips reused ids and 
   const platform = process.platform;
   Object.defineProperty(process, 'platform', { value: 'win32' });
   try {
-    const stop = await trackSessionPrograms('own', [101]);
+    const stop = await trackSessionPrograms('own', [101], new Map());
     programs.splice(1, 1);
     programs.find((row) => row.pid === 105)!.started = '20';
     await stop();
