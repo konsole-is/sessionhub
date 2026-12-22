@@ -117,10 +117,7 @@ export async function trackSessionPrograms(
       // A launcher can exit while the scan runs, before it sees the new server.
       if (!current.size) current = await programs(variable, known);
       if (!current.size) return;
-      const starts =
-        process.platform === 'win32'
-          ? null
-          : new Map((await nextScan()).rows.map((row) => [row.pid, row.started]));
+      const starts = process.platform === 'win32' ? null : await programs(variable, known);
       const now = performance.now();
       start ??= now;
       if (forced && now - start >= STOP_MS) break;

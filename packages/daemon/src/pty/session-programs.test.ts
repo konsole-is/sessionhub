@@ -43,6 +43,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.mocked(macProcessVariable).mockReset();
   Object.defineProperty(process, 'platform', { value: platform });
   vi.restoreAllMocks();
 });
@@ -148,6 +149,28 @@ it('skips a Unix pid reused during the environment scan', async () => {
   const stop = await trackSessionPrograms('own', [], new Map());
   await stop();
   expect(signal).not.toHaveBeenCalled();
+});
+
+it('remembers a child first seen while checking the launcher before a signal', async () => {
+  Object.defineProperty(process, 'platform', { value: 'darwin' });
+  const self = { ...daemon, pgid: 1, tpgid: 1 };
+  const parent = { ...launcher, pgid: 2, tpgid: 2 };
+  const worker = { ...parent, pid: 102, ppid: parent.pid, started: '11' };
+  const orphan = { ...worker, ppid: 1 };
+  vi.mocked(macProcessVariable).mockImplementation((pid) =>
+    pid === parent.pid ? 'SESSIONHUB_PROCESS_OWNER=own' : undefined,
+  );
+  vi.spyOn(processList, 'readProcesses')
+    .mockResolvedValueOnce([self, parent])
+    .mockResolvedValueOnce([self, parent])
+    .mockResolvedValueOnce([self, parent, worker])
+    .mockResolvedValueOnce([self, orphan])
+    .mockResolvedValueOnce([self, orphan])
+    .mockResolvedValue([self]);
+  const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
+  const stop = await trackSessionPrograms('own', [], new Map());
+  await stop();
+  expect(signal).toHaveBeenCalledWith(worker.pid, 'SIGTERM');
 });
 
 it('shares a fresh process list across concurrent stops on macOS', async () => {
