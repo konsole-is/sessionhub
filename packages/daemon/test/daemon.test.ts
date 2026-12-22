@@ -2769,9 +2769,11 @@ describe('daemon over its socket', () => {
     },
   );
 
-  it.skipIf(process.platform === 'win32')(
-    'frees a server port before restart when an unmarked shell ignores SIGHUP and the first scan fails',
-    async () => {
+  it
+    .skipIf(process.platform === 'win32')
+    .each(['restart after a failed scan', 'Stop after closing the tab'])(
+    'frees a server port when an unmarked shell ignores SIGHUP during %s',
+    async (action) => {
       writeServerLauncher(true);
       const { session } = await startSession();
       const host = daemon.host;
@@ -2788,12 +2790,17 @@ describe('daemon over its socket', () => {
       const file = join(repo, 'own');
       await waitFor(() => existsSync(file) && !!readFileSync(file, 'utf8'));
       const port = Number(readFileSync(file, 'utf8'));
-      const scan = vi
-        .spyOn(sessionPrograms, 'trackSessionPrograms')
-        .mockRejectedValueOnce(new Error('scan failed'));
+      const scan = vi.spyOn(sessionPrograms, 'trackSessionPrograms');
       try {
-        client.close();
-        await daemon.stop();
+        if (action === 'restart after a failed scan') {
+          scan.mockRejectedValueOnce(new Error('scan failed'));
+          client.close();
+          await daemon.stop();
+        } else {
+          await client.request('terminals.close', { terminalId: shell.id });
+          await client.request('sessions.stop', { sessionId: session.id });
+          expect(daemon.sessions.get(session.id).state).toBe('ended');
+        }
         await expectPortFree(port);
       } finally {
         scan.mockRestore();

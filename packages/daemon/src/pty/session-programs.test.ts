@@ -116,9 +116,14 @@ it('remembers Windows descendants across terminal exit and skips reused ids and 
   expect(programs.map((row) => row.pid)).toEqual([process.pid, 103, 104, 105]);
 });
 
-it.each(['linux', 'darwin'])(
-  'ignores a daemon child that reused the shell PID before the initial scan on %s',
-  async (platform) => {
+it.each([
+  ['linux', 'open'],
+  ['linux', 'closed'],
+  ['darwin', 'open'],
+  ['darwin', 'closed'],
+])(
+  'ignores a daemon child that reused the shell PID before the initial scan on %s with the tab %s',
+  async (platform, tab) => {
     Object.defineProperty(process, 'platform', { value: platform });
     const self = { ...daemon, pgid: 1, tpgid: 1 };
     const shell = { ...launcher, pid: 8000001 };
@@ -133,7 +138,8 @@ it.each(['linux', 'darwin'])(
       .mockResolvedValue([self]);
     const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
     const family = new ProcessFamily();
-    const stop = await trackSessionPrograms('own', [shell], family);
+    if (tab === 'closed') family.closedShells.set(shell.pid, shell.started);
+    const stop = await trackSessionPrograms('own', tab === 'open' ? [shell] : [], family);
     await stop();
     expect(signal).not.toHaveBeenCalled();
     expect(family.known.has(shell.pid)).toBe(false);

@@ -1375,6 +1375,9 @@ export class SessionService {
     const terminal = this.findTerminal(terminalId);
     if (terminal.kind === 'agent')
       throw new RpcError('stop the session to close its agent terminal', 'invalid');
+    // A server can replace the shell and ignore SIGHUP after the tab disappears.
+    const shell = this.host.shellIdentity(terminalId);
+    if (shell) this.family(terminal.sessionId).closedShells.set(shell.pid, shell.started);
     this.host.kill(terminalId);
     this.store.deleteTerminal(terminalId);
     terminalsChanged(this.notifier, this.store, terminal.sessionId);

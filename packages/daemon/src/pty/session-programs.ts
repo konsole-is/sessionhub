@@ -97,6 +97,7 @@ function owner(pid: number): string | undefined {
 
 export class ProcessFamily {
   readonly known = new Map<number, string>();
+  readonly closedShells = new Map<number, string>();
   readonly reapers = new Map<number, string>();
   readonly macParents = new Set<bigint>();
   job?: ReturnType<typeof windowsSessionJob>;
@@ -159,7 +160,8 @@ async function programs(variable: string, family: ProcessFamily, shells: Shell[]
       (parentId && macParents.has(parentId)) ||
       (!windows &&
         ppid === process.pid &&
-        shells.some((shell) => shell.pid === pid && shell.started === started))
+        (family.closedShells.get(pid) === started ||
+          shells.some((shell) => shell.pid === pid && shell.started === started)))
     ) {
       own.set(pid, started);
     } else unmarked.push(row);
