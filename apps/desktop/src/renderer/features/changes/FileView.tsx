@@ -353,7 +353,7 @@ export function FileView({
     viewer ?? workspace.sessionId,
     workspace.root,
     file.path,
-    summary?.patchVersion,
+    summary,
     visible,
     read,
   );
@@ -362,12 +362,12 @@ export function FileView({
   const { error } = read;
   const previousSource = read.data === undefined && patch.content !== null;
   const refreshError = patch.error ?? (previousSource ? error : null);
-  const content =
-    mode === 'file' || !summary?.patchVersion
-      ? (read.data ?? patch.content)
-      : summary.symlink
-        ? null
-        : patch.content;
+  const paired = summary?.patchVersion && !summary.symlink;
+  const content = paired
+    ? patch.content
+    : summary?.symlink && mode === 'diff'
+      ? null
+      : (read.data ?? null);
   const noPreview =
     diff?.binary ||
     (mode === 'file' && isFileTooLarge(error, file.path)) ||
@@ -464,7 +464,7 @@ export function FileView({
       <ErrorText error={review.error} />
       <ErrorText
         error={
-          refreshError && patch.data && (mode === 'diff' || previousSource)
+          refreshError && patch.data && (mode === 'diff' || paired || previousSource)
             ? `Showing the last loaded ${mode}. ${refreshError.message}`
             : (refreshError?.message ?? null)
         }

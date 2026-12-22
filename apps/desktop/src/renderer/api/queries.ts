@@ -143,11 +143,12 @@ export function useChangePatch(
   sessionId: string,
   root: string,
   path: string,
-  version: string | undefined,
+  summary: DiffFile | undefined,
   active: boolean,
   source: Pick<ReturnType<typeof useFile>, 'data' | 'error' | 'isPlaceholderData' | 'isFetching'>,
 ) {
   const client = useQueryClient();
+  const version = summary?.patchVersion;
   const { data, error, isFetching } = useQuery<DiffFile>({
     queryKey: [...keys.patches, sessionId, root, path, version],
     enabled: active && !!version,
@@ -164,10 +165,12 @@ export function useChangePatch(
       );
   }, [client, sessionId, version, outdated]);
   // The line composer lives in its row. Keep that row mounted during an edit.
-  const content = data && !source.isPlaceholderData ? (source.data ?? null) : null;
+  const content =
+    data && !summary?.symlink && !source.isPlaceholderData ? (source.data ?? null) : null;
   const [last, setLast] = useState({ sessionId, root, path, data, content });
   const sameFile = last.sessionId === sessionId && last.root === root && last.path === path;
   const missingSource =
+    !summary?.symlink &&
     source.data === undefined &&
     last.content !== null &&
     data?.status !== 'deleted' &&

@@ -455,6 +455,7 @@ export interface ChangedPath {
   status: DiffFile['status'];
   /** The modes and object IDs on both sides. Git uses zero for an unstaged edit. */
   raw: string;
+  unstagedGitlink?: boolean;
 }
 
 /** All tracked edits against the base. Restricting the paths here would lose rename sources. */
@@ -474,7 +475,9 @@ export async function changedPaths(
     const path = fields[i++]!;
     const status =
       kind === 'R' ? 'renamed' : kind === 'D' ? 'deleted' : kind === 'A' ? 'added' : 'modified';
-    files.push({ path, oldPath, status, raw });
+    const file: ChangedPath = { path, oldPath, status, raw };
+    if (/^:\d{6} 160000 [0-9a-f]+ 0+ /.test(raw)) file.unstagedGitlink = true;
+    files.push(file);
   }
   return files;
 }
@@ -996,8 +999,8 @@ async function treeEntries(
 }
 
 /**
- * Files with the same mode and content on `ref`, or absent there for deletions. Empty when
- * git cannot read `ref`. With `since`, a state in later first-parent history also counts,
+ * Files matching `ref` in mode and content, or absent for deletions. An unreadable target
+ * gives an empty set unless `requireTarget`. With `since`, later first-parent states count,
  * including partial text matches for committed edits with the same path and mode.
  * For a clean checkout, `committed` reads modes and object IDs from HEAD, including gitlinks.
  * When comparing work after a squash merge, pass the merged PR head as `afterSquash`.
@@ -1012,7 +1015,8 @@ export async function filesOnRef(
   {
     committed = false,
     afterSquash = null,
-  }: { committed?: boolean; afterSquash?: string | null } = {},
+    requireTarget = false,
+  }: { committed?: boolean; afterSquash?: string | null; requireTarget?: boolean } = {},
 ): Promise<Set<string>> {
   const landed = new Set<string>();
   if (files.length === 0) return landed;
@@ -1035,7 +1039,10 @@ export async function filesOnRef(
     ref,
     paths,
     mirror ? mirrorEnv(mirror) : undefined,
-  ).catch(() => null);
+  ).catch((error) => {
+    if (requireTarget) throw error;
+    return null;
+  });
   if (!target) return landed;
   const { hashes: onRef, modes: modeOnRef } = target;
   const { hashes: working, modes: modeHere } = committed

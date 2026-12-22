@@ -847,6 +847,57 @@ describe('on-demand patches', () => {
     expect(screen.queryByText(/Comments on lines that the diff does not show/)).toBeNull();
   });
 
+  it('shows a dangling symlink patch when it replaces an open regular file', async () => {
+    let link = false;
+    const replacement = changedLine(1);
+    replacement.lines = [{ kind: 'add', text: 'missing-target', newNo: 1, oldNo: null }];
+    installBridge({
+      'changes.get': () => {
+        const list = listed(link ? 'link' : 'regular');
+        if (link) list.workspaces[0]!.diff[0]!.symlink = true;
+        return list;
+      },
+      'changes.patch': () => (link ? diffFile({ hunks: [replacement] }) : diffFile()),
+      'files.read': () => {
+        if (link) throw new RpcError('Missing target', 'not_found');
+        return { content: fileContent };
+      },
+    });
+    const { client } = renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+    await screen.findByRole('button', { name: /12 unchanged lines/ });
+    link = true;
+    await act(() => client.invalidateQueries({ queryKey: keys.changes('s1') }));
+    await waitFor(() => expect(screen.getByRole('article')).toHaveTextContent('missing-target'));
+    expect(screen.queryByRole('button', { name: 'Select line 5' })).toBeNull();
+    expect(screen.queryByText(/Showing the last loaded/)).toBeNull();
+  });
+
+  it('keeps a Whole file draft when a shorter source arrives before a failed patch', async () => {
+    let edited = false;
+    const pending = Promise.withResolvers<ReturnType<typeof diffFile>>();
+    installBridge({
+      'changes.get': () => listed(edited ? 'short' : 'original'),
+      'changes.patch': () => (edited ? pending.promise : diffFile()),
+      'files.read': () => ({ content: edited ? 'short' : fileContent }),
+    });
+    const { client } = renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+    client.setQueryDefaults(keys.patches, { retryDelay: 0 });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Whole file' }));
+    await user.click(await screen.findByRole('button', { name: 'Select line 12' }));
+    const draft = () => screen.queryByRole('textbox', { name: /on line 12/ });
+    await user.type(draft()!, 'Keep this draft');
+    edited = true;
+    await act(() => client.invalidateQueries({ queryKey: keys.changes('s1') }));
+    const key = keys.file('s1', '/work/widgets-api', 'retry.go', 'head', 'files', 'short');
+    await waitFor(() => expect(client.getQueryData(key)).toBe('short'));
+    await screen.findByText(/Loading diff/);
+    expect(draft()).toHaveValue('Keep this draft');
+    await act(async () => pending.reject(new Error('Cannot refresh patch')));
+    expect(await screen.findByText(/Cannot refresh patch/)).toHaveTextContent('last loaded file');
+    expect(draft()).toHaveValue('Keep this draft');
+  });
+
   it('refreshes the whole file when the target of an unchanged symlink changes', async () => {
     const list = listed();
     list.workspaces[0]!.diff[0]!.symlink = true;

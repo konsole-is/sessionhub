@@ -94,6 +94,7 @@ interface Cached {
 interface Entry extends ChangedPath {
   version: string;
   state: ReturnType<typeof stamp>;
+  gitlinkHead: string | null;
   generated: boolean;
   cached?: Cached;
 }
@@ -112,6 +113,10 @@ function stamp(full: string) {
   } catch {
     return null;
   }
+}
+
+function gitlinkHead(root: string, path: string) {
+  return tryGit(root, ['--git-dir', join(root, path, '.git'), 'rev-parse', '--verify', 'HEAD']);
 }
 
 function sourceVersion(root: string, path: string, state: Entry['state']) {
@@ -174,7 +179,24 @@ async function trackedPatches(root: string, commit: string, paths: string[]) {
   const { text, tooLarge } = await diffText(root, commit, paths);
   const files = parseDiff(text);
   for (const index of tooLarge) files[index]!.tooLarge = true;
-  return new Map(files.map((file) => [file.path, file]));
+  const patches = new Map<string, DiffFile>();
+  for (const file of files) {
+    const removed = patches.get(file.path);
+    if (removed?.status === 'deleted' && file.status === 'added') {
+      file.status = 'modified';
+      file.binary ||= removed.binary;
+      if (removed.tooLarge || file.tooLarge || file.binary) {
+        if (removed.tooLarge) file.tooLarge = true;
+        file.additions = 0;
+        file.hunks = [];
+      } else {
+        file.deletions = removed.deletions;
+        file.hunks = [...removed.hunks, ...file.hunks];
+      }
+    }
+    patches.set(file.path, file);
+  }
+  return patches;
 }
 
 function outdated() {
@@ -271,20 +293,25 @@ export class FileSummaries {
       root,
       edits.map((file) => file.path),
     );
-    return edits.map((edit): Entry => {
+    const entries: Entry[] = [];
+    for (const edit of edits) {
       const attrs = attributes.get(edit.path);
       const generated = attrs?.get('linguist-generated');
       const state = stamp(join(root, edit.path));
+      const head = edit.unstagedGitlink ? await gitlinkHead(root, edit.path) : null;
       const version =
-        sourceVersion(root, edit.path, state) + fingerprint(base.commit, edit, [...(attrs ?? [])]);
-      return {
+        sourceVersion(root, edit.path, state) +
+        fingerprint(base.commit, edit, [...(attrs ?? [])], head);
+      entries.push({
         ...edit,
         version,
         state,
+        gitlinkHead: head,
         generated: generated === 'true' || generated === 'set',
         cached: this.cache.get(version),
-      };
-    });
+      });
+    }
+    return entries;
   }
 
   /** Only a path Git currently lists for this folder can be read, even after cache eviction. */
@@ -302,6 +329,11 @@ export class FileSummaries {
       if (content !== undefined) result = untrackedFileDiff(path, content);
     }
     if (!result || result.oldPath !== file.oldPath || stamp(full)?.id !== file.state?.id)
+      throw outdated();
+    if (
+      file.unstagedGitlink &&
+      (!file.gitlinkHead || file.gitlinkHead !== (await gitlinkHead(root, path)))
+    )
       throw outdated();
     return result;
   }
@@ -370,8 +402,12 @@ export class FileSummaries {
     if (request.mode === 'details' && pending.length) {
       const { coverage } = request;
       const onRef = tip
-        ? await filesOnRef(root, tip, pending, base.mirror, base.commit).catch(() => null)
-        : new Set<string>();
+        ? await filesOnRef(root, tip, pending, base.mirror, base.commit, {
+            requireTarget: true,
+          }).catch(() => null)
+        : base.tip
+          ? null
+          : new Set<string>();
       for (const batch of batches(pending)) {
         const { patches, imports, moved } = await inspectBatch(root, base, files, batch, coverage);
         for (const file of batch) {

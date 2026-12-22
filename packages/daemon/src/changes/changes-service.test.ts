@@ -1,5 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -678,6 +685,99 @@ describe('loading a Changes list before opening a file', () => {
     expect(read).toHaveBeenCalledTimes(1);
     expect(replaced.changes[0]!.files[0]!.uncovered).toBeNull();
     expect((await view('details')).changes[0]!.files[0]!.uncovered).toEqual([]);
+  });
+
+  it.each(['file', 'symlink'])(
+    'keeps both sides when replacing a tracked %s with the other type',
+    async (before) => {
+      const { dir, git } = repo();
+      const path = 'base.txt';
+      const full = join(dir, path);
+      git('config', 'core.symlinks', 'true');
+      if (before === 'symlink') {
+        unlinkSync(full);
+        symlinkSync('old-target', full);
+        git('add', path);
+        git('commit', '-qm', 'track link');
+      }
+      unlinkSync(full);
+      if (before === 'file') symlinkSync('new-target', full);
+      else writeFileSync(full, 'new\n');
+      const { changes, session } = service(dir);
+      const [file] = (await changes.view(session, 'summary')).workspaces[0]!.diff;
+      expect(file).toMatchObject({ status: 'modified', additions: 1, deletions: 1 });
+      const patch = await changes.patch(session, dir, path, file!.patchVersion!);
+      expect(patch.hunks.flatMap((hunk) => hunk.lines)).toEqual([
+        { kind: 'del', oldNo: 1, newNo: null, text: before === 'file' ? 'base' : 'old-target' },
+        { kind: 'add', oldNo: null, newNo: 1, text: before === 'file' ? 'new-target' : 'new' },
+      ]);
+      expect(patch).toMatchObject({ status: 'modified', additions: 1, deletions: 1 });
+    },
+  );
+
+  it('updates the patch version when an unstaged submodule changes commits', async () => {
+    const { dir, git } = repo();
+    const sub = repo();
+    git('-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', sub.dir, 'sub');
+    git('commit', '-qm', 'track submodule');
+    const { changes, session } = service(dir);
+    const advance = async (text: string) => {
+      writeFileSync(join(dir, 'sub', 'base.txt'), text);
+      git(
+        '-C',
+        'sub',
+        '-c',
+        'user.name=Test',
+        '-c',
+        'user.email=test@example.com',
+        'commit',
+        '-qam',
+        text,
+      );
+      const [file] = (await changes.view(session, 'summary')).workspaces[0]!.diff;
+      return file!.patchVersion!;
+    };
+    const first = await advance('first');
+    const second = await advance('second');
+    expect(second).not.toBe(first);
+    await expect(changes.patch(session, dir, 'sub', first)).rejects.toMatchObject({
+      code: 'outdated',
+    });
+    await expect(changes.readFile(session, dir, 'sub', false, second)).rejects.toMatchObject({
+      code: 'not_found',
+    });
+    const patch = await changes.patch(session, dir, 'sub', second);
+    expect(patch.hunks[0]!.lines.at(-1)!.text).toBe(
+      'Subproject commit ' + git('-C', 'sub', 'rev-parse', 'HEAD'),
+    );
+  });
+
+  it('retries the landed check after a failed target tree read with no further edits', async () => {
+    const { dir, git } = repo();
+    git('branch', 'feature');
+    writeFileSync(join(dir, 'base.txt'), 'landed\n');
+    git('commit', '-qam', 'land on main');
+    const tip = git('rev-parse', 'HEAD');
+    git('switch', '-q', 'feature');
+    writeFileSync(join(dir, 'base.txt'), 'landed\n');
+    const { changes, session } = service(dir);
+    const view = async (mode: 'summary' | 'details') =>
+      (await changes.view(session, mode)).workspaces[0]!;
+    const spawn = processes.spawnTree;
+    const failure = vi
+      .spyOn(processes, 'spawnTree')
+      .mockImplementation((command, args, options) => {
+        if (args.includes('ls-tree') && args.includes(tip)) throw new Error('target unavailable');
+        return spawn(command, args, options);
+      });
+    try {
+      expect((await view('details')).changes[0]!.kind).toBe('unexplained');
+    } finally {
+      failure.mockRestore();
+    }
+    expect((await view('summary')).detailsPending).toBe(true);
+    expect((await view('details')).changes[0]!.kind).toBe('landed');
+    expect((await view('summary')).changes[0]!.kind).toBe('landed');
   });
 
   it('identifies symlinks whose patch stays the same when the preview content changes', async () => {
