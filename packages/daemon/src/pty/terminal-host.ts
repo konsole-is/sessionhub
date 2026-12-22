@@ -21,7 +21,7 @@ import { Scrollback } from './scrollback.ts';
 import { linuxProcess } from './background-commands.ts';
 import { currentStart, type ProcessFamily } from './session-programs.ts';
 import type { TerminalReplays } from './terminal-replays.ts';
-import { readShellState, removeShellState } from './shell-state.ts';
+import { allowShellStartup, readShellState, removeShellState } from './shell-state.ts';
 import { makeSpawnHelperExecutable } from './spawn-helper.ts';
 
 export interface SpawnOptions {
@@ -171,18 +171,8 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
       }, GROUPS_REFRESH_MS);
       this.groupsTimer.unref();
     }
-    // ConPTY reports the shell PID asynchronously, before the first prompt.
-    let attach = windows ? options.family : undefined;
     child.onData((data) => {
       if (this.running.get(options.id) !== entry) return;
-      if (attach && child.pid) {
-        try {
-          attach.attachWindowsShell(child.pid, `SESSIONHUB_TERMINAL=${mark}`);
-        } catch (error) {
-          process.stderr.write(`could not track the terminal: ${(error as Error).message}\n`);
-        }
-        attach = undefined;
-      }
       const start = entry.scrollback.end;
       entry.scrollback.append(data);
       this.emit('data', options.id, data, start, entry.generation);
@@ -203,7 +193,28 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     };
     let monitor: NodeJS.Timeout | undefined;
     let draining = false;
-    if (supervised && started) {
+    if (windows && options.family && entry.stateFile) {
+      const { stateFile } = entry;
+      const { family } = options;
+      monitor = setInterval(() => {
+        if (this.running.get(options.id) !== entry || closed.has(child)) {
+          clearInterval(monitor);
+          return;
+        }
+        try {
+          if (
+            allowShellStartup(stateFile, mark, (pid) =>
+              family.attachWindowsShell(pid, `SESSIONHUB_TERMINAL=${mark}`),
+            )
+          )
+            clearInterval(monitor);
+        } catch (error) {
+          clearInterval(monitor);
+          process.stderr.write(`could not track the terminal: ${(error as Error).message}\n`);
+        }
+      }, 25);
+      monitor.unref();
+    } else if (supervised && started) {
       const reapers = options.family!.reapers;
       reapers.set(child.pid, started);
       // node-pty reports the subreaper's exit. The shell can finish much earlier.

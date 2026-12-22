@@ -12,6 +12,35 @@ export interface ShellStateFiles {
 
 const inBash = (path: string) => shellQuote(path.replaceAll('\\', '/'));
 
+// A profile can launch a detached server before ConPTY delivers the first output.
+const waitForJob = (stateFile: string) => `__sessionhub_state=${inBash(stateFile)}
+printf '%s:%s' "$(< /proc/$$/winpid)" "$SESSIONHUB_TERMINAL" >| "$__sessionhub_state" || exit 1
+__sessionhub_deadline=$((SECONDS + 20))
+while [[ $(< "$__sessionhub_state") != "tracked:$SESSIONHUB_TERMINAL" ]]; do
+  if (( SECONDS >= __sessionhub_deadline )); then
+    echo 'sessionhub could not track this shell. Try opening the terminal again.' >&2
+    exit 1
+  fi
+  /usr/bin/sleep 0.05
+done
+unset __sessionhub_deadline __sessionhub_state
+`;
+
+/** Release only the shell that reported its Windows PID for this terminal launch. */
+export function allowShellStartup(file: string, mark: string, attach: (pid: number) => boolean) {
+  let request: string;
+  try {
+    request = readFileSync(file, 'utf8');
+  } catch {
+    return false;
+  }
+  const [id, token] = request.split(':');
+  const pid = Number(id);
+  if (token !== mark || !Number.isSafeInteger(pid) || pid <= 1 || !attach(pid)) return false;
+  writeFileSync(file, `tracked:${mark}`);
+  return true;
+}
+
 /**
  * The start file of a bash that reports its state. Windows does not tell which program of a
  * terminal runs in the foreground, so bash does: PS0 expands before each command, and
@@ -33,15 +62,20 @@ PS0='$(printf busy >| "$__sessionhub_state")'"\${PS0-}"
 PROMPT_COMMAND="__sessionhub_idle\${PROMPT_COMMAND:+; $PROMPT_COMMAND}"
 `;
 
-/** Makes the files of the terminal `terminalId` in the folder `dir`, which only the owner can open. */
-export function shellStateFiles(dir: string, terminalId: string): ShellStateFiles {
+/** Makes private shell files. With `trackJob`, Bash waits for allowShellStartup before loading profiles. */
+export function shellStateFiles(
+  dir: string,
+  terminalId: string,
+  trackJob = false,
+): ShellStateFiles {
   makePrivateDir(dir);
   const files = {
     rcFile: join(dir, `${terminalId}.bashrc`),
     stateFile: join(dir, `${terminalId}.state`),
   };
   rmSync(files.stateFile, { force: true });
-  writeFileSync(files.rcFile, rcText(files.stateFile), { mode: 0o600 });
+  const startup = trackJob ? waitForJob(files.stateFile) : '';
+  writeFileSync(files.rcFile, startup + rcText(files.stateFile), { mode: 0o600 });
   return files;
 }
 

@@ -219,11 +219,24 @@ it('tracks both Git Bash processes at launch without attaching another terminal'
   const family = new ProcessFamily();
   const add = vi.fn(() => true);
   family.job = { add, includes: () => false, remain: () => false, close: vi.fn() };
-  family.attachWindowsShell(101, 'SESSIONHUB_TERMINAL=t');
+  expect(family.attachWindowsShell(107, 'SESSIONHUB_TERMINAL=t')).toBe(true);
   expect(add.mock.calls).toEqual([
     [101, '10'],
     [107, '11'],
   ]);
+});
+
+it('keeps startup blocked when only the Git Bash launcher joins the job', () => {
+  programs.push({ pid: 107, ppid: 101, started: '11' });
+  const family = new ProcessFamily();
+  family.job = {
+    add: (pid) => pid === 101,
+    includes: () => false,
+    remain: () => false,
+    close: vi.fn(),
+  };
+  expect(family.attachWindowsShell(107, 'SESSIONHUB_TERMINAL=t')).toBe(false);
+  expect(family.attachWindowsShell(101, 'SESSIONHUB_TERMINAL=other')).toBe(false);
 });
 
 it('keeps waiting when a Windows job still has a process missing from both scans', async () => {

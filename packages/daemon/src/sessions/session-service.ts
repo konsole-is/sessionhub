@@ -2331,7 +2331,7 @@ export class SessionService {
   private shellCommand(terminalId: string): Pick<SpawnOptions, 'shell' | 'args' | 'stateFile'> {
     if (process.platform !== 'win32') return { shell: this.ownShell(), args: ['-i'] };
     const shell = findGitBash(this.env);
-    const { rcFile, stateFile } = shellStateFiles(this.shellStateDir, terminalId);
+    const { rcFile, stateFile } = shellStateFiles(this.shellStateDir, terminalId, true);
     return { shell, args: ['--rcfile', rcFile.replaceAll('\\', '/'), '-i'], stateFile };
   }
 

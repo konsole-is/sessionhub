@@ -124,15 +124,18 @@ export class ProcessFamily {
     this.job?.close();
   }
 
-  attachWindowsShell(pid: number, variable: string) {
-    if (!this.job) return;
-    // Git's bin/bash.exe can start usr/bin/bash.exe before ConPTY reports its PID.
+  /** True when the Bash reading the startup file has joined this session's job. */
+  attachWindowsShell(pid: number, variable: string): boolean {
+    if (!this.job) return false;
+    let attached = false;
+    // Git's bin/bash.exe launches usr/bin/bash.exe. Adding only the launcher is too late.
     for (const row of windowsProcesses()) {
       if (row.pid !== pid && !/^bash$/i.test(row.name)) continue;
       const started = windowsProcessStart(row.pid);
       if (!started || !windowsProcessEnvironment(row.pid)?.includes(variable)) continue;
-      this.job.add(row.pid, started);
+      if (this.job.add(row.pid, started) && row.pid === pid) attached = true;
     }
+    return attached;
   }
 }
 

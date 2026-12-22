@@ -2736,6 +2736,39 @@ describe('daemon over its socket', () => {
     });
   }
 
+  it.runIf(process.platform === 'win32')(
+    'frees a detached server port opened by a Windows shell profile before its first prompt',
+    async () => {
+      const { session } = await startSession();
+      writeServerLauncher(true);
+      writeFileSync(
+        join(home, '.bash_profile'),
+        'node launch.cjs startup && echo done > launched\n',
+      );
+      const attach = vi
+        .spyOn(sessionPrograms.ProcessFamily.prototype, 'attachWindowsShell')
+        .mockReturnValue(false);
+      try {
+        await daemon.sessions.openShell(session.id);
+        await waitFor(() => attach.mock.calls.length >= 2);
+        expect(existsSync(join(repo, 'launched'))).toBe(false);
+      } finally {
+        attach.mockRestore();
+      }
+      const portFile = join(repo, 'startup');
+      await waitFor(
+        () =>
+          existsSync(join(repo, 'launched')) &&
+          existsSync(portFile) &&
+          !!readFileSync(portFile, 'utf8'),
+      );
+      const port = Number(readFileSync(portFile, 'utf8'));
+      await client.request('sessions.stop', { sessionId: session.id });
+      expect(daemon.sessions.get(session.id).state).toBe('ended');
+      await expectPortFree(port);
+    },
+  );
+
   it.each(['normal', 'failed initial scan', 'failed cleanup scan'])(
     'frees a detached server port before daemon restart (%s)',
     async (scanResult) => {
