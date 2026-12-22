@@ -1000,6 +1000,12 @@ describe('daemon over its socket', () => {
     try {
       const answer = await client.request('hooks.event', hookEvent('Stop', {}, env));
       expect(answer).toBeNull();
+      expect(daemon.sessions.get(session.id).done?.summary).toBe('Done.');
+      await client.request('mcp.call', {
+        caller,
+        tool: 'add_artifact',
+        args: { kind: 'pr', title: 'PR', url: 'https://github.com/acme/widgets/pull/9' },
+      });
     } finally {
       release.resolve();
       await stop;
@@ -2328,7 +2334,12 @@ describe('daemon over its socket', () => {
   });
 
   it('keeps the session open until the last terminal finishes closing', async () => {
+    await setConfig({
+      defaultAgent: 'claude',
+      agents: { claude: { command: fakeAgentCommand, resume: null } },
+    });
     const { session } = await startSession();
+    daemon.store.updateSession(session.id, { agentSessionId: 'claude-id', state: 'idle' });
     const shell = await daemon.sessions.openShell(session.id);
     const wait = daemon.host.waitForExit.bind(daemon.host);
     let release!: () => void;
@@ -2345,6 +2356,7 @@ describe('daemon over its socket', () => {
     try {
       await waitFor(() => closing && daemon.sessions.agentShellPid(session.id) === null);
       await client.request('hooks.event', hookEvent('SessionEnd', {}, { sessionEnv: session.id }));
+      await client.request('hooks.event', hookEvent('SessionEnd', { session_id: 'claude-id' }));
       expect(daemon.sessions.get(session.id).state).not.toBe('ended');
       await expect(daemon.sessions.openShell(session.id)).rejects.toMatchObject({
         code: 'invalid',
@@ -4373,6 +4385,25 @@ describe('daemon over its socket', () => {
       needsReopen: false,
     });
     expect(await daemon.sessions.reopenAll()).toBe(0);
+  });
+
+  it('finishes an accepted stop before the daemon restarts', async () => {
+    const { session } = await startSession();
+    const closing = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const wait = daemon.host.waitForExit.bind(daemon.host);
+    vi.spyOn(daemon.host, 'waitForExit').mockImplementation(async (id, timeout) => {
+      await wait(id, timeout);
+      closing.resolve();
+      await release.promise;
+    });
+    const stop = daemon.sessions.stop(session.id);
+    await closing.promise;
+    const restarting = restartDaemon();
+    setTimeout(release.resolve, 100);
+    await Promise.all([stop, restarting]);
+    expect(daemon.sessions.get(session.id).state).toBe('ended');
+    expect(daemon.sessions.agentShellPid(session.id)).toBeNull();
   });
 
   it('keeps a session that the owner stopped in Ended after a restart', async () => {

@@ -135,6 +135,7 @@ export interface ClaudeAdapterOptions {
   notifier: Notifier;
   savedCopiesDir: string;
   isCodex?: (agent: string) => boolean;
+  isStopping?: (sessionId: string) => boolean;
   /** SessionService.agentProcessRunning. */
   agentProcessRunning: (sessionId: string) => boolean;
   /** SessionService.agentShellPid. */
@@ -247,6 +248,7 @@ export class ClaudeAdapter {
   private turnUpdated = false;
   private recovering = false;
   private readonly isCodex: (agent: string) => boolean;
+  private readonly isStopping: (sessionId: string) => boolean;
   private readonly codexTurns = new Map<string, string>();
   private readonly pendingTools = new Map<string, Map<string | null, PendingTool>>();
   /** The last Codex turn of each session that asked for a permission, and who answers it. */
@@ -264,6 +266,7 @@ export class ClaudeAdapter {
 
   constructor(options: ClaudeAdapterOptions) {
     this.isCodex = options.isCodex ?? ((agent) => agent === 'codex');
+    this.isStopping = options.isStopping ?? (() => false);
     this.store = options.store;
     this.notifier = options.notifier;
     this.savedCopiesDir = options.savedCopiesDir;
@@ -291,7 +294,8 @@ export class ClaudeAdapter {
     if (payload.session_id !== undefined && !AGENT_SESSION_ID.test(payload.session_id))
       delete payload.session_id;
     const session = this.resolveSession(event, payload);
-    if (!session) return null;
+    // The shutdown hook can arrive while Stop still waits for the other terminals.
+    if (!session || this.isStopping(session.id)) return null;
     if (
       !session.outside &&
       !session.hooksSeen &&

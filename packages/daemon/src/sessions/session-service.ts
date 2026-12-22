@@ -257,6 +257,7 @@ export class SessionService {
   private readonly queues = new Map<string, Promise<unknown>>();
   private readonly archiving = new Set<string>();
   private readonly closing = new Set<string>();
+  private readonly stops = new Set<Promise<unknown>>();
   /** The number of children of each session that are starting and not yet stored. */
   private readonly startingChildren = new Map<string, number>();
   /** The starts that have not launched their agent, failed or given up yet. */
@@ -625,7 +626,23 @@ export class SessionService {
    * session finished.
    */
   stop(sessionId: string): Promise<void> {
-    return this.inTurn(sessionId, () => this.stopNow(sessionId));
+    return this.queueStop(sessionId, () => this.stopNow(sessionId));
+  }
+
+  private async queueStop<T>(sessionId: string, work: () => Promise<T>): Promise<T> {
+    if (this.stopping) throw new RpcError('sessionhub is stopping', 'unavailable');
+    const stop = this.inTurn(sessionId, work);
+    this.stops.add(stop);
+    try {
+      return await stop;
+    } finally {
+      this.stops.delete(stop);
+    }
+  }
+
+  /** After beginStop, wait for accepted stops before closing the terminals and the store. */
+  async settleStops(): Promise<void> {
+    await Promise.allSettled(this.stops);
   }
 
   private async stopNow(sessionId: string, reason: 'Stopped' | 'Ended' = 'Stopped'): Promise<void> {
@@ -658,7 +675,7 @@ export class SessionService {
       this.store.addActivity(sessionId, reason, 'done');
     }
     // A stop moves a done session from the Done group to Ended, and keeps its report.
-    const { done } = this.get(sessionId);
+    const { done } = session;
     if (reason === 'Stopped' && done && done.clearedAt === null && session.state !== 'archived')
       this.store.updateSession(sessionId, { done: { ...done, clearedAt: Date.now() } });
     this.notifier.changed('sessions');
@@ -687,7 +704,7 @@ export class SessionService {
     try {
       results = await Promise.allSettled(
         ids.map((id) =>
-          this.inTurn(id, async () => {
+          this.queueStop(id, async () => {
             const before = this.get(id).state;
             if (running === 'keep' && id !== sessionId && before !== 'ended') return;
             if (!this.archiving.has(id)) marked.push(id);
@@ -947,7 +964,7 @@ export class SessionService {
         // The check runs again in the turn, because work queued before it can make the
         // session work again. sessionhub cannot stop a session that started outside it.
         stops.push(
-          this.inTurn(id, async () => {
+          this.queueStop(id, async () => {
             const current = this.store.getSession(id);
             if (current?.state !== session.state || current.outside) return false;
             if (!current.done || current.done.clearedAt !== null) return false;
@@ -981,7 +998,7 @@ export class SessionService {
     try {
       results = await Promise.allSettled(
         ids.map((id) =>
-          this.inTurn(id, async () => {
+          this.queueStop(id, async () => {
             if (this.store.getSession(id)?.state !== 'ended') return;
             await this.stopNow(id);
             this.store.updateSession(id, { state: 'archived', needsReopen: false });
@@ -2242,7 +2259,7 @@ export class SessionService {
         !this.closing.has(session.id) &&
         session.state !== 'archived'
       ) {
-        void this.inTurn(session.id, async () => {
+        void this.queueStop(session.id, async () => {
           // A reopen can replace the agent while its old terminal closes.
           if (this.stopping || this.agentTerminal(session.id)?.id !== terminalId) return;
           await this.stopNow(session.id, 'Ended');

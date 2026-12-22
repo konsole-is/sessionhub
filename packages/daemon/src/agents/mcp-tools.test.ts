@@ -1826,6 +1826,24 @@ describe('end_turn done', () => {
     expect(store.getSession('a')!.done).toBeNull();
   });
 
+  it('keeps the original report when a check finishes while terminals are closing', async () => {
+    const { store, sessions, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: repo() }));
+    await tools.call(caller, 'end_turn', report);
+    const earlier = store.getSession('a')!.done;
+    const check = tools.call(caller, 'end_turn', { ...report, summary: 'Later.' });
+    vi.spyOn(sessions, 'isStopping').mockReturnValue(true);
+    await expect(check).rejects.toThrow('the session stopped while the check ran');
+    await expect(tools.call(caller, 'end_turn', { waiting_for: 'nothing' })).rejects.toThrow(
+      'the session has stopped',
+    );
+    await tools.call(caller, 'report_status', {
+      summary: 'Working.',
+      phases: [{ title: 'More work', state: 'next' }],
+    });
+    expect(store.getSession('a')!.done).toEqual(earlier);
+  });
+
   it('keeps an earlier report when the session stops during a later check', async () => {
     const { store, tools } = setup();
     store.insertSession(sessionRecord({ id: 'a', cwd: repo() }));

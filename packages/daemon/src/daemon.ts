@@ -309,6 +309,7 @@ export class Daemon {
       notifier: this.notifier,
       savedCopiesDir: this.paths.savedCopies,
       agentProcessRunning: (id) => this.sessions.agentProcessRunning(id),
+      isStopping: (id) => this.sessions.isStopping(id),
       isCodex: (agent) => this.sessions.isCodex(agent),
       agentShellPid: (id) => this.sessions.agentShellPid(id),
       inboxOf: (session, event, hook) => {
@@ -441,6 +442,7 @@ export class Daemon {
         // A reopen that runs on would start a terminal after killAll.
         await this.resuming;
         await polling;
+        await this.sessions.settleStops();
         await this.host.killAll();
         await this.server.close();
         this.store.db.close();
@@ -681,8 +683,6 @@ export class Daemon {
       if (this.handledHooks.size > HANDLED_HOOKS_KEPT)
         this.handledHooks.delete(this.handledHooks.values().next().value!);
     }
-    // The shutdown hook can arrive while Stop still waits for the other terminals.
-    if (event.sessionEnv && this.sessions.isStopping(event.sessionEnv)) return null;
     const session = this.claude.handle(event, spooled, recovering);
     if (session && spooled && event.event === 'SessionStart') {
       const shell = this.sessions.agentShellPid(session.id);
