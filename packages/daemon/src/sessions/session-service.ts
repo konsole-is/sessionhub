@@ -2010,7 +2010,12 @@ export class SessionService {
       const enclosing = gitEntryAbove(dirname(root));
       if (!enclosing) break;
       const repo = await this.repositoryOf(enclosing);
-      if (repo?.worktree) worktrees.push(realPath(repo.worktree));
+      if (!repo)
+        throw new RpcError(
+          `Git cannot read the enclosing repository at ${enclosing}`,
+          'worktree_failed',
+        );
+      if (repo.worktree) worktrees.push(realPath(repo.worktree));
       root = enclosing;
     }
     return worktrees;

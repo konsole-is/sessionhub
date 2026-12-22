@@ -6105,6 +6105,23 @@ describe('daemon over its socket', () => {
       await expect(start()).resolves.toContain(realpathSync(linked));
     });
 
+    it('refuses an in-place sibling launch when the enclosing checkout is unreadable', async () => {
+      const linked = join(home, 'manual');
+      execFileSync('git', ['worktree', 'add', '-q', linked, '-b', 'manual'], { cwd: repo });
+      const owner = await daemon.sessions.create({ cwd: linked });
+      const nested = join(owner.cwd, 'nested');
+      mkdirSync(nested);
+      gitRepo(nested);
+      writeFileSync(join(repo, '.git', 'config'), '[core\n');
+      await expect(
+        daemon.mcp.call({ sessionEnv: owner.id, parentPid: 0 }, 'spawn_sibling_session', {
+          placement: 'root',
+          cwd: nested,
+          prompt: 'Improve search',
+        }),
+      ).rejects.toMatchObject({ code: 'worktree_failed' });
+    });
+
     it('refuses a root sibling launch into an ended child’s tracked worktree', async () => {
       await restartDaemon(() => {}, { processFolders: async () => [] });
       await turnOn();
