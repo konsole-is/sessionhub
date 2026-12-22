@@ -1,6 +1,10 @@
 import { mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
+import { resolvePaths } from '@sessionhub/protocol/node';
+import { openDatabase } from '../../../packages/daemon/src/store/db.ts';
+import { Store } from '../../../packages/daemon/src/store/store.ts';
+import { prRead } from '../../../packages/daemon/test/fake-code-host.ts';
 import {
   agentScript,
   gitRepo,
@@ -48,6 +52,50 @@ test('a session question reaches the bell and opens its answer buttons', async (
     await panel.getByRole('button', { name: /Include archived sessions/ }).click();
     const prompt = page.getByRole('region', { name: 'Needs you' });
     await expect(prompt.getByRole('button', { name: 'Include archives' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Notifications, 0 unread' })).toBeVisible();
+  } finally {
+    await app?.close();
+    await daemon.stop();
+  }
+});
+
+test('resolving a discussion from Git clears its unread count without opening the bell', async () => {
+  const daemon = await startTestDaemon();
+  let app: TestApp | undefined;
+  try {
+    const session = await startScriptSession(daemon, {
+      cwd: gitRepo(daemon, 'widgets'),
+      title: 'Review widgets',
+    });
+    const key = 'github:acme/widgets#5';
+    const db = openDatabase(resolvePaths(daemon.env).database);
+    try {
+      const store = new Store(db);
+      store.addArtifact(session.id, {
+        kind: 'pr',
+        title: '#5',
+        url: 'https://github.com/acme/widgets/pull/5',
+      });
+      store.saveHostItem(key, { ...prRead(), fetchedAt: Date.now(), final: false });
+      store.openDiscussion(key, 'T1', Date.now());
+    } finally {
+      db.close();
+    }
+    const profile = mkdtempSync(join(daemon.home, 'inbox-'));
+    const inbox = new Inbox(join(profile, 'notifications.json'), () => {});
+    inbox.receive({
+      sessionId: session.id,
+      key,
+      entry: { kind: 'thread', id: 'C1', threadId: 'T1' },
+      title: 'Review widgets',
+      body: 'Please check the export.',
+    });
+    app = await launchApp(daemon, profile);
+    const page = app.window;
+    await expect(page.getByRole('button', { name: 'Notifications, 1 unread' })).toBeVisible();
+    await page.getByRole('tab', { name: 'Git' }).click();
+    await page.getByRole('tab', { name: 'Conversation' }).click();
+    await page.getByRole('button', { name: 'Resolve discussion' }).click();
     await expect(page.getByRole('button', { name: 'Notifications, 0 unread' })).toBeVisible();
   } finally {
     await app?.close();
