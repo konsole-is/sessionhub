@@ -12,7 +12,7 @@ import { readRegularFile } from '../fs/regular-file.ts';
 import { defaultBranch, fetchFromOrigin, git, tryGit, withoutRepoFilters } from '../git/git.ts';
 import { copyIgnoredFiles } from './copy-ignored-files.ts';
 import { MARKER_FILE } from './hooks.ts';
-import { deleteBranchAt } from './remove-unused.ts';
+import { deleteBranchAt, holdsWorktree } from './remove-unused.ts';
 import { SESSION_BRANCH_PREFIX, shortId } from './session-worktree-names.ts';
 import { isBelow, pathFromGit, realPath } from '../fs/folders.ts';
 
@@ -407,8 +407,14 @@ export async function rollBackSessionWorktree(
   }
   // git status in the worktree runs the filters that its own configuration turns on.
   const env = await withoutRepoFilters(made.path).catch(() => null);
-  if (canRollBack && !(await canRollBack(made.path).catch(() => false))) return;
-  if (!unchanged()) return;
+  const marker = join(gitDir, MARKER_FILE);
+  const mayRemove = async () => {
+    const owner = readMarker(marker);
+    if (canRollBack && !(await canRollBack(made.path))) return false;
+    if (!unchanged() || (await holdsWorktree(made.path, env ?? undefined)) !== false) return false;
+    return unchanged() && readMarker(marker) === owner;
+  };
+  if (!(await mayRemove().catch(() => false))) return;
   if (!env || (await tryGit(mainCheckout, ['worktree', 'remove', made.path], env)) === null) {
     if (made.folderExisted !== false) return;
     const common = await tryGit(mainCheckout, [
@@ -417,8 +423,7 @@ export async function rollBackSessionWorktree(
       '--git-common-dir',
     ]);
     if (!common || dirname(gitDir) !== join(pathFromGit(common), 'worktrees')) return;
-    if (canRollBack && !(await canRollBack(made.path).catch(() => false))) return;
-    if (!unchanged()) return;
+    if (!(await mayRemove().catch(() => false))) return;
     try {
       rmSync(made.path, { recursive: true, force: true });
       rmSync(gitDir, { recursive: true, force: true });

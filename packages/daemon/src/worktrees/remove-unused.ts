@@ -63,7 +63,10 @@ export async function deleteBranchAt(
  * Whether another worktree of the repository of `path` lies inside it, or null when git
  * fails. Its files do not show in the status of `path`.
  */
-async function holdsWorktree(path: string, env: NodeJS.ProcessEnv): Promise<boolean | null> {
+export async function holdsWorktree(
+  path: string,
+  env?: NodeJS.ProcessEnv,
+): Promise<boolean | null> {
   const worktrees = await worktreeList(path, env);
   if (worktrees === null) return null;
   const root = realPathOrSame(path);
