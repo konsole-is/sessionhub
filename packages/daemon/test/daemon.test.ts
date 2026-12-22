@@ -7965,19 +7965,21 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
     it.each([
       ['destination', 'admission'],
       ['ancestor', 'admission'],
+      ['main checkout subdirectory', 'admission'],
       ['destination', 'shell'],
       ['ancestor', 'shell'],
+      ['main checkout subdirectory', 'shell'],
     ])('refuses a new Git entry in the %s during sibling %s', async (where, stage) => {
       const owner = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
-      const target = join(home, 'target');
-      const cwd = where === 'destination' ? target : join(target, 'sub');
+      const target = join(where === 'main checkout subdirectory' ? repo : home, 'target');
+      const cwd = where === 'ancestor' ? join(target, 'sub') : target;
       mkdirSync(cwd, { recursive: true });
       const original = statSync(cwd, { bigint: true }).ino;
       const register = () => {
         const args =
-          where === 'destination'
-            ? ['worktree', 'add', '-q', '-b', 'taken', target]
-            : ['init', '-q', '--separate-git-dir', join(home, 'git-data'), target];
+          where === 'ancestor'
+            ? ['init', '-q', '--separate-git-dir', join(home, 'git-data'), target]
+            : ['worktree', 'add', '-q', '-b', 'taken', target];
         execFileSync('git', args, { cwd: repo, env: gitTestEnv });
       };
       const writes = vi.spyOn(daemon.host, 'write');

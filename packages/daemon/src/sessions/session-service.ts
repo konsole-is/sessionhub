@@ -471,6 +471,7 @@ export class SessionService {
     let insertStarted = false;
     const placing = (async () => {
       const originalFolder = siblingOf ? captureFolder(folder) : undefined;
+      const originalRoot = siblingOf ? gitEntryAbove(folder) : null;
       const repo = await this.repositoryOf(folder);
       const linked = repo?.worktree ? realPath(repo.worktree) : null;
       // A sibling reserves the checkout at insertion and transfers the marker at launch.
@@ -479,8 +480,13 @@ export class SessionService {
         const placed = await this.placeSession(id, folder, repo, agent, params, internal);
         let claim: (() => boolean) | undefined;
         const checks = placed.checkout ? [placed.checkout.unchanged] : [];
-        if (originalFolder && !placed.createdWorktree) checks.push(originalFolder);
-        if (siblingOf && !repo) checks.push(() => gitEntryAbove(placed.cwd) === null);
+        if (originalFolder && !placed.createdWorktree) {
+          const root = repo ? (linked ?? realPathOrSame(repo.main)) : null;
+          checks.push(
+            originalFolder,
+            () => root === originalRoot && gitEntryAbove(placed.cwd) === root,
+          );
+        }
         const unchanged = () => checks.every((check) => check());
         const worktrees = linked ? [linked] : [];
         const admitted: StartingSibling['worktrees'] = [];
