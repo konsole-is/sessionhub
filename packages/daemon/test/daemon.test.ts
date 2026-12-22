@@ -4706,8 +4706,9 @@ describe('daemon over its socket', () => {
     expect(daemon.sessions.get(session.id).state).toBe('needs_you');
   });
 
-  it('applies SessionEnd when a failed scan leaves the shell open', async () => {
+  it('keeps Stop retryable when SessionEnd arrives during a failed scan', async () => {
     const { session, terminal } = await startSession();
+    const shell = await daemon.sessions.openShell(session.id);
     const env = { sessionEnv: session.id, ...agentChain(session.id) };
     await client.request('hooks.event', hookEvent('SessionStart', { session_id: 'claude-1' }, env));
     const scan = vi
@@ -4722,8 +4723,13 @@ describe('daemon over its socket', () => {
       });
     try {
       await expect(daemon.sessions.stop(session.id)).rejects.toThrow('scan failed');
-      expect(daemon.sessions.get(session.id).state).toBe('ended');
+      expect(daemon.sessions.get(session.id).state).not.toBe('ended');
       expect(daemon.host.isAlive(terminal.id)).toBe(true);
+      expect(daemon.host.isAlive(shell.id)).toBe(true);
+      await daemon.sessions.stop(session.id);
+      expect(daemon.sessions.get(session.id).state).toBe('ended');
+      expect(daemon.host.isAlive(terminal.id)).toBe(false);
+      expect(daemon.host.isAlive(shell.id)).toBe(false);
     } finally {
       scan.mockRestore();
     }

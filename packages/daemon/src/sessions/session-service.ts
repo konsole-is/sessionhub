@@ -213,6 +213,8 @@ export const SUBMIT_DELAY_MS = 300;
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref());
 
+type StopScan = 'closing' | 'skipped' | 'failed';
+
 /** Starts, stops and reopens sessions, and runs their terminals. */
 export class SessionService {
   private loggedUnreadableGroups = false;
@@ -256,10 +258,7 @@ export class SessionService {
   private loggedUnreadableProcesses = false;
   private readonly queues = new Map<string, Promise<unknown>>();
   private readonly archiving = new Map<string, Promise<void>>();
-  private readonly closing = new Map<
-    string,
-    Promise<'closing' | 'skipped'> | 'Stopped' | 'Ended'
-  >();
+  private readonly closing = new Map<string, Promise<StopScan> | 'Stopped' | 'Ended'>();
   private readonly remainingPrograms = new Map<string, Map<number, string>>();
   private readonly stops = new Set<Promise<unknown>>();
   /** The number of children of each session that are starting and not yet stored. */
@@ -663,7 +662,7 @@ export class SessionService {
     let session = this.get(sessionId);
     if (eligible && !eligible(session)) return false;
     const terminals = this.store.terminalsOf(sessionId);
-    const scanned = Promise.withResolvers<'closing' | 'skipped'>();
+    const scanned = Promise.withResolvers<StopScan>();
     this.closing.set(sessionId, scanned.promise);
     try {
       const shells = terminals.map(({ id }) => this.host.pid(id)).filter((pid) => pid !== null);
@@ -671,7 +670,10 @@ export class SessionService {
       this.remainingPrograms.set(sessionId, known);
       const stopPrograms = await trackSessionPrograms(sessionId, shells, known);
       session = this.get(sessionId);
-      if (eligible && !eligible(session)) return false;
+      if (eligible && !eligible(session)) {
+        scanned.resolve('skipped');
+        return false;
+      }
       this.closing.set(sessionId, reason);
       scanned.resolve('closing');
       for (const terminal of terminals) this.host.kill(terminal.id);
@@ -687,7 +689,7 @@ export class SessionService {
         );
     } finally {
       this.closing.delete(sessionId);
-      scanned.resolve('skipped');
+      scanned.resolve('failed');
     }
     if (session.state !== 'ended' && session.state !== 'archived') {
       this.store.updateSession(sessionId, {
@@ -715,7 +717,7 @@ export class SessionService {
     return typeof phase === 'string' ? phase : undefined;
   }
 
-  stopScan(sessionId: string): Promise<'closing' | 'skipped'> | undefined {
+  stopScan(sessionId: string): Promise<StopScan> | undefined {
     const scan = this.closing.get(sessionId);
     return typeof scan === 'string' ? undefined : scan;
   }
