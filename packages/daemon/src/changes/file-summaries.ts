@@ -57,12 +57,16 @@ export function untrackedContent(full: string): string | null | undefined {
   return start.bytes.toString('utf8');
 }
 
+function coverageFor(coverage: CoverageRecord | null, path: string) {
+  return coverage && Object.hasOwn(coverage.lines, path) ? coverage.lines[path] : undefined;
+}
+
 /** Added lines that the newest full coverage report saw not run, as ranges. Null when the report does not cover the file. */
 export function uncoveredRanges(
   file: DiffFile,
   coverage: CoverageRecord | null,
 ): Array<[number, number]> | null {
-  const entry = coverage?.lines[file.path];
+  const entry = coverageFor(coverage, file.path);
   if (!entry) return null;
   const missed = new Set(entry.missed);
   return toRanges(addedLines(file).filter((line) => missed.has(line)));
@@ -192,7 +196,9 @@ async function inspectBatch(
   const needed = batch.filter(
     (file) =>
       mayChangeImports(file) ||
-      (coverage?.lines[file.path]?.missed.length && file.additions > 0 && file.status !== 'added'),
+      (coverageFor(coverage, file.path)?.missed.length &&
+        file.additions > 0 &&
+        file.status !== 'added'),
   );
   const patches = needed.length
     ? await trackedPatches(root, base.commit!, pathsFor(needed))
@@ -222,7 +228,7 @@ function describe(
       ? null
       : (readRegularFile(join(root, file.path), 2000)?.bytes.toString('utf8') ?? null);
   const classification = classifyFile(patch, head, generated, moved);
-  const missed = coverage?.lines[file.path]?.missed;
+  const missed = coverageFor(coverage, file.path)?.missed;
   const uncovered =
     file.status === 'added' && missed
       ? toRanges(missed.filter((line) => line >= 1 && line <= file.additions))

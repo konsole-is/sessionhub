@@ -443,7 +443,13 @@ export function FileView({
         </label>
       </div>
       <ErrorText error={review.error} />
-      <ErrorText error={patch.error?.message ?? null} />
+      <ErrorText
+        error={
+          patch.error && patch.data && mode === 'diff'
+            ? `Showing the last loaded diff. ${patch.error.message}`
+            : (patch.error?.message ?? null)
+        }
+      />
       {patch.isFetching && <p className={styles.muted}>Loading diff…</p>}
       {noPreview && local && (content !== null || error !== null) ? (
         <FileFallback

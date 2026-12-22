@@ -694,4 +694,29 @@ describe('loading a Changes list before opening a file', () => {
     expect((await alias()).patchVersion).toBe(listed.patchVersion);
     expect(await changes.readFile(session, dir, listed.path)).toBe('new content\n');
   });
+
+  it('uses only own coverage entries for paths that match Object prototype names', async () => {
+    const { dir } = repo();
+    const names = ['constructor', 'toString', '__proto__'];
+    for (const path of names) writeFileSync(join(dir, path), 'added\n');
+    const { changes, session, store } = service(dir);
+    const report = (paths: string[]) =>
+      store.addCoverage('s', {
+        root: dir,
+        path: 'report',
+        format: 'lcov',
+        fileTimes: {},
+        lines: Object.fromEntries(paths.map((path) => [path, { ran: [], missed: [1] }])),
+      });
+    const uncovered = async (mode?: 'details') => {
+      const { workspaces } = await changes.view(session, mode);
+      return workspaces[0]!.changes.flatMap((change) => change.files.map((file) => file.uncovered));
+    };
+    report([]);
+    expect(await uncovered('details')).toEqual([null, null, null]);
+    expect(await uncovered()).toEqual([null, null, null]);
+    report(names);
+    expect(await uncovered('details')).toEqual(names.map(() => [[1, 1]]));
+    expect(await uncovered()).toEqual(names.map(() => [[1, 1]]));
+  });
 });

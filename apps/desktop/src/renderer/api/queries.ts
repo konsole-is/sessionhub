@@ -1,4 +1,4 @@
-import { createContext, use } from 'react';
+import { createContext, use, useState } from 'react';
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import {
   RpcError,
@@ -125,18 +125,11 @@ export function useChangePatch(
   active: boolean,
 ) {
   const client = useQueryClient();
-  return useQuery<DiffFile>({
+  const { data, error, isFetching, isPending } = useQuery<DiffFile>({
     queryKey: [...keys.patches, sessionId, root, path, version],
     enabled: active && !!version,
     gcTime: 0,
     retry: (count, error) => count < 1 && !(error instanceof RpcError && error.code === 'outdated'),
-    // The line composer lives in its row. Keep that row mounted during an edit.
-    placeholderData: (previous, query) => {
-      const key = query?.queryKey;
-      return version && key?.[1] === sessionId && key[2] === root && key[3] === path
-        ? previous
-        : undefined;
-    },
     queryFn: async ({ signal }) => {
       try {
         return await request('changes.patch', { sessionId, root, path, version: version! });
@@ -147,6 +140,12 @@ export function useChangePatch(
       }
     },
   });
+  // The line composer lives in its row. Keep that row mounted during an edit.
+  const [last, setLast] = useState({ sessionId, root, path, data });
+  const sameFile = last.sessionId === sessionId && last.root === root && last.path === path;
+  const shown = data ?? (version && sameFile ? last.data : undefined);
+  if (!sameFile || last.data !== shown) setLast({ sessionId, root, path, data: shown });
+  return { data: shown, error, isFetching, isPending: isPending && !shown };
 }
 
 export const useTerminals = (sessionId: string) =>

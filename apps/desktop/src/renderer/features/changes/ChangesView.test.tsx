@@ -8,6 +8,7 @@ import { installBridge } from '../../test/bridge.ts';
 import userEvent from '@testing-library/user-event';
 import {
   change,
+  changedLine,
   changeFile,
   changesView,
   diffFile,
@@ -871,5 +872,38 @@ describe('on-demand patches', () => {
     renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
     await screen.findByRole('button', { name: 'Open externally' });
     expect(screen.getByRole('article')).toHaveTextContent('+1 -1');
+  });
+
+  it('keeps unsent line comments and replies when a replacement patch fails and recovers', async () => {
+    let version = 'a';
+    installBridge({
+      'changes.get': () => ({ ...listed(version), threads: [thread()] }),
+      'changes.patch': ({ version }) => {
+        if (version === 'failed') throw new Error('Cannot refresh patch');
+        if (version === 'recovered')
+          return diffFile({ hunks: [...diffFile().hunks, changedLine(25)] });
+        return diffFile();
+      },
+      'files.read': () => ({ content: fileContent }),
+    });
+    const { client } = renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+    client.setQueryDefaults(keys.patches, { retryDelay: 0 });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Select line 5' }));
+    const comment = () => screen.getByRole('textbox', { name: /on line 5/ });
+    const reply = () => screen.getByRole('textbox', { name: 'Reply to the session' });
+    await user.type(comment(), 'My comment');
+    await user.type(reply(), 'My reply');
+    version = 'failed';
+    await act(() => client.invalidateQueries({ queryKey: keys.changes('s1') }));
+    expect(await screen.findByText(/Cannot refresh patch/)).toHaveTextContent('last loaded diff');
+    expect(comment()).toHaveValue('My comment');
+    expect(reply()).toHaveValue('My reply');
+    version = 'recovered';
+    await act(() => client.invalidateQueries({ queryKey: keys.changes('s1') }));
+    await screen.findByRole('button', { name: 'Select line 25' });
+    expect(screen.queryByText(/Cannot refresh patch/)).toBeNull();
+    expect(comment()).toHaveValue('My comment');
+    expect(reply()).toHaveValue('My reply');
   });
 });
