@@ -473,9 +473,12 @@ export function App() {
       }
       const target = event.target instanceof Element ? event.target : null;
       const key = action ? null : focusKey(input, shortcutMap);
-      const rowAction = key && 'letter' in key && target?.getAttribute('aria-current') === 'true';
+      const letterAction =
+        key &&
+        'letter' in key &&
+        (key.letter === 'letterTerminal' || target?.getAttribute('aria-current') === 'true');
       // Session shortcuts need the header and its actions mounted before this event returns.
-      if (readyId && (action || rowAction)) flushSync(() => setSelectedId(readyId));
+      if (readyId && (action || letterAction)) flushSync(() => setSelectedId(readyId));
       const header = sessionActions.current;
       if (!action) {
         // The open More menu takes its own keys, its letters included.
@@ -571,7 +574,10 @@ export function App() {
         }
         return;
       }
-      if (view === 'session' && goToZone(agentZone)) event.preventDefault();
+      if (readyId) {
+        setSelectedId(readyId);
+        event.preventDefault();
+      } else if (view === 'session' && goToZone(agentZone)) event.preventDefault();
     };
     // The capture phase runs before the terminal sees the key.
     window.addEventListener('keydown', onKeyDown, true);

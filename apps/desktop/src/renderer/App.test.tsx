@@ -4070,7 +4070,17 @@ describe('App side column of the terminal', () => {
 describe('App: starting a session', () => {
   beforeEach(() => {
     const roll = vi.spyOn(Math, 'random').mockReturnValue(0.5);
-    onTestFinished(() => roll.mockRestore());
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    onTestFinished(() => {
+      roll.mockRestore();
+      vi.unstubAllGlobals();
+    });
   });
 
   const folders = [
@@ -4087,6 +4097,11 @@ describe('App: starting a session', () => {
   ) => {
     const listed = [session({ id: 's1', title: 'Add retries' })];
     const bridge = setup([], {
+      ...liveTerminals(),
+      'terminals.list': ({ sessionId }) =>
+        sessionId === 's1' || listed.find((item) => item.id === sessionId)?.state === 'ended'
+          ? []
+          : [terminal({ id: 'new-agent', sessionId })],
       'config.get': () => config,
       'sessions.list': () => [...listed],
       'overview.get': ({ sessionId }) =>
@@ -4109,6 +4124,16 @@ describe('App: starting a session', () => {
     await userEvent.setup().keyboard(keys);
   };
 
+  const expectTerminal = async (
+    request: ReturnType<typeof startSetup>['request'],
+    timeout = 1000,
+  ) => {
+    await waitFor(() => expect(document.querySelector('.xterm-helper-textarea')).toHaveFocus(), {
+      timeout,
+    });
+    expect(request).toHaveBeenCalledWith('terminals.attach', { terminalId: 'new-agent' });
+  };
+
   it('shows the octopus while the daemon prepares the session', async () => {
     startSetup(() => new Promise(() => {}));
     await screen.findByRole('heading', { name: 'Add retries' });
@@ -4126,7 +4151,7 @@ describe('App: starting a session', () => {
 
   it('finishes the logo animation before opening the new session', async () => {
     let finish = (_: Session) => {};
-    const { refresh } = startSetup(() => new Promise((resolve) => (finish = resolve)));
+    const { refresh, request } = startSetup(() => new Promise((resolve) => (finish = resolve)));
     await screen.findByRole('heading', { name: 'Add retries' });
     await launch();
     await act(async () => finish(session({ id: 's9', title: 'widgets-api', state: 'starting' })));
@@ -4134,7 +4159,7 @@ describe('App: starting a session', () => {
     expect(await screen.findByText('Session ready')).toBeInTheDocument();
     expect(localStorage.getItem('sessionhub.lastSession')).toBe('s9');
     expect(screen.queryByRole('tab', { name: 'Terminal' })).not.toBeInTheDocument();
-    await screen.findByRole('tab', { name: 'Terminal' }, { timeout: 2000 });
+    await expectTerminal(request, 2000);
     expect(screen.queryByText('Session ready')).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'widgets-api' })).toBeInTheDocument();
     const sidebar = within(screen.getByRole('navigation', { name: 'Sessions' }));
@@ -4180,17 +4205,7 @@ describe('App: starting a session', () => {
   });
 
   it('renames the ready session from its focused sidebar row during the finale', async () => {
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        observe() {}
-        disconnect() {}
-      },
-    );
-    onTestFinished(() => {
-      vi.unstubAllGlobals();
-    });
-    const { refresh, client } = startSetup(async () => session({ id: 's9', title: 'widgets-api' }));
+    const { refresh } = startSetup(async () => session({ id: 's9', title: 'widgets-api' }));
     await screen.findByRole('heading', { name: 'Add retries' });
     await launch();
     await refresh();
@@ -4199,15 +4214,28 @@ describe('App: starting a session', () => {
     press({ code: 'KeyR', key: 'r' });
     const title = screen.getByRole('textbox', { name: 'Session title' });
     expect(title).toHaveFocus();
-    await waitFor(() => expect(client.getQueryData(keys.terminals('s9'))).toEqual([]));
-    act(() => {
-      client.setQueryData(keys.terminals('s9'), [terminal({ sessionId: 's9' })]);
-    });
     await waitFor(() =>
       expect(document.querySelector('.xterm-helper-textarea')).toBeInTheDocument(),
     );
     expect(title).toHaveFocus();
   });
+
+  it.each(['t', '{Escape}'])(
+    'returns from another sidebar row to the ready terminal with %s',
+    async (key) => {
+      vi.mocked(Math.random).mockReturnValue(0);
+      const { refresh, request } = startSetup(async () =>
+        session({ id: 's9', title: 'widgets-api' }),
+      );
+      await screen.findByRole('heading', { name: 'Add retries' });
+      await launch();
+      await refresh();
+      await screen.findByText('Session ready');
+      act(() => screen.getByRole('button', { name: /Add retries/ }).focus());
+      await userEvent.setup().keyboard(key);
+      await expectTerminal(request);
+    },
+  );
 
   it.each(['before', 'during'])(
     'shows Reopen when the session ends %s the finale',
@@ -4268,13 +4296,15 @@ describe('App: starting a session', () => {
 
   it('plays the USB surprise on a fast launch and then opens the terminal', async () => {
     vi.mocked(Math.random).mockReturnValue(0);
-    const { refresh } = startSetup(async () => session({ id: 's9', title: 'widgets-api' }));
+    const { refresh, request } = startSetup(async () =>
+      session({ id: 's9', title: 'widgets-api' }),
+    );
     await screen.findByRole('heading', { name: 'Add retries' });
     await launch();
     await refresh();
     expect(await screen.findByRole('img', { name: /Sessionhub.*USB/i })).toBeVisible();
     expect(screen.queryByRole('tab', { name: 'Terminal' })).not.toBeInTheDocument();
-    await screen.findByRole('tab', { name: 'Terminal' }, { timeout: 6500 });
+    await expectTerminal(request, 6500);
     expect(screen.queryByRole('img', { name: /Sessionhub.*USB/i })).not.toBeInTheDocument();
   }, 8000);
 
@@ -4315,9 +4345,6 @@ describe('App: starting a session', () => {
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
     }));
-    onTestFinished(() => {
-      vi.unstubAllGlobals();
-    });
     const { refresh } = startSetup(async () => session({ id: 's9', title: 'widgets-api' }));
     await screen.findByRole('heading', { name: 'Add retries' });
     await launch();
