@@ -1285,17 +1285,16 @@ export class SessionService {
   }
 
   /**
-   * Waits up to `limitMs` for the starts that have not launched their agent, such as one
-   * that creates its worktree. After beginStop, each of them launches no agent, one that
-   * creates its worktree can finish registering it with Git, and one that did not store its
-   * session yet stores nothing and attempts to remove its worktree. Call it after
-   * beginStop and before the store closes.
+   * Call after beginStop and before closing the store. Waits up to `limitMs` for pending
+   * starts. Worktree registration and rollback can outlast the limit and must finish
+   * while the store can still report which sessions use the checkout.
    */
   async settleStarts(limitMs = SETTLE_STARTS_MS): Promise<void> {
     let timer: NodeJS.Timeout | undefined;
     const limit = new Promise<void>((resolve) => (timer = setTimeout(resolve, limitMs)));
     await Promise.race([Promise.allSettled([...this.placings]), limit]);
     clearTimeout(timer);
+    await Promise.all([...this.creatingWorktrees.keys()].map((id) => this.starts.get(id)));
   }
 
   /**

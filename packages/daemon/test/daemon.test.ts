@@ -7108,7 +7108,7 @@ describe('daemon over its socket', () => {
           const start = daemon.sessions.create({ cwd: repo }).catch((error: unknown) => error);
           await waitFor(() => existsSync(ready));
           daemon.sessions.beginStop();
-          await daemon.sessions.settleStarts(3000);
+          await daemon.sessions.settleStarts(step === 'reset' ? 3000 : 1);
           expect(git('branch', '--list', 'session/*')).toBe('');
           expect(git('worktree', 'list', '--porcelain')).not.toContain(`${repo}-`);
           expect(await start).toBeInstanceOf(Error);
