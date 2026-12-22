@@ -107,7 +107,7 @@ function windowsApi() {
   const openReparsePoint = 0x00200000;
   const openExisting = 3;
   const backupSemantics = 0x02000000;
-  function identity(handle: number, volume: bigint, id: bigint) {
+  function identity(handle: number, volume: bigint, id: bigint, size: bigint, details: Buffer) {
     // ReFS needs the full 128-bit file ID alongside the volume serial number.
     const fileIdInfo = 18;
     const data = Buffer.alloc(24);
@@ -117,7 +117,12 @@ function windowsApi() {
       const fs = String.fromCharCode(...name)
         .split('\0')[0]!
         .toUpperCase();
-      if (fs === 'FAT' || fs === 'FAT32' || fs === 'EXFAT') return `${fs}/${volume}/${id}`;
+      if (fs === 'FAT' || fs === 'FAT32' || fs === 'EXFAT') {
+        // FAT can reuse the file ID when another file takes the same directory slot.
+        const created = details.readBigUInt64LE(4);
+        const modified = details.readBigUInt64LE(20);
+        return `${fs}/${volume}/${id}/${size}/${created}/${modified}`;
+      }
     }
     throw new Error('Cannot verify project file identity.');
   }
@@ -204,7 +209,7 @@ function windowsApi() {
       (expected.isFile() && (links !== 1 || (checkSize && size !== expected.size)))
     )
       throw new Error('Project file changed.');
-    return { id: identity(handle, volume, id), flags };
+    return { id: identity(handle, volume, id, size, data), flags };
   }
   function checkedFile(
     root: number,

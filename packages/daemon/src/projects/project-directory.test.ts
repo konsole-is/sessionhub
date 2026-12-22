@@ -30,6 +30,7 @@ async function windowsDirectory(fileSystem?: string) {
   let next = 0;
   const close = vi.fn();
   const setInfo = vi.fn(() => 1);
+  const file = { size: 0, created: 1n, modified: 1n };
   bind.mockImplementation((signature: string, method?: string) => {
     if (method === 'NtCreateFile')
       return (out: number[], ...args: unknown[]) => {
@@ -51,15 +52,20 @@ async function windowsDirectory(fileSystem?: string) {
       return (handle: number, kind: number, data: Buffer, size: number) => {
         expect(kind).toBe(18);
         expect(size).toBe(24);
-        if (fileSystem) return 0;
+        if (fileSystem && fileSystem !== 'NTFS') return 0;
         data.writeBigUInt64LE(2n, 0);
         data.writeBigUInt64LE(7n, 8);
-        data.writeBigUInt64LE(BigInt(handle), 16);
+        data.writeBigUInt64LE(fileSystem === 'NTFS' ? 0n : BigInt(handle), 16);
         return 1;
       };
     if (signature.includes('GetFileInformationByHandle'))
       return (handle: number, data: Buffer) => {
         data.writeUInt32LE(handle === 3 ? 0x20 : 0x10, 0);
+        if (handle === 3) {
+          data.writeUInt32LE(file.size, 36);
+          data.writeBigUInt64LE(file.created, 4);
+          data.writeBigUInt64LE(file.modified, 20);
+        }
         data.writeUInt32LE(2, 28);
         data.writeUInt32LE(1, 40);
         data.writeUInt32LE(7, 48);
@@ -68,7 +74,7 @@ async function windowsDirectory(fileSystem?: string) {
     return vi.fn();
   });
   vi.stubGlobal('process', Object.create(process, { platform: { value: 'win32' } }));
-  return { pin: () => pinDirectory('C:\\work', expected), close, setInfo };
+  return { pin: () => pinDirectory('C:\\work', expected), close, setInfo, file };
 }
 
 it('rejects directories with matching low file IDs but different ReFS identities', async () => {
@@ -89,27 +95,44 @@ it.each(['ReFS', 'unknown'])('refuses a missing full file ID on %s', async (fs) 
   expect(close).toHaveBeenCalledTimes(1);
 });
 
+const regular = {
+  dev: 2n,
+  ino: 7n,
+  size: 0n,
+  isDirectory: () => false,
+  isFile: () => true,
+} as BigIntStats;
+
+it.each([{ size: 3 }, { created: 2n }, { modified: 2n }])(
+  'rejects a reused FAT slot with changed metadata %o during recovery',
+  async (change) => {
+    const { pin, file, setInfo } = await windowsDirectory('FAT32');
+    const directory = pin();
+    if (directory.kind !== 'windows') throw new Error('Expected a Windows handle');
+    const { handle, api } = directory;
+    try {
+      const id = api.pathIdentity('C:\\work\\plan.md', regular);
+      Object.assign(file, change);
+      expect(() => api.setReadOnly(handle, 'plan.md', regular, id, true)).toThrow(/changed/);
+      expect(setInfo).not.toHaveBeenCalled();
+    } finally {
+      directory.close();
+    }
+  },
+);
+
 it('allows a busy writer during permission recovery but excludes it from snapshot reads', async () => {
-  const { pin, setInfo, close } = await windowsDirectory('FAT32');
+  const { pin, setInfo, close, file } = await windowsDirectory('NTFS');
   const directory = pin();
   if (directory.kind !== 'windows') throw new Error('Expected a Windows handle');
   const { handle, api } = directory;
-  const file = {
-    dev: 2n,
-    ino: 7n,
-    size: 0n,
-    isDirectory: () => false,
-    isFile: () => true,
-  } as BigIntStats;
   try {
-    const id = 'FAT32/2/7';
-    await expect(api.readFile(handle, 'plan.md', file, id)).rejects.toThrow(/Cannot open/);
-    const beforeWrite = { ...file, size: 12n } as BigIntStats;
-    expect(() => api.setReadOnly(handle, 'plan.md', beforeWrite, 'FAT32/2/8', true)).toThrow(
-      /changed/,
-    );
+    const id = api.pathIdentity('C:\\work\\plan.md', regular);
+    await expect(api.readFile(handle, 'plan.md', regular, id)).rejects.toThrow(/Cannot open/);
+    file.size = 12;
+    expect(() => api.setReadOnly(handle, 'plan.md', regular, 'different', true)).toThrow(/changed/);
     expect(setInfo).not.toHaveBeenCalled();
-    api.setReadOnly(handle, 'plan.md', beforeWrite, id, true);
+    api.setReadOnly(handle, 'plan.md', regular, id, true);
     const basic = Buffer.alloc(40);
     basic.writeUInt32LE(0x21, 32);
     expect(setInfo).toHaveBeenCalledWith(3, 0, basic, 40);
