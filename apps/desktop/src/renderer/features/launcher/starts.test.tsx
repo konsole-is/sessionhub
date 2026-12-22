@@ -1,10 +1,40 @@
 import { act, renderHook } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { installBridge } from '../../test/bridge.ts';
 import { session } from '../../test/fixtures.ts';
 import { useStarts } from './starts.ts';
 
 describe('useStarts', () => {
+  it('chooses the USB animation for one percent of starts and keeps it through a retry', async () => {
+    let attempts = 0;
+    installBridge({
+      'sessions.create': () => {
+        if (++attempts === 1)
+          throw Object.assign(new Error('worktree in use'), { code: 'worktree_in_use' });
+        return session();
+      },
+    });
+    const { result } = renderHook(() => useStarts());
+    const roll = vi.spyOn(Math, 'random').mockReturnValue(0.00999);
+    try {
+      const request = { cwd: '/work/widgets-api', name: 'widgets-api' };
+      await act(async () => {
+        result.current.begin(request);
+      });
+      const first = result.current.list[0]!;
+      expect(first.animation).toBe('usb');
+      roll.mockReturnValue(0.01);
+      await act(async () => {
+        result.current.retry(first.key);
+        result.current.begin(request);
+      });
+      expect(result.current.list.map((start) => start.animation)).toEqual(['usb', 'matrix']);
+      expect(result.current.list[0]?.sessionId).toBe('s1');
+    } finally {
+      roll.mockRestore();
+    }
+  });
+
   it('sends the project of a start to sessions.create, and again on a retry', async () => {
     let calls = 0;
     const { request } = installBridge({

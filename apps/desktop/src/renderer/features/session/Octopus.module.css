@@ -1,0 +1,326 @@
+.still,
+.octopus {
+  position: relative;
+  height: min(146px, 60%);
+  aspect-ratio: 184 / 176;
+}
+
+.still svg,
+.octopus svg {
+  display: block;
+  height: 100%;
+  overflow: visible;
+}
+
+.rain,
+.sweep {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .rain {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    opacity: 0.42;
+    mask-image: radial-gradient(ellipse 180px 200px, transparent 48%, black);
+  }
+
+  [data-ready='true'] > .rain {
+    animation: dive var(--finale) ease-in both;
+  }
+
+  .sweep {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-evenly;
+    container-type: inline-size;
+    overflow: hidden;
+    mask-image: radial-gradient(ellipse 155px 200px, transparent 53%, black);
+  }
+
+  .sweep span {
+    width: max-content;
+    color: #55f397;
+    font: 14px/1.25 var(--font-mono);
+    letter-spacing: 0.16em;
+    white-space: pre;
+    text-shadow: 0 0 8px #2aff80;
+    mask-image: linear-gradient(to right, transparent, black 90%);
+    animation: stream calc(var(--finale) * 0.76) linear both;
+  }
+
+  .sweep span:nth-child(even) {
+    animation-delay: calc(var(--finale) * 0.06);
+    animation-duration: calc(var(--finale) * 0.65);
+    color: #aeffcd;
+  }
+
+  .sweep span:nth-child(3n) {
+    animation-delay: calc(var(--finale) * 0.15);
+    font-size: 12px;
+  }
+
+  .sweep span:nth-child(4n + 1) {
+    animation-duration: calc(var(--finale) * 0.82);
+    color: #2abb77;
+    font-size: 11px;
+  }
+
+  .octopus svg {
+    animation: swim 1.6s ease-in-out infinite;
+  }
+
+  .octopus [data-arm] {
+    transform-box: fill-box;
+    transform-origin: 50% 12%;
+    animation: wave 1.2s ease-in-out infinite alternate;
+  }
+
+  .octopus [data-arm='left'],
+  .octopus [data-arm='right'] {
+    transform-box: view-box;
+    transform-origin: 100px 90px;
+    animation-name: outer-wave;
+  }
+
+  .octopus [data-arm='left'] {
+    animation-delay: -0.3s;
+  }
+
+  .octopus [data-arm='inner-left'] {
+    transform-origin: 70% 15%;
+    animation-delay: -0.7s;
+  }
+
+  .octopus [data-arm='inner-right'] {
+    transform-origin: 30% 15%;
+    animation-delay: -1.1s;
+  }
+
+  .octopus [data-arm='right'] {
+    animation-delay: -1.5s;
+  }
+
+  .octopus [data-arm='back-middle'] {
+    animation-delay: -1.8s;
+  }
+
+  .octopus [data-arm='back-right'] {
+    animation-delay: -2.1s;
+  }
+
+  .octopus [data-eyes],
+  .octopus [data-glint] {
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+
+  .octopus [data-eyes] {
+    animation: blink 2.8s linear infinite;
+  }
+
+  .octopus [data-pupils] {
+    animation: glance 2.4s ease-in-out infinite;
+  }
+
+  .octopus [data-shades] {
+    transform-origin: 50% 40%;
+    opacity: 0;
+  }
+
+  [data-ready='true'] > .octopus {
+    animation: nod var(--finale) ease-in-out both;
+  }
+
+  [data-ready='true'] > .octopus [data-shades] {
+    animation: swoop var(--finale) both;
+  }
+
+  [data-ready='true'] > .octopus [data-trails] {
+    animation: streak var(--finale) both;
+  }
+
+  [data-ready='true'] > .octopus [data-eyes] {
+    animation: squint var(--finale) both;
+  }
+
+  [data-ready='true'] > .octopus [data-smile] {
+    animation: smirk var(--finale) both;
+  }
+
+  [data-ready='true'] > .octopus [data-glint] {
+    animation: sparkle var(--finale) both;
+  }
+}
+
+@keyframes dive {
+  0% {
+    opacity: 0.42;
+  }
+  35% {
+    opacity: 1;
+    transform: scale(1.05);
+  }
+  72% {
+    opacity: 1;
+    transform: scale(1.2);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.85);
+  }
+}
+
+@keyframes stream {
+  from {
+    transform: translateX(-100%);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.9;
+  }
+  65% {
+    opacity: 0.8;
+  }
+  to {
+    transform: translateX(100cqw);
+    opacity: 0;
+  }
+}
+
+@keyframes swim {
+  50% {
+    transform: translateY(-7px) rotate(3deg);
+  }
+}
+
+@keyframes wave {
+  from {
+    transform: rotate(-12deg) scaleY(0.94);
+  }
+  to {
+    transform: rotate(12deg) scaleY(1.06);
+  }
+}
+
+@keyframes outer-wave {
+  from {
+    transform: rotate(-8deg);
+  }
+  to {
+    transform: rotate(8deg);
+  }
+}
+
+@keyframes blink {
+  0%,
+  42%,
+  48%,
+  100% {
+    transform: scaleY(1);
+  }
+  45% {
+    transform: scaleY(0.07);
+  }
+}
+
+@keyframes glance {
+  20%,
+  38% {
+    transform: translateX(4px);
+  }
+  62%,
+  85% {
+    transform: translateX(-5px);
+  }
+}
+
+@keyframes swoop {
+  0% {
+    opacity: 0;
+    transform: translate(-365px, -65px) rotate(-20deg);
+    animation-timing-function: cubic-bezier(0.3, 0.1, 0.55, 0.9);
+  }
+  10% {
+    opacity: 1;
+  }
+  38% {
+    transform: translate(8px, 2px) rotate(6deg);
+  }
+  51% {
+    transform: translate(-3px, -2px) rotate(-2deg);
+  }
+  62%,
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes streak {
+  12%,
+  24% {
+    opacity: 0.85;
+  }
+  36%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes squint {
+  25% {
+    transform: scaleY(1);
+  }
+  37%,
+  100% {
+    transform: scaleY(0);
+  }
+}
+
+@keyframes nod {
+  22% {
+    transform: rotate(-6deg);
+  }
+  40% {
+    transform: translate(5px, 8px) scale(1.08, 0.9) rotate(5deg);
+  }
+  63% {
+    transform: translateY(-4px) scale(1.04) rotate(-5deg);
+  }
+  85%,
+  100% {
+    transform: rotate(-4deg);
+  }
+}
+
+@keyframes smirk {
+  45% {
+    d: path('M93 120 Q100 126 107 120');
+  }
+  70%,
+  100% {
+    d: path('M90 122 Q108 132 115 115');
+  }
+}
+
+@keyframes sparkle {
+  55% {
+    opacity: 0;
+    transform: scale(0) rotate(-45deg);
+  }
+  71% {
+    opacity: 1;
+    transform: scale(1.2) rotate(10deg);
+  }
+  93%,
+  100% {
+    opacity: 0;
+    transform: scale(0) rotate(65deg);
+  }
+}
