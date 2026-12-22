@@ -5453,7 +5453,7 @@ describe('daemon over its socket', () => {
     });
   });
 
-  it('keeps an independent session ended when a hook would take an occupied or reserved slot', async () => {
+  it('reattaches a restarted independent session on its next prompt after a slot opens', async () => {
     const { session } = await startSession();
     const origin = await daemon.sessions.create({ cwd: repo });
     daemon.store.updateSession(session.id, { independentOrigin: origin.id });
@@ -5471,15 +5471,35 @@ describe('daemon over its socket', () => {
       state: 'ended',
       agentSessionId: 'claude-1',
     });
-    send('SessionStart', 'claude-2');
+    const transcript = join(home, 'new.jsonl');
+    daemon.claude.handle(
+      hookEvent('SessionStart', { session_id: 'claude-2', transcript_path: transcript }, env),
+    );
     send('UserPromptSubmit', 'claude-2');
     expect(daemon.sessions.get(session.id).state).toBe('ended');
+    expect(daemon.store.activityOf([session.id]).map((entry) => entry.text)).toContainEqual(
+      expect.stringMatching(/independent session limit.*prompt/i),
+    );
     await daemon.sessions.stop(replacement.id);
-    send('SessionStart', 'claude-2');
+    send('UserPromptSubmit', 'unrelated');
+    daemon.claude.handle(
+      hookEvent(
+        'UserPromptSubmit',
+        { session_id: 'claude-2' },
+        {
+          ...env,
+          ancestors: env.ancestors.map((pid, index) => (index === 1 ? pid + 1 : pid)),
+        },
+      ),
+    );
+    expect(daemon.sessions.get(session.id).state).toBe('ended');
+    send('UserPromptSubmit', 'claude-2');
     expect(daemon.sessions.get(session.id)).toMatchObject({
-      state: 'idle',
+      state: 'working',
       agentSessionId: 'claude-2',
+      transcriptPath: transcript,
     });
+    expect(daemon.store.liveIndependentCount(origin.id)).toBe(10);
   });
 
   it('reserves an independent session slot before closing the agent shell on reopen', async () => {

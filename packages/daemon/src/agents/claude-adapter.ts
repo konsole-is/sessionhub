@@ -160,6 +160,7 @@ const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh', 'fish', 'powershell'
 interface HookClaude {
   pid: number;
   index: number;
+  restart?: { id: string; transcriptPath: string | null };
 }
 
 /**
@@ -296,12 +297,6 @@ export class ClaudeAdapter {
     const session = this.resolveSession(event, payload);
     if (!session) return null;
     if (
-      session.state === 'ended' &&
-      session.independentOrigin &&
-      !this.hasIndependentSlot?.(session.independentOrigin)
-    )
-      return null;
-    if (
       !session.outside &&
       !session.hooksSeen &&
       event.event === 'Notification' &&
@@ -395,13 +390,32 @@ export class ClaudeAdapter {
       event.event === 'UserPromptSubmit' && typeof payload.turn_id === 'string'
         ? payload.turn_id
         : undefined;
+    const recorded = this.agentClaudes.get(session.id);
+    const restart = session.state === 'ended' && session.independentOrigin && recorded?.restart;
+    if (restart && event.event !== 'SessionStart') {
+      const own = hookClaude(event);
+      if (
+        spooled ||
+        payload.session_id !== restart.id ||
+        !own ||
+        own.pid !== recorded.pid ||
+        !this.startedInAgentTerminal(session.id, event, own)
+      )
+        return null;
+      if (event.event === 'SessionEnd') delete recorded.restart;
+      if (event.event !== 'UserPromptSubmit' || !this.live(session)) return null;
+    }
     if (codex) {
       if (this.stale || session.state === 'archived') return null;
       const active = this.recovering ? saved?.codexTurnId : this.codexTurns.get(session.id);
       if (active && payload.turn_id && payload.turn_id !== active && !turnBoundary) return null;
       if (!session.outside) {
         if (!this.agentProcessRunning(session.id) && !spooled) return null;
-        if (event.event !== 'SessionStart' && payload.session_id !== session.agentSessionId)
+        if (
+          !restart &&
+          event.event !== 'SessionStart' &&
+          payload.session_id !== session.agentSessionId
+        )
           return null;
       }
     }
@@ -413,9 +427,37 @@ export class ClaudeAdapter {
       if (this.agentShellPid(session.id) !== null) return null;
       if (codex && session.state === 'starting' && event.event !== 'SessionStart') return null;
     }
-    const accepted = session.outside || this.fromRecordedAgent(session, event, payload, spooled);
+    const attaching = restart && event.event === 'UserPromptSubmit';
+    const accepted =
+      session.outside || attaching || this.fromRecordedAgent(session, event, payload, spooled);
     if (!session.outside) this.noteHookClaude(session.id, event);
     if (!accepted) return null;
+    if (session.state === 'ended' && session.independentOrigin) {
+      if (!this.hasIndependentSlot?.(session.independentOrigin)) {
+        const own = hookClaude(event);
+        if (
+          !spooled &&
+          event.event === 'SessionStart' &&
+          payload.session_id &&
+          own &&
+          this.live(session) &&
+          this.startedInAgentTerminal(session.id, event, own)
+        ) {
+          this.agentClaudes.set(session.id, {
+            ...own,
+            restart: { id: payload.session_id, transcriptPath: payload.transcript_path ?? null },
+          });
+          this.store.addActivity(
+            session.id,
+            'The independent session limit is full. Sessionhub is not tracking this agent. Once a slot opens, send a prompt in this terminal to reconnect.',
+            'attention',
+          );
+          overviewChanged(this.notifier, this.store, session.id);
+        }
+        return null;
+      }
+      if (recorded) delete recorded.restart;
+    }
     // A Stop can be newer than the prompt that invalidated a completion report.
     if (
       event.event === 'UserPromptSubmit' &&
@@ -497,6 +539,7 @@ export class ClaudeAdapter {
         this.pendingTools.set(session.id, new Map(saved.pending));
       if (!delayed) {
         if (payload.session_id) patch.agentSessionId = payload.session_id;
+        if (attaching && restart) patch.transcriptPath = restart.transcriptPath;
         if (payload.transcript_path) patch.transcriptPath = payload.transcript_path;
         if (event.configDir) patch.configDir = event.configDir;
       }
