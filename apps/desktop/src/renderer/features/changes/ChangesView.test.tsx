@@ -876,6 +876,7 @@ describe('on-demand patches', () => {
 
   it('keeps unsent line comments and replies when a replacement patch fails and recovers', async () => {
     let version = 'a';
+    const edited = fileContent.replace('line 5', 'new text').replace('line 12', 'new context');
     installBridge({
       'changes.get': () => ({ ...listed(version), threads: [thread()] }),
       'changes.patch': ({ version }) => {
@@ -884,11 +885,12 @@ describe('on-demand patches', () => {
           return diffFile({ hunks: [...diffFile().hunks, changedLine(25)] });
         return diffFile();
       },
-      'files.read': () => ({ content: fileContent }),
+      'files.read': () => ({ content: version === 'failed' ? edited : fileContent }),
     });
     const { client } = renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
     client.setQueryDefaults(keys.patches, { retryDelay: 0 });
     const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /12 unchanged lines/ }));
     await user.click(await screen.findByRole('button', { name: 'Select line 5' }));
     const comment = () => screen.getByRole('textbox', { name: /on line 5/ });
     const reply = () => screen.getByRole('textbox', { name: 'Reply to the session' });
@@ -897,6 +899,11 @@ describe('on-demand patches', () => {
     version = 'failed';
     await act(() => client.invalidateQueries({ queryKey: keys.changes('s1') }));
     expect(await screen.findByText(/Cannot refresh patch/)).toHaveTextContent('last loaded diff');
+    expect(document.querySelector('[data-line="12"]')).toHaveTextContent('line 12');
+    await waitFor(() => expect(document.querySelector('[data-line="5"] span')).not.toBeNull(), {
+      timeout: 10_000,
+    });
+    expect(document.querySelector('[data-line="5"]')).toHaveTextContent('line 5');
     expect(comment()).toHaveValue('My comment');
     expect(reply()).toHaveValue('My reply');
     version = 'recovered';
@@ -906,4 +913,65 @@ describe('on-demand patches', () => {
     expect(comment()).toHaveValue('My comment');
     expect(reply()).toHaveValue('My reply');
   });
+
+  it('keeps a new patch separate from the previous source while the new text loads', async () => {
+    const source = Promise.withResolvers<{ content: string }>();
+    let version = 'a';
+    const next = changedLine(20);
+    next.lines[2]!.text = 'edited line';
+    const patch = vi.fn(() => diffFile({ hunks: [version === 'a' ? changedLine(5) : next] }));
+    installBridge({
+      'changes.get': () => listed(version),
+      'changes.patch': patch,
+      'files.read': () => (version === 'a' ? { content: fileContent } : source.promise),
+    });
+    const { client } = renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+    await screen.findByRole('button', { name: /24 unchanged lines/ });
+    version = 'edited';
+    await act(() => client.invalidateQueries({ queryKey: keys.changes('s1') }));
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
+    await frames();
+    expect(document.querySelector('[data-line="5"]')).toHaveTextContent('line 5');
+    expect(document.querySelector('[data-line="20"]')).toBeNull();
+    await act(async () =>
+      source.resolve({ content: fileContent.replace('line 20', 'edited line') }),
+    );
+    await screen.findByRole('button', { name: 'Select line 20' });
+    expect(document.querySelector('[data-line="20"]')).toHaveTextContent('edited line');
+    expect(document.querySelector('[data-line="5"]')).toBeNull();
+  });
+
+  it.each(['patch', 'source'])(
+    'retries a failed %s on a same-version Changes notice',
+    async (failed) => {
+      let available = false;
+      const patch = vi.fn(() => {
+        if (!available && failed === 'patch') throw new Error('Cannot read diff');
+        return diffFile();
+      });
+      const read = vi.fn(() => {
+        if (!available && failed === 'source') throw new Error('Cannot read source');
+        return { content: fileContent };
+      });
+      installBridge({
+        'changes.get': () => listed(),
+        'changes.patch': patch,
+        'files.read': read,
+      });
+      const { client } = renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+      client.setQueryDefaults(keys.patches, { retryDelay: 0 });
+      if (failed === 'patch') await screen.findByText(/Cannot read diff/);
+      else {
+        await screen.findByRole('button', { name: 'Select line 5' });
+        await userEvent.click(screen.getByRole('button', { name: 'Whole file' }));
+        expect(document.querySelector('[data-line="12"]')).toBeNull();
+      }
+      available = true;
+      act(() => invalidateTopic(client, 'changes', 's1'));
+      await screen.findByRole('button', {
+        name: failed === 'patch' ? 'Select line 5' : 'Select line 12',
+      });
+      expect(failed === 'patch' ? read : patch).toHaveBeenCalledTimes(1);
+    },
+  );
 });

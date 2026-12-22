@@ -333,25 +333,34 @@ export function FileView({
 }: FileViewProps) {
   const summary = workspace.diff.find((candidate) => candidate.path === file.path);
   const viewer = use(ViewerContext);
+  const readBase = summary?.status === 'deleted';
+  const source = use(FileSourceContext);
+  // For a deleted file, `content` is the old content, which only the whole-file view shows.
+  const read = useFile(
+    workspace.sessionId,
+    workspace.root,
+    readBase && !source.readsBase ? null : file.path,
+    visible,
+    readBase ? 'base' : 'head',
+    summary?.symlink ? undefined : summary?.patchVersion,
+  );
   const patch = useChangePatch(
     viewer ?? workspace.sessionId,
     workspace.root,
     file.path,
     summary?.patchVersion,
     visible,
+    read,
   );
   const diff = patch.data ?? summary;
   const deleted = diff?.status === 'deleted';
-  const source = use(FileSourceContext);
-  // For a deleted file, `content` is the old content, which only the whole-file view shows.
-  const { data: content = null, error } = useFile(
-    workspace.sessionId,
-    workspace.root,
-    deleted && !source.readsBase ? null : file.path,
-    visible,
-    deleted ? 'base' : 'head',
-    summary?.symlink ? undefined : summary?.patchVersion,
-  );
+  const { error } = read;
+  const content =
+    mode === 'file' || !summary?.patchVersion
+      ? (read.data ?? null)
+      : summary.symlink
+        ? null
+        : patch.content;
   const noPreview = diff?.binary || (diff?.tooLarge && (mode === 'diff' || error !== null));
   const local = !deleted && source === filesSource;
   const [expanded, setExpanded] = useState<Set<string>>(new Set());

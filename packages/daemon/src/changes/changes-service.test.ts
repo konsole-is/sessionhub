@@ -719,4 +719,24 @@ describe('loading a Changes list before opening a file', () => {
     expect(await uncovered('details')).toEqual(names.map(() => [[1, 1]]));
     expect(await uncovered()).toEqual(names.map(() => [[1, 1]]));
   });
+
+  it.skipIf(windowsLacks('names with these characters'))(
+    'opens a tracked patch with a tab and emoji in its quoted name',
+    async () => {
+      const { dir, git } = repo();
+      const path = 'a\t😀.ts';
+      writeFileSync(join(dir, path), 'before\n');
+      git('add', '.');
+      git('commit', '-qm', 'quoted file');
+      writeFileSync(join(dir, path), 'after\n');
+      const { changes, session } = service(dir);
+      const [summary] = (await changes.view(session, 'summary')).workspaces[0]!.diff;
+      expect(summary!.path).toBe(path);
+      const patch = await changes.patch(session, dir, path, summary!.patchVersion!);
+      expect(patch.path).toBe(path);
+      expect(patch.hunks[0]!.lines).toContainEqual(
+        expect.objectContaining({ kind: 'add', text: 'after' }),
+      );
+    },
+  );
 });

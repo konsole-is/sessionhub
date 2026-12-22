@@ -11,7 +11,7 @@ const escapes: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12,
 function unquotePath(path: string): string {
   if (!path.startsWith('"') || !path.endsWith('"') || path.length < 2) return path;
   const bytes: number[] = [];
-  const body = path.slice(1, -1);
+  const body = [...path.slice(1, -1)];
   for (let index = 0; index < body.length; index++) {
     const char = body[index]!;
     if (char !== '\\') {
@@ -19,7 +19,7 @@ function unquotePath(path: string): string {
       continue;
     }
     const next = body[++index] ?? '';
-    const octal = body.slice(index, index + 3);
+    const octal = body.slice(index, index + 3).join('');
     if (/^[0-7]{3}$/.test(octal)) {
       bytes.push(parseInt(octal, 8));
       index += 2;

@@ -123,6 +123,7 @@ export function useChangePatch(
   path: string,
   version: string | undefined,
   active: boolean,
+  source: { data: string | null | undefined; isPlaceholderData: boolean },
 ) {
   const client = useQueryClient();
   const { data, error, isFetching, isPending } = useQuery<DiffFile>({
@@ -141,11 +142,20 @@ export function useChangePatch(
     },
   });
   // The line composer lives in its row. Keep that row mounted during an edit.
-  const [last, setLast] = useState({ sessionId, root, path, data });
+  const content = data && !source.isPlaceholderData ? (source.data ?? null) : null;
+  const [last, setLast] = useState({ sessionId, root, path, data, content });
   const sameFile = last.sessionId === sessionId && last.root === root && last.path === path;
-  const shown = data ?? (version && sameFile ? last.data : undefined);
-  if (!sameFile || last.data !== shown) setLast({ sessionId, root, path, data: shown });
-  return { data: shown, error, isFetching, isPending: isPending && !shown };
+  if (version && sameFile && last.data && (!data || source.isPlaceholderData))
+    return {
+      data: last.data,
+      content: last.content,
+      error,
+      isFetching: isFetching || source.isPlaceholderData,
+      isPending: false,
+    };
+  if (!sameFile || last.data !== data || last.content !== content)
+    setLast({ sessionId, root, path, data, content });
+  return { data, content, error, isFetching, isPending };
 }
 
 export const useTerminals = (sessionId: string) =>
@@ -317,10 +327,15 @@ export function invalidateTopic(
   }
   void client.invalidateQueries({ queryKey: sessionId ? [topic, sessionId] : [topic] });
   if (topic === 'changes') {
-    // Local reads pinned to a summary version reload with that file's next edit.
+    // Successful reads pinned to a summary version reload with that file's next edit.
     void client.invalidateQueries({
       queryKey: keys.allFiles,
-      predicate: ({ queryKey }) => queryKey[5] !== filesSource.name || !queryKey[6],
+      predicate: ({ queryKey, state }) =>
+        queryKey[5] !== filesSource.name || !queryKey[6] || state.status === 'error',
+    });
+    void client.invalidateQueries({
+      queryKey: sessionId ? [...keys.patches, sessionId] : keys.patches,
+      predicate: ({ state }) => state.status === 'error',
     });
     // The threads, the grouping and the reviewed marks of a review session send `changes`.
     void client.invalidateQueries({ queryKey: sessionId ? keys.review(sessionId) : ['reviews'] });
