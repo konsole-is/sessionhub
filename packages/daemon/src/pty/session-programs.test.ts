@@ -12,6 +12,7 @@ vi.mock('@sessionhub/protocol/windows', () => ({
   windowsProgramsAtStop: vi.fn(() => programs),
   windowsProcessEnvironment: (pid: number) => {
     if (pid === 101) return ['SESSIONHUB_PROCESS_OWNER=own'];
+    if (pid === 102) return ['SESSIONHUB_PROCESS_OWNER='];
     if (pid === 104) return ['SESSIONHUB_PROCESS_OWNER=other'];
     return [];
   },

@@ -479,8 +479,8 @@ export class SessionService {
           throw error;
         }
       }
-      const scan = this.closing.get(record.id);
-      if (scan && scan !== 'closing') {
+      const scan = this.stopScan(record.id);
+      if (scan) {
         await scan;
         await this.archiving.get(record.id);
       }
@@ -707,12 +707,12 @@ export class SessionService {
   }
 
   isStopping(sessionId: string): boolean {
-    return this.closing.has(sessionId);
+    return this.closing.get(sessionId) === 'closing';
   }
 
-  ignoreHook(sessionId: string, event: string): boolean {
-    const phase = this.closing.get(sessionId);
-    return phase === 'closing' || (phase !== undefined && event === 'SessionEnd');
+  stopScan(sessionId: string): Promise<'closing' | 'skipped'> | undefined {
+    const scan = this.closing.get(sessionId);
+    return scan === 'closing' ? undefined : scan;
   }
 
   /**
@@ -2276,8 +2276,8 @@ export class SessionService {
     // Typing the command into the user's own shell applies the shell profile,
     // direnv and shell functions that choose the agent's configuration.
     await this.host.waitForOutput(record.id, 3000);
-    const scan = this.closing.get(session.id);
-    if (scan && scan !== 'closing') {
+    const scan = this.stopScan(session.id);
+    if (scan) {
       await scan;
       await this.archiving.get(session.id);
     }

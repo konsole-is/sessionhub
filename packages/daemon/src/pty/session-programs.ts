@@ -73,7 +73,7 @@ async function programs(variable: string, known: Map<number, string>, shells: nu
       continue;
     if (!markers.has(pid)) markers.set(pid, owner(pid));
     const marker = markers.get(pid);
-    if (marker && marker !== variable) continue;
+    if (marker && marker !== OWNER && marker !== variable) continue;
     if (
       marker === variable ||
       known.get(pid) === started ||

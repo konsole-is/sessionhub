@@ -135,7 +135,7 @@ export interface ClaudeAdapterOptions {
   notifier: Notifier;
   savedCopiesDir: string;
   isCodex?: (agent: string) => boolean;
-  ignoreHook?: (sessionId: string, event: string) => boolean;
+  ignoreHook?: (sessionId: string, event: HookEventParams) => boolean;
   /** SessionService.agentProcessRunning. */
   agentProcessRunning: (sessionId: string) => boolean;
   /** SessionService.agentShellPid. */
@@ -248,7 +248,7 @@ export class ClaudeAdapter {
   private turnUpdated = false;
   private recovering = false;
   private readonly isCodex: (agent: string) => boolean;
-  private readonly ignoreHook: (sessionId: string, event: string) => boolean;
+  private readonly ignoreHook: (sessionId: string, event: HookEventParams) => boolean;
   private readonly codexTurns = new Map<string, string>();
   private readonly pendingTools = new Map<string, Map<string | null, PendingTool>>();
   /** The last Codex turn of each session that asked for a permission, and who answers it. */
@@ -295,7 +295,7 @@ export class ClaudeAdapter {
       delete payload.session_id;
     const session = this.resolveSession(event, payload);
     // The shutdown hook can arrive while Stop still waits for the other terminals.
-    if (!session || this.ignoreHook(session.id, event.event)) return null;
+    if (!session || this.ignoreHook(session.id, event)) return null;
     if (
       !session.outside &&
       !session.hooksSeen &&

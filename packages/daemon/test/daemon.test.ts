@@ -4575,6 +4575,29 @@ describe('daemon over its socket', () => {
     expect(daemon.sessions.get(session.id).state).toBe('needs_you');
   });
 
+  it('applies SessionEnd when a failed scan leaves the shell open', async () => {
+    const { session, terminal } = await startSession();
+    const env = { sessionEnv: session.id, ...agentChain(session.id) };
+    await client.request('hooks.event', hookEvent('SessionStart', { session_id: 'claude-1' }, env));
+    const scan = vi
+      .spyOn(sessionPrograms, 'trackSessionPrograms')
+      .mockImplementationOnce(async () => {
+        await client.request(
+          'hooks.event',
+          hookEvent('SessionEnd', { session_id: 'claude-1' }, env),
+        );
+        expect(daemon.sessions.get(session.id).state).not.toBe('ended');
+        throw new Error('scan failed');
+      });
+    try {
+      await expect(daemon.sessions.stop(session.id)).rejects.toThrow('scan failed');
+      expect(daemon.sessions.get(session.id).state).toBe('ended');
+      expect(daemon.host.isAlive(terminal.id)).toBe(true);
+    } finally {
+      scan.mockRestore();
+    }
+  });
+
   it('handles an agent exit during a failed process scan', async () => {
     const { session, terminal } = await startSession();
     const shell = await daemon.sessions.openShell(session.id);
@@ -4628,6 +4651,12 @@ describe('daemon over its socket', () => {
             'hooks.event',
             hookEvent('UserPromptSubmit', { prompt: 'More work' }, { sessionEnv: session.id }),
           );
+          if (action === 'clear')
+            await client.request('mcp.call', {
+              caller: { sessionEnv: session.id, parentPid: 0 },
+              tool: 'end_turn',
+              args: { waiting_for: 'nothing' },
+            });
           return track(...args);
         });
       try {
