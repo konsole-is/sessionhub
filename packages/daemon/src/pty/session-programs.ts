@@ -66,8 +66,8 @@ async function programs(variable: string, known: Map<number, string>, shells: nu
       own.set(child.pid, child.started);
     }
   }
-  known.clear();
   for (const [pid, started] of own) known.set(pid, started);
+  return own;
 }
 
 /**
@@ -88,18 +88,23 @@ export async function trackSessionPrograms(
     let forced = false;
     const signaled = new Map<number, string>();
     for (;;) {
-      await programs(variable, known);
+      let current = await programs(variable, known);
       // A launcher can exit while the scan runs, before it sees the new server.
-      if (!known.size) await programs(variable, known);
-      if (!known.size) return;
+      if (!current.size) current = await programs(variable, known);
+      if (!current.size) return;
+      const starts =
+        process.platform === 'win32'
+          ? null
+          : new Map((await readProcesses()).map((row) => [row.pid, row.started]));
       const now = performance.now();
       start ??= now;
       if (forced && now - start >= STOP_MS) break;
       forced = process.platform === 'win32' || now - start >= GRACE_MS;
-      for (const [pid, started] of known) {
-        if (process.platform === 'win32') {
+      for (const [pid, started] of current) {
+        if (!starts) {
           endWindowsProgram(pid, started);
         } else {
+          if (starts.get(pid) !== started) continue;
           if (!forced && signaled.get(pid) === started) continue;
           try {
             process.kill(pid, forced ? 'SIGKILL' : 'SIGTERM');

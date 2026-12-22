@@ -95,6 +95,7 @@ it('rechecks an empty Unix scan when the parent exits as its child starts', asyn
     .mockResolvedValueOnce([self])
     .mockResolvedValueOnce([self])
     .mockResolvedValueOnce([self, child])
+    .mockResolvedValueOnce([self, child])
     .mockResolvedValue([self]);
   const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
   const stop = await trackSessionPrograms('own', [], new Map());
@@ -110,6 +111,8 @@ it('attempts termination even when a slow process scan takes the entire timeout'
     .mockResolvedValueOnce([self, child])
     .mockResolvedValueOnce([self, child])
     .mockResolvedValueOnce([self, child])
+    .mockResolvedValueOnce([self, child])
+    .mockResolvedValueOnce([self, child])
     .mockResolvedValue([self]);
   const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
   const stop = await trackSessionPrograms('own', [101], new Map());
@@ -119,4 +122,28 @@ it('attempts termination even when a slow process scan takes the entire timeout'
     [child.pid, 'SIGTERM'],
     [child.pid, 'SIGKILL'],
   ]);
+});
+
+it('retains the identity of an unmarked job missing from one snapshot', async () => {
+  programs.push({ pid: 102, ppid: 101, started: '11' });
+  const stop = await trackSessionPrograms('own', [101], new Map());
+  programs.splice(1, 1);
+  vi.mocked(windowsProgramsAtStop).mockReturnValueOnce([daemon]);
+  await stop();
+  expect(programs).toEqual([daemon]);
+});
+
+it('skips a Unix pid reused during the environment scan', async () => {
+  Object.defineProperty(process, 'platform', { value: 'darwin' });
+  const self = { ...daemon, pgid: 1, tpgid: 1 };
+  const child = { ...launcher, pgid: 2, tpgid: 2 };
+  vi.spyOn(processList, 'readProcesses')
+    .mockResolvedValueOnce([self, child])
+    .mockResolvedValueOnce([self, child])
+    .mockResolvedValueOnce([self, { ...child, started: '21' }])
+    .mockResolvedValue([self]);
+  const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
+  const stop = await trackSessionPrograms('own', [], new Map());
+  await stop();
+  expect(signal).not.toHaveBeenCalled();
 });
