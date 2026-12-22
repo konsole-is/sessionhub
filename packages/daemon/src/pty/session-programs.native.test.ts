@@ -3,7 +3,12 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { assert, expect, it } from 'vitest';
 import { macProcessInfo } from '@sessionhub/protocol/node';
-import { endWindowsProgram, windowsProgramsAtStop } from '@sessionhub/protocol/windows';
+import {
+  endWindowsProgram,
+  windowsProcessStart,
+  windowsProgramsAtStop,
+  windowsSessionJob,
+} from '@sessionhub/protocol/windows';
 import { readProcesses } from './background-commands.ts';
 import { ProcessFamily, trackSessionPrograms } from './session-programs.ts';
 
@@ -31,6 +36,34 @@ async function expectResponsive(child: ReturnType<typeof start>) {
   child.stdin.write('?');
   expect(String((await reply)[0])).toBe('?');
 }
+
+it.runIf(process.platform === 'win32')(
+  'tracks only the matching process in a Windows job until it exits',
+  async () => {
+    const job = windowsSessionJob();
+    const child = start();
+    try {
+      await once(child.stdout, 'data');
+      const pid = child.pid!;
+      const started = windowsProcessStart(pid);
+      assert(started);
+      const stale = String(BigInt(started) - 1n);
+      expect(job.add(pid, stale)).toBe(false);
+      expect(job.remain()).toBe(false);
+      expect(job.add(pid, started)).toBe(true);
+      expect(job.includes(pid, started)).toBe(true);
+      expect(job.includes(pid, stale)).toBe(false);
+      expect(job.remain()).toBe(true);
+      const exited = once(child, 'exit');
+      child.stdin.end();
+      await exited;
+      await expect.poll(() => job.remain()).toBe(false);
+    } finally {
+      child.kill();
+      job.close();
+    }
+  },
+);
 
 it('stops the marked program and spares a live PID whose start time differs by one tick', async () => {
   const session = randomUUID();
