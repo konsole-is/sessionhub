@@ -392,6 +392,24 @@ export class ClaudeAdapter {
         : undefined;
     const recorded = this.agentClaudes.get(session.id);
     const restart = session.state === 'ended' && session.independentOrigin && recorded?.restart;
+    if (
+      spooled &&
+      event.event === 'SessionStart' &&
+      session.state === 'ended' &&
+      session.independentOrigin
+    ) {
+      const own = hookClaude(event);
+      if (
+        event.at <= this.startedAt() ||
+        event.at < (session.endedAt ?? 0) ||
+        (restart && event.at < restart.at) ||
+        !own ||
+        !isAlive(own.pid) ||
+        !this.live(session) ||
+        !this.startedInAgentTerminal(session.id, event, own)
+      )
+        return null;
+    }
     if (restart && event.event !== 'SessionStart') {
       const own = hookClaude(event);
       if (
@@ -442,7 +460,6 @@ export class ClaudeAdapter {
         }
         const own = hookClaude(event);
         if (
-          !spooled &&
           event.event === 'SessionStart' &&
           payload.session_id &&
           own &&
@@ -1058,7 +1075,7 @@ export class ClaudeAdapter {
       !recorded &&
       !replay &&
       (fork || payload.source === 'resume');
-    if (!resuming && (!ended || spooled)) return false;
+    if (!resuming && (!ended || (spooled && !session.independentOrigin))) return false;
     if (!own || (recorded && isAlive(recorded.pid))) return false;
     if (!this.startedInAgentTerminal(session.id, event, own)) return false;
     record();

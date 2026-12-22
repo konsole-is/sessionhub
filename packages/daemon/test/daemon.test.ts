@@ -5560,6 +5560,40 @@ describe('daemon over its socket', () => {
     expect(daemon.store.liveIndependentCount('original')).toBe(10);
   });
 
+  it('remembers a fresh queued restart of an independent session at capacity', async () => {
+    const { session } = await startSession();
+    const env = { sessionEnv: session.id, ...agentChain(session.id) };
+    daemon.store.updateSession(session.id, {
+      state: 'ended',
+      independentOrigin: 'tree',
+      agentSessionId: 'original',
+    });
+    for (let i = 0; i < 10; i++)
+      daemon.store.insertSession(sessionRecord({ id: `other-${i}`, independentOrigin: 'tree' }));
+    const start = hookEvent('SessionStart', { session_id: 'next' }, env);
+    const notices = () =>
+      daemon.store.activityOf([session.id]).filter((a) => /limit is full/.test(a.text));
+    daemon.claude.handle({ ...start, at: 1 }, true);
+    daemon.claude.handle(
+      { ...start, ancestors: env.ancestors.map((pid, i) => (i === 1 ? 2 ** 22 + 5 : pid)) },
+      true,
+    );
+    expect(notices()).toHaveLength(0);
+    daemon.claude.handle(start, true);
+    expect(notices()).toHaveLength(1);
+    expect(daemon.sessions.get(session.id).state).toBe('ended');
+    daemon.store.updateSession('other-0', { state: 'ended' });
+    daemon.claude.handle(
+      hookEvent('UserPromptSubmit', { session_id: 'next', prompt: 'Continue' }, env),
+      true,
+    );
+    expect(daemon.sessions.get(session.id)).toMatchObject({
+      state: 'working',
+      agentSessionId: 'next',
+    });
+    expect(daemon.store.liveIndependentCount('tree')).toBe(10);
+  });
+
   it('keeps a queued PR link from an ended independent session at capacity', () => {
     const url = 'https://github.com/acme/app/pull/7';
     const done = { delivered: [], leftOut: [], summary: 'Complete', at: 30, clearedAt: null };
