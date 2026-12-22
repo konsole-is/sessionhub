@@ -7656,7 +7656,7 @@ echo "$!" > "$HOME/background-pid"
       },
     );
 
-    for (const name of ['bash', 'csh', 'tcsh']) {
+    for (const name of ['bash', 'csh', 'tcsh', 'fish']) {
       const shell =
         name === 'bash'
           ? '/bin/bash'
@@ -7667,14 +7667,29 @@ echo "$!" > "$HOME/background-pid"
         `returns to the approved sibling folder after the ${name} profile changes directory`,
         async () => {
           await restartDaemon(undefined, { env: { ...daemonEnv(), SHELL: shell } });
+          // Fish waits for the terminal's device attributes before reading commands.
+          if (name === 'fish')
+            daemon.host.on('data', (id, data) => {
+              if (data.includes('\x1b[0c')) daemon.host.write(id, '\x1b[?1;2c');
+            });
           const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
-          const cwd = join(linkedWorktree(), "owner's files");
+          const cwd = join(
+            linkedWorktree(),
+            "owner's files !here $HOME" + (name === 'fish' ? '\\\\' : ''),
+          );
           mkdirSync(cwd);
-          const profile = name === 'bash' ? '.bashrc' : '.cshrc';
-          const alias = name === 'bash' ? 'alias cd="exit 1"' : 'alias cd "exit 1"';
+          const profile =
+            name === 'fish' ? '.config/fish/config.fish' : name === 'bash' ? '.bashrc' : '.cshrc';
+          if (name === 'fish') mkdirSync(join(home, '.config/fish'), { recursive: true });
+          const startup =
+            name === 'fish'
+              ? 'set -e SESSIONHUB_LAUNCH_CWD'
+              : name === 'bash'
+                ? 'SESSIONHUB_LAUNCH_CWD="$HOME/repo"\nalias cd="exit 1"'
+                : 'setenv SESSIONHUB_LAUNCH_CWD "$HOME/repo"\nalias cd "exit 1"';
           writeFileSync(
             join(home, profile),
-            `cd "$HOME/repo" && /bin/pwd -P > "$HOME/profile-dir"\n${alias}\n`,
+            `cd "$HOME/repo" && /bin/pwd -P > "$HOME/profile-dir"\n${startup}\n`,
           );
           await setConfig({
             agents: {
@@ -7703,7 +7718,7 @@ echo "$!" > "$HOME/background-pid"
         writeFileSync(
           join(home, '.bash_profile'),
           `[ -f project.txt ] && loaded=yes
-PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_READY=yes; fi'
+PROMPT_COMMAND='unset SESSIONHUB_LAUNCH_CWD; if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_READY=yes; fi'
 `,
         );
         await setConfig({
@@ -8966,8 +8981,10 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
           await waitFor(() => existsSync(ready));
           daemon.sessions.beginStop();
           await daemon.sessions.settleStarts(3000);
-          expect(git('branch', '--list', 'session/*')).toMatch(/session\/[a-f0-9]{8}/);
-          expect(git('worktree', 'list', '--porcelain')).not.toContain(`${repo}-`);
+          const branch = git('branch', '--list', 'session/*', '--format=%(refname:short)');
+          expect(branch).toMatch(/^session\/[a-f0-9]{8}$/);
+          expect(existsSync(`${repo}-${branch.slice('session/'.length)}`)).toBe(false);
+          expect(git('worktree', 'list', '--porcelain')).not.toContain('locked');
           expect(await start).toBeInstanceOf(Error);
         } finally {
           process.env.PATH = saved;

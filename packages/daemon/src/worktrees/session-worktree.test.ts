@@ -100,8 +100,11 @@ describe('createSessionWorktree', () => {
     } finally {
       spy.mockRestore();
     }
-    expect(repo.git(repo.dir, 'worktree', 'list', '--porcelain')).not.toContain('widgets-3f9a2c1d');
-    expect(repo.git(repo.dir, 'branch', '--list', 'session/*')).toBe('session/3f9a2c1d');
+    expect(existsSync(join(repo.home, 'widgets-3f9a2c1d'))).toBe(false);
+    expect(repo.git(repo.dir, 'worktree', 'list', '--porcelain')).toContain('prunable');
+    expect(repo.git(repo.dir, 'branch', '--list', 'session/*', '--format=%(refname:short)')).toBe(
+      'session/3f9a2c1d',
+    );
   });
 
   it.each(['write failure', 'new lock', 'new owner'])(
@@ -683,7 +686,9 @@ describe('createSessionWorktree', () => {
     }
     expect(existsSync(marker)).toBe(false);
     expect(existsSync(join(repo.home, 'widgets-3f9a2c1d'))).toBe(false);
-    expect(repo.git(repo.dir, 'branch', '--list', 'session/*').trim()).toBe('session/3f9a2c1d');
+    expect(repo.git(repo.dir, 'branch', '--list', 'session/*', '--format=%(refname:short)')).toBe(
+      'session/3f9a2c1d',
+    );
   });
 
   it(
@@ -981,13 +986,38 @@ describe('rollBackSessionWorktree', () => {
     return { ...(await captureCheckout({ path, branch, baseCommit })), folderExisted: false };
   }
 
-  it('unregisters an empty partial checkout and keeps its branch', async () => {
+  it('leaves the registration of an empty partial checkout for Git to prune', async () => {
     const repo = testRepo();
     const checkout = await unpopulatedCheckout(repo);
     await rollBackSessionWorktree(repo.dir, checkout);
     expect(existsSync(checkout.path)).toBe(false);
+    expect(existsSync(checkout.gitDir!)).toBe(true);
+    repo.git(repo.dir, 'worktree', 'prune', '--expire', 'now');
     expect(existsSync(checkout.gitDir!)).toBe(false);
     expect(repo.git(repo.dir, 'rev-parse', checkout.branch)).toBe(checkout.baseCommit);
+  });
+
+  it('keeps a replacement and its ignored files when the empty folder disappears', async () => {
+    const repo = testRepo();
+    commit(repo, { '.gitignore': '.env\n' });
+    const checkout = await unpopulatedCheckout(repo);
+    const file = join(checkout.path, '.env');
+    const fs = await import('node:fs');
+    const remove = fs.rmdirSync;
+    const spy = vi.spyOn(fs, 'rmdirSync').mockImplementation((path) => {
+      remove(path);
+      if (path !== checkout.path) return;
+      repo.git(repo.dir, 'worktree', 'prune', '--expire', 'now');
+      repo.git(repo.dir, 'worktree', 'add', '-q', '-b', 'replacement', checkout.path);
+      writeFileSync(file, 'local settings\n');
+    });
+    try {
+      await rollBackSessionWorktree(repo.dir, checkout);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(readFileSync(file, 'utf8')).toBe('local settings\n');
+    expect(repo.git(checkout.path, 'branch', '--show-current')).toBe('replacement');
   });
 
   it('leaves a locked partial checkout registered', async () => {

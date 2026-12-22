@@ -300,7 +300,7 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
       this.on('exit', onExit);
       try {
         // Only the shell joins the two parts. The terminal can echo input during startup.
-        entry.process.write(` \\echo 'sessionhub-'${token}\r`);
+        entry.process.write(` 'echo' 'sessionhub-'${token}\r`);
       } catch {
         finish(false);
       }

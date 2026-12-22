@@ -638,9 +638,8 @@ function sameSubfolder(startFolder: string, mainCheckout: string, worktree: stri
 }
 
 /**
- * Only unregister an empty, unfinished checkout we created. Git can delete ignored
- * files written after a scan, even by a writer that followed a directory move.
- * Keep completed checkouts and published branches for manual cleanup.
+ * Remove only an empty, unfinished checkout. Leave the branch and let Git prune
+ * the registration because removing by path can delete a replacement checkout.
  */
 export async function rollBackSessionWorktree(
   mainCheckout: string,
@@ -679,7 +678,7 @@ export async function rollBackSessionWorktree(
       ];
       if ((await tryGit(made.path, diff, env)) !== '') return false;
     }
-    return unchanged() && readMarker(marker) === owner;
+    return true;
   };
   const common = await tryGit(mainCheckout, [
     'rev-parse',
@@ -688,8 +687,8 @@ export async function rollBackSessionWorktree(
   ]);
   if (!common || dirname(gitDir) !== join(pathFromGit(common), 'worktrees')) return;
   if (!(await mayRemove().catch(() => false))) return;
-  if (!removeUnpopulatedCheckout(made.path, gitDir, index)) return;
-  await tryGit(mainCheckout, ['worktree', 'remove', made.path], env ?? undefined);
+  if (!unchanged() || readMarker(marker) !== owner) return;
+  removeUnpopulatedCheckout(made.path, gitDir, index);
 }
 
 function onlyGitFile(path: string): boolean {
@@ -717,25 +716,22 @@ function indexStamp(gitDir: string, name = 'index'): string | null {
   return `${index.dev}:${index.ino}:${index.size}:${index.mtimeNs}:${index.ctimeNs}`;
 }
 
-// Git sees missing tracked files as deletions. It can unregister a missing checkout.
-function removeUnpopulatedCheckout(path: string, gitDir: string, index: string | null): boolean {
+function removeUnpopulatedCheckout(path: string, gitDir: string, index: string | null): void {
   try {
-    if (!onlyGitFile(path) || indexStamp(gitDir) !== index) return false;
-    if (['index.lock', 'locked'].some((name) => occupied(join(gitDir, name)))) return false;
+    if (!onlyGitFile(path) || indexStamp(gitDir) !== index) return;
+    if (['index.lock', 'locked'].some((name) => occupied(join(gitDir, name)))) return;
     const sameFolder = captureFolder(path);
     const link = join(path, '.git');
     const file = readRegularFile(link, SHORT_FILE_BYTES);
-    if (!file || file.truncated) return false;
+    if (!file || file.truncated) return;
     unlinkSync(link);
     try {
       rmdirSync(path);
     } catch {
       if (sameFolder()) writeFileSync(link, file.bytes, { flag: 'wx' });
-      return false;
     }
-    return true;
   } catch {
-    return false;
+    return;
   }
 }
 

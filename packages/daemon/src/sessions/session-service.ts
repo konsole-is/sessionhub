@@ -2848,6 +2848,8 @@ export class SessionService {
     trust?: SessionWorktree['trust'],
   ): Promise<boolean> {
     const sibling = this.startingSiblings.get(record.sessionId);
+    if (sibling) rejectControlCharacters(record.cwd, 'folder');
+    const cwd = process.platform === 'win32' ? record.cwd.replaceAll('\\', '/') : record.cwd;
     // The Windows launcher can keep its initial folder locked even after Bash leaves it.
     const enterAfterCheck = process.platform === 'win32' && !!sibling?.worktrees.length;
     if (enterAfterCheck && sibling.worktrees.some(({ path }) => isHeldOpen(path))) return false;
@@ -2867,10 +2869,7 @@ export class SessionService {
       env: {
         ...this.terminalEnv(record.sessionId),
         ...extraEnv,
-        ...(sibling && {
-          SESSIONHUB_LAUNCH_CWD:
-            process.platform === 'win32' ? record.cwd.replaceAll('\\', '/') : record.cwd,
-        }),
+        ...(sibling && { SESSIONHUB_LAUNCH_CWD: cwd }),
       },
     });
     // Typing the command into the user's own shell applies the shell profile,
@@ -2924,10 +2923,12 @@ export class SessionService {
       if (sibling) {
         const name = this.shellName();
         if (['csh', 'tcsh', 'bsd-csh'].includes(name)) {
-          input = `unalias cd\rcd "$SESSIONHUB_LAUNCH_CWD" && ( ${input} )`;
+          const folder = shellQuote(cwd).replaceAll('!', '\\!');
+          input = `unalias cd\rcd ${folder} && ( ${input} )`;
         } else {
           const cd = ['bash', 'zsh', 'fish'].includes(name) ? 'builtin cd' : 'command cd';
-          input = `${cd} "$SESSIONHUB_LAUNCH_CWD" || exit 1; ${input}`;
+          const folder = shellQuote(name === 'fish' ? cwd.replaceAll('\\', '\\\\') : cwd);
+          input = `${cd} ${folder} || exit 1; ${input}`;
         }
       }
       try {
