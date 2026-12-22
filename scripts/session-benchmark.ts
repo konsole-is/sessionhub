@@ -111,7 +111,15 @@ async function changes(dir: string) {
 }
 
 async function terminals() {
-  type History = Scrollback & { pages?(): Iterable<string>; compressOlder?(): Promise<number> };
+  type History = Scrollback & {
+    pagedReplay?(): Promise<{ pages: Iterable<string> }>;
+    compressOlder?(): Promise<number>;
+  };
+  async function replay(history: History) {
+    if (history.pagedReplay) return (await history.pagedReplay()).pages;
+    const snapshot = await history.replay();
+    return [typeof snapshot === 'string' ? snapshot : snapshot.buffer];
+  }
   const histories: History[] = Array.from({ length: 8 }, () => new Scrollback());
   for (let round = 1; round <= 3; round++) {
     await measure('fill terminals ' + round, async () => {
@@ -136,7 +144,7 @@ async function terminals() {
         frames = 0;
       for (const h of histories) {
         let size = 0;
-        for (const page of h.pages?.() ?? [h.replay()]) {
+        for (const page of await replay(h)) {
           const frame = JSON.stringify({ buffer: page });
           const bytes = Buffer.byteLength(frame);
           maxReplyBytes = Math.max(maxReplyBytes, bytes);
@@ -145,7 +153,8 @@ async function terminals() {
           size += JSON.parse(frame).buffer.length;
           await setImmediate();
         }
-        assert.equal(size, 2_000_000);
+        // A restored cursor or screen can precede the retained output.
+        assert.ok(size >= 2_000_000);
       }
       return { maxReplyBytes, replyBytes, frames };
     });
