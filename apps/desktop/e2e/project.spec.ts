@@ -69,7 +69,7 @@ test('create a project from a session and see its plan', async () => {
   app = await launchApp(daemon);
   const { window } = app;
 
-  await window.getByRole('button', { name: 'More' }).click();
+  await window.getByRole('button', { name: 'More', exact: true }).click();
   await window.getByRole('menuitem', { name: 'New project from this session' }).click();
   const dialog = window.getByRole('dialog', { name: 'New project from Export' });
   await dialog.getByRole('button', { name: 'Create' }).click();
@@ -167,7 +167,7 @@ test('launches into a project and deletes the project without losing its session
   const dialog = window.getByRole('dialog', { name: /Delete “Export”/ });
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await openProject(window, 'Export');
-  await view.getByRole('button', { name: 'More' }).click();
+  await view.getByRole('button', { name: 'More', exact: true }).click();
   await view.getByRole('menuitem', { name: 'Delete project' }).click();
   await dialog.getByRole('button', { name: 'Delete project' }).click();
   await expect(dialog).toBeHidden();
@@ -217,6 +217,118 @@ test('offers Codex setup before opening the first session', async () => {
   await setup.getByRole('button', { name: 'Connect and start' }).click();
   await expect.poll(() => existsSync(join(home, 'ready'))).toBe(true);
   expect(await client.request('sessions.list', {})).toMatchObject([{ agent: 'codex', cwd: repo }]);
+});
+
+test('accept a decision once and read the changed requirement from the guide session', async () => {
+  const repo = gitRepo(daemon, 'operator');
+  const project = await daemon.client.request('projects.create', { name: 'Cache operator' });
+  const session = await startScriptSession(daemon, {
+    cwd: gitRepo(daemon, 'operator-guide'),
+    projectId: project.id,
+    title: 'Guide',
+  });
+  const author = await startScriptSession(daemon, {
+    cwd: repo,
+    projectId: project.id,
+    title: 'Define the API',
+  });
+  const planner = await agentScript(daemon, author.id);
+  const guide = await agentScript(daemon, session.id);
+  try {
+    const path = join(author.cwd, 'sketch.md');
+    writeFileSync(path, '# Original cache sketch');
+    await planner.call('share_project_file', { path });
+    writeFileSync(path, 'Overwritten after sharing');
+    await planner.call('publish_project', {
+      request_id: 'initial',
+      summary:
+        'Let teams run a cache in their Kubernetes namespace by declaring one CacheCluster resource.',
+      phases: [{ id: 'build', title: 'Build the operator', step_ids: ['docs'] }],
+      sections: [{ id: 'api', title: 'CacheCluster API', body: 'Default to Rolling' }],
+      steps: [{ id: 'docs', title: 'Write the guide', session_id: session.id }],
+      links: [{ step_id: 'docs', section_ids: ['api'], reason: 'Explain the default' }],
+    });
+    const read = async () => JSON.parse(await guide.call('read_project', {}));
+    const { steps, design, shared_files, unread_changes: initial } = await read();
+    expect(shared_files[0].session_id).toBe(author.id);
+    let directory = '';
+    await expect
+      .poll(async () => {
+        const location = await read();
+        directory = location.directory ?? '';
+        return directory;
+      })
+      .toBeTruthy();
+    const index = join(directory, 'index.json');
+    const file = JSON.parse(readFileSync(index, 'utf8')).files[0];
+    expect(file.id).toBe(shared_files[0].id);
+    await expect.poll(() => existsSync(join(directory, file.path))).toBe(true);
+    expect(readFileSync(join(directory, file.path), 'utf8')).toBe('# Original cache sketch');
+    for (const change_id of initial) await guide.call('read_change', { change_id });
+    await planner.call('propose_decision', {
+      title: 'Make rolling updates opt-in',
+      reason:
+        'An image change restarted a production cache during peak traffic. Require teams to opt in to rolling updates.',
+      alternatives: 'Keep automatic updates',
+      consequences: 'Teams must opt in',
+      sections: [
+        {
+          section_id: design[0].id,
+          base_revision: 1,
+          title: 'CacheCluster API',
+          body: 'Default to Manual',
+        },
+      ],
+    });
+    const pending = (await read()).decisions[0];
+    await guide.call('comment_on_decision', {
+      decision_id: pending.id,
+      revision: pending.revision,
+      text: 'Do existing caches keep their saved policy?',
+    });
+    app = await launchApp(daemon);
+    const view = await openProject(app.window, project.name);
+    await view.getByRole('tab', { name: /Artifacts/ }).click();
+    await view.getByRole('button', { name: /sketch.md · v1/ }).click();
+    await expect(app.window.getByText('Original cache sketch')).toBeVisible();
+    await app.window.keyboard.press('Shift+Backspace');
+    await expect(app.window.getByRole('main', { name: 'File reader' })).toBeHidden();
+    const shared = view.getByRole('button', { name: /sketch.md · v1/ });
+    await expect(shared).toBeFocused();
+    await shared.click();
+    await expect(app.window.getByText('Original cache sketch')).toBeVisible();
+    await app.window.getByRole('button', { name: 'Close file' }).click();
+    await view.getByRole('button', { name: /Make rolling updates opt-in/ }).click();
+    await expect(view.getByText('Do existing caches keep their saved policy?')).toBeVisible();
+    await view.getByRole('textbox', { name: 'Discussion comment' }).fill('Keep both modes');
+    await view.getByRole('button', { name: 'Accept with comment' }).click();
+    await expect(view.getByText('Keep both modes')).toBeVisible();
+    await view.getByRole('tab', { name: 'Design' }).click();
+    await expect(view.getByText('Default to Manual').first()).toBeVisible();
+    const sections = view.getByRole('navigation', { name: 'Design sections' });
+    await expect(sections.getByRole('button', { name: /CacheCluster API/ })).toHaveAttribute(
+      'aria-current',
+      'true',
+    );
+    await app.window.keyboard.press('Shift+Backspace');
+    const decisions = view.getByRole('navigation', { name: 'Decisions' });
+    await expect(
+      decisions.getByRole('button', { name: /Make rolling updates opt-in/ }),
+    ).toHaveAttribute('aria-current', 'true');
+    await expect(view.getByText('Keep both modes')).toBeVisible();
+    const { unread_changes } = await read();
+    expect(unread_changes).toHaveLength(1);
+    const change = JSON.parse(await guide.call('read_change', { change_id: unread_changes[0] }));
+    expect(change.sections[0].before.body).toBe('Default to Rolling');
+    expect(change.sections[0].after.body).toBe('Default to Manual');
+    const step = JSON.parse(await guide.call('read_step', { step_id: steps[0].id }));
+    expect(step.sections[0].body).toBe('Default to Manual');
+    expect(step.decisions[0].title).toBe('Make rolling updates opt-in');
+  } finally {
+    await planner.close();
+    await guide.close();
+    await daemon.client.request('projects.delete', { projectId: project.id });
+  }
 });
 
 test('command edits wait for Save and only apply after confirmation in Sessionhub', async () => {
@@ -303,24 +415,32 @@ test('a short Claude conversation stays just above the fixed prompt', async () =
   const display = terminal.locator('.xterm');
   await expect(prompt).toBeVisible();
   const position = async () => {
-    const top = (await welcome.boundingBox())!;
-    const input = (await prompt.boundingBox())!;
-    const pane = (await display.boundingBox())!;
+    const top = await welcome.boundingBox();
+    const input = await prompt.boundingBox();
+    const pane = await display.boundingBox();
+    if (!top || !input || !pane) return null;
     return {
       top: top.y,
       input: input.y,
+      promptCenter: [input.x + input.width / 2, input.y + input.height / 2] as const,
       distance: Math.round((input.y - top.y) / top.height),
       below: Math.round((pane.y + pane.height - input.y - input.height) / input.height),
     };
   };
   const layout = { distance: 3, below: 2 };
-  await expect.poll(position).toMatchObject(layout);
-  const before = await position();
-  await prompt.hover({ force: true });
+  let before!: NonNullable<Awaited<ReturnType<typeof position>>>;
+  await expect
+    .poll(async () => {
+      const current = await position();
+      if (current) before = current;
+      return current;
+    })
+    .toMatchObject(layout);
+  await app.window.mouse.move(...before.promptCenter);
   const after = await position();
   expect(after).toMatchObject(layout);
-  expect(after.top).toBeCloseTo(before.top, 0);
-  expect(after.input).toBeCloseTo(before.input, 0);
+  expect(after?.top).toBeCloseTo(before.top, 0);
+  expect(after?.input).toBeCloseTo(before.input, 0);
   const pane = (await display.boundingBox())!;
   await app.window.mouse.dblclick(pane.x + 12, pane.y + 12);
   await app.window.mouse.click(pane.x + pane.width - 3, pane.y + 12);
@@ -334,7 +454,7 @@ test('a short Claude conversation stays just above the fixed prompt', async () =
     force: true,
     modifiers: [process.platform === 'darwin' ? 'Alt' : 'Shift'],
   });
-  await prompt.hover({ force: true });
+  await app.window.mouse.move(...before.promptCenter);
   const selected = display.locator('.xterm-rows .xterm-decoration-top').first();
   await expect(selected).toBeVisible();
   await expect(selected).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
@@ -351,8 +471,9 @@ test('a full-screen terminal still receives the wheel and allows local selection
     String.raw`
     process.stdin.setRawMode(true);
     process.stdout.write('\x1b[?1049h\x1b[?1003h\x1b[?1006h');
-    process.stdout.write('x'.repeat(2_100_000));
-    process.stdout.write('\x1b[2J\x1b[Hfake agent ready');
+    process.stdout.write('\x1b[4;1H› prompt');
+    process.stdout.write('\x1b[1;1Hworking'.repeat(165_000));
+    process.stdout.write('\x1b[Hfake agent ready');
     process.stdin.on('data', data => {
       if (data.toString().includes('\x1b[<64;')) process.stdout.write('\r\nwheel received');
     });
@@ -368,6 +489,7 @@ test('a full-screen terminal still receives the wheel and allows local selection
   const { window } = app;
   const terminal = window.getByRole('region', { name: 'Agent terminal' });
   const ready = terminal.getByText('fake agent ready', { exact: true });
+  await expect(terminal.getByText('› prompt', { exact: true })).toBeVisible();
   await ready.hover({ force: true });
   await window.mouse.wheel(0, -120);
   await expect(terminal.getByText('wheel received')).toBeVisible();

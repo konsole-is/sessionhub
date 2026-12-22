@@ -28,6 +28,7 @@ export class RepositoryNames {
     return (
       found && {
         name: basename(found.main),
+        path: found.main,
         worktree: found.worktree && basename(found.worktree),
       }
     );

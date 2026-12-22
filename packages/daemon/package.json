@@ -19,6 +19,11 @@
   },
   "dependencies": {
     "@sessionhub/protocol": "workspace:*",
+    "@xterm/addon-serialize": "0.14.0",
+    "@xterm/addon-unicode-graphemes": "0.4.0",
+    "@xterm/headless": "6.0.0",
+    "koffi": "3.4.1",
+    "mdast-util-from-markdown": "2.1.0",
     "node-pty": "1.2.0-beta.19",
     "smol-toml": "1.4.2",
     "zod": "4.6.7"

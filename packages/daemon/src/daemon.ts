@@ -1,3 +1,4 @@
+import { reviewRequest } from './agents/design-tools.ts';
 import { isUtf8 } from 'node:buffer';
 import { realPathOrSame } from './fs/folders.ts';
 import { installGitHooks } from './worktrees/hooks.ts';
@@ -187,6 +188,7 @@ export class Daemon {
     this.projects = new ProjectService({
       store: this.store,
       identity: loadIdentity(this.store, this.paths.stateDir),
+      stateDir: this.paths.stateDir,
       sessions: this.sessions,
       notify: (topic) => this.notifier.changed(topic),
     });
@@ -318,6 +320,7 @@ export class Daemon {
           .then((result) => {
             if (result !== 'skipped' || this.stopping) return;
             if (this.claude.handle(event, true)?.state === 'ended') {
+              this.projects.discussionEnded(id, true);
               this.pendingStops.delete(id);
               this.mcp.newTurn(id);
             }
@@ -359,11 +362,16 @@ export class Daemon {
       this.server.broadcast('changed', event);
       if (event.topic === 'sessions' && this.prompts && !this.stopping) this.alertPrompts();
     });
-    this.host.on('data', (terminalId, data, start) =>
-      this.server.sendToAttached(terminalId, 'terminal.data', { terminalId, data, start }),
+    this.host.on('data', (terminalId, data, start, generation) =>
+      this.server.sendToAttached(terminalId, 'terminal.data', {
+        terminalId,
+        data,
+        start,
+        generation,
+      }),
     );
-    this.host.on('exit', (terminalId, code) =>
-      this.server.sendToAttached(terminalId, 'terminal.exit', { terminalId, code }),
+    this.host.on('exit', (terminalId, code, generation) =>
+      this.server.sendToAttached(terminalId, 'terminal.exit', { terminalId, code, generation }),
     );
   }
 
@@ -393,6 +401,7 @@ export class Daemon {
       WAIT_CHECK_MS,
     );
     this.waitTimer.unref();
+    this.projects.start();
     this.changeNotes.start();
     if (this.pollHosts) {
       this.reviews.start();
@@ -462,6 +471,7 @@ export class Daemon {
         await this.sessions.settleStops();
         await this.host.killAll();
         await this.server.close();
+        await this.projects.stop();
         this.store.db.close();
       } finally {
         this.markStopped();
@@ -624,6 +634,7 @@ export class Daemon {
         endedWithWait(this.store.getSession(session.id)),
       );
       if (!reminder && !warning && !ci) {
+        this.projects.discussionEnded(session.id);
         this.checkoutWatch.turnEnded(session.id);
         return null;
       }
@@ -701,6 +712,10 @@ export class Daemon {
         this.handledHooks.delete(this.handledHooks.values().next().value!);
     }
     const session = this.claude.handle(event, spooled, recovering);
+    if (session && (event.event === 'Interrupt' || (spooled && event.event === 'Stop')))
+      this.projects.discussionEnded(session.id);
+    if (session && event.event === 'SessionEnd' && session.state === 'ended')
+      this.projects.discussionEnded(session.id, true);
     if (session && spooled && event.event === 'SessionStart') {
       const shell = this.sessions.agentShellPid(session.id);
       if (recovering || shell === null || !event.ancestors.includes(shell)) return session;
@@ -864,6 +879,12 @@ export class Daemon {
       'reviews.updateComment': (params) => this.reviewSessions.updateComment(params),
       'reviews.propose': ({ sessionId }) => this.reviewSessions.propose(sessionId),
       'reviews.submit': (params) => this.reviewSessions.submit(params),
+      'projects.review': ({ projectId, command }) => {
+        this.projects.review(projectId, reviewRequest.parse(command));
+        return null;
+      },
+      'projects.share': (params) => this.projects.share(params, null),
+      'projects.file': (params) => this.projects.readFile(params),
       'projects.list': () => this.projects.list(),
       'projects.get': ({ projectId }) => this.projects.get(projectId),
       'projects.create': (params) => this.projects.create(params),

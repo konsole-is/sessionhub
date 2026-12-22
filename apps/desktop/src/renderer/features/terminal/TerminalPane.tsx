@@ -1,4 +1,4 @@
-import type { TerminalHistory } from '@sessionhub/protocol';
+import type { Notifications, TerminalHistory } from '@sessionhub/protocol';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal, type ILink, type ILinkHandler } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
@@ -362,40 +362,91 @@ export function TerminalPane({
     element.addEventListener('wheel', stopJump, { capture: true, passive: true });
 
     // Output that arrives before the scrollback is written waits, so it keeps its order.
-    let pending: Array<{ data: string; start?: number }> | null = [];
+    type Output = Notifications['terminal.data' | 'terminal.exit'];
+    let pending: Output[] | null = [];
     // Where the attached scrollback ends. The main process does not keep the order of the attach
     // reply and the output events, so output that the scrollback holds can come before or after it.
     let attachedEnd: number | undefined;
-    const show = ({ data, start }: { data: string; start?: number }) => {
-      if (attachedEnd === undefined || start === undefined) return term.write(data);
-      if (start + data.length <= attachedEnd) return;
-      term.write(start < attachedEnd ? data.slice(attachedEnd - start) : data);
+    let generation: number | undefined;
+    let unparsed = 0;
+    // Resizing the shell while the daemon serializes a snapshot would mix
+    // redraws at the new size with output drawn for the saved size.
+    const restoringScreen = () => pending !== null || unparsed > 0;
+    const writeOutput = (data: string) => {
+      if (!restoringScreen()) return term.write(data);
+      unparsed++;
+      term.write(data, () => {
+        unparsed--;
+        fitPane();
+      });
     };
-    const offData = bridge().on('terminal.data', (event) => {
+    const show = (event: Output) => {
+      if (event.generation !== undefined) {
+        if (generation !== undefined && event.generation < generation) return;
+        if (event.generation !== generation) attachedEnd = undefined;
+        generation = event.generation;
+      }
+      if ('code' in event) {
+        writeOutput('\r\n\x1b[2m[the process ended]\x1b[0m\r\n');
+        // A shell that reopens keeps the terminal id, and its output counts from 0 again.
+        attachedEnd = undefined;
+        if (generation !== undefined) generation++;
+        return;
+      }
+      const { data, start } = event;
+      if (attachedEnd === undefined || start === undefined) return writeOutput(data);
+      if (start + data.length <= attachedEnd) return;
+      writeOutput(start < attachedEnd ? data.slice(attachedEnd - start) : data);
+    };
+    const receive = (event: Output) => {
       if (event.terminalId !== terminalId) return;
       if (pending) pending.push(event);
       else show(event);
-    });
-    const offExit = bridge().on('terminal.exit', (event) => {
-      if (event.terminalId !== terminalId) return;
-      term.write('\r\n\x1b[2m[the process ended]\x1b[0m\r\n');
-      // A shell that reopens keeps the terminal id, and its output counts from 0 again.
-      attachedEnd = undefined;
-    });
+    };
+    const offData = bridge().on('terminal.data', receive);
+    const offExit = bridge().on('terminal.exit', receive);
+    let shellSize: { cols: number; rows: number } | undefined;
+    const resizeShell = ({ cols, rows }: { cols: number; rows: number }) => {
+      if (restoringScreen()) return;
+      shellSize = { cols, rows };
+      void request('terminals.resize', { terminalId, cols, rows }).catch(() => {});
+    };
+    const fitPane = () => {
+      if (disposed || restoringScreen() || !element.clientWidth || !element.clientHeight) return;
+      fit.fit();
+      // Fitting emits no resize when xterm already fits, even if the PTY differs.
+      if (shellSize?.cols !== term.cols || shellSize.rows !== term.rows) resizeShell(term);
+    };
     void request('terminals.attach', { terminalId })
-      .then(({ buffer, end, cols, rows }) => {
+      .then(({ buffer, end, generation: attachedGeneration, cols, rows, sizes }) => {
         if (disposed) return;
-        // A hidden pane cannot measure its box, so it would draw the output at the default
-        // 80x24 while the program drew it for the size of the pseudo-terminal. Wrapped lines
-        // then break the program's redraws, and the damage stays after the pane shows.
-        const measurable = element.clientWidth > 0 && element.clientHeight > 0;
-        if (!measurable && cols && rows) term.resize(cols, rows);
         attachedEnd = end;
-        term.write(buffer);
+        generation = attachedGeneration;
+        shellSize = cols && rows ? { cols, rows } : undefined;
+        // A hidden pane cannot measure its box. Wrapping at xterm's default
+        // 80x24 can corrupt partial redraws even after the pane becomes visible.
+        const first = sizes?.[0] ?? shellSize;
+        let start = 0;
+        if (first) {
+          // Buffered redraws still target the old PTY size. Fitting early can
+          // clamp a footer redraw onto the prompt when the pane gets shorter.
+          term.resize(first.cols, first.rows);
+          for (const size of sizes?.slice(1) ?? []) {
+            term.write(buffer.slice(start, size.offset), () => {
+              if (!disposed) term.resize(size.cols, size.rows);
+            });
+            start = size.offset;
+          }
+        } else if (element.clientWidth && element.clientHeight) fit.fit();
+        writeOutput(buffer.slice(start));
         for (const event of pending ?? []) show(event);
         pending = null;
+        fitPane();
       })
-      .catch(() => (pending = null));
+      .catch(() => {
+        pending = null;
+        fitPane();
+      });
 
     // On the second screen, where a full-screen program such as Claude Code draws, the
     // terminal still offers a scrollbar over the history of the first screen. A drag there
@@ -405,15 +456,9 @@ export function TerminalPane({
     term.buffer.onBufferChange(markScreen);
     markScreen();
     term.onData(write);
-    term.onResize(
-      ({ cols, rows }) =>
-        void request('terminals.resize', { terminalId, cols, rows }).catch(() => {}),
-    );
-    const observer = new ResizeObserver(() => {
-      if (element.clientWidth > 0 && element.clientHeight > 0) fit.fit();
-    });
+    term.onResize(resizeShell);
+    const observer = new ResizeObserver(fitPane);
     observer.observe(element);
-    fit.fit();
     const active = document.activeElement;
     let cancelFocus: (() => void) | undefined;
     if (focusOnOpen.current) {

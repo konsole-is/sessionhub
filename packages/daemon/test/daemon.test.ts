@@ -19,6 +19,7 @@ import {
   PROJECT_CHANGED_NOTE,
   PROJECT_RULE,
   type Config,
+  type Notifications,
   type RpcClient,
   type SessionAlert,
 } from '@sessionhub/protocol';
@@ -504,9 +505,9 @@ describe('daemon over its socket', () => {
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });
     // The client listens before it attaches, as the app does. The first output can come
     // before the attach reply is handled, and a listener added after it would miss that output.
-    const events: { data: string; start?: number }[] = [];
-    client.on('terminal.data', ({ terminalId, data, start }) => {
-      if (terminalId === terminal!.id) events.push({ data, start });
+    const events: Notifications['terminal.data'][] = [];
+    client.on('terminal.data', (event) => {
+      if (event.terminalId === terminal!.id) events.push(event);
     });
     const attached = await client.request('terminals.attach', { terminalId: terminal!.id });
     const output = () => attached.buffer + events.map(({ data }) => data).join('');
@@ -516,7 +517,9 @@ describe('daemon over its socket', () => {
     await waitFor(() => output().includes('got: hello'));
     // Each output starts where the buffer and the outputs before it end.
     let position = attached.end;
-    for (const { data, start } of events) {
+    expect(attached.generation).toBeTypeOf('number');
+    for (const { data, start, generation } of events) {
+      expect(generation).toBe(attached.generation);
       expect(start).toBe(position);
       position = start! + data.length;
     }
@@ -1352,6 +1355,92 @@ describe('daemon over its socket', () => {
       daemon.sessions.create({ cwd: repo, model: 'test' }, 'owner', { untrustedCode: true }),
     ).rejects.toThrow(/untrusted/);
   });
+
+  it.each(['interrupt', 'restart', 'stop', 'agent exit'])(
+    'makes a decision question retryable after %s',
+    async (action) => {
+      const { id: projectId } = await client.request('projects.create', { name: 'Cache' });
+      await client.request('sessions.create', { cwd: repo, projectId });
+      daemon.projects.review(projectId, {
+        kind: 'publish',
+        requestId: 'first',
+        summary: 'Cache',
+        steps: [],
+        phases: [],
+        links: [],
+        sections: [{ id: 'api', title: 'API', body: 'Rolling', notes: '', global: true }],
+      });
+      const decision = daemon.projects.review(projectId, {
+        kind: 'propose',
+        proposal: {
+          title: 'Explain defaults',
+          reason: 'Clarity',
+          consequences: '',
+          alternatives: '',
+          plan: [{ kind: 'summary', text: 'Cache API' }],
+          sections: [],
+          links: [],
+        },
+      })!;
+      await client.request('projects.review', {
+        projectId,
+        command: {
+          kind: 'comment',
+          decisionId: decision.id,
+          revision: 1,
+          text: '@agent Why?',
+        },
+      });
+      await daemon.projects.discussions.stop();
+      const agent = daemon.sessions
+        .list()
+        .find((s) => s.title === 'Discuss decision ' + decision.id)!;
+      await waitFor(() => daemon.sessions.agentRunning(agent.id));
+      const status = () =>
+        daemon.projects.get(projectId).design!.decisions[0]!.comments[0]!.agentStatus;
+      expect(status()).toBe('pending');
+      daemon.store.updateSession(agent.id, {
+        agent: 'codex',
+        usesCodex: true,
+        agentSessionId: 'native',
+      });
+      if (action === 'restart') {
+        daemon.store.updateSession(agent.id, { state: 'working' });
+        expect(daemon.sessions.recoverAfterStart().has(agent.id)).toBe(false);
+        await restartDaemon();
+        expect(daemon.sessions.get(agent.id).state).toBe('ended');
+      } else if (action === 'stop') {
+        await daemon.sessions.stop(agent.id);
+      } else if (action === 'agent exit') {
+        daemon.host.kill(daemon.sessions.agentTerminal(agent.id)!.id);
+        await waitFor(() => daemon.sessions.get(agent.id).state === 'ended');
+      } else
+        await client.request(
+          'hooks.event',
+          hookEvent(
+            'Interrupt',
+            { session_id: 'native' },
+            { agent: 'codex', sessionEnv: agent.id },
+          ),
+        );
+      expect(status()).toBe('failed');
+      const question = daemon.projects.get(projectId).design!.decisions[0]!.comments[0]!;
+      expect(() =>
+        daemon.projects.review(
+          projectId,
+          {
+            kind: 'comment',
+            decisionId: decision.id,
+            revision: 1,
+            text: 'Late reply',
+            replyTo: question.id,
+          },
+          agent.id,
+        ),
+      ).toThrow();
+      await client.request('projects.delete', { projectId });
+    },
+  );
 
   it('invalidates an outstanding completion check on Codex interruption', async () => {
     const { session } = await startSession();
@@ -6350,7 +6439,7 @@ describe('daemon over its socket', () => {
     );
     await waitFor(() => slow.readableLength > 0);
     const chunk = 'x'.repeat(1024 * 1024);
-    for (let i = 0; i < 64; i++) daemon.host.emit('data', terminal!.id, chunk, i * chunk.length);
+    for (let i = 0; i < 64; i++) daemon.host.emit('data', terminal!.id, chunk, i * chunk.length, 1);
     slow.resume();
     slow.on('data', () => {});
     await closed;

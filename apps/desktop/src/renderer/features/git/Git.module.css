@@ -124,26 +124,68 @@
   color: var(--text);
 }
 
+.stateColor {
+  color: var(--text-dim);
+}
 .state {
+  composes: stateColor;
   flex: none;
   font-size: var(--text-xs);
   color: var(--text-dim);
 }
 
-.state[data-state='open'] {
+.readTime {
+  white-space: nowrap;
+}
+.stateToggle {
+  display: block;
+  margin-top: var(--space-2);
+  cursor: pointer;
+  background: none;
+  border: none;
+  padding: 0;
+  white-space: nowrap;
+}
+.stateToggle span {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: var(--space-2);
+  color: var(--accent);
+  font-size: var(--text-sm);
+}
+.stateToggle:hover span {
+  text-decoration: underline;
+}
+.stateToggle svg {
+  vertical-align: middle;
+}
+.stateToggle[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.stateDetails {
+  margin-top: var(--space-3);
+  border-left: 2px solid var(--border);
+  padding: 2px 0 2px var(--space-3);
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.stateColor[data-state='open'] {
   color: var(--done);
 }
 
-.state[data-state='merged'],
-.state[data-state='completed'] {
+.stateColor[data-state='merged'],
+.stateColor[data-state='completed'] {
   color: var(--accent);
 }
 
-.state[data-state='not_planned'] {
+.stateColor[data-state='not_planned'] {
   color: var(--text-dim);
 }
 
-.state[data-state='closed'] {
+.stateColor[data-state='closed'] {
   color: var(--danger);
 }
 

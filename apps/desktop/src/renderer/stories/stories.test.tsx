@@ -1,16 +1,32 @@
 import { composeStories, setProjectAnnotations } from '@storybook/react-vite';
 import { render, waitFor } from '@testing-library/react';
 import type { ComponentType } from 'react';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import preview from '../../../.storybook/preview.tsx';
 
 setProjectAnnotations(preview);
-Element.prototype.scrollIntoView ??= vi.fn();
 
 type StoryModule = Parameters<typeof composeStories>[0];
 const files = import.meta.glob<StoryModule>('../**/*.stories.tsx', { eager: true });
 
-afterEach(() => vi.restoreAllMocks());
+beforeEach(() => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  for (const key of ['showPopover', 'hidePopover'] as const) {
+    if (!HTMLElement.prototype[key])
+      Object.defineProperty(HTMLElement.prototype, key, { configurable: true, value: vi.fn() });
+  }
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe('stories', () => {
   beforeAll(() => {

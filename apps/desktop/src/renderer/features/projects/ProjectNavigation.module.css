@@ -1,0 +1,27 @@
+.workspace {
+  display: flex;
+  height: 100%;
+}
+.sidebar {
+  display: flex;
+  flex: none;
+}
+.page:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.back {
+  color: var(--accent);
+  background: none;
+  border: none;
+  cursor: pointer;
+  align-self: flex-start;
+  padding: var(--space-4);
+}
+@media (max-width: 620px) {
+  .sidebar {
+    display: none;
+  }
+}
