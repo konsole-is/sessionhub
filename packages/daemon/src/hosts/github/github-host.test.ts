@@ -307,6 +307,13 @@ describe('GithubHost.checkLog', () => {
     expect(log).toContain('\nerror: missing file\ndetails\n');
   });
 
+  it('keeps diagnostics after repeated unfinished titles on one line', async () => {
+    const log = await checkLog(`
+      printf '\\033]0;build\\033]0;test\\033[31mfailed\\033[0m\\033]0;done\\007\\n'
+    `);
+    expect(log).toContain('failed\n');
+  });
+
   it('reads formatted logs with older versions of gh', async () => {
     const log = await checkLog(`
       if [ -n "$3" ]; then

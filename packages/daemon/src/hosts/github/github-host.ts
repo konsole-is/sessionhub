@@ -1,5 +1,5 @@
-import { stripVTControlCharacters } from 'node:util';
 import { run } from '../../processes/command.ts';
+import { stripAnsi } from '../../pty/scrollback.ts';
 import {
   HostUnavailableError,
   itemKey,
@@ -372,7 +372,7 @@ export class GithubHost implements CodeHost {
     });
     // An unfinished escape can leave stray controls or swallow errors on later lines.
     return stdout
-      .replaceAll(/[\p{Cc}--[\t\r\n]][^\r\n]*/gv, stripVTControlCharacters)
+      .replaceAll(/[\p{Cc}--[\t\r\n]][^\r\n]*/gv, stripAnsi)
       .replaceAll(/[\p{Cc}--[\t\r\n]]/gv, '');
   }
 
