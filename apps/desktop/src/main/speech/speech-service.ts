@@ -8,7 +8,6 @@ export type ToSpeech =
   | { type: 'load'; dir: string; model: SpeechModelId; punctuation: string }
   /** Comes with the port of the run, which carries the audio in and the text out. */
   | { type: 'run'; id: number }
-  | { type: 'stop' }
   | { type: 'cancel' };
 
 /** A message from the speech process to the main process. */
@@ -41,29 +40,34 @@ export interface SpeechServiceDeps {
   fork: () => SpeechChild;
   ensureModel: typeof ensureModel;
   /** A new pair of connected ports: one for the speech process and one for the page. */
-  channel: () => { worker: unknown; page: unknown };
+  channel: () => { worker: { close(): void }; page: unknown };
 }
 
 interface Run {
   id: number;
+  request: number;
   sender: SpeechSender;
-  open: boolean;
+  pending: { close(): void } | null;
   /** Rejects the start that waits. Null once the run is open. */
   reject: ((error: Error) => void) | null;
 }
 
 interface Load {
   model: SpeechModelId;
+  timer: NodeJS.Timeout;
   done: Promise<void>;
   settle: (error: Error | null) => void;
 }
 
 const STOPPED = 'The speech process stopped.';
+const IDLE_MS = 5 * 60_000;
+// At 16 kHz a stalled load can queue about 3.8 MB of mono samples in one minute.
+const LOAD_MS = 60_000;
 
 /**
  * Owns the speech process and the one run of the app. A run belongs to the window that started
- * it. The speech process keeps a loaded model between runs. When it stops, the next start forks a
- * fresh one.
+ * it. The speech process keeps a loaded model for five idle minutes. After it exits the next
+ * start forks a fresh process.
  */
 export class SpeechService {
   private readonly deps: SpeechServiceDeps;
@@ -72,30 +76,30 @@ export class SpeechService {
   private loading: Load | null = null;
   private run: Run | null = null;
   private runs = 0;
+  private idleTimer?: NodeJS.Timeout;
 
   constructor(deps: SpeechServiceDeps) {
     this.deps = deps;
   }
 
   /**
-   * Opens a run for the window sender. Downloads and loads the model first when needed, and
-   * sends the window `downloading` events meanwhile. Resolves when the window has the port of
-   * the run. Rejects when another window has a run, when `cancel` or `stop` came first, or with
-   * the message of the error event that it sent the window. A cancelled start does not stop
-   * the download, so a later start can use it.
+   * Sends the page its port once the model is on disk. Audio and the stop message can queue
+   * there until the engine is ready. Resolves when the worker takes its port. Rejects on
+   * cancellation, a busy window, or a download or engine error. A cancelled download continues
+   * for the next run. The request number identifies the page's attempt on all replies.
    */
-  start(sender: SpeechSender, model: SpeechModelId): Promise<void> {
+  start(sender: SpeechSender, model: SpeechModelId, request: number): Promise<void> {
     if (this.run && this.run.sender.id !== sender.id)
       return Promise.reject(new Error('Speech to text is busy in another window.'));
     if (this.run) this.cancel();
     return new Promise<void>((resolve, reject) => {
-      const run: Run = { id: ++this.runs, sender, open: false, reject };
+      const run: Run = { id: ++this.runs, request, sender, pending: null, reject };
       this.run = run;
       const current = () => this.run === run;
       const fail = (reason: SpeechEvent & { type: 'error' }) => {
         if (!current()) return;
-        this.run = null;
-        send(sender, reason);
+        this.finishRun();
+        send(run, reason);
         reject(new Error(reason.message));
       };
       this.deps
@@ -103,25 +107,28 @@ export class SpeechService {
           userData: this.deps.userData,
           model,
           onProgress: (received, total) => {
-            if (current()) send(sender, { type: 'downloading', model, received, total });
+            if (current()) send(run, { type: 'downloading', model, received, total });
           },
         })
         .then(
           async (dir) => {
             if (!current()) return;
+            clearTimeout(this.idleTimer);
+            this.idleTimer = undefined;
             try {
-              await this.load(dir, model);
+              const ports = this.deps.channel();
+              run.pending = ports.worker;
+              sender.postMessage(channels.speechPort, request, [ports.page]);
+              await this.load(run, dir, model);
+              if (!current()) return;
+              if (!this.child) throw new Error(STOPPED);
+              this.child.postMessage({ type: 'run', id: run.id }, [ports.worker]);
+              run.pending = null;
+              run.reject = null;
+              resolve();
             } catch (error) {
               fail({ type: 'error', reason: 'engine', message: (error as Error).message });
-              return;
             }
-            if (!current() || !this.child) return;
-            const ports = this.deps.channel();
-            this.child.postMessage({ type: 'run', id: run.id }, [ports.worker]);
-            sender.postMessage(channels.speechPort, null, [ports.page]);
-            run.open = true;
-            run.reject = null;
-            resolve();
           },
           (error: unknown) =>
             fail({ type: 'error', reason: 'download', message: (error as Error).message }),
@@ -129,26 +136,16 @@ export class SpeechService {
     });
   }
 
-  /**
-   * Asks for the final text of the open run, which the speech process sends on the port. The
-   * run stays busy until that text is sent. A start that waits is cancelled.
-   */
-  stop(): void {
-    if (!this.run) return;
-    if (!this.run.open) this.cancel();
-    else this.child?.postMessage({ type: 'stop' });
-  }
-
   /** Drops the open run, or rejects the start that waits, with no `final` event. */
   cancel(): void {
     const run = this.run;
     if (!run) return;
-    this.run = null;
-    if (run.open) this.child?.postMessage({ type: 'cancel' });
-    run.reject?.(new Error('Speech to text was cancelled.'));
+    this.finishRun();
+    if (run.reject) run.reject(new Error('Speech to text was cancelled.'));
+    else this.child?.postMessage({ type: 'cancel' });
   }
 
-  /** Drops the run of a window that closed. */
+  /** Cancels only the run owned by the given window. */
   forgetSender(id: number): void {
     if (this.run?.sender.id === id) this.cancel();
   }
@@ -156,25 +153,43 @@ export class SpeechService {
   /** Stops the speech process. */
   dispose(): void {
     this.cancel();
-    this.child?.kill();
+    this.retire();
   }
 
-  private async load(dir: string, model: SpeechModelId): Promise<void> {
+  private finishRun(): void {
+    this.run?.pending?.close();
+    this.run = null;
+    if (this.child && !this.idleTimer) this.idleTimer = setTimeout(() => this.retire(), IDLE_MS);
+  }
+
+  private retire(): void {
+    const child = this.child;
+    if (!child) return;
+    // A new run can start before kill() delivers the exit event.
+    this.exited(child);
+    child.kill();
+  }
+
+  private async load(run: Run, dir: string, model: SpeechModelId): Promise<void> {
     const child = this.spawn();
     if (this.loading?.model === model) return this.loading.done;
     if (this.loading) {
       // The speech process answers a load with no id, so one load runs at a time.
       await this.loading.done.catch(() => {});
-      return this.load(dir, model);
+      if (this.run === run) return this.load(run, dir, model);
+      return;
     }
     if (this.loaded === model) return;
-    let settle!: (error: Error | null) => void;
-    const done = new Promise<void>((resolve, reject) => {
-      settle = (error) => (error ? reject(error) : resolve());
-    });
-    this.loading = { model, done, settle };
+    const { promise: done, resolve, reject } = Promise.withResolvers<void>();
+    const settle = (error: Error | null) => (error ? reject(error) : resolve());
+    const timer = setTimeout(() => this.retire(), LOAD_MS);
+    this.loading = { model, done, settle, timer };
     this.loaded = null;
-    child.postMessage({ type: 'load', dir, model, punctuation: this.deps.punctuation });
+    try {
+      child.postMessage({ type: 'load', dir, model, punctuation: this.deps.punctuation });
+    } catch {
+      this.retire();
+    }
     return done;
   }
 
@@ -190,11 +205,12 @@ export class SpeechService {
   private receive(child: SpeechChild, message: FromSpeech): void {
     if (child !== this.child) return;
     if (message.type === 'ended') {
-      if (this.run?.id === message.id) this.run = null;
+      if (this.run?.id === message.id) this.finishRun();
       return;
     }
     const load = this.loading;
     if (!load) return;
+    clearTimeout(load.timer);
     this.loading = null;
     if (message.type === 'loaded') {
       this.loaded = load.model;
@@ -204,19 +220,22 @@ export class SpeechService {
 
   private exited(child: SpeechChild): void {
     if (child !== this.child) return;
+    clearTimeout(this.idleTimer);
+    this.idleTimer = undefined;
     this.child = null;
     this.loaded = null;
     const load = this.loading;
     this.loading = null;
+    clearTimeout(load?.timer);
     load?.settle(new Error(STOPPED));
     const run = this.run;
-    if (run?.open) {
+    if (run && !run.reject) {
       this.run = null;
-      send(run.sender, { type: 'error', reason: 'engine', message: STOPPED });
+      send(run, { type: 'error', reason: 'engine', message: STOPPED });
     }
   }
 }
 
-function send(sender: SpeechSender, event: SpeechEvent): void {
-  if (!sender.isDestroyed()) sender.send(channels.speechEvent, event);
+function send({ sender, request }: Run, event: SpeechEvent): void {
+  if (!sender.isDestroyed()) sender.send(channels.speechEvent, event, request);
 }

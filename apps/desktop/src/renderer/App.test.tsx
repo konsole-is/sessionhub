@@ -59,7 +59,7 @@ vi.mock('./features/speech/recorder.ts', () => ({
     async (onSamples: (samples: Float32Array) => void, onLevel: (level: number) => void) => {
       onSamples(new Float32Array(800));
       onLevel(0);
-      return { close: vi.fn() };
+      return { close: (done?: () => void) => done?.() };
     },
   ),
 }));

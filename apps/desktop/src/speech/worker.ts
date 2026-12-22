@@ -80,15 +80,14 @@ function open(id: number, port: MessagePortMain): void {
   const run: Run = { id, port, transcriber, addPunct: engine.addPunct, stopping: false };
   current = run;
   port.on('message', (event) => {
-    if (current === run && !run.stopping && event.data instanceof Float32Array)
-      transcriber.push(event.data);
+    if (current !== run || run.stopping) return;
+    if (event.data === 'stop') stop(run);
+    else if (event.data instanceof Float32Array) transcriber.push(event.data);
   });
   port.start();
 }
 
-function stop(): void {
-  const run = current;
-  if (!run || run.stopping) return;
+function stop(run: Run): void {
   run.stopping = true;
   run.transcriber.stop().then(
     (text) => end(run, { type: 'final', text: punctuate(text, run.addPunct) }),
@@ -117,6 +116,5 @@ parent.on('message', (event) => {
     const port = event.ports[0];
     cancel();
     if (port) open(message.id, port);
-  } else if (message.type === 'stop') stop();
-  else cancel();
+  } else cancel();
 });

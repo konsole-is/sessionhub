@@ -66,9 +66,9 @@ export interface SpeechModelInfo {
  */
 export interface SpeechBridge {
   /**
-   * Opens a run with the model, and downloads and loads the model first when needed. Resolves
-   * when the engine takes audio. Rejects when the run was cancelled before that, or with the
-   * message of an error event.
+   * Resolves once the model is on disk and the page can send audio, even while the engine
+   * loads. Rejects on cancellation, a busy window, or a failed start. A later load failure
+   * ends the run with an error event.
    */
   start(model: SpeechModelId): Promise<void>;
   /** 16 kHz mono samples of the open run. Ignored when no run is open. */
@@ -173,7 +173,6 @@ export const channels = {
   /** The main process tells the main window to show a session. */
   showSession: 'sessionhub:show-session',
   speechStart: 'sessionhub:speech-start',
-  speechStop: 'sessionhub:speech-stop',
   speechCancel: 'sessionhub:speech-cancel',
   /** The main process sends a speech event to the page that started the run. */
   speechEvent: 'sessionhub:speech-event',
