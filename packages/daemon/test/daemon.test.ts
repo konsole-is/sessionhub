@@ -6946,6 +6946,53 @@ describe('daemon over its socket', () => {
       },
     );
 
+    it('refuses a root launch when the caller claims the checkout during the process scan', async () => {
+      const linked = join(home, 'manual');
+      execFileSync('git', ['worktree', 'add', '-q', linked, '-b', 'manual'], { cwd: repo });
+      const marker = join(repo, '.git/worktrees/manual', MARKER_FILE);
+      let owner = '';
+      await restartDaemon(() => {}, {
+        processFolders: async () => {
+          writeFileSync(marker, owner);
+          return [];
+        },
+      });
+      owner = (await daemon.sessions.create({ cwd: repo, inMainCheckout: true })).id;
+      await expect(
+        daemon.sessions.create({ cwd: linked }, 'agent', { siblingOf: owner }),
+      ).rejects.toMatchObject({ code: 'worktree_in_use' });
+      expect(readFileSync(marker, 'utf8')).toBe(owner);
+      expect(daemon.store.listSessions()).toHaveLength(1);
+    });
+
+    it('keeps a checkout claimed during the rollback process scan', async () => {
+      let owner = '';
+      let marker = '';
+      let checkout = '';
+      await restartDaemon(() => {}, {
+        processFolders: async () => {
+          if (marker) {
+            writeFileSync(marker, owner);
+            return [];
+          }
+          checkout = linkedCheckout();
+          const gitDir = execFileSync('git', ['rev-parse', '--absolute-git-dir'], {
+            cwd: checkout,
+            encoding: 'utf8',
+          }).trim();
+          marker = join(gitDir, MARKER_FILE);
+          return [checkout];
+        },
+      });
+      await turnOn();
+      owner = (await daemon.sessions.create({ cwd: repo, inMainCheckout: true })).id;
+      await expect(
+        daemon.sessions.create({ cwd: repo }, 'agent', { siblingOf: owner }),
+      ).rejects.toMatchObject({ code: 'worktree_in_use' });
+      expect(readFileSync(marker, 'utf8')).toBe(owner);
+      expect(existsSync(join(checkout, 'restore.go'))).toBe(true);
+    });
+
     it('lets a stop wait for a start that waits for its snapshot, and starts no agent', async () => {
       const { release, reading, launches } = await holdMainCheckoutReads();
       let settled = false;

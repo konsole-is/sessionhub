@@ -114,9 +114,10 @@ export async function createSessionWorktree(
       }
     });
     signal?.throwIfAborted();
-    if (!made.unchanged()) throw new Error('The worktree changed during creation');
     const path = realPath(made.path);
-    await writeSessionMarker(path, sessionId);
+    const marker = await sessionMarkerFile(path);
+    if (!made.unchanged() || !marker?.replace(null, sessionId))
+      throw new Error('The worktree changed during creation');
     const preparer = (options.preparerFor ?? preparerFor)(options.agent);
     const { copied, notIgnored } = await copyIgnoredFiles(mainCheckout, path, [
       ...settings.copyFiles,
@@ -165,9 +166,12 @@ export async function createSessionWorktree(
 export async function writeSessionMarker(worktree: string, sessionId: string): Promise<boolean> {
   const gitDir = await linkedGitFolder(worktree);
   if (!gitDir) return false;
-  const marker = join(gitDir, MARKER_FILE);
+  return writeMarker(join(gitDir, MARKER_FILE), sessionId);
+}
+
+function writeMarker(marker: string, sessionId: string, replace = true): boolean {
   // A symlink at the marker could name any file: replace it and never write through it.
-  if (occupied(marker)) unlinkSync(marker);
+  if (replace && occupied(marker)) unlinkSync(marker);
   const fd = openSync(marker, 'wx');
   try {
     writeSync(fd, `${sessionId}\n`);
@@ -182,14 +186,34 @@ export async function writeSessionMarker(worktree: string, sessionId: string): P
  * Null without a marker, and for a main checkout or a folder outside git.
  */
 export async function sessionMarker(worktree: string): Promise<string | null> {
+  return (await sessionMarkerFile(worktree))?.read() ?? null;
+}
+
+/** Null for a main checkout or submodule, undefined if Git fails. Replacement checks the prior owner. */
+export async function sessionMarkerFile(worktree: string) {
   const gitDir = await linkedGitFolder(worktree);
-  const marker = gitDir && readRegularFile(join(gitDir, MARKER_FILE), SHORT_FILE_BYTES);
+  if (gitDir === null || gitDir === undefined) return gitDir;
+  const file = join(gitDir, MARKER_FILE);
+  return {
+    read: () => readMarker(file),
+    replace(expected: string | null, sessionId: string): boolean {
+      try {
+        if (readMarker(file) !== expected) return false;
+        return writeMarker(file, sessionId, expected !== null);
+      } catch {
+        return false;
+      }
+    },
+  };
+}
+
+function readMarker(file: string): string | null {
+  const marker = readRegularFile(file, SHORT_FILE_BYTES);
   if (!marker || marker.truncated) return null;
   return marker.bytes.toString('utf8').trim() || null;
 }
 
-/** The private git folder of the linked worktree that holds `folder`, or null. */
-async function linkedGitFolder(folder: string): Promise<string | null> {
+async function linkedGitFolder(folder: string): Promise<string | null | undefined> {
   const output = await tryGit(folder, [
     'rev-parse',
     '--path-format=absolute',
@@ -197,7 +221,8 @@ async function linkedGitFolder(folder: string): Promise<string | null> {
     '--git-common-dir',
   ]);
   const [gitDir, common] = output?.split('\n') ?? [];
-  if (!gitDir || !common || realPath(gitDir) === realPath(common)) return null;
+  if (!gitDir || !common) return undefined;
+  if (realPath(gitDir) === realPath(common)) return null;
   return gitDir;
 }
 

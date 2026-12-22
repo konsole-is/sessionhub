@@ -69,8 +69,7 @@ import {
   createSessionWorktree,
   rollBackSessionWorktree,
   type SessionWorktree,
-  sessionMarker,
-  writeSessionMarker,
+  sessionMarkerFile,
 } from '../worktrees/session-worktree.ts';
 import { isHeldOpen, processFolders, sessionUsesFolder } from '../worktrees/folders-in-use.ts';
 import { removeUnusedWorktree } from '../worktrees/remove-unused.ts';
@@ -445,7 +444,7 @@ export class SessionService {
       // Only one start can claim a linked worktree, from the holder check through the marker write.
       return this.inAdmission(linked, async () => {
         const placed = await this.placeSession(id, folder, repo, agent, params, internal);
-        let mark = false;
+        let claim: (() => boolean) | undefined;
         try {
           const worktrees = linked ? [linked] : [];
           if (siblingOf && repo) {
@@ -454,14 +453,12 @@ export class SessionService {
             worktrees.push(...(await this.enclosingWorktrees(destination)));
           }
           const cwd = realPathOrSame(placed.cwd);
-          let checked: { path: string; marked: string | null }[];
+          let markers: Awaited<ReturnType<typeof sessionMarkerFile>>[];
           let processes: string[];
           do {
             await this.waitForCleanup(cwd);
-            checked = await Promise.all(
-              worktrees.map(async (path) => ({ path, marked: await sessionMarker(path) })),
-            );
             processes = siblingOf && worktrees.length ? await this.processFolders() : [];
+            markers = await Promise.all(worktrees.map(sessionMarkerFile));
           } while (this.cleanupHolding(cwd));
           // A cleanup can leave the folder in use. Check holders and insert without yielding.
           const refusal = this.stopping
@@ -477,7 +474,13 @@ export class SessionService {
           if (error) throw error;
           if (placed.checkout && !placed.checkout.unchanged())
             throw new RpcError('The new worktree changed during setup', 'worktree_in_use');
-          for (const { path, marked } of checked) {
+          for (const [index, path] of worktrees.entries()) {
+            const marker = markers[index];
+            if (siblingOf && marker === undefined)
+              throw new RpcError(`Git cannot read the worktree at ${path}`, 'worktree_failed');
+            const marked = marker?.read() ?? null;
+            if (path === placed.createdWorktree?.path && marked !== id)
+              throw new RpcError(`The owner of ${path} changed during setup`, 'worktree_in_use');
             const holders = this.liveHolders(path, marked);
             if ((siblingOf || params.warnIfWorktreeInUse) && holders.length > 0)
               throw new RpcError(
@@ -486,12 +489,18 @@ export class SessionService {
               );
             if (siblingOf)
               this.checkSiblingWorktree(path, marked, processes, parentId ? null : siblingOf);
-            if (path === linked && holders.length === 0) mark = true;
+            if (path === linked && holders.length === 0 && marker)
+              claim = () => marker.replace(marked, id);
           }
+          if (siblingOf && claim && !claim())
+            throw new RpcError(
+              `Could not claim ${linked}. Use a fresh worktree.`,
+              'worktree_in_use',
+            );
         } catch (error) {
           if (placed.checkout)
             await rollBackSessionWorktree(repo!.main, placed.checkout, (path) =>
-              this.canRollBack(path),
+              this.canRollBack(path, id),
             );
           throw error;
         }
@@ -518,7 +527,7 @@ export class SessionService {
             );
         }
         if (placed.createdWorktree) firstSnapshot = this.seeMainCheckout?.(inserted);
-        if (linked && mark) await writeSessionMarker(linked, id).catch(() => false);
+        if (!siblingOf) claim?.();
         return inserted;
       });
     })().finally(() => this.creatingWorktrees.delete(id));
@@ -2068,7 +2077,7 @@ export class SessionService {
     const configDir = this.codexHome(agent);
     const made = await createSessionWorktree({
       reservePath: (path) => this.creatingWorktrees.set(sessionId, path),
-      canRollBack: (path) => this.canRollBack(path),
+      canRollBack: (path) => this.canRollBack(path, sessionId),
       ...(internal.worktreeAt ? { startAt: internal.worktreeAt } : {}),
       ...(internal.untrustedCode ? { untrustedCode: true } : {}),
       sessionId,
@@ -2108,12 +2117,15 @@ export class SessionService {
     }
   }
 
-  private async canRollBack(path: string): Promise<boolean> {
+  private async canRollBack(path: string, sessionId: string): Promise<boolean> {
     if (!existsSync(path)) return true;
     const folder = realPathOrSame(path);
-    const marked = await sessionMarker(folder);
     const processes = await this.processFolders().catch(() => null);
+    const marker = await sessionMarkerFile(folder);
+    if (!marker) return false;
+    const marked = marker.read();
     return (
+      (marked === null || marked === sessionId) &&
       processes !== null &&
       !processes.some((cwd) => isWithin(folder, cwd)) &&
       ![...this.reserved.keys()].some((cwd) => isWithin(folder, cwd)) &&

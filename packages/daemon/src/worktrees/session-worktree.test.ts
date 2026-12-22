@@ -22,6 +22,7 @@ import {
   createSessionWorktree,
   rollBackSessionWorktree,
   sessionMarker,
+  sessionMarkerFile,
   writeSessionMarker,
 } from './session-worktree.ts';
 import { gitTestEnv, gitThatCannotListConfig, testRepo } from './test-repo.ts';
@@ -658,6 +659,17 @@ describe('sessionMarker', () => {
     const { linked } = linkedWorktree();
     await writeSessionMarker(linked, sessionId);
     expect(await sessionMarker(linked)).toBe(sessionId);
+  });
+
+  it.each([null, 'previous'])('preserves a marker changed after reading %s', async (initial) => {
+    const { linked, markerPath } = linkedWorktree();
+    if (initial) writeFileSync(markerPath, initial);
+    const marker = (await sessionMarkerFile(linked))!;
+    const expected = marker.read();
+    expect(expected).toBe(initial);
+    writeFileSync(markerPath, 'new-owner');
+    expect(marker.replace(expected, sessionId)).toBe(false);
+    expect(readFileSync(markerPath, 'utf8')).toBe('new-owner');
   });
 
   it('returns null at once for a marker longer than a session id can be', async () => {
