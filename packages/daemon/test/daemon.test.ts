@@ -6642,7 +6642,7 @@ describe('daemon over its socket', () => {
       const git = (...args: string[]) =>
         execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
       expect(git('branch', '--list', 'session/*')).toMatch(/session\/[a-f0-9]{8}/);
-      expect(git('worktree', 'list', '--porcelain')).toContain(`${repo}-`);
+      expect(git('worktree', 'list', '--porcelain')).toContain(`worktree ${slashed(repo)}-`);
     });
 
     it('refuses an in-place sibling launch when the enclosing checkout is unreadable', async () => {
@@ -6823,7 +6823,7 @@ describe('daemon over its socket', () => {
       ).toBe('');
       expect(
         execFileSync('git', ['worktree', 'list', '--porcelain'], { cwd: repo, encoding: 'utf8' }),
-      ).not.toContain(`${repo}-`);
+      ).not.toContain(`worktree ${slashed(repo)}-`);
     });
 
     it('refuses a sibling launch into a new linked worktree before its creator is recorded', async () => {
@@ -7787,7 +7787,14 @@ PROMPT_COMMAND='unset SESSIONHUB_LAUNCH_CWD; if [[ $loaded == yes && -f project.
           });
         let queued: Promise<PromiseSettledResult<unknown>[]> | undefined;
         scan.mockImplementationOnce(async () => {
-          queued = Promise.allSettled([share()]);
+          // On Windows, Git holds the checkout open during the queued start's repository lookup.
+          const lookup = vi.spyOn(gitCommands, 'isSeparateMainCheckout');
+          try {
+            queued = Promise.allSettled([share()]);
+            await waitFor(() => lookup.mock.settledResults[0]?.type === 'fulfilled');
+          } finally {
+            lookup.mockRestore();
+          }
           return [];
         });
         changeDuringShellStart(async () => {
@@ -8824,7 +8831,7 @@ PROMPT_COMMAND='unset SESSIONHUB_LAUNCH_CWD; if [[ $loaded == yes && -f project.
       const git = (...args: string[]) =>
         execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
       expect(git('branch', '--list', 'session/*')).toBe('');
-      expect(git('worktree', 'list', '--porcelain')).not.toContain(`${repo}-`);
+      expect(git('worktree', 'list', '--porcelain')).not.toContain(`worktree ${slashed(repo)}-`);
     });
 
     it.each([
