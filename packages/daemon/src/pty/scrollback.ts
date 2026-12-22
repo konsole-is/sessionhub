@@ -95,10 +95,14 @@ export class Scrollback {
     if (paused && this.pending < MAX_PENDING_CHARS) this.pty?.resume();
   }
 
+  get currentSize(): { cols: number; rows: number } {
+    return this.resizes.at(-1) ?? { cols: this.cols, rows: this.rows };
+  }
+
   resize(cols: number, rows: number): void {
     if (!this.size) return this.resizeScreen(cols, rows);
-    const previous = this.resizes.at(-1);
-    if ((previous?.cols ?? this.cols) === cols && (previous?.rows ?? this.rows) === rows) return;
+    const previous = this.currentSize;
+    if (previous.cols === cols && previous.rows === rows) return;
     this.resizes.push({ offset: this.end, cols, rows });
     // The first resize resets scroll margins. The narrowest and shortest
     // sizes can clip cells even if the drag returns to its starting size.
@@ -152,6 +156,7 @@ export function stripAnsi(text: string): string {
 }
 
 const modeGroup = new Map([
+  [7, 'wrap'],
   [25, 'cursor'],
   [47, 'screen'],
   [1047, 'screen'],
@@ -184,6 +189,7 @@ class TerminalModes {
     const data = this.partial + chunk;
     const continuing = this.alternate;
     let start = 0;
+    let initialModes = '';
     for (const match of data.matchAll(modeSequence)) {
       if (!match[1]) {
         this.modes.clear();
@@ -192,8 +198,12 @@ class TerminalModes {
       for (const mode of match[1].split(';').map(Number)) {
         const group = modeGroup.get(mode);
         if (!group) continue;
-        if (group === 'screen' && !this.alternate && match[2] === 'h') start = match.index;
-        if (match[2] === (group === 'cursor' ? 'l' : 'h')) this.modes.set(group, mode);
+        if (group === 'screen' && !this.alternate && match[2] === 'h') {
+          start = match.index;
+          initialModes = this.modes.has('wrap') ? '\x1b[?7l' : '';
+        }
+        if (match[2] === (group === 'cursor' || group === 'wrap' ? 'l' : 'h'))
+          this.modes.set(group, mode);
         else this.modes.delete(group);
       }
     }
@@ -209,13 +219,15 @@ class TerminalModes {
       if (partial.endsWith('\x1b')) pending += '\x1b';
     }
     this.partial = (style?.[0] ?? '') + pending;
-    return data.slice(continuing ? 0 : start, end);
+    return continuing ? data.slice(0, end) : initialModes + data.slice(start, end);
   }
 
   prefix(serialized = false): string {
     return (
       Array.from(this.modes, ([group, mode]) =>
-        serialized && group === 'screen' ? '' : `\x1b[?${mode}${group === 'cursor' ? 'l' : 'h'}`,
+        serialized && (group === 'screen' || group === 'wrap')
+          ? ''
+          : `\x1b[?${mode}${group === 'cursor' || group === 'wrap' ? 'l' : 'h'}`,
       ).join('') + this.partial
     );
   }
@@ -263,17 +275,20 @@ class AlternateScreen {
   serialize(): Promise<string> {
     return new Promise((resolve) => {
       this.terminal.write('', () => {
+        // xterm 6 exposes the margins and saved cursor only on the underlying buffer.
+        const { cursorX, cursorY, _buffer } = this.terminal.buffer.active as xterm.IBuffer & {
+          _buffer?: { scrollTop: number; scrollBottom: number; savedX: number; savedY: number };
+        };
+        const saved =
+          _buffer && (_buffer.savedX || _buffer.savedY)
+            ? `\x1b[${_buffer.savedY + 1};${_buffer.savedX + 1}H\x1b7`
+            : '';
         // The serializer ends the normal screen with the current pen color. The
         // alternate screen starts with default colors and sets its own pen at the end.
         const screen = this.serializer
           .serialize()
-          .replace('\x1b[?1049h', '\x1b[0m\x1b[?1049h')
+          .replace('\x1b[?1049h', '\x1b[0m\x1b[?1049h' + saved)
           .replace('\x1b[?1004h', '');
-        // xterm 6 keeps the scroll margins on the underlying buffer. Resets and
-        // screen switches can change them without another scroll-region command.
-        const { cursorX, cursorY, _buffer } = this.terminal.buffer.active as xterm.IBuffer & {
-          _buffer?: { scrollTop: number; scrollBottom: number };
-        };
         const top = _buffer?.scrollTop ?? 0;
         const bottom = _buffer?.scrollBottom ?? this.terminal.rows - 1;
         const region =

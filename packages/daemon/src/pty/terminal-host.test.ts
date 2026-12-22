@@ -2,6 +2,7 @@ import xterm from '@xterm/headless';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 interface FakePty {
+  deferResize?: boolean;
   pid: number;
   killed: string[];
   output: (data: string) => void;
@@ -26,6 +27,7 @@ vi.mock('node-pty', () => ({
       pause: () => {},
       resume: () => {},
       resize(cols: number, rows: number) {
+        if (fake.deferResize) return;
         this.cols = cols;
         this.rows = rows;
       },
@@ -44,6 +46,7 @@ describe('TerminalHost', () => {
     const host = new TerminalHost();
     host.spawn({ id: 'agent', shell: '/bin/sh', args: [], cwd: '/', env: {} });
     const child = ptys.at(-1)!;
+    child.deferResize = true;
     host.resize('agent', 155, 57);
     const prompt = '\x1b[?1049h\x1b[54;1H\x1b[48;5;235m› draft\x1b[0m\x1b[57;1Hshortcuts';
     const updates = '\x1b[1;1Hworking\x1b[54;8H'.repeat(110_000);

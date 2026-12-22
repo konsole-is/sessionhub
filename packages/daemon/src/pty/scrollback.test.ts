@@ -17,6 +17,29 @@ async function replay(scrollback: Scrollback, cols = 10, extra = '') {
 }
 
 describe('Scrollback', () => {
+  it('respects disabled wrapping from before the screen switch', async () => {
+    const scrollback = new Scrollback(20, { cols: 10, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?7l');
+    scrollback.append('\x1b[?1049h\x1b[2;1H› prompt\x1b[H');
+    scrollback.append('working'.padEnd(19));
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(1)?.translateToString(true)).toBe('› prompt');
+    terminal.dispose();
+  });
+
+  it.each([
+    ['\x1b7', '\x1b8'],
+    ['\x1b[s', '\x1b[u'],
+  ])('restores a cursor saved before trimming (case %#)', async (save, restore) => {
+    const scrollback = new Scrollback(30, { cols: 10, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h› prompt\x1b[3;1H' + save + '\x1b[2;1H');
+    scrollback.append(restore + '\x1b[2Knext');
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toBe('› prompt');
+    expect(terminal.buffer.active.getLine(2)?.translateToString(true)).toBe('next');
+    terminal.dispose();
+  });
+
   it('keeps a clipped wide character from wrapping over the prompt', async () => {
     const scrollback = new Scrollback(30, { cols: 13, rows: 5, pause() {}, resume() {} });
     scrollback.append('\x1b[?1049h123456789你\x1b[2;1H› prompt');

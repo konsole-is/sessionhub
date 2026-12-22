@@ -146,8 +146,11 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
   resize(id: string, cols: number, rows: number): void {
     const entry = this.running.get(id);
     if (!entry || !(cols >= 1 && rows >= 1)) return;
-    entry.process.resize(Math.floor(cols), Math.floor(rows));
-    entry.scrollback.resize(entry.process.cols, entry.process.rows);
+    cols = Math.floor(cols);
+    rows = Math.floor(rows);
+    entry.process.resize(cols, rows);
+    // On Windows node-pty can defer the resize until the first output arrives.
+    entry.scrollback.resize(cols, rows);
   }
 
   buffer(id: string): string {
@@ -163,11 +166,12 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
   ): Promise<{ buffer: string; end: number; cols?: number; rows?: number; sizes?: ReplaySize[] }> {
     const entry = this.running.get(id);
     if (!entry) return { buffer: '', end: 0 };
-    const { scrollback, process } = entry;
+    const { scrollback } = entry;
+    const { cols, rows } = scrollback.currentSize;
     return {
       end: scrollback.end,
-      cols: process.cols,
-      rows: process.rows,
+      cols,
+      rows,
       ...(await scrollback.replay()),
     };
   }
