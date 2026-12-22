@@ -367,19 +367,16 @@ export function TerminalPane({
     // reply and the output events, so output that the scrollback holds can come before or after it.
     let attachedEnd: number | undefined;
     let generation: number | undefined;
-    let restoringScreen = false;
     let unparsed = 0;
-    const finishReplay = () => {
-      if (!restoringScreen || pending || unparsed) return;
-      restoringScreen = false;
-      fitPane();
-    };
+    // Resizing the shell while the daemon serializes a snapshot would mix
+    // redraws at the new size with output drawn for the saved size.
+    const restoringScreen = () => pending !== null || unparsed > 0;
     const writeOutput = (data: string) => {
-      if (!restoringScreen) return term.write(data);
+      if (!restoringScreen()) return term.write(data);
       unparsed++;
       term.write(data, () => {
         unparsed--;
-        finishReplay();
+        fitPane();
       });
     };
     const show = (event: Output) => {
@@ -409,32 +406,29 @@ export function TerminalPane({
     const offExit = bridge().on('terminal.exit', receive);
     let shellSize: { cols: number; rows: number } | undefined;
     const resizeShell = ({ cols, rows }: { cols: number; rows: number }) => {
-      if (restoringScreen) return;
+      if (restoringScreen()) return;
       shellSize = { cols, rows };
       void request('terminals.resize', { terminalId, cols, rows }).catch(() => {});
     };
     const fitPane = () => {
-      if (disposed || restoringScreen || !element.clientWidth || !element.clientHeight) return;
+      if (disposed || restoringScreen() || !element.clientWidth || !element.clientHeight) return;
       fit.fit();
-      // Fitting emits no resize if the pane returned to the saved screen's size during replay.
-      if (shellSize && (shellSize.cols !== term.cols || shellSize.rows !== term.rows))
-        resizeShell(term);
+      // Fitting emits no resize when xterm already fits, even if the PTY differs.
+      if (shellSize?.cols !== term.cols || shellSize.rows !== term.rows) resizeShell(term);
     };
     void request('terminals.attach', { terminalId })
       .then(({ buffer, end, generation: attachedGeneration, cols, rows, sizes }) => {
         if (disposed) return;
-        // A hidden pane cannot measure its box, so it would draw the output at the default
-        // 80x24 while the program drew it for the size of the pseudo-terminal. Wrapped lines
-        // then break the program's redraws, and the damage stays after the pane shows.
-        const measurable = element.clientWidth > 0 && element.clientHeight > 0;
         attachedEnd = end;
         generation = attachedGeneration;
-        const first = sizes?.[0] ?? (!measurable && cols && rows ? { cols, rows } : undefined);
+        shellSize = cols && rows ? { cols, rows } : undefined;
+        // A hidden pane cannot measure its box. Wrapping at xterm's default
+        // 80x24 can corrupt partial redraws even after the pane becomes visible.
+        const first = sizes?.[0] ?? shellSize;
         let start = 0;
         if (first) {
           // Buffered redraws still target the old PTY size. Fitting early can
           // clamp a footer redraw onto the prompt when the pane gets shorter.
-          restoringScreen = true;
           term.resize(first.cols, first.rows);
           for (const size of sizes?.slice(1) ?? []) {
             term.write(buffer.slice(start, size.offset), () => {
@@ -442,13 +436,16 @@ export function TerminalPane({
             });
             start = size.offset;
           }
-        }
+        } else if (element.clientWidth && element.clientHeight) fit.fit();
         writeOutput(buffer.slice(start));
         for (const event of pending ?? []) show(event);
         pending = null;
-        finishReplay();
+        fitPane();
       })
-      .catch(() => (pending = null));
+      .catch(() => {
+        pending = null;
+        fitPane();
+      });
 
     // On the second screen, where a full-screen program such as Claude Code draws, the
     // terminal still offers a scrollbar over the history of the first screen. A drag there
@@ -461,7 +458,6 @@ export function TerminalPane({
     term.onResize(resizeShell);
     const observer = new ResizeObserver(fitPane);
     observer.observe(element);
-    fit.fit();
     if (focusOnOpen.current && !dialogOrInboxOpen()) term.focus();
 
     return () => {

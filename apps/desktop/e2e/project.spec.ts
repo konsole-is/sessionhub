@@ -303,24 +303,32 @@ test('a short Claude conversation stays just above the fixed prompt', async () =
   const display = terminal.locator('.xterm');
   await expect(prompt).toBeVisible();
   const position = async () => {
-    const top = (await welcome.boundingBox())!;
-    const input = (await prompt.boundingBox())!;
-    const pane = (await display.boundingBox())!;
+    const top = await welcome.boundingBox();
+    const input = await prompt.boundingBox();
+    const pane = await display.boundingBox();
+    if (!top || !input || !pane) return null;
     return {
       top: top.y,
       input: input.y,
+      promptCenter: [input.x + input.width / 2, input.y + input.height / 2] as const,
       distance: Math.round((input.y - top.y) / top.height),
       below: Math.round((pane.y + pane.height - input.y - input.height) / input.height),
     };
   };
   const layout = { distance: 3, below: 2 };
-  await expect.poll(position).toMatchObject(layout);
-  const before = await position();
-  await prompt.hover({ force: true });
+  let before!: NonNullable<Awaited<ReturnType<typeof position>>>;
+  await expect
+    .poll(async () => {
+      const current = await position();
+      if (current) before = current;
+      return current;
+    })
+    .toMatchObject(layout);
+  await app.window.mouse.move(...before.promptCenter);
   const after = await position();
   expect(after).toMatchObject(layout);
-  expect(after.top).toBeCloseTo(before.top, 0);
-  expect(after.input).toBeCloseTo(before.input, 0);
+  expect(after?.top).toBeCloseTo(before.top, 0);
+  expect(after?.input).toBeCloseTo(before.input, 0);
   const pane = (await display.boundingBox())!;
   await app.window.mouse.dblclick(pane.x + 12, pane.y + 12);
   await app.window.mouse.click(pane.x + pane.width - 3, pane.y + 12);
@@ -334,7 +342,7 @@ test('a short Claude conversation stays just above the fixed prompt', async () =
     force: true,
     modifiers: [process.platform === 'darwin' ? 'Alt' : 'Shift'],
   });
-  await prompt.hover({ force: true });
+  await app.window.mouse.move(...before.promptCenter);
   const selected = display.locator('.xterm-rows .xterm-decoration-top').first();
   await expect(selected).toBeVisible();
   await expect(selected).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');

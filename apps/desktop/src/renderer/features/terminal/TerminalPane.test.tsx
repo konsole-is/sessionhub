@@ -426,14 +426,31 @@ describe('TerminalPane', () => {
       expect(terminals.at(-1)!.written).toEqual(['[resize 120x32]', 'abc', 'd']);
     });
 
-    it('keeps the size that it fitted to its box while it is visible', async () => {
+    it('draws a visible pane at the shell size before fitting it to its box', async () => {
       const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
       const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
       try {
+        fit.mockImplementation(() => terminals.at(-1)!.resize(90, 25));
         const reply = attachWith();
+        expect(window.sessionhub!.request).not.toHaveBeenCalledWith(
+          'terminals.resize',
+          expect.anything(),
+        );
+        await emit('d', 3);
         await reply({ buffer: 'abc', end: 3, cols: 120, rows: 32 });
-        expect(terminals.at(-1)!.written).toEqual(['abc']);
+        expect(terminals.at(-1)!.written).toEqual([
+          '[resize 120x32]',
+          'abc',
+          'd',
+          '[resize 90x25]',
+        ]);
+        expect(window.sessionhub!.request).toHaveBeenLastCalledWith('terminals.resize', {
+          terminalId: 't1',
+          cols: 90,
+          rows: 25,
+        });
       } finally {
+        fit.mockReset();
         width.mockRestore();
         height.mockRestore();
       }
@@ -488,7 +505,7 @@ describe('TerminalPane', () => {
       },
     );
 
-    it('returns the shell to the saved width when the final fit emits no resize', async () => {
+    it('keeps the shell at the saved width when the final fit emits no resize', async () => {
       const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(980);
       const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
       try {
@@ -506,16 +523,50 @@ describe('TerminalPane', () => {
           rows: 32,
           sizes: [{ offset: 0, cols: 120, rows: 32 }],
         });
+        expect(window.sessionhub!.request).not.toHaveBeenCalledWith(
+          'terminals.resize',
+          expect.anything(),
+        );
+        width.mockReturnValue(840);
+        fit.mockClear();
+        parsed!();
+        expect(fit).toHaveBeenCalledOnce();
+        expect(window.sessionhub!.request).not.toHaveBeenCalledWith(
+          'terminals.resize',
+          expect.anything(),
+        );
+      } finally {
+        width.mockRestore();
+        height.mockRestore();
+      }
+    });
+
+    it('sends a deferred size after replay even if fitting leaves the pane unchanged', async () => {
+      const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(980);
+      const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+      try {
+        const reply = attachWith();
+        const terminal = terminals.at(-1)!;
+        const parse: Array<() => void> = [];
+        vi.spyOn(terminal, 'write').mockImplementation((_, done) => parse.push(() => done?.()));
+        await emit('!', 3);
+        await reply({
+          buffer: 'abc',
+          end: 3,
+          cols: 120,
+          rows: 32,
+          sizes: [{ offset: 0, cols: 120, rows: 32 }],
+        });
+        parse.shift()!();
+        terminal.resize(140, 32);
+        expect(window.sessionhub!.request).not.toHaveBeenCalledWith(
+          'terminals.resize',
+          expect.anything(),
+        );
+        parse.shift()!();
         expect(window.sessionhub!.request).toHaveBeenLastCalledWith('terminals.resize', {
           terminalId: 't1',
           cols: 140,
-          rows: 32,
-        });
-        width.mockReturnValue(840);
-        parsed!();
-        expect(window.sessionhub!.request).toHaveBeenLastCalledWith('terminals.resize', {
-          terminalId: 't1',
-          cols: 120,
           rows: 32,
         });
       } finally {
