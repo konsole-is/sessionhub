@@ -1426,6 +1426,39 @@ describe('on-demand patches', () => {
     expect(screen.queryByText(/Comments on lines that the diff does not show/)).toBeNull();
   });
 
+  it('keeps pending and failed Resolve actions with their own discussion when a patch fails', async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    const first = Promise.withResolvers<ReturnType<typeof thread>>();
+    const second = thread({ id: 2, fromLine: 5, toLine: 5 });
+    const resolve = vi.fn(({ threadId }: { threadId: number }) =>
+      threadId === 1 ? first.promise : second,
+    );
+    installBridge({
+      'changes.get': () => ({ ...listed(), threads: [thread(), second] }),
+      'changes.patch': () => {
+        throw new Error('Cannot load patch');
+      },
+      'files.read': () => ({ content: fileContent }),
+      'threads.resolve': resolve,
+    });
+    const { client } = renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+    client.setQueryDefaults(keys.patches, { retryDelay: 0 });
+    await screen.findByText('Cannot load patch');
+    const user = userEvent.setup();
+    const button = () => screen.getByRole('button', { name: 'Resolve' });
+    await user.click(screen.getByRole('button', { name: '2 open comments' }));
+    await user.click(screen.getByRole('button', { name: /retry.go.*Line 20/ }));
+    await user.click(button());
+    await user.click(screen.getByRole('button', { name: /retry.go.*Line 5/ }));
+    await user.click(button());
+    expect(resolve).toHaveBeenLastCalledWith({ threadId: 2, resolved: true });
+    await act(async () => first.reject(new Error('Cannot resolve line 20')));
+    expect(screen.queryByText('Cannot resolve line 20')).toBeNull();
+    await user.click(screen.getByRole('button', { name: /retry.go.*Line 20/ }));
+    expect(screen.getByText('Cannot resolve line 20')).toBeVisible();
+    expect(button()).toHaveAttribute('aria-disabled', 'false');
+  });
+
   it.each(['expanded gap', 'whole file'])(
     'keeps a draft in the %s if the replacement source fails but the new patch succeeds',
     async (place) => {

@@ -1,7 +1,7 @@
 import { createContext, use, useState, type ReactNode } from 'react';
 import type { Thread } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
-import { useAction, useKeyedAction, type KeyedAction } from '../../api/useAction.ts';
+import { useKeyedAction, type KeyedAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
 import { Button } from '../../components/Button.tsx';
 import { Composer } from '../../components/chat/Composer.tsx';
@@ -71,11 +71,13 @@ export function ThreadBlock({
 }) {
   const drafts = use(Drafts);
   const draft = drafts?.texts.get(thread.id) ?? '';
-  const send = drafts?.sends.get(String(thread.id));
+  const key = String(thread.id);
+  const send = drafts?.sends.get(key);
   const host = thread.host;
   const viewer = use(ViewerContext) ?? thread.sessionId;
   const look = host ? null : use(ThreadLookContext);
-  const resolve = useAction();
+  const resolutions = useKeyedAction();
+  const resolve = resolutions.get(key);
   const [expanded, setExpanded] = useState(!thread.resolved || focused);
   const [seen, setSeen] = useState({ resolved: thread.resolved, focused });
   if (seen.resolved !== thread.resolved || seen.focused !== focused) {
@@ -142,7 +144,7 @@ export function ThreadBlock({
           variant={thread.resolved ? 'ghost' : 'primary'}
           aria-disabled={resolve.busy}
           onClick={() =>
-            void resolve.run(() =>
+            void resolutions.run(key, () =>
               request('threads.resolve', { threadId: thread.id, resolved: !thread.resolved }),
             )
           }
@@ -182,7 +184,7 @@ export function ThreadBlock({
                 const submit = () =>
                   request('threads.reply', { threadId: thread.id, body, sessionId: viewer });
                 if (!drafts) return submit();
-                if (!(await drafts.sends.run(String(thread.id), submit))) throw new Error();
+                if (!(await drafts.sends.run(key, submit))) throw new Error();
                 drafts.update(thread.id, '', draft);
               }}
             />
