@@ -402,10 +402,23 @@ async function addWorktree(
     const { gitDir, unchanged } = checkout;
     const checkOwner = () => {
       if (!unchanged() || readMarker(join(gitDir, MARKER_FILE)) !== sessionId)
-        throw new Error('The worktree changed before checkout');
+        throw new Error('The worktree changed during checkout');
     };
-    checkOwner();
-    await initializeIndex(made, gitDir, env, checkOwner, signal);
+    const checkCheckout = async () => {
+      const tip = await git(
+        made.path,
+        ['rev-parse', '--verify', 'HEAD'],
+        undefined,
+        env,
+        undefined,
+        signal,
+      );
+      if (tip.trim() !== made.baseCommit)
+        throw new Error(`The branch ${made.branch} moved during checkout`);
+      checkOwner();
+    };
+    await checkCheckout();
+    await initializeIndex(made, gitDir, env, checkCheckout, signal);
     checkOwner();
     // checkout-index without --force refuses files saved since registration.
     await git(
@@ -416,6 +429,7 @@ async function addWorktree(
       undefined,
       signal,
     );
+    await checkCheckout();
   } catch (error) {
     if (signal?.aborted) throw error;
     if (checkout)
@@ -429,7 +443,7 @@ async function initializeIndex(
   made: WorktreeRegistration,
   gitDir: string,
   env: NodeJS.ProcessEnv,
-  checkOwner: () => void,
+  checkCheckout: () => Promise<void>,
   signal?: AbortSignal,
 ) {
   const stage = mkdtempSync(join(gitDir, 'sessionhub-index-'));
@@ -447,7 +461,7 @@ async function initializeIndex(
       signal,
     );
     signal?.throwIfAborted();
-    checkOwner();
+    await checkCheckout();
     if (!sameStage()) throw new Error('The temporary index folder changed');
     copyFileSync(prepared, lock, constants.COPYFILE_EXCL);
     try {
@@ -579,6 +593,11 @@ export async function rollBackSessionWorktree(
   let index: string | null = null;
   const mayRemove = async () => {
     const owner = readMarker(marker);
+    if (
+      (await tryGit(made.path, ['rev-parse', '--verify', 'HEAD'], env ?? undefined)) !==
+      made.baseCommit
+    )
+      return false;
     if (canRollBack && !(await canRollBack(made.path))) return false;
     if (!unchanged() || (await holdsWorktree(made.path, env ?? undefined)) !== false) return false;
     if (made.folderExisted === undefined && !(await hasNoIgnoredFiles(made.path))) return false;

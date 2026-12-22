@@ -219,6 +219,37 @@ describe('createSessionWorktree', () => {
     }
   });
 
+  it.each(['worktree', 'read-tree', 'checkout-index'])(
+    'refuses a session branch that advances during %s',
+    async (step) => {
+      const repo = testRepo();
+      const base = repo.git(repo.dir, 'rev-parse', 'HEAD');
+      commit(repo, { 'base.txt': 'new tip\n' });
+      const tip = repo.git(repo.dir, 'rev-parse', 'HEAD');
+      const branch = 'refs/heads/session/3f9a2c1d';
+      const folder = join(repo.home, 'widgets-3f9a2c1d');
+      const git = gitCommands.git;
+      const spy = vi.spyOn(gitCommands, 'git').mockImplementation(async (cwd, args, ...rest) => {
+        const result = await git(cwd, args, ...rest);
+        if (args[0] === step && (step !== 'worktree' || args[1] === 'add'))
+          repo.git(repo.dir, 'update-ref', branch, tip, base);
+        return result;
+      });
+      try {
+        await expect(create(repo, { startAt: base })).rejects.toEqual(failsWith('worktree_failed'));
+      } finally {
+        spy.mockRestore();
+      }
+      expect(repo.git(repo.dir, 'rev-parse', branch)).toBe(tip);
+      expect(repo.git(folder, 'rev-parse', 'HEAD')).toBe(tip);
+      if (step !== 'checkout-index') {
+        const gitDir = repo.git(folder, 'rev-parse', '--absolute-git-dir');
+        expect(existsSync(join(gitDir, 'index'))).toBe(false);
+        expect(existsSync(join(folder, 'base.txt'))).toBe(false);
+      }
+    },
+  );
+
   it('creates <repo>-<id> on session/<id> from origin/<default branch>, without upstream', async () => {
     const repo = testRepo();
     const remoteTip = addOrigin(repo);
