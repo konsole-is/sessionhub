@@ -7403,7 +7403,7 @@ describe('daemon over its socket', () => {
       });
     };
 
-    it('keeps a cancelled review checkout isolated after archive and restart', async () => {
+    const configureReview = async () => {
       await turnOn();
       await setConfig({
         agents: {
@@ -7411,27 +7411,94 @@ describe('daemon over its socket', () => {
           claude: { command: 'claude', resume: null },
         },
       });
+    };
+
+    it('isolates a populated review checkout when setup fails before session insertion', async () => {
+      await configureReview();
+      const { git } = gitCommands;
+      const fail = vi.spyOn(gitCommands, 'git').mockImplementation(async (dir, args, ...rest) => {
+        const result = await git(dir, args, ...rest);
+        if (args[0] === 'checkout-index') throw new Error('interrupted checkout');
+        return result;
+      });
+      try {
+        await expect(
+          daemon.sessions.create({ cwd: repo, agent: 'claude' }, 'owner', {
+            alwaysWorktree: true,
+            untrustedCode: true,
+          }),
+        ).rejects.toThrow(/interrupted checkout/);
+      } finally {
+        fail.mockRestore();
+      }
+      const cwd = linkedCheckout();
+      expect(existsSync(join(cwd, 'restore.go'))).toBe(true);
+      expect(daemon.store.listSessions()).toHaveLength(0);
+      await expect(daemon.sessions.create({ cwd, agent: 'fake' })).rejects.toThrow(/untrusted/);
+      const subfolder = join(cwd, 'subfolder');
+      mkdirSync(subfolder);
+      await restartDaemon();
+      await expect(daemon.sessions.create({ cwd: subfolder, agent: 'fake' })).rejects.toThrow(
+        /untrusted/,
+      );
+      const writes = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+      await daemon.sessions.create({ cwd: subfolder, agent: 'claude' });
+      expect(writes).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.stringMatching(/--setting-sources.*user.*--strict-mcp-config/),
+      );
+    });
+
+    it('releases the review path after archive removes the checkout', async () => {
+      await configureReview();
+      let path = '';
       await expect(
         daemon.sessions.create({ cwd: repo, agent: 'claude' }, 'owner', {
           alwaysWorktree: true,
           untrustedCode: true,
           beforeLaunch: async ({ cwd }) => {
-            const dir = execFileSync('git', ['rev-parse', '--absolute-git-dir'], {
-              cwd,
-              encoding: 'utf8',
-            }).trim();
-            writeFileSync(join(dir, MARKER_FILE), 'new-owner');
+            path = cwd;
+            throw new Error('review cancelled');
           },
         }),
-      ).rejects.toThrow(/cancelled/i);
-      const [review] = daemon.store.listSessions();
-      expect(review!.state).toBe('archived');
-      await restartDaemon();
-      expect(existsSync(join(review!.cwd, 'restore.go'))).toBe(true);
-      await expect(daemon.sessions.create({ cwd: review!.cwd, agent: 'fake' })).rejects.toThrow(
-        /untrusted/,
-      );
+      ).rejects.toThrow(/review cancelled/);
+      expect(existsSync(path)).toBe(false);
+      mkdirSync(path);
+      await expect(
+        daemon.sessions.create({ cwd: path, agent: 'fake', inMainCheckout: true }),
+      ).resolves.toMatchObject({ cwd: path });
     });
+
+    it.each(['marker', 'branch'])(
+      'keeps a cancelled review checkout isolated after a %s change and restart',
+      async (change) => {
+        await configureReview();
+        await expect(
+          daemon.sessions.create({ cwd: repo, agent: 'claude' }, 'owner', {
+            alwaysWorktree: true,
+            untrustedCode: true,
+            beforeLaunch: async ({ cwd }) => {
+              if (change === 'branch') {
+                execFileSync('git', ['switch', '-qc', 'other'], { cwd });
+                return;
+              }
+              const dir = execFileSync('git', ['rev-parse', '--absolute-git-dir'], {
+                cwd,
+                encoding: 'utf8',
+              }).trim();
+              writeFileSync(join(dir, MARKER_FILE), 'new-owner');
+            },
+          }),
+        ).rejects.toThrow(/cancelled/i);
+        const [review] = daemon.store.listSessions();
+        expect(review!.state).toBe('archived');
+        await restartDaemon();
+        expect(existsSync(join(review!.cwd, 'restore.go'))).toBe(true);
+        await expect(daemon.sessions.create({ cwd: review!.cwd, agent: 'fake' })).rejects.toThrow(
+          /untrusted/,
+        );
+      },
+    );
 
     const checkoutChanges = [
       ['sibling', 'snapshot'],

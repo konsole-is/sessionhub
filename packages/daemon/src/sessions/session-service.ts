@@ -139,6 +139,7 @@ const PROCESSES_FRESH_MS = 2000;
 const pendingLaunchKey = (id: string) => `pendingSiblingLaunch:${id}`;
 const siblingCheckoutKey = (id: string) => `pendingSiblingCheckout:${id}`;
 const pendingTrustKey = (id: string) => `pendingWorktreeTrust:${id}`;
+const untrustedWorktreeKey = (path: string) => `untrustedWorktree:${path}`;
 
 /** The largest start prompt, in bytes. Linux refuses a larger variable at exec. */
 export const PROMPT_LIMIT_BYTES = 100 * 1024;
@@ -1209,6 +1210,10 @@ export class SessionService {
     );
     const what = `worktree ${created.path} and its branch ${created.branch}`;
     const removed = result === 'removed' || result === 'branch-kept';
+    if (removed && created.untrustedCode) {
+      const key = untrustedWorktreeKey(created.path);
+      if (this.store.value(key) === sessionId) this.store.setValue(key, null);
+    }
     if (removed || cancelled) {
       this.store.updateSession(sessionId, { createdWorktree: null });
       worktreesChanged(this.notifier, this.store, sessionId);
@@ -2396,6 +2401,7 @@ export class SessionService {
         }
         this.stopSignal.signal.throwIfAborted();
         this.rejectReservedWorktree(path);
+        if (internal.untrustedCode) this.store.setValue(untrustedWorktreeKey(path), sessionId);
         this.creatingWorktrees.set(sessionId, path);
       },
       recordRegistration: (registration) => {
@@ -2695,12 +2701,13 @@ export class SessionService {
       );
   }
 
-  /**
-   * True when the folder of the session is in a worktree that a session created for code
-   * that the owner does not trust, also when another session created it.
-   */
+  /** Includes retained review checkouts whose setup failed before a session was stored. */
   private inUntrustedCode(folder: string): boolean {
     const cwd = realPathOrSame(folder);
+    for (let path = cwd; ; path = dirname(path)) {
+      if (this.store.value(untrustedWorktreeKey(path))) return true;
+      if (dirname(path) === path) break;
+    }
     return this.store
       .listSessions()
       .some(
