@@ -27,6 +27,7 @@ import { messageRule } from '../src/agents/message-label.ts';
 import { PROJECT_LAUNCH_RULE } from '../src/agents/project-skill.ts';
 import { Daemon, FIRST_SNAPSHOT_WAIT_MS, type DaemonOptions } from '../src/daemon.ts';
 import { HostRegistry } from '../src/hosts/registry.ts';
+import * as sessionPrograms from '../src/pty/session-programs.ts';
 import type { TerminalHost } from '../src/pty/terminal-host.ts';
 import { ciDelivery } from '../src/review/ci-sender.ts';
 import { MARKER_FILE } from '../src/worktrees/hooks.ts';
@@ -4488,6 +4489,9 @@ describe('daemon over its socket', () => {
   });
 
   it('archives a failed start when shutdown begins during its launch hook', async () => {
+    const scan = vi
+      .spyOn(sessionPrograms, 'trackSessionPrograms')
+      .mockRejectedValue(new Error('scan failed'));
     const starting = Promise.withResolvers<string>();
     const release = Promise.withResolvers<void>();
     const start = daemon.sessions.create({ cwd: repo }, 'owner', {
@@ -4500,7 +4504,12 @@ describe('daemon over its socket', () => {
     const id = await starting.promise;
     const restarting = restartDaemon();
     release.resolve();
-    await Promise.all([expect(start).rejects.toThrow('pin failed'), restarting]);
+    try {
+      await Promise.all([expect(start).rejects.toThrow('pin failed'), restarting]);
+      expect(scan).not.toHaveBeenCalled();
+    } finally {
+      scan.mockRestore();
+    }
     expect(daemon.sessions.get(id).state).toBe('archived');
   });
 

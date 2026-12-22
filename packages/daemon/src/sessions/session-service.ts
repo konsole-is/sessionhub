@@ -475,7 +475,7 @@ export class SessionService {
             await beforeLaunch(this.get(record.id));
           });
         } catch (error) {
-          await this.archiveNow(record.id, 'archive');
+          await this.archiveNow(record.id, 'failedStart');
           throw error;
         }
       }
@@ -702,7 +702,10 @@ export class SessionService {
     return this.trackStop(() => this.archiveNow(sessionId, running));
   }
 
-  private async archiveNow(sessionId: string, running: 'keep' | 'archive'): Promise<void> {
+  private async archiveNow(
+    sessionId: string,
+    running: 'keep' | 'archive' | 'failedStart',
+  ): Promise<void> {
     const ids = [sessionId, ...this.store.descendantsOf(sessionId).map((session) => session.id)];
     // With 'keep', a stop or a reopen that was sent before the archive can still change
     // whether a session below is ended. So each of them gets the mark only in its turn, when
@@ -721,7 +724,8 @@ export class SessionService {
             if (running === 'keep' && id !== sessionId && before !== 'ended') return;
             if (!this.archiving.has(id)) marked.push(id);
             this.archiving.add(id);
-            await this.stopNow(id);
+            if (running !== 'failedStart' || id !== sessionId || this.store.terminalsOf(id).length)
+              await this.stopNow(id);
             this.store.updateSession(id, { state: 'archived', needsReopen: false });
             if (this.projects) projectAnswers.push(this.projects.sessionArchived(id));
             this.forgetMainCheckout?.(id);
