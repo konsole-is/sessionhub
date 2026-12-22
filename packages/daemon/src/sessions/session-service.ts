@@ -1265,6 +1265,7 @@ export class SessionService {
     if (this.mcpCallers.get(token) !== caller || this.stopping || this.archiving.has(id))
       return null;
     const session = this.store.getSession(id);
+    const sameJob = launch.matches(this.host.foregroundGroup(record.id));
     if (
       !session ||
       session.outside ||
@@ -1272,13 +1273,13 @@ export class SessionService {
       session.state === 'archived' ||
       this.agentTerminal(id)?.id !== record.id ||
       !this.host.isAlive(record.id) ||
-      !launch.matches(this.host.foregroundGroup(record.id))
+      sameJob === false
     ) {
       launch.remove();
       this.mcpCallers.delete(token);
       return null;
     }
-    return id;
+    return sameJob ? id : null;
   }
 
   revokeMcp(sessionId: string): void {

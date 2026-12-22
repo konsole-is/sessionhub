@@ -13,7 +13,6 @@ import { PROJECT_SKILL_MARKDOWN, PROJECT_SKILL_NAME } from '../agents/project-sk
 import { REVIEW_SKILL_MARKDOWN, REVIEW_SKILL_NAME } from '../agents/review-skill.ts';
 import { SKILL_MARKDOWN, SKILL_NAME } from '../agents/skill.ts';
 import { writeAtomically } from '../fs/atomic-write.ts';
-import { readRegularFile } from '../fs/regular-file.ts';
 import { realPath, realPathOrSame } from '../fs/folders.ts';
 
 const skills = [
@@ -497,10 +496,8 @@ function reconcile(
  * Codex refuses a partial server entry. Only override a profile that already has
  * both transports, with the commands and settings that sessionhub supplied.
  */
-export function hasHostedCodex(dir: string, cli: CliCommand): boolean {
-  const file = readRegularFile(join(dir, 'config.toml'), 4 * 1024 * 1024, { followSymlinks: true });
-  if (!file || file.truncated) return false;
-  const servers = settings.parse(parse(file.bytes.toString('utf8'))).mcp_servers;
+export function hasHostedCodex(toml: string, cli: CliCommand): boolean {
+  const servers = settings.parse(parse(toml)).mcp_servers;
   const expected = settings.parse(parse(serverBlock(cli))).mcp_servers!;
   return (
     isDeepStrictEqual(splitTools(servers?.sessionhub).core, expected.sessionhub) &&

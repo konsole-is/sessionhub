@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -11,10 +11,8 @@ import { hasHostedCodex } from '../install/codex-install.ts';
 import { makePrivateDir } from '../private-dir.ts';
 
 /** Use only the registered CLI. A custom MCP server belongs to the owner. */
-function hasClaude(dir: string, cli: CliCommand): boolean {
-  const file = readRegularFile(claudeJsonFile(dir), 4 * 1024 * 1024, { followSymlinks: true });
-  if (!file || file.truncated) return false;
-  const server = JSON.parse(file.bytes.toString('utf8')).mcpServers?.sessionhub;
+function hasClaude(json: string, cli: CliCommand): boolean {
+  const server = JSON.parse(json).mcpServers?.sessionhub;
   if (!server) return false;
   const expected = sessionhubMcpServer(cli);
   return isDeepStrictEqual({ type: 'stdio', env: {}, ...server }, { env: {}, ...expected });
@@ -40,6 +38,8 @@ interface Connection {
   prefix: string;
   argumentsAt: number;
   config: string;
+  configSize: number;
+  configHash: string;
 }
 
 /** Undefined for custom launchers, remote agents and profiles without a matching install. */
@@ -83,17 +83,22 @@ function hostedMcpLaunch({
     env.HOME,
   );
   if (!dir) return;
-  const launch = {
-    program: agent.program,
-    profile: dir,
-    profileVariable,
-    prefix: command.slice(0, agent.programAt),
-    argumentsAt: agent.argumentsAt,
-    config: codex.matches ? join(dir, 'config.toml') : claudeJsonFile(dir),
-  };
   try {
+    const config = codex.matches ? join(dir, 'config.toml') : claudeJsonFile(dir);
+    const file = readRegularFile(config, 4 * 1024 * 1024, { followSymlinks: true });
+    if (!file || file.truncated) return;
+    const launch = {
+      program: agent.program,
+      profile: dir,
+      profileVariable,
+      prefix: command.slice(0, agent.programAt),
+      argumentsAt: agent.argumentsAt,
+      config,
+      configSize: file.bytes.length,
+      configHash: createHash('sha256').update(file.bytes).digest('hex'),
+    };
     if (codex.matches) {
-      if (!hasHostedCodex(dir, cli)) return;
+      if (!hasHostedCodex(file.bytes.toString('utf8'), cli)) return;
       return {
         ...launch,
         args: [
@@ -104,7 +109,7 @@ function hostedMcpLaunch({
         ],
       };
     }
-    if (!hasClaude(dir, cli)) return;
+    if (!hasClaude(file.bytes.toString('utf8'), cli)) return;
     const sessionhub = {
       type: 'http',
       url,
@@ -124,6 +129,8 @@ function launcher(launch: Connection, token: string, state: string | undefined) 
   const directory = '"${' + profileVariable + '-$HOME/' + defaultDir + '}"';
   const effective = state ? `"$(/usr/bin/cygpath -am ${directory})"` : directory;
   const mark = state ? `printf mcp >| ${inShell(state)}` : 'printf %s "$$" > "$0.pid"';
+  const hash =
+    process.platform === 'darwin' ? '/usr/bin/shasum -b -a 256' : '/usr/bin/sha256sum -b';
   // This child sees the exported profile and proxies after the interactive shell's startup.
   // On Unix exec keeps its PID as the process group. Git Bash resets its marker at the prompt.
   return `set +x +v +u +e -C
@@ -137,13 +144,13 @@ bypasses_proxy() {
   done
 }
 {
-  if [ ${effective} = ${inShell(profile)} ] && bypasses_proxy &&
-    [ -f ${inShell(launch.config)} ] && [ ! ${inShell(launch.config)} -nt "$0" ] &&
-    /bin/rm -f -- "$0" && ${mark}; then
+  if /bin/rm -f -- "$0" && [ ${effective} = ${inShell(profile)} ] && bypasses_proxy &&
+    [ -f ${inShell(launch.config)} ] &&
+    sessionhub_mcp_digest=$(/usr/bin/head -c ${launch.configSize + 1} ${inShell(launch.config)} 2>/dev/null | ${hash} 2>/dev/null) &&
+    [ "\${sessionhub_mcp_digest%% *}" = ${launch.configHash} ] && ${mark}; then
     export SESSIONHUB_MCP_TOKEN=${token}
     exec "$program" ${args.map(shellQuote).join(' ')} "$@"
   fi
-  /bin/rm -f -- "$0"
   exec "$program" "$@"
 }
 `;
@@ -202,12 +209,12 @@ export function prepareMcpLaunch(
       remove(file);
       remove(file + '.pid');
     },
-    matches(group: number | null) {
+    /** On null, deny this request and check again on the next one. */
+    matches(group: number | null): boolean | null {
       clearTimeout(expiry);
       if (state) return readRegularFile(state, 4)?.bytes.toString() === 'mcp';
-      return (
-        group !== null && String(group) === readRegularFile(file + '.pid', 16)?.bytes.toString()
-      );
+      if (group === null) return null;
+      return String(group) === readRegularFile(file + '.pid', 16)?.bytes.toString();
     },
   };
 }

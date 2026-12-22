@@ -4,7 +4,9 @@ import {
   readdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { request } from 'node:http';
@@ -554,5 +556,59 @@ it.runIf(process.platform !== 'win32')(
       config: { ...config, agents: { codex: { command, resume: null } } },
     });
     await hosted('codex');
+  },
+);
+
+it.each(['codex', 'claude'])(
+  'keeps stdio when the %s profile is replaced by an older custom file before launch',
+  async (agent) => {
+    const file =
+      agent === 'codex' ? join(codexDir(), 'config.toml') : join(claudeDir(), '.claude.json');
+    const original = readFileSync(file, 'utf8');
+    const custom = original.replace(/(command(?:":| = ))"sessionhub"/, '$1"custom_mcp"');
+    expect(custom).not.toBe(original);
+    const saved = file + '.old';
+    writeFileSync(saved, custom);
+    utimesSync(saved, 1, 1);
+    const write = daemon.host.write.bind(daemon.host);
+    vi.spyOn(daemon.host, 'write').mockImplementationOnce((id, command) => {
+      renameSync(saved, file);
+      write(id, command);
+    });
+    const session = await rpc.request('sessions.create', { agent, cwd: home });
+    const { token, args, terminal } = await launched(session.id);
+    expect(token).toBeUndefined();
+    expect(args).not.toContain(agent === 'codex' ? '-c' : '--mcp-config');
+    expect(readFileSync(file, 'utf8')).toBe(custom);
+    expect(daemon.host.buffer(terminal.id)).not.toContain('custom_mcp');
+  },
+);
+
+it('shares MCP when only the profile modification time changes', async () => {
+  const future = new Date(Date.now() + 60_000);
+  utimesSync(join(codexDir(), 'config.toml'), future, future);
+  await hosted('codex');
+});
+
+it.runIf(process.platform !== 'win32')(
+  'denies an unreadable foreground group without revoking a live agent',
+  async () => {
+    const { url, authorization } = await hosted('codex');
+    const group = vi.spyOn(daemon.host, 'foregroundGroup').mockReturnValue(null);
+    expect(await post(url, { authorization })).toBe(401);
+    group.mockRestore();
+    expect(await post(url, { authorization })).toBe(200);
+  },
+);
+
+it.runIf(process.platform !== 'win32')(
+  'permanently revokes a credential on a confirmed change of foreground group',
+  async () => {
+    const { url, authorization, sessionId } = await hosted('codex');
+    const shell = daemon.sessions.agentShellPid(sessionId)!;
+    const group = vi.spyOn(daemon.host, 'foregroundGroup').mockReturnValue(shell);
+    expect(await post(url, { authorization })).toBe(401);
+    group.mockRestore();
+    expect(await post(url, { authorization })).toBe(401);
   },
 );
