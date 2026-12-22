@@ -1566,6 +1566,7 @@ describe('daemon over its socket', () => {
   });
 
   it('counts the files of a worktree made in the turn in the reminder at its Stop', async () => {
+    await restartDaemon(undefined, { reminderTimeoutMs: 20_000 });
     const session = await client.request('sessions.create', { cwd: repo });
     const env = { sessionEnv: session.id };
     await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
