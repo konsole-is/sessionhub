@@ -5682,6 +5682,32 @@ describe('daemon over its socket', () => {
     await expect(daemon.sessions.reopen(session.id)).resolves.toMatchObject({ id: session.id });
   });
 
+  it('holds a live independent session slot through SessionEnd during reopen', async () => {
+    const { session } = await startSession();
+    const origin = await daemon.sessions.create({ cwd: repo });
+    const env = { sessionEnv: session.id, ...agentChain(session.id) };
+    daemon.claude.handle(hookEvent('SessionStart', { session_id: 'original' }, env));
+    daemon.store.updateSession(session.id, { independentOrigin: origin.id });
+    for (let i = 0; i < 8; i++)
+      daemon.store.insertSession(sessionRecord({ id: `other-${i}`, independentOrigin: origin.id }));
+    vi.spyOn(daemon.sessions, 'agentProcessRunning').mockReturnValue(false);
+    const wait = daemon.host.waitForExit.bind(daemon.host);
+    vi.spyOn(daemon.host, 'waitForExit').mockImplementationOnce(async (id, timeout) => {
+      expect(daemon.sessions.hasIndependentSlot(origin.id)).toBe(true);
+      daemon.claude.handle(hookEvent('SessionEnd', { session_id: 'original' }, env));
+      expect(daemon.sessions.get(session.id).state).toBe('ended');
+      await daemon.sessions.create({ cwd: repo }, 'agent', { siblingOf: origin.id });
+      await expect(
+        daemon.sessions.create({ cwd: repo }, 'agent', { siblingOf: origin.id }),
+      ).rejects.toThrow(/10 independent/);
+      return wait(id, timeout);
+    });
+    await daemon.sessions.reopen(session.id);
+    expect(daemon.store.liveIndependentCount(origin.id)).toBe(10);
+    await daemon.sessions.stop(session.id);
+    expect(daemon.sessions.hasIndependentSlot(origin.id)).toBe(true);
+  });
+
   it('starts a new agent when a reopen finds only the shell of an agent that exited', async () => {
     const { session, terminal } = await startSession();
     await client.request('terminals.write', { terminalId: terminal.id, data: 'quit\r' });

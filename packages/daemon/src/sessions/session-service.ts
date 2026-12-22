@@ -269,6 +269,7 @@ export class SessionService {
   private readonly archiving = new Set<string>();
   /** Reservations for launches that await placement. Children and independent starts have separate limits. */
   private readonly pendingStarts = new Map<string, number>();
+  private readonly reopening = new Map<string, string>();
   /** The starts that have not launched their agent, failed or given up yet. */
   private readonly placings = new Set<Promise<unknown>>();
   /** Reopening a session waits for its first launch, including worktree placement. */
@@ -650,10 +651,11 @@ export class SessionService {
   }
 
   hasIndependentSlot(origin: string): boolean {
-    return (
-      this.store.liveIndependentCount(origin) + this.startingCount(`root:${origin}`) <
-      MAX_LIVE_CHILDREN
-    );
+    let used = this.store.liveIndependentCount(origin) + this.startingCount(`root:${origin}`);
+    for (const [id, tree] of this.reopening) {
+      if (tree === origin && this.get(id).state === 'ended') used++;
+    }
+    return used < MAX_LIVE_CHILDREN;
   }
 
   private checkIndependentStart(origin: string): string {
@@ -1149,29 +1151,28 @@ export class SessionService {
           'invalid',
         );
       const current = this.get(sessionId);
-      const origin = current.state === 'ended' && current.independentOrigin;
-      const releasePlace = origin ? this.reserveStart(this.checkIndependentStart(origin)) : null;
+      const origin = current.independentOrigin;
+      if (origin && current.state === 'ended') this.checkIndependentStart(origin);
+      if (origin) this.reopening.set(sessionId, origin);
       try {
         if (agentTerminal) {
           // The shell of an agent that exited stays open.
           this.host.kill(agentTerminal.id);
           await this.host.waitForExit(agentTerminal.id, TERMINAL_EXIT_MS);
         }
-        if (!origin && current.independentOrigin && this.get(sessionId).state === 'ended')
-          this.checkIndependentStart(current.independentOrigin);
         if (agentTerminal) this.store.deleteTerminal(agentTerminal.id);
         this.store.updateSession(sessionId, {
           outside: false,
           usesCodex: codex,
           hooksSeen: false,
           ...(!agentConfig?.resume ? { agentSessionId: null, transcriptPath: null } : {}),
-          ...(session.needsReopen && current.state !== 'ended'
+          ...(session.needsReopen && this.get(sessionId).state !== 'ended'
             ? {}
             : { state: 'starting' as const }),
           endedAt: null,
         });
       } finally {
-        releasePlace?.();
+        this.reopening.delete(sessionId);
       }
       await this.startAgentTerminal(
         this.get(sessionId),
