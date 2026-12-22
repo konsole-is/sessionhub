@@ -378,7 +378,6 @@ export function FileView({
   const local = !deleted && source === filesSource;
   const externalFallback = noPreview && local && (content !== null || error !== null);
   const unavailable = externalFallback || diff?.binary || (diff?.tooLarge && mode === 'diff');
-  const uncovered = mode === 'diff' && !noPreview ? uncoveredLineCount(file) : 0;
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   // Kept here, so that the diff shows the draft's line after a switch from the whole file.
   const [selection, setSelection] = useState<LineRange | null>(null);
@@ -386,10 +385,12 @@ export function FileView({
     () => (content === null || diff?.binary ? null : splitLines(content)),
     [content, diff?.binary],
   );
+  const showFile = mode === 'file' && lines !== null;
+  const uncovered = !showFile && !noPreview ? uncoveredLineCount(file) : 0;
   const rows = useMemo(() => {
-    if (mode === 'file' && lines) return deleted ? deletedFileRows(lines) : fileRows(lines);
+    if (showFile) return deleted ? deletedFileRows(lines) : fileRows(lines);
     return diffRows(diff?.hunks ?? [], deleted ? null : lines, expanded, selection?.to ?? null);
-  }, [mode, lines, deleted, diff, expanded, selection?.to]);
+  }, [showFile, lines, deleted, diff, expanded, selection?.to]);
   const role = roleLabel[file.role];
   const review = useAction();
   const storeReviewed = use(SetReviewedContext);

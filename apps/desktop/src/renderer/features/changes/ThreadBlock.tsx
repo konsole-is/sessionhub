@@ -1,7 +1,7 @@
 import { createContext, use, useState, type ReactNode } from 'react';
 import type { Thread } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
-import { useAction } from '../../api/useAction.ts';
+import { useAction, useKeyedAction, type KeyedAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
 import { Button } from '../../components/Button.tsx';
 import { Composer } from '../../components/chat/Composer.tsx';
@@ -13,11 +13,13 @@ import styles from './Changes.module.css';
 import { ThreadLookContext, ViewerContext, waitingForSession } from './threads.ts';
 
 const Drafts = createContext<{
+  sends: KeyedAction;
   texts: Map<number, string>;
   update: (id: number, text: string, sent?: string) => void;
 } | null>(null);
 
 export function ReplyDrafts({ children }: { children: ReactNode }) {
+  const sends = useKeyedAction();
   const [texts, setTexts] = useState(new Map<number, string>());
   const update = (id: number, text: string, sent?: string) => {
     setTexts((current) => {
@@ -28,7 +30,7 @@ export function ReplyDrafts({ children }: { children: ReactNode }) {
       return next;
     });
   };
-  return <Drafts value={{ texts, update }}>{children}</Drafts>;
+  return <Drafts value={{ texts, update, sends }}>{children}</Drafts>;
 }
 
 export function rangeLabel(thread: Pick<Thread, 'fromLine' | 'toLine'>): string {
@@ -57,6 +59,7 @@ export function ThreadBlock({
 }) {
   const drafts = use(Drafts);
   const draft = drafts?.texts.get(thread.id) ?? '';
+  const send = drafts?.sends.get(String(thread.id));
   const host = thread.host;
   const viewer = use(ViewerContext) ?? thread.sessionId;
   const look = host ? null : use(ThreadLookContext);
@@ -149,8 +152,10 @@ export function ThreadBlock({
           />
           {waitingForSession(thread) && <ReplyStatus>Waiting for the session's reply</ReplyStatus>}
           {look?.footer(thread)}
+          <ErrorText error={send?.error ?? null} />
           {canReply && (
             <Composer
+              busy={send?.busy ?? false}
               {...(drafts
                 ? { value: draft, onChange: (text: string) => drafts.update(thread.id, text) }
                 : {})}
@@ -161,8 +166,11 @@ export function ThreadBlock({
               }
               allowEmpty={waitingForFirstReply}
               onSend={async (body) => {
-                await request('threads.reply', { threadId: thread.id, body, sessionId: viewer });
-                drafts?.update(thread.id, '', draft);
+                const submit = () =>
+                  request('threads.reply', { threadId: thread.id, body, sessionId: viewer });
+                if (!drafts) return submit();
+                if (!(await drafts.sends.run(String(thread.id), submit))) throw new Error();
+                drafts.update(thread.id, '', draft);
               }}
             />
           )}

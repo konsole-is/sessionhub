@@ -181,6 +181,21 @@ describe('ChangesView', () => {
     expect(screen.queryByText('2 uncovered lines')).toBeNull();
   });
 
+  it('keeps the coverage key when Whole file falls back to the diff', async () => {
+    const file = changeFile({ uncovered: [[5, 5]] });
+    installBridge({
+      'changes.get': () => changesView({ workspaces: [workspace({ changes: [change([file])] })] }),
+      'files.read': () => {
+        throw new Error('Cannot read source');
+      },
+    });
+    renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+    await screen.findByTitle(/No test ran this line/);
+    await userEvent.click(screen.getByRole('button', { name: 'Whole file' }));
+    expect(screen.getByTitle(/No test ran this line/)).toBeVisible();
+    expect(screen.getByText('1 uncovered line')).toBeVisible();
+  });
+
   it('jumps to the chosen open comment even when its file is folded', async () => {
     const path = 'internal/generated.go';
     const view = changesView({
@@ -247,6 +262,29 @@ describe('ChangesView', () => {
     await user.click(screen.getByRole('button', { name: 'Whole file' }));
     await act(async () => sent.resolve(thread()));
     expect(reply()).toHaveValue('');
+  });
+
+  it('prevents a duplicate reply and shows a send error after the thread moves', async () => {
+    const sent = Promise.withResolvers<ReturnType<typeof thread>>();
+    const send = vi.fn(() => sent.promise);
+    installBridge({
+      'changes.get': () => changesView({ threads: [thread({ fromLine: 10, toLine: 10 })] }),
+      'files.read': () => ({ content: fileContent }),
+      'threads.reply': send,
+    });
+    renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+    const user = userEvent.setup();
+    const reply = () => screen.getByRole('textbox', { name: 'Reply to the session' });
+    await screen.findByRole('button', { name: 'Select line 20' });
+    await user.type(reply(), 'Why here?{Enter}');
+    await user.click(screen.getByRole('button', { name: 'Whole file' }));
+    await screen.findByRole('button', { name: 'Select line 10' });
+    await user.type(reply(), '{Enter}');
+    expect(send).toHaveBeenCalledTimes(1);
+    await act(async () => sent.reject(new Error('Reply failed')));
+    expect(await screen.findByText('Reply failed')).toBeVisible();
+    expect(reply()).toHaveValue('Why here?');
+    expect(screen.getByRole('button', { name: 'Send' })).toHaveAttribute('aria-disabled', 'false');
   });
 
   it('marks comments waiting for a session reply and opens them even without a diff', async () => {

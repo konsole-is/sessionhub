@@ -5,6 +5,7 @@ import styles from './Chat.module.css';
 
 interface ComposerProps {
   active?: boolean;
+  busy?: boolean;
   label?: string;
   sendLabel?: string;
   hint?: string;
@@ -36,6 +37,7 @@ interface ComposerProps {
 export function Composer({
   placeholder,
   active = true,
+  busy = false,
   label = placeholder,
   sendLabel = 'Send',
   secondaryAction,
@@ -58,7 +60,8 @@ export function Composer({
     latest.current = next;
     (onChange ?? setOwn)(next);
   };
-  const [sending, setSending] = useState(false);
+  const [submitting, setSending] = useState(false);
+  const sending = busy || submitting;
   const [error, setError] = useState<string | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const [dictating, setDictating] = useState(false);

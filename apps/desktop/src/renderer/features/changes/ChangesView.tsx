@@ -164,8 +164,8 @@ function FilePreview({
 }
 
 /**
- * What the session changed, grouped as it explained it. The list of open comments
- * also reaches threads in folded groups and files that no longer have a diff.
+ * Shows the session’s changes in groups. The list of open comments also
+ * reaches threads in folded groups and files that no longer have a diff.
  */
 export function ChangesView({
   sessionId,
