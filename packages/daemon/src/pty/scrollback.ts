@@ -104,16 +104,26 @@ export class Scrollback {
     const previous = this.currentSize;
     if (previous.cols === cols && previous.rows === rows) return;
     this.resizes.push({ offset: this.end, cols, rows });
-    // The first resize resets scroll margins. The narrowest and shortest
-    // sizes can clip cells even if the drag returns to its starting size.
-    if (this.resizes.at(-5)?.offset === this.end) {
-      const drag = this.resizes.splice(-5);
-      const narrowest = drag.reduce((a, b) => (a.cols <= b.cols ? a : b));
-      const shortest = drag.reduce((a, b) => (a.rows <= b.rows ? a : b));
-      this.resizes.push(
-        ...drag.filter((size, i) => i === 0 || i === 4 || size === narrowest || size === shortest),
-      );
+    // The first resize resets margins, and the smallest dimensions clip
+    // the cursor. xterm trims hidden columns when the width grows again.
+    if (this.resizes.at(-7)?.offset !== this.end) return;
+    const drag = this.resizes.splice(-7);
+    const keep = new Set([
+      drag[0],
+      drag.at(-1),
+      drag.reduce((a, b) => (a.cols <= b.cols ? a : b)),
+      drag.reduce((a, b) => (a.rows <= b.rows ? a : b)),
+    ]);
+    let growth = 0;
+    for (let i = 1; i < drag.length; i++) {
+      if (drag[i]!.cols > drag[i - 1]!.cols && (!growth || drag[i]!.cols < drag[growth]!.cols))
+        growth = i;
     }
+    if (growth) {
+      keep.add(drag[growth - 1]);
+      keep.add(drag[growth]);
+    }
+    this.resizes.push(...drag.filter((size) => keep.has(size)));
   }
 
   private resizeScreen(cols: number, rows: number): void {
@@ -293,7 +303,11 @@ class AlternateScreen {
     const normal = Object.create(this.terminal.buffer.active, {
       getLine: {
         value: () => ({
-          getCell: (_: number, cell?: xterm.IBufferCell) => line.getCell(column, cell),
+          getCell: (_: number, cell?: xterm.IBufferCell) => {
+            const value = line.getCell(column, cell);
+            if (value && !value.getChars()) value.getChars = () => ' ';
+            return value;
+          },
         }),
       },
     });

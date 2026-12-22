@@ -17,6 +17,25 @@ async function replay(scrollback: Scrollback, cols = 10, extra = '') {
 }
 
 describe('Scrollback', () => {
+  it('does not bring back draft characters clipped during a drag', async () => {
+    const scrollback = new Scrollback(10, { cols: 10, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h\x1b[3;1H› promptok');
+    for (const cols of [8, 6, 5, 7, 8, 9, 10]) scrollback.resize(cols, 5);
+    scrollback.append('\x1b[3;8H!');
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(2)?.translateToString(true)).toBe('› promp!');
+    terminal.dispose();
+  });
+
+  it('wraps onto the next row after clearing the final cell', async () => {
+    const scrollback = new Scrollback(25, { cols: 10, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h1234567890\x1b[2K');
+    scrollback.append('› prompt\x1b[H\x1b[2Kworking');
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(1)?.translateToString(true)).toBe('› prompt');
+    terminal.dispose();
+  });
+
   it('keeps an erased wrapped row above the prompt', async () => {
     const edits = '\x1b[2;1H\x1b[2Kworking';
     const scrollback = new Scrollback(edits.length, { cols: 10, rows: 5, pause() {}, resume() {} });
