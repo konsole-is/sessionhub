@@ -1,4 +1,4 @@
-import type { TerminalHistory } from '@sessionhub/protocol';
+import type { Notifications, TerminalHistory } from '@sessionhub/protocol';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal, type ILink, type ILinkHandler } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
@@ -361,30 +361,37 @@ export function TerminalPane({
     element.addEventListener('wheel', stopJump, { capture: true, passive: true });
 
     // Output that arrives before the scrollback is written waits, so it keeps its order.
-    let pending: Array<() => void> | null = [];
+    type Output = Notifications['terminal.data' | 'terminal.exit'];
+    let pending: Output[] | null = [];
     // Where the attached scrollback ends. The main process does not keep the order of the attach
     // reply and the output events, so output that the scrollback holds can come before or after it.
     let attachedEnd: number | undefined;
-    const show = ({ data, start }: { data: string; start?: number }) => {
+    let generation: number | undefined;
+    const show = (event: Output) => {
+      if (event.generation !== undefined) {
+        if (generation !== undefined && event.generation < generation) return;
+        if (event.generation !== generation) attachedEnd = undefined;
+        generation = event.generation;
+      }
+      if ('code' in event) {
+        term.write('\r\n\x1b[2m[the process ended]\x1b[0m\r\n');
+        // A shell that reopens keeps the terminal id, and its output counts from 0 again.
+        attachedEnd = undefined;
+        if (generation !== undefined) generation++;
+        return;
+      }
+      const { data, start } = event;
       if (attachedEnd === undefined || start === undefined) return term.write(data);
       if (start + data.length <= attachedEnd) return;
       term.write(start < attachedEnd ? data.slice(attachedEnd - start) : data);
     };
-    const offData = bridge().on('terminal.data', (event) => {
+    const receive = (event: Output) => {
       if (event.terminalId !== terminalId) return;
-      if (pending) pending.push(() => show(event));
+      if (pending) pending.push(event);
       else show(event);
-    });
-    const showExit = () => {
-      term.write('\r\n\x1b[2m[the process ended]\x1b[0m\r\n');
-      // A shell that reopens keeps the terminal id, and its output counts from 0 again.
-      attachedEnd = undefined;
     };
-    const offExit = bridge().on('terminal.exit', (event) => {
-      if (event.terminalId !== terminalId) return;
-      if (pending) pending.push(showExit);
-      else showExit();
-    });
+    const offData = bridge().on('terminal.data', receive);
+    const offExit = bridge().on('terminal.exit', receive);
     let restoringScreen = false;
     let shellSize: { cols: number; rows: number } | undefined;
     const resizeShell = ({ cols, rows }: { cols: number; rows: number }) => {
@@ -400,13 +407,14 @@ export function TerminalPane({
         resizeShell(term);
     };
     void request('terminals.attach', { terminalId })
-      .then(({ buffer, end, cols, rows, sizes }) => {
+      .then(({ buffer, end, generation: attachedGeneration, cols, rows, sizes }) => {
         if (disposed) return;
         // A hidden pane cannot measure its box, so it would draw the output at the default
         // 80x24 while the program drew it for the size of the pseudo-terminal. Wrapped lines
         // then break the program's redraws, and the damage stays after the pane shows.
         const measurable = element.clientWidth > 0 && element.clientHeight > 0;
         attachedEnd = end;
+        generation = attachedGeneration;
         if (sizes?.length) {
           // A serialized screen has line breaks at its original width. Keep this
           // temporary size local and fit again before parsing any live output.
@@ -428,7 +436,7 @@ export function TerminalPane({
           if (!measurable && cols && rows) term.resize(cols, rows);
           term.write(buffer);
         }
-        for (const display of pending ?? []) display();
+        for (const event of pending ?? []) show(event);
         pending = null;
       })
       .catch(() => (pending = null));

@@ -148,6 +148,24 @@ describe('TerminalHost', () => {
     expect(await host.snapshot('shell-3')).toMatchObject({ cols: 147, rows: 47 });
   });
 
+  it('identifies the shell that produced each snapshot, exit and output after a restart', async () => {
+    const host = new TerminalHost();
+    const options = { id: 'shell', shell: '/bin/sh', args: [], cwd: '/', env: {} };
+    const generations: number[] = [];
+    host.on('data', (_id, _data, _start, generation) => generations.push(generation));
+    host.on('exit', (_id, _code, generation) => generations.push(generation));
+    host.spawn(options);
+    ptys.at(-1)!.output('old');
+    const first = host.snapshot('shell');
+    ptys.at(-1)!.exit(0);
+    host.spawn(options);
+    ptys.at(-1)!.output('new');
+    const old = (await first).generation!;
+    const current = (await host.snapshot('shell')).generation!;
+    expect(current).toBeGreaterThan(old);
+    expect(generations).toEqual([old, old, current]);
+  });
+
   it('answers from the last batched read of the foreground groups, as on macOS', async () => {
     const groups = new Map<number, number>();
     const reads: number[][] = [];

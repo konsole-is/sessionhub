@@ -400,7 +400,10 @@ describe('Scrollback', () => {
     const scrollback = new Scrollback(9);
     scrollback.append('old\x1b[?10');
     scrollback.append('49houtput');
-    expect((await scrollback.replay()).buffer).toBe('\x1b[?1049houtput');
+    expect((await scrollback.replay()).buffer).toBe('\x1b[1;4H\x1b[?1049houtput');
+    const terminal = await replay(scrollback, 120);
+    expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toBe('   output');
+    terminal.dispose();
     expect(scrollback.text()).toBe('49houtput');
   });
 
@@ -431,9 +434,9 @@ describe('Scrollback', () => {
   it('restores only the last mouse protocol and clears modes on terminal reset', async () => {
     const scrollback = new Scrollback(6);
     scrollback.append('\x1b[?1000;1006h\x1b[?1003h\noutput');
-    expect((await scrollback.replay()).buffer).toBe('\x1b[?1003h\x1b[?1006houtput');
+    expect((await scrollback.replay()).buffer).toBe('\x1b[2;1H\x1b[?1003h\x1b[?1006houtput');
     scrollback.append('\x1bccleared');
-    expect((await scrollback.replay()).buffer).toBe('leared');
+    expect((await scrollback.replay()).buffer).toBe('\x1b[1;2Hleared');
   });
 
   it('resumes the output stream once a large burst of full-screen edits drains', async () => {
@@ -448,6 +451,58 @@ describe('Scrollback', () => {
     scrollback.append('\x1b[Hdone');
     await scrollback.replay();
     expect(events).toEqual(['pause', 'resume']);
+  });
+
+  it.each(['', '\x1b[?25l'])(
+    'replays a width change before a partial redraw (case %#)',
+    async (prefix) => {
+      const draw = '\x1b[?1049h1234567890› prompt';
+      const edit = '\x1b[H\x1b[2Kworking';
+      const scrollback = new Scrollback(draw.length + edit.length, {
+        cols: 10,
+        rows: 5,
+        pause() {},
+        resume() {},
+      });
+      if (prefix) scrollback.append(prefix);
+      scrollback.append(draw);
+      scrollback.resize(20, 5);
+      scrollback.append(edit);
+      const terminal = await replay(scrollback, 20);
+      expect(terminal.buffer.active.getLine(1)?.translateToString(true)).toBe('› prompt');
+      expect(terminal.cols).toBe(20);
+      terminal.dispose();
+    },
+  );
+
+  it.each([true, false])(
+    'inherits the shell cursor when switching screens, separate writes %s',
+    async (separate) => {
+      const scrollback = new Scrollback(10, { cols: 12, rows: 5, pause() {}, resume() {} });
+      const move = '\x1b[3;3H';
+      const prompt = '\x1b[?1049h› prompt';
+      if (separate) scrollback.append(move);
+      scrollback.append(separate ? prompt : move + prompt);
+      scrollback.append('\x1b[Hworking');
+      const terminal = await replay(scrollback, 12);
+      expect(terminal.buffer.active.getLine(2)?.translateToString(true)).toBe('  › prompt');
+      terminal.dispose();
+    },
+  );
+
+  it('wraps a prompt when the discarded shell line filled the last column', async () => {
+    const prompt = '\x1b[?1049h› prompt';
+    const scrollback = new Scrollback(prompt.length, {
+      cols: 10,
+      rows: 5,
+      pause() {},
+      resume() {},
+    });
+    scrollback.append('1234567890');
+    scrollback.append(prompt);
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(1)?.translateToString(true)).toBe('› prompt');
+    terminal.dispose();
   });
 
   it('gives the last lines of the screen without escape sequences', () => {

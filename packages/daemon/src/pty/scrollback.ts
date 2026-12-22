@@ -25,7 +25,7 @@ export class Scrollback {
   private readonly resizes: ReplaySize[] = [];
   private cols: number;
   private rows: number;
-  private screen?: AlternateScreen;
+  private screen?: DiscardedScreen;
   private readonly pty: Output | undefined;
   private pending = 0;
   /** The length of all the output so far, also the part that the limit dropped. */
@@ -76,12 +76,9 @@ export class Scrollback {
   private trackScreen(data: string): void {
     if (!data) return;
     const input = this.cut.update(data);
-    if (!this.cut.alternate) {
-      this.screen = undefined;
-      return;
-    }
-    this.screen ??= new AlternateScreen(this.cols, this.rows);
     if (!input) return;
+    // Switching to the alternate screen inherits the cursor from the normal buffer.
+    this.screen ??= new DiscardedScreen(this.cols, this.rows);
     const length = input.length;
     this.changePending(length);
     this.screen.write(input, () => this.changePending(-length));
@@ -134,17 +131,17 @@ export class Scrollback {
 
   /** Restores the screen and input modes for a new client without advancing the output offset. */
   async replay(): Promise<{ buffer: string; sizes?: ReplaySize[] }> {
-    if (!this.screen) return { buffer: this.cut.prefix() + this.text() };
     // Only the discarded prefix becomes a screen. Recent output can also
     // contain shell history and links that a screen alone cannot reproduce.
-    const suffix = this.cut.prefix(true) + this.text();
+    const suffix = this.cut.prefix() + this.text();
+    if (!this.screen && !this.resizes.length) return { buffer: suffix };
     const end = this.end;
     const resizes = this.resizes.slice();
     const { cols, rows } = this;
-    const screen = await this.screen.serialize();
-    const sizes = [{ offset: 0, cols: screen.width, rows }];
-    if (screen.width !== cols) sizes.push({ offset: screen.content.length, cols, rows });
-    const buffer = screen.content + screen.cursor + suffix;
+    const screen = await this.screen?.serialize();
+    const sizes = [{ offset: 0, cols: screen?.width ?? cols, rows }];
+    if (screen && screen.width !== cols) sizes.push({ offset: screen.content.length, cols, rows });
+    const buffer = screen ? screen.content + screen.cursor + suffix : suffix;
     for (const { offset, cols, rows } of resizes)
       sizes.push({ offset: buffer.length - (end - offset), cols, rows });
     return { buffer, sizes };
@@ -192,15 +189,8 @@ class TerminalModes {
   private readonly modes = new Map<string, number>();
   private partial = '';
 
-  get alternate(): boolean {
-    return this.modes.has('screen');
-  }
-
   update(chunk: string): string {
     const data = this.partial + chunk;
-    const continuing = this.alternate;
-    let start = 0;
-    let initialModes = '';
     for (const match of data.matchAll(modeSequence)) {
       if (match[0] === '\x1b[!p') {
         for (const group of ['cursor', 'wrap', 'paste', 'focus']) this.modes.delete(group);
@@ -213,10 +203,6 @@ class TerminalModes {
       for (const mode of match[1].split(';').map(Number)) {
         const group = modeGroup.get(mode);
         if (!group) continue;
-        if (group === 'screen' && !this.alternate && match[2] === 'h') {
-          start = match.index;
-          initialModes = this.modes.has('wrap') ? '\x1b[?7l' : '';
-        }
         if (match[2] === (group === 'cursor' || group === 'wrap' ? 'l' : 'h'))
           this.modes.set(group, mode);
         else this.modes.delete(group);
@@ -231,13 +217,13 @@ class TerminalModes {
       if (partial.endsWith('\x1b')) pending += '\x1b';
     }
     this.partial = pending;
-    return continuing ? data.slice(0, end) : initialModes + data.slice(start, end);
+    return data.slice(0, end);
   }
 
-  prefix(serialized = false): string {
+  prefix(): string {
     return (
       Array.from(this.modes, ([group, mode]) =>
-        serialized && (group === 'screen' || group === 'wrap')
+        this.modes.has('screen') && (group === 'screen' || group === 'wrap')
           ? ''
           : `\x1b[?${mode}${group === 'cursor' || group === 'wrap' ? 'l' : 'h'}`,
       ).join('') + this.partial
@@ -245,7 +231,7 @@ class TerminalModes {
   }
 }
 
-class AlternateScreen {
+class DiscardedScreen {
   private readonly terminal: xterm.Terminal;
 
   constructor(cols: number, rows: number) {
@@ -348,6 +334,24 @@ class AlternateScreen {
         const { cursorX, cursorY, _buffer } = this.terminal.buffer.active as xterm.IBuffer & {
           _buffer?: { scrollTop: number; scrollBottom: number; savedX: number; savedY: number };
         };
+        const normal = this.terminal.buffer.active.type === 'normal';
+        let column = cursorX;
+        let last = '';
+        // Only printing the final character restores a pending wrap at the right margin.
+        if (cursorX === this.terminal.cols) {
+          const line = this.terminal.buffer.active.getLine(cursorY);
+          column--;
+          if (normal) last = ' ';
+          else if (line) {
+            if (line.getCell(column)?.getWidth() === 0) column--;
+            last = this.serializeCell(line, column);
+          }
+        }
+        if (normal) {
+          const cursor = cursorX || cursorY ? `\x1b[${cursorY + 1};${column + 1}H${last}` : '';
+          resolve({ width: this.terminal.cols, content: '', cursor });
+          return;
+        }
         const saved =
           _buffer && (_buffer.savedX || _buffer.savedY)
             ? `\x1b[${_buffer.savedY + 1};${_buffer.savedX + 1}H\x1b7`
@@ -369,15 +373,6 @@ class AlternateScreen {
         const region =
           top || bottom !== this.terminal.rows - 1 ? `\x1b[${top + 1};${bottom + 1}r` : '';
         const row = cursorY - (this.terminal.modes.originMode ? top : 0);
-        let column = cursorX;
-        let last = '';
-        // Only printing the final character restores a pending wrap at the right margin.
-        if (cursorX === this.terminal.cols) {
-          const line = this.terminal.buffer.active.getLine(cursorY);
-          column--;
-          if (line?.getCell(column)?.getWidth() === 0) column--;
-          if (line) last = this.serializeCell(line, column);
-        }
         resolve({ width, content, cursor: region + `\x1b[${row + 1};${column + 1}H` + last });
       });
     });

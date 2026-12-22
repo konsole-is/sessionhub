@@ -1,7 +1,7 @@
 import { createRef } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
-import type { ReplaySize } from '@sessionhub/protocol';
+import type { Notifications, ResultOf } from '@sessionhub/protocol';
 import type { ILink, ILinkHandler } from '@xterm/xterm';
 import type { Bridge } from '../../../shared/bridge.ts';
 import type { TerminalHandle } from './TerminalPane.tsx';
@@ -342,15 +342,18 @@ describe('TerminalPane', () => {
   });
 
   describe('output around the attach', () => {
-    type Listener = (event: { terminalId: string; data: string; start?: number }) => void;
-    let listeners: Listener[] = [];
-    let exitListeners: Array<(event: { terminalId: string; code: number | null }) => void> = [];
-    const emit = (data: string, start?: number) =>
-      act(() => listeners.forEach((listener) => listener({ terminalId: 't1', data, start })));
-    const exit = () =>
-      act(() => exitListeners.forEach((listener) => listener({ terminalId: 't1', code: 0 })));
+    let listeners: Array<(event: Notifications['terminal.data']) => void> = [];
+    let exitListeners: Array<(event: Notifications['terminal.exit']) => void> = [];
+    const emit = (data: string, start?: number, generation?: number) =>
+      act(() =>
+        listeners.forEach((listener) => listener({ terminalId: 't1', data, start, generation })),
+      );
+    const exit = (generation?: number) =>
+      act(() =>
+        exitListeners.forEach((listener) => listener({ terminalId: 't1', code: 0, generation })),
+      );
     const attachWith = () => {
-      let attach = (_: { buffer: string; end?: number; cols?: number; rows?: number }) => {};
+      let attach = (_: ResultOf<'terminals.attach'>) => {};
       installBridge({
         'terminals.attach': () => new Promise((resolve) => (attach = resolve)),
         'terminals.detach': () => null,
@@ -371,13 +374,7 @@ describe('TerminalPane', () => {
           connectionEpoch={1}
         />,
       );
-      return (reply: {
-        buffer: string;
-        end?: number;
-        cols?: number;
-        rows?: number;
-        sizes?: ReplaySize[];
-      }) => act(async () => attach(reply));
+      return (reply: ResultOf<'terminals.attach'>) => act(async () => attach(reply));
     };
 
     it('shows output that the attached buffer already holds once', async () => {
@@ -400,15 +397,26 @@ describe('TerminalPane', () => {
 
     it('keeps new shell output when the previous shell exits during attach', async () => {
       const reply = attachWith();
-      await emit('old', 0);
-      await exit();
-      await emit('new', 0);
-      await reply({ buffer: 'old', end: 3 });
+      await emit('old', 0, 1);
+      await exit(1);
+      await emit('new', 0, 2);
+      await reply({ buffer: 'old', end: 3, generation: 1 });
       expect(terminals.at(-1)!.written).toEqual([
         'old',
         expect.stringContaining('process ended'),
         'new',
       ]);
+    });
+
+    it('ignores a queued exit and late output from before the attached shell started', async () => {
+      const reply = attachWith();
+      await emit('old shell', 0, 1);
+      await exit(1);
+      await emit('new', 0, 2);
+      await reply({ buffer: 'new', end: 3, generation: 2 });
+      await exit(1);
+      await emit('new!', 0, 2);
+      expect(terminals.at(-1)!.written).toEqual(['new', '!']);
     });
 
     it('takes the size that the output was drawn for before it writes, while it is hidden', async () => {
