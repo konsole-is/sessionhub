@@ -266,6 +266,7 @@ export class SessionService {
   private readonly starts = new Map<string, Promise<void>>();
   /** The last admission to each linked worktree, by its real path. */
   private readonly admissions = new Map<string, Promise<unknown>>();
+  private readonly creatingWorktrees = new Map<string, string>();
   /**
    * The session worktrees that an archive checks and removes now, by real path, each with
    * the end of that work. A new session in one of them waits for that end.
@@ -405,6 +406,10 @@ export class SessionService {
     if (params.projectId !== undefined && !this.store.project(params.projectId))
       throw new RpcError(`no project ${params.projectId}`, 'not_found');
     const folder = this.absoluteFolder(params.cwd, callerId);
+    for (const path of this.creatingWorktrees.values()) {
+      if (isWithin(realPathOrSame(path), folder))
+        throw new RpcError(`Another session is creating a worktree at ${path}`, 'worktree_in_use');
+    }
     if (internal.untrustedCode || this.inUntrustedCode(folder))
       this.requireIsolatedLaunch(
         agent,
@@ -505,7 +510,7 @@ export class SessionService {
         if (linked && mark) await writeSessionMarker(linked, id).catch(() => false);
         return inserted;
       });
-    })();
+    })().finally(() => this.creatingWorktrees.delete(id));
     const launch = async (record: SessionRecord): Promise<Session> => {
       await firstSnapshot;
       const { beforeLaunch } = internal;
@@ -1995,6 +2000,7 @@ export class SessionService {
     if (!settings.startSessionsInWorktree && !internal.alwaysWorktree) return inPlace;
     const configDir = this.codexHome(agent);
     const made = await createSessionWorktree({
+      reservePath: (path) => this.creatingWorktrees.set(sessionId, path),
       ...(internal.worktreeAt ? { startAt: internal.worktreeAt } : {}),
       ...(internal.untrustedCode ? { untrustedCode: true } : {}),
       sessionId,

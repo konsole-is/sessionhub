@@ -31,6 +31,7 @@ import { Daemon, FIRST_SNAPSHOT_WAIT_MS, type DaemonOptions } from '../src/daemo
 import { HostRegistry } from '../src/hosts/registry.ts';
 import type { TerminalHost } from '../src/pty/terminal-host.ts';
 import { ciDelivery } from '../src/review/ci-sender.ts';
+import * as worktreeFiles from '../src/worktrees/copy-ignored-files.ts';
 import { MARKER_FILE } from '../src/worktrees/hooks.ts';
 import { readMainCheckout } from '../src/worktrees/main-checkout-watch.ts';
 import { windowsProcesses } from '@sessionhub/protocol/windows';
@@ -6359,6 +6360,35 @@ describe('daemon over its socket', () => {
       expect(
         execFileSync('git', ['worktree', 'list', '--porcelain'], { cwd: repo, encoding: 'utf8' }),
       ).not.toContain(`${repo}-`);
+    });
+
+    it('refuses a sibling launch into a new linked worktree before its creator is recorded', async () => {
+      await restartDaemon(() => {}, { processFolders: async () => [] });
+      await turnOn();
+      const owner = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+      const copy = worktreeFiles.copyIgnoredFiles;
+      let attempt: PromiseSettledResult<unknown> | undefined;
+      const spy = vi
+        .spyOn(worktreeFiles, 'copyIgnoredFiles')
+        .mockImplementationOnce(async (...args) => {
+          [attempt] = await Promise.allSettled([
+            daemon.sessions.create({ cwd: args[1] }, 'agent', { siblingOf: owner.id }),
+          ]);
+          return copy(...args);
+        });
+      try {
+        const creator = await daemon.sessions.create({ cwd: repo }, 'agent', {
+          siblingOf: owner.id,
+        });
+        expect(attempt).toMatchObject({ status: 'rejected', reason: { code: 'worktree_in_use' } });
+        expect(daemon.store.liveIndependentCount(owner.id)).toBe(1);
+        await daemon.sessions.stop(creator.id);
+        await expect(
+          daemon.sessions.create({ cwd: creator.cwd }, 'agent', { siblingOf: owner.id }),
+        ).resolves.toMatchObject({ cwd: creator.cwd });
+      } finally {
+        spy.mockRestore();
+      }
     });
 
     it('lets only one of two starts at once in a linked worktree pass the check', async () => {

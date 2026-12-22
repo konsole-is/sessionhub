@@ -29,6 +29,8 @@ export interface SessionWorktreeOptions {
   agent: string;
   /** The agent configuration folder of the session, or null for the agent's default. */
   configDir: string | null;
+  /** Reserves the destination for session admission before Git makes it visible. */
+  reservePath?: (path: string) => void;
   fetchTimeoutMs?: number;
   /**
    * The commit to start the branch at, in place of the default branch. The creation then
@@ -95,6 +97,7 @@ export async function createSessionWorktree(
     made = await inTurn(mainCheckout, async () => {
       const { path, branch, key } = await freeName(sessionId, mainCheckout, settings.path);
       try {
+        options.reservePath?.(path);
         return await addWorktree(mainCheckout, { path, branch, baseCommit: base.commit }, signal);
       } finally {
         reservedFolders.delete(key);
