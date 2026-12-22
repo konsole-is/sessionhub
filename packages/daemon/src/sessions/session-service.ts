@@ -664,7 +664,7 @@ export class SessionService {
     await Promise.allSettled(this.stops);
   }
 
-  /** After beginStop, stop the programs but leave live sessions eligible to resume. */
+  /** After beginStop, wait for cleanup to succeed and leave live sessions eligible to resume. */
   async shutdownTerminals(): Promise<void> {
     await this.settleStops();
     // Closing a terminal can discard its shell identity before a failed scan retries.
@@ -673,28 +673,32 @@ export class SessionService {
       return { id, family, scan: () => trackSessionPrograms(id, shells, family) };
     });
     const scans = await Promise.allSettled(remaining.map(({ scan }) => scan()));
-    try {
-      await this.host.killAll();
-      await Promise.all(
-        remaining.map(async ({ id, scan }, index) => {
-          const initial = scans[index]!;
-          const retry = async () => {
-            const stop = await scan();
-            await stop();
-          };
-          try {
-            if (initial.status === 'fulfilled') await initial.value().catch(retry);
-            else await retry();
-          } catch (error) {
-            process.stderr.write(
-              `could not stop programs for ${id}: ${(error as Error).message}\n`,
-            );
+    await this.host.killAll();
+    await Promise.all(
+      remaining.map(async ({ id, scan }, index) => {
+        const initial = scans[index]!;
+        // A replacement daemon cannot recover the Windows job or macOS process identities.
+        const retry = async () => {
+          let delay = 1000;
+          for (;;) {
+            try {
+              const stop = await scan();
+              await stop();
+              return;
+            } catch (error) {
+              process.stderr.write(
+                `could not stop programs for ${id}: ${String(error)}. Retrying in ${delay / 1000}s.\n`,
+              );
+              await pause(delay);
+              delay = Math.min(delay * 2, 30_000);
+            }
           }
-        }),
-      );
-    } finally {
-      for (const { family } of remaining) family.close();
-    }
+        };
+        if (initial.status === 'fulfilled') await initial.value().catch(retry);
+        else await retry();
+      }),
+    );
+    for (const { family } of remaining) family.close();
   }
 
   private shellIdentities(terminals: TerminalRecord[]) {

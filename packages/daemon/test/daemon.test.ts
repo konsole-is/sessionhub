@@ -2814,6 +2814,48 @@ describe('daemon over its socket', () => {
     },
   );
 
+  it('frees a detached server port before releasing ownership after two cleanup failures', async () => {
+    writeServerLauncher(true);
+    const { session } = await startSession();
+    const port = await launchServer(session.id, 'own');
+    const track = sessionPrograms.trackSessionPrograms;
+    const retry = Promise.withResolvers<sessionPrograms.ProcessFamily>();
+    const release = Promise.withResolvers<void>();
+    const close = vi.spyOn(sessionPrograms.ProcessFamily.prototype, 'close');
+    let cleanup: (() => Promise<void>) | undefined;
+    const scan = vi
+      .spyOn(sessionPrograms, 'trackSessionPrograms')
+      .mockImplementationOnce(async (...args) => {
+        cleanup = await track(...args);
+        return async () => {
+          throw new Error('cleanup failed');
+        };
+      })
+      .mockRejectedValueOnce(new Error('retry failed'))
+      .mockImplementationOnce(async (...args) => {
+        retry.resolve(args[2]);
+        await release.promise;
+        return track(...args);
+      });
+    const stopping = daemon.stop();
+    try {
+      const family = await Promise.race([retry.promise, daemon.stopped.then(() => null)]);
+      expect(family).toBe(scan.mock.calls[0]![2]);
+      expect(close).not.toHaveBeenCalled();
+      expect(await client.request('hello', { client: 'test' })).toMatchObject({ pid: process.pid });
+      release.resolve();
+      await stopping;
+      expect(close).toHaveBeenCalledOnce();
+      await expectPortFree(port);
+    } finally {
+      release.resolve();
+      scan.mockRestore();
+      close.mockRestore();
+      await stopping;
+      if (process.platform !== 'win32') await cleanup?.();
+    }
+  });
+
   it.each(['normal', 'failed initial scan', 'failed cleanup scan'])(
     'frees a detached server port before daemon restart (%s)',
     async (scanResult) => {
