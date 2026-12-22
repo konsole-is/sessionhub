@@ -725,6 +725,26 @@ describe('TerminalView side column', () => {
     expect(within(await sideTab(/Activity/)).getByRole('img')).toBeVisible();
   });
 
+  it.each(['checkout', 'overdue'] as const)(
+    'shows the %s alert without leaving Phases',
+    async (attentionKind) => {
+      const { client } = setup(0, undefined, twoPhases);
+      await phasesRegion();
+      act(() => visibleTextarea(agentRegion()).focus());
+      act(() => {
+        client.setQueryData(keys.overview('s1'), {
+          ...withPhases(twoPhases)['overview.get'](),
+          session: session({ state: 'needs_you', attention: 'Check the session', attentionKind }),
+        });
+      });
+      const activity = await sideTab(/Activity/);
+      await within(activity).findByRole('img');
+      expect(await sideTab(/Phases/)).toHaveAttribute('aria-selected', 'true');
+      await userEvent.click(activity);
+      expect(screen.getByText('Check the session')).toBeVisible();
+    },
+  );
+
   it('opens Activity for a new question after an ordinary Git notice', async () => {
     const { client } = setup(0, undefined, twoPhases);
     await phasesRegion();

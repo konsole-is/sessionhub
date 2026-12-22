@@ -4290,6 +4290,29 @@ describe('App side column of the terminal', () => {
     expect(screen.getByRole('tab', { name: 'Terminal', selected: true })).toBeVisible();
   });
 
+  it('restores the Activity scroll position after visiting Worktrees', async () => {
+    setup([session()], {
+      ...liveTerminals(),
+      'overview.get': () =>
+        overviewOf({
+          artifacts: [],
+          activity: [
+            { id: 2, sessionId: 's1', at: 2, kind: 'message', tone: 'info', text: 'Retry this' },
+          ],
+        }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: /Activity/ }));
+    const messages = () =>
+      within(screen.getByRole('region', { name: 'Activity' })).getByRole('list');
+    await screen.findByText('Retry this');
+    messages().scrollTop = 90;
+    await user.click(screen.getByRole('tab', { name: /Worktrees/ }));
+    press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+    await screen.findByRole('tab', { name: /Activity/, selected: true });
+    await waitFor(() => expect(messages().scrollTop).toBe(90));
+  });
+
   it('starts on a waiting answer and moves between answers and messages without sending one', async () => {
     const waiting = session({
       state: 'needs_you',

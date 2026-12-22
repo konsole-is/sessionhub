@@ -328,9 +328,10 @@ export function TerminalView({
   const prompts = useMemo(() => {
     if (!current) return seen;
     const times = new Map<string, number>();
+    const kind = current.attentionKind;
+    const prompt = kind == null || kind === 'question' || kind === 'permission';
     for (const { id, at, review } of requests) {
-      if (current.attentionKind === 'review' && !review && id !== 'review') continue;
-      times.set(id, at);
+      if (prompt || review || id === 'review') times.set(id, at);
     }
     if (seen && (!gitItems || times.has('review'))) {
       for (const [id, at] of seen) {
