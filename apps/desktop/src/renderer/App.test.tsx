@@ -720,6 +720,20 @@ describe('App focus zones', () => {
     session({ id: 's2', title: 'Fix login', state: 'idle' }),
   ];
 
+  it.each(['{Alt>}{ArrowDown}{/Alt}', '{Control>}{Tab}{/Control}'])(
+    'focuses the new terminal after switching sessions from the sidebar with %s',
+    async (keys) => {
+      setup(twoSessions, liveTerminals());
+      expect(await agentTextarea()).toHaveFocus();
+      const user = userEvent.setup();
+      await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
+      expect(document.querySelector('[data-session-id="s1"]')).toHaveFocus();
+      await user.keyboard(keys);
+      await screen.findByRole('heading', { name: 'Fix login' });
+      expect(await agentTextarea()).toHaveFocus();
+    },
+  );
+
   it('opens another session from the agent terminal with Shift Left, Down and Enter', async () => {
     setup(twoSessions, liveTerminals());
     expect(await agentTextarea()).toHaveFocus();

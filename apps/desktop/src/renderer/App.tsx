@@ -227,6 +227,15 @@ export function App() {
     },
     [remember],
   );
+  const zones = useZoneRegistry();
+  const switchSession = useCallback(
+    (sessionId: string) => {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && zones.zoneOf(active)?.kind === 'sessions') active.blur();
+      select(sessionId);
+    },
+    [select, zones],
+  );
   const openProject = (id: string) => {
     if (view !== 'project' || projectId !== id) remember();
     setProjectId(id);
@@ -247,7 +256,7 @@ export function App() {
     // The project view shows no session, so Ctrl+Tab can open the one that was open before.
     current: view === 'project' ? null : currentId,
     enabled: () => !dialogOrInboxOpen(),
-    onOpen: select,
+    onOpen: switchSession,
   });
 
   useEffect(() => bridge().onShowSession(select), [select]);
@@ -335,7 +344,6 @@ export function App() {
   )
     setOpenedNotice(null);
 
-  const zones = useZoneRegistry();
   // A terminal zone in a hidden tab gets the focus once its tab shows.
   const pendingZone = useRef<Zone | null>(null);
   useEffect(() => {
@@ -527,7 +535,7 @@ export function App() {
       } else if (action === 'prevSession' || action === 'nextSession') {
         const step = action === 'nextSession' ? 1 : -1;
         const next = stepSession(order, currentId, step);
-        if (next) select(next);
+        if (next) switchSession(next);
       }
       // The other actions act on the session view, which Settings hides.
       if (view !== 'session') return;
@@ -602,7 +610,7 @@ export function App() {
     remember,
     projects,
     sessions,
-    select,
+    switchSession,
     order,
     currentId,
     readyId,
