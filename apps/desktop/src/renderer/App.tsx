@@ -441,18 +441,6 @@ export function App() {
         }
         return;
       }
-      // The key never reaches the terminal, its repeats while it is held included.
-      if (isTalkKey(input, shortcutMap)) {
-        event.preventDefault();
-        event.stopPropagation();
-        if (view !== 'session' || !selected) return;
-        // The overlay shows on the agent terminal.
-        if (talk({ kind: 'keydown', repeat: event.repeat }, selected.id)) {
-          if (readyId) setSelectedId(readyId);
-          setTab('terminal');
-        }
-        return;
-      }
       const panel = sideActions.current;
       if (panel?.switching && event.key === 'Escape') {
         event.preventDefault();
@@ -466,6 +454,18 @@ export function App() {
         binding &&
         input.shiftKey !== binding.shift &&
         appShortcut({ ...input, shiftKey: binding.shift }, shortcutMap) === 'switchPanel';
+      // The key never reaches the terminal, its repeats while it is held included.
+      if (!backwards && isTalkKey(input, shortcutMap)) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (view !== 'session' || !selected) return;
+        // The overlay shows on the agent terminal.
+        if (talk({ kind: 'keydown', repeat: event.repeat }, selected.id)) {
+          if (readyId) setSelectedId(readyId);
+          setTab('terminal');
+        }
+        return;
+      }
       const action = backwards ? 'switchPanel' : appShortcut(input, shortcutMap);
       if (action === 'switchPanel') {
         if (!panel || (tab !== 'terminal' && tab !== 'overview') || switchTarget) return;

@@ -4383,6 +4383,22 @@ describe('App side column of the terminal', () => {
     expect(screen.getByRole('region', { name: 'Activity' })).toHaveFocus();
   });
 
+  it('reverses an active panel switch before handling push to talk', async () => {
+    const { speech } = setup([session()], {
+      ...liveTerminals(),
+      'config.get': () => ({ ...defaultConfig(), shortcuts: { switchPanel: 'Alt+Shift+V' } }),
+      'overview.get': () => overviewOf({ artifacts: [] }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Overview' }));
+    await screen.findByRole('region', { name: 'Activity' });
+    await user.keyboard('{Alt>}{Shift>}v{/Shift}');
+    expect(preview()).toHaveTextContent('Activity');
+    await user.keyboard('v{/Alt}');
+    expect(speech.speech.start).not.toHaveBeenCalled();
+    expect(screen.getByRole('region', { name: 'Worktrees' })).toHaveFocus();
+  });
+
   it('goes through the tabs of the column on Ctrl+Shift+P', async () => {
     withPhasesAndShell();
     await screen.findByRole('tab', { name: /^Shells 1$/ });
