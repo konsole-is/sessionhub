@@ -348,11 +348,15 @@ class AlternateScreen {
           _buffer && (_buffer.savedX || _buffer.savedY)
             ? `\x1b[${_buffer.savedY + 1};${_buffer.savedX + 1}H\x1b7`
             : '';
+        let width = this.terminal.cols;
+        for (let y = 0; y < this.terminal.rows; y++) {
+          const line = this.terminal.buffer.active.getLine(y);
+          if (!line) continue;
+          const last = line.getCell(line.length - 1);
+          width = Math.max(width, line.length + (last?.getWidth() === 2 ? 1 : 0));
+        }
         // The serializer ends the normal screen with the current pen color. The
         // alternate screen starts with default colors and sets its own pen at the end.
-        let width = this.terminal.cols;
-        for (let y = 0; y < this.terminal.rows; y++)
-          width = Math.max(width, this.terminal.buffer.active.getLine(y)?.length ?? 0);
         const content = this.serializeRows(width)
           .replace('\x1b[?1049h', '\x1b[0m\x1b[?1049h' + saved)
           .replace('\x1b[?1004h', '');

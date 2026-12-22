@@ -2,8 +2,11 @@ import xterm from '@xterm/headless';
 import { describe, expect, it, vi } from 'vitest';
 import { Scrollback, stripAnsi } from './scrollback.ts';
 
+const { UnicodeGraphemesAddon } = await import('@xterm/addon-unicode-graphemes');
+
 async function replay(scrollback: Scrollback, cols = 10, extra = '') {
   const terminal = new xterm.Terminal({ cols, rows: 5, allowProposedApi: true });
+  terminal.loadAddon(new UnicodeGraphemesAddon());
   const { buffer, sizes } = await scrollback.replay();
   let start = 0;
   const write = (value: string) => new Promise<void>((resolve) => terminal.write(value, resolve));
@@ -17,6 +20,27 @@ async function replay(scrollback: Scrollback, cols = 10, extra = '') {
 }
 
 describe('Scrollback', () => {
+  it.each(['你', '🤔'])(
+    'does not wrap an orphaned %s over the prompt when a pane grows',
+    async (glyph) => {
+      const edits = '\x1b[5;1H\x1b[2Knext';
+      const scrollback = new Scrollback(edits.length, {
+        cols: 13,
+        rows: 5,
+        pause() {},
+        resume() {},
+      });
+      scrollback.append('\x1b[?1049h123456789' + glyph + '\x1b[4;1H› prompt');
+      scrollback.resize(9, 5);
+      scrollback.resize(10, 5);
+      scrollback.append('\x1b[Hworking');
+      scrollback.append(edits);
+      const terminal = await replay(scrollback);
+      expect(terminal.buffer.active.getLine(3)?.translateToString(true)).toBe('› prompt');
+      terminal.dispose();
+    },
+  );
+
   it('does not bring back draft characters clipped during a drag', async () => {
     const scrollback = new Scrollback(10, { cols: 10, rows: 5, pause() {}, resume() {} });
     scrollback.append('\x1b[?1049h\x1b[3;1H› promptok');
