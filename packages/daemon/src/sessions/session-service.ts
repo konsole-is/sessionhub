@@ -468,7 +468,7 @@ export class SessionService {
               `${holders.map((holder) => `"${holder.title}"`).join(', ')} already works in ${path}`,
               'worktree_in_use',
             );
-          if (siblingOf) this.checkSiblingWorktree(path, processes);
+          if (siblingOf) this.checkSiblingWorktree(path, processes, parentId ? null : siblingOf);
           if (path === linked && holders.length === 0) mark = true;
         }
         const inserted = this.insertNewSession(
@@ -2019,10 +2019,19 @@ export class SessionService {
   private checkSiblingWorktree(
     worktree: string,
     processes: string[],
+    independentCaller: string | null,
   ): void {
     if (processes.some((path) => isWithin(worktree, path)))
       throw new RpcError(
         `A process works in ${worktree}. Use a fresh worktree.`,
+        'worktree_in_use',
+      );
+    if (!independentCaller) return;
+    const root = this.store.ancestorsOf(independentCaller).at(-1) ?? independentCaller;
+    const tracked = [this.get(root), ...this.store.descendantsOf(root)];
+    if (tracked.some((session) => sessionUsesFolder(session, worktree)))
+      throw new RpcError(
+        `Your session tree still tracks ${worktree}. Use a fresh worktree.`,
         'worktree_in_use',
       );
   }

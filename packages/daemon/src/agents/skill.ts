@@ -209,6 +209,7 @@ for this task, run \`git branch -m <name>\`, and then push.
 Both tools resolve a relative \`cwd\` from your own session. For a separate branch,
 pass the main checkout with session worktrees enabled. With worktrees off, a main
 checkout stays shared. \`spawn_sibling_session\` refuses a linked worktree in use.
+For independent work, also avoid linked worktrees your session tree still tracks in Changes.
 
 If you pass your own worktree to \`spawn_session\`, the child works on your branch.
 Two sessions that edit one worktree at the same time can overwrite each other's

@@ -6105,6 +6105,24 @@ describe('daemon over its socket', () => {
       await expect(start()).resolves.toContain(realpathSync(linked));
     });
 
+    it('refuses a root sibling launch into an ended child’s tracked worktree', async () => {
+      await restartDaemon(() => {}, { processFolders: async () => [] });
+      await turnOn();
+      const parent = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+      const child = await daemon.sessions.create({ cwd: repo, parentId: parent.id });
+      await daemon.sessions.stop(child.id);
+      await expect(
+        daemon.mcp.call({ sessionEnv: parent.id, parentPid: 0 }, 'spawn_sibling_session', {
+          placement: 'root',
+          cwd: child.cwd,
+          prompt: 'Improve search',
+        }),
+      ).rejects.toMatchObject({
+        code: 'worktree_in_use',
+        message: expect.stringContaining('fresh worktree'),
+      });
+    });
+
     it.skipIf(process.platform === 'win32').each(['absolute', 'relative'])(
       'rejects a sibling launch through a file (%s path)',
       async (kind) => {
