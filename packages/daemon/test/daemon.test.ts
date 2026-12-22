@@ -7412,6 +7412,45 @@ describe('daemon over its socket', () => {
       expect(existsSync(join(cwd, 'restore.go'))).toBe(true);
     });
 
+    it('cancels a sibling launch when the marked owner resumes outside the checkout', async () => {
+      await restartDaemon(() => {}, { processFolders: async () => [] });
+      const owner = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+      await daemon.sessions.stop(owner.id);
+      const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+      const cwd = linkedWorktree();
+      const marker = join(repo, '.git/worktrees/repo-wt', MARKER_FILE);
+      writeFileSync(marker, owner.id);
+      const writes = vi.spyOn(daemon.host, 'write');
+      changeDuringShellStart(() => daemon.store.updateSession(owner.id, { state: 'idle' }));
+      await expect(
+        daemon.sessions.create({ cwd }, 'agent', { siblingOf: caller.id }),
+      ).rejects.toThrow(/cancelled/i);
+      expect(writes).not.toHaveBeenCalled();
+      expect(readFileSync(marker, 'utf8')).toBe(owner.id);
+      expect(daemon.store.liveIndependentCount(caller.id)).toBe(0);
+    });
+
+    it.each(['live', 'unknown'])(
+      'cancels a sibling launch when the enclosing checkout gains a marker (%s owner)',
+      async (owner) => {
+        await restartDaemon(() => {}, { processFolders: async () => [] });
+        const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+        const cwd = join(linkedWorktree(), 'nested');
+        mkdirSync(cwd);
+        gitRepo(cwd);
+        const marker = join(repo, '.git/worktrees/repo-wt', MARKER_FILE);
+        const claim = owner === 'live' ? caller.id : 'another-owner';
+        const writes = vi.spyOn(daemon.host, 'write');
+        changeDuringShellStart(() => writeFileSync(marker, claim));
+        await expect(
+          daemon.sessions.create({ cwd, inMainCheckout: true }, 'agent', { siblingOf: caller.id }),
+        ).rejects.toThrow(/cancelled/i);
+        expect(writes).not.toHaveBeenCalled();
+        expect(readFileSync(marker, 'utf8')).toBe(claim);
+        expect(existsSync(join(cwd, 'restore.go'))).toBe(true);
+      },
+    );
+
     it('starts a sibling in a detached linked worktree', async () => {
       await restartDaemon(() => {}, { processFolders: async () => [] });
       const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });

@@ -234,7 +234,7 @@ export interface SendOptions {
 }
 
 interface StartingSibling {
-  worktrees: string[];
+  worktrees: { path: string; marked: string | null }[];
   unchanged: () => boolean;
   claim: (() => boolean) | undefined;
 }
@@ -470,6 +470,7 @@ export class SessionService {
         const checks = placed.checkout ? [placed.checkout.unchanged] : [];
         const unchanged = () => checks.every((check) => check());
         const worktrees = linked ? [linked] : [];
+        const admitted: StartingSibling['worktrees'] = [];
         try {
           if (siblingOf && repo) {
             if (placed.createdWorktree) worktrees.push(placed.createdWorktree.path);
@@ -513,23 +514,21 @@ export class SessionService {
             if (siblingOf && marker === undefined)
               throw new RpcError(`Git cannot read the worktree at ${path}`, 'worktree_failed');
             const marked = marker?.read() ?? null;
-            if (path === placed.createdWorktree?.path) {
-              if (marked !== id)
-                throw new RpcError(`The owner of ${path} changed during setup`, 'worktree_in_use');
-              checks.push(() => marker?.read() === id);
-            }
+            if (path === placed.createdWorktree?.path && marked !== id)
+              throw new RpcError(`The owner of ${path} changed during setup`, 'worktree_in_use');
             const holders = this.liveHolders(path, marked);
             if ((siblingOf || params.warnIfWorktreeInUse) && holders.length > 0)
               throw new RpcError(
                 `${holders.map((holder) => `"${holder.title}"`).join(', ')} already works in ${path}`,
                 'worktree_in_use',
               );
-            if (siblingOf)
+            if (siblingOf) {
               this.checkSiblingWorktree(path, marked, processes, parentId ? null : siblingOf);
-            if (path === linked && holders.length === 0 && marker) {
-              claim = () => marker.replace(marked, id);
-              if (siblingOf) checks.push(() => marker.read() === marked);
+              admitted.push({ path, marked });
+              if (marker) checks.push(() => marker.read() === marked);
             }
+            if (path === linked && holders.length === 0 && marker)
+              claim = () => marker.replace(marked, id);
           }
           if (selection) {
             try {
@@ -557,7 +556,7 @@ export class SessionService {
           origin,
           placed,
         );
-        if (siblingOf) this.startingSiblings.set(id, { worktrees, unchanged, claim });
+        if (siblingOf) this.startingSiblings.set(id, { worktrees: admitted, unchanged, claim });
         if (params.projectId !== undefined) this.projects?.addSession(params.projectId, id);
         releasePlace();
         const firstSnapshot = placed.createdWorktree ? this.seeMainCheckout?.(inserted) : undefined;
@@ -598,8 +597,8 @@ export class SessionService {
         return (
           sibling.unchanged() &&
           this.store.projectOfSession(record.id) === projectId &&
-          sibling.worktrees.every((path) =>
-            this.liveHolders(path, null).every((holder) => holder.id === record.id),
+          sibling.worktrees.every(({ path, marked }) =>
+            this.liveHolders(path, marked).every((holder) => holder.id === record.id),
           )
         );
       };
@@ -2197,7 +2196,7 @@ export class SessionService {
         throw new RpcError(`Another session is creating a worktree at ${path}`, 'worktree_in_use');
     }
     for (const { worktrees } of this.startingSiblings.values()) {
-      const path = worktrees.find((root) => isWithin(root, folder));
+      const path = worktrees.find((root) => isWithin(root.path, folder))?.path;
       if (path) throw new RpcError(`Another session is starting in ${path}`, 'worktree_in_use');
     }
   }
@@ -2249,7 +2248,7 @@ export class SessionService {
       folders !== null &&
       sibling.unchanged() &&
       sibling.worktrees.every(
-        (path) =>
+        ({ path }) =>
           !folders.some((cwd) => isWithin(path, cwd)) &&
           (shellPid !== undefined || !isHeldOpen(path)),
       )
