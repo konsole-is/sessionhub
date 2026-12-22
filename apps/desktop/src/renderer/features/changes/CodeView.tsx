@@ -35,7 +35,7 @@ interface CodeViewProps {
   source?: { content: string | null; path: string };
   threads: Thread[];
   notes?: LineNote[];
-  /** Lines of the new file that no test ran. */
+  /** Inclusive ranges that no test ran. Only added lines get a mark on their new number. */
   uncovered?: Array<[number, number]> | null;
   selection: LineRange | null;
   onSelect: (range: LineRange | null) => void;
@@ -130,12 +130,7 @@ const CodeLine = memo(function CodeLine({
   onEnterLine,
 }: CodeLineProps) {
   const line = type === 'del' ? null : newNo;
-  const classes = [
-    styles.line,
-    styles[type],
-    selected ? styles.selected : '',
-    uncovered ? styles.uncovered : '',
-  ]
+  const classes = [styles.line, styles[type], selected ? styles.selected : '']
     .filter(Boolean)
     .join(' ');
   return (
@@ -154,6 +149,8 @@ const CodeLine = memo(function CodeLine({
               <button
                 type="button"
                 data-line-button
+                className={uncovered ? styles.uncovered : undefined}
+                title={uncovered ? 'Test coverage: No test ran this line.' : undefined}
                 tabIndex={tabStop ? 0 : -1}
                 aria-label={`Select line ${line}`}
                 aria-pressed={selected}

@@ -164,6 +164,160 @@ describe('ChangesView', () => {
     });
   });
 
+  it('shows the count of uncovered lines only in the diff that marks them', async () => {
+    const file = changeFile({
+      uncovered: [
+        [5, 5],
+        [20, 20],
+      ],
+    });
+    installBridge({
+      'changes.get': () => changesView({ workspaces: [workspace({ changes: [change([file])] })] }),
+      'files.read': () => ({ content: fileContent }),
+    });
+    renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+    expect(await screen.findByText('2 uncovered lines')).toBeVisible();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Whole file' }));
+    expect(screen.queryByText('2 uncovered lines')).toBeNull();
+  });
+
+  it('keeps the coverage key when Whole file falls back to the diff', async () => {
+    const file = changeFile({ uncovered: [[5, 5]] });
+    installBridge({
+      'changes.get': () => changesView({ workspaces: [workspace({ changes: [change([file])] })] }),
+      'files.read': () => {
+        throw new Error('Cannot read source');
+      },
+    });
+    renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+    await screen.findByTitle(/No test ran this line/);
+    await userEvent.click(screen.getByRole('button', { name: 'Whole file' }));
+    expect(screen.getByTitle(/No test ran this line/)).toBeVisible();
+    expect(screen.getByText('1 uncovered line')).toBeVisible();
+  });
+
+  it('jumps to the chosen open comment even when its file is folded', async () => {
+    const path = 'internal/generated.go';
+    const view = changesView({
+      workspaces: [
+        workspace({
+          changes: [change([changeFile(), changeFile({ path, role: 'generated' })])],
+          diff: [diffFile(), diffFile({ path })],
+        }),
+      ],
+      threads: [
+        thread({ id: 1, path, fromLine: null, toLine: null }),
+        thread({ id: 2, path, fromLine: 19, toLine: 20 }),
+        thread({ id: 3, path, resolved: true }),
+      ],
+    });
+    installBridge({
+      'changes.get': () => view,
+      'files.read': () => ({ content: fileContent }),
+    });
+    const { client } = renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: '2 open comments' }));
+    const nav = within(screen.getByRole('navigation', { name: 'Changed files' }));
+    expect(nav.getByRole('button', { name: /generated.go.*Whole file/ })).toBeVisible();
+    await user.click(nav.getByRole('button', { name: /generated.go.*Lines 19-20/ }));
+    const target = await screen.findByRole('region', { name: /Comment.*Lines 19-20/ });
+    await waitFor(() => expect(scrollIntoView.mock.contexts).toContain(target));
+    expect(target).toHaveFocus();
+    expect(nav.getByTitle('2 open comments')).toBeVisible();
+    act(() =>
+      client.setQueryData(keys.changes('s1'), {
+        ...view,
+        threads: view.threads.map((item) => ({ ...item, resolved: true })),
+      }),
+    );
+    await waitFor(() => expect(nav.queryByRole('button', { name: /open comments?/ })).toBeNull());
+  });
+
+  it('keeps the reply draft when switching between an oversized diff and the whole file', async () => {
+    const sent = Promise.withResolvers<ReturnType<typeof thread>>();
+    installBridge({
+      'changes.get': () =>
+        changesView({
+          workspaces: [workspace({ diff: [diffFile({ tooLarge: true, hunks: [] })] })],
+          threads: [thread()],
+        }),
+      'files.read': () => ({ content: fileContent }),
+      'threads.reply': () => sent.promise,
+    });
+    renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: '1 open comment' }));
+    await user.click(screen.getByRole('button', { name: /retry.go.*Line 20/ }));
+    const comment = await screen.findByRole('region', { name: /Comment.*Line 20/ });
+    await waitFor(() => expect(comment).toHaveFocus());
+    const reply = () => screen.getByRole('textbox', { name: 'Reply to the session' });
+    await user.type(reply(), 'What about the retry limit?');
+    await user.click(screen.getByRole('button', { name: 'Whole file' }));
+    await screen.findByRole('button', { name: 'Select line 20' });
+    expect(reply()).toHaveValue('What about the retry limit?');
+    await user.click(screen.getByRole('button', { name: 'Diff' }));
+    expect(reply()).toHaveValue('What about the retry limit?');
+    await user.type(reply(), '{Enter}');
+    await user.click(screen.getByRole('button', { name: 'Whole file' }));
+    await act(async () => sent.resolve(thread()));
+    expect(reply()).toHaveValue('');
+  });
+
+  it('prevents a duplicate reply and shows a send error after the thread moves', async () => {
+    const sent = Promise.withResolvers<ReturnType<typeof thread>>();
+    const send = vi.fn(() => sent.promise);
+    installBridge({
+      'changes.get': () => changesView({ threads: [thread({ fromLine: 10, toLine: 10 })] }),
+      'files.read': () => ({ content: fileContent }),
+      'threads.reply': send,
+    });
+    renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+    const user = userEvent.setup();
+    const reply = () => screen.getByRole('textbox', { name: 'Reply to the session' });
+    await screen.findByRole('button', { name: 'Select line 20' });
+    await user.type(reply(), 'Why here?{Enter}');
+    await user.click(screen.getByRole('button', { name: 'Whole file' }));
+    await screen.findByRole('button', { name: 'Select line 10' });
+    await user.type(reply(), '{Enter}');
+    expect(send).toHaveBeenCalledTimes(1);
+    await act(async () => sent.reject(new Error('Reply failed')));
+    expect(await screen.findByText('Reply failed')).toBeVisible();
+    expect(reply()).toHaveValue('Why here?');
+    expect(screen.getByRole('button', { name: 'Send' })).toHaveAttribute('aria-disabled', 'false');
+  });
+
+  it('marks comments waiting for a session reply and opens them even without a diff', async () => {
+    const waiting = thread({
+      path: 'old.go',
+      messages: [
+        {
+          id: 1,
+          threadId: 1,
+          author: 'you',
+          authorName: 'You',
+          body: 'Why retry?',
+          at: 1,
+          postedToHost: false,
+          fromTranscript: false,
+        },
+      ],
+    });
+    installBridge({
+      'changes.get': () => changesView({ threads: [waiting, thread({ id: 2 })] }),
+      'files.read': () => ({ content: fileContent }),
+    });
+    renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: '2 open comments' }));
+    const entry = screen.getByRole('button', { name: /old.go.*Line 20.*Waiting.*Why retry/ });
+    const first = screen.getByRole('button', { name: /retry.go.*Line 20/ });
+    expect(first.compareDocumentPosition(entry)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    await user.click(entry);
+    expect(await screen.findByText('This file has no changes now.')).toBeVisible();
+    expect(await screen.findByRole('region', { name: /Comment.*Line 20/ })).toBeVisible();
+  });
+
   it('scrolls to a requested thread once, and not again on a data update', async () => {
     const view = changesView({ threads: [thread({ id: 7 })] });
     installBridge({
@@ -520,39 +674,89 @@ describe('ChangesView', () => {
     expect(scrollIntoView).not.toHaveBeenCalled();
   });
 
-  it('drops a scroll request for a thread that does not render, so a later load does not scroll', async () => {
-    let failRead = true;
-    const testFile = changeFile({
-      tests: [{ testPath: 'retry_test.go', notes: [], check: 'unchecked', checkedAt: null }],
+  it('waits for the inline comment when a linked test loads just before a frame', async () => {
+    const read = Promise.withResolvers<{ content: string }>();
+    const testPath = 'retry_test.go';
+    const file = changeFile({
+      tests: [{ testPath, notes: [], check: 'unchecked', checkedAt: null }],
     });
     installBridge({
       'changes.get': () =>
         changesView({
-          workspaces: [workspace({ changes: [change([testFile])] })],
-          threads: [thread({ id: 7, path: 'retry_test.go', fromLine: 3, toLine: 3 })],
+          workspaces: [workspace({ changes: [change([file])] })],
+          threads: [thread({ path: testPath, fromLine: 3, toLine: 3 })],
         }),
-      'files.read': ({ path }: { path: string }) => {
-        if (path === 'retry_test.go' && failRead) throw new Error('The file is gone');
-        // A read that takes a moment, as a real one does.
-        return new Promise((resolve) => setTimeout(() => resolve({ content: fileContent }), 20));
-      },
+      'files.read': ({ path }) => (path === testPath ? read.promise : { content: fileContent }),
     });
     const stepped = steppedFrames();
     try {
-      const { client, findByText } = renderWithQueries(
-        <ChangesView sessionId="s1" focus={{ threadId: 7, nonce: 1 }} />,
-      );
-      await findByText('The file is gone');
+      const { client } = renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+      const user = userEvent.setup();
+      await screen.findByRole('button', { name: 'Select line 5' });
+      await user.click(screen.getByRole('button', { name: '1 open comment' }));
+      await user.click(screen.getByRole('button', { name: /retry_test.go.*Line 3/ }));
+      const unsubscribe = client.getQueryCache().subscribe((event) => {
+        if (event.type === 'updated' && event.action.type === 'success') stepped.step();
+      });
+      await act(async () => read.resolve({ content: fileContent }));
+      unsubscribe();
+      await screen.findByRole('button', { name: 'Select line 3' });
       await stepped.runUntilIdle();
-      failRead = false;
-      await act(() => client.invalidateQueries({ queryKey: keys.allFiles }));
-      await waitFor(() => expect(document.getElementById('thread-7')).toBeInTheDocument());
-      await stepped.runUntilIdle();
-      expect(scrollIntoView).not.toHaveBeenCalled();
+      const comment = screen.getByRole('region', { name: /Comment.*Line 3/ });
+      expect(comment).toHaveFocus();
+      expect(scrollIntoView.mock.contexts).toEqual([comment]);
     } finally {
       stepped.restore();
     }
   });
+
+  it.each(['discussion', 'back button'])(
+    'keeps focus on the %s without scrolling when a linked test recovers',
+    async (target) => {
+      let failRead = true;
+      const testFile = changeFile({
+        tests: [{ testPath: 'retry_test.go', notes: [], check: 'unchecked', checkedAt: null }],
+      });
+      installBridge({
+        'changes.get': () =>
+          changesView({
+            workspaces: [workspace({ changes: [change([testFile])] })],
+            threads: [thread({ id: 7, path: 'retry_test.go', fromLine: 3, toLine: 3 })],
+          }),
+        'files.read': ({ path }: { path: string }) => {
+          if (path === 'retry_test.go' && failRead) throw new Error('The file is gone');
+          // A read that takes a moment, as a real one does.
+          return new Promise((resolve) => setTimeout(() => resolve({ content: fileContent }), 20));
+        },
+      });
+      const stepped = steppedFrames();
+      try {
+        const { client, findByText } = renderWithQueries(
+          <ChangesView sessionId="s1" focus={{ threadId: 7, nonce: 1 }} />,
+        );
+        await findByText('The file is gone');
+        await stepped.runUntilIdle();
+        const discussion = () => screen.getByRole('region', { name: /Comment.*Line 3/ });
+        expect(scrollIntoView.mock.contexts).toEqual([discussion()]);
+        const back = screen.getByRole('button', { name: /Back to retry\.go/ });
+        const control =
+          target === 'discussion'
+            ? within(discussion()).getByRole('button', { name: 'Resolve' })
+            : back;
+        control.focus();
+        expect(control).toHaveFocus();
+        scrollIntoView.mockClear();
+        failRead = false;
+        await act(() => client.invalidateQueries({ queryKey: keys.allFiles }));
+        await screen.findByRole('button', { name: 'Select line 3' });
+        await stepped.runUntilIdle();
+        expect(target === 'discussion' ? discussion() : back).toHaveFocus();
+        expect(scrollIntoView).not.toHaveBeenCalled();
+      } finally {
+        stepped.restore();
+      }
+    },
+  );
 
   it('keeps a reply draft to a review thread when another copy of it takes replies, and names the view', async () => {
     const message = (id: number, author: 'host' | 'you', body: string) => ({
@@ -1184,6 +1388,7 @@ describe('on-demand patches', () => {
   );
 
   it('waits for the first successful patch before offering file comments or line replies', async () => {
+    Element.prototype.scrollIntoView = vi.fn();
     const retry = Promise.withResolvers<ReturnType<typeof diffFile>>();
     let recovering = false;
     installBridge({
@@ -1201,16 +1406,57 @@ describe('on-demand patches', () => {
     await screen.findByText('Cannot load patch');
     expect(comment()).toBeNull();
     expect(reply()).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: '1 open comment' }));
+    await userEvent.click(screen.getByRole('button', { name: /retry.go.*Line 20/ }));
+    const discussion = screen.getByRole('region', { name: /Comment.*Line 20/ });
+    await waitFor(() => expect(discussion).toHaveFocus());
+    expect(reply()).toBeNull();
     recovering = true;
     act(() => invalidateTopic(client, 'changes', 's1'));
     await screen.findByText(/Loading diff/);
+    expect(discussion).toBeVisible();
+    expect(discussion).toHaveFocus();
     expect(comment()).toBeNull();
     expect(reply()).toBeNull();
     await act(async () => retry.resolve(diffFile()));
     await screen.findByRole('button', { name: 'Select line 20' });
+    expect(screen.getByRole('region', { name: /Comment.*Line 20/ })).toHaveFocus();
     expect(comment()).toBeInTheDocument();
     expect(reply()).toBeInTheDocument();
     expect(screen.queryByText(/Comments on lines that the diff does not show/)).toBeNull();
+  });
+
+  it('keeps pending and failed Resolve actions with their own discussion when a patch fails', async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    const first = Promise.withResolvers<ReturnType<typeof thread>>();
+    const second = thread({ id: 2, fromLine: 5, toLine: 5 });
+    const resolve = vi.fn(({ threadId }: { threadId: number }) =>
+      threadId === 1 ? first.promise : second,
+    );
+    installBridge({
+      'changes.get': () => ({ ...listed(), threads: [thread(), second] }),
+      'changes.patch': () => {
+        throw new Error('Cannot load patch');
+      },
+      'files.read': () => ({ content: fileContent }),
+      'threads.resolve': resolve,
+    });
+    const { client } = renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+    client.setQueryDefaults(keys.patches, { retryDelay: 0 });
+    await screen.findByText('Cannot load patch');
+    const user = userEvent.setup();
+    const button = () => screen.getByRole('button', { name: 'Resolve' });
+    await user.click(screen.getByRole('button', { name: '2 open comments' }));
+    await user.click(screen.getByRole('button', { name: /retry.go.*Line 20/ }));
+    await user.click(button());
+    await user.click(screen.getByRole('button', { name: /retry.go.*Line 5/ }));
+    await user.click(button());
+    expect(resolve).toHaveBeenLastCalledWith({ threadId: 2, resolved: true });
+    await act(async () => first.reject(new Error('Cannot resolve line 20')));
+    expect(screen.queryByText('Cannot resolve line 20')).toBeNull();
+    await user.click(screen.getByRole('button', { name: /retry.go.*Line 20/ }));
+    expect(screen.getByText('Cannot resolve line 20')).toBeVisible();
+    expect(button()).toHaveAttribute('aria-disabled', 'false');
   });
 
   it.each(['expanded gap', 'whole file'])(

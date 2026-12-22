@@ -17,7 +17,7 @@ import { useParts } from '../../keys/useParts.ts';
 import { FileNav, type FileRef } from './FileNav.tsx';
 import { FileFallback, FileView, TestFileView, type ViewMode } from './FileView.tsx';
 import { findFocusedThread, type ThreadFocus } from './focus.ts';
-import { ThreadBlock } from './ThreadBlock.tsx';
+import { ReplyDrafts, ThreadBlock } from './ThreadBlock.tsx';
 import { fileKey, noThreads, ViewerContext } from './threads.ts';
 import styles from './Changes.module.css';
 import { isWindowsPath, normalizeAbsolutePath, pathBelow } from '@sessionhub/protocol';
@@ -163,7 +163,10 @@ function FilePreview({
   );
 }
 
-/** What the session changed, grouped as it explained it, with comments and tests. */
+/**
+ * Shows the session’s changes in groups. The list of open comments also
+ * reaches threads in folded groups and files that no longer have a diff.
+ */
 export function ChangesView({
   sessionId,
   focus,
@@ -202,6 +205,19 @@ export function ChangesView({
     return byFile;
   }, [view?.threads]);
 
+  const openThread = (view: View, thread: Thread) => {
+    // A changed test opens with its own diff. An unchanged test opens from the file it tests.
+    const owner = locate(view, thread) ? null : testOwner(view, thread);
+    setSelected(
+      owner
+        ? { root: owner.located.workspace.root, path: owner.located.file.path }
+        : { root: thread.root, path: thread.path },
+    );
+    setTestPath(owner ? thread.path : null);
+    setFocusedThread(thread.id);
+    setScrollTarget({ threadId: thread.id });
+  };
+
   // Only a new request moves and scrolls the view. Later data updates keep the owner's place.
   // Data from while the view was hidden can lack the thread, so the request waits for its refetch
   // to settle. A failed refetch uses up the request, so the view does not jump much later.
@@ -216,17 +232,7 @@ export function ChangesView({
       setFocusedThread(null);
       setScrollTarget(focus.line !== undefined ? { line: focus.line, preview: !changed } : null);
     } else if (thread) {
-      // A changed test file opens on its own, with its diff. A test that did not change opens
-      // in full from the code file that it tests.
-      const owner = locate(view, thread) ? null : testOwner(view, thread);
-      setSelected(
-        owner
-          ? { root: owner.located.workspace.root, path: owner.located.file.path }
-          : { root: thread.root, path: thread.path },
-      );
-      setTestPath(owner ? thread.path : null);
-      setFocusedThread(thread.id);
-      setScrollTarget({ threadId: thread.id });
+      openThread(view, thread);
     }
   }
 
@@ -254,16 +260,22 @@ export function ChangesView({
       }
       const element =
         'threadId' in scrollTarget
-          ? document.getElementById(`thread-${scrollTarget.threadId}`)
-          : mainScroller.current?.querySelector(`[data-line="${scrollTarget.line}"]`);
-      if (element) element.scrollIntoView({ block: 'center' });
+          ? mainScroller.current?.querySelector<HTMLElement>(`#thread-${scrollTarget.threadId}`)
+          : mainScroller.current?.querySelector<HTMLElement>(`[data-line="${scrollTarget.line}"]`);
+      if (element) {
+        if (
+          'threadId' in scrollTarget &&
+          document.activeElement?.matches(`[data-comment-link="${scrollTarget.threadId}"]`)
+        )
+          element.focus({ preventScroll: true });
+        element.scrollIntoView({ block: 'center' });
+      }
       // A line that the diff hides shows in the whole file, which loads and then scrolls.
       if (!element && 'line' in scrollTarget && !scrollTarget.preview && mode === 'diff') {
         setMode('file');
         return;
       }
-      // A thread that is not there by now does not render, such as one in a test file that failed
-      // to load. A later file load must not scroll to it.
+      // A later file load must not scroll to a thread that disappeared.
       if (element || ++tries >= 120) setScrollTarget(null);
       else frame = requestAnimationFrame(attempt);
     };
@@ -414,6 +426,10 @@ export function ChangesView({
           threads={view.threads}
           selected={located ? { root: located.workspace.root, path: located.file.path } : null}
           onSelect={select}
+          onOpenThread={(thread) => {
+            remember?.();
+            openThread(view, thread);
+          }}
           column
         />
         {resizable && (
@@ -435,7 +451,7 @@ export function ChangesView({
           data-part-self
         >
           <ErrorText error={error?.message ?? null} />
-          {main}
+          <ReplyDrafts key={sessionId}>{main}</ReplyDrafts>
         </div>
       </div>
     </ViewerContext>

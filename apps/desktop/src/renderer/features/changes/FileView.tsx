@@ -16,11 +16,11 @@ import { Button } from '../../components/Button.tsx';
 import { Composer } from '../../components/chat/Composer.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
-import { basename } from '../../components/format.ts';
+import { basename, plural } from '../../components/format.ts';
 import { CodeView, type LineRange } from './CodeView.tsx';
 import { DiffStat } from './DiffStat.tsx';
 import { deletedFileRows, diffRows, fileRows, gapKey, splitLines, type Row } from './rows.ts';
-import { TestsDrawer } from './TestsDrawer.tsx';
+import { TestsDrawer, uncoveredLineCount } from './TestsDrawer.tsx';
 import { rangeLabel, ThreadBlock } from './ThreadBlock.tsx';
 import { CreateThreadContext, SetReviewedContext, ViewerContext } from './threads.ts';
 import styles from './Changes.module.css';
@@ -376,6 +376,8 @@ export function FileView({
     (oversizedFile && !previousSource) ||
     (diff?.tooLarge && (mode === 'diff' || (error !== null && !previousSource)));
   const local = !deleted && source === filesSource;
+  const externalFallback = noPreview && local && (content !== null || error !== null);
+  const unavailable = externalFallback || diff?.binary || (diff?.tooLarge && mode === 'diff');
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   // Kept here, so that the diff shows the draft's line after a switch from the whole file.
   const [selection, setSelection] = useState<LineRange | null>(null);
@@ -383,10 +385,12 @@ export function FileView({
     () => (content === null || diff?.binary ? null : splitLines(content)),
     [content, diff?.binary],
   );
+  const showFile = mode === 'file' && lines !== null;
+  const uncovered = !showFile && !noPreview ? uncoveredLineCount(file) : 0;
   const rows = useMemo(() => {
-    if (mode === 'file' && lines) return deleted ? deletedFileRows(lines) : fileRows(lines);
+    if (showFile) return deleted ? deletedFileRows(lines) : fileRows(lines);
     return diffRows(diff?.hunks ?? [], deleted ? null : lines, expanded, selection?.to ?? null);
-  }, [mode, lines, deleted, diff, expanded, selection?.to]);
+  }, [showFile, lines, deleted, diff, expanded, selection?.to]);
   const role = roleLabel[file.role];
   const review = useAction();
   const storeReviewed = use(SetReviewedContext);
@@ -440,6 +444,12 @@ export function FileView({
         <code className={styles.filePath}>{file.path}</code>
         {role && <Badge {...(file.foldReason ? { title: file.foldReason } : {})}>{role}</Badge>}
         {summary && <DiffStat additions={summary.additions} deletions={summary.deletions} />}
+        {uncovered > 0 && (
+          <span className={styles.coverageKey}>
+            {plural(uncovered, 'uncovered line')}
+            {workspace.coverageStale && ' (out of date)'}
+          </span>
+        )}
         <div className={styles.segmented} role="group" aria-label="View">
           <button type="button" aria-pressed={mode === 'diff'} onClick={() => onModeChange('diff')}>
             Diff
@@ -476,7 +486,11 @@ export function FileView({
         <OpenExternally root={workspace.root} path={file.path} />
       )}
       {patch.isFetching && <p className={styles.muted}>Loading diff…</p>}
-      {noPreview && local && (content !== null || error !== null) ? (
+      {unavailable &&
+        threads.map((thread) => (
+          <ThreadBlock key={thread.id} thread={thread} focused={thread.id === focusedThread} />
+        ))}
+      {externalFallback ? (
         <FileFallback
           root={workspace.root}
           path={file.path}
@@ -489,7 +503,9 @@ export function FileView({
         <p className={styles.muted}>A binary file changed.</p>
       ) : diff?.tooLarge && mode === 'diff' ? (
         <p className={styles.muted}>This change is too large to show.</p>
-      ) : summary?.patchVersion && !patch.data ? null : (
+      ) : summary?.patchVersion && !patch.data ? (
+        <FocusedDiscussion threads={threads} focusedThread={focusedThread} />
+      ) : (
         <CommentableCode
           key={`${workspace.root}/${file.path}`}
           sessionId={workspace.sessionId}
@@ -516,6 +532,17 @@ export function FileView({
   );
 }
 
+function FocusedDiscussion({
+  threads,
+  focusedThread,
+}: {
+  threads: Thread[];
+  focusedThread: number | null;
+}) {
+  const thread = threads.find((item) => item.id === focusedThread);
+  return thread ? <ThreadBlock thread={thread} focused canReply={false} /> : null;
+}
+
 interface TestFileViewProps {
   workspace: Workspace;
   testPath: string;
@@ -540,16 +567,15 @@ export function TestFileView({
   visible = true,
   targetLine,
 }: TestFileViewProps) {
-  const { data: content = null, error } = useFile(
-    workspace.sessionId,
-    workspace.root,
-    testPath,
-    visible,
-  );
+  const {
+    data: content = null,
+    error,
+    isFetching,
+  } = useFile(workspace.sessionId, workspace.root, testPath, visible);
   const rows = useMemo(() => (content === null ? [] : fileRows(splitLines(content))), [content]);
   const [selection, setSelection] = useState<LineRange | null>(null);
   return (
-    <article className={styles.file}>
+    <article className={styles.file} aria-busy={isFetching || undefined}>
       <div className={styles.fileHeader} data-part>
         <Button size="sm" variant="ghost" onClick={onBack}>
           <Icon name="back" size={13} /> Back to {backLabel}
@@ -557,7 +583,10 @@ export function TestFileView({
         <code className={styles.filePath}>{testPath}</code>
       </div>
       {error ? (
-        <p className={styles.muted}>{error.message}</p>
+        <>
+          <p className={styles.muted}>{error.message}</p>
+          <FocusedDiscussion threads={threads} focusedThread={focusedThread} />
+        </>
       ) : (
         <CommentableCode
           sessionId={workspace.sessionId}
