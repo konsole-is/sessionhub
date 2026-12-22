@@ -304,6 +304,8 @@ function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inb
           throw new RpcError('Choose a project file first.', 'invalid');
       }
       const result = await connection.request(method, params as never, event.sender.id);
+      if (method === 'git.resolveDiscussion')
+        inbox.markDiscussionRead(params as ParamsOf<typeof method>);
       return { ok: true, result };
     } catch (error) {
       const code = error instanceof RpcError ? error.code : 'internal';

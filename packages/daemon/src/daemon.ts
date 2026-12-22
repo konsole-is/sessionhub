@@ -343,11 +343,16 @@ export class Daemon {
       this.server.broadcast('changed', event);
       if (event.topic === 'sessions' && this.prompts && !this.stopping) this.alertPrompts();
     });
-    this.host.on('data', (terminalId, data, start) =>
-      this.server.sendToAttached(terminalId, 'terminal.data', { terminalId, data, start }),
+    this.host.on('data', (terminalId, data, start, generation) =>
+      this.server.sendToAttached(terminalId, 'terminal.data', {
+        terminalId,
+        data,
+        start,
+        generation,
+      }),
     );
-    this.host.on('exit', (terminalId, code) =>
-      this.server.sendToAttached(terminalId, 'terminal.exit', { terminalId, code }),
+    this.host.on('exit', (terminalId, code, generation) =>
+      this.server.sendToAttached(terminalId, 'terminal.exit', { terminalId, code, generation }),
     );
   }
 

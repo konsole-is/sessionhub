@@ -45,6 +45,7 @@ export const shownTabOf = (tab: Tab, review: boolean): Tab => {
 
 interface SessionViewProps {
   session: Session;
+  autoFocusAgent?: boolean;
   childCount: number;
   /** The number of live sessions below this one, at every level. */
   runningBelow: number;
@@ -85,6 +86,7 @@ interface SessionViewProps {
 /** One session: its header, and its terminal, overview and changes as tabs. */
 export function SessionView({
   session,
+  autoFocusAgent = true,
   childCount,
   runningBelow,
   tab: asked,
@@ -214,6 +216,7 @@ export function SessionView({
           <TerminalView
             onShowSession={onShowSession}
             session={session}
+            autoFocusAgent={autoFocusAgent}
             connectionEpoch={connectionEpoch}
             placement={shellPlacement}
             onPlacement={onShellPlacement}

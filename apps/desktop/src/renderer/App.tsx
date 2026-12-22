@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import type { Project, Session } from '@sessionhub/protocol';
 import type { NoticeSource } from '../shared/bridge.ts';
 import { bridge, request } from './api/bridge.ts';
-import { useProjects, useSessions } from './api/queries.ts';
+import { useConfig, useProjects, useSessions } from './api/queries.ts';
 import { useKeyedAction } from './api/useAction.ts';
 import { useConnection } from './api/useConnection.ts';
 import { Kbd } from './components/Kbd.tsx';
@@ -92,6 +93,7 @@ export function App() {
   const connection = useConnection();
   const { data: sessions = noSessions, isFetching: loadingSessions } = useSessions();
   const projects = useProjects();
+  const config = useConfig();
   const grouped = useMemo(() => groupSessions(sessions, projects), [sessions, projects]);
   // A daemon without projects leaves projectId out of each session.
   const projectsSupported =
@@ -158,15 +160,8 @@ export function App() {
   );
 
   const starts = useStarts();
-  // A start whose session is in the list hands its place over: the session opens when its
-  // start was open.
-  const handedOver = starts.list.find(
-    (start) => start.sessionId && sessions.some((session) => session.id === start.sessionId),
-  );
-  if (handedOver?.sessionId) {
-    starts.remove(handedOver.key);
-    if (selectedId === handedOver.key) setSelectedId(handedOver.sessionId);
-  }
+  // The session whose prompt bar is open. Another session shows its bar closed.
+  const [promptsFor, setPromptsFor] = useState<string | null>(null);
   // A start leaves when the sessions list holds its session, so the session never shows twice.
   const shownStarts = useMemo(
     () =>
@@ -175,11 +170,23 @@ export function App() {
       ),
     [starts.list, sessions],
   );
-  // The session whose prompt bar is open. Another session shows its bar closed.
-  const [promptsFor, setPromptsFor] = useState<string | null>(null);
-  const selectedStart = shownStarts.find((start) => start.key === selectedId) ?? null;
+  // Only the visible start waits for the sunglasses. The sidebar can show the real session now.
+  const selectedStart = starts.list.find((start) => start.key === selectedId);
+  const ready = selectedStart?.sessionId
+    ? sessions.find((session) => session.id === selectedStart.sessionId)
+    : null;
+  const readyId = ready?.id ?? null;
+  const selection = readyId ?? selectedId;
+  const finishing = ready && isLive(ready) && view === 'session' && tab === 'terminal';
+  const handedOver = starts.list.find(
+    (start) => !shownStarts.includes(start) && (start !== selectedStart || !finishing),
+  );
+  if (handedOver) {
+    starts.remove(handedOver.key);
+    if (selectedStart === handedOver) setSelectedId(handedOver.sessionId);
+  }
   const selected = selectedStart
-    ? null
+    ? (ready ?? null)
     : (sessions.find((session) => session.id === selectedId) ??
       sessions.find((session) => session.id === rows[0]) ??
       null);
@@ -194,6 +201,7 @@ export function App() {
         .length
     : 0;
   const runningBelow = selected ? liveBelow(sessions, selected.id) : 0;
+  const currentId = selected?.id ?? null;
 
   const {
     reader,
@@ -206,7 +214,7 @@ export function App() {
     leaveSettings,
   } = useNavigation({
     view,
-    sessionId: selected?.id ?? null,
+    sessionId: currentId,
     projectId: view === 'project' ? projectId : null,
     tab,
     visibleTab: shownTabOf(tab, Boolean(selected?.review)),
@@ -225,12 +233,11 @@ export function App() {
     setView('project');
   };
   useEffect(() => {
-    if (selectedId && !isStartKey(selectedId)) localStorage.setItem(LAST_SESSION, selectedId);
-  }, [selectedId]);
+    if (selection && !isStartKey(selection)) localStorage.setItem(LAST_SESSION, selection);
+  }, [selection]);
 
-  const openId = selected?.id ?? null;
   // The main process shows no notification about this session while the window has the focus.
-  const shownId = view === 'session' ? openId : null;
+  const shownId = view === 'session' && !selectedStart ? currentId : null;
   useEffect(() => bridge().alerts.setShownSession(shownId), [shownId]);
   // A clicked notification opens its entry once: the owner who leaves the Git tab or the
   // session and comes back sees the tab as they left it.
@@ -238,7 +245,7 @@ export function App() {
   const switchTarget = useSessionSwitcher({
     active: order,
     // The project view shows no session, so Ctrl+Tab can open the one that was open before.
-    current: view === 'project' ? null : openId,
+    current: view === 'project' ? null : currentId,
     enabled: () => !dialogOrInboxOpen(),
     onOpen: select,
   });
@@ -269,13 +276,13 @@ export function App() {
           source,
           noticeId,
           nonce: Date.now(),
-          fromSession: selectedId,
+          fromSession: selection,
           fromView: view,
           fromTab: tab,
         });
       });
     },
-    [selectedId, view, tab, captureOrigin],
+    [selection, view, tab, captureOrigin],
   );
   useEffect(() => {
     const off = bridge().alerts.onOpen(openNotice);
@@ -286,7 +293,7 @@ export function App() {
   }, [openNotice]);
   if (
     pendingNotice &&
-    (pendingNotice.fromSession !== selectedId ||
+    ((pendingNotice.fromSession !== selectedId && pendingNotice.fromSession !== selection) ||
       pendingNotice.fromView !== view ||
       pendingNotice.fromTab !== tab)
   ) {
@@ -329,6 +336,16 @@ export function App() {
     setOpenedNotice(null);
 
   const zones = useZoneRegistry();
+  // Finishing a launch must not interrupt someone already navigating the sidebar.
+  const [keepSidebarFor, setKeepSidebarFor] = useState<string | null>(null);
+  if (keepSidebarFor && (shownId !== keepSidebarFor || tab !== 'terminal')) setKeepSidebarFor(null);
+  const finishStart = useCallback(
+    (sessionId: string) => {
+      if (zones.zoneOf(document.activeElement)?.kind === 'sessions') setKeepSidebarFor(sessionId);
+      setSelectedId(sessionId);
+    },
+    [zones],
+  );
   // A terminal zone in a hidden tab gets the focus once its tab shows.
   const pendingZone = useRef<Zone | null>(null);
   useEffect(() => {
@@ -427,7 +444,10 @@ export function App() {
         event.stopPropagation();
         if (view !== 'session' || !selected) return;
         // The overlay shows on the agent terminal.
-        if (talk({ kind: 'keydown', repeat: event.repeat }, selected.id)) setTab('terminal');
+        if (talk({ kind: 'keydown', repeat: event.repeat }, selected.id)) {
+          if (readyId) setSelectedId(readyId);
+          setTab('terminal');
+        }
         return;
       }
       const action = appShortcut(input, shortcutMap);
@@ -461,12 +481,22 @@ export function App() {
         setTab(previous.tab);
         return;
       }
+      const target = event.target instanceof Element ? event.target : null;
+      const key = action ? null : focusKey(input, shortcutMap);
+      const letter = key && 'letter' in key ? key.letter : null;
+      if (readyId && (action === 'tab1' || letter === 'letterTerminal')) {
+        event.preventDefault();
+        event.stopPropagation();
+        setSelectedId(readyId);
+        return;
+      }
+      const rowAction = letter && target?.getAttribute('aria-current') === 'true';
+      // Session shortcuts need the header and its actions mounted before this event returns.
+      if (readyId && (action || rowAction)) flushSync(() => setSelectedId(readyId));
       const header = sessionActions.current;
       if (!action) {
-        const target = event.target instanceof Element ? event.target : null;
         // The open More menu takes its own keys, its letters included.
         if (!target || target.closest('[role="menu"]')) return;
-        const key = focusKey(input, shortcutMap);
         if (!key) return;
         if ('move' in key) {
           if (!key.plain && !input.inTerminal && selectionAt(target)) return;
@@ -501,7 +531,7 @@ export function App() {
         setView('settings');
       } else if (action === 'prevSession' || action === 'nextSession') {
         const step = action === 'nextSession' ? 1 : -1;
-        const next = stepSession(order, selected?.id ?? null, step);
+        const next = stepSession(order, currentId, step);
         if (next) select(next);
       }
       // The other actions act on the session view, which Settings hides.
@@ -558,7 +588,10 @@ export function App() {
         }
         return;
       }
-      if (view === 'session' && goToZone(agentZone)) event.preventDefault();
+      if (readyId) {
+        setSelectedId(readyId);
+        event.preventDefault();
+      } else if (view === 'session' && goToZone(agentZone)) event.preventDefault();
     };
     // The capture phase runs before the terminal sees the key.
     window.addEventListener('keydown', onKeyDown, true);
@@ -576,6 +609,8 @@ export function App() {
     sessions,
     select,
     order,
+    currentId,
+    readyId,
     selected,
     openShell,
     shortcutMap,
@@ -630,7 +665,16 @@ export function App() {
   const content = (
     <FocusZonesProvider value={zones}>
       <SpeechContext value={speech}>
-        <div className={styles.app}>
+        <div
+          className={styles.app}
+          onFocusCapture={
+            keepSidebarFor
+              ? (event) => {
+                  if (zones.zoneOf(event.target)?.kind !== 'sessions') setKeepSidebarFor(null);
+                }
+              : undefined
+          }
+        >
           <TitleBar />
           {missing && (
             <div role="status" className={styles.connection}>
@@ -657,7 +701,7 @@ export function App() {
             <Sidebar
               grouped={grouped}
               starts={shownStarts}
-              selectedId={view === 'project' ? null : (selectedStart?.key ?? selected?.id ?? null)}
+              selectedId={view === 'project' ? null : (currentId ?? selectedStart?.key ?? null)}
               switchTargetId={switchTarget}
               onSelect={select}
               selectedProjectId={view === 'project' ? projectId : null}
@@ -694,6 +738,9 @@ export function App() {
               <StartingView
                 key={selectedStart.key}
                 start={selectedStart}
+                animationsEnabled={config.data?.sessionLoadingAnimations === true}
+                readyId={readyId}
+                onOpen={finishStart}
                 onRetry={() => starts.retry(selectedStart.key)}
                 onDismiss={() => starts.remove(selectedStart.key)}
               />
@@ -701,6 +748,7 @@ export function App() {
               <SessionView
                 key={selected.id}
                 session={selected}
+                autoFocusAgent={keepSidebarFor !== selected.id}
                 childCount={childCount}
                 runningBelow={runningBelow}
                 tab={tab}
