@@ -2645,12 +2645,10 @@ describe('daemon over its socket', () => {
     },
   );
 
-  it.each(['agent', 'shell', 'shell without a marker'])(
-    'frees a detached server port from the %s and keeps another session in the same folder running',
-    async (source) => {
-      writeFileSync(
-        join(repo, 'server.cjs'),
-        `
+  function writeServerLauncher(unmarked: boolean) {
+    writeFileSync(
+      join(repo, 'server.cjs'),
+      `
       process.on('SIGHUP', () => {});
       process.on('SIGTERM', () => {});
       setTimeout(() => process.exit(), 30000);
@@ -2659,31 +2657,77 @@ describe('daemon over its socket', () => {
         require('node:fs').writeFileSync(process.argv[2], String(server.address().port));
       });
     `,
-      );
-      writeFileSync(
-        join(repo, 'launch.cjs'),
-        `
+    );
+    writeFileSync(
+      join(repo, 'launch.cjs'),
+      `
       const child = require('node:child_process').spawn(process.execPath, ['server.cjs', process.argv[2]], {
-        detached: true, stdio: 'ignore', env: ${source === 'shell without a marker' ? '{}' : 'process.env'},
+        detached: true, stdio: 'ignore', env: ${unmarked ? '{}' : 'process.env'},
       });
       child.unref();
     `,
-      );
-      async function launch(id: string, name: string, agent = false) {
-        if (!agent) {
-          const shell = await daemon.sessions.openShell(id);
-          daemon.host.write(shell.id, `node launch.cjs ${name} && echo launched > ${name}.done\r`);
-        }
-        await waitFor(
-          () => (agent || existsSync(join(repo, name + '.done'))) && existsSync(join(repo, name)),
-        );
-        const file = join(repo, name);
-        await waitFor(() => readFileSync(file, 'utf8').trim() !== '');
-        return Number(readFileSync(file, 'utf8'));
+    );
+  }
+
+  async function launchServer(id: string, name: string, agent = false) {
+    if (!agent) {
+      const shell = await daemon.sessions.openShell(id);
+      daemon.host.write(shell.id, `node launch.cjs ${name} && echo launched > ${name}.done\r`);
+    }
+    await waitFor(
+      () => (agent || existsSync(join(repo, name + '.done'))) && existsSync(join(repo, name)),
+    );
+    const file = join(repo, name);
+    await waitFor(() => readFileSync(file, 'utf8').trim() !== '');
+    return Number(readFileSync(file, 'utf8'));
+  }
+
+  async function expectPortFree(port: number) {
+    const probe = createServer();
+    await new Promise<void>((resolve, reject) => {
+      probe.once('error', reject);
+      probe.listen(port, '127.0.0.1', () => probe.close(() => resolve()));
+    });
+  }
+
+  it.each(['normal', 'failed initial scan', 'failed cleanup scan'])(
+    'frees a detached server port before daemon restart (%s)',
+    async (scanResult) => {
+      writeServerLauncher(true);
+      const { session } = await startSession();
+      const port = await launchServer(session.id, 'own');
+      const track = sessionPrograms.trackSessionPrograms;
+      const scan = vi.spyOn(sessionPrograms, 'trackSessionPrograms');
+      if (scanResult === 'failed initial scan')
+        scan.mockRejectedValueOnce(new Error('scan failed'));
+      if (scanResult === 'failed cleanup scan') {
+        scan.mockImplementationOnce(async (...args) => {
+          await track(...args);
+          return async () => {
+            throw new Error('scan failed');
+          };
+        });
       }
+      try {
+        client.close();
+        await daemon.stop();
+        await expectPortFree(port);
+      } finally {
+        scan.mockRestore();
+      }
+      await startDaemon();
+      await waitFor(() => daemon.sessions.agentRunning(session.id));
+      expect(daemon.sessions.get(session.id).state).not.toBe('ended');
+    },
+  );
+
+  it.each(['agent', 'shell', 'shell without a marker'])(
+    'frees a detached server port from the %s and keeps another session in the same folder running',
+    async (source) => {
+      writeServerLauncher(source === 'shell without a marker');
       const second = await startSession();
       try {
-        const other = await launch(second.session.id, 'other');
+        const other = await launchServer(second.session.id, 'other');
         if (source === 'agent') {
           await setConfig({
             agents: {
@@ -2692,13 +2736,9 @@ describe('daemon over its socket', () => {
           });
         }
         const first = await startSession();
-        const own = await launch(first.session.id, 'own', source === 'agent');
+        const own = await launchServer(first.session.id, 'own', source === 'agent');
         await client.request('sessions.stop', { sessionId: first.session.id });
-        const probe = createServer();
-        await new Promise<void>((resolve, reject) => {
-          probe.once('error', reject);
-          probe.listen(own, '127.0.0.1', () => probe.close(() => resolve()));
-        });
+        await expectPortFree(own);
         await new Promise<void>((resolve, reject) => {
           const socket = connect(other, '127.0.0.1', () => {
             socket.destroy();
@@ -2743,11 +2783,7 @@ describe('daemon over its socket', () => {
       const pid = Number(readFileSync(join(repo, 'spawned'), 'utf8'));
       expect(pid).toBeGreaterThan(1);
       await expectStopped(pid);
-      const probe = createServer();
-      await new Promise<void>((resolve, reject) => {
-        probe.once('error', reject);
-        probe.listen(port, '127.0.0.1', () => probe.close(() => resolve()));
-      });
+      await expectPortFree(port);
     },
   );
 

@@ -662,9 +662,46 @@ export class SessionService {
   /** After beginStop, wait for accepted stops before closing the terminals and the store. */
   async settleStops(): Promise<void> {
     await Promise.allSettled(this.stops);
-    if (this.stopping) {
-      for (const family of this.remainingPrograms.values()) family.close();
+  }
+
+  /** After beginStop, stop the programs but leave live sessions eligible to resume. */
+  async shutdownTerminals(): Promise<void> {
+    await this.settleStops();
+    const remaining = [...this.remainingPrograms];
+    const scans = await Promise.allSettled(
+      remaining.map(async ([id, family]) =>
+        this.trackPrograms(id, family, this.store.terminalsOf(id)),
+      ),
+    );
+    try {
+      await this.host.killAll();
+      await Promise.all(
+        remaining.map(async ([id, family], index) => {
+          const scan = scans[index]!;
+          const retry = async () => {
+            const stop = await trackSessionPrograms(id, [], family);
+            await stop();
+          };
+          try {
+            if (scan.status === 'fulfilled') await scan.value().catch(retry);
+            else await retry();
+          } catch (error) {
+            process.stderr.write(
+              `could not stop programs for ${id}: ${(error as Error).message}\n`,
+            );
+          }
+        }),
+      );
+    } finally {
+      for (const [, family] of remaining) family.close();
     }
+  }
+
+  private trackPrograms(id: string, family: ProcessFamily, terminals: TerminalRecord[]) {
+    const shells = terminals
+      .map(({ id }) => this.host.shellIdentity(id))
+      .filter((shell) => shell !== null);
+    return trackSessionPrograms(id, shells, family);
   }
 
   private family(sessionId: string): ProcessFamily {
@@ -688,10 +725,7 @@ export class SessionService {
     const scanned = Promise.withResolvers<StopScan>();
     this.closing.set(sessionId, scanned.promise);
     try {
-      const shells = terminals
-        .map(({ id }) => this.host.shellIdentity(id))
-        .filter((shell) => shell !== null);
-      const stopPrograms = await trackSessionPrograms(sessionId, shells, programs);
+      const stopPrograms = await this.trackPrograms(sessionId, programs, terminals);
       session = this.get(sessionId);
       if (eligible && !eligible(session)) {
         scanned.resolve('skipped');

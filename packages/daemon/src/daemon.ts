@@ -485,8 +485,7 @@ export class Daemon {
         // A reopen that runs on would start a terminal after killAll.
         await this.resuming;
         await polling;
-        await this.sessions.settleStops();
-        await this.host.killAll();
+        await this.sessions.shutdownTerminals();
         await this.server.close();
         await this.projects.stop();
         this.store.db.close();
