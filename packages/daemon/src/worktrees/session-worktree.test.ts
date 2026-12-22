@@ -20,6 +20,7 @@ import * as gitCommands from '../git/git.ts';
 import { prepareIgnoredFiles } from './copy-ignored-files.ts';
 import { worktreeMaker } from './git-worktrees.ts';
 import { MARKER_FILE } from './hooks.ts';
+import { removeUnusedWorktree } from './remove-unused.ts';
 import {
   captureCheckout,
   createSessionWorktree,
@@ -1068,6 +1069,52 @@ describe('rollBackSessionWorktree', () => {
     });
     expect(readFileSync(file, 'utf8')).toBe('work in progress\n');
     expect(repo.git(checkout.path, 'branch', '--show-current')).toBe(checkout.branch);
+  });
+
+  it.each(['rollback', 'cancellation'])(
+    'keeps ignored files saved after the last public scan during %s',
+    async (stage) => {
+      const repo = testRepo();
+      commit(repo, { '.gitignore': '.env\n' });
+      const { checkout, created: createdWorktree } = await create(repo);
+      const file = join(checkout.path, '.env');
+      const { ignoredFiles } = gitCommands;
+      const spy = vi.spyOn(gitCommands, 'ignoredFiles').mockImplementation(async (dir) => {
+        const result = await ignoredFiles(dir);
+        if (dir === checkout.path) writeFileSync(file, 'LOCAL=1\n');
+        return result;
+      });
+      try {
+        if (stage === 'rollback') await rollBackSessionWorktree(repo.dir, checkout);
+        else await removeUnusedWorktree(createdWorktree, false, checkout.unchanged);
+        expect(readFileSync(file, 'utf8')).toBe('LOCAL=1\n');
+        expect(repo.git(checkout.path, 'branch', '--show-current')).toBe(checkout.branch);
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
+
+  it('leaves a late save at the original path untouched when Git removes the checkout', async () => {
+    const repo = testRepo();
+    commit(repo, { '.gitignore': '.env\n' });
+    const { checkout } = await create(repo);
+    const file = join(checkout.path, '.env');
+    const { tryGit } = gitCommands;
+    const spy = vi.spyOn(gitCommands, 'tryGit').mockImplementation(async (dir, args, env) => {
+      if (args[0] === 'worktree' && args[1] === 'remove') {
+        mkdirSync(checkout.path, { recursive: true });
+        writeFileSync(file, 'LOCAL=1\n');
+      }
+      return tryGit(dir, args, env);
+    });
+    try {
+      await rollBackSessionWorktree(repo.dir, checkout);
+      expect(readFileSync(file, 'utf8')).toBe('LOCAL=1\n');
+      expect(existsSync(checkout.gitDir!)).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('keeps a completed checkout and branch if Git cannot list ignored files', async () => {

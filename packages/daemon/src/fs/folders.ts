@@ -1,5 +1,14 @@
-import { readlinkSync, realpathSync } from 'node:fs';
+import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
+
+export function folderIdentity(path: string): string | null {
+  try {
+    const stat = lstatSync(path, { bigint: true });
+    return stat.isDirectory() ? `${stat.dev}:${stat.ino}:${stat.birthtimeNs}` : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * The path with every symlink resolved, so that two names of one folder compare equal.

@@ -266,7 +266,7 @@ function gitLayout(folder: string) {
   }
 }
 
-function siblingIdentity(cwd: string): string | null {
+function siblingIdentity(cwd: string) {
   const layout = gitLayout(cwd);
   if (!layout) return null;
   const roots = layout.filter((entry) => entry.fileChangedAt !== null).map((entry) => entry.root);
@@ -507,7 +507,7 @@ export class SessionService {
         if (parentId) this.requireUnarchivedParent(parentId);
         const placed = await this.placeSession(id, folder, repo, agent, params, internal);
         let claim: StartingSibling['claim'];
-        let identity: string | null = null;
+        let identity: ReturnType<typeof siblingIdentity> = null;
         const checks = placed.checkout ? [placed.checkout.unchanged] : [];
         if (originalFolder && !placed.createdWorktree) checks.push(originalFolder);
         const unchanged = () => checks.every((check) => check());
@@ -607,7 +607,7 @@ export class SessionService {
           if (this.registrations.has(id)) this.saveRegistrations(id);
           if (siblingOf) {
             this.store.setValue(pendingLaunchKey(id), '1');
-            this.store.setValue(siblingCheckoutKey(id), identity);
+            this.store.setValue(siblingCheckoutKey(id), identity && JSON.stringify(identity));
           } else if (placed.createdWorktree)
             this.store.setValue(pendingTrustKey(id), trustIdentity(placed.createdWorktree, id));
           return this.insertNewSession(
@@ -682,9 +682,7 @@ export class SessionService {
         return (
           sibling.unchanged() &&
           this.store.projectOfSession(record.id) === projectId &&
-          sibling.worktrees.every(({ path, marked }) =>
-            this.liveHolders(path, marked).every((holder) => holder.id === record.id),
-          )
+          this.noOtherHolders(sibling, record.id)
         );
       };
       const cancelled = async () => {
@@ -1336,14 +1334,24 @@ export class SessionService {
   private async reopenNow(sessionId: string, interrupted?: string): Promise<Session> {
     const session = this.get(sessionId);
     const cancelled = this.store.value(pendingLaunchKey(sessionId)) === 'cancelled';
+    const saved = cancelled && this.store.value(siblingCheckoutKey(sessionId));
+    const original = cancelled && siblingIdentity(session.cwd);
+    const sibling: StartingSibling | undefined = original
+      ? {
+          createdWorktree: null,
+          worktrees: original.checkouts.map(({ root, owner }) => ({ path: root, marked: owner })),
+          unchanged: () => !!saved && JSON.stringify(siblingIdentity(session.cwd)) === saved,
+          claim: undefined,
+        }
+      : undefined;
     const verifyCheckout = () => {
-      if (!cancelled) return;
-      const saved = this.store.value(siblingCheckoutKey(sessionId));
-      if (!saved || siblingIdentity(session.cwd) !== saved)
+      if (cancelled && !sibling?.unchanged())
         throw new RpcError(
           'Cannot verify the original checkout of the cancelled session.',
           'worktree_in_use',
         );
+      if (sibling && !this.noOtherHolders(sibling, sessionId))
+        throw new RpcError('Another session is using the checkout.', 'worktree_in_use');
     };
     verifyCheckout();
     const agentConfig = this.agentConfig(session.agent);
@@ -1387,7 +1395,10 @@ export class SessionService {
           this.host.kill(agentTerminal.id);
           await this.host.waitForExit(agentTerminal.id, TERMINAL_EXIT_MS);
         }
+        if (sibling?.worktrees.length && !(await this.noOtherProcesses(sibling)))
+          throw new RpcError('Cannot confirm the worktree is free.', 'worktree_in_use');
         verifyCheckout();
+        if (this.stopping) throw new RpcError('sessionhub is stopping', 'unavailable');
         if (agentTerminal) this.store.deleteTerminal(agentTerminal.id);
         this.store.updateSession(sessionId, {
           outside: false,
@@ -1402,22 +1413,27 @@ export class SessionService {
       } finally {
         this.reopening.delete(sessionId);
       }
-      await this.startAgentTerminal(
-        this.get(sessionId),
-        this.launchCommand(
-          sessionId,
-          resume,
-          model !== null && template !== undefined ? modelArgs(template) : '',
-        ),
-        {
-          ...(model !== null ? { SESSIONHUB_MODEL: model } : {}),
-          ...(codex && session.configDir ? { CODEX_HOME: session.configDir } : {}),
-        },
-        () => {
-          verifyCheckout();
-          return this.mayLaunch(sessionId);
-        },
-      );
+      if (sibling) this.startingSiblings.set(sessionId, sibling);
+      try {
+        await this.startAgentTerminal(
+          this.get(sessionId),
+          this.launchCommand(
+            sessionId,
+            resume,
+            model !== null && template !== undefined ? modelArgs(template) : '',
+          ),
+          {
+            ...(model !== null ? { SESSIONHUB_MODEL: model } : {}),
+            ...(codex && session.configDir ? { CODEX_HOME: session.configDir } : {}),
+          },
+          () => {
+            verifyCheckout();
+            return this.mayLaunch(sessionId);
+          },
+        );
+      } finally {
+        if (sibling) this.startingSiblings.delete(sessionId);
+      }
     }
     for (const terminal of terminals) {
       if (terminal.kind === 'shell' && !this.host.isAlive(terminal.id)) this.spawnShell(terminal);
@@ -2444,6 +2460,12 @@ export class SessionService {
     return worktrees;
   }
 
+  private noOtherHolders(sibling: StartingSibling, sessionId: string): boolean {
+    return sibling.worktrees.every(({ path, marked }) =>
+      this.liveHolders(path, marked).every((holder) => holder.id === sessionId),
+    );
+  }
+
   private async noOtherProcesses(sibling: StartingSibling, shellPid?: number): Promise<boolean> {
     const folders = await this.processFolders(shellPid).catch(() => null);
     return (
@@ -2731,6 +2753,12 @@ export class SessionService {
     let launched: boolean;
     try {
       launched = await this.launchInShell(record, launch, extraEnv, mayStart, trust);
+      if (
+        !launched &&
+        !this.stopping &&
+        this.store.value(pendingLaunchKey(session.id)) === 'cancelled'
+      )
+        throw new RpcError('Cannot confirm the worktree is free.', 'worktree_in_use');
     } catch (error) {
       if (this.host.isAlive(record.id)) {
         this.host.kill(record.id);

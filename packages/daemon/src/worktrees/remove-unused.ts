@@ -1,16 +1,17 @@
 import { existsSync } from 'node:fs';
-import { readdir } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { lstat, mkdtemp, readdir, rmdir } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
 import type { CreatedWorktree } from '@sessionhub/protocol';
 import { ignoredFiles, tryGit, withoutRepoFilters } from '../git/git.ts';
 import { SESSION_BRANCH_PREFIX } from './session-worktree-names.ts';
-import { isWithin, realPathOrSame } from '../fs/folders.ts';
+import { folderIdentity, isWithin, pathFromGit, realPathOrSame } from '../fs/folders.ts';
+import { MARKER_FILE, readMarker } from './hooks.ts';
 
 /**
  * Removes the worktree and branch only at the base commit on the original branch, with
  * no upstream, local edits, checked-out submodules or other sessions using it. Supply the
  * identity check for a cancelled launch to retain the branch and any ignored files.
- * Never forces removal. 'kept' means nothing changed. It returns 'branch-kept'
+ * Never forces removal. 'kept' retains the checkout. It returns 'branch-kept'
  * when git removed the folder but not the branch, and 'holds-worktree', with nothing
  * changed, when the folder contains another checkout.
  */
@@ -35,19 +36,67 @@ export async function removeUnusedWorktree(
   const nested = await holdsWorktree(created.path, env);
   if (nested === null) return 'kept';
   if (nested) return 'holds-worktree';
-  if (unchanged && (!(await hasNoIgnoredFiles(created.path)) || !unchanged())) return 'kept';
-  if ((await tryGit(gitDir, ['worktree', 'remove', created.path], env)) === null) return 'kept';
   // Git can check the tip at deletion, but a new checkout or same-tip replacement can race rollback.
-  if (unchanged) return 'branch-kept';
+  if (unchanged)
+    return (await removeCancelledWorktree(gitDir, created, env, unchanged))
+      ? 'branch-kept'
+      : 'kept';
+  if ((await tryGit(gitDir, ['worktree', 'remove', created.path], env)) === null) return 'kept';
   return (await deleteBranchAt(gitDir, created.branch, created.baseCommit, env))
     ? 'removed'
     : 'branch-kept';
 }
 
-/** Git removes ignored files even without force. A failed listing cannot confirm their absence. */
-export async function hasNoIgnoredFiles(path: string): Promise<boolean> {
-  const files = await ignoredFiles(path).catch(() => null);
-  return files?.length === 0;
+/** Git removes ignored files even without force. Only remove from a private path. */
+export async function removeCancelledWorktree(
+  repo: string,
+  { path, branch, baseCommit }: Pick<CreatedWorktree, 'path' | 'branch' | 'baseCommit'>,
+  env: NodeJS.ProcessEnv,
+  unchanged: () => boolean,
+): Promise<boolean> {
+  const stage = await mkdtemp(join(dirname(path), '.sessionhub-')).catch(() => null);
+  if (!stage) return false;
+  const moved = join(stage, 'checkout');
+  try {
+    const dir = await tryGit(path, ['rev-parse', '--absolute-git-dir'], env);
+    if (!dir || (await ignoredFiles(path)).length) return false;
+    const privateDir = pathFromGit(dir);
+    const marker = join(privateDir, MARKER_FILE);
+    const owner = readMarker(marker);
+    const original = folderIdentity(path);
+    const registration = folderIdentity(privateDir);
+    if (
+      !original ||
+      !registration ||
+      !unchanged() ||
+      (await tryGit(repo, ['worktree', 'move', path, moved], env)) === null
+    )
+      return false;
+    if (
+      folderIdentity(moved) !== original ||
+      (await tryGit(moved, ['rev-parse', '--absolute-git-dir', 'HEAD'], env)) !==
+        `${dir}\n${baseCommit}` ||
+      (await tryGit(moved, ['symbolic-ref', '-q', 'HEAD'], env)) !== `refs/heads/${branch}` ||
+      (await tryGit(moved, ['ls-files', '--others', '-z'], env)) !== '' ||
+      folderIdentity(moved) !== original ||
+      folderIdentity(privateDir) !== registration ||
+      readMarker(marker) !== owner
+    )
+      return false;
+    return (await tryGit(repo, ['worktree', 'remove', moved], env)) !== null;
+  } catch {
+    return false;
+  } finally {
+    if (existsSync(moved)) {
+      const free = await lstat(path).then(
+        () => false,
+        (err: NodeJS.ErrnoException) => err.code === 'ENOENT',
+      );
+      if (free) await tryGit(repo, ['worktree', 'move', moved, path], env);
+      if (existsSync(moved)) process.stderr.write(`Kept cancelled worktree at ${moved}\n`);
+    }
+    await rmdir(stage).catch(() => {});
+  }
 }
 
 /**

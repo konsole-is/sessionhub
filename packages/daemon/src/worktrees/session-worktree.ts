@@ -23,9 +23,9 @@ import { readRegularFile } from '../fs/regular-file.ts';
 import { defaultBranch, fetchFromOrigin, git, tryGit, withoutRepoFilters } from '../git/git.ts';
 import { prepareIgnoredFiles, type IgnoredFileSelection } from './copy-ignored-files.ts';
 import { MARKER_FILE, markerOwnerPath, readMarker } from './hooks.ts';
-import { hasNoIgnoredFiles, holdsWorktree } from './remove-unused.ts';
+import { holdsWorktree, removeCancelledWorktree } from './remove-unused.ts';
 import { SESSION_BRANCH_PREFIX, shortId } from './session-worktree-names.ts';
-import { isBelow, pathFromGit, realPath } from '../fs/folders.ts';
+import { folderIdentity, isBelow, pathFromGit, realPath } from '../fs/folders.ts';
 
 /** How long the fetch of the default branch may take before the base falls back. */
 export const FETCH_TIMEOUT_MS = 10_000;
@@ -330,7 +330,7 @@ export async function recoverRegistration(
   canRollBack: NonNullable<SessionWorktreeOptions['canRollBack']>,
 ): Promise<void> {
   const { mainCheckout, branch, path, baseCommit, sessionId } = registration;
-  if (!occupied(path) || !(await canRollBack(path))) return;
+  if (!occupied(path)) return;
   const ref = `refs/heads/${branch}`;
   const last = await tryGit(mainCheckout, ['reflog', 'show', '-1', '--format=%H %gs', ref]);
   if (last !== `${baseCommit} ${registrationReason(sessionId)}`) return;
@@ -342,6 +342,11 @@ export async function recoverRegistration(
     '--git-common-dir',
   ]);
   if (!common || dirname(checkout.gitDir) !== join(pathFromGit(common), 'worktrees')) return;
+  if (!(await canRollBack(path))) {
+    if (checkout.unchanged() && ownsRegistrationLock(checkout.gitDir, sessionId))
+      await git(mainCheckout, ['worktree', 'unlock', path]);
+    return;
+  }
   if (
     occupied(join(checkout.gitDir, 'locked')) &&
     !(await unlockRegistration(registration, checkout))
@@ -635,9 +640,10 @@ export async function rollBackSessionWorktree(
   // git status in the worktree runs the filters that its own configuration turns on.
   const env = await withoutRepoFilters(made.path).catch(() => null);
   const marker = join(gitDir, MARKER_FILE);
+  const owner = readMarker(marker);
+  const sameOwner = () => unchanged() && readMarker(marker) === owner;
   let index: string | null = null;
   const mayRemove = async () => {
-    const owner = readMarker(marker);
     if (made.sessionId && owner !== null && owner !== made.sessionId) return false;
     if (
       (await tryGit(made.path, ['rev-parse', '--verify', 'HEAD'], env ?? undefined)) !==
@@ -646,7 +652,6 @@ export async function rollBackSessionWorktree(
       return false;
     if (canRollBack && !(await canRollBack(made.path))) return false;
     if (!unchanged() || (await holdsWorktree(made.path, env ?? undefined)) !== false) return false;
-    if (made.folderExisted === undefined && !(await hasNoIgnoredFiles(made.path))) return false;
     if (made.folderExisted === false) index = indexStamp(gitDir);
     if (index !== null) {
       if (!env || !made.sessionId || owner !== made.sessionId || !onlyGitFile(made.path))
@@ -663,7 +668,7 @@ export async function rollBackSessionWorktree(
       ];
       if ((await tryGit(made.path, diff, env)) !== '') return false;
     }
-    return unchanged() && readMarker(marker) === owner;
+    return sameOwner();
   };
   if (made.folderExisted !== undefined) {
     if (made.folderExisted) return;
@@ -675,7 +680,11 @@ export async function rollBackSessionWorktree(
     if (!common || dirname(gitDir) !== join(pathFromGit(common), 'worktrees')) return;
   } else if (!env) return;
   if (!(await mayRemove().catch(() => false))) return;
-  if (made.folderExisted === false && !removeUnpopulatedCheckout(made.path, gitDir, index)) return;
+  if (made.folderExisted === undefined && env) {
+    await removeCancelledWorktree(mainCheckout, made, env, sameOwner);
+    return;
+  }
+  if (!removeUnpopulatedCheckout(made.path, gitDir, index)) return;
   await tryGit(mainCheckout, ['worktree', 'remove', made.path], env ?? undefined);
 }
 
@@ -751,16 +760,7 @@ export function captureLinkedCheckout(path: string) {
   };
 }
 
-function folderIdentity(path: string): string | null {
-  try {
-    const stat = lstatSync(path, { bigint: true });
-    return stat.isDirectory() ? `${stat.dev}:${stat.ino}:${stat.birthtimeNs}` : null;
-  } catch {
-    return null;
-  }
-}
-
-export function siblingCheckoutIdentity(cwd: string, roots: string[]): string | null {
+export function siblingCheckoutIdentity(cwd: string, roots: string[]) {
   const folder = folderIdentity(cwd);
   if (!folder) return null;
   const checkouts = [];
@@ -773,7 +773,7 @@ export function siblingCheckoutIdentity(cwd: string, roots: string[]): string | 
     const owner = readMarker(join(checkout.gitDir, MARKER_FILE));
     checkouts.push({ root, worktree, privateDir, ...checkout, owner });
   }
-  return JSON.stringify({ folder, checkouts });
+  return { folder, checkouts };
 }
 
 /** The check fails for a missing or replaced folder, even when Git reuses its name. */
