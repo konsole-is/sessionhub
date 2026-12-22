@@ -1,7 +1,7 @@
 import { cpSync, lstatSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { git, ignoredFiles, ignoredIn } from '../git/git.ts';
-import { isWithin, realPath } from '../fs/folders.ts';
+import { isWithin, pathFromGit, realPath } from '../fs/folders.ts';
 
 /** Splits a git pattern into its folder segments, without a leading or a trailing "/". */
 function segments(pattern: string): string[] {
@@ -88,13 +88,43 @@ async function matching(root: string, patterns: readonly string[], paths: string
 }
 
 export interface IgnoredFileSelection {
+  hasFiles: boolean;
   copy: () => string[];
   notIgnored: string[];
 }
 
+async function ignoreInputs(root: string, paths: string[]): Promise<string[]> {
+  if (!paths.length) return [];
+  const files = new Set<string>();
+  for (const path of paths) {
+    let dir = dirname(join(root, path));
+    while (isWithin(root, dir)) {
+      const file = join(dir, '.gitignore');
+      if (files.has(file)) break;
+      files.add(file);
+      if (dir === root) break;
+      dir = dirname(dir);
+    }
+  }
+  const names = ['info/exclude', 'index', 'config', 'config.worktree'];
+  const metadata = await git(root, [
+    'rev-parse',
+    '--path-format=absolute',
+    ...names.flatMap((name) => ['--git-path', name]),
+  ]);
+  const lines = metadata.trimEnd().split('\n');
+  if (lines.length !== names.length) throw new Error('Cannot identify the destination Git files');
+  return [...files, ...lines.map((file) => pathFromGit(file))];
+}
+
+function stamp(file: string) {
+  const info = lstatSync(file, { bigint: true, throwIfNoEntry: false });
+  return info && `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
+}
+
 /**
- * Selects ignored files matching `patterns` in `from`. Await the returned check just
- * before admission, then call `copy` without yielding to get the copied relative paths.
+ * Selects ignored files matching `patterns` in `from`. For a deferred copy, await the
+ * returned check and confirm occupancy before calling `copy` for the copied paths.
  * Files Git does not ignore in `to` go in `notIgnored` and are never copied.
  * `patterns` use git's ignore syntax: they apply in list order, the last one that matches a
  * path decides, and one that starts with "!" takes a path out. A pattern without a slash
@@ -107,9 +137,10 @@ export async function prepareIgnoredFiles(
   to: string,
   patterns: readonly string[],
   unchanged: () => boolean,
+  deferred = false,
 ): Promise<() => Promise<IgnoredFileSelection>> {
   const active = patterns.filter((pattern) => !/[\r\n]/.test(pattern));
-  if (active.length === 0) return async () => ({ copy: () => [], notIgnored: [] });
+  if (active.length === 0) return async () => ({ hasFiles: false, copy: () => [], notIgnored: [] });
   const candidates = new Set<string>();
   for (const entry of await ignoredFiles(from)) {
     if (!entry.endsWith('/')) candidates.add(entry);
@@ -118,6 +149,7 @@ export async function prepareIgnoredFiles(
   }
   const target = realPath(to);
   const matched = (await matching(from, active, [...candidates])).sort();
+  const inputs = deferred ? await ignoreInputs(to, matched) : [];
   const copy = (files: string[]) => {
     if (!unchanged()) throw new Error('The worktree changed before copying ignored files');
     const copied: string[] = [];
@@ -135,9 +167,15 @@ export async function prepareIgnoredFiles(
     return copied;
   };
   return async () => {
+    const before = inputs.map(stamp);
     const ignored = new Set(await ignoredIn(to, matched));
     return {
-      copy: () => copy(matched.filter((file) => ignored.has(file))),
+      hasFiles: ignored.size > 0,
+      copy: () => {
+        if (ignored.size && inputs.some((file, i) => stamp(file) !== before[i]))
+          throw new Error('The destination ignore rules changed before copying ignored files');
+        return copy(matched.filter((file) => ignored.has(file)));
+      },
       notIgnored: matched.filter((file) => !ignored.has(file)),
     };
   };

@@ -132,6 +132,8 @@ const SETTLE_STARTS_MS = 15_000;
 /** How long one list of processes answers restart checks. Reading /proc costs milliseconds. */
 const PROCESSES_FRESH_MS = 2000;
 
+const pendingSiblingKey = (id: string) => `pendingSiblingLaunch:${id}`;
+
 /** The largest start prompt, in bytes. Linux refuses a larger variable at exec. */
 export const PROMPT_LIMIT_BYTES = 100 * 1024;
 
@@ -491,8 +493,10 @@ export class SessionService {
             await this.waitForCleanup(cwd);
             processes = siblingOf && worktrees.length ? await this.processFolders() : [];
             markers = await Promise.all(worktrees.map(sessionMarkerFile));
-            if (placed.checkDestination)
+            if (placed.checkDestination) {
               selection = await placed.checkDestination().catch(copyFailure);
+              if (selection.hasFiles) processes = processes.concat(await this.processFolders());
+            }
           } while (this.cleanupHolding(cwd));
           // A cleanup can leave the folder in use. Check holders and insert without yielding.
           const refusal = this.stopping
@@ -544,18 +548,21 @@ export class SessionService {
             );
           throw error;
         }
-        const inserted = this.insertNewSession(
-          id,
-          folder,
-          title,
-          titleBy,
-          agent,
-          usesCodex,
-          model,
-          parentId,
-          origin,
-          placed,
-        );
+        const inserted = this.store.transaction(() => {
+          if (siblingOf) this.store.setValue(pendingSiblingKey(id), '1');
+          return this.insertNewSession(
+            id,
+            folder,
+            title,
+            titleBy,
+            agent,
+            usesCodex,
+            model,
+            parentId,
+            origin,
+            placed,
+          );
+        });
         if (siblingOf) this.startingSiblings.set(id, { worktrees: admitted, unchanged, claim });
         if (params.projectId !== undefined) this.projects?.addSession(params.projectId, id);
         releasePlace();
@@ -644,9 +651,9 @@ export class SessionService {
         return await launch(await placing);
       } finally {
         releasePlace();
-        this.startingSiblings.delete(id);
         this.starts.delete(id);
         started();
+        if (this.startingSiblings.delete(id) && !this.stopping) this.endPendingSibling(id);
       }
     })();
     this.placings.add(starting);
@@ -809,6 +816,13 @@ export class SessionService {
    */
   stop(sessionId: string): Promise<void> {
     return this.inTurn(sessionId, () => this.stopNow(sessionId));
+  }
+
+  private endPendingSibling(id: string): void {
+    this.store.transaction(() => {
+      this.markStopped(id);
+      this.store.setValue(pendingSiblingKey(id), null);
+    });
   }
 
   private markStopped(sessionId: string): void {
@@ -1337,7 +1351,7 @@ export class SessionService {
   beginStop(): void {
     this.stopping = true;
     // Recovery cannot replay a sibling's initial prompt if the command never reached the shell.
-    for (const id of this.startingSiblings.keys()) this.markStopped(id);
+    for (const id of this.startingSiblings.keys()) this.endPendingSibling(id);
     this.stopSignal.abort();
     for (const { launch } of this.mcpCallers.values()) launch.remove();
     this.mcpCallers.clear();
@@ -2004,6 +2018,10 @@ export class SessionService {
     removeOldMcpLaunches(this.shellStateDir);
     const interrupted = new Map<string, string>();
     for (const session of this.store.listSessions()) {
+      if (this.store.value(pendingSiblingKey(session.id))) {
+        this.endPendingSibling(session.id);
+        continue;
+      }
       if (session.outside || session.state === 'ended' || session.state === 'archived') {
         if (session.needsReopen) this.store.updateSession(session.id, { needsReopen: false });
         continue;
@@ -2601,7 +2619,8 @@ export class SessionService {
       }
       if (launch) this.mcpCallers.set(launch.token, { record, launch });
       this.host.write(record.id, (launch?.command ?? command) + '\r');
-      this.startingSiblings.delete(record.sessionId);
+      if (this.startingSiblings.delete(record.sessionId))
+        this.store.setValue(pendingSiblingKey(record.sessionId), null);
       return true;
     }
     return false;

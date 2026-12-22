@@ -6357,6 +6357,52 @@ describe('daemon over its socket', () => {
       expect(activityOf(sibling.id)).toContain('Copied from the main checkout: .env');
     });
 
+    it('copies no ignored files when another process enters during the destination check', async () => {
+      const folders: string[] = [];
+      await restartDaemon(() => {}, { processFolders: async () => [...folders] });
+      await turnOn();
+      addIgnoredEnv(repo);
+      const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+      const prepare = worktreeFiles.prepareIgnoredFiles;
+      const spy = vi
+        .spyOn(worktreeFiles, 'prepareIgnoredFiles')
+        .mockImplementationOnce(async (...args) => {
+          const check = await prepare(...args);
+          return async () => {
+            const selection = await check();
+            folders.push(args[1]);
+            return selection;
+          };
+        });
+      try {
+        await expect(
+          daemon.sessions.create({ cwd: repo }, 'agent', { siblingOf: caller.id }),
+        ).rejects.toMatchObject({ code: 'worktree_in_use' });
+        expect(existsSync(join(folders[0]!, '.env'))).toBe(false);
+        expect(existsSync(join(folders[0]!, 'restore.go'))).toBe(true);
+        expect(daemon.store.listSessions()).toHaveLength(1);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it('copies no ignored files when ignore rules change during the final process scan', async () => {
+      let scans = 0;
+      await restartDaemon(() => {}, {
+        processFolders: async () => {
+          if (++scans === 2) writeFileSync(join(linkedCheckout(), '.gitignore'), '!.env\n');
+          return [];
+        },
+      });
+      await turnOn();
+      addIgnoredEnv(repo);
+      const owner = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+      await expect(
+        daemon.sessions.create({ cwd: repo }, 'agent', { siblingOf: owner.id }),
+      ).rejects.toMatchObject({ code: 'worktree_failed' });
+      expect(existsSync(join(linkedCheckout(), '.env'))).toBe(false);
+    });
+
     it('skips a file that stops being ignored during a sibling launch', async () => {
       await restartDaemon(() => {}, {
         processFolders: async () => {
@@ -7549,6 +7595,41 @@ describe('daemon over its socket', () => {
         expect(sibling.state).toBe('archived');
         expect(daemon.sessions.terminals(sibling.id).some((t) => t.alive)).toBe(false);
         expect(daemon.store.liveIndependentCount(caller.id)).toBe(0);
+      },
+    );
+
+    it.each(['parent', 'root'])(
+      'ends a pending %s sibling launch on crash recovery and reopens a sent one',
+      async (placement) => {
+        const parent = await daemon.sessions.create({ cwd: repo });
+        const caller = await daemon.sessions.create({ cwd: repo, parentId: parent.id });
+        const start = () =>
+          daemon.sessions.create(
+            {
+              cwd: repo,
+              prompt: 'Check the import.',
+              ...(placement === 'parent' ? { parentId: parent.id } : {}),
+            },
+            'agent',
+            { siblingOf: caller.id },
+          );
+        const sent = await start();
+        const database = join(home, 'before-command.db');
+        vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async () => {
+          daemon.store.db.prepare('VACUUM INTO ?').run(database);
+        });
+        const pending = await start();
+        await restartDaemon(() => {
+          paths = { ...paths, database };
+        });
+        await waitFor(() => !daemon.sessions.get(sent.id).needsReopen);
+        expect(daemon.sessions.terminals(sent.id).some((t) => t.alive)).toBe(true);
+        expect(daemon.sessions.get(pending.id)).toMatchObject({
+          state: 'ended',
+          needsReopen: false,
+        });
+        expect(daemon.sessions.terminals(pending.id).some((t) => t.alive)).toBe(false);
+        if (placement === 'root') expect(daemon.store.liveIndependentCount(parent.id)).toBe(1);
       },
     );
 

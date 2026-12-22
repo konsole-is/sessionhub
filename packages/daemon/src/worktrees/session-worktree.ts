@@ -139,6 +139,7 @@ export async function createSessionWorktree(
       path,
       [...settings.copyFiles, ...(preparer?.extraCopyFiles ?? [])],
       unchanged,
+      options.deferCopy,
     );
     const selection = options.deferCopy ? undefined : await checkDestination();
     signal?.throwIfAborted();
