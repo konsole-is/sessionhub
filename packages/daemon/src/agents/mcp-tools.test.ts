@@ -226,6 +226,14 @@ describe('McpTools.call', () => {
     expect(store.artifactsOf(['a'])).toHaveLength(1);
   });
 
+  it('tracks an existing issue when the agent adds its URL explicitly', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    const url = 'https://github.com/acme/app/issues/3';
+    await tools.call(caller, 'add_artifact', { kind: 'issue', title: 'Fix login', url });
+    expect(store.trackedItems()).toMatchObject([{ kind: 'issue', sessionId: 'a', url }]);
+  });
+
   it('stores the path of an artifact relative to the folder of the session', async () => {
     const { store, tools } = setup();
     store.insertSession(sessionRecord({ id: 'a', cwd: resolve('/work/widgets-api') }));
