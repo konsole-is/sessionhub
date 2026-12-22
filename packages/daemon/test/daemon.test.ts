@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -6104,6 +6105,34 @@ describe('daemon over its socket', () => {
       folders.pop();
       await expect(start()).resolves.toContain(realpathSync(linked));
     });
+
+    it.each(['occupied', 'unreadable'])(
+      'rolls back a sibling launch inside an %s enclosing checkout',
+      async (condition) => {
+        await restartDaemon(() => {}, { processFolders: async () => [] });
+        await turnOn();
+        const owner = await daemon.sessions.create({ cwd: repo });
+        const nested = join(owner.cwd, 'nested');
+        mkdirSync(nested);
+        gitRepo(nested);
+        if (condition === 'unreadable') writeFileSync(join(repo, '.git', 'config'), '[core\n');
+        const before = readdirSync(owner.cwd).sort();
+        await expect(
+          daemon.mcp.call({ sessionEnv: owner.id, parentPid: 0 }, 'spawn_sibling_session', {
+            placement: 'root',
+            cwd: nested,
+            prompt: 'Improve search',
+          }),
+        ).rejects.toMatchObject({
+          code: condition === 'occupied' ? 'worktree_in_use' : 'worktree_failed',
+        });
+        expect(readdirSync(owner.cwd).sort()).toEqual(before);
+        expect(
+          execFileSync('git', ['branch', '--list', 'session/*'], { cwd: nested, encoding: 'utf8' }),
+        ).toBe('');
+        expect(daemon.store.listSessions()).toHaveLength(1);
+      },
+    );
 
     it('refuses an in-place sibling launch when the enclosing checkout is unreadable', async () => {
       const linked = join(home, 'manual');

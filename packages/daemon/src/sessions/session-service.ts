@@ -431,45 +431,53 @@ export class SessionService {
       // Only one start can claim a linked worktree, from the holder check through the marker write.
       return this.inAdmission(linked, async () => {
         const placed = await this.placeSession(id, folder, repo, agent, params, internal);
-        const worktrees = linked ? [linked] : [];
-        if (siblingOf && repo && !placed.createdWorktree)
-          worktrees.push(...(await this.enclosingWorktrees(repo.worktree ?? repo.main)));
-        const cwd = realPathOrSame(placed.cwd);
-        let checked: { path: string; marked: string | null }[];
-        let processes: string[];
-        do {
-          await this.waitForCleanup(cwd);
-          checked = await Promise.all(
-            worktrees.map(async (path) => ({ path, marked: await sessionMarker(path) })),
-          );
-          processes = siblingOf && worktrees.length ? await this.processFolders() : [];
-        } while (this.cleanupHolding(cwd));
-        // A cleanup can leave the folder in use. Check holders and insert without yielding.
-        const refusal = this.stopping
-          ? new RpcError('sessionhub is stopping', 'unavailable')
-          : parentId && (this.archiving.has(parentId) || this.get(parentId).state === 'archived')
-            ? new RpcError('the parent session is archived', 'invalid')
-            : params.projectId !== undefined && !this.store.project(params.projectId)
-              ? new RpcError(`no project ${params.projectId}`, 'not_found')
-              : !existsSync(placed.cwd)
-                ? new RpcError(`${placed.cwd} is not a folder`, 'invalid')
-                : null;
-        const error = refusal ?? (siblingOf && this.siblingRefusal(siblingOf, params));
-        if (error) {
-          if (placed.createdWorktree)
-            await rollBackSessionWorktree(realPath(repo!.main), placed.createdWorktree);
-          throw error;
-        }
         let mark = false;
-        for (const { path, marked } of checked) {
-          const holders = this.liveHolders(path, marked);
-          if ((siblingOf || params.warnIfWorktreeInUse) && holders.length > 0)
-            throw new RpcError(
-              `${holders.map((holder) => `"${holder.title}"`).join(', ')} already works in ${path}`,
-              'worktree_in_use',
+        try {
+          const worktrees = linked ? [linked] : [];
+          if (siblingOf && repo) {
+            const destination = placed.createdWorktree?.path ?? linked ?? repo.main;
+            worktrees.push(...(await this.enclosingWorktrees(destination)));
+          }
+          const cwd = realPathOrSame(placed.cwd);
+          let checked: { path: string; marked: string | null }[];
+          let processes: string[];
+          do {
+            await this.waitForCleanup(cwd);
+            checked = await Promise.all(
+              worktrees.map(async (path) => ({ path, marked: await sessionMarker(path) })),
             );
-          if (siblingOf) this.checkSiblingWorktree(path, processes, parentId ? null : siblingOf);
-          if (path === linked && holders.length === 0) mark = true;
+            processes = siblingOf && worktrees.length ? await this.processFolders() : [];
+          } while (this.cleanupHolding(cwd));
+          // A cleanup can leave the folder in use. Check holders and insert without yielding.
+          const refusal = this.stopping
+            ? new RpcError('sessionhub is stopping', 'unavailable')
+            : parentId && (this.archiving.has(parentId) || this.get(parentId).state === 'archived')
+              ? new RpcError('the parent session is archived', 'invalid')
+              : params.projectId !== undefined && !this.store.project(params.projectId)
+                ? new RpcError(`no project ${params.projectId}`, 'not_found')
+                : !existsSync(placed.cwd)
+                  ? new RpcError(`${placed.cwd} is not a folder`, 'invalid')
+                  : null;
+          const error = refusal ?? (siblingOf && this.siblingRefusal(siblingOf, params));
+          if (error) throw error;
+          for (const { path, marked } of checked) {
+            const holders = this.liveHolders(path, marked);
+            if ((siblingOf || params.warnIfWorktreeInUse) && holders.length > 0)
+              throw new RpcError(
+                `${holders.map((holder) => `"${holder.title}"`).join(', ')} already works in ${path}`,
+                'worktree_in_use',
+              );
+            if (siblingOf)
+              this.checkSiblingWorktree(path, processes, parentId ? null : siblingOf);
+            if (path === linked && holders.length === 0) mark = true;
+          }
+        } catch (error) {
+          if (placed.createdWorktree)
+            await rollBackSessionWorktree(
+              placed.createdWorktree.mainCheckout ?? repo!.main,
+              placed.createdWorktree,
+            );
+          throw error;
         }
         const inserted = this.insertNewSession(
           id,
