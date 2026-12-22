@@ -1,6 +1,8 @@
+import xterm from '@xterm/headless';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 interface FakePty {
+  deferResize?: boolean;
   pid: number;
   killed: string[];
   output: (data: string) => void;
@@ -22,7 +24,10 @@ vi.mock('node-pty', () => ({
         (fake.exit = (exitCode) => listener({ exitCode })),
       kill: (signal: string) => fake.killed.push(signal),
       write: () => {},
+      pause: () => {},
+      resume: () => {},
       resize(cols: number, rows: number) {
+        if (fake.deferResize) return;
         this.cols = cols;
         this.rows = rows;
       },
@@ -33,6 +38,7 @@ vi.mock('node-pty', () => ({
 vi.mock('./spawn-helper.ts', () => ({ makeSpawnHelperExecutable: () => {} }));
 
 const { TerminalHost } = await import('./terminal-host.ts');
+
 const { TerminalReplays } = await import('./terminal-replays.ts');
 
 describe('TerminalHost', () => {
@@ -47,15 +53,15 @@ describe('TerminalHost', () => {
     replays.detach('agent');
   });
 
-  it('replays a fixed snapshot for two panes while more output arrives', () => {
+  it('replays a fixed snapshot for two panes while more output arrives', async () => {
     const host = new TerminalHost();
     const replays = new TerminalReplays();
     host.spawn({ id: 'agent', shell: '/bin/sh', args: [], cwd: '/', env: {} });
     const child = ptys.at(-1)!;
     const output = '星'.repeat(160_000);
     child.output(output);
-    const first = host.snapshot('agent', replays);
-    const second = host.snapshot('agent', replays);
+    const first = await host.snapshot('agent', replays);
+    const second = await host.snapshot('agent', replays);
     expect(first.buffer.length).toBeLessThan(output.length);
     expect(first.end).toBe(output.length);
     child.output('another line');
@@ -65,10 +71,35 @@ describe('TerminalHost', () => {
     expect(() => replays.read('other', second.replayId!)).toThrow();
     replays.detach('agent');
     expect(() => replays.read('agent', second.replayId!)).toThrow();
-    expect(host.snapshot('agent').buffer).toBe(output + 'another line');
+    expect((await host.snapshot('agent')).buffer).toBe(output + 'another line');
   });
 
-  it('restores full-screen mouse reporting when a client reattaches after output was trimmed', () => {
+  it('restores a full-screen prompt drawn once before many partial updates', async () => {
+    const host = new TerminalHost();
+    host.spawn({ id: 'agent', shell: '/bin/sh', args: [], cwd: '/', env: {} });
+    const child = ptys.at(-1)!;
+    child.deferResize = true;
+    host.resize('agent', 155, 57);
+    const prompt = '\x1b[?1049h\x1b[54;1H\x1b[48;5;235m› draft\x1b[0m\x1b[57;1Hshortcuts';
+    const updates = '\x1b[1;1Hworking\x1b[54;8H'.repeat(110_000);
+    child.output(prompt);
+    child.output(updates);
+    const snapshot = host.snapshot('agent');
+    child.output('!');
+    const { buffer, cols, rows, end, sizes } = await snapshot;
+    expect(sizes).toEqual([{ offset: 0, cols: 155, rows: 57 }]);
+    expect(end).toBe(prompt.length + updates.length);
+    const terminal = new xterm.Terminal({ cols, rows, allowProposedApi: true });
+    await new Promise<void>((resolve) => terminal.write(buffer + '!', resolve));
+    const screen = terminal.buffer.active;
+    expect(screen.getLine(53)?.translateToString(true)).toBe('› draft!');
+    expect(screen.getLine(53)?.getCell(0)?.getBgColor()).toBe(235);
+    expect(screen.getLine(56)?.translateToString(true)).toBe('shortcuts');
+    expect(screen.getLine(0)?.translateToString(true)).toBe('working');
+    terminal.dispose();
+  });
+
+  it('restores full-screen mouse reporting when a client reattaches after output was trimmed', async () => {
     const host = new TerminalHost();
     host.spawn({ id: 'agent', shell: '/bin/sh', args: [], cwd: '/', env: {} });
     const child = ptys.at(-1)!;
@@ -77,13 +108,18 @@ describe('TerminalHost', () => {
     child.output(modes.slice(5));
     const output = 'a'.repeat(2_000_000);
     child.output(output);
-    const snapshot = host.snapshot('agent');
-    expect(snapshot.buffer.startsWith(modes)).toBe(true);
+    const snapshot = await host.snapshot('agent');
+    const terminal = new xterm.Terminal({ cols: 120, rows: 32, allowProposedApi: true });
+    await new Promise<void>((resolve) => terminal.write(snapshot.buffer, resolve));
+    expect(terminal.buffer.active.type).toBe('alternate');
+    expect(terminal.modes.mouseTrackingMode).toBe('any');
+    expect(snapshot.buffer).toContain('\x1b[?1006h');
+    terminal.dispose();
     expect(snapshot.end).toBe(modes.length + output.length);
     expect(host.buffer('agent')).toBe(output);
     child.output('\x1b[?1006l\x1b[?1003l\x1b[?1049l');
     child.output(output);
-    expect(host.snapshot('agent').buffer).toBe(output);
+    expect((await host.snapshot('agent')).buffer).toBe(output);
   });
 
   it('kills the old process of a reused id and ignores its late output and exit', () => {
@@ -124,7 +160,7 @@ describe('TerminalHost', () => {
     },
   );
 
-  it('gives each output its start position, and the buffer its end position', () => {
+  it('gives each output its start position, and the buffer its end position', async () => {
     const host = new TerminalHost();
     const starts: number[] = [];
     host.on('data', (_id, _data, start) => starts.push(start));
@@ -133,15 +169,33 @@ describe('TerminalHost', () => {
     pty.output('ab');
     pty.output('cde');
     expect(starts).toEqual([0, 2]);
-    expect(host.snapshot('shell-2')).toMatchObject({ buffer: 'abcde', end: 5 });
+    expect(await host.snapshot('shell-2')).toMatchObject({ buffer: 'abcde', end: 5 });
   });
 
-  it('gives the current size of the terminal with its snapshot', () => {
+  it('gives the current size of the terminal with its snapshot', async () => {
     const host = new TerminalHost();
     host.spawn({ id: 'shell-3', shell: '/bin/sh', args: [], cwd: '/', env: {} });
-    expect(host.snapshot('shell-3')).toMatchObject({ cols: 120, rows: 32 });
+    expect(await host.snapshot('shell-3')).toMatchObject({ cols: 120, rows: 32 });
     host.resize('shell-3', 147, 47);
-    expect(host.snapshot('shell-3')).toMatchObject({ cols: 147, rows: 47 });
+    expect(await host.snapshot('shell-3')).toMatchObject({ cols: 147, rows: 47 });
+  });
+
+  it('identifies the shell that produced each snapshot, exit and output after a restart', async () => {
+    const host = new TerminalHost();
+    const options = { id: 'shell', shell: '/bin/sh', args: [], cwd: '/', env: {} };
+    const generations: number[] = [];
+    host.on('data', (_id, _data, _start, generation) => generations.push(generation));
+    host.on('exit', (_id, _code, generation) => generations.push(generation));
+    host.spawn(options);
+    ptys.at(-1)!.output('old');
+    const first = host.snapshot('shell');
+    ptys.at(-1)!.exit(0);
+    host.spawn(options);
+    ptys.at(-1)!.output('new');
+    const old = (await first).generation!;
+    const current = (await host.snapshot('shell')).generation!;
+    expect(current).toBeGreaterThan(old);
+    expect(generations).toEqual([old, old, current]);
   });
 
   it('answers from the last batched read of the foreground groups, as on macOS', async () => {
