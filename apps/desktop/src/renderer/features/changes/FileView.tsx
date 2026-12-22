@@ -355,13 +355,16 @@ export function FileView({
   const diff = patch.data ?? summary;
   const deleted = diff?.status === 'deleted';
   const { error } = read;
+  const previousSource = read.data === undefined && patch.content !== null;
+  const refreshError = patch.error ?? (previousSource ? error : null);
   const content =
     mode === 'file' || !summary?.patchVersion
-      ? (read.data ?? null)
+      ? (read.data ?? patch.content)
       : summary.symlink
         ? null
         : patch.content;
-  const noPreview = diff?.binary || (diff?.tooLarge && (mode === 'diff' || error !== null));
+  const noPreview =
+    diff?.binary || (diff?.tooLarge && (mode === 'diff' || (error !== null && !previousSource)));
   const local = !deleted && source === filesSource;
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   // Kept here, so that the diff shows the draft's line after a switch from the whole file.
@@ -454,9 +457,9 @@ export function FileView({
       <ErrorText error={review.error} />
       <ErrorText
         error={
-          patch.error && patch.data && mode === 'diff'
-            ? `Showing the last loaded diff. ${patch.error.message}`
-            : (patch.error?.message ?? null)
+          refreshError && patch.data && (mode === 'diff' || previousSource)
+            ? `Showing the last loaded ${mode}. ${refreshError.message}`
+            : (refreshError?.message ?? null)
         }
       />
       {patch.isFetching && <p className={styles.muted}>Loading diff…</p>}
@@ -473,7 +476,7 @@ export function FileView({
         <p className={styles.muted}>A binary file changed.</p>
       ) : diff?.tooLarge && mode === 'diff' ? (
         <p className={styles.muted}>This change is too large to show.</p>
-      ) : summary?.patchVersion && patch.isPending ? null : (
+      ) : summary?.patchVersion && !patch.data ? null : (
         <CommentableCode
           key={`${workspace.root}/${file.path}`}
           sessionId={workspace.sessionId}

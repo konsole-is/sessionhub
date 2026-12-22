@@ -974,4 +974,112 @@ describe('on-demand patches', () => {
       expect(failed === 'patch' ? read : patch).toHaveBeenCalledTimes(1);
     },
   );
+
+  it('waits for the first successful patch before offering file comments or line replies', async () => {
+    const retry = Promise.withResolvers<ReturnType<typeof diffFile>>();
+    let recovering = false;
+    installBridge({
+      'changes.get': () => ({ ...listed(), threads: [thread()] }),
+      'changes.patch': () => {
+        if (!recovering) throw new Error('Cannot load patch');
+        return retry.promise;
+      },
+      'files.read': () => ({ content: fileContent }),
+    });
+    const { client } = renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+    client.setQueryDefaults(keys.patches, { retryDelay: 0 });
+    const comment = () => screen.queryByRole('button', { name: 'Comment on file' });
+    const reply = () => screen.queryByRole('textbox', { name: 'Reply to the session' });
+    await screen.findByText('Cannot load patch');
+    expect(comment()).toBeNull();
+    expect(reply()).toBeNull();
+    recovering = true;
+    act(() => invalidateTopic(client, 'changes', 's1'));
+    await screen.findByText(/Loading diff/);
+    expect(comment()).toBeNull();
+    expect(reply()).toBeNull();
+    await act(async () => retry.resolve(diffFile()));
+    await screen.findByRole('button', { name: 'Select line 20' });
+    expect(comment()).toBeInTheDocument();
+    expect(reply()).toBeInTheDocument();
+    expect(screen.queryByText(/Comments on lines that the diff does not show/)).toBeNull();
+  });
+
+  it.each(['expanded gap', 'whole file'])(
+    'keeps a draft in the %s if the replacement source fails but the new patch succeeds',
+    async (place) => {
+      const retry = Promise.withResolvers<{ content: string }>();
+      let version = 'a';
+      let recovering = false;
+      const next = changedLine(20);
+      next.lines[2]!.text = 'edited line';
+      installBridge({
+        'changes.get': () => listed(version),
+        'changes.patch': () =>
+          version === 'a' ? diffFile() : diffFile({ hunks: [changedLine(5), next] }),
+        'files.read': () => {
+          if (version === 'a') return { content: fileContent };
+          if (!recovering) throw new Error('Cannot refresh source');
+          return retry.promise;
+        },
+      });
+      const { client } = renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+      const user = userEvent.setup();
+      const name = place === 'expanded gap' ? /12 unchanged lines/ : 'Whole file';
+      await user.click(await screen.findByRole('button', { name }));
+      await user.click(await screen.findByRole('button', { name: 'Select line 12' }));
+      const draft = () => screen.queryByRole('textbox', { name: /on line 12/ });
+      await user.type(draft()!, 'Keep this draft');
+      version = 'edited';
+      await act(() => client.invalidateQueries({ queryKey: keys.changes('s1') }));
+      expect(await screen.findByText(/Cannot refresh source/)).toHaveTextContent('last loaded');
+      expect(draft()).toHaveValue('Keep this draft');
+      expect(document.querySelector('[data-line="20"]')).toHaveTextContent('line 20');
+      recovering = true;
+      act(() => invalidateTopic(client, 'changes', 's1'));
+      await frames();
+      expect(draft()).toHaveValue('Keep this draft');
+      await act(async () =>
+        retry.resolve({ content: fileContent.replace('line 20', 'edited line') }),
+      );
+      await waitFor(() =>
+        expect(document.querySelector('[data-line="20"]')).toHaveTextContent('edited line'),
+      );
+      expect(screen.queryByText(/Cannot refresh source/)).toBeNull();
+      expect(draft()).toHaveValue('Keep this draft');
+    },
+  );
+
+  it.each(['notice', 'reconnect'])(
+    'pins a retried source to its original patch during a %s',
+    async (event) => {
+      const summary = Promise.withResolvers<ReturnType<typeof listed>>();
+      let edited = false;
+      const updated = fileContent.replace('line 12', 'updated context');
+      const read = vi.fn(({ version }: { version?: string }) => {
+        if (!edited) throw new Error('Cannot read source');
+        if (version === 'a') throw new RpcError('Changed', 'outdated');
+        return { content: updated };
+      });
+      installBridge({
+        'changes.get': () => (edited ? summary.promise : listed()),
+        'changes.patch': () => diffFile({ hunks: [changedLine(5)] }),
+        'files.read': read,
+      });
+      const { client } = renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+      await screen.findByRole('button', { name: 'Select line 5' });
+      edited = true;
+      act(() => {
+        if (event === 'notice') invalidateTopic(client, 'changes', 's1');
+        else void client.invalidateQueries();
+      });
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+      expect(read).toHaveBeenLastCalledWith(expect.objectContaining({ version: 'a' }));
+      expect(screen.queryByRole('button', { name: /24 unchanged lines/ })).toBeNull();
+      await act(async () => summary.resolve(listed('edited')));
+      await userEvent.click(await screen.findByRole('button', { name: /24 unchanged lines/ }));
+      expect(read).toHaveBeenLastCalledWith(expect.objectContaining({ version: 'edited' }));
+      expect(document.querySelector('[data-line="12"]')).toHaveTextContent('updated context');
+    },
+  );
 });

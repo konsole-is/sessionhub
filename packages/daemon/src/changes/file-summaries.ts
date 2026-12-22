@@ -114,6 +114,16 @@ function stamp(full: string) {
   }
 }
 
+function sourceVersion(root: string, path: string, state: Entry['state']) {
+  return fingerprint(root, path, state?.id) + '.';
+}
+
+export function checkSourceVersion(root: string, path: string, version: string) {
+  const state = stamp(join(root, path));
+  if (!state || state.symlink || !version.startsWith(sourceVersion(root, path, state)))
+    throw outdated();
+}
+
 function present(root: string, path: string) {
   try {
     return statSync(join(root, path)).isFile();
@@ -265,7 +275,8 @@ export class FileSummaries {
       const attrs = attributes.get(edit.path);
       const generated = attrs?.get('linguist-generated');
       const state = stamp(join(root, edit.path));
-      const version = fingerprint(root, base.commit, edit, state?.id, [...(attrs ?? [])]);
+      const version =
+        sourceVersion(root, edit.path, state) + fingerprint(base.commit, edit, [...(attrs ?? [])]);
       return {
         ...edit,
         version,

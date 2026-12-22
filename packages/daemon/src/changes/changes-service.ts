@@ -13,6 +13,7 @@ import type {
 } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
 import {
+  checkSourceVersion,
   FileSummaries,
   uncoveredRanges,
   untrackedContent,
@@ -411,13 +412,16 @@ export class ChangesService {
     root: string,
     path: string,
     requireUtf8 = false,
+    version?: string,
   ): Promise<string> {
     const full = await this.resolveFile(session, root, path);
     const target = realPathOrNull(full);
     const folder = realPathOrNull(root);
     if (target === null || folder === null) throw new RpcError(`cannot read ${path}`, 'not_found');
     if (!isBelow(folder, target)) throw new RpcError('the path leaves the folder', 'invalid');
+    if (version !== undefined) checkSourceVersion(root, path, version);
     const start = await readRegularFileAsync(target, MAX_READ_BYTES);
+    if (version !== undefined) checkSourceVersion(root, path, version);
     if (!start) throw new RpcError(`cannot read ${path}`, 'not_found');
     if (start.truncated) throw new RpcError(`${path} is too large to show`, 'too_large');
     if (requireUtf8 && !isUtf8(start.bytes))

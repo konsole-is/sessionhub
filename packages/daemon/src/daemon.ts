@@ -801,8 +801,14 @@ export class Daemon {
         this.reviews.markRead(key, ids);
         return null;
       },
-      'files.read': async ({ sessionId, root, path, requireUtf8 }) => ({
-        content: await this.changes.readFile(this.sessions.get(sessionId), root, path, requireUtf8),
+      'files.read': async ({ sessionId, root, path, requireUtf8, version }) => ({
+        content: await this.changes.readFile(
+          this.sessions.get(sessionId),
+          root,
+          path,
+          requireUtf8,
+          version,
+        ),
       }),
       'files.locate': async (params) => {
         if ('sessionId' in params) {

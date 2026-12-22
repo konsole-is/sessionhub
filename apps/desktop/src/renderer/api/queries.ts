@@ -123,10 +123,10 @@ export function useChangePatch(
   path: string,
   version: string | undefined,
   active: boolean,
-  source: { data: string | null | undefined; isPlaceholderData: boolean },
+  source: { data: string | null | undefined; isPlaceholderData: boolean; isFetching: boolean },
 ) {
   const client = useQueryClient();
-  const { data, error, isFetching, isPending } = useQuery<DiffFile>({
+  const { data, error, isFetching } = useQuery<DiffFile>({
     queryKey: [...keys.patches, sessionId, root, path, version],
     enabled: active && !!version,
     gcTime: 0,
@@ -145,17 +145,18 @@ export function useChangePatch(
   const content = data && !source.isPlaceholderData ? (source.data ?? null) : null;
   const [last, setLast] = useState({ sessionId, root, path, data, content });
   const sameFile = last.sessionId === sessionId && last.root === root && last.path === path;
-  if (version && sameFile && last.data && (!data || source.isPlaceholderData))
+  const missingSource =
+    source.data === undefined && last.content !== null && data?.status !== 'deleted';
+  if (version && sameFile && last.data && (!data || source.isPlaceholderData || missingSource))
     return {
       data: last.data,
       content: last.content,
       error,
-      isFetching: isFetching || source.isPlaceholderData,
-      isPending: false,
+      isFetching: isFetching || source.isFetching,
     };
   if (!sameFile || last.data !== data || last.content !== content)
     setLast({ sessionId, root, path, data, content });
-  return { data, content, error, isFetching, isPending };
+  return { data, content, error, isFetching };
 }
 
 export const useTerminals = (sessionId: string) =>
@@ -174,7 +175,13 @@ export interface FileSource {
   /** False when `read` cannot give the base side. The file view then reads nothing for a deleted file. */
   readsBase: boolean;
   /** Null when the file does not exist on that side. */
-  read: (sessionId: string, root: string, path: string, side: FileSide) => Promise<string | null>;
+  read: (
+    sessionId: string,
+    root: string,
+    path: string,
+    side: FileSide,
+    version?: string,
+  ) => Promise<string | null>;
   /**
    * The commit that a side reads, for a source whose commits move. It is part of the query key,
    * so a new commit reads the file again.
@@ -186,8 +193,10 @@ export interface FileSource {
 export const filesSource: FileSource = {
   name: 'files',
   readsBase: false,
-  read: (sessionId, root, path) =>
-    request('files.read', { sessionId, root, path }).then((result) => result.content),
+  read: (sessionId, root, path, _side, version) =>
+    request('files.read', { sessionId, root, path, ...(version ? { version } : {}) }).then(
+      (result) => result.content,
+    ),
 };
 
 export const FileSourceContext = createContext<FileSource>(filesSource);
@@ -226,7 +235,7 @@ export const useFile = (
         ? previous
         : undefined;
     },
-    queryFn: () => source.read(sessionId, root, path!, side),
+    queryFn: () => source.read(sessionId, root, path!, side, version),
     enabled: path !== null && active,
   });
 };
