@@ -262,7 +262,7 @@ export class SessionService {
   private readonly pendingStarts = new Map<string, number>();
   /** The starts that have not launched their agent, failed or given up yet. */
   private readonly placings = new Set<Promise<unknown>>();
-  /** The starts whose session is stored and whose agent is not launched yet, by session. */
+  /** Reopening a session waits for its first launch, including worktree placement. */
   private readonly starts = new Map<string, Promise<void>>();
   /** The last admission to each linked worktree, by its real path. */
   private readonly admissions = new Map<string, Promise<unknown>>();
@@ -439,7 +439,7 @@ export class SessionService {
     const placing = (async () => {
       const repo = await this.repositoryOf(folder);
       const linked = repo?.worktree ? realPath(repo.worktree) : null;
-      // From the check of the linked worktree's holders until the insert, one start at a time.
+      // Only one start can claim a linked worktree, from the holder check through the marker write.
       return this.inAdmission(linked, async () => {
         const placed = await this.placeSession(id, folder, repo, agent, params, internal);
         // From the last wait to the insert, nothing awaits, so a cleanup that starts later
@@ -475,6 +475,8 @@ export class SessionService {
         if (params.projectId !== undefined) this.projects?.addSession(params.projectId, id);
         if (placed.createdWorktree) firstSnapshot = this.seeMainCheckout?.(inserted);
         releasePlace();
+        if (placed.markWorktree)
+          await writeSessionMarker(placed.markWorktree, id).catch(() => false);
         return inserted;
       });
     })();
@@ -516,18 +518,14 @@ export class SessionService {
     };
     // The start stays tracked until its agent launched, so that a stop waits for it.
     const starting = (async () => {
-      let record: SessionRecord;
-      try {
-        record = await placing;
-      } finally {
-        releasePlace();
-      }
       let started!: () => void;
-      this.starts.set(record.id, new Promise<void>((resolve) => (started = resolve)));
+      this.starts.set(id, new Promise<void>((resolve) => (started = resolve)));
       try {
+        const record = await placing;
         return await launch(record);
       } finally {
-        this.starts.delete(record.id);
+        releasePlace();
+        this.starts.delete(id);
         started();
       }
     })();
@@ -1884,8 +1882,8 @@ export class SessionService {
    * The folder that a new session starts in, for the real path `folder` that it was started
    * in, and the lines for its activity log. In a main checkout whose repository starts
    * sessions in a session worktree, it creates one, unless `params.inMainCheckout` is set.
-   * In a linked worktree, it marks the worktree as the session's when no live session holds
-   * it. Throws `worktree_failed` when the creation fails, and `worktree_in_use` when
+   * Mark a free linked worktree only after insertion so a refused start leaves its owner
+   * intact. Throws `worktree_failed` when the creation fails, and `worktree_in_use` when
    * `params.warnIfWorktreeInUse` is set and a live session works in the linked worktree.
    * Unless `params.inMainCheckout` is set, an unreadable repository causes `worktree_failed`
    * for sibling launches and for repositories that start sessions in a worktree.
@@ -1897,7 +1895,12 @@ export class SessionService {
     agent: string,
     params: CreateSessionParams,
     internal: InternalCreateOptions = {},
-  ): Promise<{ cwd: string; createdWorktree: CreatedWorktree | null; notes: string[] }> {
+  ): Promise<{
+    cwd: string;
+    createdWorktree: CreatedWorktree | null;
+    notes: string[];
+    markWorktree?: string;
+  }> {
     const inPlace = { cwd: folder, createdWorktree: null, notes: [] };
     if (internal.alwaysWorktree && (!repo || repo.worktree))
       throw new RpcError(
@@ -1927,8 +1930,7 @@ export class SessionService {
           `${holders.map((holder) => `"${holder.title}"`).join(', ')} already works in ${worktree}`,
           'worktree_in_use',
         );
-      if (holders.length === 0) await writeSessionMarker(worktree, sessionId).catch(() => false);
-      return inPlace;
+      return holders.length === 0 ? { ...inPlace, markWorktree: worktree } : inPlace;
     }
     if (params.inMainCheckout === true && !internal.alwaysWorktree) return inPlace;
     const mainCheckout = realPath(repo.main);

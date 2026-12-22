@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PendingPlanChange, Phase, RpcClient, Session } from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths, type Paths } from '@sessionhub/protocol/node';
 import { Daemon } from '../daemon.ts';
+import { sessionMarker } from '../worktrees/session-worktree.ts';
 import { fakeAgentCommand } from '../../test/helpers.ts';
 import { waitFor } from '../../test/review-daemon.ts';
 
@@ -164,6 +165,11 @@ describe('sessions in a project', () => {
   });
 
   it('cancels the sibling launch if the parent changes projects during startup', async () => {
+    const linked = join(realpathSync(home), 'linked');
+    execFileSync('git', ['worktree', 'add', '-q', linked, '-b', 'linked'], { cwd: repo });
+    const previous = await daemon.sessions.create({ cwd: linked });
+    await client.request('sessions.stop', { sessionId: previous.id });
+    expect(await sessionMarker(linked)).toBe(previous.id);
     const parent = await daemon.sessions.create({ cwd: repo });
     const child = await daemon.sessions.create({ cwd: repo, parentId: parent.id });
     const project = daemon.projects.create({ name: 'Export' });
@@ -172,13 +178,14 @@ describe('sessions in a project', () => {
       'spawn_sibling_session',
       {
         placement: 'parent',
-        cwd: '.',
+        cwd: linked,
         prompt: 'Write the export guide',
       },
     );
     daemon.projects.addSession(project.id, parent.id);
     await expect(starting).rejects.toThrow(/parent changed projects/);
     expect(daemon.store.childrenOf(parent.id).map((s) => s.id)).toEqual([child.id]);
+    expect(await sessionMarker(linked)).toBe(previous.id);
   });
 
   it('keeps an independent session outside the project of a nested caller', async () => {
