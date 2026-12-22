@@ -136,6 +136,41 @@ it.each(['linux', 'darwin'])(
   },
 );
 
+it.each(['known', 'shell', 'descendant'])(
+  'spares a reparented child when an unmarked %s PID changed hands mid-scan',
+  async (source) => {
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    const self = { ...daemon, pgid: 1, tpgid: 1 };
+    const root = { ...launcher, pgid: 2, tpgid: 2 };
+    const parent = {
+      ...root,
+      pid: 102,
+      ppid: source === 'descendant' ? root.pid : process.pid,
+      started: '11',
+    };
+    const replacement = { ...parent, started: '12' };
+    const child = { ...parent, pid: 103, ppid: parent.pid, started: '13' };
+    const orphan = { ...child, ppid: 1 };
+    vi.mocked(readFileSync).mockReturnValue(Buffer.alloc(0));
+    vi.spyOn(processList, 'linuxProcess').mockImplementation((pid) =>
+      [root, replacement, orphan].find((row) => row.pid === pid),
+    );
+    vi.spyOn(processList, 'readProcesses')
+      .mockResolvedValueOnce([self, root, parent, child])
+      .mockResolvedValueOnce([self, orphan])
+      .mockResolvedValueOnce([self, orphan])
+      .mockResolvedValue([self]);
+    const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
+    const known = new Map<number, string>();
+    if (source === 'known') known.set(parent.pid, parent.started);
+    const shells = source === 'shell' ? [parent] : [root];
+    const stop = await trackSessionPrograms('own', shells, known);
+    await stop();
+    expect(known.has(child.pid)).toBe(false);
+    expect(signal).not.toHaveBeenCalled();
+  },
+);
+
 it.each(['linux', 'darwin'])(
   'skips an older process after its parent ID was reused on %s',
   async (platform) => {

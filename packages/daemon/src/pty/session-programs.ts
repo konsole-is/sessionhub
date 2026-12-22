@@ -112,7 +112,9 @@ async function programs(variable: string, known: Map<number, string>, shells: Sh
   const numericStarts = windows || process.platform === 'linux' || process.platform === 'darwin';
   // A Map iterator also visits the children added during the walk.
   for (const [pid, started] of own) {
-    for (const child of children.get(pid) ?? []) {
+    const candidates = children.get(pid);
+    if (!candidates || (numericStarts && currentStart(pid) !== started)) continue;
+    for (const child of candidates) {
       // Parent IDs can outlive the parent on Windows or be reused mid-scan on Unix.
       if (numericStarts && BigInt(child.started) < BigInt(started)) continue;
       own.set(child.pid, child.started);
