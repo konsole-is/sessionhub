@@ -95,12 +95,13 @@ async function matching(root: string, patterns: readonly string[], paths: string
  * path decides, and one that starts with "!" takes a path out. A pattern without a slash
  * does not look into a folder that git ignores as a whole, unless it names that folder.
  * Keeps the file mode, copies a symlink as a symlink, and never overwrites a file that
- * exists in `to`. Throws when a copy fails.
+ * exists in `to`. Throws if the destination changes or a copy fails.
  */
 export async function copyIgnoredFiles(
   from: string,
   to: string,
   patterns: readonly string[],
+  unchanged: () => boolean,
 ): Promise<{ copied: string[]; notIgnored: string[] }> {
   const active = patterns.filter((pattern) => !/[\r\n]/.test(pattern));
   if (active.length === 0) return { copied: [], notIgnored: [] };
@@ -113,6 +114,7 @@ export async function copyIgnoredFiles(
   const target = realPath(to);
   const matched = (await matching(from, active, [...candidates])).sort();
   const ignored = new Set(await ignoredIn(to, matched));
+  if (!unchanged()) throw new Error('The worktree changed before copying ignored files');
   const copied: string[] = [];
   for (const path of matched.filter((file) => ignored.has(file))) {
     const destination = join(to, path);

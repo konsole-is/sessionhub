@@ -15,6 +15,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { slashed, windowsLacks } from '../../../../test/platform.ts';
 import type { RepositoryWorktreeSettings } from '@sessionhub/protocol';
 import type { WorktreePreparer } from '../agents/worktree-preparers.ts';
+import * as gitCommands from '../git/git.ts';
 import { copyIgnoredFiles } from './copy-ignored-files.ts';
 import { MARKER_FILE } from './hooks.ts';
 import {
@@ -814,6 +815,33 @@ describe('rollBackSessionWorktree', () => {
 });
 
 describe('copyIgnoredFiles', () => {
+  it('copies no secrets into a checkout replaced during the ignore check', async () => {
+    const repo = testRepo();
+    commit(repo, { '.gitignore': 'private/.env\n' });
+    mkdirSync(join(repo.dir, 'private'));
+    writeFileSync(join(repo.dir, 'private/.env'), 'A=1\n');
+    const ignoredIn = gitCommands.ignoredIn;
+    let replaced = '';
+    const spy = vi.spyOn(gitCommands, 'ignoredIn').mockImplementationOnce(async (path, paths) => {
+      const ignored = await ignoredIn(path, paths);
+      const branch = repo.git(path, 'branch', '--show-current');
+      repo.git(repo.dir, 'worktree', 'remove', path);
+      repo.git(repo.dir, 'worktree', 'add', '-q', path, branch);
+      replaced = path;
+      return ignored;
+    });
+    try {
+      await expect(
+        create(repo, { settings: settings({ copyFiles: ['private/.env'] }) }),
+      ).rejects.toEqual(failsWith('worktree_failed'));
+      expect(replaced).toBe(join(repo.home, 'widgets-3f9a2c1d'));
+      expect(existsSync(join(replaced, 'private'))).toBe(false);
+      expect(existsSync(join(replaced, '.git'))).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it.skipIf(process.getuid?.() === 0)('throws when git cannot list the ignored files', async () => {
     const repo = testRepo();
     commit(repo, { '.gitignore': '.env\n' });
@@ -822,7 +850,7 @@ describe('copyIgnoredFiles', () => {
     mkdirSync(to);
     chmodSync(join(repo.dir, '.git/index'), 0o000);
     try {
-      await expect(copyIgnoredFiles(repo.dir, to, ['.env'])).rejects.toThrow();
+      await expect(copyIgnoredFiles(repo.dir, to, ['.env'], () => true)).rejects.toThrow();
     } finally {
       chmodSync(join(repo.dir, '.git/index'), 0o644);
     }

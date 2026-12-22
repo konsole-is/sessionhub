@@ -119,10 +119,12 @@ export async function createSessionWorktree(
     if (!made.unchanged() || !marker?.replace(null, sessionId))
       throw new Error('The worktree changed during creation');
     const preparer = (options.preparerFor ?? preparerFor)(options.agent);
-    const { copied, notIgnored } = await copyIgnoredFiles(mainCheckout, path, [
-      ...settings.copyFiles,
-      ...(preparer?.extraCopyFiles ?? []),
-    ]);
+    const { copied, notIgnored } = await copyIgnoredFiles(
+      mainCheckout,
+      path,
+      [...settings.copyFiles, ...(preparer?.extraCopyFiles ?? [])],
+      made.unchanged,
+    );
     signal?.throwIfAborted();
     return {
       checkout: made,
