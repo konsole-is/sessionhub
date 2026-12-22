@@ -48,6 +48,7 @@ export function reconcileDesignPlan(
       else phases.at(-1)!.stepIds.push(id);
     }
   }
+  if (removed.size === 0 && isDeepStrictEqual(phases, design.phases)) return design;
   return { ...design, phases, links: design.links.filter((link) => !removed.has(link.stepId)) };
 }
 

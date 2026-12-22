@@ -723,7 +723,7 @@ export class ProjectService {
     };
     this.store.insertProjectEvent(event);
     const next = applyEvent(state, event)!;
-    this.store.saveProjectState(next, () => event.at);
+    this.store.saveProjectState(next, () => event.at, state?.design);
     if (next.design) this.mirror?.schedule(projectId);
     return next;
   }

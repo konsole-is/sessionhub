@@ -1946,12 +1946,16 @@ export class Store {
   }
 
   /**
-   * Makes the built tables of the project match the state. A session that joins gets the time
-   * `joinedAt` gives for it. A session that stays keeps its time.
+   * Omit the previous design on rebuild. For edits, supply a new design object.
+   * Sessions that join get their time from `joinedAt`. Sessions that stay keep theirs.
    */
-  saveProjectState(state: ProjectState, joinedAt: (sessionId: string) => number): void {
+  saveProjectState(
+    state: ProjectState,
+    joinedAt: (sessionId: string) => number,
+    previousDesign?: ProjectDesign,
+  ): void {
     const { project } = state;
-    if (state.design)
+    if (state.design && state.design !== previousDesign)
       this.db
         .prepare('INSERT OR REPLACE INTO project_designs (project_id, body) VALUES (?,?)')
         .run(project.id, JSON.stringify(state.design));
