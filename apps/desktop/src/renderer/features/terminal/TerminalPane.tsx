@@ -386,6 +386,19 @@ export function TerminalPane({
       else showExit();
     });
     let restoringScreen = false;
+    let shellSize: { cols: number; rows: number } | undefined;
+    const resizeShell = ({ cols, rows }: { cols: number; rows: number }) => {
+      if (restoringScreen) return;
+      shellSize = { cols, rows };
+      void request('terminals.resize', { terminalId, cols, rows }).catch(() => {});
+    };
+    const fitPane = () => {
+      if (disposed || restoringScreen || !element.clientWidth || !element.clientHeight) return;
+      fit.fit();
+      // Fitting emits no resize if the pane returned to the saved screen's size during replay.
+      if (shellSize && (shellSize.cols !== term.cols || shellSize.rows !== term.rows))
+        resizeShell(term);
+    };
     void request('terminals.attach', { terminalId })
       .then(({ buffer, end, cols, rows, sizes }) => {
         if (disposed) return;
@@ -409,7 +422,7 @@ export function TerminalPane({
           }
           term.write(buffer.slice(start), () => {
             restoringScreen = false;
-            if (!disposed && element.clientWidth && element.clientHeight) fit.fit();
+            fitPane();
           });
         } else {
           if (!measurable && cols && rows) term.resize(cols, rows);
@@ -428,13 +441,8 @@ export function TerminalPane({
     term.buffer.onBufferChange(markScreen);
     markScreen();
     term.onData(write);
-    term.onResize(({ cols, rows }) => {
-      if (!restoringScreen)
-        void request('terminals.resize', { terminalId, cols, rows }).catch(() => {});
-    });
-    const observer = new ResizeObserver(() => {
-      if (!restoringScreen && element.clientWidth > 0 && element.clientHeight > 0) fit.fit();
-    });
+    term.onResize(resizeShell);
+    const observer = new ResizeObserver(fitPane);
     observer.observe(element);
     fit.fit();
     if (focusOnOpen.current && !dialogOrInboxOpen()) term.focus();

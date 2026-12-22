@@ -70,8 +70,10 @@ class FakeTerminal {
     this.linkProviders.push(provider);
     return { dispose: () => this.disposedProviders++ };
   }
+  cols = 80;
+  private resizedRows?: number;
   get rows() {
-    return this.lines.length;
+    return this.resizedRows ?? this.lines.length;
   }
   rendered = () => {};
   onRender(listener: () => void) {
@@ -100,6 +102,8 @@ class FakeTerminal {
     return false;
   }
   resize(cols: number, rows: number) {
+    this.cols = cols;
+    this.resizedRows = rows;
     this.written.push(`[resize ${cols}x${rows}]`);
     this.resized({ cols, rows });
   }
@@ -475,6 +479,42 @@ describe('TerminalPane', () => {
         }
       },
     );
+
+    it('returns the shell to the saved width when the final fit emits no resize', async () => {
+      const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(980);
+      const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+      try {
+        const reply = attachWith();
+        const terminal = terminals.at(-1)!;
+        terminal.resize(140, 32);
+        let parsed: (() => void) | undefined;
+        vi.spyOn(terminal, 'write').mockImplementationOnce((_, done) => {
+          parsed = done;
+        });
+        await reply({
+          buffer: 'abc',
+          end: 3,
+          cols: 120,
+          rows: 32,
+          sizes: [{ offset: 0, cols: 120, rows: 32 }],
+        });
+        expect(window.sessionhub!.request).toHaveBeenLastCalledWith('terminals.resize', {
+          terminalId: 't1',
+          cols: 140,
+          rows: 32,
+        });
+        width.mockReturnValue(840);
+        parsed!();
+        expect(window.sessionhub!.request).toHaveBeenLastCalledWith('terminals.resize', {
+          terminalId: 't1',
+          cols: 120,
+          rows: 32,
+        });
+      } finally {
+        width.mockRestore();
+        height.mockRestore();
+      }
+    });
 
     it('replays a width change between edits at the recorded position', async () => {
       const reply = attachWith();
