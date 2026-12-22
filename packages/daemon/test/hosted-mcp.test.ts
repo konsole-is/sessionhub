@@ -499,3 +499,60 @@ it.runIf(process.platform !== 'win32')(
     expect(await post(url, { authorization })).toBe(401);
   },
 );
+
+it.runIf(process.platform !== 'win32').each([
+  ['codex', 'CODEX_HOME', '.codex'],
+  ['claude', 'CLAUDE_CONFIG_DIR', 'profile'],
+] as const)(
+  'uses the shell home for the %s profile assignment',
+  async (agent, variable, folder) => {
+    const alternate = join(home, 'another home');
+    mkdirSync(join(alternate, folder), { recursive: true });
+    await withProfile('export HOME="$HOME/another home"');
+    const config = await rpc.request('config.get', {});
+    const program = config.agents[agent]!.command;
+    const command = variable + '=~/' + folder + ' ' + program;
+    await rpc.request('config.set', {
+      config: { ...config, agents: { [agent]: { command, resume: null } } },
+    });
+    const script = join(home, agent);
+    writeFileSync(
+      script,
+      readFileSync(script, 'utf8').replace('exec ', `echo profile="$${variable}"\nexec `),
+    );
+    const session = await rpc.request('sessions.create', { agent, cwd: home });
+    const { terminal, token, args } = await launched(session.id);
+    expect(daemon.host.buffer(terminal.id)).toContain('profile=' + join(alternate, folder));
+    expect(token).toBeUndefined();
+    expect(args).not.toContain(agent === 'codex' ? '-c' : '--mcp-config');
+  },
+);
+
+it.runIf(process.platform !== 'win32').each(['claude', 'codex'])(
+  'keeps %s on stdio when the interactive shell has job control disabled',
+  async (agent) => {
+    await withProfile('set +m');
+    const session = await rpc.request('sessions.create', {
+      agent,
+      cwd: home,
+      prompt: 'Build this.',
+    });
+    const { token, args } = await launched(session.id);
+    expect(token).toBeUndefined();
+    expect(args).not.toContain(agent === 'codex' ? '-c' : '--mcp-config');
+    expect(args.join(' ')).toContain('Build this.');
+  },
+);
+
+it.runIf(process.platform !== 'win32')(
+  'shares MCP when the shell expands the assigned home to the installed Codex profile',
+  async () => {
+    await withProfile('');
+    const config = await rpc.request('config.get', {});
+    const command = 'CODEX_HOME=~/.codex ' + config.agents.codex!.command;
+    await rpc.request('config.set', {
+      config: { ...config, agents: { codex: { command, resume: null } } },
+    });
+    await hosted('codex');
+  },
+);

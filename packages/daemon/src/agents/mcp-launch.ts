@@ -37,7 +37,7 @@ interface Connection {
   program: string;
   profile: string;
   profileVariable: string;
-  assignment: string;
+  prefix: string;
   argumentsAt: number;
   config: string;
 }
@@ -87,7 +87,7 @@ function hostedMcpLaunch({
     program: agent.program,
     profile: dir,
     profileVariable,
-    assignment: agent.home ? profileVariable + '=' + shellQuote(dir) + ' ' : '',
+    prefix: command.slice(0, agent.programAt),
     argumentsAt: agent.argumentsAt,
     config: codex.matches ? join(dir, 'config.toml') : claudeJsonFile(dir),
   };
@@ -188,13 +188,14 @@ export function prepareMcpLaunch(
   }
   const path = inShell(file);
   const program = `"$(command -v ${shellQuote(launch.program)})"`;
+  const jobControl = state ? 'true' : 'case "$-" in *m*) true ;; *) false ;; esac';
   const external = `case ${program} in /*|?:/*) true ;; *) false ;; esac`;
-  const run = `${launch.assignment}/bin/sh ${path} ${program}${command.slice(launch.argumentsAt)}`;
+  const run = `${launch.prefix}/bin/sh ${path} ${program}${command.slice(launch.argumentsAt)}`;
   const cleanup = `(code=$?; /bin/rm -f -- ${path} ${path}.pid; exit "$code")`;
   const fallback = `/bin/rm -f -- ${path}; ${command}`;
   const expiry = setTimeout(() => remove(file), 30_000).unref();
   return {
-    command: `if [ -r ${path} ] && ${external}; then ${run}; ${cleanup}; else ${fallback}; fi`,
+    command: `if [ -r ${path} ] && ${jobControl} && ${external}; then ${run}; ${cleanup}; else ${fallback}; fi`,
     token,
     remove() {
       clearTimeout(expiry);

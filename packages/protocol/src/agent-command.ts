@@ -271,6 +271,7 @@ function agentCommand(command: string, agent: string, variable: string, shell: s
         home: changesHome ? null : home,
         exec,
         foreground,
+        programAt: spans[index]!.start,
         argumentsAt: spans[index]!.end,
       };
     if (program === 'env') {

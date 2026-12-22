@@ -4,6 +4,7 @@ import { addAgentArguments, claudeCommand, codexCommand } from './agent-command.
 it('reads an escaped space in an assigned Codex home', () => {
   expect(codexCommand('CODEX_HOME=/tmp/work\\ profile codex')).toEqual({
     program: 'codex',
+    programAt: 30,
     argumentsAt: 35,
     matches: true,
     exec: false,
