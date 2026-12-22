@@ -5,18 +5,12 @@ import { hostLinks, parseItemLink, pullRequestUrlsIn } from '../hosts/links.ts';
 type ItemKind = 'pr' | 'issue';
 
 interface FoundLink {
-  kind: ItemKind | 'claude';
+  kind: ItemKind;
   url: string;
   title: string;
 }
 
-export function findClaudeArtifacts(values: unknown[]): FoundLink[] {
-  const text = values.map((value) => flattenToText(value)).join('\n');
-  const urls = new Set(text.match(/https:\/\/claude\.ai\/artifact\/[a-zA-Z0-9_-]+/g));
-  return [...urls].map((url) => ({ kind: 'claude', url, title: 'Claude artifact' }));
-}
-
-/** Makes one searchable string of a tool's input and output. */
+/** Collects text from nested tool responses when the shell provides no separate stdout. */
 function flattenToText(value: unknown, depth = 0): string {
   if (depth > 6 || value === null || value === undefined) return '';
   if (typeof value === 'string') return value;
