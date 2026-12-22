@@ -6062,15 +6062,15 @@ describe('daemon over its socket', () => {
       await expect(start()).resolves.toContain(owner.cwd);
     });
 
-    it.skipIf(process.platform === 'win32')(
-      'rejects an absolute sibling launch path through a file',
-      async () => {
+    it.skipIf(process.platform === 'win32').each(['absolute', 'relative'])(
+      'rejects a sibling launch through a file (%s path)',
+      async (kind) => {
         const caller = await daemon.sessions.create({ cwd: repo });
         writeFileSync(join(repo, 'file.txt'), 'text');
         await expect(
           daemon.mcp.call({ sessionEnv: caller.id, parentPid: 0 }, 'spawn_sibling_session', {
             placement: 'root',
-            cwd: `${repo}/file.txt/..`,
+            cwd: kind === 'absolute' ? `${repo}/file.txt/..` : 'file.txt/..',
             prompt: 'Improve search',
           }),
         ).rejects.toThrow(/not a folder/);

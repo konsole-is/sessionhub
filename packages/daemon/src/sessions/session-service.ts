@@ -1904,7 +1904,8 @@ export class SessionService {
     let folder = expandHome(path);
     if (!isAbsolute(folder)) {
       if (!callerId) throw new RpcError(`the folder ${path} is not an absolute path`, 'invalid');
-      folder = resolve(this.get(callerId).cwd, folder);
+      const base = this.get(callerId).cwd;
+      folder = process.platform === 'win32' ? resolve(base, folder) : `${base}/${folder}`;
     }
     if (!existsSync(folder) || !statSync(folder).isDirectory())
       throw new RpcError(`${folder} is not a folder`, 'invalid');
