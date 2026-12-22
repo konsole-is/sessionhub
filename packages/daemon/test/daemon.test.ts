@@ -6816,6 +6816,35 @@ describe('daemon over its socket', () => {
       expect(daemon.store.getSession(started.id)?.state).toBe('archived');
     });
 
+    it('reports a cancelled sibling launch when the parent is archived during the snapshot', async () => {
+      const { release, reading, launches } = await holdMainCheckoutReads();
+      const parent = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+      const caller = await daemon.sessions.create({
+        cwd: repo,
+        parentId: parent.id,
+        inMainCheckout: true,
+      });
+      launches.mockClear();
+      const start = daemon.mcp.call(
+        { sessionEnv: caller.id, parentPid: 0 },
+        'spawn_sibling_session',
+        {
+          placement: 'parent',
+          cwd: repo,
+          prompt: 'Check the import.',
+        },
+      );
+      await reading;
+      const archive = daemon.sessions.archive(parent.id, 'archive');
+      release();
+      try {
+        await expect(start).rejects.toThrow(/cancelled/i);
+      } finally {
+        await archive;
+      }
+      expect(launches).not.toHaveBeenCalled();
+    });
+
     it('lets a stop wait for a start that waits for its snapshot, and starts no agent', async () => {
       const { release, reading, launches } = await holdMainCheckoutReads();
       let settled = false;

@@ -536,7 +536,10 @@ export class SessionService {
       }
       const now = this.get(record.id);
       // The parent can be archived, or the daemon stopped, while the start waited.
-      if (!this.mayLaunch(record.id)) return publicSession(now);
+      if (!this.mayLaunch(record.id)) {
+        if (siblingOf) throw new RpcError('The sibling launch was cancelled.', 'invalid');
+        return publicSession(now);
+      }
       // The shell expands the variable, so no character of the prompt reaches the
       // shell's line editor or its history.
       const promptArgs = (agentConfig.prompt ?? '{prompt}').replaceAll(
@@ -549,11 +552,13 @@ export class SessionService {
         model !== null && template !== undefined ? modelArgs(template) : '',
         prompt ? ` ${promptArgs}` : '',
       );
-      await this.startAgentTerminal(now, command, {
+      const launched = await this.startAgentTerminal(now, command, {
         ...(prompt ? this.promptEnv(prompt) : {}),
         ...(model !== null ? { SESSIONHUB_MODEL: model } : {}),
       });
       this.notifier.changed('sessions');
+      if (siblingOf && !launched)
+        throw new RpcError('The sibling launch was cancelled.', 'invalid');
       return publicSession(this.get(record.id));
     };
     // The start stays tracked until its agent launched, so that a stop waits for it.
@@ -2376,7 +2381,7 @@ export class SessionService {
     session: SessionRecord,
     launch: { command: string; hosted: HostedLaunch | undefined },
     extraEnv: Record<string, string> = {},
-  ): Promise<void> {
+  ): Promise<boolean> {
     const record: TerminalRecord = {
       id: randomUUID(),
       sessionId: session.id,
@@ -2384,8 +2389,9 @@ export class SessionService {
       title: session.agent,
       cwd: session.cwd,
     };
+    let launched: boolean;
     try {
-      await this.launchInShell(record, launch, extraEnv);
+      launched = await this.launchInShell(record, launch, extraEnv);
     } catch (error) {
       if (this.host.isAlive(record.id)) {
         this.host.kill(record.id);
@@ -2398,13 +2404,14 @@ export class SessionService {
     terminalsChanged(this.notifier, this.store, session.id);
     // A running agent takes replies to review threads, which changes their firstReply.
     changesChanged(this.notifier, this.store, session.id);
+    return launched;
   }
 
   private async launchInShell(
     record: TerminalRecord,
     { command, hosted }: { command: string; hosted: HostedLaunch | undefined },
     extraEnv: Record<string, string>,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const shell = this.shellCommand(record.id);
     this.store.insertTerminal(record);
     this.launches.set(record.id, {
@@ -2435,7 +2442,9 @@ export class SessionService {
         hosted && prepareMcpLaunch(hosted, command, this.shellStateDir, record.id, shell.stateFile);
       if (launch) this.mcpCallers.set(launch.token, { record, launch });
       this.host.write(record.id, (launch?.command ?? command) + '\r');
+      return true;
     }
+    return false;
   }
 
   private spawnShell(record: TerminalRecord): void {
