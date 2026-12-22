@@ -6871,6 +6871,45 @@ describe('daemon over its socket', () => {
       expect(launches).not.toHaveBeenCalled();
     });
 
+    it.each(['snapshot', 'shell'])(
+      'cancels a sibling launch if the parent is archived with keep during the %s',
+      async (stage) => {
+        const { release, reading } = await holdMainCheckoutReads();
+        const parent = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+        const caller = await daemon.sessions.create({
+          cwd: repo,
+          parentId: parent.id,
+          inMainCheckout: true,
+        });
+        const writes = vi.spyOn(daemon.host, 'write');
+        if (stage === 'shell') {
+          release();
+          vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async () => {
+            await daemon.sessions.archive(parent.id, 'keep');
+          });
+        }
+        const start = daemon.mcp.call(
+          { sessionEnv: caller.id, parentPid: 0 },
+          'spawn_sibling_session',
+          { placement: 'parent', cwd: repo, prompt: 'Check the import.' },
+        );
+        if (stage === 'snapshot') {
+          await reading;
+          const archive = daemon.sessions.archive(parent.id, 'keep');
+          release();
+          await Promise.all([archive, expect(start).rejects.toThrow(/cancelled/i)]);
+        } else {
+          await expect(start).rejects.toThrow(/cancelled/i);
+        }
+        const sibling = daemon.store.childrenOf(parent.id).find((s) => s.id !== caller.id)!;
+        expect(sibling.state).toBe('archived');
+        expect(daemon.sessions.terminals(sibling.id).some((t) => t.alive)).toBe(false);
+        expect(existsSync(sibling.cwd)).toBe(false);
+        expect(daemon.sessions.get(caller.id).state).not.toBe('archived');
+        expect(writes).not.toHaveBeenCalled();
+      },
+    );
+
     it('lets a stop wait for a start that waits for its snapshot, and starts no agent', async () => {
       const { release, reading, launches } = await holdMainCheckoutReads();
       let settled = false;
