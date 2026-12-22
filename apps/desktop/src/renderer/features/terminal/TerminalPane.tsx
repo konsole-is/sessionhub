@@ -6,7 +6,7 @@ import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'reac
 import { bridge, request } from '../../api/bridge.ts';
 import { afterDialogs, dialogOrInboxOpen } from '../../components/Dialog.tsx';
 import type { Zone } from '../../keys/focus-map.ts';
-import { useFocusZone, useZones } from '../../keys/FocusZones.tsx';
+import { useFocusZone } from '../../keys/FocusZones.tsx';
 import { platform } from '../../platform.ts';
 import { isTextField } from '../../shortcuts.ts';
 import { token } from '../../styles/tokens.ts';
@@ -31,7 +31,7 @@ export interface TerminalPaneProps {
   rightClick: 'paste' | 'menu';
   /** Changes when the app reconnects to the daemon, so the pane attaches again. */
   connectionEpoch: number;
-  /** Focuses the terminal on open or reattach without interrupting typing or sidebar navigation. */
+  /** Focuses the terminal on open or reattach without interrupting typing or a dialog. */
   autoFocus?: boolean;
   /** Keeps short conversations at the bottom, including Claude's full-screen view. */
   alignBottom?: 'claude' | 'codex';
@@ -176,7 +176,6 @@ export function TerminalPane({
   const host = useRef<HTMLDivElement>(null);
   const pane = useRef<HTMLDivElement>(null);
   const terminal = useRef<Terminal | null>(null);
-  const zones = useZones();
   // xterm.js keeps its own focus state, so the zone focuses the terminal through its API.
   useFocusZone(zone ?? null, pane, () => terminal.current?.focus());
   const jump = useRef<AbortController | null>(null);
@@ -422,11 +421,7 @@ export function TerminalPane({
         cancelFocus = afterDialogs(() => {
           if (focusOnOpen.current && document.activeElement === document.body) term.focus();
         });
-      } else if (
-        !isTextField(active) &&
-        (zones?.zoneOf(active)?.kind !== 'sessions' ||
-          active?.getAttribute('aria-current') === 'true')
-      ) {
+      } else if (!isTextField(active)) {
         term.focus();
       }
     }
@@ -448,7 +443,7 @@ export function TerminalPane({
       terminal.current = null;
       term.dispose();
     };
-  }, [terminalId, fontSize, scrollback, connectionEpoch, alignBottom, zones]);
+  }, [terminalId, fontSize, scrollback, connectionEpoch, alignBottom]);
 
   return (
     <div ref={pane} className={styles.pane}>

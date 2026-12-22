@@ -227,16 +227,6 @@ export function App() {
     },
     [remember],
   );
-  const zones = useZoneRegistry();
-  const switchSession = useCallback(
-    (sessionId: string) => {
-      select(sessionId);
-      if (sessionId === currentId) return;
-      const active = document.activeElement;
-      if (active instanceof HTMLElement && zones.zoneOf(active)?.kind === 'sessions') active.blur();
-    },
-    [select, currentId, zones],
-  );
   const openProject = (id: string) => {
     if (view !== 'project' || projectId !== id) remember();
     setProjectId(id);
@@ -257,7 +247,7 @@ export function App() {
     // The project view shows no session, so Ctrl+Tab can open the one that was open before.
     current: view === 'project' ? null : currentId,
     enabled: () => !dialogOrInboxOpen(),
-    onOpen: switchSession,
+    onOpen: select,
   });
 
   useEffect(() => bridge().onShowSession(select), [select]);
@@ -345,6 +335,17 @@ export function App() {
   )
     setOpenedNotice(null);
 
+  const zones = useZoneRegistry();
+  // Finishing a launch must not interrupt someone already navigating the sidebar.
+  const [keepSidebarFor, setKeepSidebarFor] = useState<string | null>(null);
+  if (keepSidebarFor && (shownId !== keepSidebarFor || tab !== 'terminal')) setKeepSidebarFor(null);
+  const finishStart = useCallback(
+    (sessionId: string) => {
+      if (zones.zoneOf(document.activeElement)?.kind === 'sessions') setKeepSidebarFor(sessionId);
+      setSelectedId(sessionId);
+    },
+    [zones],
+  );
   // A terminal zone in a hidden tab gets the focus once its tab shows.
   const pendingZone = useRef<Zone | null>(null);
   useEffect(() => {
@@ -410,11 +411,6 @@ export function App() {
   );
 
   useEffect(() => {
-    const openReadyTerminal = (id: string) => {
-      // Leave the sidebar so the terminal can take focus when it attaches.
-      zones.focusZone(pageZone);
-      setSelectedId(id);
-    };
     const onKeyDown = (event: KeyboardEvent) => {
       // A dialog takes the keyboard while it is open, and so does a shortcut being recorded.
       if (dialogOrInboxOpen()) return;
@@ -491,7 +487,7 @@ export function App() {
       if (readyId && (action === 'tab1' || letter === 'letterTerminal')) {
         event.preventDefault();
         event.stopPropagation();
-        openReadyTerminal(readyId);
+        setSelectedId(readyId);
         return;
       }
       const rowAction = letter && target?.getAttribute('aria-current') === 'true';
@@ -536,7 +532,7 @@ export function App() {
       } else if (action === 'prevSession' || action === 'nextSession') {
         const step = action === 'nextSession' ? 1 : -1;
         const next = stepSession(order, currentId, step);
-        if (next) switchSession(next);
+        if (next) select(next);
       }
       // The other actions act on the session view, which Settings hides.
       if (view !== 'session') return;
@@ -593,7 +589,7 @@ export function App() {
         return;
       }
       if (readyId) {
-        openReadyTerminal(readyId);
+        setSelectedId(readyId);
         event.preventDefault();
       } else if (view === 'session' && goToZone(agentZone)) event.preventDefault();
     };
@@ -611,7 +607,7 @@ export function App() {
     remember,
     projects,
     sessions,
-    switchSession,
+    select,
     order,
     currentId,
     readyId,
@@ -730,7 +726,7 @@ export function App() {
                 start={selectedStart}
                 animationsEnabled={config.data?.sessionLoadingAnimations === true}
                 readyId={readyId}
-                onOpen={setSelectedId}
+                onOpen={finishStart}
                 onRetry={() => starts.retry(selectedStart.key)}
                 onDismiss={() => starts.remove(selectedStart.key)}
               />
@@ -738,6 +734,7 @@ export function App() {
               <SessionView
                 key={selected.id}
                 session={selected}
+                autoFocusAgent={keepSidebarFor !== selected.id}
                 childCount={childCount}
                 runningBelow={runningBelow}
                 tab={tab}

@@ -745,6 +745,25 @@ describe('App focus zones', () => {
     expect(document.querySelector('[data-session-id="s1"]')).toHaveFocus();
   });
 
+  it('keeps sidebar navigation active when switching sessions in Overview', async () => {
+    setup(twoSessions, {
+      ...liveTerminals(),
+      'overview.get': ({ sessionId }) => overviewOf({ session: session({ id: sessionId }) }),
+      'worktrees.list': () => [],
+    });
+    await agentTextarea();
+    const user = userEvent.setup();
+    await user.keyboard('{Control>}2{/Control}');
+    await screen.findByRole('region', { name: 'Summary' });
+    await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
+    expect(document.querySelector('[data-session-id="s1"]')).toHaveFocus();
+    await user.keyboard('{Alt>}{ArrowDown}{/Alt}');
+    await screen.findByRole('heading', { name: 'Fix login' });
+    expect(document.querySelector('[data-session-id="s1"]')).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(document.querySelector('[data-session-id="s2"]')).toHaveFocus();
+  });
+
   it('opens another session from the agent terminal with Shift Left, Down and Enter', async () => {
     setup(twoSessions, liveTerminals());
     expect(await agentTextarea()).toHaveFocus();
