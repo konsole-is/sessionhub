@@ -4426,6 +4426,36 @@ describe('App side column of the terminal', () => {
     expect(open).toHaveFocus();
   });
 
+  it('focuses visible artifacts when a filter hides the requested file', async () => {
+    setup([session()], {
+      ...liveTerminals(),
+      'overview.get': () =>
+        overviewOf({
+          artifacts: [
+            { ...pr, kind: 'file', title: 'Plan', path: 'plan.md', url: null, pr: null },
+            { ...pr, id: 2, kind: 'other', title: 'First', url: 'https://example.org/a', pr: null },
+            {
+              ...pr,
+              id: 3,
+              kind: 'other',
+              title: 'Second',
+              url: 'https://example.org/b',
+              pr: null,
+            },
+          ],
+          artifactRequest: { id: 1, sessionId: 's1', artifactIds: [1], note: null, at: 1 },
+        }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Links' }));
+    const agent = await agentTextarea();
+    act(() => agent.focus());
+    await user.keyboard('{Control>}p{/Control}');
+    expect(screen.getByRole('link', { name: 'First' })).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('link', { name: 'Second' })).toHaveFocus();
+  });
+
   it('goes through the tabs of the column on Ctrl+Shift+P', async () => {
     withPhasesAndShell();
     await screen.findByRole('tab', { name: /^Shells 1$/ });
