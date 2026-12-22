@@ -2520,11 +2520,16 @@ describe('daemon over its socket', () => {
       }
     ).inTurn(slow.id, () => held);
     const cleared = client.request('sessions.clearDone', { sessionIds: [slow.id, fast.id] });
-    await vi.waitFor(() => expect(daemon.sessions.get(fast.id).state).toBe('ended'));
-    expect(daemon.sessions.get(slow.id).state).toBe('idle');
-    release();
-    await queued;
-    expect(await cleared).toBe(2);
+    const checkOrder = async () => {
+      try {
+        await waitFor(() => daemon.sessions.get(fast.id).state === 'ended');
+        expect(daemon.sessions.get(slow.id).state).toBe('idle');
+      } finally {
+        release();
+      }
+    };
+    const [count] = await Promise.all([cleared, queued, checkOrder()]);
+    expect(count).toBe(2);
   });
 
   it.each(['SessionStart', 'SessionEnd'])(
