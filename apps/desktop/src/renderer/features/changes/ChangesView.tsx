@@ -234,14 +234,17 @@ export function ChangesView({
   }, [handledFocus, onFocusHandled]);
 
   useEffect(() => {
-    if (!visible || !scrollTarget) return;
+    if (!visible || isFetching || !scrollTarget) return;
     let frame = 0;
     let tries = 0;
     const attempt = () => {
       // In a test file, and in the whole-file view for a line that the diff hides, the thread shows
       // above the code until the file loads, and then it moves into the code.
-      // Any file counts: the files of a workspace load under the session that owns it.
-      if (queryClient.isFetching({ queryKey: keys.allFiles }) > 0) {
+      // The patch request can finish a frame before React renders the lines.
+      if (
+        queryClient.isFetching({ queryKey: keys.allFiles }) > 0 ||
+        mainScroller.current?.querySelector('article[aria-busy="true"]')
+      ) {
         frame = requestAnimationFrame(attempt);
         return;
       }
@@ -262,9 +265,17 @@ export function ChangesView({
     };
     frame = requestAnimationFrame(attempt);
     return () => cancelAnimationFrame(frame);
-  }, [scrollTarget, queryClient, mode, visible]);
+  }, [scrollTarget, queryClient, mode, visible, isFetching]);
 
   const currentFile: typeof selected = selected ?? (view ? firstFile(view) : null);
+  // Keep the open file and any draft if the landed check moves it to another group.
+  if (
+    !selected &&
+    currentFile &&
+    !focus &&
+    view?.workspaces.some((workspace) => workspace.detailsPending)
+  )
+    setSelected(currentFile);
   const remember = useNavigationDetail(
     visible ? { kind: 'changes', file: currentFile, mode, testPath, thread: focusedThread } : null,
     (saved) => {

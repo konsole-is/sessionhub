@@ -2,9 +2,10 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { windowsLacks } from '../../../../test/platform.ts';
 import { memoryStore, sessionRecord } from '../../test/helpers.ts';
+import * as processes from '../processes/stop-tree.ts';
 import { MARKER_FILE } from '../worktrees/hooks.ts';
 import { testRepo } from '../worktrees/test-repo.ts';
 import { ChangesService, workspaceDiff } from './changes-service.ts';
@@ -456,5 +457,193 @@ describe('ChangesService.rootOf', () => {
     await expect(changes.rootOf(session, '/does/not/exist')).rejects.toThrow(
       /not a folder of this session/,
     );
+  });
+});
+
+describe('loading a Changes list before opening a file', () => {
+  it('bounds Git calls and reply size across 200 modified files, including the landed check', async () => {
+    const { dir, git } = repo();
+    const paths = Array.from({ length: 200 }, (_, i) => `edit-${i}.txt`);
+    for (const path of paths) writeFileSync(join(dir, path), 'before\n');
+    git('add', '.');
+    git('commit', '-qm', 'files');
+    git('switch', '-qc', 'feature');
+    for (const path of paths) writeFileSync(join(dir, path), 'after\n'.repeat(1000));
+    const { changes, session } = service(dir);
+    const calls = vi.spyOn(processes, 'spawnTree');
+    try {
+      const first = await changes.view(session, 'summary');
+      expect(calls.mock.calls.length).toBeLessThan(30);
+      expect(first.workspaces[0]!.diff).toHaveLength(200);
+      expect(first.workspaces[0]!.diff[0]).toMatchObject({
+        additions: 1000,
+        deletions: 1,
+        hunks: [],
+      });
+      expect(JSON.stringify(first).length).toBeLessThan(128 * 1024);
+      const ready = await changes.view(session, 'details');
+      expect(ready.workspaces[0]!.changes.map((change) => change.kind)).toEqual(['unexplained']);
+      expect(calls.mock.calls.length).toBeLessThan(65);
+    } finally {
+      calls.mockRestore();
+    }
+  });
+
+  it('honors per-file limits without truncating later patches', async () => {
+    const { dir } = repo();
+    writeFileSync(join(dir, 'base.txt'), 'x'.repeat(9 * 1024 * 1024));
+    writeFileSync(join(dir, 'later.txt'), 'new text');
+    const { changes, session } = service(dir);
+    const [first] = (await changes.view(session, 'summary')).workspaces;
+    const [big, later] = first!.diff;
+    expect(await changes.patch(session, dir, big!.path, big!.patchVersion!)).toMatchObject({
+      tooLarge: true,
+      hunks: [],
+    });
+    expect(await changes.patch(session, dir, later!.path, later!.patchVersion!)).toMatchObject({
+      hunks: [{ lines: [{ text: 'new text' }] }],
+    });
+  });
+
+  it('rechecks attributes and the base branch even if local files stay the same', async () => {
+    const { dir, git } = repo();
+    git('switch', '-qc', 'feature');
+    writeFileSync(join(dir, 'base.txt'), 'after\n');
+    git('commit', '-qam', 'after');
+    const { changes, session } = service(dir);
+    const details = async () => (await changes.view(session, 'details')).workspaces[0]!;
+    const original = await details();
+    expect(original.changes[0]!.kind).toBe('unexplained');
+    writeFileSync(join(dir, '.gitattributes'), 'base.txt linguist-generated\n');
+    const grouped = await details();
+    expect(grouped.changes[0]!.files.find((file) => file.path === 'base.txt')!.role).toBe(
+      'generated',
+    );
+    git('switch', '-q', 'main');
+    writeFileSync(join(dir, 'base.txt'), 'after\n');
+    git('commit', '-qam', 'landed upstream');
+    git('switch', '-q', 'feature');
+    expect((await details()).changes.at(-1)).toMatchObject({
+      kind: 'landed',
+      files: [{ path: 'base.txt' }],
+    });
+  });
+
+  it('opens the same tracked, renamed, deleted, binary and untracked patches as a full view', async () => {
+    const { dir, git } = repo();
+    writeFileSync(join(dir, 'old.txt'), 'old text\n'.repeat(20));
+    writeFileSync(join(dir, 'binary'), 'old');
+    git('add', '.');
+    git('commit', '-qm', 'files');
+    git('mv', 'old.txt', 'new [file].txt');
+    writeFileSync(join(dir, 'new [file].txt'), 'old text\n'.repeat(19) + 'renamed\n');
+    git('rm', '-q', 'base.txt');
+    writeFileSync(join(dir, 'binary'), Buffer.from([1, 0, 2]));
+    writeFileSync(join(dir, 'new.txt'), 'new file\n');
+    writeFileSync(join(dir, 'large.bin'), Buffer.alloc(1_000_001, 65));
+    const { changes, session } = service(dir);
+    const [full] = (await changes.view(session)).workspaces;
+    const [summary] = (await changes.view(session, 'summary')).workspaces;
+    expect(summary!.diff).toHaveLength(5);
+    for (const file of summary!.diff) {
+      const expected = full!.diff.find((other) => other.path === file.path);
+      expect(file).toEqual({ ...expected, hunks: [], patchVersion: expect.any(String) });
+      expect(await changes.patch(session, dir, file.path, file.patchVersion!)).toEqual(expected);
+    }
+  });
+
+  it('keeps review context while computing import folds, landed edits and coverage in the background', async () => {
+    const { dir, git } = repo();
+    writeFileSync(join(dir, 'old.ts'), 'export const a = 1;\n');
+    writeFileSync(join(dir, 'use.ts'), "import {a} from './old';\n");
+    git('add', '.');
+    git('commit', '-qm', 'files');
+    git('branch', 'feature');
+    writeFileSync(join(dir, 'base.txt'), 'landed\n');
+    git('commit', '-qam', 'landed');
+    git('switch', '-q', 'feature');
+    writeFileSync(join(dir, 'base.txt'), 'landed\n');
+    git('mv', 'old.ts', 'new.ts');
+    writeFileSync(join(dir, 'use.ts'), "import {a} from './new';\n");
+    writeFileSync(join(dir, 'code.ts'), 'a\nb\nc\n');
+    writeFileSync(join(dir, 'generated.ts'), '// @generated\n');
+    const { changes, session, store } = service(dir);
+    store.replaceExplanations('s', dir, [
+      { title: 'Feature', summary: 'Changes', files: [{ path: 'code.ts', note: 'start here' }] },
+    ]);
+    store.setReviewed('s', dir, 'code.ts', true);
+    store.upsertTestLink('s', {
+      root: dir,
+      codePath: 'code.ts',
+      testPath: 'test.ts',
+      notes: [],
+      coveragePath: null,
+    });
+    store.addCoverage('s', {
+      root: dir,
+      path: 'report',
+      format: 'lcov',
+      fileTimes: {},
+      lines: { 'code.ts': { ran: [1], missed: [2, 3] } },
+    });
+    const [first] = (await changes.view(session, 'summary')).workspaces;
+    expect(first!.detailsPending).toBe(true);
+    expect(first!.changes).toContainEqual(
+      expect.objectContaining({
+        title: 'Feature',
+        files: [
+          expect.objectContaining({
+            reviewed: true,
+            note: 'start here',
+            tests: [expect.objectContaining({ testPath: 'test.ts' })],
+          }),
+        ],
+      }),
+    );
+    const [ready] = (await changes.view(session, 'details')).workspaces;
+    expect(ready!.changes).toEqual((await changes.view(session)).workspaces[0]!.changes);
+    expect(ready!.changes.at(-1)).toMatchObject({ kind: 'landed', files: [{ path: 'base.txt' }] });
+    expect(ready!.changes.flatMap((change) => change.files)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: 'code.ts', uncovered: [[2, 3]] }),
+        expect.objectContaining({ path: 'use.ts', role: 'mechanical' }),
+        expect.objectContaining({ path: 'generated.ts', role: 'generated' }),
+      ]),
+    );
+    expect((await changes.view(session, 'summary')).workspaces[0]).toEqual(ready);
+  });
+
+  it('reuses unchanged files, rejects stale patches and checks folder and literal path membership', async () => {
+    const { dir, git } = repo();
+    writeFileSync(join(dir, 'stable.txt'), 'before\n');
+    git('add', '.');
+    git('commit', '-qm', 'files');
+    writeFileSync(join(dir, 'stable.txt'), 'unchanged\n');
+    writeFileSync(join(dir, 'base.txt'), 'after\n');
+    const { changes, session } = service(dir);
+    const files = async () => (await changes.view(session, 'details')).workspaces[0]!.diff;
+    const [base, stable] = await files();
+    writeFileSync(join(dir, 'base.txt'), 'later\n');
+    const calls = vi.spyOn(processes, 'spawnTree');
+    try {
+      const [next, same] = await files();
+      expect(same!.patchVersion).toBe(stable!.patchVersion);
+      expect(next!.patchVersion).not.toBe(base!.patchVersion);
+      expect(
+        calls.mock.calls
+          .filter(([, args]) => args.includes('hash-object') || args.includes('--numstat'))
+          .flatMap(([, args]) => args),
+      ).not.toContain('stable.txt');
+    } finally {
+      calls.mockRestore();
+    }
+    await expect(
+      changes.patch(session, dir, 'base.txt', base!.patchVersion!),
+    ).rejects.toMatchObject({ code: 'outdated' });
+    await expect(
+      changes.patch(session, repo().dir, 'stable.txt', stable!.patchVersion!),
+    ).rejects.toMatchObject({ code: 'invalid' });
+    for (const path of ['*.txt', '../stable.txt', '.git/config'])
+      await expect(changes.patch(session, dir, path, stable!.patchVersion!)).rejects.toBeDefined();
   });
 });

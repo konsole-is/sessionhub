@@ -72,7 +72,11 @@ export function classifyFile(
       reason: 'Folded because the file header says that a tool generated it.',
     };
   }
-  if (file.status === 'renamed' && file.hunks.length === 0) {
+  if (
+    file.status === 'renamed' &&
+    file.hunks.length === 0 &&
+    (!file.patchVersion || (!file.additions && !file.deletions))
+  ) {
     return {
       role: 'mechanical',
       reason: 'Folded because git reports a rename with no other change.',
@@ -193,6 +197,15 @@ interface ImportLine {
   found: Import;
   /** The paths that the import can name, in the order that it resolves them. */
   files: string[];
+}
+
+export function mayChangeImports(file: DiffFile): boolean {
+  return (
+    Boolean(languages[extname(file.path).toLowerCase()]) &&
+    (file.status === 'modified' || file.status === 'renamed') &&
+    file.additions > 0 &&
+    file.deletions === file.additions
+  );
 }
 
 /** The relative imports that a file removes and adds, or null when it changes other lines too. */

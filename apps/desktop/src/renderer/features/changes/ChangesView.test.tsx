@@ -693,3 +693,132 @@ describe('ChangesView', () => {
     });
   });
 });
+
+describe('on-demand patches', () => {
+  const listed = (version = 'a', pending = false) =>
+    changesView({
+      workspaces: [
+        workspace({
+          detailsPending: pending,
+          diff: [
+            diffFile({ hunks: [], patchVersion: version }),
+            diffFile({ path: 'second.go', hunks: [], patchVersion: 'b' }),
+          ],
+          changes: [change([changeFile(), changeFile({ path: 'second.go' })])],
+        }),
+      ],
+    });
+
+  it('lets the owner pick another file while metadata and the first patch are loading', async () => {
+    const first = Promise.withResolvers<ReturnType<typeof diffFile>>();
+    const details = Promise.withResolvers<ReturnType<typeof listed>>();
+    const patch = vi.fn(({ path }: { path: string }) =>
+      path === 'retry.go' ? first.promise : diffFile({ path, hunks: [diffFile().hunks[1]!] }),
+    );
+    installBridge({
+      'changes.get': ({ mode }) => (mode === 'summary' ? listed('a', true) : details.promise),
+      'changes.patch': patch,
+      'files.read': () => ({ content: fileContent }),
+    });
+    renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+    const next = await screen.findByRole('button', { name: /second.go/ });
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    fireEvent.click(next);
+    await screen.findByRole('button', { name: 'Select line 20' });
+    await act(async () => {
+      first.resolve(diffFile());
+      details.resolve(listed());
+    });
+    expect(screen.queryByRole('button', { name: 'Select line 5' })).toBeNull();
+    expect(next).toHaveAttribute('aria-current', 'true');
+    expect(patch).toHaveBeenCalledTimes(2);
+  });
+
+  it('refreshes only the selected patch whose version changed', async () => {
+    let version = 'a';
+    const patch = vi.fn(({ path }: { path: string }) => diffFile({ path }));
+    installBridge({
+      'changes.get': () => listed(version),
+      'changes.patch': patch,
+      'files.read': () => ({ content: fileContent }),
+    });
+    const { client } = renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+    await screen.findByRole('button', { name: 'Select line 5' });
+    await act(() => client.invalidateQueries({ queryKey: keys.changes('s1') }));
+    expect(patch).toHaveBeenCalledTimes(1);
+    version = 'edited';
+    await act(() => client.invalidateQueries({ queryKey: keys.changes('s1') }));
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
+    expect(patch).toHaveBeenLastCalledWith({
+      sessionId: 's1',
+      root: '/work/widgets-api',
+      path: 'retry.go',
+      version: 'edited',
+    });
+  });
+
+  it('keeps a line draft while an edit to the open file reloads its patch', async () => {
+    const replacement = Promise.withResolvers<ReturnType<typeof diffFile>>();
+    let version = 'a';
+    installBridge({
+      'changes.get': () => listed(version),
+      'changes.patch': ({ version }) => (version === 'a' ? diffFile() : replacement.promise),
+      'files.read': () => ({ content: fileContent }),
+    });
+    const { client } = renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Select line 5' }));
+    const input = () => screen.getByRole('textbox', { name: /on line 5/ });
+    await user.type(input(), 'Save this draft');
+    version = 'edited';
+    await act(() => client.invalidateQueries({ queryKey: keys.changes('s1') }));
+    await screen.findByText(/Loading diff/);
+    expect(input()).toHaveValue('Save this draft');
+    await act(async () => replacement.resolve(diffFile()));
+    await waitFor(() => expect(screen.queryByText(/Loading diff/)).toBeNull());
+    expect(input()).toHaveValue('Save this draft');
+  });
+
+  it('reads a new summary after an edit races the selection, without losing the target line', async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    const refresh = Promise.withResolvers<ReturnType<typeof listed>>();
+    let version = 'initial';
+    const get = vi.fn(() => (version === 'initial' ? listed(version) : refresh.promise));
+    installBridge({
+      'changes.get': get,
+      'changes.patch': ({ version: asked }) => {
+        if (asked === 'initial') {
+          version = 'edited';
+          throw new RpcError('changed', 'outdated');
+        }
+        return diffFile();
+      },
+      'files.read': () => ({ content: fileContent }),
+    });
+    renderWithQueries(
+      <ChangesView sessionId="s1" focus={{ path: 'retry.go', line: 5, nonce: 1 }} />,
+    );
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    await frames();
+    expect(scroll).not.toHaveBeenCalled();
+    await act(async () => refresh.resolve(listed('edited')));
+    await screen.findByRole('button', { name: 'Select line 5' });
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+    expect(scroll.mock.contexts[0]).toHaveAttribute('data-line', '5');
+    expect(screen.getByRole('button', { name: 'Diff' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByText('changed')).toBeNull();
+  });
+
+  it('uses the full legacy view when the daemon has no patch method', async () => {
+    const { request } = installBridge({
+      'changes.get': () => changesView(),
+      'files.read': () => ({ content: fileContent }),
+    });
+    window.sessionhub!.daemonInfo = async () => ({ app: '0.2.0', daemon: '0.1.0', features: [] });
+    renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+    await screen.findByRole('button', { name: 'Select line 5' });
+    expect(request).toHaveBeenCalledWith('changes.get', { sessionId: 's1' });
+    expect(request.mock.calls.some(([method]) => method === 'changes.patch')).toBe(false);
+  });
+});

@@ -3,7 +3,13 @@ import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type { Change, ChangeFile, LineNote, Thread, Workspace } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
 import { bridge, request } from '../../api/bridge.ts';
-import { FileSourceContext, filesSource, keys, useFile } from '../../api/queries.ts';
+import {
+  FileSourceContext,
+  filesSource,
+  keys,
+  useChangePatch,
+  useFile,
+} from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
 import { Button } from '../../components/Button.tsx';
@@ -17,7 +23,7 @@ import { useTokens } from './highlight.ts';
 import { deletedFileRows, diffRows, fileRows, gapKey, splitLines, type Row } from './rows.ts';
 import { TestsDrawer } from './TestsDrawer.tsx';
 import { rangeLabel, ThreadBlock } from './ThreadBlock.tsx';
-import { CreateThreadContext, SetReviewedContext } from './threads.ts';
+import { CreateThreadContext, SetReviewedContext, ViewerContext } from './threads.ts';
 import styles from './Changes.module.css';
 
 export type ViewMode = 'diff' | 'file';
@@ -325,7 +331,16 @@ export function FileView({
   renderLineExtras,
   renderLineForm,
 }: FileViewProps) {
-  const diff = workspace.diff.find((candidate) => candidate.path === file.path);
+  const summary = workspace.diff.find((candidate) => candidate.path === file.path);
+  const viewer = use(ViewerContext);
+  const patch = useChangePatch(
+    viewer ?? workspace.sessionId,
+    workspace.root,
+    file.path,
+    summary?.patchVersion,
+    visible,
+  );
+  const diff = patch.data ?? summary;
   const deleted = diff?.status === 'deleted';
   const source = use(FileSourceContext);
   // For a deleted file, `content` is the old content, which only the whole-file view shows.
@@ -335,6 +350,7 @@ export function FileView({
     deleted && !source.readsBase ? null : file.path,
     visible,
     deleted ? 'base' : 'head',
+    summary?.patchVersion,
   );
   const noPreview = diff?.binary || (diff?.tooLarge && (mode === 'diff' || error !== null));
   const local = !deleted && source === filesSource;
@@ -375,11 +391,13 @@ export function FileView({
   };
 
   return (
-    <article className={styles.file}>
+    <article className={styles.file} aria-busy={patch.isFetching || undefined}>
       <header className={styles.changeBox} data-part>
         <div className={styles.changeHead}>
           <div className={styles.changeTitle}>{change.title}</div>
-          {change.kind !== 'landed' && <GroupReview workspace={workspace} change={change} />}
+          {change.kind !== 'landed' && !workspace.detailsPending && (
+            <GroupReview workspace={workspace} change={change} />
+          )}
         </div>
         <p className={styles.changeSummary}>{change.summary}</p>
         {file.note && (
@@ -425,6 +443,8 @@ export function FileView({
         </label>
       </div>
       <ErrorText error={review.error} />
+      <ErrorText error={patch.error?.message ?? null} />
+      {patch.isFetching && <p className={styles.muted}>Loading diff…</p>}
       {noPreview && local && (content !== null || error !== null) ? (
         <FileFallback
           root={workspace.root}

@@ -113,6 +113,7 @@ export function useFileLinks(
         } catch {
           return [];
         }
+        if (!locations.some(Boolean)) return [];
         const isChanged = await changedFiles();
         return matches.flatMap((match, index) => {
           const location = locations[index];

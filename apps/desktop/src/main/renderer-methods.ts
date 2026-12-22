@@ -45,6 +45,7 @@ export const RENDERER_METHODS: ReadonlySet<string> = new Set<MethodName>([
   'worktrees.openInEditor',
   'worktrees.remove',
   'changes.get',
+  'changes.patch',
   'files.read',
   'files.locate',
   'files.openInEditor',
