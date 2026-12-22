@@ -370,8 +370,10 @@ export class GithubHost implements CodeHost {
       if (!stderr?.startsWith(`unknown flag: ${flag}`)) throw error;
       return run('gh', args, options);
     });
-    // Incomplete sequences can leave stray control characters in the text.
-    return stripVTControlCharacters(stdout).replaceAll(/[\p{Cc}--[\t\r\n]]/gv, '');
+    // An unfinished escape can leave stray controls or swallow errors on later lines.
+    return stdout
+      .replaceAll(/[\p{Cc}--[\t\r\n]][^\r\n]*/gv, stripVTControlCharacters)
+      .replaceAll(/[\p{Cc}--[\t\r\n]]/gv, '');
   }
 
   async openPullRequests(slugs: string[]): Promise<Map<string, HostRepositoryPullRequests>> {

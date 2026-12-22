@@ -300,6 +300,13 @@ describe('GithubHost.checkLog', () => {
     expect(log).toBe('api repos/acme/widgets/actions/jobs/4711/logs\nfailed\n\tline 2');
   });
 
+  it('keeps errors between an interrupted terminal title and a later hyperlink', async () => {
+    const log = await checkLog(`
+      printf '\\033]0;building\\nerror: missing file\\n\\033]8;;https://example.com\\007details\\033]8;;\\007\\n'
+    `);
+    expect(log).toContain('\nerror: missing file\ndetails\n');
+  });
+
   it('reads formatted logs with older versions of gh', async () => {
     const log = await checkLog(`
       if [ -n "$3" ]; then
