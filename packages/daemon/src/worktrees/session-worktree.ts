@@ -1,4 +1,14 @@
-import { closeSync, lstatSync, openSync, rmSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import {
+  closeSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  rmdirSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+  writeSync,
+} from 'node:fs';
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path';
 import {
   RpcError,
@@ -391,9 +401,9 @@ async function cleanUpMissingCheckout(mainCheckout: string, made: Destination): 
 }
 
 /**
- * Call only before the session runs. Keeps a completed checkout and its branch if Git
- * refuses removal. Only a failed addition passes `folderExisted`. A false value allows
- * removal of its partial checkout after verifying ownership. Never throws.
+ * Call only before the session runs. Only a failed addition passes `folderExisted`.
+ * Keeps partial checkouts with files, pre-existing folders and completed checkouts
+ * that Git refuses to remove. Never throws.
  */
 export async function rollBackSessionWorktree(
   mainCheckout: string,
@@ -414,24 +424,44 @@ export async function rollBackSessionWorktree(
     if (!unchanged() || (await holdsWorktree(made.path, env ?? undefined)) !== false) return false;
     return unchanged() && readMarker(marker) === owner;
   };
-  if (!(await mayRemove().catch(() => false))) return;
-  if (!env || (await tryGit(mainCheckout, ['worktree', 'remove', made.path], env)) === null) {
-    if (made.folderExisted !== false) return;
+  if (made.folderExisted !== undefined) {
+    if (made.folderExisted) return;
     const common = await tryGit(mainCheckout, [
       'rev-parse',
       '--path-format=absolute',
       '--git-common-dir',
     ]);
     if (!common || dirname(gitDir) !== join(pathFromGit(common), 'worktrees')) return;
-    if (!(await mayRemove().catch(() => false))) return;
-    try {
-      rmSync(made.path, { recursive: true, force: true });
-      rmSync(gitDir, { recursive: true, force: true });
-    } catch {
-      return;
-    }
-  }
+  } else if (!env) return;
+  if (!(await mayRemove().catch(() => false))) return;
+  if (made.folderExisted === false && !removeUnpopulatedCheckout(made.path, gitDir)) return;
+  if ((await tryGit(mainCheckout, ['worktree', 'remove', made.path], env ?? undefined)) === null)
+    return;
   await deleteBranchAt(mainCheckout, made.branch, made.baseCommit);
+}
+
+// Git sees staged deletions in an empty --no-checkout worktree. It can unregister a missing one.
+function removeUnpopulatedCheckout(path: string, gitDir: string): boolean {
+  try {
+    const entries = readdirSync(path);
+    if (entries.length !== 1 || entries[0] !== '.git') return false;
+    if (['index', 'index.lock', 'locked'].some((name) => occupied(join(gitDir, name))))
+      return false;
+    const sameFolder = captureFolder(path);
+    const link = join(path, '.git');
+    const file = readRegularFile(link, SHORT_FILE_BYTES);
+    if (!file || file.truncated) return false;
+    unlinkSync(link);
+    try {
+      rmdirSync(path);
+    } catch {
+      if (sameFolder()) writeFileSync(link, file.bytes, { flag: 'wx' });
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** True when something, also a dangling symlink, has the name `path`. */
