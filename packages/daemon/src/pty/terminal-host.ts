@@ -2,7 +2,7 @@ import { accessSync, constants } from 'node:fs';
 import { findPackageJSON } from 'node:module';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { setTimeout as sleep } from 'node:timers/promises';
+import { setImmediate as nextTurn, setTimeout as sleep } from 'node:timers/promises';
 import { EventEmitter } from 'node:events';
 import { RpcError, type ResultOf } from '@sessionhub/protocol';
 import {
@@ -56,6 +56,19 @@ export interface TerminalHostEvents {
 }
 
 const GROUPS_REFRESH_MS = 1000;
+
+// A descendant can keep the PTY open or keep writing after the shell exits.
+async function drainOutput(entry: Running): Promise<void> {
+  const deadline = performance.now() + 200;
+  do {
+    const before = entry.scrollback.end;
+    entry.process.resume();
+    // Two check phases enclose a full I/O poll, even when resume ran in a timer.
+    await nextTurn();
+    await nextTurn();
+    if (before === entry.scrollback.end) return;
+  } while (performance.now() < deadline);
+}
 
 function checksShellStart() {
   return process.platform === 'linux' || process.platform === 'darwin';
@@ -174,7 +187,7 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
       entry.scrollback.append(data);
       this.emit('data', options.id, data, start, entry.generation);
     });
-    const exitedShell = (exitCode: number) => {
+    const finishExit = (exitCode: number) => {
       markExited();
       if (!closed.has(child)) entry.programs?.close();
       // A shell tab that reopens keeps its id, so a new process can hold it by now.
@@ -189,6 +202,7 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
       this.emit('exit', options.id, exitCode, entry.generation);
     };
     let monitor: NodeJS.Timeout | undefined;
+    let draining = false;
     if (supervised && started) {
       const reapers = options.family!.reapers;
       reapers.set(child.pid, started);
@@ -197,7 +211,9 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
         const row = linuxProcess(child.pid);
         if (row?.started === started && row.name?.startsWith('exit:')) {
           clearInterval(monitor);
-          exitedShell(Number(row.name.slice(5)));
+          draining = true;
+          const code = Number(row.name.slice(5));
+          void drainOutput(entry).then(() => finishExit(code));
         }
       }, 200);
       monitor.unref();
@@ -206,7 +222,7 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
       clearInterval(monitor);
       const reapers = options.family?.reapers;
       if (started && reapers?.get(child.pid) === started) reapers.delete(child.pid);
-      exitedShell(exitCode);
+      if (!draining) finishExit(exitCode);
     });
   }
 
