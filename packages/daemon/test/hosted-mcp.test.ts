@@ -195,6 +195,96 @@ async function hosted(agent: 'codex' | 'claude', id?: string) {
   return { client, url, authorization, sessionId };
 }
 
+const clientBin = process.env.SESSIONHUB_MCP_CLIENTS;
+
+function clientScript(agent: 'claude' | 'codex') {
+  const executable = shellQuote(slashed(join(clientBin!, agent)));
+  const claude = agent === 'claude';
+  const args = claude
+    ? '--print --input-format stream-json --output-format stream-json --verbose'
+    : 'app-server';
+  const init = claude
+    ? [{ type: 'control_request', request_id: '1', request: { subtype: 'initialize' } }]
+    : [
+        {
+          method: 'initialize',
+          id: 1,
+          params: { clientInfo: { name: 'sessionhub', version: '1' } },
+        },
+        { method: 'initialized', params: {} },
+      ];
+  const input = init.map((message) => shellQuote(JSON.stringify(message))).join(' ');
+  return `#!/bin/sh
+export CODEX_HOME=${shellQuote(slashed(codexDir()))} CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+export OPENAI_BASE_URL=http://127.0.0.1:1 ANTHROPIC_BASE_URL=http://127.0.0.1:1
+echo client-started
+{
+  printf '%s\\n' ${input}
+  while IFS= read -r line && [ -n "$line" ]; do printf '%s\\n' "$line"; done
+} | ${executable} "$@" ${args} | while IFS= read -r response; do
+  case "$response" in *report_status*) echo tools-ready ;; esac
+done
+`;
+}
+
+it.runIf(clientBin)(
+  'revokes each foreground credential with real Claude Code and Codex clients',
+  async () => {
+    const lookup = vi.spyOn(daemon.sessions, 'mcpSession');
+    const launch = async (agent: 'claude' | 'codex') => {
+      writeFileSync(join(home, agent), clientScript(agent));
+      const { id } = await rpc.request('sessions.create', { agent, cwd: home });
+      const terminal = daemon.sessions.agentTerminal(id)!;
+      await waitFor(() => daemon.host.buffer(terminal.id).includes('client-started'), 20000);
+      let requestId = 1;
+      await vi.waitFor(
+        () => {
+          if (daemon.host.buffer(terminal.id).includes('tools-ready')) return;
+          const status =
+            agent === 'claude'
+              ? {
+                  type: 'control_request',
+                  request_id: String(++requestId),
+                  request: { subtype: 'mcp_status' },
+                }
+              : { method: 'mcpServerStatus/list', id: ++requestId, params: {} };
+          daemon.host.write(terminal.id, JSON.stringify(status) + '\r');
+          throw new Error(agent + ' did not list the Sessionhub tools');
+        },
+        { timeout: 20000, interval: 500 },
+      );
+      const call = lookup.mock.settledResults.findIndex(
+        (r) => r.type === 'fulfilled' && r.value === id,
+      );
+      expect(call, agent + ' did not authenticate').toBeGreaterThanOrEqual(0);
+      return { id, token: lookup.mock.calls[call]![0], terminal };
+    };
+    const claude = await launch('claude');
+    const codex = await launch('codex');
+    expect(claude.token === codex.token).toBe(false);
+    for (const job of [claude, codex]) {
+      expect(await daemon.sessions.mcpSession(job.token)).toBe(job.id);
+      daemon.host.write(job.terminal.id, '\r');
+      await vi.waitFor(
+        async () => {
+          await daemon.sessions.refreshAgents();
+          expect(daemon.sessions.agentRunning(job.id)).toBe(false);
+        },
+        { timeout: 10000 },
+      );
+      daemon.host.write(
+        job.terminal.id,
+        'test -z "$SESSIONHUB_MCP_TOKEN" && ' + fakeAgentCommand + '\r',
+      );
+      await waitFor(() => daemon.host.buffer(job.terminal.id).includes('fake agent ready'));
+      await daemon.sessions.refreshAgents();
+      expect(daemon.sessions.agentRunning(job.id)).toBe(true);
+      expect(await daemon.sessions.mcpSession(job.token)).toBeNull();
+    }
+  },
+  120000,
+);
+
 it('shares a loopback listener and routes concurrent calls by launch credential alone', async () => {
   const [claude, codex] = await Promise.all([hosted('claude'), hosted('codex')]);
   expect(claude.url).toBe(codex.url);
