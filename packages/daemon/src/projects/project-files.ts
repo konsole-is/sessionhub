@@ -158,22 +158,15 @@ async function ensure(path: string): Promise<void> {
 
 function setVerifiedMode(path: string, expected: BigIntStats, id: string, mode: number) {
   const parent = pinned(dirname(path));
-  const guard =
-    parent?.kind === 'windows'
-      ? parent.api.guardMode(parent.handle, basename(path), expected, id)
-      : undefined;
+  if (parent?.kind === 'windows')
+    return parent.api.setReadOnly(parent.handle, basename(path), expected, id, mode === 0o400);
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
-    const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    try {
-      const actual = fstatSync(fd, { bigint: true });
-      if (stamp(actual) !== stamp(expected))
-        throw new Error('Project file changed during replacement.');
-      fchmodSync(fd, mode);
-    } finally {
-      closeSync(fd);
-    }
+    if (stamp(fstatSync(fd, { bigint: true })) !== stamp(expected))
+      throw new Error('Project file changed during replacement.');
+    fchmodSync(fd, mode);
   } finally {
-    if (guard !== undefined && parent?.kind === 'windows') parent.api.close(guard);
+    closeSync(fd);
   }
 }
 

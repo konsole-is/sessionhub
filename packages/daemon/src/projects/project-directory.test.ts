@@ -29,15 +29,17 @@ async function windowsDirectory(fileSystem?: string) {
   } as BigIntStats;
   let next = 0;
   const close = vi.fn();
+  const setInfo = vi.fn(() => 1);
   bind.mockImplementation((signature: string, method?: string) => {
     if (method === 'NtCreateFile')
       return (out: number[], ...args: unknown[]) => {
-        if (args[5] !== 3) return -1;
+        if (args[5] !== 7 || args[0] !== (0x00100000 | 0x80 | 0x100)) return -1;
         out[0] = 3;
         return 0;
       };
     if (signature.includes('CreateFileW')) return () => ++next;
     if (signature.includes('CloseHandle')) return close;
+    if (signature.includes('SetFileInformationByHandle')) return setInfo;
     if (signature.includes('GetVolumeInformationByHandleW'))
       return (...args: unknown[]) => {
         const name = args[6] as Uint16Array;
@@ -57,7 +59,7 @@ async function windowsDirectory(fileSystem?: string) {
       };
     if (signature.includes('GetFileInformationByHandle'))
       return (handle: number, data: Buffer) => {
-        data.writeUInt32LE(handle === 3 ? 0 : 0x10, 0);
+        data.writeUInt32LE(handle === 3 ? 0x20 : 0x10, 0);
         data.writeUInt32LE(2, 28);
         data.writeUInt32LE(1, 40);
         data.writeUInt32LE(7, 48);
@@ -66,7 +68,7 @@ async function windowsDirectory(fileSystem?: string) {
     return vi.fn();
   });
   vi.stubGlobal('process', Object.create(process, { platform: { value: 'win32' } }));
-  return { pin: () => pinDirectory('C:\\work', expected), close };
+  return { pin: () => pinDirectory('C:\\work', expected), close, setInfo };
 }
 
 it('rejects directories with matching low file IDs but different ReFS identities', async () => {
@@ -88,7 +90,7 @@ it.each(['ReFS', 'unknown'])('refuses a missing full file ID on %s', async (fs) 
 });
 
 it('allows a busy writer during permission recovery but excludes it from snapshot reads', async () => {
-  const { pin } = await windowsDirectory('FAT32');
+  const { pin, setInfo, close } = await windowsDirectory('FAT32');
   const directory = pin();
   if (directory.kind !== 'windows') throw new Error('Expected a Windows handle');
   const { handle, api } = directory;
@@ -102,7 +104,11 @@ it('allows a busy writer during permission recovery but excludes it from snapsho
   try {
     const id = 'FAT32/2/7';
     await expect(api.readFile(handle, 'plan.md', file, id)).rejects.toThrow(/Cannot open/);
-    api.close(api.guardMode(handle, 'plan.md', file, id));
+    api.setReadOnly(handle, 'plan.md', file, id, true);
+    const basic = Buffer.alloc(40);
+    basic.writeUInt32LE(0x21, 32);
+    expect(setInfo).toHaveBeenCalledWith(3, 0, basic, 40);
+    expect(close).toHaveBeenCalledWith(3);
   } finally {
     directory.close();
   }

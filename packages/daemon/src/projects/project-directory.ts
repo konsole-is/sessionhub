@@ -92,6 +92,9 @@ function windowsApi() {
   const infoEx = kernel.func(
     'int __stdcall GetFileInformationByHandleEx(intptr, int, _Out_ uint8 *, uint32)',
   );
+  const setInfo = kernel.func(
+    'int __stdcall SetFileInformationByHandle(intptr, int, const uint8 *, uint32)',
+  );
   const volumeInfo = kernel.func(
     'int __stdcall GetVolumeInformationByHandleW(intptr, void *, uint32, void *, void *, void *, _Out_ uint16 *, uint32)',
   );
@@ -99,6 +102,8 @@ function windowsApi() {
   const shareWrite = 2;
   const shareDelete = 4;
   const readAttributes = 0x80;
+  const writeAttributes = 0x100;
+  const readOnly = 1;
   const openReparsePoint = 0x00200000;
   const openExisting = 3;
   const backupSemantics = 0x02000000;
@@ -128,7 +133,7 @@ function windowsApi() {
     ) as number;
     if (handle === -1) throw new Error('Cannot inspect project file.');
     try {
-      return checkedIdentity(handle, expected);
+      return checkedInfo(handle, expected).id;
     } finally {
       close(handle);
     }
@@ -138,7 +143,6 @@ function windowsApi() {
     const readData = 0x01;
     const synchronize = 0x00100000;
     const caseInsensitive = 0x40;
-    const readOnly = 1;
     const fileOpen = 1;
     const createNew = 2;
     const nonDirectoryFile = 0x40;
@@ -156,10 +160,12 @@ function windowsApi() {
       throw new Error('Invalid project file name.');
     const output = [0];
     const existing = mode !== 'create';
-    const sharing = mode === 'permissions' ? shareRead | shareWrite : shareRead;
+    const sharing = mode === 'permissions' ? shareRead | shareWrite | shareDelete : shareRead;
+    const access =
+      mode === 'permissions' ? readAttributes | writeAttributes : readData | readAttributes;
     const status = create(
       output,
-      (existing ? readData | readAttributes : genericWrite) | synchronize,
+      (existing ? access : genericWrite) | synchronize,
       {
         length: koffi.sizeof(attributes),
         root,
@@ -180,7 +186,7 @@ function windowsApi() {
     if (status !== 0) throw new Error('Cannot open project file: ' + status);
     return output[0]!;
   }
-  function checkedIdentity(handle: number, expected: BigIntStats) {
+  function checkedInfo(handle: number, expected: BigIntStats) {
     const data = Buffer.alloc(52);
     if (!info(handle, data)) throw new Error('Cannot verify project file.');
     const flags = data.readUInt32LE(0);
@@ -198,7 +204,7 @@ function windowsApi() {
       (expected.isFile() && (links !== 1 || size !== expected.size))
     )
       throw new Error('Project file changed.');
-    return identity(handle, volume, id);
+    return { id: identity(handle, volume, id), flags };
   }
   function checkedFile(
     root: number,
@@ -209,8 +215,9 @@ function windowsApi() {
   ) {
     const handle = relativeFile(root, name, mode);
     try {
-      if (checkedIdentity(handle, expected) !== id) throw new Error('Project file changed.');
-      return handle;
+      const current = checkedInfo(handle, expected);
+      if (current.id !== id) throw new Error('Project file changed.');
+      return { handle, flags: current.flags };
     } catch (error) {
       close(handle);
       throw error;
@@ -231,8 +238,20 @@ function windowsApi() {
   return {
     close,
     pathIdentity,
-    guardMode(root: number, name: string, expected: BigIntStats, id: string) {
-      return checkedFile(root, name, expected, id, 'permissions');
+    setReadOnly(root: number, name: string, expected: BigIntStats, id: string, enabled: boolean) {
+      const { handle, flags } = checkedFile(root, name, expected, id, 'permissions');
+      try {
+        const normal = 0x80;
+        const basicInfo = 0;
+        const attributes = enabled ? (flags & ~normal) | readOnly : flags & ~readOnly || normal;
+        // Zero timestamps leave the file times unchanged in FILE_BASIC_INFO.
+        const data = Buffer.alloc(40);
+        data.writeUInt32LE(attributes >>> 0, 32);
+        if (!setInfo(handle, basicInfo, data, data.length))
+          throw new Error('Cannot update project file permissions.');
+      } finally {
+        close(handle);
+      }
     },
     directory(path: string, expected: BigIntStats) {
       const id = pathIdentity(path, expected);
@@ -251,7 +270,7 @@ function windowsApi() {
       ) as number;
       if (handle === -1) throw new Error('Cannot pin project directory.');
       try {
-        if (checkedIdentity(handle, expected) !== id) throw new Error('Project directory changed.');
+        if (checkedInfo(handle, expected).id !== id) throw new Error('Project directory changed.');
         return handle;
       } catch (error) {
         close(handle);
@@ -262,11 +281,11 @@ function windowsApi() {
       return relativeFile(root, name, 'create');
     },
     async readFile(root: number, name: string, expected: BigIntStats, id: string) {
-      const handle = checkedFile(root, name, expected, id, 'read');
+      const { handle } = checkedFile(root, name, expected, id, 'read');
       try {
         const bytes = Buffer.alloc(Number(expected.size));
         await transfer('read', handle, bytes);
-        if (checkedIdentity(handle, expected) !== id) throw new Error('Project file changed.');
+        if (checkedInfo(handle, expected).id !== id) throw new Error('Project file changed.');
         return bytes;
       } finally {
         close(handle);
