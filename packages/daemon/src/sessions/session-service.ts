@@ -600,10 +600,8 @@ export class SessionService {
           if (selection) {
             try {
               noteCopies(placed.notes, selection.copy(), selection.notIgnored);
-              if (selection.skipped) {
-                placed.notes.push(selection.skipped);
-                internal.copyWarnings?.push(selection.skipped);
-              }
+              placed.notes.push(...selection.skipped);
+              internal.copyWarnings?.push(...selection.skipped);
             } catch (error) {
               copyFailure(error);
             }

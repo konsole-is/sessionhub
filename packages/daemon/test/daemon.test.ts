@@ -6156,12 +6156,12 @@ describe('daemon over its socket', () => {
   });
 
   describe('in a session worktree', () => {
-    const turnOn = () =>
+    const turnOn = (copyFiles = ['.env']) =>
       setConfig({
         worktrees: {
           startSessionsInWorktree: true,
           path: '{repoParent}/{repo}-{id}',
-          copyFiles: ['.env'],
+          copyFiles,
           repositories: {},
         },
       });
@@ -6441,10 +6441,29 @@ describe('daemon over its socket', () => {
       expect(activityOf(sibling.id)).toContain('Copied from the main checkout: .env');
     });
 
+    it('lists skipped .gitignore files in Activity alongside the files copied for a sibling', async () => {
+      await turnOn(['.gitignore', '.env']);
+      writeFileSync(join(repo, '.git/info/exclude'), '.gitignore\n.env\n');
+      mkdirSync(join(repo, 'config'));
+      writeFileSync(join(repo, '.gitignore'), '.env\n');
+      writeFileSync(join(repo, 'config/.gitignore'), '.env\n');
+      writeFileSync(join(repo, '.env'), 'LOCAL=1\n');
+      const owner = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+      const sibling = await daemon.sessions.create({ cwd: repo }, 'agent', { siblingOf: owner.id });
+      const activity = activityOf(sibling.id);
+      expect(activity).toContain(
+        'Skipped .gitignore, config/.gitignore to preserve the destination’s ignore rules.',
+      );
+      expect(activity).toContain('Copied from the main checkout: .env');
+    });
+
     it.each([true, false])(
       'starts a sibling on older Git without a known system config path (destination ignores file: %s)',
       async (ignored) => {
-        await turnOn();
+        await turnOn(['.gitignore', '.env']);
+        mkdirSync(join(repo, 'config'));
+        writeFileSync(join(repo, '.git/info/exclude'), 'config/.gitignore\n');
+        writeFileSync(join(repo, 'config/.gitignore'), '.env\n');
         if (ignored) addIgnoredEnv(repo);
         else {
           writeFileSync(join(repo, '.gitignore'), '!.env\n');
@@ -6477,6 +6496,9 @@ describe('daemon over its socket', () => {
           const sibling = daemon.sessions.get(/Started session (\S+) /.exec(reply)![1]!);
           const warning =
             'Skipped .env because Git could not identify the system configuration file.';
+          const rules = 'Skipped config/.gitignore to preserve the destination’s ignore rules.';
+          expect(activityOf(sibling.id)).toContain(rules);
+          expect(reply).toContain(rules);
           if (ignored) expect(reply).toContain(warning);
           else expect(reply).not.toContain(warning);
           expect(existsSync(join(sibling.cwd, '.env'))).toBe(false);

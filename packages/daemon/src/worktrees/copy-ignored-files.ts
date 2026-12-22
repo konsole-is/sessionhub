@@ -92,7 +92,7 @@ export interface IgnoredFileSelection {
   hasFiles: boolean;
   copy: () => string[];
   notIgnored: string[];
-  skipped?: string;
+  skipped: string[];
 }
 
 async function systemConfigPath(root: string): Promise<string | null> {
@@ -214,7 +214,8 @@ export async function prepareIgnoredFiles(
   deferred = false,
 ): Promise<() => Promise<IgnoredFileSelection>> {
   const active = patterns.filter((pattern) => !/[\r\n]/.test(pattern));
-  if (active.length === 0) return async () => ({ hasFiles: false, copy: () => [], notIgnored: [] });
+  if (active.length === 0)
+    return async () => ({ hasFiles: false, copy: () => [], notIgnored: [], skipped: [] });
   const candidates = new Set<string>();
   for (const entry of await ignoredFiles(from)) {
     if (!entry.endsWith('/')) candidates.add(entry);
@@ -222,9 +223,12 @@ export async function prepareIgnoredFiles(
       for (const file of await ignoredFiles(from, entry)) candidates.add(file);
   }
   const target = realPath(to);
-  const matched = (await matching(from, active, [...candidates]))
-    .filter((path) => !deferred || basename(path).toLowerCase() !== '.gitignore')
-    .sort();
+  const matched: string[] = [];
+  const rules: string[] = [];
+  for (const path of (await matching(from, active, [...candidates])).sort()) {
+    if (deferred && basename(path).toLowerCase() === '.gitignore') rules.push(path);
+    else matched.push(path);
+  }
   const copy = (files: string[]) => {
     if (!unchanged()) throw new Error('The worktree changed before copying ignored files');
     const copied: string[] = [];
@@ -248,15 +252,16 @@ export async function prepareIgnoredFiles(
     const ignored = new Set(await ignoredIn(to, paths));
     const current = deferred && ignored.size && inputs ? await ignoreInputs(to, paths) : inputs;
     const notIgnored = matched.filter((file) => !ignored.has(file));
-    if (!inputs || !before || !current)
-      return {
-        hasFiles: false,
-        copy: () => [],
-        notIgnored,
-        skipped: ignored.size
-          ? `Skipped ${[...ignored].join(', ')} because Git could not identify the system configuration file.`
-          : undefined,
-      };
+    const skipped: string[] = [];
+    if (rules.length)
+      skipped.push(`Skipped ${rules.join(', ')} to preserve the destination’s ignore rules.`);
+    if (!inputs || !before || !current) {
+      if (ignored.size)
+        skipped.push(
+          `Skipped ${[...ignored].join(', ')} because Git could not identify the system configuration file.`,
+        );
+      return { hasFiles: false, copy: () => [], notIgnored, skipped };
+    }
     return {
       hasFiles: ignored.size > 0,
       copy: () => {
@@ -269,6 +274,7 @@ export async function prepareIgnoredFiles(
         return copy(matched.filter((file) => ignored.has(file)));
       },
       notIgnored,
+      skipped,
     };
   };
 }
