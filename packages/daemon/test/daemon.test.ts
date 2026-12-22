@@ -5529,6 +5529,31 @@ describe('daemon over its socket', () => {
     expect(daemon.store.liveIndependentCount('original')).toBe(10);
   });
 
+  it('releases the independent session slot when terminal startup fails on create or reopen', async () => {
+    const origin = await daemon.sessions.create({ cwd: repo });
+    const spawn = vi.spyOn(daemon.host, 'spawn').mockImplementationOnce(() => {
+      throw new Error('terminal allocation failed');
+    });
+    await expect(
+      daemon.sessions.create({ cwd: repo }, 'agent', { siblingOf: origin.id }),
+    ).rejects.toThrow('terminal allocation failed');
+    const failed = daemon.store.listSessions().find((s) => s.independentOrigin === origin.id)!;
+    expect(failed.state).toBe('ended');
+    expect(daemon.sessions.agentTerminal(failed.id)).toBeNull();
+    expect(daemon.store.liveIndependentCount(origin.id)).toBe(0);
+
+    daemon.store.updateSession(failed.id, { state: 'idle', needsReopen: true });
+    vi.spyOn(daemon.host, 'waitForOutput').mockRejectedValueOnce(new Error('shell failed'));
+    await expect(daemon.sessions.reopen(failed.id)).rejects.toThrow('shell failed');
+    expect(daemon.host.isAlive(spawn.mock.calls.at(-1)![0].id)).toBe(false);
+    expect(daemon.sessions.get(failed.id)).toMatchObject({ state: 'ended', needsReopen: true });
+    expect(daemon.sessions.agentTerminal(failed.id)).toBeNull();
+    expect(daemon.store.liveIndependentCount(origin.id)).toBe(0);
+    await daemon.sessions.reopen(failed.id);
+    expect(daemon.sessions.agentTerminal(failed.id)).not.toBeNull();
+    expect(daemon.store.liveIndependentCount(origin.id)).toBe(1);
+  });
+
   it('reserves an independent session slot before closing the agent shell on reopen', async () => {
     const { session, terminal } = await startSession();
     const origin = await daemon.sessions.create({ cwd: repo });

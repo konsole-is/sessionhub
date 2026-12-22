@@ -1150,7 +1150,9 @@ export class SessionService {
           usesCodex: codex,
           hooksSeen: false,
           ...(!agentConfig?.resume ? { agentSessionId: null, transcriptPath: null } : {}),
-          ...(session.needsReopen ? {} : { state: 'starting' as const }),
+          ...(session.needsReopen && current.state !== 'ended'
+            ? {}
+            : { state: 'starting' as const }),
           endedAt: null,
         });
       } finally {
@@ -2291,20 +2293,41 @@ export class SessionService {
       title: session.agent,
       cwd: session.cwd,
     };
+    try {
+      await this.launchInShell(record, command, extraEnv);
+    } catch (error) {
+      if (this.host.isAlive(record.id)) {
+        this.host.kill(record.id);
+        await this.host.waitForExit(record.id, TERMINAL_EXIT_MS);
+      }
+      this.store.deleteTerminal(record.id);
+      this.onTerminalExit(record.id, record);
+      throw error;
+    }
+    terminalsChanged(this.notifier, this.store, session.id);
+    // A running agent takes replies to review threads, which changes their firstReply.
+    changesChanged(this.notifier, this.store, session.id);
+  }
+
+  private async launchInShell(
+    record: TerminalRecord,
+    command: string,
+    extraEnv: Record<string, string>,
+  ): Promise<void> {
     const shell = this.shellCommand(record.id);
     this.store.insertTerminal(record);
     this.launches.set(record.id, {
       command,
       shell: this.shellName(),
-      hasMessageRule: this.messageCodes.has(session.id),
+      hasMessageRule: this.messageCodes.has(record.sessionId),
     });
     const history = terminalHistoryOf(command);
     if (history) this.histories.set(record.id, history);
     this.host.spawn({
       id: record.id,
       ...shell,
-      cwd: session.cwd,
-      env: { ...this.terminalEnv(session.id), ...extraEnv },
+      cwd: record.cwd,
+      env: { ...this.terminalEnv(record.sessionId), ...extraEnv },
     });
     // Typing the command into the user's own shell applies the shell profile,
     // direnv and shell functions that choose the agent's configuration.
@@ -2316,10 +2339,7 @@ export class SessionService {
       command = basename(shell.shell) === 'fish' ? foreground : `( eval ${shellQuote(command)} )`;
     }
     // The normal stop or archive closes the shell.
-    if (this.mayLaunch(session.id)) this.host.write(record.id, command + '\r');
-    terminalsChanged(this.notifier, this.store, session.id);
-    // A running agent takes replies to review threads, which changes their firstReply.
-    changesChanged(this.notifier, this.store, session.id);
+    if (this.mayLaunch(record.sessionId)) this.host.write(record.id, command + '\r');
   }
 
   private spawnShell(record: TerminalRecord): void {
@@ -2331,7 +2351,7 @@ export class SessionService {
     });
   }
 
-  private onTerminalExit(terminalId: string): void {
+  private onTerminalExit(terminalId: string, failedStart?: TerminalRecord): void {
     this.histories.delete(terminalId);
     this.launches.delete(terminalId);
     this.continuations.delete(terminalId);
@@ -2341,13 +2361,18 @@ export class SessionService {
     this.waitsForDraft.delete(terminalId);
     let terminal: TerminalRecord;
     try {
-      terminal = this.findTerminal(terminalId);
+      terminal = failedStart ?? this.findTerminal(terminalId);
     } catch {
       return;
     }
     if (terminal.kind === 'agent') {
       const session = this.store.getSession(terminal.sessionId);
-      if (!this.stopping && session && session.state !== 'archived' && session.state !== 'ended') {
+      if (
+        (!this.stopping || failedStart) &&
+        session &&
+        session.state !== 'archived' &&
+        session.state !== 'ended'
+      ) {
         this.store.updateSession(session.id, {
           state: 'ended',
           endedAt: Date.now(),
