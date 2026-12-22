@@ -2769,6 +2769,44 @@ describe('daemon over its socket', () => {
     },
   );
 
+  it.skipIf(process.platform === 'win32')(
+    'frees a server port before restart when an unmarked shell ignores SIGHUP and the first scan fails',
+    async () => {
+      writeServerLauncher(true);
+      const { session } = await startSession();
+      const host = daemon.host;
+      const spawn = host.spawn.bind(host);
+      // On macOS the shell is a direct child of the daemon. Exercise that path on Linux too.
+      const direct = vi
+        .spyOn(host, 'spawn')
+        .mockImplementationOnce((options) =>
+          spawn(process.platform === 'linux' ? { ...options, family: undefined } : options),
+        );
+      const shell = await daemon.sessions.openShell(session.id).finally(() => direct.mockRestore());
+      const identity = host.shellIdentity(shell.id)!;
+      host.write(shell.id, 'exec env -i "$(command -v node)" server.cjs own\r');
+      const file = join(repo, 'own');
+      await waitFor(() => existsSync(file) && !!readFileSync(file, 'utf8'));
+      const port = Number(readFileSync(file, 'utf8'));
+      const scan = vi
+        .spyOn(sessionPrograms, 'trackSessionPrograms')
+        .mockRejectedValueOnce(new Error('scan failed'));
+      try {
+        client.close();
+        await daemon.stop();
+        await expectPortFree(port);
+      } finally {
+        scan.mockRestore();
+        const cleanup = await sessionPrograms.trackSessionPrograms(
+          session.id,
+          [identity],
+          new sessionPrograms.ProcessFamily(),
+        );
+        await cleanup();
+      }
+    },
+  );
+
   it.each(['normal', 'failed initial scan', 'failed cleanup scan'])(
     'frees a detached server port before daemon restart (%s)',
     async (scanResult) => {
