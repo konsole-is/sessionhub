@@ -87,6 +87,48 @@ function addOrigin(repo: Repo): string {
 const failsWith = (code: string) => expect.objectContaining({ code });
 
 describe('createSessionWorktree', () => {
+  it('recovers a locked registration when worktree add reports failure after creating it', async () => {
+    const repo = testRepo();
+    const git = gitCommands.git;
+    const spy = vi.spyOn(gitCommands, 'git').mockImplementation(async (cwd, args, ...rest) => {
+      const result = await git(cwd, args, ...rest);
+      if (args[0] === 'worktree' && args[1] === 'add') throw new Error('registration timed out');
+      return result;
+    });
+    try {
+      await expect(create(repo)).rejects.toEqual(failsWith('worktree_failed'));
+    } finally {
+      spy.mockRestore();
+    }
+    expect(repo.git(repo.dir, 'worktree', 'list', '--porcelain')).not.toContain('widgets-3f9a2c1d');
+    expect(repo.git(repo.dir, 'branch', '--list', 'session/*')).toBe('session/3f9a2c1d');
+  });
+
+  it.each(['write failure', 'new lock', 'new owner'])(
+    'releases only its registration lock after a marker failure (%s)',
+    async (failure) => {
+      const repo = testRepo();
+      const fs = await import('node:fs');
+      const path = join(repo.home, 'widgets-3f9a2c1d');
+      const link = vi.spyOn(fs, 'linkSync').mockImplementationOnce((_, marker) => {
+        const gitDir = dirname(String(marker));
+        if (failure === 'new lock') writeFileSync(join(gitDir, 'locked'), 'another lock\n');
+        if (failure === 'new owner') writeFileSync(marker, 'another owner\n');
+        throw new Error('marker publication failed');
+      });
+      try {
+        await expect(create(repo)).rejects.toEqual(failsWith('worktree_failed'));
+      } finally {
+        link.mockRestore();
+      }
+      const list = repo.git(repo.dir, 'worktree', 'list', '--porcelain');
+      expect(list).not.toContain('locked sessionhub registration');
+      if (failure === 'new lock') expect(list).toContain('locked another lock');
+      if (failure === 'new owner') expect(await sessionMarker(path)).toBe('another owner');
+      if (failure === 'write failure') expect(existsSync(path)).toBe(false);
+    },
+  );
+
   it.each(['staged change', 'index lock'])(
     'preserves a competing %s during initial index creation',
     async (kind) => {

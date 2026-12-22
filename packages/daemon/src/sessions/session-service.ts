@@ -72,6 +72,7 @@ import {
   captureLinkedCheckout,
   createSessionWorktree,
   recoverRegistration,
+  registrationLockFolder,
   rollBackSessionWorktree,
   type SessionWorktree,
   type WorktreeRegistration,
@@ -503,21 +504,21 @@ export class SessionService {
         const worktrees = linked ? [linked] : [];
         const admitted: StartingSibling['worktrees'] = [];
         try {
-          if (siblingOf) {
+          if (siblingOf || placed.createdWorktree) {
             const layout = placed.createdWorktree ? gitLayout(placed.cwd) : originalLayout;
             const root =
               placed.createdWorktree?.path ?? linked ?? (repo && realPathOrSame(repo.main));
             if (!layout || (layout[0]?.root ?? null) !== root)
               throw new RpcError('The worktree changed during setup', 'worktree_in_use');
             checks.push(() => isDeepStrictEqual(gitLayout(placed.cwd), layout));
+            if (placed.createdWorktree && placed.cwd !== placed.createdWorktree.path)
+              checks.push(captureFolder(placed.cwd));
             if (placed.createdWorktree) worktrees.push(placed.createdWorktree.path);
-            worktrees.push(...(await this.enclosingWorktrees(layout.slice(1))));
+            if (siblingOf) worktrees.push(...(await this.enclosingWorktrees(layout.slice(1))));
             for (const path of worktrees) {
               if (path !== placed.createdWorktree?.path)
                 checks.push(captureLinkedCheckout(path).unchanged);
             }
-            if (placed.createdWorktree && placed.cwd !== placed.createdWorktree.path)
-              checks.push(captureFolder(placed.cwd));
           }
           const cwd = realPathOrSame(placed.cwd);
           let markers: Awaited<ReturnType<typeof sessionMarkerFile>>[];
@@ -560,10 +561,11 @@ export class SessionService {
                 `${holders.map((holder) => `"${holder.title}"`).join(', ')} already works in ${path}`,
                 'worktree_in_use',
               );
+            if (marker && (siblingOf || path === placed.createdWorktree?.path))
+              checks.push(() => marker.read() === marked);
             if (siblingOf) {
               this.checkSiblingWorktree(path, marked, processes, parentId ? null : siblingOf);
               admitted.push({ path, marked });
-              if (marker) checks.push(() => marker.read() === marked);
             }
             if (path === linked && holders.length === 0 && marker)
               claim = () => marker.replace(marked, id);
@@ -613,7 +615,7 @@ export class SessionService {
         releasePlace();
         const firstSnapshot = placed.createdWorktree ? this.seeMainCheckout?.(inserted) : undefined;
         if (!siblingOf) claim?.();
-        return { record: inserted, firstSnapshot, trust: placed.trust };
+        return { record: inserted, firstSnapshot, trust: placed.trust, unchanged };
       });
     })().finally(async () => {
       try {
@@ -630,6 +632,7 @@ export class SessionService {
       record,
       firstSnapshot,
       trust,
+      unchanged,
     }: Awaited<typeof placing>): Promise<Session> => {
       await firstSnapshot;
       const { beforeLaunch } = internal;
@@ -650,7 +653,7 @@ export class SessionService {
       // Archiving a parent with "keep" leaves even an unlaunched sibling in starting.
       const mayStart = () => {
         if (!this.mayLaunch(record.id)) return false;
-        if (!sibling) return true;
+        if (!sibling) return unchanged();
         if (
           parentId &&
           (!this.mayLaunch(parentId) || this.store.projectOfSession(parentId) !== projectId)
@@ -667,6 +670,15 @@ export class SessionService {
       const cancelled = async () => {
         if (siblingOf && this.mayLaunch(record.id)) await this.archive(record.id, 'archive');
         if (siblingOf) throw new RpcError('The sibling launch was cancelled.', 'invalid');
+        if (record.createdWorktree && this.mayLaunch(record.id) && !unchanged()) {
+          this.store.updateSession(record.id, { createdWorktree: null });
+          this.store.setValue(pendingTrustKey(record.id), null);
+          await this.archive(record.id, 'archive');
+          throw new RpcError(
+            'The launch was cancelled because the worktree changed.',
+            'worktree_in_use',
+          );
+        }
         return publicSession(this.get(record.id));
       };
       if (!mayStart()) return cancelled();
@@ -1444,7 +1456,8 @@ export class SessionService {
   }
 
   private forgetRegistration(id: string): void {
-    if (this.startsClosed || !this.registrations.has(id)) return;
+    const registration = this.registrations.get(id);
+    if (this.startsClosed || !registration || registrationLockFolder(registration)) return;
     this.saveRegistrations(id);
     this.registrations.delete(id);
   }

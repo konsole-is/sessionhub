@@ -7287,9 +7287,15 @@ describe('daemon over its socket', () => {
       });
     };
 
-    it.each(['snapshot', 'shell'])(
-      'cancels a sibling launch when the checkout changes during the %s',
-      async (stage) => {
+    const checkoutChanges = [
+      ['sibling', 'snapshot'],
+      ['sibling', 'shell'],
+      ['regular', 'snapshot'],
+      ['regular', 'shell'],
+    ] as const;
+    it.each(checkoutChanges)(
+      'cancels a %s launch when the checkout changes during the %s',
+      async (kind, stage) => {
         const { release, reading, launches } = await holdMainCheckoutReads();
         const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
         const configDir = join(home, 'agent-config');
@@ -7318,13 +7324,23 @@ describe('daemon over its socket', () => {
         };
         if (stage === 'shell') {
           release();
-          changeDuringShellStart(replace);
+          if (kind === 'regular') {
+            changeDuringShellStart(() => {
+              checkout = linkedCheckout();
+              execFileSync('git', ['switch', '-qc', 'another-branch'], {
+                cwd: checkout,
+                env: gitTestEnv,
+              });
+            });
+          } else changeDuringShellStart(replace);
         }
         vi.stubEnv('CLAUDE_CONFIG_DIR', configDir);
         try {
-          const start = daemon.sessions.create({ cwd: repo, agent: 'claude' }, 'agent', {
-            siblingOf: caller.id,
-          });
+          const start = daemon.sessions.create(
+            { cwd: repo, agent: 'claude' },
+            'agent',
+            kind === 'sibling' ? { siblingOf: caller.id } : {},
+          );
           if (stage === 'snapshot') {
             await reading;
             try {
@@ -7341,10 +7357,10 @@ describe('daemon over its socket', () => {
         if (stage === 'snapshot') expect(launches).not.toHaveBeenCalled();
         expect(writes).not.toHaveBeenCalled();
         expect(existsSync(join(checkout, 'restore.go'))).toBe(true);
-        const sibling = daemon.store.listSessions().find((s) => s.id !== caller.id)!;
-        expect(sibling.state).toBe('archived');
-        expect(sibling.createdWorktree).toBeNull();
-        expect(daemon.sessions.terminals(sibling.id).some((t) => t.alive)).toBe(false);
+        const cancelled = daemon.store.listSessions().find((s) => s.id !== caller.id)!;
+        expect(cancelled.state).toBe('archived');
+        expect(cancelled.createdWorktree).toBeNull();
+        expect(daemon.sessions.terminals(cancelled.id).some((t) => t.alive)).toBe(false);
         expect(daemon.store.liveIndependentCount(caller.id)).toBe(0);
       },
     );
@@ -8146,6 +8162,32 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
       }
       expect(existsSync(sibling.cwd)).toBe(false);
       expect(daemon.sessions.get(sibling.id).state).toBe('archived');
+    });
+
+    it('retries a failed registration unlock on restart', async () => {
+      await turnOn();
+      const { git, tryGit } = gitCommands;
+      const unlock = vi.spyOn(gitCommands, 'git').mockImplementation(async (dir, args, ...rest) => {
+        if (args[1] === 'unlock') throw new Error('unlock failed');
+        return git(dir, args, ...rest);
+      });
+      const retry = vi
+        .spyOn(gitCommands, 'tryGit')
+        .mockImplementation(async (dir, args, ...rest) => {
+          if (args[1] === 'unlock') return null;
+          return tryGit(dir, args, ...rest);
+        });
+      try {
+        await expect(daemon.sessions.create({ cwd: repo })).rejects.toThrow(/unlock failed/);
+      } finally {
+        unlock.mockRestore();
+        retry.mockRestore();
+      }
+      const failed = linkedCheckout();
+      expect(daemon.store.value('pendingWorktrees')).toContain(JSON.stringify(failed));
+      await restartDaemon();
+      await waitFor(() => daemon.store.value('pendingWorktrees') === null);
+      expect(existsSync(failed)).toBe(false);
     });
 
     it.each(['insert', 'commit'])(

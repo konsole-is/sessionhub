@@ -290,6 +290,20 @@ async function linkedGitFolder(folder: string): Promise<string | null | undefine
 
 const registrationReason = (id: string) => `sessionhub registration ${id}`;
 
+function ownsRegistrationLock(gitDir: string, sessionId: string): boolean {
+  const reason = readRegularFile(join(gitDir, 'locked'), SHORT_FILE_BYTES);
+  return (
+    !!reason &&
+    !reason.truncated &&
+    reason.bytes.toString('utf8').trim() === registrationReason(sessionId)
+  );
+}
+
+export function registrationLockFolder({ path, sessionId }: WorktreeRegistration): string | null {
+  const gitDir = checkoutIdentity(path)?.gitDir;
+  return gitDir && ownsRegistrationLock(gitDir, sessionId) ? gitDir : null;
+}
+
 async function unlockRegistration(
   registration: WorktreeRegistration,
   checkout: SessionWorktree['checkout'],
@@ -297,16 +311,10 @@ async function unlockRegistration(
 ) {
   const { mainCheckout, path, sessionId } = registration;
   if (!checkout.gitDir || !checkout.unchanged()) return false;
-  const lock = join(checkout.gitDir, 'locked');
-  const reason = readRegularFile(lock, SHORT_FILE_BYTES);
-  if (
-    !reason ||
-    reason.truncated ||
-    reason.bytes.toString('utf8').trim() !== registrationReason(sessionId)
-  )
-    return false;
+  if (!ownsRegistrationLock(checkout.gitDir, sessionId)) return false;
   const file = join(checkout.gitDir, MARKER_FILE);
   if (readMarker(file) !== sessionId && !writeMarker(file, sessionId, null)) return false;
+  if (!checkout.unchanged() || !ownsRegistrationLock(checkout.gitDir, sessionId)) return false;
   await git(mainCheckout, ['worktree', 'unlock', path], undefined, undefined, undefined, signal);
   return true;
 }
@@ -433,6 +441,13 @@ async function addWorktree(
     await checkCheckout();
   } catch (error) {
     if (signal?.aborted) throw error;
+    const gitDir = registrationLockFolder(made);
+    if (gitDir) {
+      // Git can time out after registering the checkout but before reporting success.
+      checkout ??= await captureCheckout(made);
+      if (checkout.gitDir !== gitDir || registrationLockFolder(made) !== gitDir) throw error;
+      await tryGit(mainCheckout, ['worktree', 'unlock', made.path]);
+    }
     if (checkout)
       await rollBackSessionWorktree(mainCheckout, { ...checkout, folderExisted }, canRollBack);
     throw error;
@@ -613,6 +628,7 @@ export async function rollBackSessionWorktree(
   let index: string | null = null;
   const mayRemove = async () => {
     const owner = readMarker(marker);
+    if (made.sessionId && owner !== null && owner !== made.sessionId) return false;
     if (
       (await tryGit(made.path, ['rev-parse', '--verify', 'HEAD'], env ?? undefined)) !==
       made.baseCommit
