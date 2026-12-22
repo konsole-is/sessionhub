@@ -1345,6 +1345,61 @@ describe('ClaudeAdapter', () => {
       );
       expect(tracked()).toEqual([]);
     });
+
+    it('recognizes full GitHub API creation URLs and rejects other hosts', () => {
+      const { bash, tracked } = session();
+      const pr = 'https://github.com/acme/app/pull/42';
+      bash(
+        'gh api https://api.github.com/repos/acme/app/pulls --input body.json',
+        JSON.stringify({ html_url: pr }),
+      );
+      bash('gh api https://api.github.com/repos/acme/app/issues -f title=Fix', issue(1));
+      bash('gh api https://example.com/repos/acme/app/issues -f title=Fix', issue(2));
+      expect(tracked().sort()).toEqual([issue(1), pr]);
+    });
+
+    it('keeps a new pull request after an unrelated setup fallback', () => {
+      const { bash, tracked } = session();
+      const pr = 'https://github.com/acme/app/pull/42';
+      bash('git fetch origin || true; gh pr create --fill', pr);
+      expect(tracked()).toEqual([pr]);
+    });
+
+    it('accepts a jq projection only when its input comes from creation', () => {
+      const { bash, tracked } = session();
+      const post = 'gh api repos/acme/app/issues -f title=Fix';
+      bash(`${post} >new.json; jq -r .html_url <old.json`, issue(1));
+      bash(`${post} || jq -r .html_url <old.json`, issue(2));
+      bash(`${post} | jq -r .html_url <old.json`, issue(3));
+      bash(`${post}; jq -r .html_url`, issue(4));
+      bash(`${post} | jq -r .html_url`, issue(5));
+      bash(`${post}; cd app; jq -r .html_url 0<old.json`, issue(6));
+      bash(`${post} | jq -r .html_url 0<old.json`, issue(7));
+      bash(`${post} 2>log | jq -r .html_url`, issue(8));
+      expect(tracked()).toEqual([issue(5), issue(8)]);
+    });
+
+    it('keeps the PR created before a later command fails but skips a failed creation', () => {
+      const { call, tracked } = session();
+      const pr = 'https://github.com/acme/app/pull/42';
+      call(
+        'exec_command',
+        { cmd: 'gh pr create --fill && gh pr checks' },
+        { exit_code: 1, output: pr },
+      );
+      call('exec_command', { cmd: 'gh pr create --fill' }, { exit_code: 1, output: pr + '1' });
+      call(
+        'exec_command',
+        { cmd: 'gh pr create --fill && gh pr checks' },
+        { exit_code: 1, output: 'Already exists: ' + pr + '2' },
+      );
+      call(
+        'exec_command',
+        { cmd: 'cd app && gh pr create --fill && gh pr checks' },
+        { exit_code: 1, output: pr + '3' },
+      );
+      expect(tracked()).toEqual([pr, pr + '3']);
+    });
   });
 
   it('does not add a pull request as an artifact of a review session', () => {

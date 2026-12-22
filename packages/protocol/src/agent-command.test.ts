@@ -5,16 +5,24 @@ it('keeps shell separators in arguments and skips comments between commands', ()
   expect(
     bashCommands("echo 'a;b' && gh api \\\n  -f 'title=x | y' # ignore; this\ncd app"),
   ).toEqual([
-    { words: ['echo', 'a;b'], followedByFallback: false },
-    { words: ['gh', 'api', '-f', 'title=x | y'], followedByFallback: false },
-    { words: ['cd', 'app'], followedByFallback: false },
+    { words: ['echo', 'a;b'], separator: '&&', redirects: [] },
+    { words: ['gh', 'api', '-f', 'title=x | y'], separator: '\n', redirects: [] },
+    { words: ['cd', 'app'], separator: '', redirects: [] },
   ]);
 });
 
 it('distinguishes a fallback from a quoted operator', () => {
   expect(bashCommands("one || two 'x || y'")).toEqual([
-    { words: ['one'], followedByFallback: true },
-    { words: ['two', 'x || y'], followedByFallback: false },
+    { words: ['one'], separator: '||', redirects: [] },
+    { words: ['two', 'x || y'], separator: '', redirects: [] },
+  ]);
+});
+
+it('preserves pipelines and redirects separately from the command arguments', () => {
+  expect(bashCommands('one >out; two | three <in')).toEqual([
+    { words: ['one'], separator: ';', redirects: ['>'] },
+    { words: ['two'], separator: '|', redirects: [] },
+    { words: ['three'], separator: '', redirects: ['<'] },
   ]);
 });
 

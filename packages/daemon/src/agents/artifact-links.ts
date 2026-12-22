@@ -99,9 +99,9 @@ function apiCreation(args: string[]) {
   // gh api sends a POST when the command gives fields, unless it names another method.
   const fields = values.field ?? values['raw-field'] ?? values.input;
   if (values.method ? values.method.toUpperCase() !== 'POST' : !fields) return null;
-  const path = positionals[0]!.match(
-    /^\/?repos\/(?:[\w.-]+|\{owner\})\/(?:[\w.-]+|\{repo\})\/(pulls|issues)\/?$/,
-  );
+  const path = positionals[0]!
+    .replace(/^https:\/\/api\.github\.com\//i, '')
+    .match(/^\/?repos\/(?:[\w.-]+|\{owner\})\/(?:[\w.-]+|\{repo\})\/(pulls|issues)\/?$/);
   if (!path) return null;
   return path[1] === 'pulls' ? 'post-pr' : 'post-issue';
 }
@@ -126,24 +126,38 @@ function operation(words: string[]) {
   return (verb === 'pr' || verb === 'issue') && words[i] === 'create' ? verb : null;
 }
 
-function shellUrls(command: string, response: unknown, stdout: unknown) {
+function shellUrls(command: string, response: unknown, stdout: unknown, failed: boolean) {
   const script = command
     .replace(/<<-?[ \t]*['"]?(\w+)['"]?([^\n]*)\n[\s\S]*?^\t*\1[ \t]*$/gm, '$2')
     .replace(/^[ \t]*cat[ \t]*>[^;|&\n]+/gm, '');
-  const commands = bashCommands(script);
-  const actions = commands.map(({ words }) => operation(words));
-  // A fallback can succeed and print an existing item's URL after creation fails.
-  if (commands.some(({ followedByFallback }, i) => followedByFallback && actions[i + 1] === null))
-    return [];
+  const commands = bashCommands(script).map((part) => ({ ...part, action: operation(part.words) }));
+  const actions = commands.map(({ action, separator, redirects }, index) => {
+    if (action === 'html-url') return commands[index - 1]?.separator === '|' ? action : null;
+    if (action === 'setup' || !action) return action;
+    const next = commands[index + 1];
+    // A fallback can succeed and print an existing item's URL after creation fails.
+    if (separator === '||' || redirects.some((r) => /^(?:1|&)?>/.test(r))) return null;
+    // The exit code belongs to the whole script. A later command can fail after creation.
+    if (failed && !(separator === '&&' && next)) return null;
+    if (
+      next?.action === 'html-url' &&
+      (separator !== '|' || next.redirects.some((r) => /^0?</.test(r)))
+    )
+      return null;
+    if (separator === '|' && action !== 'pr' && next?.action !== 'html-url') return null;
+    return action;
+  });
   const urls: (string | null)[] = [];
   const text = typeof stdout === 'string' ? stdout : flattenToText(response);
   // gh prints the new URL on its own line.
   const lines = text.split('\n').map((line) => line.trim());
   const pr = actions.indexOf('pr');
   if (pr !== -1) {
-    const bare = pr === 0 && lines.find((line) => bareLink(line, 'pr'));
+    const bare =
+      actions.slice(0, pr).every((a) => a === 'setup') &&
+      lines.find((line) => bareLink(line, 'pr'));
     if (bare) urls.push(bare);
-    else {
+    else if (!failed) {
       const links = new Set(pullRequestUrlsIn(text));
       if (links.size === 1) urls.push(...links);
     }
@@ -177,14 +191,15 @@ export function createdItems(
     stdout?: unknown;
     isError?: unknown;
   } | null;
-  if (result?.isError || (typeof result?.exit_code === 'number' && result.exit_code !== 0))
-    return [];
+  if (result?.isError) return [];
+  const failed = typeof result?.exit_code === 'number' && result.exit_code !== 0;
   const command = tool === 'Bash' ? args?.command : tool === 'exec_command' ? args?.cmd : undefined;
   const urls: (string | null)[] = [];
   if (typeof command === 'string') {
     if (!/\bgh\s/.test(command)) return [];
-    urls.push(...shellUrls(command, result?.output ?? response, result?.stdout));
-  } else if (/^mcp__.+__create_pull_request$/.test(tool ?? '')) {
+    urls.push(...shellUrls(command, result?.output ?? response, result?.stdout, failed));
+  } else if (failed) return [];
+  else if (/^mcp__.+__create_pull_request$/.test(tool ?? '')) {
     urls.push(createdUrlIn(response, 'pr'));
   } else if (
     /^mcp__.+__(?:github[_.])?create_issue$/.test(tool ?? '') ||

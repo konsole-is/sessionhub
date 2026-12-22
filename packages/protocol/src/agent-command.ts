@@ -187,16 +187,18 @@ function shellWord(line: string, start: number, shell: string) {
   return { word, end: i };
 }
 
-/** Arguments of simple Bash commands, without redirects or expansion. Omit heredoc bodies first. */
+/** Simple Bash commands with redirects and separators kept apart from arguments. Omit heredoc bodies first. */
 export function bashCommands(command: string) {
-  const commands: Array<{ words: string[]; followedByFallback: boolean }> = [];
+  const commands: Array<{ words: string[]; separator: string; redirects: string[] }> = [];
   let start = 0;
   while (start < command.length) {
-    const { words, stop } = shellWords(command, 'bash', undefined, start);
-    if (words.length) commands.push({ words, followedByFallback: command.startsWith('||', stop) });
+    const { words, stop, redirects } = shellWords(command, 'bash', undefined, start);
     const end = command[stop] === '#' ? command.indexOf('\n', stop) : stop;
+    const pair = command.slice(end, end + 2);
+    const separator = pair === '||' || pair === '&&' ? pair : (command[end] ?? '');
+    if (words.length) commands.push({ words, separator, redirects });
     if (end === -1) break;
-    start = end + 1;
+    start = end + separator.length;
   }
   return commands;
 }
@@ -205,6 +207,8 @@ export function bashCommands(command: string) {
 function shellWords(command: string, shell: string, argumentsAt?: number, start?: number) {
   const words: string[] = [];
   const spans: Span[] = [];
+  const redirects: string[] = [];
+  let fd = '';
   let target = false;
   let i = argumentsAt ?? start ?? /^[ \t\n]*/.exec(command)![0].length;
   let insertion = i;
@@ -222,6 +226,8 @@ function shellWords(command: string, shell: string, argumentsAt?: number, start?
     if (shell === 'fish' && /^\d*>\|/.test(command.slice(i))) break;
     if (char === '>' || char === '<' || (char === '&' && command[i + 1] === '>')) {
       const redirect = /^(?:&>>?|>>?|<<?)[&|]?/.exec(command.slice(i))!;
+      redirects.push(fd + redirect[0]);
+      fd = '';
       i += redirect[0].length;
       insertion = i;
       target = true;
@@ -231,6 +237,7 @@ function shellWords(command: string, shell: string, argumentsAt?: number, start?
     const { word, end } = shellWord(command, start, shell);
     i = end;
     const descriptor = /^\d+$/.test(command.slice(start, end)) && /[<>]/.test(command[end] ?? '');
+    if (descriptor) fd = word;
     if (!target && !descriptor) {
       if (argumentsAt !== undefined && word === '--') break;
       spans.push({ start, end });
@@ -239,7 +246,7 @@ function shellWords(command: string, shell: string, argumentsAt?: number, start?
     insertion = end;
     target = false;
   }
-  return { words, spans, end: insertion, stop: i };
+  return { words, spans, end: insertion, stop: i, redirects };
 }
 
 function agentCommand(command: string, agent: string, variable: string, shell: string) {
