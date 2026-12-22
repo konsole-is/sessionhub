@@ -170,8 +170,8 @@ export interface Methods {
   'terminals.openShell': { params: { sessionId: string }; result: Terminal };
   'terminals.close': { params: { terminalId: string }; result: null };
   /**
-   * `end` is the position of the end of `buffer` in all the output of the terminal, counted in
-   * UTF-16 code units. An older daemon leaves it out.
+   * `end` counts UTF-16 code units from terminal startup through the entire snapshot,
+   * even when `buffer` holds only the first page. Older daemons can omit it.
    */
   /** `cols` and `rows` give the size of the pseudo-terminal that the agent draws for. */
   'terminals.attach': {
