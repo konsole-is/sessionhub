@@ -47,8 +47,9 @@ test: ## Run the tests of every package.
 	$(PNPM) exec vitest run
 
 .PHONY: test-session-programs
-test-session-programs: ## Check native process identity and forced shutdown across sessions.
+test-session-programs: ## Check process identity, detached server cleanup and isolation between sessions.
 	$(PNPM) exec vitest run --reporter=verbose packages/daemon/src/pty/session-programs.native.test.ts
+	$(PNPM) exec vitest run --reporter=verbose --hideSkippedTests packages/daemon/test/daemon.test.ts -t "frees a detached server port|stops a detached child with a filtered environment"
 
 .PHONY: test-concurrent-exits
 test-concurrent-exits: ## Close 20,000 terminals in groups of ten on Windows.
