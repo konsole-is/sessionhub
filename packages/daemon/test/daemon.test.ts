@@ -5359,7 +5359,7 @@ describe('daemon over its socket', () => {
     for (let level = 1; level <= 3; level++)
       parent = (await daemon.sessions.create({ cwd: repo, parentId: parent })).id;
     await expect(daemon.sessions.create({ cwd: repo, parentId: parent })).rejects.toThrow(
-      /at most 3 levels/,
+      /at most 3 levels below a top-level session/,
     );
 
     const busy = await client.request('sessions.create', { cwd: repo });
@@ -5879,6 +5879,21 @@ describe('daemon over its socket', () => {
       expect(root.createdWorktree?.branch).toBe(`session/${shortOf(root.id)}`);
       expect(root.cwd).not.toBe(session.cwd);
       expect(reply).toContain(root.cwd);
+    });
+
+    it('refuses a sibling launch when Git cannot identify an occupied linked worktree', async () => {
+      const linked = join(home, 'manual');
+      execFileSync('git', ['worktree', 'add', '-q', linked, '-b', 'manual'], { cwd: repo });
+      const session = await daemon.sessions.create({ cwd: linked });
+      writeFileSync(join(repo, '.git', 'config'), '[core\n');
+      await expect(
+        daemon.mcp.call({ sessionEnv: session.id, parentPid: 0 }, 'spawn_sibling_session', {
+          placement: 'root',
+          cwd: '.',
+          prompt: 'Improve search',
+        }),
+      ).rejects.toMatchObject({ code: 'worktree_failed' });
+      expect(daemon.store.listSessions()).toHaveLength(1);
     });
 
     it('counts chained and concurrent independent starts against the original tree’s limit', async () => {

@@ -157,7 +157,7 @@ const TERMINAL_EXIT_MS = 2000;
 /** Windows gives a program 5 seconds to end after its terminal closed. */
 const PROGRAM_EXIT_MS = 5000;
 
-/** The most levels of sessions that agents can start below a session that the owner started. */
+/** The most levels of sessions that agents can start below a top-level session. */
 export const MAX_NESTING = 3;
 /** The most child sessions of one session that run at the same time. */
 export const MAX_LIVE_CHILDREN = 10;
@@ -1887,9 +1887,8 @@ export class SessionService {
    * In a linked worktree, it marks the worktree as the session's when no live session holds
    * it. Throws `worktree_failed` when the creation fails, and `worktree_in_use` when
    * `params.warnIfWorktreeInUse` is set and a live session works in the linked worktree.
-   * Also throws `worktree_failed`, unless `params.inMainCheckout` is set, when git cannot
-   * read the repository that holds `folder` and that repository starts sessions in a
-   * session worktree.
+   * Unless `params.inMainCheckout` is set, an unreadable repository causes `worktree_failed`
+   * for sibling launches and for repositories that start sessions in a worktree.
    */
   private async placeSession(
     sessionId: string,
@@ -1909,7 +1908,11 @@ export class SessionService {
       if (params.inMainCheckout === true) return inPlace;
       // Git fails, for example on a broken configuration, in a folder of a repository.
       const unread = gitEntryAbove(folder);
-      if (unread && resolveWorktreeSettings(this.config(), unread).startSessionsInWorktree)
+      if (
+        unread &&
+        (internal.siblingOf ||
+          resolveWorktreeSettings(this.config(), unread).startSessionsInWorktree)
+      )
         throw new RpcError(
           `could not create a worktree for the session: git cannot read the repository at ${unread}`,
           'worktree_failed',
@@ -1989,7 +1992,7 @@ export class SessionService {
       up = this.store.getSession(up)?.parentId ?? null;
     if (depth >= MAX_NESTING)
       throw new RpcError(
-        `sessions can nest at most ${MAX_NESTING} levels below a session that you started`,
+        `sessions can nest at most ${MAX_NESTING} levels below a top-level session`,
         'invalid',
       );
     const live = this.store
