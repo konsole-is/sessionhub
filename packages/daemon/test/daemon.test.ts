@@ -7962,6 +7962,116 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
       },
     );
 
+    it.each([
+      ['destination', 'admission'],
+      ['ancestor', 'admission'],
+      ['destination', 'shell'],
+      ['ancestor', 'shell'],
+    ])('refuses a new Git entry in the %s during sibling %s', async (where, stage) => {
+      const owner = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+      const target = join(home, 'target');
+      const cwd = where === 'destination' ? target : join(target, 'sub');
+      mkdirSync(cwd, { recursive: true });
+      const original = statSync(cwd, { bigint: true }).ino;
+      const register = () => {
+        const args =
+          where === 'destination'
+            ? ['worktree', 'add', '-q', '-b', 'taken', target]
+            : ['init', '-q', '--separate-git-dir', join(home, 'git-data'), target];
+        execFileSync('git', args, { cwd: repo, env: gitTestEnv });
+      };
+      const writes = vi.spyOn(daemon.host, 'write');
+      const lookup = gitCommands.repository;
+      const spy = vi.spyOn(gitCommands, 'repository');
+      try {
+        if (stage === 'shell') changeDuringShellStart(register);
+        else
+          spy.mockImplementationOnce(async (dir) => {
+            const result = await lookup(dir);
+            register();
+            return result;
+          });
+        const start = daemon.sessions.create({ cwd, inMainCheckout: true }, 'agent', {
+          siblingOf: owner.id,
+        });
+        if (stage === 'shell') await expect(start).rejects.toThrow(/cancelled/i);
+        else await expect(start).rejects.toMatchObject({ code: 'worktree_in_use' });
+        expect(writes).not.toHaveBeenCalled();
+        expect(statSync(cwd, { bigint: true }).ino).toBe(original);
+        expect(existsSync(join(target, '.git'))).toBe(true);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it.each(['spawn', 'exit', 'changed owner'])(
+      'cleans up only the original unused checkout after a failed sibling start (%s)',
+      async (stage) => {
+        await turnOn();
+        const owner = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+        const writes = vi.spyOn(daemon.host, 'write');
+        if (stage === 'exit') {
+          vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async (id) => {
+            daemon.host.kill(id);
+            await daemon.host.waitForExit(id, 5000);
+          });
+        } else {
+          vi.spyOn(daemon.host, 'spawn').mockImplementationOnce(() => {
+            if (stage === 'changed owner') {
+              const dir = execFileSync('git', ['rev-parse', '--absolute-git-dir'], {
+                cwd: linkedCheckout(),
+                encoding: 'utf8',
+              }).trim();
+              writeFileSync(join(dir, MARKER_FILE), owner.id);
+            }
+            throw new Error('terminal allocation failed');
+          });
+        }
+        await expect(
+          daemon.sessions.create({ cwd: repo }, 'agent', { siblingOf: owner.id }),
+        ).rejects.toThrow(stage === 'exit' ? /cancelled/i : /allocation failed/);
+        const sibling = daemon.store.listSessions().find((s) => s.id !== owner.id)!;
+        expect(sibling.state).toBe('ended');
+        expect(writes).not.toHaveBeenCalled();
+        expect(existsSync(sibling.cwd)).toBe(stage === 'changed owner');
+        expect(sibling.createdWorktree).toBeNull();
+        expect(
+          execFileSync('git', ['branch', '--list', 'session/*'], { cwd: repo, encoding: 'utf8' }),
+        ).toContain('session/' + shortOf(sibling.id));
+      },
+    );
+
+    it('hands the sibling checkout to an archive still waiting for shell exit', async () => {
+      await turnOn();
+      const owner = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+      const shell = Promise.withResolvers<void>();
+      const waiting = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const wait = daemon.host.waitForExit.bind(daemon.host);
+      vi.spyOn(daemon.host, 'waitForExit').mockImplementationOnce(async (id, timeout) => {
+        await wait(id, timeout);
+        waiting.resolve();
+        await release.promise;
+      });
+      vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async () => {
+        shell.resolve();
+        await waiting.promise;
+      });
+      const start = daemon.sessions.create({ cwd: repo }, 'agent', { siblingOf: owner.id });
+      await shell.promise;
+      const sibling = daemon.store.listSessions().find((s) => s.id !== owner.id)!;
+      const archive = daemon.sessions.archive(sibling.id, 'archive');
+      try {
+        await expect(start).rejects.toThrow(/cancelled/i);
+        expect(existsSync(sibling.cwd)).toBe(true);
+      } finally {
+        release.resolve();
+        await archive;
+      }
+      expect(existsSync(sibling.cwd)).toBe(false);
+      expect(daemon.sessions.get(sibling.id).state).toBe('archived');
+    });
+
     it('lets a stop wait for a start that waits for its snapshot, and starts no agent', async () => {
       const { release, reading, launches } = await holdMainCheckoutReads();
       let settled = false;

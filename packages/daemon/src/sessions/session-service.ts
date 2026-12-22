@@ -239,6 +239,7 @@ export interface SendOptions {
 }
 
 interface StartingSibling {
+  createdWorktree: CreatedWorktree | null;
   worktrees: { path: string; marked: string | null }[];
   unchanged: () => boolean;
   claim: (() => boolean) | undefined;
@@ -478,6 +479,7 @@ export class SessionService {
         let claim: (() => boolean) | undefined;
         const checks = placed.checkout ? [placed.checkout.unchanged] : [];
         if (originalFolder && !placed.createdWorktree) checks.push(originalFolder);
+        if (siblingOf && !repo) checks.push(() => gitEntryAbove(placed.cwd) === null);
         const unchanged = () => checks.every((check) => check());
         const worktrees = linked ? [linked] : [];
         const admitted: StartingSibling['worktrees'] = [];
@@ -574,7 +576,13 @@ export class SessionService {
             placed,
           );
         });
-        if (siblingOf) this.startingSiblings.set(id, { worktrees: admitted, unchanged, claim });
+        if (siblingOf)
+          this.startingSiblings.set(id, {
+            createdWorktree: placed.createdWorktree,
+            worktrees: admitted,
+            unchanged,
+            claim,
+          });
         if (params.projectId !== undefined) this.projects?.addSession(params.projectId, id);
         releasePlace();
         const firstSnapshot = placed.createdWorktree ? this.seeMainCheckout?.(inserted) : undefined;
@@ -672,9 +680,18 @@ export class SessionService {
         return await launch(await placing);
       } finally {
         releasePlace();
-        this.starts.delete(id);
-        started();
-        if (this.startingSiblings.delete(id) && !this.stopping) this.endPendingSibling(id);
+        try {
+          const sibling = this.startingSiblings.get(id);
+          this.startingSiblings.delete(id);
+          if (sibling && !this.stopping) {
+            this.endPendingSibling(id);
+            if (!this.archiving.has(id) && this.get(id).state !== 'archived')
+              await this.removeCreatedWorktree(id, [id], sibling);
+          }
+        } finally {
+          this.starts.delete(id);
+          started();
+        }
       }
     })();
     this.placings.add(starting);
@@ -926,8 +943,7 @@ export class SessionService {
     for (const id of archived) if (!this.store.value(siblingLaunchKey(id))) this.removeCiLogs(id);
     for (const id of archived) await this.unpinReview(id);
     // After every session of the archive stopped, none of them works in a worktree any more.
-    for (const id of archived)
-      await this.removeCreatedWorktree(id, archived, starting.get(id)?.unchanged);
+    for (const id of archived) await this.removeCreatedWorktree(id, archived, starting.get(id));
   }
 
   /** Writes, in the activity of each live session that a session of `parents` started, that its parent was archived. */
@@ -1046,10 +1062,11 @@ export class SessionService {
   private async removeCreatedWorktree(
     sessionId: string,
     archived: string[],
-    unchanged?: () => boolean,
+    sibling?: StartingSibling,
   ): Promise<void> {
-    const created = this.get(sessionId).createdWorktree;
+    const created = sibling ? sibling.createdWorktree : this.get(sessionId).createdWorktree;
     if (!created) return;
+    const unchanged = sibling?.unchanged;
     if (unchanged && !unchanged()) {
       this.store.updateSession(sessionId, { createdWorktree: null });
       worktreesChanged(this.notifier, this.store, sessionId);
@@ -1059,7 +1076,7 @@ export class SessionService {
     const earlier = this.cleaning.get(folder);
     if (earlier) {
       await earlier;
-      return this.removeCreatedWorktree(sessionId, archived, unchanged);
+      return this.removeCreatedWorktree(sessionId, archived, sibling);
     }
     let finish!: () => void;
     this.cleaning.set(folder, new Promise((resolve) => (finish = resolve)));
