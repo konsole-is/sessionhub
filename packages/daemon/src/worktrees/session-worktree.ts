@@ -274,7 +274,7 @@ async function addWorktree(
     // A failed add can leave a branch, but the folder may belong to a competing add.
     if (checkout)
       await rollBackSessionWorktree(mainCheckout, { ...checkout, folderExisted }, canRollBack);
-    else if (!folderExisted) await cleanUpMissingCheckout(mainCheckout, made);
+    else await deleteBranchAt(mainCheckout, made.branch, made.baseCommit);
     throw error;
   }
   return checkout;

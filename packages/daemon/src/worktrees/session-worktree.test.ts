@@ -800,6 +800,21 @@ describe('rollBackSessionWorktree', () => {
     expect(repo.git(repo.dir, 'rev-parse', branch)).toBe(base);
   });
 
+  it('removes its own branch when another process occupies the destination', async () => {
+    const repo = testRepo();
+    const folder = join(repo.home, 'widgets-3f9a2c1d');
+    await expect(
+      create(repo, {
+        reservePath: (path) => {
+          mkdirSync(path);
+          writeFileSync(join(path, 'notes.txt'), 'notes\n');
+        },
+      }),
+    ).rejects.toEqual(failsWith('worktree_failed'));
+    expect(readFileSync(join(folder, 'notes.txt'), 'utf8')).toBe('notes\n');
+    expect(repo.git(repo.dir, 'branch', '--list', 'session/*')).toBe('');
+  });
+
   it('keeps a folder that existed before the attempt', async () => {
     const repo = testRepo();
     const folder = join(repo.home, 'widgets-3f9a2c1d');
