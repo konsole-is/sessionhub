@@ -77,7 +77,9 @@ export function useAgentRequests(
   const prompts = useMemo(() => (session ? requestsFor(session, items) : []), [session, items]);
   const standalone = prompts.find((prompt) => !prompt.review);
   const askedAt =
-    standalone && session?.attentionKind !== 'review'
+    standalone &&
+    session?.attentionKind !== 'review' &&
+    (session?.attentionKind === 'question' || !seen?.has(standalone.id))
       ? overview?.activity.find(
           (entry) =>
             entry.sessionId === session?.id &&
