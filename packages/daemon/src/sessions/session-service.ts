@@ -48,6 +48,7 @@ import {
 } from '../pty/background-commands.ts';
 import type { ProjectService } from '../projects/project-service.ts';
 import { findGitBash } from '../pty/git-bash.ts';
+import { trackSessionPrograms } from '../pty/session-programs.ts';
 import { excludePrompt, shellStateFiles } from '../pty/shell-state.ts';
 import type { SpawnOptions, TerminalHost } from '../pty/terminal-host.ts';
 import type { SessionRecord, Store, TerminalRecord } from '../store/store.ts';
@@ -255,6 +256,7 @@ export class SessionService {
   private loggedUnreadableProcesses = false;
   private readonly queues = new Map<string, Promise<unknown>>();
   private readonly archiving = new Set<string>();
+  private readonly closing = new Set<string>();
   /** The number of children of each session that are starting and not yet stored. */
   private readonly startingChildren = new Map<string, number>();
   /** The starts that have not launched their agent, failed or given up yet. */
@@ -618,7 +620,7 @@ export class SessionService {
   }
 
   /**
-   * Resolves once every terminal of the session has exited or has been sent SIGKILL.
+   * Stops the terminals and their background programs before it marks the session ended.
    * A stop, reopen or archive of a session starts after the earlier one of that
    * session finished.
    */
@@ -626,10 +628,26 @@ export class SessionService {
     return this.inTurn(sessionId, () => this.stopNow(sessionId));
   }
 
-  private async stopNow(sessionId: string): Promise<void> {
+  private async stopNow(sessionId: string, reason: 'Stopped' | 'Ended' = 'Stopped'): Promise<void> {
     const session = this.get(sessionId);
     const terminals = this.store.terminalsOf(sessionId);
-    for (const terminal of terminals) this.host.kill(terminal.id);
+    this.closing.add(sessionId);
+    try {
+      const shells = terminals.map(({ id }) => this.host.pid(id)).filter((pid) => pid !== null);
+      const stopPrograms = await trackSessionPrograms(sessionId, shells);
+      for (const terminal of terminals) this.host.kill(terminal.id);
+      await Promise.all(
+        terminals.map((terminal) => this.host.waitForExit(terminal.id, TERMINAL_EXIT_MS)),
+      );
+      await stopPrograms();
+      if (terminals.some((terminal) => this.host.isAlive(terminal.id)))
+        throw new RpcError(
+          'A terminal is still running. Try stopping the session again.',
+          'unavailable',
+        );
+    } finally {
+      this.closing.delete(sessionId);
+    }
     if (session.state !== 'ended' && session.state !== 'archived') {
       this.store.updateSession(sessionId, {
         state: 'ended',
@@ -637,16 +655,17 @@ export class SessionService {
         attention: null,
         needsReopen: false,
       });
-      this.store.addActivity(sessionId, 'Stopped', 'done');
+      this.store.addActivity(sessionId, reason, 'done');
     }
     // A stop moves a done session from the Done group to Ended, and keeps its report.
     const { done } = this.get(sessionId);
-    if (done && done.clearedAt === null && session.state !== 'archived')
+    if (reason === 'Stopped' && done && done.clearedAt === null && session.state !== 'archived')
       this.store.updateSession(sessionId, { done: { ...done, clearedAt: Date.now() } });
     this.notifier.changed('sessions');
-    await Promise.all(
-      terminals.map((terminal) => this.host.waitForExit(terminal.id, TERMINAL_EXIT_MS)),
-    );
+  }
+
+  isStopping(sessionId: string): boolean {
+    return this.closing.has(sessionId);
   }
 
   /**
@@ -913,13 +932,13 @@ export class SessionService {
     for (const id of new Set(sessionIds)) {
       const session = this.store.getSession(id);
       if (!session?.done || session.done.clearedAt !== null) continue;
-      if (session.state === 'idle') {
+      if (session.state === 'idle' || (session.state === 'ended' && !session.outside)) {
         // The check runs again in the turn, because work queued before it can make the
         // session work again. sessionhub cannot stop a session that started outside it.
         stops.push(
           this.inTurn(id, async () => {
             const current = this.store.getSession(id);
-            if (current?.state !== 'idle' || current.outside) return false;
+            if (current?.state !== session.state || current.outside) return false;
             if (!current.done || current.done.clearedAt !== null) return false;
             await this.stopNow(id);
             return true;
@@ -1166,9 +1185,10 @@ export class SessionService {
     });
   }
 
-  /** Throws for a session that is archived or being archived. */
+  /** Throws for a session that is stopping, archived or being archived. */
   async openShell(sessionId: string): Promise<Terminal> {
     await this.waitToOpen(sessionId);
+    if (this.closing.has(sessionId)) throw new RpcError('the session is stopping', 'invalid');
     const session = this.get(sessionId);
     const count = this.store
       .terminalsOf(sessionId)
@@ -1237,7 +1257,13 @@ export class SessionService {
    */
   agentRunning(sessionId: string): boolean {
     const session = this.store.getSession(sessionId);
-    if (!session || session.state === 'ended' || session.state === 'archived') return false;
+    if (
+      !session ||
+      this.closing.has(sessionId) ||
+      session.state === 'ended' ||
+      session.state === 'archived'
+    )
+      return false;
     const terminal = this.agentTerminal(sessionId);
     if (!terminal || !this.host.isAlive(terminal.id)) return false;
     return this.host.runsJob(terminal.id) === true;
@@ -2107,17 +2133,18 @@ export class SessionService {
   }
 
   /**
-   * Only the agent terminal names its session: a Claude that the owner starts in a
-   * shell tab is a session of its own.
+   * Both kinds of terminal pass their owner to background programs. Only the agent gets
+   * SESSIONHUB_SESSION, so a Claude in a shell tab can report a session of its own.
    */
-  private terminalEnv(sessionId: string | null): Record<string, string> {
+  private terminalEnv({ sessionId, kind }: TerminalRecord): Record<string, string> {
     const env = {
       ...childEnv(this.env),
-      ...(sessionId ? { SESSIONHUB_SESSION: sessionId } : {}),
+      SESSIONHUB_PROCESS_OWNER: sessionId,
+      ...(kind === 'agent' ? { SESSIONHUB_SESSION: sessionId } : {}),
       TERM: 'xterm-256color',
       COLORTERM: 'truecolor',
     };
-    return sessionId && this.gitHooksDir ? hookEnv(env, this.gitHooksDir) : env;
+    return kind === 'agent' && this.gitHooksDir ? hookEnv(env, this.gitHooksDir) : env;
   }
 
   /** The variables that bring the first prompt to the agent. */
@@ -2128,7 +2155,7 @@ export class SessionService {
 
   /** False once the daemon stops, or once the session is archived, being archived or ended. */
   private mayLaunch(sessionId: string): boolean {
-    if (this.stopping || this.archiving.has(sessionId)) return false;
+    if (this.stopping || this.closing.has(sessionId) || this.archiving.has(sessionId)) return false;
     const session = this.store.getSession(sessionId);
     return !!session && session.state !== 'archived' && session.state !== 'ended';
   }
@@ -2158,7 +2185,7 @@ export class SessionService {
       id: record.id,
       ...shell,
       cwd: session.cwd,
-      env: { ...this.terminalEnv(session.id), ...extraEnv },
+      env: { ...this.terminalEnv(record), ...extraEnv },
     });
     // Typing the command into the user's own shell applies the shell profile,
     // direnv and shell functions that choose the agent's configuration.
@@ -2181,7 +2208,7 @@ export class SessionService {
       id: record.id,
       ...this.shellCommand(record.id),
       cwd: record.cwd,
-      env: this.terminalEnv(null),
+      env: this.terminalEnv(record),
     });
   }
 
@@ -2201,13 +2228,19 @@ export class SessionService {
     }
     if (terminal.kind === 'agent') {
       const session = this.store.getSession(terminal.sessionId);
-      if (!this.stopping && session && session.state !== 'archived' && session.state !== 'ended') {
-        this.store.updateSession(session.id, {
-          state: 'ended',
-          endedAt: Date.now(),
-          attention: null,
+      if (
+        !this.stopping &&
+        session &&
+        !this.closing.has(session.id) &&
+        session.state !== 'archived'
+      ) {
+        void this.inTurn(session.id, async () => {
+          // A reopen can replace the agent while its old terminal closes.
+          if (this.stopping || this.agentTerminal(session.id)?.id !== terminalId) return;
+          await this.stopNow(session.id, 'Ended');
+        }).catch((error: Error) => {
+          process.stderr.write(`could not end session ${session.id}: ${error.message}\n`);
         });
-        this.store.addActivity(session.id, 'Ended', 'done');
       }
       this.notifier.changed('sessions');
       changesChanged(this.notifier, this.store, terminal.sessionId);

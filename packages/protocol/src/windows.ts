@@ -337,3 +337,26 @@ export function windowsProcessEnvironment(pid: number): string[] | null {
     return text ? text.toString('utf16le').split('\0') : null;
   });
 }
+
+/** Ends processes that still have the exact NAME=value and returns how many matched. */
+export function endWindowsPrograms(variable: string): number {
+  const { open, close, terminate } = (api ??= load());
+  let found = 0;
+  for (const { pid } of windowsProcesses()) {
+    if (pid === process.pid || !windowsProcessEnvironment(pid)?.includes(variable)) continue;
+    // Keep the handle open while checking ownership again so the id cannot be reused.
+    const handle = open(PROCESS_TERMINATE, false, pid) as number;
+    if (!handle) {
+      found++;
+      continue;
+    }
+    try {
+      if (!windowsProcessEnvironment(pid)?.includes(variable)) continue;
+      found++;
+      terminate(handle, 1);
+    } finally {
+      close(handle);
+    }
+  }
+  return found;
+}

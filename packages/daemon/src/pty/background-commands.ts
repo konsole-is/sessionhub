@@ -13,6 +13,8 @@ export interface ProcessRow {
   pgid: number;
   tpgid: number;
   zombie?: boolean;
+  /** Start time on Unix, to distinguish a process from a later one with the same id. */
+  started?: string;
   /** The program name. On Windows the process groups are zero. */
   name?: string;
 }
@@ -108,6 +110,7 @@ function processesFromProc(): ProcessRow[] {
         pgid: Number(fields[2]),
         tpgid: Number(fields[5]),
         zombie: fields[0] === 'Z',
+        started: fields[19],
       });
     } catch {
       // The process ended while the list was read.
@@ -120,16 +123,22 @@ function processesFromPs(): Promise<ProcessRow[]> {
   return new Promise((resolve) => {
     execFile(
       'ps',
-      ['-A', '-o', 'pid=,ppid=,pgid=,tpgid=,stat=,comm='],
-      { timeout: 2000, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024 },
+      ['-A', '-o', 'pid=,ppid=,pgid=,tpgid=,stat=,lstart=,comm='],
+      {
+        env: { ...process.env, LC_ALL: 'C' },
+        timeout: 2000,
+        killSignal: 'SIGKILL',
+        maxBuffer: 16 * 1024 * 1024,
+      },
       (_error, stdout) => {
         const rows: ProcessRow[] = [];
         for (const line of String(stdout ?? '').split('\n')) {
-          const [pid, ppid, pgid, tpgid, stat, ...command] = line.trim().split(/\s+/);
+          const [pid, ppid, pgid, tpgid, stat, ...rest] = line.trim().split(/\s+/);
           if (!pid || !ppid || !pgid) continue;
           rows.push({
             pid: Number(pid),
-            name: basename(command.join(' ')),
+            started: rest.slice(0, 5).join(' '),
+            name: basename(rest.slice(5).join(' ')),
             ppid: Number(ppid),
             pgid: Number(pgid),
             tpgid: Number(tpgid ?? 0),

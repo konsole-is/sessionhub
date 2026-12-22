@@ -11,7 +11,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { connect, type Socket } from 'node:net';
+import { connect, createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -36,7 +36,14 @@ import { slashed, windowsLacks } from '../../../test/platform.ts';
 import { gitTestEnv } from '../src/worktrees/test-repo.ts';
 import { FakeCodeHost, prRead } from './fake-code-host.ts';
 import { writeProgram } from './fake-program.ts';
-import { fakeAgent, fakeAgentCommand, fakeCodex, oneLine, sessionRecord } from './helpers.ts';
+import {
+  fakeAgent,
+  fakeAgentCommand,
+  fakeCodex,
+  isAlive,
+  oneLine,
+  sessionRecord,
+} from './helpers.ts';
 import { fakeClaude, waitFor, waitForAgentArgs } from './review-daemon.ts';
 import { SUBMIT_DELAY_MS } from '../src/sessions/session-service.ts';
 
@@ -2303,6 +2310,104 @@ describe('daemon over its socket', () => {
     expect(await cleared).toBe(2);
   });
 
+  it('keeps the session open until the last terminal finishes closing', async () => {
+    const { session } = await startSession();
+    const shell = await daemon.sessions.openShell(session.id);
+    const wait = daemon.host.waitForExit.bind(daemon.host);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let closing = false;
+    vi.spyOn(daemon.host, 'waitForExit').mockImplementation(async (id, timeout) => {
+      await wait(id, timeout);
+      if (id === shell.id) {
+        closing = true;
+        await held;
+      }
+    });
+    const stop = daemon.sessions.stop(session.id);
+    try {
+      await waitFor(() => closing && daemon.sessions.agentShellPid(session.id) === null);
+      await client.request('hooks.event', hookEvent('SessionEnd', {}, { sessionEnv: session.id }));
+      expect(daemon.sessions.get(session.id).state).not.toBe('ended');
+      await expect(daemon.sessions.openShell(session.id)).rejects.toMatchObject({
+        code: 'invalid',
+      });
+    } finally {
+      release();
+      await stop;
+    }
+    expect(daemon.sessions.get(session.id).state).toBe('ended');
+    expect(daemon.store.activityOf([session.id], 1)).toMatchObject([{ text: 'Stopped' }]);
+  });
+
+  it.skipIf(process.platform === 'win32')('stops a job that cleared its environment', async () => {
+    const { session } = await startSession();
+    const shell = await daemon.sessions.openShell(session.id);
+    daemon.host.write(
+      shell.id,
+      `env -i /bin/sh -c 'trap "" HUP TERM; echo $$ > job.pid; exec sleep 30'\r`,
+    );
+    const file = join(repo, 'job.pid');
+    await waitFor(() => existsSync(file) && readFileSync(file, 'utf8').trim() !== '');
+    const pid = Number(readFileSync(file, 'utf8'));
+    try {
+      await daemon.sessions.stop(session.id);
+      expect(isAlive(pid)).toBe(false);
+    } finally {
+      if (isAlive(pid)) process.kill(pid, 'SIGKILL');
+    }
+  });
+
+  it('frees a detached server port on stop and keeps another session in the same folder running', async () => {
+    writeFileSync(
+      join(repo, 'server.cjs'),
+      `
+      process.on('SIGHUP', () => {});
+      process.on('SIGTERM', () => {});
+      setTimeout(() => process.exit(), 30000);
+      const server = require('node:net').createServer();
+      server.listen(0, '127.0.0.1', () => {
+        require('node:fs').writeFileSync(process.argv[2], JSON.stringify({pid: process.pid, port: server.address().port}));
+      });
+    `,
+    );
+    writeFileSync(
+      join(repo, 'launch.cjs'),
+      `
+      const child = require('node:child_process').spawn(process.execPath, ['server.cjs', process.argv[2]], {
+        detached: true, stdio: 'ignore',
+      });
+      child.unref();
+    `,
+    );
+    const servers: number[] = [];
+    async function launch(id: string, name: string) {
+      const shell = await daemon.sessions.openShell(id);
+      daemon.host.write(shell.id, `node launch.cjs ${name} && echo launched > ${name}.done\r`);
+      await waitFor(() => existsSync(join(repo, name + '.done')) && existsSync(join(repo, name)));
+      const server: { pid: number; port: number } = JSON.parse(
+        readFileSync(join(repo, name), 'utf8'),
+      );
+      servers.push(server.pid);
+      return server;
+    }
+    try {
+      const first = await startSession();
+      const second = await startSession();
+      const other = await launch(second.session.id, 'other');
+      const own = await launch(first.session.id, 'own');
+      await client.request('sessions.stop', { sessionId: first.session.id });
+      const probe = createServer();
+      await new Promise<void>((resolve, reject) => {
+        probe.once('error', reject);
+        probe.listen(own.port, '127.0.0.1', () => probe.close(() => resolve()));
+      });
+      expect(isAlive(other.pid)).toBe(true);
+    } finally {
+      for (const pid of servers) if (isAlive(pid)) process.kill(pid, 'SIGKILL');
+    }
+  });
+
   it('moves a done session to the Ended group when the owner stops it, and keeps the report', async () => {
     const report = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
     const session = await client.request('sessions.create', { cwd: repo });
@@ -2591,10 +2696,12 @@ describe('daemon over its socket', () => {
   it('ends the session when its agent terminal exits', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });
+    const shell = await daemon.sessions.openShell(session.id);
     await waitFor(() => daemon.host.buffer(terminal!.id).includes('fake agent ready'));
     await client.request('terminals.write', { terminalId: terminal!.id, data: 'quit\r' });
     await client.request('terminals.write', { terminalId: terminal!.id, data: 'exit\r' });
     await waitFor(() => daemon.sessions.get(session.id).state === 'ended');
+    expect(daemon.host.isAlive(shell.id)).toBe(false);
     expect(daemon.sessions.get(session.id).endedAt).toEqual(expect.any(Number));
     expect(daemon.store.activityOf([session.id], 1)).toMatchObject([{ text: 'Ended' }]);
   });

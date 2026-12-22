@@ -676,6 +676,8 @@ export class Daemon {
       if (this.handledHooks.size > HANDLED_HOOKS_KEPT)
         this.handledHooks.delete(this.handledHooks.values().next().value!);
     }
+    // The shutdown hook can arrive while Stop still waits for the other terminals.
+    if (event.sessionEnv && this.sessions.isStopping(event.sessionEnv)) return null;
     const session = this.claude.handle(event, spooled, recovering);
     if (session && spooled && event.event === 'SessionStart') {
       const shell = this.sessions.agentShellPid(session.id);

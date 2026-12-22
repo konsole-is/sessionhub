@@ -17,6 +17,7 @@ import { RpcClient, type RequestOptions, type Transport } from './rpc.ts';
 import { requireProof } from './server-proof.ts';
 
 export { answerChallenge, requireProof } from './server-proof.ts';
+export { macProcessVariable } from './macos.ts';
 
 export function availableAgents(env: NodeJS.ProcessEnv): ('claude' | 'codex')[] {
   const extensions = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', '.com'] : [''];
@@ -245,6 +246,7 @@ export const SESSION_VARIABLES: readonly string[] = [
   'CLAUDE_PID',
   'CLAUDE_PROJECT_DIR',
   'SESSIONHUB_SESSION',
+  'SESSIONHUB_PROCESS_OWNER',
   'SESSIONHUB_PROMPT',
   'SESSIONHUB_MODEL',
   'ELECTRON_RUN_AS_NODE',
