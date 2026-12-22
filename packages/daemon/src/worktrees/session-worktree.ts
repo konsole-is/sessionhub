@@ -1,6 +1,4 @@
 import {
-  constants,
-  copyFileSync,
   linkSync,
   lstatSync,
   mkdirSync,
@@ -265,8 +263,15 @@ export async function sessionMarkerFile(worktree: string) {
   const file = join(gitDir, MARKER_FILE);
   return {
     read: () => readMarker(file),
-    replace(expected: string | null, sessionId: string): boolean {
+    replace(expected: string | null, sessionId: string | null): boolean {
       try {
+        if (sessionId === null) {
+          if (!expected || readMarker(file) !== expected) return false;
+          const owner = markerOwnerPath(file);
+          unlinkSync(owner);
+          if (owner !== file) rmdirSync(file);
+          return true;
+        }
         return writeMarker(file, sessionId, expected);
       } catch {
         return false;
@@ -427,18 +432,7 @@ async function addWorktree(
       checkOwner();
     };
     await checkCheckout();
-    await initializeIndex(made, gitDir, env, checkCheckout, signal);
-    checkOwner();
-    // checkout-index without --force refuses files saved since registration.
-    await git(
-      made.path,
-      ['checkout-index', '--all', '--index'],
-      undefined,
-      { ...env, GIT_INDEX_FILE: join(gitDir, 'index') },
-      undefined,
-      signal,
-    );
-    await checkCheckout();
+    await initializeIndex(made, gitDir, env, checkOwner, checkCheckout, signal);
   } catch (error) {
     if (signal?.aborted) throw error;
     const gitDir = registrationLockFolder(made);
@@ -459,6 +453,7 @@ async function initializeIndex(
   made: WorktreeRegistration,
   gitDir: string,
   env: NodeJS.ProcessEnv,
+  checkOwner: () => void,
   checkCheckout: () => Promise<void>,
   signal?: AbortSignal,
 ) {
@@ -498,13 +493,28 @@ async function initializeIndex(
     signal?.throwIfAborted();
     await checkCheckout();
     if (!sameStage()) throw new Error('The temporary index folder changed');
-    copyFileSync(prepared, lock, constants.COPYFILE_EXCL);
+    writeFileSync(lock, '', { flag: 'wx' });
+    const stamp = indexStamp(gitDir, 'index.lock');
+    const ownsLock = () => stamp !== null && indexStamp(gitDir, 'index.lock') === stamp;
     try {
       if (occupied(index)) throw new Error('The checkout already has an index');
-      renameSync(lock, index);
-    } catch (error) {
-      unlinkSync(lock);
-      throw error;
+      // checkout-index without --force refuses files saved since registration.
+      await git(
+        made.path,
+        ['checkout-index', '--all', '--index'],
+        undefined,
+        indexEnv,
+        undefined,
+        signal,
+      );
+      checkOwner();
+      if (!sameStage() || !ownsLock() || occupied(index))
+        throw new Error('The checkout index changed during setup');
+      renameSync(prepared, index);
+      await checkCheckout();
+      if (!ownsLock()) throw new Error('The checkout lost its index lock');
+    } finally {
+      if (ownsLock()) unlinkSync(lock);
     }
   } finally {
     if (sameStage()) {
@@ -674,8 +684,8 @@ function onlyGitFile(path: string): boolean {
   return entries.length === 1 && entries[0] === '.git';
 }
 
-function indexStamp(gitDir: string): string | null {
-  const index = lstatSync(join(gitDir, 'index'), { bigint: true, throwIfNoEntry: false });
+function indexStamp(gitDir: string, name = 'index'): string | null {
+  const index = lstatSync(join(gitDir, name), { bigint: true, throwIfNoEntry: false });
   if (!index) return null;
   if (!index.isFile()) throw new Error('Invalid worktree index');
   return `${index.dev}:${index.ino}:${index.size}:${index.mtimeNs}:${index.ctimeNs}`;
@@ -730,10 +740,11 @@ export async function captureCheckout(made: Destination & { sessionId?: string }
 export function captureLinkedCheckout(path: string) {
   const sameFolder = captureFolder(path);
   const original = checkoutIdentity(path);
+  const sameGitDir = original && captureFolder(original.gitDir);
   return {
     gitDir: original?.gitDir,
     unchanged: () => {
-      if (!original || !sameFolder()) return false;
+      if (!original || !sameFolder() || !sameGitDir?.()) return false;
       const now = checkoutIdentity(path);
       return now?.gitDir === original.gitDir && now.head === original.head;
     },
@@ -747,6 +758,22 @@ function folderIdentity(path: string): string | null {
   } catch {
     return null;
   }
+}
+
+export function siblingCheckoutIdentity(cwd: string, roots: string[]): string | null {
+  const folder = folderIdentity(cwd);
+  if (!folder) return null;
+  const checkouts = [];
+  for (const root of roots) {
+    const checkout = checkoutIdentity(root);
+    if (!checkout) return null;
+    const worktree = folderIdentity(root);
+    const privateDir = folderIdentity(checkout.gitDir);
+    if (!worktree || !privateDir) return null;
+    const owner = readMarker(join(checkout.gitDir, MARKER_FILE));
+    checkouts.push({ root, worktree, privateDir, ...checkout, owner });
+  }
+  return JSON.stringify({ folder, checkouts });
 }
 
 /** The check fails for a missing or replaced folder, even when Git reuses its name. */

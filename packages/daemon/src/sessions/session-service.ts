@@ -77,6 +77,7 @@ import {
   type SessionWorktree,
   type WorktreeRegistration,
   sessionMarkerFile,
+  siblingCheckoutIdentity,
   trustIdentity,
   worktreeTrust,
 } from '../worktrees/session-worktree.ts';
@@ -137,6 +138,7 @@ const SETTLE_STARTS_MS = 4000;
 const PROCESSES_FRESH_MS = 2000;
 
 const siblingLaunchKey = (id: string) => `pendingSiblingLaunch:${id}`;
+const siblingCheckoutKey = (id: string) => `pendingSiblingCheckout:${id}`;
 const pendingTrustKey = (id: string) => `pendingWorktreeTrust:${id}`;
 
 /** The largest start prompt, in bytes. Linux refuses a larger variable at exec. */
@@ -244,7 +246,7 @@ interface StartingSibling {
   createdWorktree: CreatedWorktree | null;
   worktrees: { path: string; marked: string | null }[];
   unchanged: () => boolean;
-  claim: (() => boolean) | undefined;
+  claim: (() => false | (() => void)) | undefined;
 }
 
 function gitLayout(folder: string) {
@@ -254,14 +256,21 @@ function gitLayout(folder: string) {
       const entry = lstatSync(join(root, '.git'), { bigint: true, throwIfNoEntry: false });
       if (entry) {
         const { dev, ino, birthtimeNs } = entry;
-        const changed = entry.isDirectory() ? null : entry.ctimeNs;
-        entries.push({ root, dev, ino, birthtimeNs, changed });
+        const fileChangedAt = entry.isDirectory() ? null : entry.ctimeNs;
+        entries.push({ root, dev, ino, birthtimeNs, fileChangedAt });
       }
       if (dirname(root) === root) return entries;
     }
   } catch {
     return null;
   }
+}
+
+function siblingIdentity(cwd: string): string | null {
+  const layout = gitLayout(cwd);
+  if (!layout) return null;
+  const roots = layout.filter((entry) => entry.fileChangedAt !== null).map((entry) => entry.root);
+  return siblingCheckoutIdentity(cwd, roots);
 }
 
 /** How long sendToAgent waits after the text before it presses Enter, and after the Enter. */
@@ -497,7 +506,8 @@ export class SessionService {
       return this.inAdmission(linked, async () => {
         if (parentId) this.requireUnarchivedParent(parentId);
         const placed = await this.placeSession(id, folder, repo, agent, params, internal);
-        let claim: (() => boolean) | undefined;
+        let claim: StartingSibling['claim'];
+        let identity: string | null = null;
         const checks = placed.checkout ? [placed.checkout.unchanged] : [];
         if (originalFolder && !placed.createdWorktree) checks.push(originalFolder);
         const unchanged = () => checks.every((check) => check());
@@ -546,6 +556,7 @@ export class SessionService {
           const error = refusal ?? (siblingOf && this.siblingRefusal(siblingOf, params));
           if (error) throw error;
           this.rejectReservedWorktree(realPathOrSame(placed.cwd), id);
+          if (siblingOf) identity = siblingIdentity(placed.cwd);
           if (!unchanged())
             throw new RpcError('The worktree changed during setup', 'worktree_in_use');
           for (const [index, path] of worktrees.entries()) {
@@ -568,7 +579,13 @@ export class SessionService {
               admitted.push({ path, marked });
             }
             if (path === linked && holders.length === 0 && marker)
-              claim = () => marker.replace(marked, id);
+              claim = () => {
+                const checkout = captureLinkedCheckout(path);
+                if (!marker.replace(marked, id)) return false;
+                return () => {
+                  if (checkout.unchanged()) marker.replace(id, marked);
+                };
+              };
           }
           if (selection) {
             try {
@@ -587,8 +604,10 @@ export class SessionService {
         insertStarted = true;
         const inserted = this.store.transaction(() => {
           if (this.registrations.has(id)) this.saveRegistrations(id);
-          if (siblingOf) this.store.setValue(siblingLaunchKey(id), '1');
-          else if (placed.createdWorktree)
+          if (siblingOf) {
+            this.store.setValue(siblingLaunchKey(id), '1');
+            this.store.setValue(siblingCheckoutKey(id), identity);
+          } else if (placed.createdWorktree)
             this.store.setValue(pendingTrustKey(id), trustIdentity(placed.createdWorktree, id));
           return this.insertNewSession(
             id,
@@ -1315,6 +1334,17 @@ export class SessionService {
 
   private async reopenNow(sessionId: string, interrupted?: string): Promise<Session> {
     const session = this.get(sessionId);
+    const cancelled = this.store.value(siblingLaunchKey(sessionId)) === 'cancelled';
+    const verifyCheckout = () => {
+      if (!cancelled) return;
+      const saved = this.store.value(siblingCheckoutKey(sessionId));
+      if (!saved || siblingIdentity(session.cwd) !== saved)
+        throw new RpcError(
+          'Cannot verify the original checkout of the cancelled session.',
+          'worktree_in_use',
+        );
+    };
+    verifyCheckout();
     const agentConfig = this.agentConfig(session.agent);
     const agentSessionId = session.agentSessionId;
     const resume =
@@ -1356,6 +1386,7 @@ export class SessionService {
           this.host.kill(agentTerminal.id);
           await this.host.waitForExit(agentTerminal.id, TERMINAL_EXIT_MS);
         }
+        verifyCheckout();
         if (agentTerminal) this.store.deleteTerminal(agentTerminal.id);
         this.store.updateSession(sessionId, {
           outside: false,
@@ -1380,6 +1411,10 @@ export class SessionService {
         {
           ...(model !== null ? { SESSIONHUB_MODEL: model } : {}),
           ...(codex && session.configDir ? { CODEX_HOME: session.configDir } : {}),
+        },
+        () => {
+          verifyCheckout();
+          return this.mayLaunch(sessionId);
         },
       );
     }
@@ -2348,6 +2383,17 @@ export class SessionService {
   }
 
   private rejectReservedWorktree(folder: string, sessionId?: string): void {
+    for (const registration of this.registrations.values()) {
+      if (
+        registration.sessionId !== sessionId &&
+        isWithin(realPathOrSame(registration.path), folder) &&
+        registrationLockFolder(registration)
+      )
+        throw new RpcError(
+          `Git still holds the registration lock at ${registration.path}`,
+          'worktree_in_use',
+        );
+    }
     for (const [owner, path] of this.creatingWorktrees) {
       if (owner !== sessionId && isWithin(realPathOrSame(path), folder))
         throw new RpcError(`Another session is creating a worktree at ${path}`, 'worktree_in_use');
@@ -2790,7 +2836,8 @@ export class SessionService {
     if (canLaunch()) {
       const launch =
         hosted && prepareMcpLaunch(hosted, command, this.shellStateDir, record.id, shell.stateFile);
-      if (sibling?.claim && !sibling.claim()) {
+      const undoClaim = sibling?.claim?.();
+      if (undoClaim === false) {
         launch?.remove();
         return false;
       }
@@ -2805,10 +2852,19 @@ export class SessionService {
           input = `${cd} "$SESSIONHUB_LAUNCH_CWD" || exit 1; ${input}`;
         }
       }
-      this.host.write(record.id, input + '\r');
-      if (this.startingSiblings.delete(record.sessionId))
+      try {
+        this.host.write(record.id, input + '\r');
+      } catch (error) {
+        undoClaim?.();
+        throw error;
+      }
+      if (
+        this.startingSiblings.delete(record.sessionId) ||
+        this.store.value(siblingLaunchKey(record.sessionId)) === 'cancelled'
+      ) {
         this.store.setValue(siblingLaunchKey(record.sessionId), null);
-      else if (trust || this.store.value(pendingTrustKey(record.sessionId)))
+        this.store.setValue(siblingCheckoutKey(record.sessionId), null);
+      } else if (trust || this.store.value(pendingTrustKey(record.sessionId)))
         this.store.setValue(pendingTrustKey(record.sessionId), null);
       return true;
     }

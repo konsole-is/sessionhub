@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -7571,6 +7572,42 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
       });
     });
 
+    it.each(['previous owner', 'unclaimed', 'new owner', 'replacement'])(
+      'undoes only its own marker transfer when the command write fails (%s)',
+      async (kind) => {
+        await restartDaemon(() => {}, { processFolders: async () => [] });
+        const parent = await daemon.sessions.create({ cwd: repo });
+        const caller = await daemon.sessions.create({ cwd: repo, parentId: parent.id });
+        const cwd = linkedWorktree();
+        const dir = join(repo, '.git/worktrees/repo-wt');
+        const marker = join(dir, MARKER_FILE);
+        if (kind !== 'unclaimed') writeFileSync(marker, 'previous-owner\n');
+        let claimed = '';
+        vi.spyOn(daemon.host, 'write').mockImplementationOnce(() => {
+          claimed = readFileSync(marker, 'utf8').trim();
+          if (kind === 'new owner') writeFileSync(marker, 'other-owner\n');
+          if (kind === 'replacement') {
+            renameSync(dir, join(home, 'original'));
+            cpSync(join(home, 'original'), dir, { recursive: true });
+          }
+          throw new Error('terminal write failed');
+        });
+        await expect(
+          daemon.sessions.create({ cwd, parentId: parent.id }, 'agent', { siblingOf: caller.id }),
+        ).rejects.toThrow('terminal write failed');
+        expect(daemon.sessions.get(claimed).state).toBe('ended');
+        if (kind === 'unclaimed') expect(existsSync(marker)).toBe(false);
+        else
+          expect(await sessionWorktrees.sessionMarker(cwd)).toBe(
+            kind === 'new owner'
+              ? 'other-owner'
+              : kind === 'replacement'
+                ? claimed
+                : 'previous-owner',
+          );
+      },
+    );
+
     it('keeps the previous worktree marker when a project change cancels a sibling launch', async () => {
       await restartDaemon(() => {}, { processFolders: async () => [] });
       const project = daemon.projects.create({ name: 'Export' });
@@ -7865,7 +7902,7 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
       },
     );
 
-    it.each(['moved', 'replaced', 'subfolder replaced'])(
+    it.each(['moved', 'replaced', 'subfolder replaced', 'private Git directory replaced'])(
       'cancels a sibling launch in an existing linked worktree during shell startup (%s)',
       async (change) => {
         await restartDaemon(() => {}, { processFolders: async () => [] });
@@ -7879,7 +7916,11 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
         const writes = vi.spyOn(daemon.host, 'write');
         changeDuringShellStart(() => {
           if (change === 'moved') git('worktree', 'move', checkout, moved);
-          else if (change === 'replaced') {
+          else if (change === 'private Git directory replaced') {
+            const dir = join(repo, '.git/worktrees/repo-wt');
+            renameSync(dir, moved);
+            cpSync(moved, dir, { recursive: true });
+          } else if (change === 'replaced') {
             git('worktree', 'remove', checkout);
             git('worktree', 'add', '-q', checkout, 'session/wt');
             mkdirSync(cwd);
@@ -7897,6 +7938,45 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
         expect(sibling.state).toBe('archived');
         expect(daemon.sessions.terminals(sibling.id).some((t) => t.alive)).toBe(false);
         expect(daemon.store.liveIndependentCount(caller.id)).toBe(0);
+      },
+    );
+
+    it.each(['unchanged', 'owner changed', 'private directory replaced'])(
+      'rechecks an interrupted sibling checkout during reopen (%s)',
+      async (kind) => {
+        const { release, reading } = await holdMainCheckoutReads(async () => []);
+        const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+        const start = daemon.sessions.create({ cwd: repo }, 'agent', { siblingOf: caller.id });
+        await reading;
+        const sibling = daemon.store.listSessions().find((s) => s.id !== caller.id)!;
+        daemon.sessions.beginStop();
+        release();
+        await expect(start).rejects.toThrow(/cancelled/i);
+        await restartDaemon();
+        await waitFor(() => !daemon.sessions.get(caller.id).needsReopen);
+        const dir = execFileSync('git', ['rev-parse', '--absolute-git-dir'], {
+          cwd: sibling.cwd,
+          encoding: 'utf8',
+        }).trim();
+        if (kind === 'unchanged') {
+          await daemon.sessions.reopen(sibling.id);
+          expect(daemon.sessions.terminals(sibling.id).some((t) => t.alive)).toBe(true);
+          return;
+        }
+        changeDuringShellStart(() => {
+          if (kind === 'owner changed') writeFileSync(join(dir, MARKER_FILE), 'new-owner\n');
+          else {
+            renameSync(dir, join(home, 'original'));
+            cpSync(join(home, 'original'), dir, { recursive: true });
+          }
+        });
+        const writes = vi.spyOn(daemon.host, 'write');
+        await expect(daemon.sessions.reopen(sibling.id)).rejects.toMatchObject({
+          code: 'worktree_in_use',
+        });
+        expect(writes).not.toHaveBeenCalled();
+        expect(daemon.sessions.get(sibling.id).state).toBe('ended');
+        expect(daemon.sessions.terminals(sibling.id).some((t) => t.alive)).toBe(false);
       },
     );
 
@@ -7930,6 +8010,10 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
         writeFileSync(join(logs, 'build.log'), 'replacement log');
         expect(git('-C', path, 'status', '--porcelain')).toBe('');
         await restartDaemon();
+        await expect(daemon.sessions.reopen(sibling.id)).rejects.toMatchObject({
+          code: 'worktree_in_use',
+        });
+        expect(daemon.sessions.get(sibling.id).state).toBe('ended');
         await daemon.sessions.archive(sibling.id, 'archive');
         expect(readFileSync(notes, 'utf8')).toBe('private notes');
         expect(readFileSync(join(logs, 'build.log'), 'utf8')).toBe('replacement log');
@@ -8195,6 +8279,17 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
         });
       try {
         await expect(daemon.sessions.create({ cwd: repo })).rejects.toThrow(/unlock failed/);
+        const path = linkedCheckout();
+        await expect(daemon.sessions.create({ cwd: path })).rejects.toMatchObject({
+          code: 'worktree_in_use',
+        });
+        await restartDaemon();
+        await expect(daemon.sessions.withFolderInUse(path, () => {})).rejects.toMatchObject({
+          code: 'worktree_in_use',
+        });
+        await expect(daemon.sessions.create({ cwd: path })).rejects.toMatchObject({
+          code: 'worktree_in_use',
+        });
       } finally {
         unlock.mockRestore();
         retry.mockRestore();

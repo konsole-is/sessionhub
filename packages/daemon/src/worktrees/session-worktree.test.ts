@@ -129,6 +129,31 @@ describe('createSessionWorktree', () => {
     },
   );
 
+  it('blocks a competing staged deletion while populating the checkout', async () => {
+    const repo = testRepo();
+    const git = gitCommands.git;
+    let failure = '';
+    const spy = vi.spyOn(gitCommands, 'git').mockImplementation(async (cwd, args, ...rest) => {
+      if (args[0] === 'checkout-index') {
+        failure = spawnSync('git', ['read-tree', '--empty'], {
+          cwd,
+          env: gitTestEnv,
+          encoding: 'utf8',
+        }).stderr;
+      }
+      return git(cwd, args, ...rest);
+    });
+    try {
+      const { cwd } = await create(repo);
+      expect(readFileSync(join(cwd, 'base.txt'), 'utf8')).toBe('base\n');
+      expect(failure).toContain('index.lock');
+      expect(repo.git(cwd, 'status', '--porcelain')).toBe('');
+      repo.git(cwd, 'update-index', '--force-remove', 'base.txt');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it.each(['staged change', 'index lock'])(
     'preserves a competing %s during initial index creation',
     async (kind) => {
