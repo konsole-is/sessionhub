@@ -342,11 +342,32 @@ describe('Overview', () => {
         }),
       'sessions.choose': () => false,
     });
-    show();
+    const { client } = show();
     await userEvent.setup().click(await screen.findByRole('button', { name: 'Approve' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'The question is gone, or the agent is not running. Answer in the terminal.',
     );
+    act(() => {
+      client.setQueryData<OverviewData>(
+        keys.overview('s1'),
+        (data) =>
+          data && {
+            ...data,
+            activity: [
+              {
+                id: 5,
+                sessionId: 's1',
+                text: 'Merge it?',
+                at: 5,
+                tone: 'attention',
+                kind: 'event',
+              },
+            ],
+          },
+      );
+    });
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeVisible();
   });
 
   it('shows no buttons for a question without answer options', async () => {

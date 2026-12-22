@@ -201,7 +201,7 @@ export function AgentRequest({
       data-agent-request
       tabIndex={-1}
     >
-      {visible.map(({ id, text, review }, index) => {
+      {visible.map(({ id, text, review, at }, index) => {
         const item = review?.item;
         const git = !session.review && session.attentionKind === 'review';
         return (
@@ -251,6 +251,7 @@ export function AgentRequest({
             ) : (
               !review && (
                 <Answers
+                  key={session.attentionKind === 'question' ? at : id}
                   session={session}
                   canAnswer={overview.canAnswerPermission ?? session.agent !== 'codex'}
                 />
