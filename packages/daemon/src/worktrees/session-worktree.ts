@@ -81,7 +81,7 @@ export interface SessionWorktree {
   /** The base for the activity log, such as "origin/main", with the reason of a fallback. */
   baseNote: string;
   /** Call when the shell is ready to launch. Returns a trust error message or null. */
-  trust: (mayLaunch?: () => boolean) => Promise<string | null>;
+  trust: (mayLaunch?: () => boolean, afterWait?: () => Promise<boolean>) => Promise<string | null>;
 }
 
 /** The creations that choose a name now, by main checkout, so that two never pick one name. */
@@ -158,7 +158,7 @@ export async function createSessionWorktree(
       ...(options.deferCopy ? { checkDestination } : {}),
       notIgnored: selection?.notIgnored ?? [],
       baseNote: base.note,
-      trust: async (mayLaunch) => {
+      trust: async (mayLaunch, afterWait) => {
         if (!preparer || options.untrustedCode) return null;
         try {
           await preparer.trust(
@@ -166,6 +166,7 @@ export async function createSessionWorktree(
             path,
             options.configDir,
             () => unchanged() && (!mayLaunch || mayLaunch()),
+            afterWait,
           );
           return null;
         } catch (error) {

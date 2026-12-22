@@ -236,6 +236,7 @@ export interface SendOptions {
 interface StartingSibling {
   worktrees: string[];
   unchanged: () => boolean;
+  claim: (() => boolean) | undefined;
 }
 
 /** How long sendToAgent waits after the text before it presses Enter, and after the Enter. */
@@ -462,7 +463,7 @@ export class SessionService {
     const placing = (async () => {
       const repo = await this.repositoryOf(folder);
       const linked = repo?.worktree ? realPath(repo.worktree) : null;
-      // Only one start can claim a linked worktree, from the holder check through the marker write.
+      // A sibling reserves the checkout at insertion and transfers the marker at launch.
       return this.inAdmission(linked, async () => {
         const placed = await this.placeSession(id, folder, repo, agent, params, internal);
         let claim: (() => boolean) | undefined;
@@ -527,14 +528,9 @@ export class SessionService {
               this.checkSiblingWorktree(path, marked, processes, parentId ? null : siblingOf);
             if (path === linked && holders.length === 0 && marker) {
               claim = () => marker.replace(marked, id);
-              if (siblingOf) checks.push(() => marker.read() === id);
+              if (siblingOf) checks.push(() => marker.read() === marked);
             }
           }
-          if (siblingOf && claim && !claim())
-            throw new RpcError(
-              `Could not claim ${linked}. Use a fresh worktree.`,
-              'worktree_in_use',
-            );
           if (selection) {
             try {
               noteCopies(placed.notes, selection.copy(), selection.notIgnored);
@@ -561,7 +557,7 @@ export class SessionService {
           origin,
           placed,
         );
-        if (siblingOf) this.startingSiblings.set(id, { worktrees, unchanged });
+        if (siblingOf) this.startingSiblings.set(id, { worktrees, unchanged, claim });
         if (params.projectId !== undefined) this.projects?.addSession(params.projectId, id);
         releasePlace();
         const firstSnapshot = placed.createdWorktree ? this.seeMainCheckout?.(inserted) : undefined;
@@ -2574,24 +2570,36 @@ export class SessionService {
       // Evaluate the quoted profile inside the existing shell, including its local variables.
       command = basename(shell.shell) === 'fish' ? foreground : `( eval ${shellQuote(command)} )`;
     }
-    const canLaunch = () => mayStart() && this.host.isAlive(record.id);
     const sibling = this.startingSiblings.get(record.sessionId);
-    if (sibling?.worktrees.length && canLaunch()) {
+    let available = true;
+    const canLaunch = () => available && mayStart() && this.host.isAlive(record.id);
+    const checkOccupancy = async () => {
+      if (!canLaunch()) return false;
+      if (!sibling?.worktrees.length) return true;
       const shellPid = this.host.pid(record.id);
-      if (shellPid === null || !(await this.noOtherProcesses(sibling, shellPid))) return false;
-    }
+      available = false;
+      available = shellPid !== null && (await this.noOtherProcesses(sibling, shellPid));
+      return canLaunch();
+    };
     if (trust && canLaunch()) {
-      const trustError = await this.inTurn(record.sessionId, () => trust(canLaunch));
+      const trustError = await this.inTurn(record.sessionId, async () => {
+        if (!(await checkOccupancy())) return null;
+        return trust(canLaunch, checkOccupancy);
+      });
       if (trustError)
         this.store.addActivity(
           record.sessionId,
           `Could not mark the worktree as trusted for ${record.title}: ${trustError}`,
         );
-    }
+    } else if (sibling && !(await checkOccupancy())) return false;
     // The normal stop or archive closes the shell.
     if (canLaunch()) {
       const launch =
         hosted && prepareMcpLaunch(hosted, command, this.shellStateDir, record.id, shell.stateFile);
+      if (sibling?.claim && !sibling.claim()) {
+        launch?.remove();
+        return false;
+      }
       if (launch) this.mcpCallers.set(launch.token, { record, launch });
       this.host.write(record.id, (launch?.command ?? command) + '\r');
       this.startingSiblings.delete(record.sessionId);

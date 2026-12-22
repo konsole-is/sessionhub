@@ -26,6 +26,7 @@ import {
   type SessionAlert,
 } from '@sessionhub/protocol';
 import { connectToDaemon, requireProof, resolvePaths, type Paths } from '@sessionhub/protocol/node';
+import { geminiPreparer } from '../src/agents/gemini-trust.ts';
 import { messageRule } from '../src/agents/message-label.ts';
 import { PROJECT_LAUNCH_RULE } from '../src/agents/project-skill.ts';
 import { Daemon, FIRST_SNAPSHOT_WAIT_MS, type DaemonOptions } from '../src/daemon.ts';
@@ -7269,6 +7270,76 @@ describe('daemon over its socket', () => {
         alive: true,
       });
     });
+
+    it('keeps the previous worktree marker when a project change cancels a sibling launch', async () => {
+      await restartDaemon(() => {}, { processFolders: async () => [] });
+      const project = daemon.projects.create({ name: 'Export' });
+      const parent = await daemon.sessions.create({ cwd: repo, projectId: project.id });
+      const caller = await daemon.sessions.create({ cwd: repo, parentId: parent.id });
+      const cwd = linkedWorktree();
+      const marker = join(repo, '.git/worktrees/repo-wt', MARKER_FILE);
+      writeFileSync(marker, 'previous-owner\n');
+      const writes = vi.spyOn(daemon.host, 'write');
+      vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async () => {
+        await daemon.projects.removeSession(parent.id);
+      });
+      await expect(
+        daemon.sessions.create({ cwd, parentId: parent.id, projectId: project.id }, 'agent', {
+          siblingOf: caller.id,
+        }),
+      ).rejects.toThrow(/cancelled/i);
+      expect(writes).not.toHaveBeenCalled();
+      expect(readFileSync(marker, 'utf8')).toBe('previous-owner\n');
+    });
+
+    it.each(['released', 'timed out', 'still free'])(
+      'rechecks occupancy for a sibling launch after waiting for the Gemini trust lock (%s)',
+      async (outcome) => {
+        const folders: string[] = [];
+        await restartDaemon(() => {}, { processFolders: async () => folders });
+        await turnOn();
+        const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+        await setConfig({
+          agents: {
+            fake: { command: fakeAgentCommand, resume: null },
+            gemini: { command: fakeAgentCommand, resume: null },
+          },
+        });
+        const file = join(home, 'trustedFolders.json');
+        const lock = file + '.lock';
+        const original = JSON.stringify({ [realpathSync(repo)]: 'TRUST_FOLDER' });
+        writeFileSync(file, original);
+        mkdirSync(lock);
+        vi.stubEnv('GEMINI_CLI_TRUSTED_FOLDERS_PATH', file);
+        const trust = geminiPreparer.trust.bind(geminiPreparer);
+        vi.spyOn(geminiPreparer, 'trust').mockImplementationOnce((...args) => {
+          const waiting = trust(...args);
+          if (outcome !== 'still free') folders.push(args[1]);
+          if (outcome !== 'timed out') rmSync(lock, { recursive: true });
+          return waiting;
+        });
+        const writes = vi.spyOn(daemon.host, 'write');
+        try {
+          const start = daemon.sessions.create({ cwd: repo, agent: 'gemini' }, 'agent', {
+            siblingOf: caller.id,
+          });
+          if (outcome === 'still free') {
+            const sibling = await start;
+            expect(writes).toHaveBeenCalled();
+            expect(readFileSync(file, 'utf8')).not.toBe(original);
+            expect(sibling.cwd).not.toBe(caller.cwd);
+            return;
+          }
+          await expect(start).rejects.toThrow(/cancelled/i);
+          expect(writes).not.toHaveBeenCalled();
+          expect(readFileSync(file, 'utf8')).toBe(original);
+          expect(existsSync(lock)).toBe(outcome === 'timed out');
+          expect(existsSync(join(folders[0]!, 'restore.go'))).toBe(true);
+        } finally {
+          vi.unstubAllEnvs();
+        }
+      },
+    );
 
     it.each(['parent', 'sibling', 'root'])(
       'cancels a sibling launch when the %s changes projects during shell startup',
