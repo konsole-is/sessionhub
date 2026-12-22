@@ -76,3 +76,19 @@ it('stops waiting for an unresponsive agent', async () => {
   const env = withAgent('claude', 'setInterval(() => {}, 1000)');
   await expect(listAgentModels('claude', env, { timeout: 100 })).rejects.toThrow('timed out');
 });
+
+it.each(['PATH=/opt/work/bin:$PATH codex', 'codex --remote=unix:///x', 'codex --profile work'])(
+  'skips local model discovery for %s',
+  async (command) => {
+    const env = withAgent(
+      'codex',
+      `
+      if (msg.method === 'initialize') reply({id:msg.id,result:{}});
+      if (msg.method === 'model/list') reply({id:msg.id,result:{data:[{model:'local',displayName:'Local'}]}});
+    `,
+    );
+    await expect(listAgentModels('codex', env, { command })).rejects.toMatchObject({
+      code: 'unavailable',
+    });
+  },
+);

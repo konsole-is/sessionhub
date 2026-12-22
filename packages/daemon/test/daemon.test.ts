@@ -2583,7 +2583,7 @@ describe('daemon over its socket', () => {
         bin,
         'claude',
         `read -r init
-        case "$*" in *--other*) exit 1 ;; esac
+        case "$*" in *--dangerously-skip-permissions*) exit 1 ;; esac
         echo '{"type":"control_response","response":{"request_id":"models","response":{"models":[{"value":"work","displayName":"Work"}]}}}'`,
       );
       writeProgram(home, 'claude', 'exit 1');
@@ -2591,7 +2591,11 @@ describe('daemon over its socket', () => {
         env: { ...daemonEnv(), PATH: home + delimiter + process.env.PATH },
       });
       const program = slashed(join(bin, process.platform === 'win32' ? 'claude.cmd' : 'claude'));
-      await setConfig({ agents: { claude: { command: `"${program}" --other`, resume: null } } });
+      await setConfig({
+        agents: {
+          claude: { command: `"${program}" --dangerously-skip-permissions`, resume: null },
+        },
+      });
       expect(await client.request('agents.models', { agent: 'claude' })).toEqual([
         { value: 'work', label: 'Work' },
       ]);

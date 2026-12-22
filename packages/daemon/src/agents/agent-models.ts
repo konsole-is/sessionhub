@@ -5,6 +5,7 @@ import {
   VERSION,
   claudeCommand,
   codexCommand,
+  fillTemplate,
   modelNameSchema,
   RpcError,
   type ResultOf,
@@ -45,6 +46,13 @@ const codexPage = z.object({
   nextCursor: z.string().nullish(),
 });
 
+const localFlags = new Set([
+  '--dangerously-skip-permissions',
+  '--dangerously-bypass-approvals-and-sandbox',
+  '--no-alt-screen',
+  '--verbose',
+]);
+
 /** List the choices from the installed CLI. An unavailable or incompatible CLI rejects the lookup. */
 export async function listAgentModels(
   agent: string,
@@ -59,15 +67,23 @@ export async function listAgentModels(
     throw new RpcError('Unknown model provider', 'invalid');
 
   const parse = agent === 'codex' ? codexCommand : claudeCommand;
-  const { program, home } = parse(command, shell);
+  const { program, home, programAt, argumentsAt } = parse(command, shell);
   const executable =
     program &&
     (/^(claude|codex)(\.exe|\.cmd)?$/i.test(program) ? program : literalFolder(program, env.HOME));
   if (!executable) throw new RpcError('Cannot locate the agent outside a session.', 'unavailable');
+  const variable = agent === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR';
+  const prefix = fillTemplate(command.slice(0, programAt), {});
+  if (prefix[0] === 'env') prefix.shift();
+  const flags = fillTemplate(command.slice(argumentsAt), {});
+  if (
+    prefix.some((word) => !word.startsWith(variable + '=')) ||
+    flags.some((flag) => !localFlags.has(flag))
+  )
+    throw new RpcError('Cannot determine the model source outside a session.', 'unavailable');
   if (home !== undefined) {
     const dir = home && literalFolder(home, env.HOME);
     if (!dir) throw new RpcError('The agent chooses its folder at launch.', 'unavailable');
-    const variable = agent === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR';
     env = { ...env, [variable]: dir };
   }
   const cwd = env.HOME || homedir();

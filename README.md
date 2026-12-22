@@ -82,7 +82,9 @@ Before the launcher or an interactive `sessionhub open` starts a session, it che
 
 Open **Settings** > **Agents** > **Providers**. Expand `claude` or `codex` and choose a **Default model** from the list that the installed CLI reports. Each agent has its own setting. If a model is missing or the list fails to load, choose **Custom model…**, enter the model name or ID, and select **Save**.
 
-New sessions use that default unless they request a specific model. Reopened sessions keep their original choice. To clear a default, choose **Use agent default**. You can leave **Model arguments** unchanged.
+New sessions use that default unless they request a specific model. Reopened sessions keep their original choice. To clear a default, choose **Use agent default**.
+
+The built-in commands already include **Model arguments**. If you use a custom command, make sure its model arguments include `{model}`, as in `--model {model}`. Use **Custom model…** if the command selects a remote server or profile that Sessionhub cannot query.
 
 ### Approve Codex hooks
 

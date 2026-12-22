@@ -25,7 +25,8 @@ Read the spec and plan. Check the branch and git status. Review locally before o
 
 ## Local review
 
-Review base `ead00a1f4283507ba323be84ed7668d69057f427`. Two rounds found issues. No findings declined.
+Review base `ead00a1f4283507ba323be84ed7668d69057f427`. Three rounds found issues. No findings declined.
 
 1. Validate model arguments on save and use the configuration folder of the agent.
 2. Use the configured executable for absolute paths and refuse relative paths for discovery.
+3. Offer manual entry for commands that can change the model source. Explain custom model arguments.
