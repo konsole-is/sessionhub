@@ -1962,12 +1962,17 @@ export class SessionService {
   }
 
   /**
-   * The live sessions that work in the linked worktree `worktree`, a real path: those whose
-   * folder or a declared workspace is in it, and the session that its marker names.
+   * Sessions that hold the linked worktree, including ended sessions with a live terminal
+   * there. `marked` is the session ID from the worktree marker, if any.
    */
   private liveHolders(worktree: string, marked: string | null): SessionRecord[] {
     return this.store.listSessions().filter((session) => {
-      if (session.state === 'archived' || session.state === 'ended') return false;
+      if (session.state === 'archived') return false;
+      if (session.state === 'ended')
+        return (
+          isWithin(worktree, session.cwd) &&
+          this.store.terminalsOf(session.id).some((terminal) => this.host.isAlive(terminal.id))
+        );
       return session.id === marked || sessionUsesFolder(session, worktree);
     });
   }

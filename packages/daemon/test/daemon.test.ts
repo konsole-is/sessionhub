@@ -5991,6 +5991,23 @@ describe('daemon over its socket', () => {
       expect(reply).toContain(root.cwd);
     });
 
+    it('refuses a sibling launch while an ended session has a live shell in the worktree', async () => {
+      await turnOn();
+      const owner = await daemon.sessions.create({ cwd: repo });
+      await daemon.sessions.stop(owner.id);
+      const shell = await daemon.sessions.openShell(owner.id);
+      const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+      const start = () =>
+        daemon.mcp.call({ sessionEnv: caller.id, parentPid: 0 }, 'spawn_sibling_session', {
+          placement: 'root',
+          cwd: owner.cwd,
+          prompt: 'Improve search',
+        });
+      await expect(start()).rejects.toMatchObject({ code: 'worktree_in_use' });
+      daemon.sessions.closeTerminal(shell.id);
+      await expect(start()).resolves.toContain(owner.cwd);
+    });
+
     it('refuses a sibling launch when Git cannot identify an occupied linked worktree', async () => {
       const linked = join(home, 'manual');
       execFileSync('git', ['worktree', 'add', '-q', linked, '-b', 'manual'], { cwd: repo });
