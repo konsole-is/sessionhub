@@ -663,7 +663,7 @@ export class SessionService {
   async settleStops(): Promise<void> {
     await Promise.allSettled(this.stops);
     if (this.stopping) {
-      for (const family of this.remainingPrograms.values()) family.job?.close();
+      for (const family of this.remainingPrograms.values()) family.close();
     }
   }
 
@@ -709,7 +709,7 @@ export class SessionService {
           'A terminal is still running. Try stopping the session again.',
           'unavailable',
         );
-      programs.job?.close();
+      programs.close();
       this.remainingPrograms.delete(sessionId);
     } catch (error) {
       programs.failed = true;

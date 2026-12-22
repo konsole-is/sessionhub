@@ -2645,7 +2645,7 @@ describe('daemon over its socket', () => {
     },
   );
 
-  it.each(['agent', 'shell'])(
+  it.each(['agent', 'shell', 'shell without a marker'])(
     'frees a detached server port from the %s and keeps another session in the same folder running',
     async (source) => {
       writeFileSync(
@@ -2664,7 +2664,7 @@ describe('daemon over its socket', () => {
         join(repo, 'launch.cjs'),
         `
       const child = require('node:child_process').spawn(process.execPath, ['server.cjs', process.argv[2]], {
-        detached: true, stdio: 'ignore',
+        detached: true, stdio: 'ignore', env: ${source === 'shell without a marker' ? '{}' : 'process.env'},
       });
       child.unref();
     `,

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { windowsProgramsAtStop } from '@sessionhub/protocol/windows';
-import { macProcessInfo, macProcessVariable } from '@sessionhub/protocol/node';
+import { macProcessInfo, macProcessVariable, watchMacForks } from '@sessionhub/protocol/node';
 import * as processList from './background-commands.ts';
 import { ProcessFamily, trackSessionPrograms } from './session-programs.ts';
 
@@ -41,6 +41,7 @@ vi.mock('node:child_process', async (original) => ({
 vi.mock('@sessionhub/protocol/node', () => ({
   macProcessInfo: vi.fn((pid: number) => programs.find((row) => row.pid === pid)),
   macProcessVariable: vi.fn(() => 'SESSIONHUB_PROCESS_OWNER=own'),
+  watchMacForks: vi.fn(),
 }));
 
 const platform = process.platform;
@@ -53,6 +54,7 @@ afterEach(() => {
   vi.mocked(readFileSync).mockReset();
   vi.mocked(macProcessInfo).mockReset();
   vi.mocked(macProcessVariable).mockReset();
+  vi.mocked(watchMacForks).mockReset();
   Object.defineProperty(process, 'platform', { value: platform });
   vi.restoreAllMocks();
 });
@@ -423,6 +425,38 @@ it('tracks an orphan by its original macOS parent and ignores a different parent
     .mockResolvedValue([self, other]);
   await stop();
   expect(signal.mock.calls).toEqual([[orphan.pid, 'SIGTERM']]);
+});
+
+it('retains a macOS launcher observed between shell startup and Stop', async () => {
+  Object.defineProperty(process, 'platform', { value: 'darwin' });
+  const self = { ...daemon, pgid: 1, tpgid: 1 };
+  const shell = { ...launcher, pgid: 2, tpgid: 2, uniqueId: 55n };
+  const intermediate = { ...shell, pid: 102, ppid: shell.pid, uniqueId: 56n, parentId: 55n };
+  const orphan = { ...shell, pid: 103, ppid: 1, started: '12', uniqueId: 57n, parentId: 56n };
+  const other = { ...orphan, pid: 104, uniqueId: 59n, parentId: 58n };
+  const family = new ProcessFamily();
+  const close = vi.fn();
+  vi.mocked(watchMacForks).mockReturnValue(close);
+  vi.mocked(macProcessVariable).mockReturnValue(undefined);
+  programs.splice(1, 1, shell, intermediate);
+  family.attachMacShell(shell.pid, shell.uniqueId, 'own');
+  const fork = vi.mocked(watchMacForks).mock.calls[0]![2];
+  fork(intermediate.pid, shell.uniqueId);
+  const replacement = { ...intermediate, uniqueId: 58n, parentId: 60n };
+  programs.splice(2, 1, replacement);
+  fork(intermediate.pid, shell.uniqueId);
+  programs.splice(2, 1, orphan, other);
+  vi.spyOn(processList, 'readProcesses')
+    .mockResolvedValueOnce([self, shell, orphan, other])
+    .mockResolvedValueOnce([self, orphan, other])
+    .mockResolvedValueOnce([self, orphan, other])
+    .mockResolvedValue([self, other]);
+  const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
+  const stop = await trackSessionPrograms('own', [shell], family);
+  await stop();
+  family.close();
+  expect(signal.mock.calls).toEqual([[orphan.pid, 'SIGTERM']]);
+  expect(close).toHaveBeenCalled();
 });
 
 it('shares a fresh process list across concurrent stops on macOS', async () => {

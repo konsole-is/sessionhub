@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { RpcError } from '@sessionhub/protocol';
-import { macProcessInfo, macProcessVariable } from '@sessionhub/protocol/node';
+import { macProcessInfo, macProcessVariable, watchMacForks } from '@sessionhub/protocol/node';
 import {
   endWindowsProgram,
   windowsProcessEnvironment,
@@ -101,6 +101,28 @@ export class ProcessFamily {
   readonly macParents = new Set<bigint>();
   job?: ReturnType<typeof windowsSessionJob>;
   failed = false;
+
+  private readonly macWatches = new Set<() => void>();
+
+  attachMacShell(pid: number, uniqueId: bigint, sessionId: string) {
+    this.macParents.add(uniqueId);
+    const close = watchMacForks(pid, uniqueId, (child, parentId) => {
+      const info = macProcessInfo(child);
+      if (!info?.uniqueId || info.parentId !== parentId) return;
+      const marker = macProcessVariable(child, OWNER);
+      if (marker && marker !== OWNER && marker !== OWNER + sessionId) return;
+      if (macProcessInfo(child)?.uniqueId !== info.uniqueId) return;
+      this.macParents.add(info.uniqueId);
+      return info.uniqueId;
+    });
+    this.macWatches.add(close);
+  }
+
+  close() {
+    for (const close of this.macWatches) close();
+    this.macWatches.clear();
+    this.job?.close();
+  }
 
   attachWindowsShell(pid: number, variable: string) {
     if (!this.job) return;

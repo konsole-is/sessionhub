@@ -129,7 +129,11 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
           const info = macProcessInfo(child.pid);
           started = info?.started;
           if (info?.uniqueId && info.ppid === process.pid)
-            options.family.macParents.add(info.uniqueId);
+            options.family.attachMacShell(
+              child.pid,
+              info.uniqueId,
+              options.env.SESSIONHUB_PROCESS_OWNER!,
+            );
         } else started = currentStart(child.pid);
       } catch (error) {
         process.stderr.write(`could not identify the shell: ${(error as Error).message}\n`);
