@@ -137,7 +137,7 @@ const SETTLE_STARTS_MS = 4000;
 /** How long one list of processes answers restart checks. Reading /proc costs milliseconds. */
 const PROCESSES_FRESH_MS = 2000;
 
-const siblingLaunchKey = (id: string) => `pendingSiblingLaunch:${id}`;
+const pendingLaunchKey = (id: string) => `pendingSiblingLaunch:${id}`;
 const siblingCheckoutKey = (id: string) => `pendingSiblingCheckout:${id}`;
 const pendingTrustKey = (id: string) => `pendingWorktreeTrust:${id}`;
 
@@ -590,6 +590,7 @@ export class SessionService {
           if (selection) {
             try {
               noteCopies(placed.notes, selection.copy(), selection.notIgnored);
+              if (selection.skipped) placed.notes.push(selection.skipped);
             } catch (error) {
               copyFailure(error);
             }
@@ -605,7 +606,7 @@ export class SessionService {
         const inserted = this.store.transaction(() => {
           if (this.registrations.has(id)) this.saveRegistrations(id);
           if (siblingOf) {
-            this.store.setValue(siblingLaunchKey(id), '1');
+            this.store.setValue(pendingLaunchKey(id), '1');
             this.store.setValue(siblingCheckoutKey(id), identity);
           } else if (placed.createdWorktree)
             this.store.setValue(pendingTrustKey(id), trustIdentity(placed.createdWorktree, id));
@@ -690,8 +691,7 @@ export class SessionService {
         if (siblingOf && this.mayLaunch(record.id)) await this.archive(record.id, 'archive');
         if (siblingOf) throw new RpcError('The sibling launch was cancelled.', 'invalid');
         if (record.createdWorktree && this.mayLaunch(record.id) && !unchanged()) {
-          this.store.updateSession(record.id, { createdWorktree: null });
-          this.store.setValue(pendingTrustKey(record.id), null);
+          this.endPendingLaunch(record.id);
           await this.archive(record.id, 'archive');
           throw new RpcError(
             'The launch was cancelled because the worktree changed.',
@@ -741,7 +741,7 @@ export class SessionService {
           const sibling = this.startingSiblings.get(id);
           this.startingSiblings.delete(id);
           if (sibling && !this.stopping) {
-            this.endPendingSibling(id);
+            this.endPendingLaunch(id);
             if (!this.archiving.has(id) && this.get(id).state !== 'archived')
               await this.removeCreatedWorktree(id, [id], sibling);
           }
@@ -913,12 +913,13 @@ export class SessionService {
     return this.inTurn(sessionId, () => this.stopNow(sessionId));
   }
 
-  private endPendingSibling(id: string): void {
+  private endPendingLaunch(id: string): void {
     this.store.transaction(() => {
       this.markStopped(id);
       // A later archive cannot prove that the path still holds the interrupted checkout.
       this.store.updateSession(id, { createdWorktree: null });
-      this.store.setValue(siblingLaunchKey(id), 'cancelled');
+      this.store.setValue(pendingTrustKey(id), null);
+      this.store.setValue(pendingLaunchKey(id), 'cancelled');
     });
   }
 
@@ -997,7 +998,7 @@ export class SessionService {
     archived: string[],
     starting: Map<string, StartingSibling>,
   ): Promise<void> {
-    for (const id of archived) if (!this.store.value(siblingLaunchKey(id))) this.removeCiLogs(id);
+    for (const id of archived) if (!this.store.value(pendingLaunchKey(id))) this.removeCiLogs(id);
     for (const id of archived) await this.unpinReview(id);
     // After every session of the archive stopped, none of them works in a worktree any more.
     for (const id of archived) await this.removeCreatedWorktree(id, archived, starting.get(id));
@@ -1334,7 +1335,7 @@ export class SessionService {
 
   private async reopenNow(sessionId: string, interrupted?: string): Promise<Session> {
     const session = this.get(sessionId);
-    const cancelled = this.store.value(siblingLaunchKey(sessionId)) === 'cancelled';
+    const cancelled = this.store.value(pendingLaunchKey(sessionId)) === 'cancelled';
     const verifyCheckout = () => {
       if (!cancelled) return;
       const saved = this.store.value(siblingCheckoutKey(sessionId));
@@ -1469,7 +1470,7 @@ export class SessionService {
   beginStop(): void {
     this.stopping = true;
     // Recovery cannot replay a sibling's initial prompt if the command never reached the shell.
-    for (const id of this.startingSiblings.keys()) this.endPendingSibling(id);
+    for (const id of this.startingSiblings.keys()) this.endPendingLaunch(id);
     this.stopSignal.abort();
     for (const { launch } of this.mcpCallers.values()) launch.remove();
     this.mcpCallers.clear();
@@ -2174,8 +2175,8 @@ export class SessionService {
     this.recoverRegistrations();
     const interrupted = new Map<string, string>();
     for (const session of this.store.listSessions()) {
-      if (this.store.value(siblingLaunchKey(session.id)) === '1') {
-        this.endPendingSibling(session.id);
+      if (this.store.value(pendingLaunchKey(session.id)) === '1') {
+        this.endPendingLaunch(session.id);
         continue;
       }
       if (session.outside || session.state === 'ended' || session.state === 'archived') {
@@ -2820,12 +2821,8 @@ export class SessionService {
     if (!canLaunch()) return false;
     const prepare = trust ?? this.pendingTrust(record.sessionId);
     if (prepare) {
-      const setup = async () => {
-        if (!(await checkOccupancy())) return null;
-        return prepare(canLaunch, checkOccupancy);
-      };
-      // Reopen already holds the session queue.
-      const trustError = trust ? await this.inTurn(record.sessionId, setup) : await setup();
+      if (!(await checkOccupancy())) return false;
+      const trustError = await prepare(canLaunch, checkOccupancy);
       if (trustError)
         this.store.addActivity(
           record.sessionId,
@@ -2860,9 +2857,9 @@ export class SessionService {
       }
       if (
         this.startingSiblings.delete(record.sessionId) ||
-        this.store.value(siblingLaunchKey(record.sessionId)) === 'cancelled'
+        this.store.value(pendingLaunchKey(record.sessionId)) === 'cancelled'
       ) {
-        this.store.setValue(siblingLaunchKey(record.sessionId), null);
+        this.store.setValue(pendingLaunchKey(record.sessionId), null);
         this.store.setValue(siblingCheckoutKey(record.sessionId), null);
       } else if (trust || this.store.value(pendingTrustKey(record.sessionId)))
         this.store.setValue(pendingTrustKey(record.sessionId), null);

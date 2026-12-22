@@ -92,9 +92,26 @@ export interface IgnoredFileSelection {
   hasFiles: boolean;
   copy: () => string[];
   notIgnored: string[];
+  skipped?: string;
 }
 
-async function configInputs(root: string): Promise<Set<string>> {
+async function systemConfigPath(root: string): Promise<string | null> {
+  const path = process.env.GIT_CONFIG_SYSTEM ?? (await tryGit(root, ['var', 'GIT_CONFIG_SYSTEM']));
+  if (path) return path;
+  const entries = await tryGit(root, [
+    'config',
+    '--system',
+    '--no-includes',
+    '--show-origin',
+    '--name-only',
+    '-z',
+    '--list',
+  ]);
+  const origin = entries?.split('\0', 1)[0];
+  return origin?.startsWith('file:') ? origin.slice(5) : null;
+}
+
+async function configInputs(root: string): Promise<Set<string> | null> {
   const home = process.env.HOME || homedir();
   const xdg = join(process.env.XDG_CONFIG_HOME || join(home, '.config'), 'git');
   const files = new Set(
@@ -103,9 +120,8 @@ async function configInputs(root: string): Promise<Set<string>> {
       : [join(home, '.gitconfig'), join(xdg, 'config')],
   );
   if (!/^(1|true|yes|on)$/i.test(process.env.GIT_CONFIG_NOSYSTEM ?? '')) {
-    const system =
-      process.env.GIT_CONFIG_SYSTEM ?? (await tryGit(root, ['var', 'GIT_CONFIG_SYSTEM']));
-    if (!system) throw new Error('Cannot verify the system Git configuration path');
+    const system = await systemConfigPath(root);
+    if (!system) return null;
     files.add(resolve(root, pathFromGit(system)));
   }
   const entries = async (...args: string[]) => {
@@ -145,7 +161,7 @@ async function configInputs(root: string): Promise<Set<string>> {
   return files;
 }
 
-async function ignoreInputs(root: string, paths: string[]): Promise<string[]> {
+async function ignoreInputs(root: string, paths: string[]): Promise<string[] | null> {
   if (!paths.length) return [];
   const files = new Set<string>();
   for (const path of paths) {
@@ -166,7 +182,8 @@ async function ignoreInputs(root: string, paths: string[]): Promise<string[]> {
   ]);
   const lines = metadata.trimEnd().split('\n');
   if (lines.length !== names.length) throw new Error('Cannot identify the destination Git files');
-  return [...files, ...lines.map((file) => pathFromGit(file)), ...(await configInputs(root))];
+  const config = await configInputs(root);
+  return config && [...files, ...lines.map((file) => pathFromGit(file)), ...config];
 }
 
 function stamp(file: string) {
@@ -223,10 +240,21 @@ export async function prepareIgnoredFiles(
     return copied;
   };
   return async () => {
-    const inputs = deferred ? await ignoreInputs(to, matched) : [];
-    const before = inputs.map(stamp);
-    const ignored = new Set(await ignoredIn(to, matched));
-    const current = deferred && ignored.size ? await ignoreInputs(to, matched) : inputs;
+    const paths = deferred ? await ignoredIn(to, matched) : matched;
+    const inputs = deferred ? await ignoreInputs(to, paths) : [];
+    const before = inputs?.map(stamp);
+    const ignored = new Set(await ignoredIn(to, paths));
+    const current = deferred && ignored.size && inputs ? await ignoreInputs(to, paths) : inputs;
+    const notIgnored = matched.filter((file) => !ignored.has(file));
+    if (!inputs || !before || !current)
+      return {
+        hasFiles: false,
+        copy: () => [],
+        notIgnored,
+        skipped: ignored.size
+          ? `Skipped ${[...ignored].join(', ')} because Git could not identify the system configuration file.`
+          : undefined,
+      };
     return {
       hasFiles: ignored.size > 0,
       copy: () => {
@@ -238,7 +266,7 @@ export async function prepareIgnoredFiles(
           throw new Error('The destination ignore rules changed before copying ignored files');
         return copy(matched.filter((file) => ignored.has(file)));
       },
-      notIgnored: matched.filter((file) => !ignored.has(file)),
+      notIgnored,
     };
   };
 }

@@ -6439,6 +6439,46 @@ describe('daemon over its socket', () => {
       expect(activityOf(sibling.id)).toContain('Copied from the main checkout: .env');
     });
 
+    it.each([true, false])(
+      'starts a sibling on older Git without a known system config path (destination ignores file: %s)',
+      async (ignored) => {
+        await turnOn();
+        if (ignored) addIgnoredEnv(repo);
+        else {
+          writeFileSync(join(repo, '.gitignore'), '!.env\n');
+          execFileSync('git', ['add', '.gitignore'], { cwd: repo, env: gitTestEnv });
+          execFileSync('git', ['commit', '-qm', 'include .env'], { cwd: repo, env: gitTestEnv });
+          writeFileSync(join(repo, '.gitignore'), '.env\n');
+          writeFileSync(join(repo, '.env'), 'LOCAL=1\n');
+        }
+        const owner = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+        const tryGit = gitCommands.tryGit;
+        const spy = vi
+          .spyOn(gitCommands, 'tryGit')
+          .mockImplementation(async (dir, args, env) =>
+            args.includes('GIT_CONFIG_SYSTEM') || args.includes('--system')
+              ? null
+              : tryGit(dir, args, env),
+          );
+        vi.stubEnv('GIT_CONFIG_SYSTEM', undefined);
+        vi.stubEnv('GIT_CONFIG_NOSYSTEM', '0');
+        try {
+          const sibling = await daemon.sessions.create({ cwd: repo }, 'agent', {
+            siblingOf: owner.id,
+          });
+          expect(existsSync(join(sibling.cwd, '.env'))).toBe(false);
+          expect(activityOf(sibling.id)).toContain(
+            ignored
+              ? 'Skipped .env because Git could not identify the system configuration file.'
+              : 'Did not copy, because the session worktree does not ignore them: .env',
+          );
+        } finally {
+          spy.mockRestore();
+          vi.unstubAllEnvs();
+        }
+      },
+    );
+
     it('copies no ignored files when another process enters during the destination check', async () => {
       const folders: string[] = [];
       await restartDaemon(() => {}, { processFolders: async () => [...folders] });
@@ -7315,6 +7355,11 @@ describe('daemon over its socket', () => {
         launches.mockClear();
         const writes = vi.spyOn(daemon.host, 'write');
         let checkout = '';
+        const addLogs = () => {
+          const logs = join(checkout, '.sessionhub', 'ci-logs');
+          mkdirSync(logs, { recursive: true });
+          writeFileSync(join(logs, 'build.log'), 'replacement log');
+        };
         const replace = () => {
           checkout = linkedCheckout();
           const git = (...args: string[]) =>
@@ -7322,6 +7367,7 @@ describe('daemon over its socket', () => {
           const branch = git('-C', checkout, 'branch', '--show-current');
           git('worktree', 'remove', checkout);
           git('worktree', 'add', '-q', checkout, branch);
+          addLogs();
         };
         if (stage === 'shell') {
           release();
@@ -7332,6 +7378,7 @@ describe('daemon over its socket', () => {
                 cwd: checkout,
                 env: gitTestEnv,
               });
+              addLogs();
             });
           } else changeDuringShellStart(replace);
         }
@@ -7361,6 +7408,10 @@ describe('daemon over its socket', () => {
         const cancelled = daemon.store.listSessions().find((s) => s.id !== caller.id)!;
         expect(cancelled.state).toBe('archived');
         expect(cancelled.createdWorktree).toBeNull();
+        const log = join(checkout, '.sessionhub', 'ci-logs', 'build.log');
+        expect(readFileSync(log, 'utf8')).toBe('replacement log');
+        await daemon.sessions.archive(cancelled.id, 'archive');
+        expect(readFileSync(log, 'utf8')).toBe('replacement log');
         expect(daemon.sessions.terminals(cancelled.id).some((t) => t.alive)).toBe(false);
         expect(daemon.store.liveIndependentCount(caller.id)).toBe(0);
       },
@@ -7629,26 +7680,62 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
       expect(readFileSync(marker, 'utf8')).toBe('previous-owner\n');
     });
 
+    const holdGeminiTrustLock = async () => {
+      const folders: string[] = [];
+      await restartDaemon(() => {}, { processFolders: async () => folders });
+      await turnOn();
+      const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+      await setConfig({
+        agents: {
+          fake: { command: fakeAgentCommand, resume: null },
+          gemini: { command: fakeAgentCommand, resume: null },
+        },
+      });
+      const file = join(home, 'trustedFolders.json');
+      const lock = file + '.lock';
+      const original = JSON.stringify({ [realpathSync(repo)]: 'TRUST_FOLDER' });
+      writeFileSync(file, original);
+      mkdirSync(lock);
+      vi.stubEnv('GEMINI_CLI_TRUSTED_FOLDERS_PATH', file);
+      const trust = geminiPreparer.trust.bind(geminiPreparer);
+      return { folders, caller, file, lock, original, trust };
+    };
+
+    it.each(['regular', 'sibling'])(
+      'stops a %s launch while Gemini waits for its trust lock',
+      async (kind) => {
+        const { caller, file, lock, original, trust } = await holdGeminiTrustLock();
+        const writes = vi.spyOn(daemon.host, 'write');
+        let stop: Promise<void> | undefined;
+        vi.spyOn(geminiPreparer, 'trust').mockImplementationOnce((...args) => {
+          const waiting = trust(...args);
+          const session = daemon.store.listSessions().find((s) => s.id !== caller.id)!;
+          stop = daemon.sessions.stop(session.id);
+          rmSync(lock, { recursive: true });
+          return waiting;
+        });
+        try {
+          const start = daemon.sessions.create(
+            { cwd: repo, agent: 'gemini', prompt: 'Check the import.' },
+            'agent',
+            kind === 'sibling' ? { siblingOf: caller.id } : {},
+          );
+          if (kind === 'sibling') await expect(start).rejects.toThrow(/cancelled/i);
+          else await expect(start).resolves.toMatchObject({ state: 'ended' });
+          expect(stop).toBeDefined();
+          await stop;
+          expect(readFileSync(file, 'utf8')).toBe(original);
+          expect(writes).not.toHaveBeenCalled();
+        } finally {
+          vi.unstubAllEnvs();
+        }
+      },
+    );
+
     it.each(['released', 'timed out', 'still free'])(
       'rechecks occupancy for a sibling launch after waiting for the Gemini trust lock (%s)',
       async (outcome) => {
-        const folders: string[] = [];
-        await restartDaemon(() => {}, { processFolders: async () => folders });
-        await turnOn();
-        const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
-        await setConfig({
-          agents: {
-            fake: { command: fakeAgentCommand, resume: null },
-            gemini: { command: fakeAgentCommand, resume: null },
-          },
-        });
-        const file = join(home, 'trustedFolders.json');
-        const lock = file + '.lock';
-        const original = JSON.stringify({ [realpathSync(repo)]: 'TRUST_FOLDER' });
-        writeFileSync(file, original);
-        mkdirSync(lock);
-        vi.stubEnv('GEMINI_CLI_TRUSTED_FOLDERS_PATH', file);
-        const trust = geminiPreparer.trust.bind(geminiPreparer);
+        const { folders, caller, file, lock, original, trust } = await holdGeminiTrustLock();
         vi.spyOn(geminiPreparer, 'trust').mockImplementationOnce((...args) => {
           const waiting = trust(...args);
           if (outcome !== 'still free') folders.push(args[1]);

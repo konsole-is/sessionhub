@@ -1311,21 +1311,28 @@ describe('rollBackSessionWorktree', () => {
 });
 
 describe('prepareIgnoredFiles', () => {
-  it('refuses a deferred copy with an unverifiable system config unless Git ignores it', async () => {
+  it('tracks a system config reported only by older Git through its origin', async () => {
     const repo = testRepo();
     commit(repo, { '.gitignore': '.env\n' });
     writeFileSync(join(repo.dir, '.env'), 'LOCAL=1\n');
     const made = await create(repo, { deferCopy: true });
+    const config = join(repo.home, 'system config');
+    writeFileSync(config, '[core]\n  autocrlf = false\n');
     const tryGit = gitCommands.tryGit;
     const spy = vi
       .spyOn(gitCommands, 'tryGit')
       .mockImplementation(async (dir, args, env) =>
-        args[0] === 'var' && args[1] === 'GIT_CONFIG_SYSTEM' ? null : tryGit(dir, args, env),
+        args[0] === 'var' && args[1] === 'GIT_CONFIG_SYSTEM'
+          ? null
+          : tryGit(dir, args, { ...process.env, ...env, GIT_CONFIG_SYSTEM: config }),
       );
     vi.stubEnv('GIT_CONFIG_SYSTEM', undefined);
     vi.stubEnv('GIT_CONFIG_NOSYSTEM', '0');
     try {
-      await expect(made.checkDestination!()).rejects.toThrow(/system Git configuration/);
+      const selection = await made.checkDestination!();
+      expect(selection.hasFiles).toBe(true);
+      writeFileSync(config, '[core]\n  excludesFile = other\n');
+      expect(() => selection.copy()).toThrow(/ignore rules/);
       expect(existsSync(join(made.created.path, '.env'))).toBe(false);
       vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
       expect((await made.checkDestination!()).copy()).toEqual(['.env']);
