@@ -65,7 +65,7 @@ export function Overview({
     onResult(isSuccess);
   }, [onResult, isFetching, isPending, isSuccess]);
   const { data: git } = useGit(sessionId);
-  const ownRequests = useAgentRequests(requests ? undefined : overview?.session, git?.items);
+  const ownRequests = useAgentRequests(requests ? undefined : overview, git?.items);
   const now = useNow();
   const phasesRef = useRef<HTMLElement>(null);
   if (error) return <p className={styles.empty}>{error.message}</p>;

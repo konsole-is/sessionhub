@@ -324,7 +324,7 @@ export function TerminalView({
   const gitItems = git.data?.items;
   const current = overview.data?.session;
   const seen = choice?.prompts;
-  const requests = useAgentRequests(current, gitItems, seen);
+  const requests = useAgentRequests(overview.data, gitItems, seen);
   const prompts = useMemo(() => {
     if (!current) return seen;
     const times = new Map<string, number>();
@@ -473,7 +473,8 @@ export function TerminalView({
     const added =
       prompts &&
       [...prompts.keys()].some((id) => {
-        if (previous?.has(id)) return false;
+        if (previous?.has(id))
+          return !id.startsWith('review:') && previous.get(id) !== prompts.get(id);
         return !id.startsWith('review:') || !previous?.has('review');
       });
     const removed = prompts && previous && [...previous.keys()].some((id) => !prompts.has(id));

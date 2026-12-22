@@ -701,6 +701,32 @@ describe('TerminalView side column', () => {
     expect(await screen.findByText('Retry?')).toBeVisible();
   });
 
+  it('opens Activity again for an identical question with a new attention event', async () => {
+    const { client } = setup(0, undefined, twoPhases);
+    await phasesRegion();
+    const ask = (at: number) =>
+      act(() => {
+        client.setQueryData(keys.overview('s1'), {
+          ...withPhases(twoPhases)['overview.get'](),
+          session: session({
+            state: 'needs_you',
+            attention: 'Continue?',
+            attentionKind: 'question',
+            updatedAt: at,
+          }),
+          activity: [
+            { id: at, sessionId: 's1', at, text: 'Continue?', tone: 'attention', kind: 'event' },
+          ],
+        });
+      });
+    ask(10);
+    expect(await screen.findByRole('region', { name: 'Needs you' })).toBeVisible();
+    await userEvent.click(await sideTab(/Phases/));
+    act(() => visibleTextarea(agentRegion()).focus());
+    ask(20);
+    expect(await screen.findByRole('region', { name: 'Needs you' })).toBeVisible();
+  });
+
   it('marks Activity for a Git question while an artifact also needs attention', async () => {
     const { client } = setup(0, undefined, twoPhases);
     await phasesRegion();

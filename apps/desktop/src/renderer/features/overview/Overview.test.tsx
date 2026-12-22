@@ -88,8 +88,12 @@ describe('Overview', () => {
             attention: 'Continue?',
             attentionKind: 'question',
             attentionOptions: ['Yes', 'No'],
-            updatedAt: 10,
+            updatedAt: 25,
           }),
+          activity: [
+            { id: 2, sessionId: 's2', at: 24, text: 'Continue?', tone: 'attention', kind: 'event' },
+            { id: 1, sessionId: 's1', at: 10, text: 'Continue?', tone: 'attention', kind: 'event' },
+          ],
         }),
       'git.get': () => ({ items: [item], hosts: [], threads: [] }),
     });
@@ -109,7 +113,7 @@ describe('Overview', () => {
       );
     });
     await screen.findByText('Renamed');
-    expect(screen.queryByText('Continue?')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Yes' })).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: /1 more/ }));
     expect(screen.getByRole('button', { name: 'Yes' })).toBeVisible();
   });
