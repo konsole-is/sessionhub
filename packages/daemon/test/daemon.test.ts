@@ -6062,6 +6062,27 @@ describe('daemon over its socket', () => {
       await expect(start()).resolves.toContain(owner.cwd);
     });
 
+    it('refuses a sibling launch in a submodule of an occupied linked worktree', async () => {
+      await restartDaemon(() => {}, { processFolders: async () => [] });
+      await turnOn();
+      const owner = await daemon.sessions.create({ cwd: repo });
+      execFileSync(
+        'git',
+        ['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', repo, 'lib'],
+        {
+          cwd: owner.cwd,
+          env: gitTestEnv,
+        },
+      );
+      await expect(
+        daemon.mcp.call({ sessionEnv: owner.id, parentPid: 0 }, 'spawn_sibling_session', {
+          placement: 'root',
+          cwd: 'lib',
+          prompt: 'Improve search',
+        }),
+      ).rejects.toMatchObject({ code: 'worktree_in_use' });
+    });
+
     it.skipIf(process.platform === 'win32').each(['absolute', 'relative'])(
       'rejects a sibling launch through a file (%s path)',
       async (kind) => {

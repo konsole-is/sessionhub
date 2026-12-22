@@ -2,7 +2,7 @@ import { hookEnv } from '../worktrees/hooks.ts';
 import { randomUUID } from 'node:crypto';
 import { existsSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type {
   Config,
   CreatedWorktree,
@@ -431,10 +431,18 @@ export class SessionService {
       // Only one start can claim a linked worktree, from the holder check through the marker write.
       return this.inAdmission(linked, async () => {
         const placed = await this.placeSession(id, folder, repo, agent, params, internal);
-        const marked = linked ? await sessionMarker(linked) : null;
+        const worktrees = linked ? [linked] : [];
+        if (siblingOf && repo && !placed.createdWorktree)
+          worktrees.push(...(await this.enclosingWorktrees(repo.worktree ?? repo.main)));
         const cwd = realPathOrSame(placed.cwd);
+        let checked: { path: string; marked: string | null }[];
+        do {
+          await this.waitForCleanup(cwd);
+          checked = await Promise.all(
+            worktrees.map(async (path) => ({ path, marked: await sessionMarker(path) })),
+          );
+        } while (this.cleanupHolding(cwd));
         // A cleanup can leave the folder in use. Check holders and insert without yielding.
-        for (let wait = this.cleanupHolding(cwd); wait; wait = this.cleanupHolding(cwd)) await wait;
         const refusal = this.stopping
           ? new RpcError('sessionhub is stopping', 'unavailable')
           : parentId && (this.archiving.has(parentId) || this.get(parentId).state === 'archived')
@@ -450,12 +458,16 @@ export class SessionService {
             await rollBackSessionWorktree(realPath(repo!.main), placed.createdWorktree);
           throw error;
         }
-        const holders = linked ? this.liveHolders(linked, marked) : [];
-        if (params.warnIfWorktreeInUse && holders.length > 0)
-          throw new RpcError(
-            `${holders.map((holder) => `"${holder.title}"`).join(', ')} already works in ${linked}`,
-            'worktree_in_use',
-          );
+        let mark = false;
+        for (const { path, marked } of checked) {
+          const holders = this.liveHolders(path, marked);
+          if ((siblingOf || params.warnIfWorktreeInUse) && holders.length > 0)
+            throw new RpcError(
+              `${holders.map((holder) => `"${holder.title}"`).join(', ')} already works in ${path}`,
+              'worktree_in_use',
+            );
+          if (path === linked && holders.length === 0) mark = true;
+        }
         const inserted = this.insertNewSession(
           id,
           folder,
@@ -471,7 +483,7 @@ export class SessionService {
         if (params.projectId !== undefined) this.projects?.addSession(params.projectId, id);
         if (placed.createdWorktree) firstSnapshot = this.seeMainCheckout?.(inserted);
         releasePlace();
-        if (linked && holders.length === 0) await writeSessionMarker(linked, id).catch(() => false);
+        if (linked && mark) await writeSessionMarker(linked, id).catch(() => false);
         return inserted;
       });
     })();
@@ -1986,6 +1998,19 @@ export class SessionService {
         `The folder ${relative(mainCheckout, folder)} does not exist on the base, so the session starts at the root of the worktree`,
       );
     return { cwd: made.cwd, createdWorktree: made.created, notes };
+  }
+
+  private async enclosingWorktrees(checkout: string): Promise<string[]> {
+    const worktrees: string[] = [];
+    let root = checkout;
+    while (dirname(root) !== root) {
+      const enclosing = gitEntryAbove(dirname(root));
+      if (!enclosing) break;
+      const repo = await this.repositoryOf(enclosing);
+      if (repo?.worktree) worktrees.push(realPath(repo.worktree));
+      root = enclosing;
+    }
+    return worktrees;
   }
 
   /**
