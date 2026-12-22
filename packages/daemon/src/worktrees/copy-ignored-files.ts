@@ -1,6 +1,6 @@
 import { cpSync, lstatSync, mkdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { git, ignoredFiles, ignoredIn, tryGit } from '../git/git.ts';
 import { isWithin, pathFromGit, realPath } from '../fs/folders.ts';
 
@@ -222,7 +222,9 @@ export async function prepareIgnoredFiles(
       for (const file of await ignoredFiles(from, entry)) candidates.add(file);
   }
   const target = realPath(to);
-  const matched = (await matching(from, active, [...candidates])).sort();
+  const matched = (await matching(from, active, [...candidates]))
+    .filter((path) => !deferred || basename(path).toLowerCase() !== '.gitignore')
+    .sort();
   const copy = (files: string[]) => {
     if (!unchanged()) throw new Error('The worktree changed before copying ignored files');
     const copied: string[] = [];

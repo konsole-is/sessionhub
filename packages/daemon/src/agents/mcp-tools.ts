@@ -893,6 +893,7 @@ export class McpTools {
           : null;
     if (placement === 'parent' && !parent)
       throw new RpcError('No live parent. Use root only for independent work.', 'invalid');
+    const copyWarnings: string[] = [];
     const started = await this.sessions.create(
       {
         cwd: args.cwd,
@@ -904,10 +905,10 @@ export class McpTools {
         warnIfWorktreeInUse: placement !== 'child',
       },
       'agent',
-      placement === 'child' ? {} : { siblingOf: session.id },
+      placement === 'child' ? {} : { siblingOf: session.id, copyWarnings },
     );
     const model = started.model ? ` with the model ${started.model}` : '';
-    return `Started session ${started.id} in ${started.cwd}${model}.`;
+    return [`Started session ${started.id} in ${started.cwd}${model}.`, ...copyWarnings].join('\n');
   }
 
   private async sendToSession(

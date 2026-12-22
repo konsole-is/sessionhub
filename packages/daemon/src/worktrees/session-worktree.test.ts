@@ -1313,6 +1313,24 @@ describe('rollBackSessionWorktree', () => {
 });
 
 describe('prepareIgnoredFiles', () => {
+  it.each(['', 'config/'])('excludes %s.gitignore from a deferred copy', async (prefix) => {
+    const repo = testRepo();
+    writeFileSync(join(repo.dir, '.git/info/exclude'), '.gitignore\n.env\n');
+    const rules = join(repo.dir, prefix, '.gitignore');
+    mkdirSync(dirname(rules), { recursive: true });
+    writeFileSync(rules, '.env\n');
+    writeFileSync(join(repo.dir, prefix, '.env'), 'LOCAL=1\n');
+    const made = await create(repo, {
+      deferCopy: true,
+      settings: settings({ copyFiles: ['.gitignore', '.env'] }),
+    });
+    const selection = await made.checkDestination!();
+    writeFileSync(rules, '!.env\n');
+    expect(selection.copy()).toEqual([prefix + '.env']);
+    expect(existsSync(join(made.cwd, prefix, '.gitignore'))).toBe(false);
+    expect(repo.git(made.cwd, 'check-ignore', '--', prefix + '.env')).toBe(prefix + '.env');
+  });
+
   it('tracks a system config reported only by older Git through its origin', async () => {
     const repo = testRepo();
     commit(repo, { '.gitignore': '.env\n' });

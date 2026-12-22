@@ -214,6 +214,7 @@ export function publicSession(record: SessionRecord): Session {
 export interface InternalCreateOptions {
   /** Caller of spawn_sibling_session. With no parent the start counts against its original tree. */
   siblingOf?: string;
+  copyWarnings?: string[];
   /** The commit at which the new session worktree starts, in place of the default branch. */
   worktreeAt?: string;
   /**
@@ -270,8 +271,8 @@ function gitLayout(folder: string) {
       const entry = lstatSync(join(root, '.git'), { bigint: true, throwIfNoEntry: false });
       if (entry) {
         const { dev, ino, birthtimeNs } = entry;
-        const fileChangedAt = entry.isDirectory() ? null : entry.ctimeNs;
-        entries.push({ root, dev, ino, birthtimeNs, fileChangedAt });
+        const fileChangedAt = entry.isDirectory() ? null : entry.ctimeNs.toString();
+        entries.push({ root, identity: [dev, ino, birthtimeNs].join(':'), fileChangedAt });
       }
       if (dirname(root) === root) return entries;
     }
@@ -284,7 +285,8 @@ function siblingIdentity(cwd: string) {
   const layout = gitLayout(cwd);
   if (!layout) return null;
   const roots = layout.filter((entry) => entry.fileChangedAt !== null).map((entry) => entry.root);
-  return siblingCheckoutIdentity(cwd, roots);
+  const checkout = siblingCheckoutIdentity(cwd, roots);
+  return checkout && { ...checkout, layout };
 }
 
 /** How long sendToAgent waits after the text before it presses Enter, and after the Enter. */
@@ -598,7 +600,10 @@ export class SessionService {
           if (selection) {
             try {
               noteCopies(placed.notes, selection.copy(), selection.notIgnored);
-              if (selection.skipped) placed.notes.push(selection.skipped);
+              if (selection.skipped) {
+                placed.notes.push(selection.skipped);
+                internal.copyWarnings?.push(selection.skipped);
+              }
             } catch (error) {
               copyFailure(error);
             }
@@ -1341,20 +1346,15 @@ export class SessionService {
     const session = this.get(sessionId);
     const cancelled = this.store.value(pendingLaunchKey(sessionId)) === 'cancelled';
     const saved = cancelled && this.store.value(siblingCheckoutKey(sessionId));
-    const layout = cancelled && gitLayout(session.cwd);
     const original = cancelled && siblingIdentity(session.cwd);
-    const sibling: StartingSibling | undefined =
-      original && layout
-        ? {
-            createdWorktree: null,
-            worktrees: original.checkouts.map(({ root, owner }) => ({ path: root, marked: owner })),
-            unchanged: () =>
-              !!saved &&
-              isDeepStrictEqual(gitLayout(session.cwd), layout) &&
-              JSON.stringify(siblingIdentity(session.cwd)) === saved,
-            claim: undefined,
-          }
-        : undefined;
+    const sibling: StartingSibling | undefined = original
+      ? {
+          createdWorktree: null,
+          worktrees: original.checkouts.map(({ root, owner }) => ({ path: root, marked: owner })),
+          unchanged: () => !!saved && JSON.stringify(siblingIdentity(session.cwd)) === saved,
+          claim: undefined,
+        }
+      : undefined;
     const verifyCheckout = () => {
       if (cancelled && !sibling?.unchanged())
         throw new RpcError(
@@ -1408,7 +1408,7 @@ export class SessionService {
         }
         if (sibling?.worktrees.length) {
           const direct = sibling.worktrees[0]!;
-          if (layout && direct.path === layout[0]?.root && direct.marked !== sessionId) {
+          if (original && direct.path === original.layout[0]?.root && direct.marked !== sessionId) {
             const marker = await sessionMarkerFile(direct.path);
             if (!marker) throw new RpcError('Cannot verify the worktree owner.', 'worktree_in_use');
             sibling.claim = claimAtLaunch(direct.path, marker, direct.marked, sessionId);

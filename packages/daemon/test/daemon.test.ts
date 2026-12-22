@@ -6465,13 +6465,24 @@ describe('daemon over its socket', () => {
         vi.stubEnv('GIT_CONFIG_SYSTEM', undefined);
         vi.stubEnv('GIT_CONFIG_NOSYSTEM', undefined);
         try {
-          const sibling = await daemon.sessions.create({ cwd: repo }, 'agent', {
-            siblingOf: owner.id,
-          });
+          const reply = await daemon.mcp.call(
+            { sessionEnv: owner.id, parentPid: 0 },
+            'spawn_sibling_session',
+            {
+              placement: 'root',
+              cwd: repo,
+              prompt: 'Check the setup.',
+            },
+          );
+          const sibling = daemon.sessions.get(/Started session (\S+) /.exec(reply)![1]!);
+          const warning =
+            'Skipped .env because Git could not identify the system configuration file.';
+          if (ignored) expect(reply).toContain(warning);
+          else expect(reply).not.toContain(warning);
           expect(existsSync(join(sibling.cwd, '.env'))).toBe(false);
           expect(activityOf(sibling.id)).toContain(
             ignored
-              ? 'Skipped .env because Git could not identify the system configuration file.'
+              ? warning
               : 'Did not copy, because the session worktree does not ignore them: .env',
           );
         } finally {
@@ -8082,6 +8093,41 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
       expect(daemon.sessions.get(sibling.id).state).toBe('ended');
       expect(daemon.sessions.terminals(sibling.id).some((t) => t.alive)).toBe(false);
     });
+
+    it.each(['unchanged', 'added', 'removed', 'replaced'])(
+      'checks the saved enclosing .git directory on sibling reopen (%s)',
+      async (change) => {
+        const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+        const root = join(home, 'destination');
+        const cwd = join(root, 'subfolder');
+        mkdirSync(cwd, { recursive: true });
+        if (change !== 'added') gitRepo(root);
+        changeDuringShellStart(() => daemon.sessions.beginStop());
+        await expect(
+          daemon.sessions.create({ cwd, inMainCheckout: true }, 'agent', { siblingOf: caller.id }),
+        ).rejects.toThrow(/cancelled/i);
+        const sibling = daemon.store.listSessions().find((s) => s.id !== caller.id)!;
+        await restartDaemon(() => {
+          if (change === 'replaced' || change === 'removed')
+            renameSync(join(root, '.git'), join(home, 'old-git'));
+          if (change === 'replaced')
+            cpSync(join(home, 'old-git'), join(root, '.git'), { recursive: true });
+          if (change === 'added') gitRepo(root);
+        });
+        await waitFor(() => !daemon.sessions.get(caller.id).needsReopen);
+        const writes = vi.spyOn(daemon.host, 'write');
+        if (change === 'unchanged') {
+          await daemon.sessions.reopen(sibling.id);
+          expect(writes).toHaveBeenCalled();
+          return;
+        }
+        await expect(daemon.sessions.reopen(sibling.id)).rejects.toMatchObject({
+          code: 'worktree_in_use',
+        });
+        expect(writes).not.toHaveBeenCalled();
+        expect(daemon.sessions.get(sibling.id).state).toBe('ended');
+      },
+    );
 
     it.each(['unchanged', 'owner changed', 'private directory replaced'])(
       'rechecks an interrupted sibling checkout during reopen (%s)',
