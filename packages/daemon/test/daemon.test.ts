@@ -7270,6 +7270,77 @@ describe('daemon over its socket', () => {
       });
     });
 
+    it.each(['parent', 'sibling', 'root'])(
+      'cancels a sibling launch when the %s changes projects during shell startup',
+      async (target) => {
+        const project = daemon.projects.create({ name: 'Export' });
+        const parent = await daemon.sessions.create({ cwd: repo, projectId: project.id });
+        const caller = await daemon.sessions.create({ cwd: repo, parentId: parent.id });
+        const writes = vi.spyOn(daemon.host, 'write');
+        vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async () => {
+          const sibling = daemon.store
+            .listSessions()
+            .find((s) => s.id !== caller.id && s.id !== parent.id)!;
+          if (target === 'root') daemon.projects.addSession(project.id, sibling.id);
+          else await daemon.projects.removeSession(target === 'parent' ? parent.id : sibling.id);
+        });
+        await expect(
+          daemon.mcp.call({ sessionEnv: caller.id, parentPid: 0 }, 'spawn_sibling_session', {
+            placement: target === 'root' ? 'root' : 'parent',
+            cwd: repo,
+            prompt: 'Write the export guide',
+          }),
+        ).rejects.toThrow(/cancelled/i);
+        expect(writes).not.toHaveBeenCalled();
+        const sibling = daemon.store
+          .listSessions()
+          .find((s) => s.id !== caller.id && s.id !== parent.id)!;
+        expect(sibling.state).toBe('archived');
+        expect(daemon.sessions.terminals(sibling.id).some((t) => t.alive)).toBe(false);
+      },
+    );
+
+    it.each(['snapshot', 'shell'])(
+      'cancels a sibling launch if another process enters the checkout during the %s',
+      async (stage) => {
+        const folders: string[] = [];
+        const { release, reading, launches } = await holdMainCheckoutReads(async () => folders);
+        const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+        launches.mockClear();
+        const writes = vi.spyOn(daemon.host, 'write');
+        if (stage === 'shell') {
+          release();
+          vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async () => {
+            folders.push(linkedCheckout());
+          });
+        }
+        const start = daemon.sessions.create({ cwd: repo }, 'agent', { siblingOf: caller.id });
+        if (stage === 'snapshot') {
+          await reading;
+          folders.push(linkedCheckout());
+          release();
+        }
+        await expect(start).rejects.toThrow(/cancelled/i);
+        if (stage === 'snapshot') expect(launches).not.toHaveBeenCalled();
+        expect(writes).not.toHaveBeenCalled();
+        expect(existsSync(join(folders[0]!, 'restore.go'))).toBe(true);
+        expect(daemon.store.liveIndependentCount(caller.id)).toBe(0);
+      },
+    );
+
+    it('cancels a sibling launch when another live session takes the checkout during shell startup', async () => {
+      await restartDaemon(() => {}, { processFolders: async () => [] });
+      const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+      const cwd = linkedWorktree();
+      const writes = vi.spyOn(daemon.host, 'write');
+      changeDuringShellStart(() => daemon.store.updateSession(caller.id, { workspaces: [cwd] }));
+      await expect(
+        daemon.sessions.create({ cwd }, 'agent', { siblingOf: caller.id }),
+      ).rejects.toThrow(/cancelled/i);
+      expect(writes).not.toHaveBeenCalled();
+      expect(existsSync(join(cwd, 'restore.go'))).toBe(true);
+    });
+
     it('starts a sibling in a detached linked worktree', async () => {
       await restartDaemon(() => {}, { processFolders: async () => [] });
       const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });

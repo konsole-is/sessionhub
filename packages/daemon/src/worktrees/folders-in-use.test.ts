@@ -16,6 +16,7 @@ it('lists the current folder of another process, and not the one of this process
   try {
     await once(child.stdout, 'data');
     expect(await processFolders()).toContain(folder);
+    expect(await processFolders(child.pid)).not.toContain(folder);
   } finally {
     const closed = once(child, 'close');
     child.kill();

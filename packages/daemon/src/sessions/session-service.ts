@@ -306,7 +306,7 @@ export class SessionService {
   private readonly cleaning = new Map<string, Promise<void>>();
   /** The folders that withFolderInUse holds now, by real path, with the number of holders. */
   private readonly reserved = new Map<string, number>();
-  private readonly processFolders: () => Promise<string[]>;
+  private readonly processFolders: typeof processFolders;
   private readonly claimWorktrees: (session: SessionRecord) => Promise<void>;
   private readonly unpinReviewOf: ((sessionId: string) => Promise<void>) | null;
   /** True once the daemon stops. The agents that it kills then do not end their sessions. */
@@ -588,18 +588,33 @@ export class SessionService {
         }
       }
       const now = this.get(record.id);
-      const unchanged = this.startingSiblings.get(record.id)?.unchanged;
+      const sibling = this.startingSiblings.get(record.id);
+      const projectId = params.projectId ?? null;
       // Archiving a parent with "keep" leaves even an unlaunched sibling in starting.
-      const mayStart = () =>
-        this.mayLaunch(record.id) &&
-        (!siblingOf || !parentId || this.mayLaunch(parentId)) &&
-        (!unchanged || unchanged());
+      const mayStart = () => {
+        if (!this.mayLaunch(record.id)) return false;
+        if (!sibling) return true;
+        if (
+          parentId &&
+          (!this.mayLaunch(parentId) || this.store.projectOfSession(parentId) !== projectId)
+        )
+          return false;
+        return (
+          sibling.unchanged() &&
+          this.store.projectOfSession(record.id) === projectId &&
+          sibling.worktrees.every((path) =>
+            this.liveHolders(path, null).every((holder) => holder.id === record.id),
+          )
+        );
+      };
       const cancelled = async () => {
         if (siblingOf && this.mayLaunch(record.id)) await this.archive(record.id, 'archive');
         if (siblingOf) throw new RpcError('The sibling launch was cancelled.', 'invalid');
         return publicSession(this.get(record.id));
       };
       if (!mayStart()) return cancelled();
+      if (firstSnapshot && sibling && (!(await this.noOtherProcesses(sibling)) || !mayStart()))
+        return cancelled();
       // The shell expands the variable, so no character of the prompt reaches the
       // shell's line editor or its history.
       const promptArgs = (agentConfig.prompt ?? '{prompt}').replaceAll(
@@ -2232,6 +2247,19 @@ export class SessionService {
     return worktrees;
   }
 
+  private async noOtherProcesses(sibling: StartingSibling, shellPid?: number): Promise<boolean> {
+    const folders = await this.processFolders(shellPid).catch(() => null);
+    return (
+      folders !== null &&
+      sibling.unchanged() &&
+      sibling.worktrees.every(
+        (path) =>
+          !folders.some((cwd) => isWithin(path, cwd)) &&
+          (shellPid !== undefined || !isHeldOpen(path)),
+      )
+    );
+  }
+
   private checkSiblingWorktree(
     worktree: string,
     marked: string | null,
@@ -2547,6 +2575,11 @@ export class SessionService {
       command = basename(shell.shell) === 'fish' ? foreground : `( eval ${shellQuote(command)} )`;
     }
     const canLaunch = () => mayStart() && this.host.isAlive(record.id);
+    const sibling = this.startingSiblings.get(record.sessionId);
+    if (sibling?.worktrees.length && canLaunch()) {
+      const shellPid = this.host.pid(record.id);
+      if (shellPid === null || !(await this.noOtherProcesses(sibling, shellPid))) return false;
+    }
     if (trust && canLaunch()) {
       const trustError = await this.inTurn(record.sessionId, () => trust(canLaunch));
       if (trustError)

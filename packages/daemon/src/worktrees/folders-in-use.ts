@@ -5,13 +5,13 @@ import { windowsProcesses, windowsProcessFolder } from '@sessionhub/protocol/win
 import { isWithin, realPathOrSame } from '../fs/folders.ts';
 
 /**
- * The current folder of each process of the machine that the daemon may read, but its
- * own: from /proc on Linux, from the memory of each process on Windows, and from `lsof`
- * elsewhere. Rejects when it cannot list the processes.
+ * The current folder of each readable process except the daemon and, when supplied,
+ * the shell with PID `shellPid`. Rejects when it cannot list the processes.
  */
-export async function processFolders(): Promise<string[]> {
-  if (process.platform === 'win32') return foldersFromWindows();
-  return process.platform === 'linux' ? foldersFromProc() : foldersFromLsof();
+export async function processFolders(shellPid?: number): Promise<string[]> {
+  const include = (pid: number) => pid !== process.pid && pid !== shellPid;
+  if (process.platform === 'win32') return foldersFromWindows(include);
+  return process.platform === 'linux' ? foldersFromProc(include) : foldersFromLsof(include);
 }
 
 /**
@@ -42,19 +42,19 @@ export function isHeldOpen(folder: string): boolean {
   }
 }
 
-function foldersFromWindows(): string[] {
+function foldersFromWindows(include: (pid: number) => boolean): string[] {
   return windowsProcesses().flatMap(({ pid }) => {
-    const folder = pid === process.pid ? null : windowsProcessFolder(pid);
+    const folder = include(pid) ? windowsProcessFolder(pid) : null;
     // The folder has the form that the program used, which can be a short name.
     return folder === null ? [] : [realPathOrSame(folder)];
   });
 }
 
-function foldersFromProc(): string[] {
+function foldersFromProc(include: (pid: number) => boolean): string[] {
   const folders: string[] = [];
   const entries = readdirSync('/proc');
   for (const entry of entries) {
-    if (!/^\d+$/.test(entry) || Number(entry) === process.pid) continue;
+    if (!/^\d+$/.test(entry) || !include(Number(entry))) continue;
     try {
       folders.push(readlinkSync(`/proc/${entry}/cwd`));
     } catch {
@@ -64,7 +64,7 @@ function foldersFromProc(): string[] {
   return folders;
 }
 
-function foldersFromLsof(): Promise<string[]> {
+function foldersFromLsof(include: (pid: number) => boolean): Promise<string[]> {
   return new Promise((resolve, reject) => {
     execFile(
       'lsof',
@@ -77,7 +77,7 @@ function foldersFromLsof(): Promise<string[]> {
         let pid = 0;
         for (const line of (stdout ?? '').split('\n')) {
           if (line.startsWith('p')) pid = Number(line.slice(1));
-          else if (line.startsWith('n') && pid !== process.pid) folders.push(line.slice(1));
+          else if (line.startsWith('n') && include(pid)) folders.push(line.slice(1));
         }
         resolve(folders);
       },
