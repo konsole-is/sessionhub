@@ -327,7 +327,11 @@ export function TerminalView({
   const requests = useAgentRequests(current, gitItems, seen);
   const prompts = useMemo(() => {
     if (!current) return seen;
-    const times = new Map(requests.map(({ id, at }) => [id, at]));
+    const times = new Map<string, number>();
+    for (const { id, at, review } of requests) {
+      if (current.attentionKind === 'review' && !review && id !== 'review') continue;
+      times.set(id, at);
+    }
     if (!gitItems && seen) {
       for (const [id, at] of seen) {
         if (id.startsWith('review:')) times.set(id, at);

@@ -12,6 +12,9 @@ type Filter = 'all' | 'mine';
 
 const ASKED = 'You asked: ';
 
+export const activityActions =
+  ':is(button:enabled, a[href], summary):not(details:not([open]) > :not(summary), details:not([open]) > :not(summary) *)';
+
 /** The entry with its kind, which an older daemon leaves out. */
 function withKind(entry: Entry): Entry {
   if (entry.kind || !entry.text.startsWith(ASKED)) return entry;
@@ -70,7 +73,7 @@ export function Activity({
   );
   const list = useRef<HTMLDivElement>(null);
   useArrowList(list, {
-    items: 'button, a[href], [data-agent-request]:not(:has(button, a[href]))',
+    items: `${activityActions}, [data-agent-request]:not(:has(button, a[href], summary))`,
     rows: true,
   });
   const choose = (next: Filter) => {

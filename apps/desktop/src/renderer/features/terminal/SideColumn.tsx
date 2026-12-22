@@ -10,7 +10,7 @@ import type { Artifact, HostItem, Overview, Session } from '@sessionhub/protocol
 import { useArrowList } from '../../keys/useArrowList.ts';
 import { AskedDot } from '../../components/AskedDot.tsx';
 import { useFocusZone } from '../../keys/FocusZones.tsx';
-import { Activity, type MessageJump } from '../overview/Activity.tsx';
+import { Activity, activityActions, type MessageJump } from '../overview/Activity.tsx';
 import { useWorktrees } from '../../api/queries.ts';
 import { Worktrees } from '../overview/Worktrees.tsx';
 import { useArtifactOpener, Artifacts, type ArtifactFocus } from '../overview/Artifacts.tsx';
@@ -47,7 +47,7 @@ function focusContents(body: HTMLElement | null) {
   const first = (selector: string) =>
     [...body.querySelectorAll<HTMLElement>(selector)].find((item) => !item.closest('[hidden]'));
   const item =
-    first('[data-agent-request] :is(button:enabled, a[href])') ??
+    first(`[data-agent-request] ${activityActions}`) ??
     first('[data-agent-request]') ??
     first('[data-asked="true"] a') ??
     first(

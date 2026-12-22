@@ -756,6 +756,41 @@ describe('TerminalView side column', () => {
     expect(await screen.findByText('Retry?')).toBeVisible();
   });
 
+  it('keeps the chosen panel when only a Git count remains after a question', async () => {
+    const { client } = setup(0, undefined, twoPhases);
+    await phasesRegion();
+    const update = (question: boolean) =>
+      act(() => {
+        client.setQueryData(keys.overview('s1'), {
+          ...withPhases(twoPhases)['overview.get'](),
+          session: session({
+            state: 'needs_you',
+            attention: question ? REVIEW_QUESTION_NOTICE : '1 thing waits for you in the Git tab',
+            attentionKind: 'review',
+          }),
+        });
+        client.setQueryData(keys.git('s1'), {
+          items: [
+            prItem(7, {
+              waiting: question
+                ? [{ ...waitingComment(), question: 'Retry?' }]
+                : [waitingComment()],
+            }),
+          ],
+          hosts: [],
+          threads: [],
+        });
+      });
+    update(true);
+    expect(await screen.findByText('Retry?')).toBeVisible();
+    await userEvent.click(await sideTab(/Phases/));
+    act(() => visibleTextarea(agentRegion()).focus());
+    update(false);
+    expect(await sideTab(/Phases/)).toHaveAttribute('aria-selected', 'true');
+    await userEvent.click(await sideTab(/Activity/));
+    expect(await screen.findByText('1 thing waits for you in the Git tab')).toBeVisible();
+  });
+
   it('keeps the shell when a review arrives before its Git details and focus moves away', async () => {
     const { client } = setup(1, undefined, twoPhases);
     const [row] = await rows();

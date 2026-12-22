@@ -4325,6 +4325,26 @@ describe('App side column of the terminal', () => {
     expect(request).toHaveBeenCalledWith('sessions.choose', { sessionId: 's1', option: 1 });
   });
 
+  it('skips links inside collapsed details when moving to quick answers', async () => {
+    const waiting = session({
+      state: 'needs_you',
+      attentionKind: 'question',
+      attention:
+        '<details><summary>Logs</summary><a href="https://example.com">Open logs</a></details>',
+      attentionOptions: ['Retry'],
+    });
+    setup([waiting], {
+      ...liveTerminals(),
+      'overview.get': () => overviewOf({ session: waiting }),
+    });
+    const user = userEvent.setup();
+    const answer = await screen.findByRole('button', { name: 'Retry' });
+    await user.keyboard('{Control>}p{/Control}');
+    expect(screen.getByText('Logs')).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(answer).toHaveFocus();
+  });
+
   it('leaves Ctrl+P to the terminal when the panel shortcut moves to Alt+J', async () => {
     setup([session({ state: 'idle' })], {
       ...liveTerminals(),
