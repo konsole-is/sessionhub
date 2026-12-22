@@ -1,4 +1,4 @@
-import { createContext, use, useEffect, useState } from 'react';
+import { createContext, use, useLayoutEffect, useState } from 'react';
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import {
   RpcError,
@@ -111,6 +111,7 @@ export const useChanges = (sessionId: string, active = true) => {
   });
   return {
     data: details.data ?? summary.data,
+    summary: summary.data,
     error: summary.error ?? details.error,
     isStale: summary.isStale,
     isFetching: summary.isFetching,
@@ -146,7 +147,7 @@ export function useChangePatch(
     queryFn: () => request('changes.patch', { sessionId, root, path, version: version! }),
   });
   const outdated = isOutdated(error) || isOutdated(source.error);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (version && outdated)
       void client.invalidateQueries(
         { queryKey: keys.changes(sessionId) },

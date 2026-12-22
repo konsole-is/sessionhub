@@ -32,13 +32,20 @@ function steppedFrames() {
   const cancel = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
     queued.delete(id);
   });
+  const step = () => {
+    const due = [...queued.values()];
+    queued.clear();
+    due.forEach((callback) => callback(performance.now()));
+    return due.length;
+  };
   return {
+    step,
     /** Runs frames until none is requested, which is when the scroll effect scrolls or gives up. */
     async runUntilIdle() {
       for (let frame = 0; frame < 1000 && queued.size > 0; frame++) {
-        const due = [...queued.values()];
-        queued.clear();
-        await act(async () => due.forEach((callback) => callback(performance.now())));
+        await act(async () => {
+          step();
+        });
       }
       expect(queued.size).toBe(0);
     },
@@ -1149,6 +1156,52 @@ describe('on-demand patches', () => {
         expect(read).toHaveBeenCalledTimes(1);
       }
       expect(get).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each(['patch', 'source'])(
+    'keeps the target in Diff on a frame at the start of an outdated %s refresh',
+    async (stale) => {
+      const stepped = steppedFrames();
+      const scroll = vi.fn();
+      Element.prototype.scrollIntoView = scroll;
+      const refresh = Promise.withResolvers<ReturnType<typeof listed>>();
+      let framesRun = 0;
+      const get = vi
+        .fn(() => {
+          framesRun += stepped.step();
+          return refresh.promise;
+        })
+        .mockResolvedValueOnce(listed());
+      installBridge({
+        'changes.get': get,
+        'changes.patch': ({ version }) => {
+          if (stale === 'patch' && version === 'a') throw new RpcError('Changed', 'outdated');
+          return diffFile();
+        },
+        'files.read': ({ version }) => {
+          if (stale === 'source' && version === 'a') throw new RpcError('Changed', 'outdated');
+          return { content: fileContent };
+        },
+      });
+      try {
+        renderWithQueries(
+          <ChangesView sessionId="s1" focus={{ path: 'retry.go', line: 5, nonce: 1 }} />,
+        );
+        await waitFor(() => expect(framesRun).toBeGreaterThan(0));
+        expect(scroll).not.toHaveBeenCalled();
+        const diff = screen.getByRole('button', { name: 'Diff' });
+        expect(diff).toHaveAttribute('aria-pressed', 'true');
+        await act(async () => refresh.resolve(listed('edited')));
+        await screen.findByRole('button', { name: /9 unchanged lines/ });
+        await stepped.runUntilIdle();
+        expect(scroll).toHaveBeenCalledTimes(1);
+        expect(scroll.mock.contexts[0]).toHaveAttribute('data-line', '5');
+        expect(diff).toHaveAttribute('aria-pressed', 'true');
+        expect(get).toHaveBeenCalledTimes(2);
+      } finally {
+        stepped.restore();
+      }
     },
   );
 });

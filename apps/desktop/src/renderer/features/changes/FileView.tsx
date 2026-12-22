@@ -401,7 +401,7 @@ export function FileView({
   };
 
   return (
-    <article className={styles.file} aria-busy={patch.isFetching || undefined}>
+    <article className={styles.file} aria-busy={patch.isFetching || read.isFetching || undefined}>
       <header className={styles.changeBox} data-part>
         <div className={styles.changeHead}>
           <div className={styles.changeTitle}>{change.title}</div>

@@ -176,7 +176,7 @@ export function ChangesView({
   /** Called once the view has moved to `focus`, so the owner can drop the request. */
   onFocusHandled?: () => void;
 }) {
-  const { data: view, error, isStale, isFetching } = useChanges(sessionId, visible);
+  const { data: view, summary, error, isStale, isFetching } = useChanges(sessionId, visible);
   const queryClient = useQueryClient();
   const [fileListWidth, setFileListWidth] = useStoredWidth(FILE_LIST_WIDTH_KEY, FILE_LIST_WIDTH);
   const [selected, setSelected] = useState<(FileRef & { preview?: ThreadFocus }) | null>(null);
@@ -238,10 +238,13 @@ export function ChangesView({
     let frame = 0;
     let tries = 0;
     const attempt = () => {
+      const current = queryClient.getQueryState(keys.changes(sessionId));
       // In a test file, and in the whole-file view for a line that the diff hides, the thread shows
       // above the code until the file loads, and then it moves into the code.
       // The patch request can finish a frame before React renders the lines.
       if (
+        current?.fetchStatus === 'fetching' ||
+        current?.data !== summary ||
         queryClient.isFetching({ queryKey: keys.allFiles }) > 0 ||
         mainScroller.current?.querySelector('article[aria-busy="true"]')
       ) {
@@ -265,7 +268,7 @@ export function ChangesView({
     };
     frame = requestAnimationFrame(attempt);
     return () => cancelAnimationFrame(frame);
-  }, [scrollTarget, queryClient, mode, visible, isFetching]);
+  }, [scrollTarget, queryClient, sessionId, summary, mode, visible, isFetching]);
 
   const currentFile: typeof selected = selected ?? (view ? firstFile(view) : null);
   // Keep the open file and any draft if the landed check moves it to another group.
