@@ -121,6 +121,9 @@ it.each(['linux', 'darwin'])(
     const older = { ...parent, pid: 8000002, ppid: parent.pid, started: '9' };
     const child = { ...parent, pid: 8000003, ppid: parent.pid };
     programs.push(older, child, parent);
+    vi.spyOn(processList, 'linuxProcess').mockImplementation((pid) =>
+      [older, child, parent].find((row) => row.pid === pid),
+    );
     vi.mocked(macProcessVariable).mockReturnValue(undefined);
     const read = vi.spyOn(processList, 'readProcesses');
     read.mockResolvedValueOnce([self, older, child, parent]);
@@ -226,6 +229,33 @@ it('retains the identity of an unmarked job missing from one snapshot', async ()
   await stop();
   expect(programs).toEqual([daemon]);
 });
+
+it.each(['SIGTERM', 'SIGKILL'])(
+  'spares a Linux PID reused after the last scan before %s',
+  async (signal) => {
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    const self = { ...daemon, pgid: 1, tpgid: 1 };
+    const child = { ...launcher, ppid: 1, pgid: 2, tpgid: 2 };
+    const replacement = { ...child, started: '11' };
+    const read = vi.spyOn(processList, 'readProcesses');
+    const current = vi.spyOn(processList, 'linuxProcess');
+    read.mockResolvedValueOnce([self, child]);
+    if (signal === 'SIGKILL') {
+      read.mockResolvedValueOnce([self, child]).mockResolvedValueOnce([self, child]);
+      current.mockReturnValueOnce(child);
+    }
+    read
+      .mockResolvedValueOnce([self, child])
+      .mockResolvedValueOnce([self, child])
+      .mockResolvedValue([self, replacement]);
+    current.mockReturnValue(replacement);
+    const kill = vi.spyOn(process, 'kill').mockReturnValue(true);
+    const stop = await trackSessionPrograms('own', [], new Map([[child.pid, child.started]]));
+    vi.spyOn(performance, 'now').mockReturnValueOnce(0).mockReturnValue(600);
+    await stop();
+    expect(kill.mock.calls).toEqual(signal === 'SIGTERM' ? [] : [[child.pid, 'SIGTERM']]);
+  },
+);
 
 it.each([1, 2, 3, 4])(
   'skips a macOS pid reused within one second after read %i',

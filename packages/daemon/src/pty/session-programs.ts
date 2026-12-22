@@ -153,7 +153,11 @@ export async function trackSessionPrograms(
         } else {
           if (starts.get(pid) !== started) continue;
           if (!forced && signaled.get(pid) === started) continue;
-          if (process.platform === 'darwin' && macProcessInfo(pid)?.started !== started) continue;
+          if (
+            (process.platform === 'linux' || process.platform === 'darwin') &&
+            currentStart(pid) !== started
+          )
+            continue;
           try {
             process.kill(pid, forced ? 'SIGKILL' : 'SIGTERM');
             signaled.set(pid, started);
