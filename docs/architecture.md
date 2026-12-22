@@ -79,7 +79,9 @@ The MCP server gives the agent these tools. Their schemas are in `packages/daemo
 | `name_session`            | Gives the session a short title for its task. A title that the owner typed stays.                                                                                                                                                                                                                 |
 | `end_turn`                | The last call of a turn. It says whether the agent waits for an answer from the owner, watches work outside the session, finished all the work, or waits for nothing. At the `Stop`, the session shows "Needs you" with the question, "Waiting" with the work, "Done" with the report, or "Idle". |
 
-Hooks track the issue or pull request a tool creates. They read the URL from the result of `gh issue create`, `gh pr create`, a `gh api` POST to the repository’s issues or pulls endpoint, or a supported GitHub MCP creation call. Issue links in search results, files and logs do not add items to the session. Hooks also collect Claude artifact links and Markdown files the agent writes.
+Hooks track the issue or pull request a tool creates. They read the URL from the result of `gh issue create`, `gh pr create`, a `gh api` POST to the repository’s issues or pulls endpoint, or a supported GitHub MCP creation call. Issue links in search results, files and logs do not add items to the session. Hooks also collect Markdown files the agent writes under `docs/` or in temporary folders.
+
+Hooks ignore Claude artifact links in tool inputs and outputs. To add a Claude artifact, the agent calls `add_artifact` with the kind `claude`, a title and the URL.
 
 To track an existing issue or pull request, the agent calls `add_artifact` with its full URL, title and kind (`issue` or `pr`). In regular sessions these items appear in the Repositories side panel and the Git tab. The Git tab also shows issues a tracked pull request mentions or closes.
 

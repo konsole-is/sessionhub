@@ -1184,12 +1184,12 @@ describe('ClaudeAdapter', () => {
     expect(store.getSession('hosted')).toMatchObject({ state: 'idle', done });
   });
 
-  it('links the new pull request and Claude artifact once and skips the issue mentioned alongside them', () => {
+  it('links the new pull request once and ignores Claude links in tool input and output', () => {
     const { store, adapter } = setup();
     store.insertSession(sessionRecord({ id: 'hosted' }));
     const event = {
       tool_name: 'Bash',
-      tool_input: { command: 'gh pr create --fill' },
+      tool_input: { command: 'gh pr create --fill --body https://claude.ai/artifact/input' },
       tool_response: {
         stdout:
           'Created https://github.com/acme/app/pull/7 for https://github.com/acme/app/issues/3, see https://claude.ai/artifact/AbC-1',
@@ -1197,14 +1197,8 @@ describe('ClaudeAdapter', () => {
     };
     adapter.handle(hook('PostToolUse', event, { sessionEnv: 'hosted' }));
     adapter.handle(hook('PostToolUse', event, { sessionEnv: 'hosted' }));
-    expect(
-      store
-        .artifactsOf(['hosted'])
-        .map((artifact) => [artifact.kind, artifact.title])
-        .sort(),
-    ).toEqual([
-      ['claude', 'Claude artifact'],
-      ['pr', 'app #7'],
+    expect(store.artifactsOf(['hosted'])).toMatchObject([
+      { kind: 'pr', title: 'app #7', url: 'https://github.com/acme/app/pull/7' },
     ]);
   });
 

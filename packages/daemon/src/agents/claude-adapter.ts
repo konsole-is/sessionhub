@@ -12,7 +12,7 @@ import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../n
 import { lastHostText } from '../review/review-service.ts';
 import { makePrivateDir } from '../private-dir.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
-import { createdItems, findClaudeArtifacts } from './artifact-links.ts';
+import { createdItems } from './artifact-links.ts';
 import { codexReviewsItself, transcriptEntries } from './transcript.ts';
 import type { AgentInbox } from './agent-inbox.ts';
 import type { InboxFields } from './inbox-of.ts';
@@ -1128,13 +1128,12 @@ export class ClaudeAdapter {
   }
 
   /**
-   * Links Claude artifacts and the issue or pull request the call opened.
-   * The agent can register existing issues and pull requests with add_artifact.
+   * Links new issues, pull requests and eligible Markdown files.
+   * The agent can register Claude artifacts and existing issues or pull requests with add_artifact.
    */
   private collectArtifacts(session: SessionRecord, payload: Payload, replayedAt?: number): void {
     this.turns?.noteTool(session.id, payload.tool_name, payload.tool_input);
     const links = createdItems(payload.tool_name, payload.tool_input, payload.tool_response);
-    links.push(...findClaudeArtifacts([payload.tool_response, payload.tool_input]));
     let addedPullRequest = false;
     for (const link of links) {
       // The pull request of a review session is never the session's own work.
@@ -1147,8 +1146,7 @@ export class ClaudeAdapter {
       });
       if (created && link.kind === 'pr') addedPullRequest = true;
       if (created) {
-        const label =
-          link.kind === 'pr' ? 'pull request' : link.kind === 'issue' ? 'issue' : 'Claude artifact';
+        const label = link.kind === 'pr' ? 'pull request' : 'issue';
         this.store.addActivity(session.id, `Linked ${label} ${link.title}`);
       }
     }
