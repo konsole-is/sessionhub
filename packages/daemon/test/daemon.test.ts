@@ -4580,6 +4580,58 @@ describe('daemon over its socket', () => {
     expect(daemon.sessions.get(session.id).state).toBe('ended');
   });
 
+  it('does not restore the previous report after a new prompt during the process scan', async () => {
+    const { session } = await startSession();
+    const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
+    daemon.store.updateSession(session.id, { state: 'idle', done });
+    const track = sessionPrograms.trackSessionPrograms;
+    const scan = vi
+      .spyOn(sessionPrograms, 'trackSessionPrograms')
+      .mockImplementationOnce(async (...args) => {
+        await client.request(
+          'hooks.event',
+          hookEvent('UserPromptSubmit', { prompt: 'More work' }, { sessionEnv: session.id }),
+        );
+        return track(...args);
+      });
+    try {
+      await daemon.sessions.stop(session.id);
+      expect(daemon.sessions.get(session.id).done).toBeNull();
+    } finally {
+      scan.mockRestore();
+    }
+  });
+
+  it('launches the agent when Stop fails as the first shell prompt arrives', async () => {
+    const prompt = Promise.withResolvers<string>();
+    const ready = Promise.withResolvers<void>();
+    const wait = daemon.host.waitForOutput.bind(daemon.host);
+    vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async (id, timeout) => {
+      await wait(id, timeout);
+      prompt.resolve(id);
+      await ready.promise;
+    });
+    const start = daemon.sessions.create({ cwd: repo });
+    const terminal = await prompt.promise;
+    const writes = vi.spyOn(daemon.host, 'write');
+    const scan = vi
+      .spyOn(sessionPrograms, 'trackSessionPrograms')
+      .mockImplementationOnce(async () => {
+        ready.resolve();
+        await new Promise((resolve) => setImmediate(resolve));
+        throw new Error('scan failed');
+      });
+    try {
+      await expect(
+        daemon.sessions.stop(daemon.store.getTerminal(terminal)!.sessionId),
+      ).rejects.toThrow('scan failed');
+      await start;
+      expect(writes).toHaveBeenCalledWith(terminal, expect.stringContaining('fake-agent.mjs'));
+    } finally {
+      scan.mockRestore();
+    }
+  });
+
   it('keeps a session that the owner stopped in Ended after a restart', async () => {
     const { session } = await startSession();
     await client.request('sessions.stop', { sessionId: session.id });
