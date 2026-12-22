@@ -171,8 +171,11 @@ export function App() {
   const selectedStart = starts.list.find((start) => start.key === selectedId);
   const readyId =
     selectedStart && !shownStarts.includes(selectedStart) ? selectedStart.sessionId : null;
+  const selection = readyId ?? selectedId;
   const handedOver = starts.list.find(
-    (start) => !shownStarts.includes(start) && (start !== selectedStart || view !== 'session'),
+    (start) =>
+      !shownStarts.includes(start) &&
+      (start !== selectedStart || view !== 'session' || tab !== 'terminal'),
   );
   if (handedOver) {
     starts.remove(handedOver.key);
@@ -228,8 +231,8 @@ export function App() {
     setView('project');
   };
   useEffect(() => {
-    if (selectedId && !isStartKey(selectedId)) localStorage.setItem(LAST_SESSION, selectedId);
-  }, [selectedId]);
+    if (selection && !isStartKey(selection)) localStorage.setItem(LAST_SESSION, selection);
+  }, [selection]);
 
   // The main process shows no notification about this session while the window has the focus.
   const shownId = view === 'session' ? (selected?.id ?? null) : null;
@@ -259,7 +262,6 @@ export function App() {
   } | null>(null);
   const [openedNotice, setOpenedNotice] = useState<typeof pendingNotice>(null);
   const cancelOpen = useRef<(() => void) | undefined>(undefined);
-  const noticeOrigin = readyId ?? selectedId;
   const openNotice = useCallback(
     (source: NoticeSource, noticeId: string) => {
       cancelOpen.current?.();
@@ -272,13 +274,13 @@ export function App() {
           source,
           noticeId,
           nonce: Date.now(),
-          fromSession: noticeOrigin,
+          fromSession: selection,
           fromView: view,
           fromTab: tab,
         });
       });
     },
-    [noticeOrigin, view, tab, captureOrigin],
+    [selection, view, tab, captureOrigin],
   );
   useEffect(() => {
     const off = bridge().alerts.onOpen(openNotice);
@@ -289,7 +291,7 @@ export function App() {
   }, [openNotice]);
   if (
     pendingNotice &&
-    ((pendingNotice.fromSession !== selectedId && pendingNotice.fromSession !== noticeOrigin) ||
+    ((pendingNotice.fromSession !== selectedId && pendingNotice.fromSession !== selection) ||
       pendingNotice.fromView !== view ||
       pendingNotice.fromTab !== tab)
   ) {

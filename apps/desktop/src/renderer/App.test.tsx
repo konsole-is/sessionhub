@@ -4089,6 +4089,8 @@ describe('App: starting a session', () => {
     const bridge = setup([], {
       'config.get': () => config,
       'sessions.list': () => [...listed],
+      'overview.get': ({ sessionId }) =>
+        overviewOf({ session: listed.find((item) => item.id === sessionId)! }),
       'launcher.search': () => folders,
       'sessions.create': async (params) => {
         const made = await create(params);
@@ -4129,6 +4131,7 @@ describe('App: starting a session', () => {
     await act(async () => finish(session({ id: 's9', title: 'widgets-api', state: 'starting' })));
     await refresh();
     expect(await screen.findByText('Session ready')).toBeInTheDocument();
+    expect(localStorage.getItem('sessionhub.lastSession')).toBe('s9');
     expect(screen.queryByRole('tab', { name: 'Terminal' })).not.toBeInTheDocument();
     await screen.findByRole('tab', { name: 'Terminal' }, { timeout: 2000 });
     expect(screen.queryByText('Session ready')).not.toBeInTheDocument();
@@ -4161,6 +4164,17 @@ describe('App: starting a session', () => {
       expect(screen.getByRole('heading', { name: 'Add retries' })).toBeInTheDocument();
     },
   );
+
+  it('opens and focuses Overview when its shortcut interrupts the finale', async () => {
+    const { refresh } = startSetup(async () => session({ id: 's9', title: 'widgets-api' }));
+    await screen.findByRole('heading', { name: 'Add retries' });
+    await launch();
+    await refresh();
+    await screen.findByText('Session ready');
+    await userEvent.setup().keyboard('{Control>}2{/Control}');
+    const summary = await screen.findByRole('region', { name: 'Summary' }, { timeout: 2000 });
+    await waitFor(() => expect(summary.closest('[data-main-scroller]')).toHaveFocus());
+  });
 
   it('keeps a notification that waits for a refresh across the finale', async () => {
     const made = session({ id: 's9', title: 'widgets-api' });
