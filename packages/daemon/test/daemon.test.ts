@@ -5502,6 +5502,32 @@ describe('daemon over its socket', () => {
     expect(daemon.store.liveIndependentCount(origin.id)).toBe(10);
   });
 
+  it('reconnects an independent session from a fresh queued prompt after a slot opens', async () => {
+    await restartDaemon(() => {}, { spoolDrainMs: 100 });
+    const { session } = await startSession();
+    const env = { sessionEnv: session.id, ...agentChain(session.id) };
+    daemon.store.updateSession(session.id, { independentOrigin: 'original' });
+    daemon.claude.handle(hookEvent('SessionStart', { session_id: 'first' }, env));
+    daemon.claude.handle(hookEvent('SessionEnd', { session_id: 'first' }, env));
+    for (let i = 0; i < 10; i++)
+      daemon.store.insertSession(
+        sessionRecord({ id: `other-${i}`, independentOrigin: 'original' }),
+      );
+    const restart = hookEvent('SessionStart', { session_id: 'second' }, env);
+    daemon.claude.handle(restart);
+    const prompt = hookEvent('UserPromptSubmit', { session_id: 'second', prompt: 'Continue' }, env);
+    daemon.claude.handle(prompt, true);
+    expect(daemon.sessions.get(session.id).state).toBe('ended');
+    daemon.store.updateSession('other-0', { state: 'ended' });
+    daemon.claude.handle({ ...prompt, at: restart.at - 1 }, true);
+    expect(daemon.sessions.get(session.id).state).toBe('ended');
+    writeFileSync(paths.spool, JSON.stringify({ ...prompt, at: Date.now() }) + '\n');
+    await waitFor(() => !existsSync(paths.spool));
+    expect(daemon.sessions.get(session.id).state).toBe('working');
+    expect(daemon.sessions.get(session.id).agentSessionId).toBe('second');
+    expect(daemon.store.liveIndependentCount('original')).toBe(10);
+  });
+
   it('reserves an independent session slot before closing the agent shell on reopen', async () => {
     const { session, terminal } = await startSession();
     const origin = await daemon.sessions.create({ cwd: repo });

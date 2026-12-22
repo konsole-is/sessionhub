@@ -160,7 +160,7 @@ const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh', 'fish', 'powershell'
 interface HookClaude {
   pid: number;
   index: number;
-  restart?: { id: string; transcriptPath: string | null };
+  restart?: { id: string; at: number; transcriptPath: string | null };
 }
 
 /**
@@ -395,7 +395,7 @@ export class ClaudeAdapter {
     if (restart && event.event !== 'SessionStart') {
       const own = hookClaude(event);
       if (
-        spooled ||
+        (spooled && (this.stale || event.at <= this.startedAt() || event.at < restart.at)) ||
         payload.session_id !== restart.id ||
         !own ||
         own.pid !== recorded.pid ||
@@ -445,7 +445,11 @@ export class ClaudeAdapter {
         ) {
           this.agentClaudes.set(session.id, {
             ...own,
-            restart: { id: payload.session_id, transcriptPath: payload.transcript_path ?? null },
+            restart: {
+              id: payload.session_id,
+              at: event.at,
+              transcriptPath: payload.transcript_path ?? null,
+            },
           });
           this.store.addActivity(
             session.id,
