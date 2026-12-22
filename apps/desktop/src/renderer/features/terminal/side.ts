@@ -7,7 +7,7 @@ export interface SideChoice {
   /** The id of the request, or null when none came yet. */
   request: number | null;
   /** Live prompts that have had their one chance to open Activity. */
-  prompts?: string[];
+  prompts?: ReadonlyMap<string, number>;
 }
 
 /** What a session has for the column. */

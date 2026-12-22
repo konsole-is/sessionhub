@@ -68,7 +68,11 @@ export function requestsFor(session: Session, items: HostItem[] = []): Prompt[] 
   return prompts;
 }
 
-export function useAgentRequests(session: Session | undefined, items: HostItem[] | undefined) {
+export function useAgentRequests(
+  session: Session | undefined,
+  items: HostItem[] | undefined,
+  seen?: ReadonlyMap<string, number>,
+) {
   const prompts = useMemo(() => (session ? requestsFor(session, items) : []), [session, items]);
   const standalone = prompts.find((prompt) => !prompt.review);
   const [observed, setObserved] = useState(standalone);
@@ -76,9 +80,13 @@ export function useAgentRequests(session: Session | undefined, items: HostItem[]
   return useMemo(
     () =>
       prompts
-        .map((prompt) => (observed?.id === prompt.id ? observed : prompt))
+        .map((prompt) =>
+          observed?.id === prompt.id
+            ? { ...observed, at: seen?.get(prompt.id) ?? observed.at }
+            : prompt,
+        )
         .sort((a, b) => b.at - a.at),
-    [prompts, observed],
+    [prompts, observed, seen],
   );
 }
 

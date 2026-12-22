@@ -64,6 +64,7 @@ export function SideColumn({
   overview,
   gitItems = [],
   agentRequest,
+  hasQuestions = false,
   gitArtifacts = [],
   onShowSession,
   links,
@@ -84,6 +85,7 @@ export function SideColumn({
   session: Session;
   gitItems?: HostItem[];
   agentRequest?: ReactNode;
+  hasQuestions?: boolean;
   gitArtifacts?: Artifact[];
   onShowSession?: ((id: string) => void) | undefined;
   /** Undefined while it loads. */
@@ -159,7 +161,7 @@ export function SideColumn({
       asked={{
         artifacts: !!artifactRequest,
         repositories: !!gitRequest,
-        activity: !!agentRequest && (!asked || session.state === 'needs_you'),
+        activity: !!agentRequest && hasQuestions,
       }}
       onSide={onSide}
       persistent={children}

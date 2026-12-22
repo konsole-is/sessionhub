@@ -4093,6 +4093,17 @@ describe('App side column of the terminal', () => {
     await userEvent.click(screen.getByRole('tab', { name: 'Overview' }));
     expect(await screen.findByText('Retry?')).toBeVisible();
     expect(screen.queryByText('Continue?')).toBeNull();
+    act(() => {
+      client.setQueryData(keys.sessions, [
+        session(),
+        session({ id: 's2', title: 'Other session' }),
+      ]);
+    });
+    await userEvent.click(await screen.findByRole('button', { name: /Other session/ }));
+    await screen.findByRole('heading', { name: 'Other session' });
+    await userEvent.click(screen.getByRole('button', { name: /Add retries/ }));
+    await userEvent.click(await screen.findByRole('tab', { name: /Activity/ }));
+    expect(await screen.findByText('Retry?')).toBeVisible();
   });
 
   it('marks the current section first and wraps through all sections before opening one', async () => {

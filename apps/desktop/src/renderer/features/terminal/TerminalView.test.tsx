@@ -701,6 +701,30 @@ describe('TerminalView side column', () => {
     expect(await screen.findByText('Retry?')).toBeVisible();
   });
 
+  it('marks Activity for a Git question while an artifact also needs attention', async () => {
+    const { client } = setup(0, undefined, twoPhases);
+    await phasesRegion();
+    act(() => {
+      client.setQueryData(keys.overview('s1'), {
+        ...withPhases(twoPhases, [plan])['overview.get'](),
+        artifactRequest: {
+          id: 42,
+          sessionId: 's1',
+          artifactIds: [plan.id],
+          at: 1,
+          note: 'Read this',
+        },
+      });
+      client.setQueryData(keys.git('s1'), {
+        items: [prItem(7, { waiting: [{ ...waitingComment(), question: 'Retry?' }] })],
+        hosts: [],
+        threads: [],
+      });
+    });
+    expect(await sideTab(/Artifacts/)).toHaveAttribute('aria-selected', 'true');
+    expect(within(await sideTab(/Activity/)).getByRole('img')).toBeVisible();
+  });
+
   it('opens Activity for a new question after an ordinary Git notice', async () => {
     const { client } = setup(0, undefined, twoPhases);
     await phasesRegion();

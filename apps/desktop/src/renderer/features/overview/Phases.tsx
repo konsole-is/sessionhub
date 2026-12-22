@@ -54,6 +54,7 @@ const phaseLabel: Record<Phase['state'], string> = {
 export function Phases({
   compact = false,
   scope = 'session',
+  grouped = false,
   phases,
   links = {},
   stepTitles,
@@ -63,6 +64,7 @@ export function Phases({
   revealStep?: { id: string } | undefined;
   compact?: boolean;
   scope?: string;
+  grouped?: boolean;
   links?: PhaseLinkContext;
   stepTitles?: ReadonlyMap<string, string> | undefined;
 }) {
@@ -92,7 +94,11 @@ export function Phases({
     target.scrollIntoView?.({ block: 'center' });
   });
   return (
-    <ol ref={list} className={styles.phases} data-compact={compact || undefined}>
+    <ol
+      ref={grouped ? undefined : list}
+      className={styles.phases}
+      data-compact={compact || undefined}
+    >
       {phases.map((phase, index) => {
         const key = keys[index]!;
         const open = chosen.get(key) ?? (phase.state === 'doing' || phase.state === 'waiting');

@@ -3,6 +3,7 @@ import type { Phase, PhaseItem, ProjectStep, ProjectView, Session } from '@sessi
 import { request } from '../../api/bridge.ts';
 import { useProject, useSessions } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
+import { useArrowList } from '../../keys/useArrowList.ts';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { PhaseItemRow, phaseKeys, Phases, type PhaseLinkContext } from '../overview/Phases.tsx';
 import overview from '../overview/Overview.module.css';
@@ -182,6 +183,8 @@ export function ProjectPhases({
   /** The titles of the sessions by id, for the steps that other sessions hold. */
   sessionTitles?: ReadonlyMap<string, string> | undefined;
 }) {
+  const plan = useRef<HTMLDivElement>(null);
+  useArrowList(plan, { items: '[data-phase-control]' });
   const inPlan = new Set(view.steps.map((step) => step.id));
   const knownStep = (stepId: string | undefined) => stepId !== undefined && inPlan.has(stepId);
   // An item that works on another step of the plan than its phase shows under that step only.
@@ -191,7 +194,7 @@ export function ProjectPhases({
   }));
   const outside = trimmed.filter((phase) => !knownStep(phase.stepId));
   return (
-    <div className={styles.project}>
+    <div ref={plan} className={styles.project}>
       <ol className={styles.plan} aria-label="Project plan">
         {view.steps.map((step) => (
           <StepRow
@@ -253,7 +256,9 @@ function StepRow({
       </div>
       {(linked.length > 0 || items.length > 0) && (
         <div className={styles.own}>
-          {linked.length > 0 && <Phases scope={`step:${step.id}`} phases={linked} links={links} />}
+          {linked.length > 0 && (
+            <Phases grouped scope={`step:${step.id}`} phases={linked} links={links} />
+          )}
           {items.length > 0 && <LinkedItems items={items} links={links} />}
         </div>
       )}
@@ -322,9 +327,10 @@ function OutsideThePlan({
       <ol className={styles.outsideList}>
         {phases.map((phase, index) => (
           <li key={keys[index]} className={styles.outsideRow}>
-            <Phases scope={`outside:${keys[index]}`} phases={[phase]} links={links} />
+            <Phases grouped scope={`outside:${keys[index]}`} phases={[phase]} links={links} />
             <button
               type="button"
+              data-phase-control
               className={styles.propose}
               disabled={action.busy}
               onClick={() => propose(phase)}

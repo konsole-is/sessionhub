@@ -323,8 +323,8 @@ export function TerminalView({
   const git = useGit(session.id);
   const gitItems = git.data?.items;
   const current = overview.data?.session;
-  const requests = useAgentRequests(current, gitItems);
-  const promptIds = useMemo(() => requests.map(({ id }) => id), [requests]);
+  const requests = useAgentRequests(current, gitItems, choice?.prompts);
+  const promptTimes = useMemo(() => new Map(requests.map(({ id, at }) => [id, at])), [requests]);
   const phases = overview.data?.status?.phases ?? [];
   // A failed read of the overview counts as no phases, so the shells show as before.
   const phasesKnown = overview.isSuccess || overview.isError;
@@ -350,13 +350,13 @@ export function TerminalView({
   const asked = overview.data?.artifactRequest?.id;
   // Until the overview loads, the request that was open before the view closed stays known.
   const opened = asked ?? choice?.request ?? null;
-  const prompts = current ? promptIds : choice?.prompts;
+  const prompts = current ? promptTimes : choice?.prompts;
   const choose = useCallback(
     (side: Side) =>
       onSide({
         side,
         request: opened,
-        ...(prompts?.length ? { prompts } : {}),
+        ...(prompts?.size ? { prompts } : {}),
       }),
     [onSide, opened, prompts],
   );
@@ -454,12 +454,15 @@ export function TerminalView({
     if (!sideShown) return;
     const artifact = asked !== undefined && asked !== choice?.request;
     const previous = choice?.prompts;
-    const added = prompts?.some((id) => {
-      if (previous?.includes(id)) return false;
-      if (id === 'review') return !previous?.some((seen) => seen.startsWith('review:'));
-      return !id.startsWith('review:') || !previous?.includes('review');
-    });
-    const removed = prompts && previous?.some((id) => !prompts.includes(id));
+    const added =
+      prompts &&
+      [...prompts.keys()].some((id) => {
+        if (previous?.has(id)) return false;
+        if (id === 'review')
+          return !previous || ![...previous.keys()].some((seen) => seen.startsWith('review:'));
+        return !id.startsWith('review:') || !previous?.has('review');
+      });
+    const removed = prompts && previous && [...previous.keys()].some((id) => !prompts.has(id));
     if (!artifact && !added && !removed) return;
     const inColumn = layout.current
       ?.querySelector('[data-session-side]')
@@ -696,6 +699,7 @@ export function TerminalView({
           {marked && <SidePreview side={marked} />}
           <SideColumn
             key="panel"
+            hasQuestions={requests.length > 0}
             agentRequest={
               !overviewPanel &&
               overview.data &&
