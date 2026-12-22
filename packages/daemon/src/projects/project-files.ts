@@ -402,15 +402,17 @@ async function replace(staging: string, target: string, bytes: Buffer, recoveryR
 
 async function readBlob(dir: string, file: ProjectFile): Promise<Buffer> {
   const path = join(dir, blob(file));
-  const unavailable = new RpcError(`File ${reference(file)} is unavailable.`, 'unavailable');
-  const info = await lstat(path, { bigint: true }).catch((error: unknown) => {
-    throw missing(error) ? unavailable : error;
-  });
-  if (!info.isFile() || info.nlink !== 1n || info.size > LIMIT || info.size !== BigInt(file.size))
-    throw unavailable;
-  const { bytes } = await readChecked(path, info);
-  if (digest(bytes) !== file.digest) throw unavailable;
-  return bytes;
+  const info = await lstat(path, { bigint: true }).catch(() => null);
+  if (
+    info?.isFile() &&
+    info.nlink === 1n &&
+    info.size <= LIMIT &&
+    info.size === BigInt(file.size)
+  ) {
+    const data = await readChecked(path, info).catch(() => null);
+    if (data && digest(data.bytes) === file.digest) return data.bytes;
+  }
+  throw new RpcError(`File ${reference(file)} is unavailable.`, 'unavailable');
 }
 
 async function erase(path: string): Promise<void> {

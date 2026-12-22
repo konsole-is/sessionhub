@@ -235,6 +235,11 @@ describe('ProjectFiles', () => {
 
   it('rejects a snapshot if the opened file differs from the one inspected, even with identical bytes', async () => {
     const file = await share();
+    writeFileSync(source, 'two');
+    const healthy = await files.snapshot('p', source, [workspace], { ...metadata, version: 2 });
+    const design = { ...emptyProjectDesign(), files: [file, healthy] };
+    await files.sync('p', view, design);
+    writeFileSync(source, 'abc');
     const promises = await import('node:fs/promises');
     const { lstat } = promises;
     const spy = vi
@@ -243,9 +248,15 @@ describe('ProjectFiles', () => {
         lstat(String(path).endsWith(file.digest) ? source : path, options)) as typeof lstat);
     try {
       await expect(files.read('p', file)).rejects.toMatchObject({ code: 'unavailable' });
+      await expect(files.sync('p', view, design)).rejects.toMatchObject({ code: 'unavailable' });
+      expect(files.searchDirectory('p')).toBe(current);
+      expect(readdirSync(join(current, 'references'))).toEqual(['sketch-v2']);
+      expect((await files.read('p', healthy)).toString()).toBe('two');
     } finally {
       spy.mockRestore();
     }
+    expect(await files.sync('p', view, design)).toBe(true);
+    expect(readFileSync(join(current, 'references', 'sketch-v1'), 'utf8')).toBe('abc');
   });
 
   it('does not trust an altered snapshot even when its size still matches', async () => {
