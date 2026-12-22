@@ -4355,11 +4355,16 @@ describe('App: starting a session', () => {
 
   it.each([0, 0.5])('skips all loading animations when disabled for a roll of %s', async (roll) => {
     vi.mocked(Math.random).mockReturnValue(roll);
-    const { refresh } = startSetup(async () => session({ id: 's9', title: 'widgets-api' }), {
-      ...defaultConfig(),
-      sessionLoadingAnimations: false,
-    });
+    const { refresh, request } = startSetup(
+      async () => session({ id: 's9', title: 'widgets-api' }),
+      {
+        ...defaultConfig(),
+        sessionLoadingAnimations: false,
+      },
+    );
     await screen.findByRole('heading', { name: 'Add retries' });
+    const sidebar = within(screen.getByRole('navigation', { name: 'Sessions' }));
+    act(() => sidebar.getByRole('button', { name: /Add retries/ }).focus());
     await launch();
     const status = within(screen.getByRole('main')).getByRole('status');
     expect(status).toHaveTextContent('Preparing the session');
@@ -4367,7 +4372,7 @@ describe('App: starting a session', () => {
     expect(status.querySelector('canvas')).toBeNull();
     await refresh();
     await waitFor(() => expect(status).not.toBeInTheDocument(), { timeout: 700 });
-    expect(screen.getByRole('tab', { name: 'Terminal' })).toBeInTheDocument();
+    await expectTerminal(request);
   });
 
   it.each([0, 0.5])('skips the finale with reduced motion for a roll of %s', async (roll) => {

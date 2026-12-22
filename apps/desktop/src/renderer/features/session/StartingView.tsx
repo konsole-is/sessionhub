@@ -65,6 +65,9 @@ export function StartingView({
   }, [readyId, failed, usb, animate, onOpen]);
   const page = useRef<HTMLElement>(null);
   // While it starts, the view has no control, so the view itself takes the focus.
+  useEffect(() => {
+    page.current?.focus();
+  }, []);
   useFocusZone(pageZone, page, () => focusFirstInOrder(page.current) || page.current?.focus());
   return (
     <main ref={page} className={styles.view} aria-busy={!failed} tabIndex={-1}>
