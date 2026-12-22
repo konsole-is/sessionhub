@@ -17,6 +17,27 @@ async function replay(scrollback: Scrollback, cols = 10, extra = '') {
 }
 
 describe('Scrollback', () => {
+  it('keeps an erased wrapped row above the prompt', async () => {
+    const edits = '\x1b[2;1H\x1b[2Kworking';
+    const scrollback = new Scrollback(edits.length, { cols: 10, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h1234567890something\x1b[2;1H\x1b[9X\x1b[3;1H› prompt\x1b[H');
+    scrollback.append(edits);
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(2)?.translateToString(true)).toBe('› prompt');
+    terminal.dispose();
+  });
+
+  it('keeps the prompt background after a padded row', async () => {
+    const scrollback = new Scrollback(10, { cols: 20, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h');
+    scrollback.resize(10, 7);
+    scrollback.append('\x1b[6;1H\x1b[48;5;235m1234567890\x1b[7;1H› prompt\x1b[0m');
+    scrollback.append('\x1b[Hworking');
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(6)?.getCell(0)?.getBgColor()).toBe(235);
+    terminal.dispose();
+  });
+
   it('keeps new wrapped rows below older wide rows after a resize', async () => {
     const scrollback = new Scrollback(40, { cols: 20, rows: 5, pause() {}, resume() {} });
     scrollback.append('\x1b[?1049h');

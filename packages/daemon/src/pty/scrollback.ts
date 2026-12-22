@@ -237,7 +237,6 @@ class TerminalModes {
 
 class AlternateScreen {
   private readonly terminal: xterm.Terminal;
-  private readonly serializer = new SerializeAddon();
 
   constructor(cols: number, rows: number) {
     this.terminal = new xterm.Terminal({ cols, rows, scrollback: 0, allowProposedApi: true });
@@ -245,11 +244,9 @@ class AlternateScreen {
     // xterm keeps a marker for every OSC 8 link until its row scrolls away.
     // A full-screen program can redraw the same row indefinitely.
     this.terminal.parser.registerOscHandler(8, () => true);
-    this.terminal.loadAddon(this.serializer);
   }
 
   private serializeRows(width: number): string {
-    if (width === this.terminal.cols) return this.serializer.serialize();
     // xterm keeps hidden cells after a shrink. The serializer takes the final
     // row's width from the terminal and expects both buffers to be that wide.
     const { normal, alternate } = this.terminal.buffer;
@@ -258,12 +255,21 @@ class AlternateScreen {
         getLine: {
           value: (row: number) => {
             const line = buffer.getLine(row);
+            // Erasing the first character leaves the wrap flag but removes
+            // the character that would trigger the wrap during replay.
+            if (line?.isWrapped && !line.getCell(0)?.getChars())
+              Object.defineProperty(line, 'isWrapped', { value: false });
             if (line && line.length < width) {
               Object.defineProperty(line, 'length', { value: width });
-              const blank = buffer.getNullCell();
-              blank.getWidth = () => 1;
               const getCell = line.getCell.bind(line);
-              line.getCell = (col, cell) => getCell(col, cell) ?? blank;
+              line.getCell = (col, cell) => {
+                const actual = getCell(col, cell);
+                if (actual) return actual;
+                const blank = buffer.getNullCell();
+                if (cell) Object.assign(cell, blank);
+                blank.getWidth = () => 1;
+                return blank;
+              };
             }
             return line;
           },
