@@ -1,4 +1,4 @@
-import type { Activity, Artifact, PullRequestStatus } from '@sessionhub/protocol';
+import type { Activity, Artifact, Briefing, PullRequestStatus } from '@sessionhub/protocol';
 
 export { session } from '../test/fixtures.ts';
 
@@ -101,3 +101,59 @@ export const activity: Activity[] = (
   tone: text.startsWith('Wants') ? 'attention' : 'info',
   kind,
 }));
+
+/** A briefing of a pull request that checks backups before a restore uses them. */
+export const backupBriefing: Briefing = {
+  background: {
+    text: 'In the operator, a standalone controller manages backups. A backup has two parts: an Elasticsearch snapshot and a backup of the orchestration cluster. Both go to the object storage of the cloud provider of the worker cluster. Restore finds the snapshots of a backup by their names.',
+    sources: [{ label: 'docs/backup.md' }, { label: 'code' }],
+  },
+  biggerPicture: {
+    text: 'Customers can move from a self-managed installation to SaaS. A customer uploads a backup of their choice, and the migration restores it into a new cluster. Before the restore starts, the migration must know that the backup is whole and that its two parts belong together.',
+    sources: [
+      { label: 'Epic #17100', url: 'https://github.com/acme/operator/issues/17100' },
+      { label: 'PR body' },
+    ],
+  },
+  intent: {
+    text: 'This pull request adds a shared check of the health of a backup, which runs before a restore uses it. Both the backup controller and the self-managed migration use it, so they agree on what a usable backup is.',
+    sources: [
+      { label: '#17347', url: 'https://github.com/acme/operator/issues/17347' },
+      { label: 'PR body' },
+    ],
+  },
+  howItWorks: {
+    text: 'Before a restore, the new check looks up every snapshot that belongs to the backup and asks the storage for the state of each one. It then gives one answer for the whole backup: usable, still running, or broken. Restore now finds the snapshots of a backup with the same naming rule as the check, so the check and the restore always look at the same snapshots.',
+    sources: [{ label: 'PR body' }, { label: 'code' }],
+  },
+  consequences: {
+    points: [
+      {
+        text: 'Backups and restores now depend on how the engine names its snapshots in storage. If a later engine version changes that layout, the check reports good backups as broken, and restores stop finding them.',
+        lines: { path: 'pkg/backup/restore.go', fromLine: 104, line: 118 },
+      },
+      {
+        text: 'Restore is stricter: it ignores snapshots whose names do not carry the product prefix. A backup that restored before can fail to restore after this change.',
+        lines: { path: 'pkg/backup/restore.go', line: 112 },
+      },
+      {
+        text: 'A migration now waits for the check before it restores, and the check reads the whole snapshot list each time. Migrations with large backup buckets take longer to start.',
+        lines: { path: 'pkg/backup/elastic/snapshots.go', fromLine: 21, line: 37 },
+      },
+    ],
+    sources: [{ label: 'code' }],
+  },
+  openQuestions: {
+    points: [
+      {
+        text: 'A backup that is only partly written may never be reported as incomplete: the answer for the whole backup seems to skip that case.',
+        lines: { path: 'pkg/backup/verify/zeebe.go', fromLine: 48, line: 63 },
+      },
+      {
+        text: 'Do real customer backups exist without the product prefix? Nothing in the pull request or its issues says so either way.',
+        lines: { path: 'pkg/backup/restore.go', line: 112 },
+      },
+    ],
+    sources: [{ label: 'code' }],
+  },
+};

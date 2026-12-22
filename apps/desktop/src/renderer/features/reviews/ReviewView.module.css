@@ -51,6 +51,11 @@
   resize: vertical;
 }
 
+.reviewText[data-proposed] {
+  width: min(480px, 100%);
+  border-color: var(--accent-line);
+}
+
 .header > p {
   flex-basis: 100%;
   margin: 0;

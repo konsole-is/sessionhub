@@ -37,6 +37,7 @@ describe('reviews.submit', manyGitCommands, () => {
       head: env.repo.head,
       ...patch,
     });
+  const pinnedBase = () => env.daemon.store.review(session.id)!.base;
   const states = () => env.daemon.store.reviewComments(session.id).map((each) => each.state);
 
   it('sends every draft that is not outdated in one review at the pinned head', async () => {
@@ -75,11 +76,97 @@ describe('reviews.submit', manyGitCommands, () => {
     expect(view.pendingReview).toBe(false);
   });
 
+  it('shows the proposed overall comment in the view until a Submit sends a review', async () => {
+    const proposedReview = {
+      body: 'Two concerns.',
+      event: 'request_changes' as const,
+      at: 9,
+      head: env.repo.head,
+      base: pinnedBase(),
+    };
+    env.daemon.store.updateReview(session.id, { proposedReview });
+    const before = await env.client.request('reviews.get', { sessionId: session.id });
+    expect(before.proposedReview).toEqual(proposedReview);
+    await submit();
+    const after = await env.client.request('reviews.get', { sessionId: session.id });
+    expect(after.proposedReview).toBeNull();
+  });
+
+  it('keeps the proposed overall comment when the Submit fails', async () => {
+    const proposedReview = {
+      body: 'Two concerns.',
+      event: 'comment' as const,
+      at: 9,
+      head: env.repo.head,
+      base: pinnedBase(),
+    };
+    env.daemon.store.updateReview(session.id, { proposedReview });
+    env.host.submitFail = new Error('GitHub is down');
+    await expect(submit()).rejects.toThrow('GitHub is down');
+    expect(env.daemon.store.review(session.id)!.proposedReview).toEqual(proposedReview);
+  });
+
+  it('keeps an overall comment that the session proposes while a Submit goes out', async () => {
+    env.daemon.store.updateReview(session.id, {
+      proposedReview: {
+        body: 'Sent with this Submit.',
+        event: 'comment',
+        at: 1,
+        head: env.repo.head,
+        base: pinnedBase(),
+      },
+    });
+    let open!: () => void;
+    env.host.submitGate = new Promise((resolve) => (open = resolve));
+    const first = submit();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const next = {
+      body: 'One more concern.',
+      event: 'request_changes' as const,
+      at: 2,
+      head: env.repo.head,
+      base: pinnedBase(),
+    };
+    const proposing = env.daemon.reviewSessions.storeProposals(session.id, [], next);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    open();
+    await first;
+    await proposing;
+    expect(env.daemon.store.review(session.id)!.proposedReview).toEqual(next);
+  });
+
+  it('refuses an overall comment that reviewed another diff, and hides one after the diff changes', async () => {
+    const proposal = { body: 'Approve.', event: 'approve' as const, at: 1 };
+    const atHead = { ...proposal, head: env.repo.head, base: pinnedBase() };
+    for (const stale of [
+      { ...atHead, head: env.repo.mergeBase },
+      { ...atHead, base: 'c'.repeat(40) },
+    ]) {
+      expect(await env.daemon.reviewSessions.storeProposals(session.id, [], stale)).toBe(false);
+      expect(env.daemon.store.review(session.id)!.proposedReview).toBeNull();
+      env.daemon.store.updateReview(session.id, { proposedReview: stale });
+      const view = await env.client.request('reviews.get', { sessionId: session.id });
+      expect(view.proposedReview).toBeNull();
+      env.daemon.store.updateReview(session.id, { proposedReview: null });
+    }
+    expect(await env.daemon.reviewSessions.storeProposals(session.id, [], atHead)).toBe(true);
+  });
+
   it('refuses a head that is not the pinned head with outdated, before it calls the host', async () => {
     comment();
     env.host.submitFail = new Error('the host was called');
     await expect(submit({ head: env.repo.mergeBase })).rejects.toMatchObject({ code: 'outdated' });
     expect(states()).toEqual(['draft']);
+  });
+
+  it('refuses a base that is not the pinned base with outdated, before it calls the host', async () => {
+    comment();
+    env.host.submitFail = new Error('the host was called');
+    await expect(submit({ base: 'c'.repeat(40) })).rejects.toMatchObject({ code: 'outdated' });
+    expect(states()).toEqual(['draft']);
+    env.host.submitFail = null;
+    await submit({ base: pinnedBase() });
+    expect(states()).toEqual(['submitted']);
   });
 
   it('takes only a Comment review on the own pull request of the owner', async () => {

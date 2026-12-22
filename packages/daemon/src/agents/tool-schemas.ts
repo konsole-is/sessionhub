@@ -96,6 +96,75 @@ const planChange = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('remove'), step_id: requiredStepId }),
 ]);
 
+const briefingSources = z
+  .array(
+    z.object({
+      label: z
+        .string()
+        .min(1)
+        .max(200)
+        .describe(
+          'Such as "PR body", "#17347", "docs/backup.md", or "code" for your own conclusion.',
+        ),
+      url: z.string().url().max(2048).optional(),
+    }),
+  )
+  .max(10)
+  .describe('Where the section comes from.');
+
+const briefingText = (question: string) =>
+  z
+    .object({
+      text: z
+        .string()
+        .min(1)
+        .max(4000)
+        .nullable()
+        .describe('Markdown. Null when nothing that you read states it: do not guess.'),
+      sources: briefingSources,
+    })
+    .describe(question);
+
+const briefingPoints = (question: string) =>
+  z
+    .object({
+      points: z
+        .array(
+          z.object({
+            text: z.string().min(1).max(1000).describe('One point, in plain words.'),
+            path: z
+              .string()
+              .min(1)
+              .max(1000)
+              .optional()
+              .describe('The changed file that the point comes from, as the diff names it.'),
+            from_line: z.number().int().positive().optional(),
+            line: z
+              .number()
+              .int()
+              .positive()
+              .optional()
+              .describe('The last changed line that the point comes from, on the new side.'),
+          }),
+        )
+        .max(10),
+      sources: briefingSources,
+    })
+    .describe(question);
+
+const briefing = z.object({
+  background: briefingText(
+    'What must the reader know about this system for the pull request to make sense?',
+  ),
+  bigger_picture: briefingText('Which larger goal is this part of, and why does it exist?'),
+  intent: briefingText('What does this pull request set out to do within that goal?'),
+  how_it_works: briefingText('How does the new behavior work, step by step?'),
+  consequences: briefingPoints(
+    'What changes for users, operators and other code once this merges.',
+  ),
+  open_questions: briefingPoints('What is wrong, risky or unknown.'),
+});
+
 export const toolSchemas = {
   read_status: z.object({}),
   report_status: z.object({
@@ -143,6 +212,11 @@ export const toolSchemas = {
       .optional()
       .describe(
         'Optional Mermaid source. Draw one only when a flow is hard to see in the code. Leave it out to keep the current diagram; an empty string removes it.',
+      ),
+    briefing: briefing
+      .optional()
+      .describe(
+        'Only in a review session: the picture of the pull request that the owner reads before the code, in six sections that each lead into the next. Write behavior in the words of the domain, not names of files, functions or variables. Send the whole briefing each time; leave it out to keep the current one.',
       ),
   }),
   read_project: z.object({}),
@@ -269,8 +343,23 @@ export const toolSchemas = {
           body: z.string().min(1).max(65_536).describe('The comment, in Markdown.'),
         }),
       )
-      .min(1)
-      .max(50),
+      .max(50)
+      .default([]),
+    review: z
+      .object({
+        body: z
+          .string()
+          .min(1)
+          .max(65_536)
+          .describe('The overall comment of the review, in Markdown: what the review found.'),
+        verdict: z
+          .enum(['approve', 'request_changes', 'comment'])
+          .describe('Request changes only when a point must change before the merge.'),
+      })
+      .optional()
+      .describe(
+        'The overall comment and verdict that you propose for the review. It replaces your earlier one.',
+      ),
   }),
   ask_owner: z.object({
     comment_id: z
@@ -411,7 +500,7 @@ export type ToolName = keyof typeof toolSchemas;
 
 export const toolDescriptions: Record<ToolName, string> = {
   read_status:
-    'Read the summary, phases and diagram that the sessionhub overview shows now, in the shape that report_status takes, to change them with report_status. reportedAt is the time of that report, and parent and children are the sessions that send_to_session reaches; report_status ignores them.',
+    'Read the summary, phases, diagram and, in a review session, briefing that the sessionhub overview shows now, in the shape that report_status takes, to change them with report_status. reportedAt is the time of that report, and parent and children are the sessions that send_to_session reaches; report_status ignores them.',
   report_status:
     'Use the overview summary to explain what the whole session was about and why. Group related work under a few goals using nested steps. Reuse one phase and update its note across review rounds and CI runs. Call it before you start a phase or step, with that phase or step as doing, and when a turn ends with progress. It replaces the summary and phases, so call read_status first. In a project session, give each phase or step that works on a project step its step_id: the step then follows the state and links of the phases that link it, and a free step becomes yours.',
   read_project:
@@ -428,7 +517,7 @@ export const toolDescriptions: Record<ToolName, string> = {
     'Open the artifact list and highlight the items you ask the owner to review now, including previews to try or compare. Register any missing URLs or files with add_artifact first. Before ending the turn, call show_artifacts once for the whole set, starting point first, with a short note on what to check. For more than ten items, show ten at a time and wait for a reply between groups. Skip incidental links and work that can wait. The request stays visible until the owner marks it as read or a new call replaces it.',
   reply_to_comment: 'Answer a comment that starts with [sessionhub comment N ...].',
   propose_review_comments:
-    'Only in a review session: propose review comments on lines of the pull request. The owner accepts, edits or rejects each one before it goes out. The lines of a comment must be in one hunk of the diff of the pull request, on the new side.',
+    'Only in a review session: propose review comments on lines of the pull request, and the overall comment and verdict of the review. The owner accepts, edits or rejects each one before it goes out. The lines of a comment must be in one hunk of the diff of the pull request, on the new side.',
   ask_owner:
     'Hand review feedback from a pull request or issue back to the owner with a question, when it needs their decision. It waits for the owner in the Git tab.',
   spawn_session:

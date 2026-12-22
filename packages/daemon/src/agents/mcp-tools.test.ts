@@ -11,7 +11,7 @@ import {
   type PullRequestStatus,
 } from '@sessionhub/protocol';
 import { windowsLacks } from '../../../../test/platform.ts';
-import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
+import { memoryStore, quietNotifier, reviewRecord, sessionRecord } from '../../test/helpers.ts';
 import { ChangesService } from '../changes/changes-service.ts';
 import * as gitModule from '../git/git.ts';
 import { GithubHost } from '../hosts/github/github-host.ts';
@@ -2175,6 +2175,7 @@ describe('propose_review_comments', () => {
       proposedOnce: false,
       pendingReview: false,
       hostThreads: [],
+      proposedReview: null,
       createdAt: 1,
     });
     const propose = (comments: unknown[]) =>
@@ -2254,6 +2255,46 @@ describe('propose_review_comments', () => {
         code: 'invalid',
       });
       await expect(propose([{ ...comment, line: 0 }])).rejects.toMatchObject({ code: 'invalid' });
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('stores the overall comment and verdict, alone or with comments, in place of the earlier one', async () => {
+    const { store, repo, tools, cleanup } = reviewSetup();
+    try {
+      const reply = await tools.call(caller, 'propose_review_comments', {
+        review: { body: 'Two concerns about restores.', verdict: 'request_changes' },
+      });
+      expect(reply).toBe('Recorded 0 proposals.\nRecorded the overall comment and verdict.');
+      expect(store.review('r')!.proposedReview).toMatchObject({
+        body: 'Two concerns about restores.',
+        event: 'request_changes',
+        head: repo.head,
+      });
+      await tools.call(caller, 'propose_review_comments', {
+        comments: [{ path: 'changed.txt', line: 2, body: 'Fine.' }],
+        review: { body: 'One concern left.', verdict: 'comment' },
+      });
+      expect(store.review('r')!.proposedReview).toMatchObject({
+        body: 'One concern left.',
+        event: 'comment',
+      });
+      expect(store.reviewComments('r').map((comment) => comment.body)).toEqual(['Fine.']);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("proposes Comment for the owner's own pull request, which GitHub takes no other verdict on", async () => {
+    const { store, tools, cleanup } = reviewSetup();
+    try {
+      store.updateReview('r', { isOwn: true });
+      const reply = await tools.call(caller, 'propose_review_comments', {
+        review: { body: 'Looks good.', verdict: 'approve' },
+      });
+      expect(reply).toContain('GitHub takes only a Comment');
+      expect(store.review('r')!.proposedReview).toMatchObject({ event: 'comment' });
     } finally {
       cleanup();
     }
@@ -2586,5 +2627,94 @@ describe('project tools', () => {
     projects.changePlan({ projectId, changes: [{ kind: 'summary', text: 'New' }], sessionId: 'a' });
     const answer = await tools.call(as('b'), 'report_status', { summary: 'Export' });
     expect(answer.split('\n').at(-1)).toBe(PROJECT_CHANGED_NOTE);
+  });
+});
+
+describe('report_status with a briefing', () => {
+  const caller = { sessionEnv: 'r', parentPid: 0 };
+  const text = (value: string | null) => ({ text: value, sources: [{ label: 'PR body' }] });
+  const briefing = {
+    background: text('Backups go to object storage.'),
+    bigger_picture: text(null),
+    intent: text('Check a backup before a restore uses it.'),
+    how_it_works: text('The check reads the state of each snapshot.'),
+    consequences: {
+      points: [
+        { text: 'Restores depend on snapshot names.', path: 'restore.go', from_line: 4, line: 9 },
+        { text: 'Migrations start later.', path: 'restore.go' },
+        { text: 'A wrong range keeps its last line.', path: 'restore.go', from_line: 9, line: 9 },
+      ],
+      sources: [{ label: 'code' }],
+    },
+    open_questions: { points: [], sources: [] },
+  };
+
+  it('stores the briefing of a review session in the shape that the Overview shows', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'r' }));
+    store.insertReview(reviewRecord({ sessionId: 'r' }));
+    expect(
+      await tools.call(caller, 'report_status', { summary: 'Checks backups.', briefing }),
+    ).toBe('Status recorded.');
+    expect(store.getStatus('r')!.briefing).toEqual({
+      background: text('Backups go to object storage.'),
+      biggerPicture: text(null),
+      intent: text('Check a backup before a restore uses it.'),
+      howItWorks: text('The check reads the state of each snapshot.'),
+      consequences: {
+        points: [
+          {
+            text: 'Restores depend on snapshot names.',
+            lines: { path: 'restore.go', fromLine: 4, line: 9 },
+          },
+          { text: 'Migrations start later.' },
+          { text: 'A wrong range keeps its last line.', lines: { path: 'restore.go', line: 9 } },
+        ],
+        sources: [{ label: 'code' }],
+      },
+      openQuestions: { points: [], sources: [] },
+    });
+  });
+
+  it('keeps the briefing when a later report leaves it out', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'r' }));
+    store.insertReview(reviewRecord({ sessionId: 'r' }));
+    await tools.call(caller, 'report_status', { summary: 'First.', briefing });
+    await tools.call(caller, 'report_status', { summary: 'Second.' });
+    expect(store.getStatus('r')).toMatchObject({
+      summary: 'Second.',
+      briefing: { intent: text('Check a backup before a restore uses it.') },
+    });
+  });
+
+  it('reads the stored briefing back in the shape that report_status takes', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'r' }));
+    store.insertReview(reviewRecord({ sessionId: 'r' }));
+    await tools.call(caller, 'report_status', { summary: 'First.', briefing });
+    const stored = store.getStatus('r')!.briefing;
+    const read = JSON.parse(await tools.call(caller, 'read_status', {})) as { briefing: unknown };
+    expect(read.briefing).toEqual({
+      ...briefing,
+      consequences: {
+        points: [
+          { text: 'Restores depend on snapshot names.', path: 'restore.go', from_line: 4, line: 9 },
+          { text: 'Migrations start later.' },
+          { text: 'A wrong range keeps its last line.', path: 'restore.go', line: 9 },
+        ],
+        sources: [{ label: 'code' }],
+      },
+    });
+    await tools.call(caller, 'report_status', { summary: 'Second.', briefing: read.briefing });
+    expect(store.getStatus('r')!.briefing).toEqual(stored);
+  });
+
+  it('records the rest of the report of another session, and says that the briefing was not recorded', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'r' }));
+    const reply = await tools.call(caller, 'report_status', { summary: 'Mine.', briefing });
+    expect(reply).toContain('The briefing was not recorded: only a review session reports one.');
+    expect(store.getStatus('r')).toMatchObject({ summary: 'Mine.', briefing: null });
   });
 });

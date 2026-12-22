@@ -1,4 +1,5 @@
 import type {
+  Briefing,
   Activity,
   ActivityKind,
   ActivityTone,
@@ -27,6 +28,7 @@ import type {
   IssueDetail,
   PullRequestDetail,
   HostReviewThread,
+  ProposedReview,
   ReviewComment,
   SessionReview,
 } from '@sessionhub/protocol';
@@ -176,6 +178,8 @@ export interface ReviewRecord {
   proposedOnce: boolean;
   pendingReview: boolean;
   hostThreads: HostReviewThread[];
+  /** The overall text and verdict that the review session proposes, until a Submit sends one. */
+  proposedReview: ProposedReview | null;
   createdAt: number;
 }
 
@@ -203,6 +207,7 @@ const reviewColumns: Record<keyof Omit<ReviewRecord, 'sessionId'>, string> = {
   proposedOnce: 'proposed_once',
   pendingReview: 'pending_review',
   hostThreads: 'host_threads',
+  proposedReview: 'proposed_review',
   createdAt: 'created_at',
 };
 
@@ -242,6 +247,7 @@ function toReview(row: Row): ReviewRecord {
     proposedOnce: row.proposed_once === 1,
     pendingReview: row.pending_review === 1,
     hostThreads: json<HostReviewThread[]>(row.host_threads, []),
+    proposedReview: json<ProposedReview | null>(row.proposed_review, null),
     createdAt: row.created_at as number,
   };
 }
@@ -579,14 +585,29 @@ export class Store {
 
   // Status and activity
 
-  setStatus(sessionId: string, summary: string, phases: Phase[], diagram: string | null): void {
+  /** Stores the report of the session. A null diagram or briefing keeps the stored one. */
+  setStatus(
+    sessionId: string,
+    summary: string,
+    phases: Phase[],
+    diagram: string | null,
+    briefing: Briefing | null = null,
+  ): void {
     this.db
       .prepare(
-        `INSERT INTO status_reports (session_id, summary, phases, diagram, at) VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO status_reports (session_id, summary, phases, diagram, briefing, at) VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT (session_id) DO UPDATE SET summary = excluded.summary, phases = excluded.phases,
-         diagram = COALESCE(excluded.diagram, status_reports.diagram), at = excluded.at`,
+         diagram = COALESCE(excluded.diagram, status_reports.diagram),
+         briefing = COALESCE(excluded.briefing, status_reports.briefing), at = excluded.at`,
       )
-      .run(sessionId, summary, JSON.stringify(phases), diagram, Date.now());
+      .run(
+        sessionId,
+        summary,
+        JSON.stringify(phases),
+        diagram,
+        briefing && JSON.stringify(briefing),
+        Date.now(),
+      );
   }
 
   /** Replaces the phases of the stored report and keeps its summary, diagram and time. */
@@ -605,6 +626,7 @@ export class Store {
       summary: row.summary as string,
       phases: json<Phase[]>(row.phases, []),
       diagram: str(row.diagram),
+      briefing: json<Briefing | null>(row.briefing, null),
       at: row.at as number,
     };
   }

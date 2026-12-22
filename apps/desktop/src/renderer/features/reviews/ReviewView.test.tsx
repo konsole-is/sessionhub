@@ -62,6 +62,7 @@ describe('ReviewView header', () => {
       event: 'approve',
       body: 'Looks good',
       head: '0123456789abcdef',
+      base: 'fedcba9876543210',
     });
   });
 
@@ -130,6 +131,146 @@ describe('ReviewView header', () => {
     bridge(reviewView({ proposedOnce: true }));
     await client.invalidateQueries();
     expect(await screen.findByRole('button', { name: 'Propose again' })).toBeInTheDocument();
+  });
+
+  const proposal = (body: string, at: number) => ({
+    proposedReview: {
+      body,
+      event: 'request_changes' as const,
+      at,
+      head: '0123456789abcdef',
+      base: 'fedcba9876543210',
+    },
+  });
+
+  it('fills the review text and the verdict from the proposal of the review session, and sends them', async () => {
+    const { request } = bridge(reviewView(proposal('Two concerns.', 1)), {
+      'reviews.submit': () => ({ submitted: 0 }),
+    });
+    show();
+    expect(await screen.findByRole('textbox', { name: 'Review text' })).toHaveValue(
+      'Two concerns.',
+    );
+    expect(screen.getByRole('combobox', { name: 'Verdict' })).toHaveValue('request_changes');
+    expect(
+      screen.getByText(
+        'The review session proposed this text and verdict. Edit them before you submit.',
+      ),
+    ).toBeVisible();
+    await userEvent.setup().click(screen.getByRole('button', { name: /^Submit review/ }));
+    expect(request).toHaveBeenCalledWith('reviews.submit', {
+      sessionId: 's1',
+      event: 'request_changes',
+      body: 'Two concerns.',
+      head: '0123456789abcdef',
+      base: 'fedcba9876543210',
+    });
+  });
+
+  it('fills the box with a proposal that arrived while a Submit went out', async () => {
+    let finish!: (value: { submitted: number }) => void;
+    bridge(reviewView(proposal('Two concerns.', 1)), {
+      'reviews.submit': () => new Promise((resolve) => (finish = resolve)),
+    });
+    const { client } = show();
+    const text = await screen.findByRole('textbox', { name: 'Review text' });
+    await waitFor(() => expect(text).toHaveValue('Two concerns.'));
+    await userEvent.setup().click(screen.getByRole('button', { name: /^Submit review/ }));
+    bridge(reviewView(proposal('One concern left.', 2)), {
+      'reviews.submit': () => ({ submitted: 0 }),
+    });
+    await client.invalidateQueries();
+    await waitFor(() => expect(text).toHaveValue('One concern left.'));
+    finish({ submitted: 0 });
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Verdict' })).toBeEnabled());
+    expect(text).toHaveValue('One concern left.');
+    expect(screen.getByRole('combobox', { name: 'Verdict' })).toHaveValue('request_changes');
+  });
+
+  it('empties the box after a Submit of the proposal that it holds', async () => {
+    bridge(reviewView(proposal('Two concerns.', 1)), {
+      'reviews.submit': () => ({ submitted: 0 }),
+    });
+    show();
+    const text = await screen.findByRole('textbox', { name: 'Review text' });
+    await waitFor(() => expect(text).toHaveValue('Two concerns.'));
+    await userEvent.setup().click(screen.getByRole('button', { name: /^Submit review/ }));
+    await waitFor(() => expect(text).toHaveValue(''));
+    expect(screen.getByRole('combobox', { name: 'Verdict' })).toHaveValue('comment');
+  });
+
+  it('replaces an untouched proposal with a newer one', async () => {
+    bridge(reviewView(proposal('Two concerns.', 1)));
+    const { client } = show();
+    const text = await screen.findByRole('textbox', { name: 'Review text' });
+    bridge(reviewView(proposal('One concern left.', 2)));
+    await client.invalidateQueries();
+    await waitFor(() => expect(text).toHaveValue('One concern left.'));
+  });
+
+  it('keeps the text that the owner wrote when a proposal arrives', async () => {
+    bridge(reviewView());
+    const { client } = show();
+    const user = userEvent.setup();
+    const text = await screen.findByRole('textbox', { name: 'Review text' });
+    await user.type(text, 'My own words');
+    bridge(reviewView(proposal('Two concerns.', 1)));
+    await client.invalidateQueries();
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(text).toHaveValue('My own words');
+    expect(screen.getByRole('combobox', { name: 'Verdict' })).toHaveValue('comment');
+  });
+
+  it('empties an untouched proposal once new commits retract it', async () => {
+    bridge(reviewView(proposal('Approve.', 1)));
+    const { client } = show();
+    const text = await screen.findByRole('textbox', { name: 'Review text' });
+    await waitFor(() => expect(text).toHaveValue('Approve.'));
+    bridge(reviewView({ proposedReview: null }));
+    await client.invalidateQueries();
+    await waitFor(() => expect(text).toHaveValue(''));
+    expect(screen.getByRole('combobox', { name: 'Verdict' })).toHaveValue('comment');
+  });
+
+  it('locks the verdict and the text while a Submit goes out', async () => {
+    let finish!: (value: { submitted: number }) => void;
+    bridge(reviewView(), {
+      'reviews.submit': () => new Promise((resolve) => (finish = resolve)),
+    });
+    show();
+    const user = userEvent.setup();
+    const text = await screen.findByRole('textbox', { name: 'Review text' });
+    await user.type(text, 'Looks good.');
+    await user.click(screen.getByRole('button', { name: /^Submit review/ }));
+    expect(screen.getByRole('combobox', { name: 'Verdict' })).toBeDisabled();
+    expect(text).toHaveAttribute('readonly');
+    finish({ submitted: 0 });
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Verdict' })).toBeEnabled());
+    expect(text).not.toHaveAttribute('readonly');
+  });
+
+  it('keeps a verdict that the owner chose without text when a proposal arrives', async () => {
+    bridge(reviewView());
+    const { client } = show();
+    const verdict = await screen.findByRole('combobox', { name: 'Verdict' });
+    await userEvent.setup().selectOptions(verdict, 'approve');
+    bridge(reviewView(proposal('Two concerns.', 1)));
+    await client.invalidateQueries();
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(verdict).toHaveValue('approve');
+    expect(screen.getByRole('textbox', { name: 'Review text' })).toHaveValue('');
+  });
+
+  it('keeps a proposal that the owner cleared when a newer one arrives', async () => {
+    bridge(reviewView(proposal('Two concerns.', 1)));
+    const { client } = show();
+    const text = await screen.findByRole('textbox', { name: 'Review text' });
+    await waitFor(() => expect(text).toHaveValue('Two concerns.'));
+    await userEvent.setup().clear(text);
+    bridge(reviewView(proposal('One concern left.', 2)));
+    await client.invalidateQueries();
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(text).toHaveValue('');
   });
 });
 

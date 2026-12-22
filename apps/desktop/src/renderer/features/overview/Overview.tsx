@@ -9,6 +9,7 @@ import { isDone, stateLabel } from '../../components/sessionState.ts';
 import { StateDot } from '../../components/StateDot.tsx';
 import { ago } from '../../components/format.ts';
 import { useNow } from '../../components/useNow.ts';
+import { Briefing } from './Briefing.tsx';
 import { Diagram } from './Diagram.tsx';
 import { ClampedMarkdown } from './ClampedMarkdown.tsx';
 import { SessionPendingChanges } from '../projects/PendingChanges.tsx';
@@ -23,8 +24,8 @@ interface OverviewProps {
   onShowArtifact?: (id: number) => void;
   /** Opens a pull request or an issue that the Git tab lists, by its URL. */
   onOpenGitItem?: (url: string) => void;
-  /** Opens a file in the Changes tab. */
-  onOpenFile?: (path: string) => void;
+  /** Opens a file in the Changes tab, or in the Review tab of a review session, at a line. */
+  onOpenFile?: (path: string, line?: number) => void;
 }
 
 function reportedAt(at: number, now: number): string {
@@ -187,6 +188,14 @@ export function Overview({
           <p className={styles.empty}>The session reports a summary here when a turn ends.</p>
         )}
       </section>
+      {status?.briefing && (
+        <Briefing
+          briefing={status.briefing}
+          onOpenLines={
+            onOpenFile && ((lines) => onOpenFile(lines.path, lines.fromLine ?? lines.line))
+          }
+        />
+      )}
       {status && status.phases.length > 0 && (
         <section ref={phasesRef} aria-label="Phases">
           <h2 className={styles.heading}>Phases</h2>

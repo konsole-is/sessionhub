@@ -258,10 +258,59 @@ export type PlanChangeResult =
   /** `skipped` holds one plain line for each change that no longer applied. */
   { applied: true; skipped: string[] } | { applied: false; pending: PendingPlanChange };
 
+/** Where the text of a briefing section comes from. */
+export interface BriefingSource {
+  /** What the reader sees, such as "PR body", "#17347", "docs/backup.md" or "code". */
+  label: string;
+  url?: string;
+}
+
+/** Changed lines of the pull request, on the new side of the diff. */
+export interface BriefingLines {
+  path: string;
+  /** The first line of a range, or absent for the one line `line`. */
+  fromLine?: number;
+  line: number;
+}
+
+/** A point of a briefing section, in plain words, with the changed lines that it is about. */
+export interface BriefingPoint {
+  text: string;
+  lines?: BriefingLines;
+}
+
+/** A section of a briefing that is prose. */
+export interface BriefingText {
+  /** Markdown, or null when nothing that the session read states it. */
+  text: string | null;
+  sources: BriefingSource[];
+}
+
+/** A section of a briefing that is a list of points. */
+export interface BriefingPoints {
+  points: BriefingPoint[];
+  sources: BriefingSource[];
+}
+
+/**
+ * The picture of a pull request that a review session gives the owner before the code. Each
+ * section leads into the next, in the order of the fields.
+ */
+export interface Briefing {
+  background: BriefingText;
+  biggerPicture: BriefingText;
+  intent: BriefingText;
+  howItWorks: BriefingText;
+  consequences: BriefingPoints;
+  openQuestions: BriefingPoints;
+}
+
 export interface StatusReport {
   summary: string;
   phases: Phase[];
   diagram: string | null;
+  /** Only a review session reports one. */
+  briefing?: Briefing | null;
   at: number;
 }
 
@@ -1012,6 +1061,23 @@ export interface ReviewView {
   proposedOnce: boolean;
   /** True when the owner has a review on GitHub that is not submitted. Submit then fails. */
   pendingReview: boolean;
+  /**
+   * The overall text and verdict that the review session proposes for the next Submit. Null when
+   * the pinned diff is not the diff that the proposal reviewed.
+   */
+  proposedReview?: ProposedReview | null;
+}
+
+/** The overall text and verdict of a review, as the review session proposes them. */
+export interface ProposedReview {
+  /** Markdown. */
+  body: string;
+  event: ReviewEvent;
+  at: number;
+  /** The commit that the review session reviewed. */
+  head: string;
+  /** The base of the diff that the review session reviewed. */
+  base: string;
 }
 
 /** A pull request that the owner can start a review of. */
