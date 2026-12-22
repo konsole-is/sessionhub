@@ -269,18 +269,22 @@ class AlternateScreen {
             // the character that would trigger the wrap during replay.
             if (line?.isWrapped && !line.getCell(0)?.getChars())
               Object.defineProperty(line, 'isWrapped', { value: false });
-            if (line && line.length < width) {
-              Object.defineProperty(line, 'length', { value: width });
-              const getCell = line.getCell.bind(line);
-              line.getCell = (col, cell) => {
-                const actual = getCell(col, cell);
-                if (actual) return actual;
-                const blank = buffer.getNullCell();
-                if (cell) Object.assign(cell, blank);
-                blank.getWidth = () => 1;
-                return blank;
-              };
-            }
+            if (!line) return;
+            if (line.length < width) Object.defineProperty(line, 'length', { value: width });
+            const getCell = line.getCell.bind(line);
+            const neighbor = buffer.getNullCell();
+            line.getCell = (col, cell) => {
+              const actual = getCell(col, cell);
+              // Regrowing a clipped wide character can leave a regular blank
+              // where xterm normally stores a zero-width continuation.
+              if (!actual?.getChars() && col > 0 && getCell(col - 1, neighbor)?.getWidth() === 2)
+                return buffer.getNullCell();
+              if (actual) return actual;
+              const blank = buffer.getNullCell();
+              if (cell) Object.assign(cell, blank);
+              blank.getWidth = () => 1;
+              return blank;
+            };
             return line;
           },
         },

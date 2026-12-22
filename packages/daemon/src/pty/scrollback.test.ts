@@ -20,6 +20,19 @@ async function replay(scrollback: Scrollback, cols = 10, extra = '') {
 }
 
 describe('Scrollback', () => {
+  it('counts the second column of a wide character once after a pane widens again', async () => {
+    const edits = '\x1b[5;1H\x1b[2Knext';
+    const scrollback = new Scrollback(edits.length, { cols: 13, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h123456789你\x1b[4;1H› prompt');
+    for (const cols of [9, 10, 13]) scrollback.resize(cols, 5);
+    scrollback.append('\x1b[1;12Hab');
+    scrollback.append(edits);
+    const terminal = await replay(scrollback, 13);
+    expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toBe('123456789你ab');
+    expect(terminal.buffer.active.getLine(3)?.translateToString(true)).toBe('› prompt');
+    terminal.dispose();
+  });
+
   it.each(['你', '🤔'])(
     'does not wrap an orphaned %s over the prompt when a pane grows',
     async (glyph) => {
