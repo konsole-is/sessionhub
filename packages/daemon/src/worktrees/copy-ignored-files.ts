@@ -1,5 +1,6 @@
-import { cpSync, lstatSync, mkdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { cpSync, lstatSync, mkdirSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { git, ignoredFiles, ignoredIn } from '../git/git.ts';
 import { isWithin, pathFromGit, realPath } from '../fs/folders.ts';
 
@@ -93,6 +94,51 @@ export interface IgnoredFileSelection {
   notIgnored: string[];
 }
 
+async function configInputs(root: string): Promise<Set<string>> {
+  const home = process.env.HOME || homedir();
+  const xdg = join(process.env.XDG_CONFIG_HOME || join(home, '.config'), 'git');
+  const files = new Set(
+    process.env.GIT_CONFIG_GLOBAL
+      ? [resolve(root, process.env.GIT_CONFIG_GLOBAL)]
+      : [join(home, '.gitconfig'), join(xdg, 'config')],
+  );
+  const entries = async (...args: string[]) => {
+    const config = await git(root, ['config', '--includes', '--show-origin', '-z', ...args]);
+    const fields = config.split('\0');
+    if (fields.pop() !== '' || fields.length % 2 !== 0)
+      throw new Error('Cannot verify Git configuration origins');
+    return fields;
+  };
+  const origins = await entries('--name-only', '--list');
+  const originPath = (origin: string) => {
+    if (origin === 'command line:') return null;
+    if (!origin.startsWith('file:')) throw new Error('Cannot verify Git configuration origin');
+    return resolve(root, pathFromGit(origin.slice(5)));
+  };
+  const pattern = /^(core\.excludesfile|include(if\..*)?\.path)$/;
+  let hasPaths = false;
+  for (let i = 0; i < origins.length; i += 2) {
+    const file = originPath(origins[i]!);
+    if (file) files.add(file);
+    if (pattern.test(origins[i + 1]!)) hasPaths = true;
+  }
+  let exclude = join(xdg, 'ignore');
+  if (hasPaths) {
+    const paths = await entries('--path', '--get-regexp', pattern.source);
+    for (let i = 0; i < paths.length; i += 2) {
+      const origin = originPath(paths[i]!);
+      const entry = paths[i + 1]!;
+      const split = entry.indexOf('\n');
+      if (split < 0) throw new Error('Cannot verify Git configuration path');
+      const path = pathFromGit(entry.slice(split + 1));
+      if (entry.slice(0, split) === 'core.excludesfile') exclude = resolve(root, path);
+      else files.add(resolve(origin ? dirname(origin) : root, path));
+    }
+  }
+  files.add(exclude);
+  return files;
+}
+
 async function ignoreInputs(root: string, paths: string[]): Promise<string[]> {
   if (!paths.length) return [];
   const files = new Set<string>();
@@ -114,12 +160,14 @@ async function ignoreInputs(root: string, paths: string[]): Promise<string[]> {
   ]);
   const lines = metadata.trimEnd().split('\n');
   if (lines.length !== names.length) throw new Error('Cannot identify the destination Git files');
-  return [...files, ...lines.map((file) => pathFromGit(file))];
+  return [...files, ...lines.map((file) => pathFromGit(file)), ...(await configInputs(root))];
 }
 
 function stamp(file: string) {
-  const info = lstatSync(file, { bigint: true, throwIfNoEntry: false });
-  return info && `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
+  const link = lstatSync(file, { bigint: true, throwIfNoEntry: false });
+  if (!link) return undefined;
+  const info = link.isSymbolicLink() ? statSync(file, { bigint: true }) : link;
+  return `${link.dev}:${link.ino}:${link.ctimeNs}:${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
 }
 
 /**
@@ -149,7 +197,6 @@ export async function prepareIgnoredFiles(
   }
   const target = realPath(to);
   const matched = (await matching(from, active, [...candidates])).sort();
-  const inputs = deferred ? await ignoreInputs(to, matched) : [];
   const copy = (files: string[]) => {
     if (!unchanged()) throw new Error('The worktree changed before copying ignored files');
     const copied: string[] = [];
@@ -167,12 +214,18 @@ export async function prepareIgnoredFiles(
     return copied;
   };
   return async () => {
+    const inputs = deferred ? await ignoreInputs(to, matched) : [];
     const before = inputs.map(stamp);
     const ignored = new Set(await ignoredIn(to, matched));
+    const current = deferred && ignored.size ? await ignoreInputs(to, matched) : inputs;
     return {
       hasFiles: ignored.size > 0,
       copy: () => {
-        if (ignored.size && inputs.some((file, i) => stamp(file) !== before[i]))
+        if (
+          ignored.size &&
+          (current.length !== inputs.length ||
+            inputs.some((file, i) => current[i] !== file || stamp(file) !== before[i]))
+        )
           throw new Error('The destination ignore rules changed before copying ignored files');
         return copy(matched.filter((file) => ignored.has(file)));
       },

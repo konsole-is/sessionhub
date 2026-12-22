@@ -1013,6 +1013,63 @@ describe('rollBackSessionWorktree', () => {
 });
 
 describe('prepareIgnoredFiles', () => {
+  it.each(['global', 'default', 'included', 'empty include', 'symlink'])(
+    'refuses a deferred copy when the %s ignore source changes',
+    async (source) => {
+      const repo = testRepo();
+      const config = join(repo.home, 'gitconfig');
+      const include = join(repo.home, 'other config');
+      const excludes = join(repo.home, 'git', 'ignore');
+      mkdirSync(dirname(excludes));
+      const target = join(repo.home, 'rules');
+      writeFileSync(source === 'symlink' ? target : excludes, '.env\n');
+      if (source === 'symlink') symlinkSync(target, excludes);
+      writeFileSync(join(repo.dir, '.env'), 'LOCAL=1\n');
+      writeFileSync(config, '[include]\n path = other config\n');
+      writeFileSync(
+        include,
+        source === 'default' || source === 'empty include'
+          ? ''
+          : `[core]\n excludesFile = ${slashed(excludes)}\n`,
+      );
+      vi.stubEnv('GIT_CONFIG_GLOBAL', config);
+      vi.stubEnv('XDG_CONFIG_HOME', repo.home);
+      try {
+        const made = await create(repo, { deferCopy: true });
+        const selection = await made.checkDestination!();
+        expect(selection.hasFiles).toBe(true);
+        if (source === 'included' || source === 'empty include') {
+          const other = join(repo.home, 'other-rules');
+          writeFileSync(other, '!.env\n');
+          writeFileSync(include, `[core]\n excludesFile = ${slashed(other)}\n`);
+        } else writeFileSync(excludes, '!.env\n');
+        expect(() => selection.copy()).toThrow(/ignore rules/);
+        expect(existsSync(join(made.created.path, '.env'))).toBe(false);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
+  it('refuses a deferred copy if Git cannot verify the configuration origins', async () => {
+    const repo = testRepo();
+    commit(repo, { '.gitignore': '.env\n' });
+    writeFileSync(join(repo.dir, '.env'), 'LOCAL=1\n');
+    const made = await create(repo, { deferCopy: true });
+    const git = gitCommands.git;
+    const spy = vi
+      .spyOn(gitCommands, 'git')
+      .mockImplementation(async (root, args) =>
+        args.includes('--show-origin') ? 'incomplete' : git(root, args),
+      );
+    try {
+      await expect(made.checkDestination!()).rejects.toThrow(/configuration origins/);
+      expect(existsSync(join(made.created.path, '.env'))).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('copies no secrets into a checkout replaced during the ignore check', async () => {
     const repo = testRepo();
     commit(repo, { '.gitignore': 'private/.env\n' });

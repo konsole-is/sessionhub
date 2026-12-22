@@ -7218,6 +7218,42 @@ describe('daemon over its socket', () => {
       await expect(start()).resolves.toMatchObject({ cwd });
     });
 
+    it('cancels a sibling launch when a different program locks the checkout during shell startup', async () => {
+      await restartDaemon(() => {}, { processFolders: async () => [] });
+      const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+      const cwd = linkedWorktree();
+      const writes = vi.spyOn(daemon.host, 'write');
+      let locked = false;
+      const held = vi
+        .spyOn(folderUse, 'isHeldOpen')
+        .mockImplementation((path) => locked && path === cwd);
+      try {
+        vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async () => {
+          locked = true;
+        });
+        await expect(
+          daemon.sessions.create({ cwd }, 'agent', { siblingOf: caller.id }),
+        ).rejects.toThrow(/cancelled/i);
+        expect(writes).not.toHaveBeenCalled();
+        expect(existsSync(join(repo, '.git/worktrees/repo-wt', MARKER_FILE))).toBe(false);
+      } finally {
+        held.mockRestore();
+      }
+    });
+
+    it.runIf(process.platform === 'win32')(
+      'enters the sibling checkout in Git Bash after checking handles',
+      async () => {
+        const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+        const cwd = join(linkedWorktree(), "owner's files");
+        mkdirSync(cwd);
+        const sibling = await daemon.sessions.create({ cwd }, 'agent', { siblingOf: caller.id });
+        const [terminal] = daemon.sessions.terminals(sibling.id);
+        await waitFor(() => daemon.host.buffer(terminal!.id).includes('fake agent ready'));
+        await expect.poll(() => folderUse.processFolders()).toContain(cwd);
+      },
+    );
+
     it('refuses to reopen an ended session in a linked worktree reserved by a starting sibling', async () => {
       await restartDaemon(() => {}, { processFolders: async () => [] });
       const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });

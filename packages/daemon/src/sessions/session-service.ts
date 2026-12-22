@@ -2266,9 +2266,7 @@ export class SessionService {
       folders !== null &&
       sibling.unchanged() &&
       sibling.worktrees.every(
-        ({ path }) =>
-          !folders.some((cwd) => isWithin(path, cwd)) &&
-          (shellPid !== undefined || !isHeldOpen(path)),
+        ({ path }) => !folders.some((cwd) => isWithin(path, cwd)) && !isHeldOpen(path),
       )
     );
   }
@@ -2572,10 +2570,13 @@ export class SessionService {
     });
     const history = terminalHistoryOf(command);
     if (history) this.histories.set(record.id, history);
+    const sibling = this.startingSiblings.get(record.sessionId);
+    // On Windows a shell locks its current folder, masking other locks during the final probe.
+    const enterAfterCheck = process.platform === 'win32' && sibling?.worktrees.length;
     this.host.spawn({
       id: record.id,
       ...shell,
-      cwd: record.cwd,
+      cwd: enterAfterCheck ? this.shellStateDir : record.cwd,
       env: { ...this.terminalEnv(record.sessionId), ...extraEnv },
     });
     // Typing the command into the user's own shell applies the shell profile,
@@ -2587,7 +2588,6 @@ export class SessionService {
       // Evaluate the quoted profile inside the existing shell, including its local variables.
       command = basename(shell.shell) === 'fish' ? foreground : `( eval ${shellQuote(command)} )`;
     }
-    const sibling = this.startingSiblings.get(record.sessionId);
     let available = true;
     const canLaunch = () => available && mayStart() && this.host.isAlive(record.id);
     const checkOccupancy = async () => {
@@ -2618,7 +2618,10 @@ export class SessionService {
         return false;
       }
       if (launch) this.mcpCallers.set(launch.token, { record, launch });
-      this.host.write(record.id, (launch?.command ?? command) + '\r');
+      const enter = enterAfterCheck
+        ? `builtin cd -- ${shellQuote(record.cwd.replaceAll('\\', '/'))} || exit 1; `
+        : '';
+      this.host.write(record.id, enter + (launch?.command ?? command) + '\r');
       if (this.startingSiblings.delete(record.sessionId))
         this.store.setValue(pendingSiblingKey(record.sessionId), null);
       return true;
