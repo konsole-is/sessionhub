@@ -250,6 +250,20 @@ describe('createSessionWorktree', () => {
     },
   );
 
+  it.each(['--sparse-index', '--no-sparse-index'])(
+    'respects sparse checkout rules with %s',
+    async (mode) => {
+      const repo = testRepo();
+      commit(repo, { 'inside/a.txt': 'included\n', 'outside/b.txt': 'excluded\n' });
+      repo.git(repo.dir, 'sparse-checkout', 'set', '--cone', mode, 'inside');
+      const { cwd } = await create(repo);
+      expect(readFileSync(join(cwd, 'inside/a.txt'), 'utf8')).toBe('included\n');
+      expect(existsSync(join(cwd, 'outside/b.txt'))).toBe(false);
+      expect(repo.git(cwd, 'ls-files', '-t', '--', 'outside/b.txt')).toBe('S outside/b.txt');
+      expect(repo.git(cwd, 'status', '--porcelain')).toBe('');
+    },
+  );
+
   it('creates <repo>-<id> on session/<id> from origin/<default branch>, without upstream', async () => {
     const repo = testRepo();
     const remoteTip = addOrigin(repo);

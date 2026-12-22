@@ -468,6 +468,7 @@ export class SessionService {
     }
     const id = randomUUID();
     const releasePlace = this.reserveStart(key);
+    let insertStarted = false;
     const placing = (async () => {
       const originalFolder = siblingOf ? captureFolder(folder) : undefined;
       const repo = await this.repositoryOf(folder);
@@ -558,8 +559,9 @@ export class SessionService {
             );
           throw error;
         }
+        insertStarted = true;
         const inserted = this.store.transaction(() => {
-          this.forgetRegistration(id);
+          if (this.registrations.has(id)) this.saveRegistrations(id);
           if (siblingOf) this.store.setValue(siblingLaunchKey(id), '1');
           else if (placed.createdWorktree)
             this.store.setValue(pendingTrustKey(id), trustIdentity(placed.createdWorktree, id));
@@ -576,6 +578,7 @@ export class SessionService {
             placed,
           );
         });
+        this.registrations.delete(id);
         if (siblingOf)
           this.startingSiblings.set(id, {
             createdWorktree: placed.createdWorktree,
@@ -592,7 +595,7 @@ export class SessionService {
     })().finally(async () => {
       try {
         const registration = this.registrations.get(id);
-        if (registration && !this.startsClosed) {
+        if (!insertStarted && registration && !this.startsClosed) {
           if (this.stopping) await this.reconcileRegistration(registration);
           else this.forgetRegistration(id);
         }
@@ -1412,13 +1415,15 @@ export class SessionService {
     this.startsClosed = true;
   }
 
-  private saveRegistrations(): void {
-    const pending = [...this.registrations.values()];
+  private saveRegistrations(omit?: string): void {
+    const pending = [...this.registrations.values()].filter(({ sessionId }) => sessionId !== omit);
     this.store.setValue('pendingWorktrees', pending.length ? JSON.stringify(pending) : null);
   }
 
   private forgetRegistration(id: string): void {
-    if (!this.startsClosed && this.registrations.delete(id)) this.saveRegistrations();
+    if (this.startsClosed || !this.registrations.has(id)) return;
+    this.saveRegistrations(id);
+    this.registrations.delete(id);
   }
 
   private async reconcileRegistration(registration: WorktreeRegistration): Promise<void> {

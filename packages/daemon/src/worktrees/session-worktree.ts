@@ -3,6 +3,7 @@ import {
   copyFileSync,
   linkSync,
   lstatSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   renameSync,
@@ -451,15 +452,34 @@ async function initializeIndex(
   const prepared = join(stage, 'index');
   const index = join(gitDir, 'index');
   const lock = index + '.lock';
+  const indexEnv = { ...env, GIT_INDEX_FILE: prepared };
   try {
-    await git(
+    await git(made.path, ['read-tree', made.baseCommit], undefined, indexEnv, undefined, signal);
+    const sparse = await git(
       made.path,
-      ['read-tree', made.baseCommit],
+      ['config', '--bool', '--default=false', 'core.sparseCheckout'],
       undefined,
-      { ...env, GIT_INDEX_FILE: prepared },
+      indexEnv,
       undefined,
       signal,
     );
+    if (sparse.trim() === 'true') {
+      // Reapply can remove files outside the cone. Give it an empty working directory.
+      const empty = join(stage, 'empty');
+      mkdirSync(empty);
+      try {
+        await git(
+          empty,
+          ['sparse-checkout', 'reapply'],
+          undefined,
+          { ...indexEnv, GIT_DIR: gitDir, GIT_WORK_TREE: empty },
+          undefined,
+          signal,
+        );
+      } finally {
+        if (sameStage()) rmdirSync(empty);
+      }
+    }
     signal?.throwIfAborted();
     await checkCheckout();
     if (!sameStage()) throw new Error('The temporary index folder changed');

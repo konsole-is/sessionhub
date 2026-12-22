@@ -8072,6 +8072,33 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
       expect(daemon.sessions.get(sibling.id).state).toBe('archived');
     });
 
+    it.each(['insert', 'commit'])(
+      'retains the worktree journal after a failed session %s',
+      async (step) => {
+        await turnOn();
+        const { db } = daemon.store;
+        db.exec(`
+          CREATE TABLE reject_session (
+            id TEXT REFERENCES sessions(id) ${step === 'commit' ? 'DEFERRABLE INITIALLY DEFERRED' : ''}
+          );
+          CREATE TRIGGER reject_insert AFTER INSERT ON sessions BEGIN
+            INSERT INTO reject_session VALUES ('missing');
+          END;
+        `);
+        await expect(daemon.sessions.create({ cwd: repo })).rejects.toThrow(/foreign key/i);
+        db.exec('DROP TRIGGER reject_insert; DROP TABLE reject_session;');
+        const pending = daemon.store.value('pendingWorktrees');
+        const failed = linkedCheckout();
+        expect(pending).toContain(JSON.stringify(failed));
+        const next = await daemon.sessions.create({ cwd: repo });
+        expect(daemon.store.value('pendingWorktrees')).toBe(pending);
+        await restartDaemon();
+        await waitFor(() => daemon.store.value('pendingWorktrees') === null);
+        expect(existsSync(failed)).toBe(false);
+        expect(existsSync(next.cwd)).toBe(true);
+      },
+    );
+
     it('lets a stop wait for a start that waits for its snapshot, and starts no agent', async () => {
       const { release, reading, launches } = await holdMainCheckoutReads();
       let settled = false;
