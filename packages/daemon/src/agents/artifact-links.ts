@@ -126,6 +126,30 @@ function operation(words: string[]) {
   return (verb === 'pr' || verb === 'issue') && words[i] === 'create' ? verb : null;
 }
 
+function compoundUrls(creations: string[], lines: string[]) {
+  const bare: Record<ItemKind, string[]> = { issue: [], pr: [] };
+  const rest: string[] = [];
+  for (const line of lines) {
+    if (bareLink(line, 'issue')) bare.issue.push(line);
+    else if (bareLink(line, 'pr')) bare.pr.push(line);
+    else rest.push(line);
+  }
+  const responses = rest.join('\n').split(/(?<=\})\n+(?=\{|HTTP\/)/u);
+  return (['issue', 'pr'] as const).flatMap((kind) => {
+    const cli = creations.filter((action) => action === kind).length;
+    const api = creations.filter((action) => action === `post-${kind}`).length;
+    const urls = bare[kind];
+    if (urls.length < cli) return [];
+    if (api) {
+      for (const response of responses) {
+        const url = createdUrlIn(response, kind);
+        if (url) urls.push(url);
+      }
+    }
+    return urls.length === cli + api ? urls : [];
+  });
+}
+
 function shellUrls(command: string, response: unknown, stdout: unknown, failed: boolean) {
   const script = command
     .replace(/(<<-?[ \t]*['"]?([\w-]+)(?![\w-])[^\n]*)\n[\s\S]*?^\t*\2[ \t]*$/gm, '$1')
@@ -151,6 +175,12 @@ function shellUrls(command: string, response: unknown, stdout: unknown, failed: 
   const text = typeof stdout === 'string' ? stdout : flattenToText(response);
   // gh prints the new URL on its own line.
   const lines = text.split('\n').map((line) => line.trim());
+  // Hooks give us one output for the whole command. A query can print a valid
+  // issue URL even when creation fails.
+  const creations = actions.filter((action) => action !== 'setup' && action !== 'html-url');
+  if (creations.length > 1 && creations.every((action) => action !== null))
+    return compoundUrls(creations, lines);
+
   const pr = actions.indexOf('pr');
   if (pr !== -1) {
     const bare =
@@ -163,19 +193,11 @@ function shellUrls(command: string, response: unknown, stdout: unknown, failed: 
     }
   } else if (actions.includes('post-pr')) urls.push(createdUrlIn(response, 'pr'));
 
-  // Hooks give us one output for the whole command. A query can print a valid
-  // issue URL even when creation fails.
-  const remaining = actions.filter((action) => action !== 'setup' && action !== 'pr');
-  if (remaining.length && remaining.every((action) => action === 'issue')) {
+  if (creations.length === 1 && creations[0] === 'issue') {
     const issues = lines.filter((line) => bareLink(line, 'issue'));
-    if (issues.length === remaining.length) urls.push(...issues);
-  } else if (
-    remaining[0] === 'post-issue' &&
-    (remaining.length === 1 || (remaining.length === 2 && remaining[1] === 'html-url'))
-  ) {
-    const issueResponse =
-      pr === -1 ? response : lines.filter((line) => !bareLink(line, 'pr')).join('\n');
-    urls.push(createdUrlIn(issueResponse, 'issue'));
+    if (issues.length === 1) urls.push(...issues);
+  } else if (creations.length === 1 && creations[0] === 'post-issue') {
+    urls.push(createdUrlIn(response, 'issue'));
   }
   return urls;
 }

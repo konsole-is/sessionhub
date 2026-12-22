@@ -1453,6 +1453,71 @@ REQUEST`,
       );
       expect(tracked()).toEqual([issue(2)]);
     });
+
+    it('tracks a CLI issue and an API pull request from one shell call', () => {
+      const { bash, tracked } = session();
+      const pr = 'https://github.com/acme/app/pull/42';
+      bash(
+        'gh issue create -t Fix -b x && gh api repos/acme/app/pulls --input pr.json --jq .html_url',
+        `${issue(1)}\n${pr}\n`,
+      );
+      expect(tracked().sort()).toEqual([issue(1), pr]);
+    });
+
+    it('keeps repeated CLI and API creations of each kind, including piped URLs', () => {
+      const { bash, tracked } = session();
+      const prs = [41, 42, 43].map((n) => `https://github.com/acme/app/pull/${n}`);
+      bash(
+        'gh pr create --head first && gh pr create --head second && gh api repos/acme/app/pulls --input pr.json | jq -r .html_url',
+        prs.join('\n'),
+      );
+      bash(
+        'gh api repos/acme/app/issues -f title=A --jq .html_url && gh issue create -t B -b x',
+        `${issue(1)}\n${issue(2)}`,
+      );
+      expect(tracked().sort()).toEqual([issue(1), issue(2), ...prs]);
+    });
+
+    it('reads only the created items from multiple API responses', () => {
+      const { bash, tracked } = session();
+      const pr = 'https://github.com/acme/app/pull/42';
+      bash(
+        'gh api repos/acme/app/pulls --input pr.json && gh api repos/acme/app/issues -f title=Fix',
+        [
+          JSON.stringify({ html_url: pr, body: issue(3) }),
+          JSON.stringify({ html_url: issue(1), body: issue(4) }),
+        ].join('\n'),
+      );
+      expect(tracked().sort()).toEqual([issue(1), pr]);
+    });
+
+    it('skips ambiguous PR output without losing a uniquely attributable issue', () => {
+      const { bash, tracked } = session();
+      bash(
+        'gh pr create --fill && gh issue create -t Fix -b x',
+        `https://github.com/acme/app/pull/41\nhttps://github.com/acme/app/pull/42\n${issue(1)}`,
+      );
+      expect(tracked()).toEqual([issue(1)]);
+    });
+
+    it('separates a multiline API response from a CLI URL of the same kind', () => {
+      const { bash, tracked } = session();
+      const response = JSON.stringify({ html_url: issue(1), body: issue(3) }, null, 2);
+      bash(
+        'gh api repos/acme/app/issues -f title=A && gh issue create -t B -b x',
+        `${response}\n${issue(2)}`,
+      );
+      expect(tracked().sort()).toEqual([issue(1), issue(2)]);
+    });
+
+    it('does not count a query result as a missing creation result', () => {
+      const { bash, tracked } = session();
+      bash(
+        'gh issue view 1 --json url -q .url; gh issue create -t B -b x; gh api repos/acme/app/issues -f title=C --jq .html_url',
+        `${issue(1)}\n${issue(2)}`,
+      );
+      expect(tracked()).toEqual([]);
+    });
   });
 
   it('does not add a pull request as an artifact of a review session', () => {
