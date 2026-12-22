@@ -196,6 +196,7 @@ describe('ReviewView header', () => {
     await waitFor(() => expect(text).toHaveValue('Two concerns.'));
     await userEvent.setup().click(screen.getByRole('button', { name: /^Submit review/ }));
     await waitFor(() => expect(text).toHaveValue(''));
+    expect(screen.getByRole('combobox', { name: 'Verdict' })).toHaveValue('comment');
   });
 
   it('replaces an untouched proposal with a newer one', async () => {

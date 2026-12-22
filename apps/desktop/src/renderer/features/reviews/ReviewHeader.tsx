@@ -80,6 +80,7 @@ export function ReviewHeader({ view }: { view: ReviewView }) {
       .then((ok) => {
         if (!ok) return;
         setBody('');
+        setEvent('comment');
         setFromProposal(false);
         setEdited(false);
         // A proposal that arrived during the Submit fills the box again.
