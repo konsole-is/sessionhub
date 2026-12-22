@@ -1,5 +1,5 @@
 import { createContext, use } from 'react';
-import { useQuery, type QueryClient } from '@tanstack/react-query';
+import { useQuery, useQueries, type QueryClient } from '@tanstack/react-query';
 import {
   RpcError,
   type LauncherEntry,
@@ -69,9 +69,16 @@ export const useOverview = (sessionId: string) =>
     queryFn: () => request('overview.get', { sessionId }),
   });
 
+const gitQuery = (sessionId: string) => ({
+  queryKey: keys.git(sessionId),
+  queryFn: () => request('git.get', { sessionId }),
+});
+
+export const useProjectGit = (sessionIds: string[]) =>
+  useQueries({ queries: sessionIds.map(gitQuery) });
+
 /** The pull requests and issues of a session and its child sessions. */
-export const useGit = (sessionId: string) =>
-  useQuery({ queryKey: keys.git(sessionId), queryFn: () => request('git.get', { sessionId }) });
+export const useGit = (sessionId: string) => useQuery(gitQuery(sessionId));
 
 export const useWorktrees = (sessionId: string, active: boolean) =>
   useQuery({

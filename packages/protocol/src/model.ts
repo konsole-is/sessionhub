@@ -1,3 +1,4 @@
+import type { ProjectDesign } from './project-design.ts';
 export type SessionState =
   | 'starting'
   | 'working'
@@ -58,11 +59,11 @@ export interface Session {
   usesCodex?: boolean;
   workspaces: string[];
   /**
-   * The git repository of `cwd`: the folder name of its main checkout and, when `cwd` is
-   * in a linked worktree, the folder name of that worktree. Null outside a repository.
-   * Missing until the daemon has looked, and from an older daemon.
+   * For the repository containing `cwd`, the main checkout's folder name and real path
+   * and the linked worktree's folder name, if any. Null outside a repository and missing
+   * until Git answers. Older daemons can omit the path or the entire repository.
    */
-  repository?: { name: string; worktree: string | null } | null;
+  repository?: { name: string; path?: string; worktree: string | null } | null;
   /** The pull request of a review session, null for any other session. An older daemon leaves it out. */
   review?: SessionReview | null;
   /** The project that the session is part of, null outside a project. An older daemon leaves it out. */
@@ -245,6 +246,7 @@ export interface PendingPlanChange {
 }
 
 export interface ProjectView {
+  design?: ProjectDesign;
   project: Project;
   /** In plan order. */
   steps: ProjectStep[];

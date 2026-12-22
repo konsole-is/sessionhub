@@ -135,6 +135,45 @@ describe('linkPhases', () => {
     expect(kinds()).toEqual(events);
   });
 
+  function publishParser() {
+    const stepId = addStep('Parser', null);
+    projects.review(projectId, {
+      kind: 'publish',
+      requestId: 'initial',
+      summary: 'Export',
+      steps: [],
+      phases: [],
+      sections: [{ id: 'api', title: 'API', body: 'Parse input', notes: '', global: true }],
+      links: [],
+    });
+    expect(store.projectDesign(projectId)?.phases[0]?.stepIds).toEqual([stepId]);
+    return stepId;
+  }
+
+  it('keeps the saved design untouched when a session claims a step and reports progress', () => {
+    const stepId = publishParser();
+    let writes = 0;
+    store.db.function('record_design_write', () => ++writes);
+    for (const action of ['INSERT', 'UPDATE'])
+      store.db.exec(`CREATE TEMP TRIGGER count_design_${action} AFTER ${action} ON project_designs
+        BEGIN SELECT record_design_write(); END`);
+
+    link('a', [{ title: 'Parse', state: 'doing', stepId }]);
+    link('a', [{ title: 'Parse', state: 'doing', stepId, links: [pr] }]);
+    link('a', [{ title: 'Parse', state: 'done', stepId, links: [pr] }]);
+    expect(step('Parser')).toMatchObject({ sessionId: 'a', state: 'done', links: [pr] });
+    expect(writes).toBe(0);
+  });
+
+  it('saves a change in phase membership and restores it from the log', () => {
+    const parser = publishParser();
+    const tests = addStep('Tests', 'b');
+    const design = store.projectDesign(projectId);
+    expect(design?.phases[0]?.stepIds).toEqual([tests, parser]);
+    projects.rebuild(projectId);
+    expect(store.projectDesign(projectId)).toEqual(design);
+  });
+
   it('refuses a step id that the plan does not hold', () => {
     const result = link('a', [{ title: 'Parse', state: 'doing', stepId: 'gone' }]);
     expect(result.refused).toEqual([

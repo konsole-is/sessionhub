@@ -4892,6 +4892,24 @@ describe('App Back', () => {
   const back = { key: 'Backspace', code: 'Backspace', shiftKey: true };
   beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
 
+  it('retraces project side panels before leaving the project', async () => {
+    setup([session({ projectId: 'p1' })], {
+      'projects.list': () => [projectView().project],
+      'projects.get': () => projectView({ sessionIds: ['s1'] }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /^Session export/ }));
+    await screen.findByRole('region', { name: 'Session export' });
+    await user.click(screen.getByRole('tab', { name: /Artifacts/ }));
+    await user.click(screen.getByRole('tab', { name: 'Activity' }));
+    press(back);
+    expect(screen.getByRole('tab', { name: /Artifacts/, selected: true })).toBeVisible();
+    press(back);
+    expect(screen.getByRole('tab', { name: 'Repositories', selected: true })).toBeVisible();
+    press(back);
+    expect(screen.getByRole('tab', { name: 'Terminal', selected: true })).toBeVisible();
+  });
+
   it('restores the Open in Changes button of the originating thread', async () => {
     const threads = [hostThread(), hostThread({ id: 'PRRT_2', path: 'second.go' })];
     setup([session()], {

@@ -1,3 +1,4 @@
+import type { DesignCommand, ProjectFile } from './project-design.ts';
 import type { Config } from './config.ts';
 import type {
   ChangesView,
@@ -399,6 +400,24 @@ export interface Methods {
     /** `head` and `base` are the pins of the diff that the owner reviewed. */
     params: { sessionId: string; event: ReviewEvent; body: string; head: string; base?: string };
     result: { submitted: number };
+  };
+  'projects.review': {
+    params: {
+      projectId: string;
+      command:
+        | Extract<DesignCommand, { kind: 'accept' | 'reject' }>
+        | (Extract<DesignCommand, { kind: 'comment' }> & { replyTo?: never })
+        | { kind: 'retry'; decisionId: string; commentId: string };
+    };
+    result: null;
+  };
+  'projects.file': {
+    params: { projectId: string; fileId: string; version: number };
+    result: { content: string } | { reason: 'large' | 'binary'; path: string };
+  };
+  'projects.share': {
+    params: { projectId: string; path: string; fileId?: string; expectedVersion?: number };
+    result: ProjectFile;
   };
   'projects.list': { params: Record<string, never>; result: Project[] };
   'projects.get': { params: { projectId: string }; result: ProjectView };
