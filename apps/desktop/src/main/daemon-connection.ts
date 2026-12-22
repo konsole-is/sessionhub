@@ -124,7 +124,8 @@ export class DaemonConnection extends EventEmitter<{
       if (!this.attachments.detach(terminalId, windowId)) return null as ResultOf<M>;
     }
     if (method === 'terminals.replay') {
-      const { replayId } = params as ParamsOf<'terminals.replay'>;
+      const { replayId, cancel } = params as ParamsOf<'terminals.replay'>;
+      if (cancel) this.replays.delete(replayId);
       const result = await this.client.request(method, params);
       if (!(result as ResultOf<'terminals.replay'>).replayId) this.replays.delete(replayId);
       return result;

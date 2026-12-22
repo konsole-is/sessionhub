@@ -160,6 +160,12 @@ describe('DaemonConnection', () => {
         for (const line of chunk.split('\n').filter(Boolean)) {
           const { id, method, params } = JSON.parse(line);
           if (method === 'terminals.replay' || method === 'terminals.detach') calls.push(params);
+          if (method === 'terminals.replay' && params.replayId === '1') {
+            peer.write(
+              JSON.stringify({ id, error: { code: 'not_found', message: 'gone' } }) + '\n',
+            );
+            continue;
+          }
           const result =
             method === 'hello'
               ? { version: '0.1.0', pid: 1 }
@@ -185,6 +191,13 @@ describe('DaemonConnection', () => {
         { terminalId: 't1', replayId: '3', cancel: true },
       ]),
     );
+    calls.length = 0;
+    await connection.request('terminals.detach', { terminalId: 't1' }, 1);
+    const cancel = { terminalId: 't1', replayId: '1', cancel: true };
+    await expect(connection.request('terminals.replay', cancel, 1)).rejects.toThrow('gone');
+    connection.forgetWindow(1);
+    await connection.request('terminals.attach', params, 3);
+    expect(calls).toEqual([{ terminalId: 't1' }, cancel]);
   });
 
   it('keeps the count of a reloaded page when an attach of the old page fails late', async () => {
