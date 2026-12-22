@@ -62,6 +62,23 @@ function hook(
 }
 
 describe('ClaudeAdapter', () => {
+  it('refreshes install status when a tool hook discovers an outside profile', async () => {
+    const { adapter, notifier } = setup();
+    const notices: unknown[] = [];
+    notifier.on('changed', (event) => notices.push(event));
+    const profile = { configDir: join(tmpdir(), 'outside-profile') };
+    const args = { cwd: process.cwd(), tool_name: 'Read' };
+    const session = adapter.handle(hook('PreToolUse', args, profile));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(session?.outside).toBe(true);
+    expect(notices).toContainEqual({ topic: 'sessions', sessionId: null });
+    notices.length = 0;
+    adapter.handle(hook('PostToolUse', args, profile));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(notices).toContainEqual({ topic: 'sessions', sessionId: session!.id });
+    expect(notices).not.toContainEqual({ topic: 'sessions', sessionId: null });
+  });
+
   it('scopes tool activity to the session and its parent until the configuration folder changes', async () => {
     const { store, adapter, notifier } = setup();
     store.insertSession(sessionRecord({ id: 'parent' }));

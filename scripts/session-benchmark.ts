@@ -68,7 +68,7 @@ async function transcript(dir: string) {
 }
 
 async function changes(dir: string) {
-  for (const key of Object.keys(process.env)) if (key.startsWith('GIT_')) delete process.env[key];
+  for (const key of Object.keys(process.env)) if (/^git_/i.test(key)) delete process.env[key];
   process.env.GIT_CONFIG_NOSYSTEM = '1';
   process.env.GIT_CONFIG_GLOBAL = devNull;
   const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'ignore' });

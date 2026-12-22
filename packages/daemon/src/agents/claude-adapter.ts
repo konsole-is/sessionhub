@@ -1132,7 +1132,7 @@ export class ClaudeAdapter {
       transcriptPath: payload.transcript_path ?? null,
       attention: null,
       needsReopen: false,
-      hooksSeen: true,
+      hooksSeen: false,
       workspaces: [],
       ancestors: event.ancestors,
       titleBy: 'folder',
