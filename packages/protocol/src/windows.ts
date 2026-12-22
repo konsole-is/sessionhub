@@ -12,7 +12,7 @@ export interface WindowsProcess {
 let api: ReturnType<typeof load> | undefined;
 
 /**
- * The calls to Windows. They load on first use, so that other systems never load koffi. A
+ * The calls to Windows. They load on first use so other systems never load kernel32. A
  * call takes less than a millisecond, where a start of PowerShell takes 300 ms or more.
  */
 function load() {
@@ -338,25 +338,34 @@ export function windowsProcessEnvironment(pid: number): string[] | null {
   });
 }
 
-/** Ends processes that still have the exact NAME=value and returns how many matched. */
-export function endWindowsPrograms(variable: string): number {
-  const { open, close, terminate } = (api ??= load());
-  let found = 0;
-  for (const { pid } of windowsProcesses()) {
-    if (pid === process.pid || !windowsProcessEnvironment(pid)?.includes(variable)) continue;
-    // Keep the handle open while checking ownership again so the id cannot be reused.
-    const handle = open(PROCESS_TERMINATE, false, pid) as number;
-    if (!handle) {
-      found++;
-      continue;
+/** Lists processes with readable creation times, in units of 100 ns since 1601. */
+export function windowsProgramsAtStop() {
+  const { open, close, times } = (api ??= load());
+  const handles = new Map<number, number>();
+  try {
+    // Pin the ids before reading parent ids. A later process can reuse an id in a snapshot.
+    for (const { pid } of windowsProcesses()) {
+      const handle = open(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) as number;
+      if (handle) handles.set(pid, handle);
     }
-    try {
-      if (!windowsProcessEnvironment(pid)?.includes(variable)) continue;
-      found++;
-      terminate(handle, 1);
-    } finally {
-      close(handle);
-    }
+    return windowsProcesses().flatMap(({ pid, ppid }) => {
+      const handle = handles.get(pid);
+      const started = handle && startTime(times, handle);
+      return started ? [{ pid, ppid, started: String(started) }] : [];
+    });
+  } finally {
+    for (const handle of handles.values()) close(handle);
   }
-  return found;
+}
+
+/** Ends the program only if its creation time still matches the one from windowsProgramsAtStop. */
+export function endWindowsProgram(pid: number, started: string): void {
+  const { open, close, times, terminate } = (api ??= load());
+  const handle = open(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid) as number;
+  if (!handle) return;
+  try {
+    if (startTime(times, handle) === BigInt(started)) terminate(handle, 1);
+  } finally {
+    close(handle);
+  }
 }

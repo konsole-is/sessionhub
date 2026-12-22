@@ -629,9 +629,13 @@ export class SessionService {
     return this.queueStop(sessionId, () => this.stopNow(sessionId));
   }
 
-  private async queueStop<T>(sessionId: string, work: () => Promise<T>): Promise<T> {
+  private queueStop<T>(sessionId: string, work: () => Promise<T>): Promise<T> {
+    return this.trackStop(() => this.inTurn(sessionId, work));
+  }
+
+  private async trackStop<T>(work: () => Promise<T>): Promise<T> {
     if (this.stopping) throw new RpcError('sessionhub is stopping', 'unavailable');
-    const stop = this.inTurn(sessionId, work);
+    const stop = work();
     this.stops.add(stop);
     try {
       return await stop;
@@ -690,7 +694,11 @@ export class SessionService {
    * are all the sessions below it. With 'keep', they are the ended ones only: a session below
    * that still runs is not changed, and its activity names the parent that was archived.
    */
-  async archive(sessionId: string, running: 'keep' | 'archive'): Promise<void> {
+  archive(sessionId: string, running: 'keep' | 'archive'): Promise<void> {
+    return this.trackStop(() => this.archiveNow(sessionId, running));
+  }
+
+  private async archiveNow(sessionId: string, running: 'keep' | 'archive'): Promise<void> {
     const ids = [sessionId, ...this.store.descendantsOf(sessionId).map((session) => session.id)];
     // With 'keep', a stop or a reopen that was sent before the archive can still change
     // whether a session below is ended. So each of them gets the mark only in its turn, when
@@ -704,7 +712,7 @@ export class SessionService {
     try {
       results = await Promise.allSettled(
         ids.map((id) =>
-          this.queueStop(id, async () => {
+          this.inTurn(id, async () => {
             const before = this.get(id).state;
             if (running === 'keep' && id !== sessionId && before !== 'ended') return;
             if (!this.archiving.has(id)) marked.push(id);
@@ -989,7 +997,11 @@ export class SessionService {
    * alone, so a session that still runs stays open. Like archive, it then removes the worktree
    * that sessionhub created for an archived session when nothing was done in it.
    */
-  async archiveEnded(sessionIds: string[]): Promise<number> {
+  archiveEnded(sessionIds: string[]): Promise<number> {
+    return this.trackStop(() => this.archiveEndedNow(sessionIds));
+  }
+
+  private async archiveEndedNow(sessionIds: string[]): Promise<number> {
     const ids = [...new Set(sessionIds)].filter((id) => !this.archiving.has(id));
     for (const id of ids) this.archiving.add(id);
     const archived: string[] = [];
@@ -998,7 +1010,7 @@ export class SessionService {
     try {
       results = await Promise.allSettled(
         ids.map((id) =>
-          this.queueStop(id, async () => {
+          this.inTurn(id, async () => {
             if (this.store.getSession(id)?.state !== 'ended') return;
             await this.stopNow(id);
             this.store.updateSession(id, { state: 'archived', needsReopen: false });

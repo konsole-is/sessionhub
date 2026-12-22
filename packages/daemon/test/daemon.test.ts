@@ -2437,6 +2437,39 @@ describe('daemon over its socket', () => {
     }
   });
 
+  it('stops a detached child with a filtered environment while its launcher is still running', async () => {
+    const { session } = await startSession();
+    const shell = await daemon.sessions.openShell(session.id);
+    writeFileSync(
+      join(repo, 'parent.cjs'),
+      `
+      const env = { ...process.env };
+      delete env.SESSIONHUB_PROCESS_OWNER;
+      require('node:child_process').spawn(process.execPath, ['child.cjs'], {
+        detached: true, stdio: 'ignore', env,
+      });
+    `,
+    );
+    writeFileSync(
+      join(repo, 'child.cjs'),
+      `
+      process.on('SIGTERM', () => {});
+      setTimeout(() => process.exit(), 30000);
+      require('node:fs').writeFileSync('ready', String(process.pid));
+    `,
+    );
+    daemon.host.write(shell.id, 'node parent.cjs\r');
+    const ready = join(repo, 'ready');
+    await waitFor(() => existsSync(ready) && readFileSync(ready, 'utf8').trim() !== '');
+    const pid = Number(readFileSync(ready, 'utf8'));
+    try {
+      await daemon.sessions.stop(session.id);
+      expect(isAlive(pid)).toBe(false);
+    } finally {
+      if (isAlive(pid)) process.kill(pid, 'SIGKILL');
+    }
+  });
+
   it('moves a done session to the Ended group when the owner stops it, and keeps the report', async () => {
     const report = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
     const session = await client.request('sessions.create', { cwd: repo });
@@ -4801,6 +4834,28 @@ describe('daemon over its socket', () => {
         expect(existsSync(created.path)).toBe(false);
       },
     );
+
+    it('finishes archive cleanup before a daemon restart', async () => {
+      const scanning = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      await restartDaemon(undefined, {
+        processFolders: async () => {
+          scanning.resolve();
+          await release.promise;
+          return [];
+        },
+      });
+      const created = sessionWorktree('restart1');
+      const session = await client.request('sessions.create', { cwd: created.path });
+      daemon.store.updateSession(session.id, { createdWorktree: created });
+      const archive = daemon.sessions.archive(session.id, 'archive');
+      await scanning.promise;
+      const restarting = restartDaemon();
+      setTimeout(release.resolve, 100);
+      await Promise.all([archive, restarting]);
+      expect(existsSync(created.path)).toBe(false);
+      expect(daemon.sessions.get(session.id).createdWorktree).toBeNull();
+    });
 
     it('removes the unused worktree of an ended session that the sidebar clears', async () => {
       const created = sessionWorktree('ended0e0');

@@ -2,7 +2,11 @@ import { readFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { RpcError } from '@sessionhub/protocol';
 import { macProcessVariable } from '@sessionhub/protocol/node';
-import { endWindowsPrograms } from '@sessionhub/protocol/windows';
+import {
+  endWindowsProgram,
+  windowsProcessEnvironment,
+  windowsProgramsAtStop,
+} from '@sessionhub/protocol/windows';
 import { readProcesses } from './background-commands.ts';
 
 const OWNER = 'SESSIONHUB_PROCESS_OWNER=';
@@ -10,6 +14,8 @@ const GRACE_MS = 500;
 const STOP_MS = 2000;
 
 function owner(pid: number): string | undefined {
+  if (process.platform === 'win32')
+    return windowsProcessEnvironment(pid)?.find((entry) => entry.startsWith(OWNER));
   if (process.platform === 'darwin') return macProcessVariable(pid, OWNER);
   try {
     const env = readFileSync(`/proc/${pid}/environ`);
@@ -23,30 +29,42 @@ function owner(pid: number): string | undefined {
   }
 }
 
-async function unixPrograms(variable: string, known: Map<number, string>, shells: number[] = []) {
-  const rows = await readProcesses();
+async function programs(variable: string, known: Map<number, string>, shells: number[] = []) {
+  const windows = process.platform === 'win32';
+  const rows = windows ? windowsProgramsAtStop() : await readProcesses();
   if (!rows.some((row) => row.pid === process.pid))
     throw new RpcError('Could not list processes.', 'unavailable');
 
   const own = new Map<number, string>();
   const unmarked: { pid: number; ppid: number; started: string }[] = [];
-  for (const { pid, ppid, started, zombie } of rows) {
-    if (!started || zombie || !Number.isSafeInteger(pid) || pid <= 1 || pid === process.pid)
+  for (const row of rows) {
+    const { pid, ppid, started } = row;
+    if (
+      !started ||
+      ('zombie' in row && row.zombie) ||
+      !Number.isSafeInteger(pid) ||
+      pid <= 1 ||
+      pid === process.pid
+    )
       continue;
     const marker = owner(pid);
     if (marker && marker !== variable) continue;
     if (
       marker === variable ||
       known.get(pid) === started ||
-      (ppid === process.pid && shells.includes(pid))
+      (!windows && ppid === process.pid && shells.includes(pid))
     ) {
       own.set(pid, started);
     } else unmarked.push({ pid, ppid, started });
   }
   const children = Map.groupBy(unmarked, (row) => row.ppid);
   // A Map iterator also visits the children added during the walk.
-  for (const pid of own.keys()) {
-    for (const child of children.get(pid) ?? []) own.set(child.pid, child.started);
+  for (const [pid, started] of own) {
+    for (const child of children.get(pid) ?? []) {
+      // Windows keeps a dead parent's id even when a newer process has taken it.
+      if (windows && BigInt(child.started) < BigInt(started)) continue;
+      own.set(child.pid, child.started);
+    }
   }
   return own;
 }
@@ -61,22 +79,19 @@ export async function trackSessionPrograms(
   shells: number[],
 ): Promise<() => Promise<void>> {
   const variable = OWNER + sessionId;
-  let known =
-    process.platform === 'win32'
-      ? new Map<number, string>()
-      : await unixPrograms(variable, new Map(), shells);
+  let known = await programs(variable, new Map(), shells);
 
   return async () => {
     const start = performance.now();
     const signaled = new Map<number, string>();
     do {
-      if (process.platform === 'win32') {
-        if (!endWindowsPrograms(variable)) return;
-      } else {
-        known = await unixPrograms(variable, known);
-        if (!known.size) return;
-        const force = performance.now() - start >= GRACE_MS;
-        for (const [pid, started] of known) {
+      known = await programs(variable, known);
+      if (!known.size) return;
+      const force = performance.now() - start >= GRACE_MS;
+      for (const [pid, started] of known) {
+        if (process.platform === 'win32') {
+          endWindowsProgram(pid, started);
+        } else {
           if (!force && signaled.get(pid) === started) continue;
           try {
             process.kill(pid, force ? 'SIGKILL' : 'SIGTERM');
