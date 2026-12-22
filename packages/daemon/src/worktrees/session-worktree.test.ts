@@ -773,6 +773,20 @@ describe('rollBackSessionWorktree', () => {
     ).resolves.toBeUndefined();
   });
 
+  it('keeps a competing checkout when Git refuses the addition', async () => {
+    const repo = testRepo();
+    const branch = 'session/3f9a2c1d';
+    const path = join(repo.home, 'widgets-3f9a2c1d');
+    await expect(
+      create(repo, {
+        reservePath: (destination) => {
+          repo.git(repo.dir, 'worktree', 'add', '-q', destination, '-b', branch);
+        },
+      }),
+    ).rejects.toEqual(failsWith('worktree_failed'));
+    expect(repo.git(path, 'branch', '--show-current')).toBe(branch);
+  });
+
   it('keeps a folder that existed before the attempt', async () => {
     const repo = testRepo();
     const folder = join(repo.home, 'widgets-3f9a2c1d');

@@ -270,15 +270,10 @@ async function addWorktree(
       signal,
     );
   } catch (error) {
-    // Git can create the branch, or a part of the folder, before it fails.
-    await rollBackSessionWorktree(
-      mainCheckout,
-      {
-        ...(checkout ?? captureCheckout(made)),
-        folderExisted,
-      },
-      canRollBack,
-    );
+    // A failed add can leave a branch, but the folder may belong to a competing add.
+    if (checkout)
+      await rollBackSessionWorktree(mainCheckout, { ...checkout, folderExisted }, canRollBack);
+    else if (!folderExisted) await cleanUpMissingCheckout(mainCheckout, made);
     throw error;
   }
   return checkout;
@@ -380,6 +375,14 @@ function sameSubfolder(startFolder: string, mainCheckout: string, worktree: stri
   return worktree;
 }
 
+async function cleanUpMissingCheckout(mainCheckout: string, made: Destination): Promise<void> {
+  try {
+    if (!occupied(made.path)) await deleteBranchAt(mainCheckout, made.branch, made.baseCommit);
+  } catch {
+    return;
+  }
+}
+
 /**
  * Call only before the session runs. Keeps a completed checkout and its branch if Git
  * refuses removal. Only a failed addition passes `folderExisted`. A false value allows
@@ -392,12 +395,7 @@ export async function rollBackSessionWorktree(
 ): Promise<void> {
   const { gitDir, unchanged } = made;
   if (!gitDir || !unchanged()) {
-    try {
-      if (made.folderExisted === false && !occupied(made.path))
-        await deleteBranchAt(mainCheckout, made.branch, made.baseCommit);
-    } catch {
-      return;
-    }
+    if (made.folderExisted === false) await cleanUpMissingCheckout(mainCheckout, made);
     return;
   }
   // git status in the worktree runs the filters that its own configuration turns on.
