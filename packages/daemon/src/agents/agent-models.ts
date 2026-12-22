@@ -3,10 +3,13 @@ import { z } from 'zod';
 import {
   FrameDecoder,
   VERSION,
+  claudeCommand,
+  codexCommand,
   modelNameSchema,
   RpcError,
   type ResultOf,
 } from '@sessionhub/protocol';
+import { literalFolder } from '../config.ts';
 import { commandFor } from '../processes/command.ts';
 import { spawnTree, stopTree } from '../processes/stop-tree.ts';
 
@@ -46,14 +49,30 @@ const codexPage = z.object({
 export async function listAgentModels(
   agent: string,
   env: NodeJS.ProcessEnv,
-  timeout = 10000,
+  {
+    command = agent,
+    shell,
+    timeout = 10000,
+  }: { command?: string; shell?: string; timeout?: number } = {},
 ): Promise<ResultOf<'agents.models'>> {
   if (agent !== 'claude' && agent !== 'codex')
     throw new RpcError('Unknown model provider', 'invalid');
 
+  const parse = agent === 'codex' ? codexCommand : claudeCommand;
+  const { program, home } = parse(command, shell);
+  const executable =
+    program &&
+    (/^(claude|codex)(\.exe|\.cmd)?$/i.test(program) ? program : literalFolder(program, env.HOME));
+  if (!executable) throw new RpcError('Cannot locate the agent outside a session.', 'unavailable');
+  if (home !== undefined) {
+    const dir = home && literalFolder(home, env.HOME);
+    if (!dir) throw new RpcError('The agent chooses its folder at launch.', 'unavailable');
+    const variable = agent === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR';
+    env = { ...env, [variable]: dir };
+  }
   const cwd = env.HOME || homedir();
   const args = agent === 'claude' ? claudeArgs : ['app-server', '--listen', 'stdio://'];
-  const start = commandFor(agent, args, { cwd, env });
+  const start = commandFor(executable, args, { cwd, env });
   const child = spawnTree(start.command, start.args, {
     cwd,
     env,

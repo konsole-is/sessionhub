@@ -2576,6 +2576,31 @@ describe('daemon over its socket', () => {
   });
 
   describe('the model of a session', () => {
+    it('queries the configured CLI with lookup arguments only', async () => {
+      const bin = join(home, 'work tools');
+      mkdirSync(bin);
+      writeProgram(
+        bin,
+        'claude',
+        `read -r init
+        case "$*" in *--other*) exit 1 ;; esac
+        echo '{"type":"control_response","response":{"request_id":"models","response":{"models":[{"value":"work","displayName":"Work"}]}}}'`,
+      );
+      writeProgram(home, 'claude', 'exit 1');
+      await restartDaemon(undefined, {
+        env: { ...daemonEnv(), PATH: home + delimiter + process.env.PATH },
+      });
+      const program = slashed(join(bin, process.platform === 'win32' ? 'claude.cmd' : 'claude'));
+      await setConfig({ agents: { claude: { command: `"${program}" --other`, resume: null } } });
+      expect(await client.request('agents.models', { agent: 'claude' })).toEqual([
+        { value: 'work', label: 'Work' },
+      ]);
+      await setConfig({ agents: { claude: { command: './claude', resume: null } } });
+      await expect(client.request('agents.models', { agent: 'claude' })).rejects.toMatchObject({
+        code: 'unavailable',
+      });
+    });
+
     it('looks up models in each configured agent folder', async () => {
       const bin = join(home, 'bin');
       mkdirSync(bin);

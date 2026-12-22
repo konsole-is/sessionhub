@@ -22,3 +22,10 @@ One change for #399 covers discovery, settings and launch.
 ## Resume checklist
 
 Read the spec and plan. Check the branch and git status. Review locally before opening a PR. Request Copilot reviews until clean. Wait for Sessionhub to report green checks on the latest commit before merge.
+
+## Local review
+
+Review base `ead00a1f4283507ba323be84ed7668d69057f427`. Two rounds found issues. No findings declined.
+
+1. Validate model arguments on save and use the configuration folder of the agent.
+2. Use the configured executable for absolute paths and refuse relative paths for discovery.

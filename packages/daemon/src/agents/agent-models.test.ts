@@ -74,5 +74,5 @@ it('fails when the CLI does not return a usable list', async () => {
 
 it('stops waiting for an unresponsive agent', async () => {
   const env = withAgent('claude', 'setInterval(() => {}, 1000)');
-  await expect(listAgentModels('claude', env, 100)).rejects.toThrow('timed out');
+  await expect(listAgentModels('claude', env, { timeout: 100 })).rejects.toThrow('timed out');
 });
