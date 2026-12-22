@@ -6171,23 +6171,32 @@ describe('daemon over its socket', () => {
       expect(readFileSync(marker, 'utf8').trim()).toBe(child.id);
     });
 
-    it('refuses a root sibling launch into an ended child’s tracked worktree', async () => {
-      await restartDaemon(() => {}, { processFolders: async () => [] });
-      await turnOn();
-      const parent = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
-      const child = await daemon.sessions.create({ cwd: repo, parentId: parent.id });
-      await daemon.sessions.stop(child.id);
-      await expect(
-        daemon.mcp.call({ sessionEnv: parent.id, parentPid: 0 }, 'spawn_sibling_session', {
-          placement: 'root',
-          cwd: child.cwd,
-          prompt: 'Improve search',
-        }),
-      ).rejects.toMatchObject({
-        code: 'worktree_in_use',
-        message: expect.stringContaining('fresh worktree'),
-      });
-    });
+    it.each(['direct', 'chained'])(
+      'refuses a %s root sibling launch into an ended child’s tracked worktree',
+      async (kind) => {
+        await restartDaemon(() => {}, { processFolders: async () => [] });
+        await turnOn();
+        const parent = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+        const child = await daemon.sessions.create({ cwd: repo, parentId: parent.id });
+        await daemon.sessions.stop(child.id);
+        const caller =
+          kind === 'direct'
+            ? parent
+            : await daemon.sessions.create({ cwd: repo, inMainCheckout: true }, 'agent', {
+                siblingOf: parent.id,
+              });
+        await expect(
+          daemon.mcp.call({ sessionEnv: caller.id, parentPid: 0 }, 'spawn_sibling_session', {
+            placement: 'root',
+            cwd: child.cwd,
+            prompt: 'Improve search',
+          }),
+        ).rejects.toMatchObject({
+          code: 'worktree_in_use',
+          message: expect.stringContaining('fresh worktree'),
+        });
+      },
+    );
 
     it.skipIf(process.platform === 'win32').each(['absolute', 'relative'])(
       'rejects a sibling launch through a file (%s path)',

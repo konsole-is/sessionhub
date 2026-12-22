@@ -2041,8 +2041,13 @@ export class SessionService {
         'worktree_in_use',
       );
     if (!independentCaller) return;
-    const root = this.store.ancestorsOf(independentCaller).at(-1) ?? independentCaller;
-    const tracked = [this.get(root), ...this.store.descendantsOf(root)];
+    const root = this.get(this.store.ancestorsOf(independentCaller).at(-1) ?? independentCaller);
+    const tracked = [root, ...this.store.descendantsOf(root.id)];
+    if (root.independentOrigin) {
+      const original = this.store.getSession(root.independentOrigin);
+      if (original) tracked.push(original);
+      tracked.push(...this.store.descendantsOf(root.independentOrigin));
+    }
     if (tracked.some((session) => session.id === marked || sessionUsesFolder(session, worktree)))
       throw new RpcError(
         `Your session tree still tracks ${worktree}. Use a fresh worktree.`,
