@@ -165,7 +165,7 @@ function shellUrls(command: string, response: unknown, stdout: unknown, failed: 
     if (failed && !(separator === '&&' && next)) return null;
     if (
       next?.action === 'html-url' &&
-      (separator !== '|' || next.redirects.some((r) => /^0?</.test(r)))
+      (separator !== '|' || next.separator === '|' || next.redirects.some((r) => /^0?</.test(r)))
     )
       return null;
     if (separator === '|' && action !== 'pr' && next?.action !== 'html-url') return null;

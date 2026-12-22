@@ -1518,6 +1518,19 @@ REQUEST`,
       );
       expect(tracked()).toEqual([]);
     });
+
+    it('ignores issue and PR URLs from a later jq stage with its own input', () => {
+      const { bash, tracked } = session();
+      bash(
+        'gh api repos/acme/app/issues -f title=Fix | jq -r .html_url | jq -r .html_url <old.json',
+        issue(1),
+      );
+      bash(
+        'gh api repos/acme/app/pulls --input pr.json | jq .html_url | jq -r .html_url 0<old.json',
+        'https://github.com/acme/app/pull/42',
+      );
+      expect(tracked()).toEqual([]);
+    });
   });
 
   it('does not add a pull request as an artifact of a review session', () => {
