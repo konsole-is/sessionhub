@@ -401,16 +401,7 @@ export class SessionService {
     if (invalidSibling) throw invalidSibling;
     if (parentId) this.checkParent(parentId);
     const origin = siblingOf && !parentId ? this.independentOrigin(siblingOf) : null;
-    const key = origin ? `root:${origin}` : parentId;
-    if (
-      origin &&
-      key &&
-      this.store.liveIndependentCount(origin) + this.startingCount(key) >= MAX_LIVE_CHILDREN
-    )
-      throw new RpcError(
-        `The original session tree can run at most ${MAX_LIVE_CHILDREN} independent sessions at a time. Wait for one to end.`,
-        'invalid',
-      );
+    const key = origin ? this.checkIndependentStart(origin) : parentId;
     if (params.projectId !== undefined && !this.store.project(params.projectId))
       throw new RpcError(`no project ${params.projectId}`, 'not_found');
     const folder = this.absoluteFolder(params.cwd, callerId);
@@ -602,6 +593,16 @@ export class SessionService {
 
   private startingCount(key: string): number {
     return this.pendingStarts.get(key) ?? 0;
+  }
+
+  private checkIndependentStart(origin: string): string {
+    const key = `root:${origin}`;
+    if (this.store.liveIndependentCount(origin) + this.startingCount(key) >= MAX_LIVE_CHILDREN)
+      throw new RpcError(
+        `The original session tree can run at most ${MAX_LIVE_CHILDREN} independent sessions at a time. Wait for one to end.`,
+        'invalid',
+      );
+    return key;
   }
 
   private independentOrigin(callerId: string): string {
@@ -1039,8 +1040,8 @@ export class SessionService {
   /**
    * Starts the agent again with its resume command, and reopens the shell tabs empty.
    * An agent terminal whose agent no longer runs is replaced. Throws for a session that
-   * is archived or being archived, and, when its agent must start again, for a session
-   * with a model that the configuration of its agent can no longer pass.
+   * is archived or being archived, or if restarting the agent would exceed the independent
+   * session limit or require a model the agent configuration can no longer pass.
    */
   async reopen(sessionId: string, interrupted?: string): Promise<Session> {
     if (this.archiving.has(sessionId))
@@ -1090,8 +1091,11 @@ export class SessionService {
         // The shell of an agent that exited stays open.
         this.host.kill(agentTerminal.id);
         await this.host.waitForExit(agentTerminal.id, TERMINAL_EXIT_MS);
-        this.store.deleteTerminal(agentTerminal.id);
       }
+      const current = this.get(sessionId);
+      if (current.state === 'ended' && current.independentOrigin)
+        this.checkIndependentStart(current.independentOrigin);
+      if (agentTerminal) this.store.deleteTerminal(agentTerminal.id);
       this.store.updateSession(sessionId, {
         outside: false,
         usesCodex: codex,

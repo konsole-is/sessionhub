@@ -6055,6 +6055,14 @@ describe('daemon over its socket', () => {
       const results = await Promise.allSettled([start(top.id), start(child.id)]);
       expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
       await expect(start(next)).rejects.toThrow(/10 independent/);
+      await daemon.sessions.stop(next);
+      const replacing = daemon.sessions.create({ cwd: repo }, 'agent', { siblingOf: top.id });
+      await expect(daemon.sessions.reopen(next)).rejects.toThrow(/10 independent/);
+      const replacement = await replacing;
+      await expect(daemon.sessions.reopen(next)).rejects.toThrow(/10 independent/);
+      expect(daemon.sessions.get(next).state).toBe('ended');
+      await daemon.sessions.stop(replacement.id);
+      await expect(daemon.sessions.reopen(next)).resolves.toMatchObject({ id: next });
       await daemon.sessions.archive(next, 'archive');
       await expect(start(top.id)).resolves.toBeTruthy();
     });
