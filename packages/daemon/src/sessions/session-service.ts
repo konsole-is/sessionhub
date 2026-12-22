@@ -259,7 +259,10 @@ export class SessionService {
   private readonly queues = new Map<string, Promise<unknown>>();
   private readonly archiving = new Map<string, Promise<void>>();
   private readonly closing = new Map<string, Promise<StopScan> | 'Stopped' | 'Ended'>();
-  private readonly remainingPrograms = new Map<string, Map<number, string>>();
+  private readonly remainingPrograms = new Map<
+    string,
+    { known: Map<number, string>; failed: boolean }
+  >();
   private readonly stops = new Set<Promise<unknown>>();
   /** The number of children of each session that are starting and not yet stored. */
   private readonly startingChildren = new Map<string, number>();
@@ -662,13 +665,16 @@ export class SessionService {
     let session = this.get(sessionId);
     if (eligible && !eligible(session)) return false;
     const terminals = this.store.terminalsOf(sessionId);
+    const programs = this.remainingPrograms.get(sessionId) ?? {
+      known: new Map<number, string>(),
+      failed: false,
+    };
+    this.remainingPrograms.set(sessionId, programs);
     const scanned = Promise.withResolvers<StopScan>();
     this.closing.set(sessionId, scanned.promise);
     try {
       const shells = terminals.map(({ id }) => this.host.pid(id)).filter((pid) => pid !== null);
-      const known = this.remainingPrograms.get(sessionId) ?? new Map<number, string>();
-      this.remainingPrograms.set(sessionId, known);
-      const stopPrograms = await trackSessionPrograms(sessionId, shells, known);
+      const stopPrograms = await trackSessionPrograms(sessionId, shells, programs.known);
       session = this.get(sessionId);
       if (eligible && !eligible(session)) {
         scanned.resolve('skipped');
@@ -681,15 +687,18 @@ export class SessionService {
         terminals.map((terminal) => this.host.waitForExit(terminal.id, TERMINAL_EXIT_MS)),
       );
       await stopPrograms();
-      this.remainingPrograms.delete(sessionId);
       if (terminals.some((terminal) => this.host.isAlive(terminal.id)))
         throw new RpcError(
           'A terminal is still running. Try stopping the session again.',
           'unavailable',
         );
+      this.remainingPrograms.delete(sessionId);
+    } catch (error) {
+      programs.failed = true;
+      scanned.resolve('failed');
+      throw error;
     } finally {
       this.closing.delete(sessionId);
-      scanned.resolve('failed');
     }
     if (session.state !== 'ended' && session.state !== 'archived') {
       this.store.updateSession(sessionId, {
@@ -711,6 +720,10 @@ export class SessionService {
 
   isStopping(sessionId: string): boolean {
     return this.stopReason(sessionId) !== undefined;
+  }
+
+  hasFailedStop(sessionId: string): boolean {
+    return this.remainingPrograms.get(sessionId)?.failed ?? false;
   }
 
   stopReason(sessionId: string): 'Stopped' | 'Ended' | undefined {

@@ -138,7 +138,7 @@ export interface ClaudeAdapterOptions {
   shutdown?: (
     sessionId: string,
     event: HookEventParams,
-  ) => 'Stopped' | 'Ended' | 'scanning' | undefined;
+  ) => 'Stopped' | 'Ended' | 'scanning' | 'failed' | undefined;
   /** SessionService.agentProcessRunning. */
   agentProcessRunning: (sessionId: string) => boolean;
   /** SessionService.agentShellPid. */

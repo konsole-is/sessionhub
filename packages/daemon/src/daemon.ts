@@ -314,8 +314,10 @@ export class Daemon {
       shutdown: (id, event) => {
         const reason = this.sessions.stopReason(id);
         if (reason) return reason;
+        if (event.event !== 'SessionEnd') return undefined;
+        if (this.sessions.hasFailedStop(id)) return 'failed';
         const scan = this.sessions.stopScan(id);
-        if (!scan || event.event !== 'SessionEnd') return undefined;
+        if (!scan) return undefined;
         void scan
           .then((result) => {
             if (result !== 'skipped' || this.stopping) return;

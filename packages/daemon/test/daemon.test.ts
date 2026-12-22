@@ -2565,7 +2565,7 @@ describe('daemon over its socket', () => {
   });
 
   it.skipIf(process.platform === 'win32')(
-    'retries a job whose parent exited during a failed stop',
+    'keeps a failed stop retryable after a late SessionEnd and a skipped Clear',
     async () => {
       const { session } = await startSession();
       const shell = await daemon.sessions.openShell(session.id);
@@ -2583,6 +2583,10 @@ describe('daemon over its socket', () => {
       });
       try {
         await expect(daemon.sessions.stop(session.id)).rejects.toThrow();
+        const lateEnd = () =>
+          client.request('hooks.event', hookEvent('SessionEnd', {}, { sessionEnv: session.id }));
+        await lateEnd();
+        expect(isAlive(pid)).toBe(true);
         expect(daemon.sessions.get(session.id).state).not.toBe('ended');
         signal.mockRestore();
         const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
@@ -2599,8 +2603,11 @@ describe('daemon over its socket', () => {
         } finally {
           scan.mockRestore();
         }
+        await lateEnd();
+        expect(daemon.sessions.get(session.id).state).not.toBe('ended');
         await daemon.sessions.stop(session.id);
         await expectStopped(pid);
+        expect(daemon.sessions.get(session.id).state).toBe('ended');
       } finally {
         signal.mockRestore();
       }
@@ -4849,6 +4856,8 @@ describe('daemon over its socket', () => {
     try {
       await expect(daemon.sessions.stop(session.id)).rejects.toThrow('scan failed');
       expect(daemon.sessions.get(session.id).state).not.toBe('ended');
+      await client.request('hooks.event', hookEvent('SessionEnd', { session_id: 'claude-1' }, env));
+      expect(daemon.sessions.get(session.id).state).not.toBe('ended');
       expect(daemon.host.isAlive(terminal.id)).toBe(true);
       expect(daemon.host.isAlive(shell.id)).toBe(true);
       await daemon.sessions.stop(session.id);
@@ -4925,6 +4934,11 @@ describe('daemon over its socket', () => {
         if (action === 'clear') {
           expect(await daemon.sessions.clearDone([session.id])).toBe(0);
           expect(daemon.sessions.agentShellPid(session.id)).not.toBeNull();
+          await client.request(
+            'hooks.event',
+            hookEvent('SessionEnd', {}, { sessionEnv: session.id }),
+          );
+          expect(daemon.sessions.get(session.id).state).toBe('ended');
         } else {
           await daemon.sessions.stop(session.id);
           expect(daemon.sessions.get(session.id).state).toBe('ended');
