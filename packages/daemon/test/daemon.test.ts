@@ -5529,6 +5529,44 @@ describe('daemon over its socket', () => {
     expect(daemon.store.liveIndependentCount('original')).toBe(10);
   });
 
+  it('keeps a queued PR link from an ended independent session at capacity', () => {
+    const url = 'https://github.com/acme/app/pull/7';
+    const done = { delivered: [], leftOut: [], summary: 'Complete', at: 30, clearedAt: null };
+    daemon.store.insertSession(
+      sessionRecord({
+        id: 'previous',
+        state: 'ended',
+        endedAt: 40,
+        agentSessionId: 'original',
+        independentOrigin: 'tree',
+        done,
+      }),
+    );
+    for (let i = 0; i < 10; i++)
+      daemon.store.insertSession(sessionRecord({ id: `other-${i}`, independentOrigin: 'tree' }));
+    const result = (id: string) =>
+      daemon.claude.handle(
+        hookEvent(
+          'PostToolUse',
+          {
+            session_id: id,
+            tool_name: 'Bash',
+            tool_input: { command: 'gh pr create --fill' },
+            tool_response: { stdout: url },
+          },
+          { sessionEnv: 'previous', at: 20 },
+        ),
+        true,
+        true,
+      );
+    result('unrelated');
+    expect(daemon.store.artifactsOf(['previous'])).toEqual([]);
+    result('original');
+    expect(daemon.store.artifactsOf(['previous'])).toMatchObject([{ kind: 'pr', url }]);
+    expect(daemon.sessions.get('previous')).toMatchObject({ state: 'ended', endedAt: 40, done });
+    expect(daemon.store.liveIndependentCount('tree')).toBe(10);
+  });
+
   it('releases the independent session slot when terminal startup fails on create or reopen', async () => {
     const origin = await daemon.sessions.create({ cwd: repo });
     const spawn = vi.spyOn(daemon.host, 'spawn').mockImplementationOnce(() => {

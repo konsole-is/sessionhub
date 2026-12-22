@@ -434,6 +434,12 @@ export class ClaudeAdapter {
     if (!accepted) return null;
     if (session.state === 'ended' && session.independentOrigin) {
       if (!this.hasIndependentSlot?.(session.independentOrigin)) {
+        if (event.event === 'PostToolUse') {
+          this.collectArtifacts(session, payload, event.at);
+          this.notifier.changed('sessions', session.id);
+          overviewChanged(this.notifier, this.store, session.id);
+          return this.store.getSession(session.id);
+        }
         const own = hookClaude(event);
         if (
           !spooled &&
