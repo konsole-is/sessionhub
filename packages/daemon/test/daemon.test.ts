@@ -7162,6 +7162,62 @@ describe('daemon over its socket', () => {
       expect(daemon.sessions.terminals(sibling.id).some((t) => t.alive)).toBe(true);
     });
 
+    it('cancels a sibling launch when the existing checkout changes owner during shell startup', async () => {
+      await restartDaemon(() => {}, { processFolders: async () => [] });
+      const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+      const checkout = linkedWorktree();
+      const marker = join(repo, '.git/worktrees/repo-wt', MARKER_FILE);
+      const writes = vi.spyOn(daemon.host, 'write');
+      changeDuringShellStart(() => writeFileSync(marker, caller.id));
+      await expect(
+        daemon.sessions.create({ cwd: checkout }, 'agent', { siblingOf: caller.id }),
+      ).rejects.toThrow(/cancelled/i);
+      expect(writes).not.toHaveBeenCalled();
+      expect(readFileSync(marker, 'utf8')).toBe(caller.id);
+      const sibling = daemon.store.listSessions().find((s) => s.id !== caller.id)!;
+      expect(sibling.state).toBe('archived');
+      expect(daemon.sessions.terminals(sibling.id).some((t) => t.alive)).toBe(false);
+      await expect(
+        daemon.mcp.call({ sessionEnv: caller.id, parentPid: 0 }, 'declare_workspace', {
+          path: checkout,
+        }),
+      ).resolves.toContain(checkout);
+    });
+
+    it.each(['snapshot', 'shell', 'existing checkout shell'])(
+      'rejects a workspace declaration during sibling launch (%s)',
+      async (stage) => {
+        const { release, reading } = await holdMainCheckoutReads(async () => []);
+        const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+        const existing = stage === 'existing checkout shell' ? linkedWorktree() : null;
+        const declare = (path: string) =>
+          daemon.mcp.call({ sessionEnv: caller.id, parentPid: 0 }, 'declare_workspace', { path });
+        let attempt: PromiseSettledResult<unknown> | undefined;
+        const tryDeclare = async () => {
+          [attempt] = await Promise.allSettled([declare(linkedCheckout())]);
+        };
+        if (stage !== 'snapshot') {
+          release();
+          vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(tryDeclare);
+        }
+        const start = daemon.sessions.create({ cwd: existing ?? repo }, 'agent', {
+          siblingOf: caller.id,
+        });
+        if (stage === 'snapshot') {
+          await reading;
+          try {
+            await tryDeclare();
+          } finally {
+            release();
+          }
+        }
+        const sibling = await start;
+        expect(attempt).toMatchObject({ status: 'rejected', reason: { code: 'worktree_in_use' } });
+        expect(daemon.sessions.get(caller.id).workspaces).not.toContain(sibling.cwd);
+        await expect(declare(sibling.cwd)).resolves.toContain(sibling.cwd);
+      },
+    );
+
     it.each(['moved', 'replaced', 'subfolder replaced'])(
       'cancels a sibling launch in an existing linked worktree during shell startup (%s)',
       async (change) => {

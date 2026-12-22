@@ -233,6 +233,11 @@ export interface SendOptions {
   canSubmit?: () => boolean;
 }
 
+interface StartingSibling {
+  worktrees: string[];
+  unchanged: () => boolean;
+}
+
 /** How long sendToAgent waits after the text before it presses Enter, and after the Enter. */
 export const SUBMIT_DELAY_MS = 300;
 
@@ -290,7 +295,7 @@ export class SessionService {
   private readonly placings = new Set<Promise<unknown>>();
   /** Reopening a session waits for its first launch, including worktree placement. */
   private readonly starts = new Map<string, Promise<void>>();
-  private readonly startingSiblings = new Map<string, () => boolean>();
+  private readonly startingSiblings = new Map<string, StartingSibling>();
   /** The last admission to each linked worktree, by its real path. */
   private readonly admissions = new Map<string, Promise<unknown>>();
   private readonly creatingWorktrees = new Map<string, string>();
@@ -434,7 +439,7 @@ export class SessionService {
     if (params.projectId !== undefined && !this.store.project(params.projectId))
       throw new RpcError(`no project ${params.projectId}`, 'not_found');
     const folder = this.absoluteFolder(params.cwd, callerId);
-    this.rejectCreatingWorktree(folder);
+    this.rejectReservedWorktree(folder);
     if (internal.untrustedCode || this.inUntrustedCode(folder))
       this.requireIsolatedLaunch(
         agent,
@@ -463,8 +468,8 @@ export class SessionService {
         let claim: (() => boolean) | undefined;
         const checks = placed.checkout ? [placed.checkout.unchanged] : [];
         const unchanged = () => checks.every((check) => check());
+        const worktrees = linked ? [linked] : [];
         try {
-          const worktrees = linked ? [linked] : [];
           if (siblingOf && repo) {
             if (placed.createdWorktree) worktrees.push(placed.createdWorktree.path);
             const destination = placed.createdWorktree?.path ?? linked ?? repo.main;
@@ -519,8 +524,10 @@ export class SessionService {
               );
             if (siblingOf)
               this.checkSiblingWorktree(path, marked, processes, parentId ? null : siblingOf);
-            if (path === linked && holders.length === 0 && marker)
+            if (path === linked && holders.length === 0 && marker) {
               claim = () => marker.replace(marked, id);
+              if (siblingOf) checks.push(() => marker.read() === id);
+            }
           }
           if (siblingOf && claim && !claim())
             throw new RpcError(
@@ -553,7 +560,7 @@ export class SessionService {
           origin,
           placed,
         );
-        if (siblingOf) this.startingSiblings.set(id, unchanged);
+        if (siblingOf) this.startingSiblings.set(id, { worktrees, unchanged });
         if (params.projectId !== undefined) this.projects?.addSession(params.projectId, id);
         releasePlace();
         const firstSnapshot = placed.createdWorktree ? this.seeMainCheckout?.(inserted) : undefined;
@@ -580,7 +587,7 @@ export class SessionService {
         }
       }
       const now = this.get(record.id);
-      const unchanged = this.startingSiblings.get(record.id);
+      const unchanged = this.startingSiblings.get(record.id)?.unchanged;
       // Archiving a parent with "keep" leaves even an unlaunched sibling in starting.
       const mayStart = () =>
         this.mayLaunch(record.id) &&
@@ -866,12 +873,13 @@ export class SessionService {
 
   private async cleanArchivedSessions(
     archived: string[],
-    starting: Map<string, () => boolean>,
+    starting: Map<string, StartingSibling>,
   ): Promise<void> {
-    for (const id of archived) if (starting.get(id)?.() !== false) this.removeCiLogs(id);
+    for (const id of archived) if (starting.get(id)?.unchanged() !== false) this.removeCiLogs(id);
     for (const id of archived) await this.unpinReview(id);
     // After every session of the archive stopped, none of them works in a worktree any more.
-    for (const id of archived) await this.removeCreatedWorktree(id, archived, starting.get(id));
+    for (const id of archived)
+      await this.removeCreatedWorktree(id, archived, starting.get(id)?.unchanged);
   }
 
   /** Writes, in the activity of each live session that a session of `parents` started, that its parent was archived. */
@@ -949,7 +957,7 @@ export class SessionService {
   /**
    * Runs `work` with the real path of the folder at `path`, once no worktree cleanup holds
    * the folder. A cleanup that starts while `work` runs keeps the worktree of the folder.
-   * Throws if the folder is missing or belongs to a worktree still being created.
+   * Throws if the folder is missing or a launch still reserves its worktree.
    */
   async withFolderInUse<T>(path: string, work: (real: string) => T | Promise<T>): Promise<T> {
     const held = realPathOrSame(path);
@@ -960,7 +968,7 @@ export class SessionService {
     if (!existsSync(path) || !statSync(path).isDirectory())
       throw new RpcError(`${path} is not a folder`, 'invalid');
     const real = realPath(path);
-    this.rejectCreatingWorktree(real);
+    this.rejectReservedWorktree(real);
     this.reserved.set(real, (this.reserved.get(real) ?? 0) + 1);
     try {
       return await work(real);
@@ -2168,10 +2176,14 @@ export class SessionService {
     };
   }
 
-  private rejectCreatingWorktree(folder: string): void {
+  private rejectReservedWorktree(folder: string): void {
     for (const path of this.creatingWorktrees.values()) {
       if (isWithin(realPathOrSame(path), folder))
         throw new RpcError(`Another session is creating a worktree at ${path}`, 'worktree_in_use');
+    }
+    for (const { worktrees } of this.startingSiblings.values()) {
+      const path = worktrees.find((root) => isWithin(root, folder));
+      if (path) throw new RpcError(`Another session is starting in ${path}`, 'worktree_in_use');
     }
   }
 
