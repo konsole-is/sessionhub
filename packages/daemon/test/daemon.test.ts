@@ -44,7 +44,7 @@ import { windowsProcesses } from '@sessionhub/protocol/windows';
 import { slashed, windowsLacks } from '../../../test/platform.ts';
 import { gitTestEnv } from '../src/worktrees/test-repo.ts';
 import { FakeCodeHost, prRead } from './fake-code-host.ts';
-import { writeProgram } from './fake-program.ts';
+import { withFirstOnPath, writeProgram } from './fake-program.ts';
 import { fakeAgent, fakeAgentCommand, fakeCodex, oneLine, sessionRecord } from './helpers.ts';
 import { fakeClaude, waitFor, waitForAgentArgs } from './review-daemon.ts';
 import { SUBMIT_DELAY_MS } from '../src/sessions/session-service.ts';
@@ -8950,6 +8950,76 @@ PROMPT_COMMAND='unset SESSIONHUB_LAUNCH_CWD; if [[ $loaded == yes && -f project.
         }
       },
     );
+
+    it('stops Git during registration cleanup at the shutdown deadline and retries on restart', async () => {
+      await turnOn();
+      const bin = join(home, 'slow-git');
+      mkdirSync(bin);
+      const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+      const ready = join(home, 'adding');
+      const cleaning = join(home, 'cleaning');
+      const release = join(home, 'release');
+      writeProgram(
+        bin,
+        'git',
+        `for arg; do
+          case "$arg" in
+            add) '${real}' "$@" || exit 1; touch '${slashed(ready)}'; sleep 20; exit 0 ;;
+            reflog) touch '${slashed(cleaning)}'
+              while [ ! -f '${slashed(release)}' ]; do sleep 0.1; done ;;
+          esac
+        done
+        exec '${real}' "$@"`,
+      );
+      await withFirstOnPath(bin, async () => {
+        let settled = false;
+        const start = daemon.sessions.create({ cwd: repo }).catch(() => (settled = true));
+        try {
+          await waitFor(() => existsSync(ready));
+          daemon.sessions.beginStop();
+          await waitFor(() => existsSync(cleaning));
+          await daemon.sessions.settleStarts(1);
+          await daemon.stop();
+          await waitFor(() => settled, 2000);
+        } finally {
+          writeFileSync(release, '');
+          await start;
+        }
+      });
+      const worktrees = () =>
+        execFileSync('git', ['worktree', 'list', '--porcelain'], { cwd: repo, encoding: 'utf8' });
+      expect(worktrees()).toContain('locked sessionhub registration');
+      await startDaemon();
+      await waitFor(() => daemon.store.value('pendingWorktrees') === null);
+      expect(worktrees()).not.toContain('locked');
+    });
+
+    it('preserves the launch error when archive cleanup finishes after SQLite closes', async () => {
+      const entered = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      await restartDaemon(undefined, {
+        processFolders: async () => {
+          entered.resolve();
+          await release.promise;
+          return [];
+        },
+      });
+      await turnOn();
+      const start = daemon.sessions.create({ cwd: repo }, 'owner', {
+        beforeLaunch: async () => {
+          throw new Error('setup failed');
+        },
+      });
+      try {
+        await entered.promise;
+        daemon.sessions.beginStop();
+        await daemon.sessions.settleStarts(1);
+        await daemon.stop();
+      } finally {
+        release.resolve();
+      }
+      await expect(start).rejects.toThrow('setup failed');
+    });
 
     it.each(['branch', 'add', 'read-tree'])(
       'cleans up a start when the daemon stops during the %s step',

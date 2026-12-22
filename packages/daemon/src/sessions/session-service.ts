@@ -33,7 +33,13 @@ import { PROJECT_LAUNCH_RULE } from '../agents/project-skill.ts';
 import { checkedModel, modelArgs, modelTemplate } from '../agents/model-args.ts';
 import { removeAllCiLogs } from '../review/ci-logs.ts';
 import { expandHome, fillTemplate, literalFolder } from '../config.ts';
-import { gitEntryAbove, isSeparateMainCheckout, repository, unpinCommits } from '../git/git.ts';
+import {
+  gitEntryAbove,
+  isSeparateMainCheckout,
+  repository,
+  unpinCommits,
+  withGitSignal,
+} from '../git/git.ts';
 import { reviewRefs } from '../review-sessions/pinned-diff.ts';
 import {
   changesChanged,
@@ -352,7 +358,6 @@ export class SessionService {
   private readonly admissions = new Map<string, Promise<unknown>>();
   private readonly creatingWorktrees = new Map<string, string>();
   private readonly registrations = new Map<string, WorktreeRegistration>();
-  private startsClosed = false;
   /**
    * The session worktrees that an archive checks and removes now, by real path, each with
    * the end of that work. A new session in one of them waits for that end.
@@ -369,6 +374,11 @@ export class SessionService {
   private projects: ProjectService | null = null;
   /** Aborts at beginStop, to stop the creation of session worktrees. */
   private readonly stopSignal = new AbortController();
+  private readonly startDeadline = new AbortController();
+
+  private get startsClosed(): boolean {
+    return this.startDeadline.signal.aborted;
+  }
 
   constructor(options: SessionServiceOptions) {
     this.recordPermissionAnswer =
@@ -450,10 +460,20 @@ export class SessionService {
    * Starts a session. `titleBy` says who chose `params.title`: the owner, unless an agent
    * started the session. Without a title, the session has the name of its folder.
    */
-  async create(
+  create(
     params: CreateSessionParams,
     titleBy: 'owner' | 'agent' = 'owner',
     internal: InternalCreateOptions = {},
+  ): Promise<Session> {
+    return withGitSignal(this.startDeadline.signal, () =>
+      this.createNow(params, titleBy, internal),
+    );
+  }
+
+  private async createNow(
+    params: CreateSessionParams,
+    titleBy: 'owner' | 'agent',
+    internal: InternalCreateOptions,
   ): Promise<Session> {
     rejectControlCharacters(params.cwd, 'folder');
     const title = params.title?.trim();
@@ -483,8 +503,10 @@ export class SessionService {
       let wait = this.cleanupOf(params.cwd, callerId);
       wait;
       wait = this.cleanupOf(params.cwd, callerId)
-    )
+    ) {
       await wait;
+      this.startDeadline.signal.throwIfAborted();
+    }
     const invalidSibling = siblingOf && this.siblingRefusal(siblingOf, params);
     if (invalidSibling) throw invalidSibling;
     if (parentId) this.checkParent(parentId);
@@ -521,6 +543,7 @@ export class SessionService {
       const linked = repo?.worktree ? realPath(repo.worktree) : null;
       // A sibling reserves the checkout at insertion and transfers the marker at launch.
       return this.inAdmission(linked, async () => {
+        this.startDeadline.signal.throwIfAborted();
         if (parentId) this.requireUnarchivedParent(parentId);
         const placed = await this.placeSession(id, folder, repo, agent, params, internal);
         let claim: StartingSibling['claim'];
@@ -665,19 +688,21 @@ export class SessionService {
       unchanged,
     }: Awaited<typeof placing>): Promise<Session> => {
       await firstSnapshot;
-      if (this.startsClosed) throw new RpcError('Launch cancelled by shutdown.', 'unavailable');
+      this.startDeadline.signal.throwIfAborted();
       const { beforeLaunch } = internal;
       if (beforeLaunch) {
         try {
           await this.inTurn(record.id, async () => {
+            this.startDeadline.signal.throwIfAborted();
             if (this.archiving.has(record.id) || this.get(record.id).state === 'archived') return;
             await beforeLaunch(this.get(record.id));
           });
         } catch (error) {
-          await this.archive(record.id, 'archive');
+          if (!this.startsClosed) await this.archive(record.id, 'archive');
           throw error;
         }
       }
+      this.startDeadline.signal.throwIfAborted();
       const now = this.get(record.id);
       const sibling = this.startingSiblings.get(record.id);
       const projectId = params.projectId ?? null;
@@ -981,11 +1006,13 @@ export class SessionService {
       await Promise.all(
         ids.map((id) =>
           this.inTurn(id, async () => {
+            if (this.startsClosed) return;
             const before = this.get(id).state;
             if (running === 'keep' && id !== sessionId && before !== 'ended') return;
             if (!this.archiving.has(id)) marked.push(id);
             this.archiving.add(id);
             await this.stopNow(id);
+            if (this.startsClosed) return;
             this.store.updateSession(id, { state: 'archived', needsReopen: false });
             if (this.projects) projectAnswers.push(this.projects.sessionArchived(id));
             this.forgetMainCheckout?.(id);
@@ -998,8 +1025,10 @@ export class SessionService {
     } finally {
       for (const id of marked) this.archiving.delete(id);
     }
-    if (running === 'keep') this.tellKeptSessions(parents);
-    this.notifier.changed('sessions');
+    if (!this.startsClosed) {
+      if (running === 'keep') this.tellKeptSessions(parents);
+      this.notifier.changed('sessions');
+    }
     await Promise.all(projectAnswers);
     await this.cleanArchivedSessions(archived, starting);
   }
@@ -1008,8 +1037,12 @@ export class SessionService {
     archived: string[],
     starting: Map<string, StartingSibling>,
   ): Promise<void> {
+    if (this.startsClosed) return;
     for (const id of archived) if (!this.store.value(pendingLaunchKey(id))) this.removeCiLogs(id);
-    for (const id of archived) await this.unpinReview(id);
+    for (const id of archived) {
+      if (this.startsClosed) return;
+      await this.unpinReview(id);
+    }
     // After every session of the archive stopped, none of them works in a worktree any more.
     for (const id of archived) await this.removeCreatedWorktree(id, archived, starting.get(id));
   }
@@ -1133,6 +1166,7 @@ export class SessionService {
     sibling?: StartingSibling,
   ): Promise<void> {
     if (
+      this.startsClosed ||
       sibling?.createdWorktree?.untrustedCode ||
       (!sibling && this.store.value(pendingLaunchKey(sessionId)))
     )
@@ -1190,7 +1224,9 @@ export class SessionService {
     const reservedBefore = reserved();
     // After the removal, no folder of the session leads to its other marked worktrees.
     await this.claimWorktrees(this.get(sessionId));
+    if (this.startsClosed) return;
     const folders = await this.foldersAfterStop(folder);
+    if (this.startsClosed) return;
     const sessionUses = this.store
       .listSessions()
       .some(
@@ -1208,6 +1244,7 @@ export class SessionService {
       sessionUses || reservedUses || processUses || folders === null,
       cancelled,
     );
+    if (this.startsClosed) return;
     const what = `worktree ${created.path} and its branch ${created.branch}`;
     const removed = result === 'removed' || result === 'branch-kept';
     if (removed && created.untrustedCode) {
@@ -1538,7 +1575,7 @@ export class SessionService {
     const limit = new Promise<void>((resolve) => (timer = setTimeout(resolve, limitMs)));
     await Promise.race([Promise.allSettled([...this.placings]), limit]);
     clearTimeout(timer);
-    this.startsClosed = true;
+    this.startDeadline.abort(new RpcError('Launch cancelled by shutdown.', 'unavailable'));
   }
 
   private saveRegistrations(omit?: string): void {
@@ -1559,7 +1596,8 @@ export class SessionService {
       await recoverRegistration(registration, (folder) => this.canRollBack(folder, sessionId));
       this.forgetRegistration(sessionId);
     } catch (error) {
-      process.stderr.write(`Cannot recover worktree ${path}: ${String(error)}\n`);
+      if (!this.startsClosed)
+        process.stderr.write(`Cannot recover worktree ${path}: ${String(error)}\n`);
     }
   }
 
@@ -1571,7 +1609,9 @@ export class SessionService {
       const { sessionId, path } = registration;
       this.registrations.set(sessionId, registration);
       this.creatingWorktrees.set(sessionId, path);
-      const recovery = this.reconcileRegistration(registration).finally(() => {
+      const recovery = withGitSignal(this.startDeadline.signal, () =>
+        this.reconcileRegistration(registration),
+      ).finally(() => {
         this.creatingWorktrees.delete(sessionId);
         this.cleaning.delete(path);
         this.placings.delete(recovery);
@@ -2799,7 +2839,7 @@ export class SessionService {
     let launched: boolean;
     try {
       launched = await this.launchInShell(record, launch, extraEnv, mayStart, trust);
-      if (this.startsClosed) throw new RpcError('Launch cancelled by shutdown.', 'unavailable');
+      this.startDeadline.signal.throwIfAborted();
       if (
         !launched &&
         !this.stopping &&
