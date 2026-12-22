@@ -471,7 +471,7 @@ export class SessionService {
       if (beforeLaunch) {
         try {
           await this.inTurn(record.id, async () => {
-            if (this.archiving.has(record.id) || this.get(record.id).state === 'archived') return;
+            if (this.get(record.id).state === 'archived') return;
             await beforeLaunch(this.get(record.id));
           });
         } catch (error) {
