@@ -41,7 +41,7 @@ export interface SessionWorktreeOptions {
   startAt?: string;
   /**
    * Stops the creation when it aborts: the git command that runs is killed, and the
-   * creation removes what it made and throws `worktree_failed`.
+   * creation attempts cleanup and throws `worktree_failed`.
    */
   signal?: AbortSignal;
   /** The worktree holds code that the owner does not trust, so no agent trusts it. */
@@ -83,7 +83,7 @@ const SHORT_FILE_BYTES = 4096;
  * main checkout, or from `options.startAt` when it is set. The id is the session's short id, made longer until the folder and the
  * branch are free. Writes the session marker, copies the ignored files that
  * `settings.copyFiles` and the agent's preparer name, and leaves trust to the caller.
- * On failure, removes what it created unless `canRollBack` refuses, then throws `worktree_failed`.
+ * On failure, attempts cleanup and throws `worktree_failed`. Git can refuse removal.
  */
 export async function createSessionWorktree(
   options: SessionWorktreeOptions,
@@ -197,7 +197,7 @@ async function linkedGitFolder(folder: string): Promise<string | null> {
 }
 
 /**
- * Adds the worktree and branch. On failure, removes them unless `canRollBack` refuses.
+ * Adds the worktree and branch. On failure, attempts to remove the partial checkout.
  */
 async function addWorktree(
   mainCheckout: string,
@@ -340,10 +340,9 @@ function sameSubfolder(startFolder: string, mainCheckout: string, worktree: stri
 }
 
 /**
- * Removes the new worktree or its partial checkout unless `canRollBack` refuses.
- * Call only before the session runs. If Git fails, preserves linked worktrees of other
- * repositories and folders that `made.folderExisted` marks as pre-existing and that
- * have no linked worktree. Never throws.
+ * Call only before the session runs. Keeps a completed checkout and its branch if Git
+ * refuses removal. Only a failed addition passes `folderExisted`. A false value allows
+ * removal of its partial checkout after verifying ownership. Never throws.
  */
 export async function rollBackSessionWorktree(
   mainCheckout: string,
@@ -360,7 +359,7 @@ export async function rollBackSessionWorktree(
   const env = await withoutRepoFilters(hasGitFile ? made.path : mainCheckout).catch(() => null);
   if (canRollBack && !(await canRollBack(made.path).catch(() => false))) return;
   if (!env || (await tryGit(mainCheckout, ['worktree', 'remove', made.path], env)) === null) {
-    // The copied files are ignored, so git keeps a worktree only when it is broken.
+    if (made.folderExisted !== false) return;
     const common = await tryGit(mainCheckout, [
       'rev-parse',
       '--path-format=absolute',

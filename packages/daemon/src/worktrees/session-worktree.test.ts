@@ -681,6 +681,17 @@ describe('sessionMarker', () => {
 });
 
 describe('rollBackSessionWorktree', () => {
+  it('keeps edits and the branch when Git refuses to remove a completed checkout', async () => {
+    const repo = testRepo();
+    const { created } = await create(repo);
+    const file = join(created.path, 'base.txt');
+    writeFileSync(file, 'work in progress\n');
+    await rollBackSessionWorktree(repo.dir, created, async () => true);
+    expect(readFileSync(file, 'utf8')).toBe('work in progress\n');
+    expect(repo.git(created.path, 'branch', '--show-current')).toBe(created.branch);
+    expect(repo.git(repo.dir, 'rev-parse', created.branch)).toBe(created.baseCommit);
+  });
+
   it('keeps a folder that is a worktree of another repository', async () => {
     const one = testRepo('one');
     const two = testRepo('two');
