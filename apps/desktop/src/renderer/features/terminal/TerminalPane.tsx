@@ -6,7 +6,7 @@ import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'reac
 import { bridge, request } from '../../api/bridge.ts';
 import { afterDialogs, dialogOrInboxOpen } from '../../components/Dialog.tsx';
 import type { Zone } from '../../keys/focus-map.ts';
-import { useFocusZone } from '../../keys/FocusZones.tsx';
+import { useFocusZone, useZones } from '../../keys/FocusZones.tsx';
 import { platform } from '../../platform.ts';
 import { isTextField } from '../../shortcuts.ts';
 import { token } from '../../styles/tokens.ts';
@@ -176,6 +176,7 @@ export function TerminalPane({
   const host = useRef<HTMLDivElement>(null);
   const pane = useRef<HTMLDivElement>(null);
   const terminal = useRef<Terminal | null>(null);
+  const zones = useZones();
   // xterm.js keeps its own focus state, so the zone focuses the terminal through its API.
   useFocusZone(zone ?? null, pane, () => terminal.current?.focus());
   const jump = useRef<AbortController | null>(null);
@@ -423,7 +424,8 @@ export function TerminalPane({
         });
       } else if (
         !isTextField(active) &&
-        !active?.matches('[data-session-id]:not([aria-current])')
+        (zones?.zoneOf(active)?.kind !== 'sessions' ||
+          active?.getAttribute('aria-current') === 'true')
       ) {
         term.focus();
       }
@@ -446,7 +448,7 @@ export function TerminalPane({
       terminal.current = null;
       term.dispose();
     };
-  }, [terminalId, fontSize, scrollback, connectionEpoch, alignBottom]);
+  }, [terminalId, fontSize, scrollback, connectionEpoch, alignBottom, zones]);
 
   return (
     <div ref={pane} className={styles.pane}>

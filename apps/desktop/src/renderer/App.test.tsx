@@ -4235,6 +4235,26 @@ describe('App: starting a session', () => {
     expect(await screen.findByRole('heading', { name: 'Add retries' })).toBeVisible();
   });
 
+  it('keeps focus on a pending launch when a second session opens', async () => {
+    let first = true;
+    const { refresh } = startSetup(async () => {
+      if (!first) return session({ id: 's9', title: 'widgets-api' });
+      first = false;
+      return new Promise<Session>(() => {});
+    });
+    await screen.findByRole('heading', { name: 'Add retries' });
+    await launch();
+    await launch();
+    await refresh();
+    await screen.findByText('Session ready');
+    const sidebar = within(screen.getByRole('navigation', { name: 'Sessions' }));
+    const pending = sidebar.getByRole('button', { name: /widgets-api.*Starting/ });
+    act(() => pending.focus());
+    await screen.findByRole('tab', { name: 'Terminal' }, { timeout: 2000 });
+    await agentTextarea();
+    expect(pending).toHaveFocus();
+  });
+
   it('focuses the terminal after closing a launcher opened during the finale', async () => {
     const { refresh, request } = startSetup(async () =>
       session({ id: 's9', title: 'widgets-api' }),
