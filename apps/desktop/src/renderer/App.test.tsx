@@ -4306,6 +4306,8 @@ describe('App side column of the terminal', () => {
     const messages = () =>
       within(screen.getByRole('region', { name: 'Activity' })).getByRole('list');
     await screen.findByText('Retry this');
+    await user.keyboard('{Control>}p{/Control}');
+    expect(messages()).toHaveFocus();
     messages().scrollTop = 90;
     await user.click(screen.getByRole('tab', { name: /Worktrees/ }));
     press({ code: 'Backspace', key: 'Backspace', shiftKey: true });

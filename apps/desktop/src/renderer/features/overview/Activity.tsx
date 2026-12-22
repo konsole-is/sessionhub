@@ -102,7 +102,11 @@ export function Activity({
               : 'What the session does appears here.'}
           </p>
         ) : (
-          <ol className={styles.activity} data-list-scroller>
+          <ol
+            className={styles.activity}
+            data-list-scroller
+            tabIndex={jump && shown.some(isMine) ? undefined : 0}
+          >
             {shown.map((entry) => {
               const mine = isMine(entry);
               const at = jump?.entryId === entry.id;
