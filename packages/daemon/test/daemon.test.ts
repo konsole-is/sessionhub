@@ -2583,6 +2583,7 @@ describe('daemon over its socket', () => {
         bin,
         'claude',
         `read -r init
+        test -z "$CLAUDECODE" || exit 1
         case "$*" in *--dangerously-skip-permissions*) exit 1 ;; esac
         echo '{"type":"control_response","response":{"request_id":"models","response":{"models":[{"value":"work","displayName":"Work"}]}}}'`,
       );
@@ -2631,7 +2632,7 @@ describe('daemon over its socket', () => {
       await setConfig({
         agents: {
           claude: { command: 'CLAUDE_CONFIG_DIR=~/work-claude claude', resume: null },
-          codex: { command: 'CODEX_HOME=~/work-codex codex', resume: null },
+          codex: { command: 'CODEX_HOME=~/work-codex codex --no-daemon', resume: null },
         },
       });
       expect(await client.request('agents.models', { agent: 'claude' })).toEqual([

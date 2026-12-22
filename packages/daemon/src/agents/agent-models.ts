@@ -13,6 +13,7 @@ import {
 import { literalFolder } from '../config.ts';
 import { commandFor } from '../processes/command.ts';
 import { spawnTree, stopTree } from '../processes/stop-tree.ts';
+import { childEnv } from '../sessions/child-process.ts';
 
 const claudeArgs = [
   '--safe-mode',
@@ -50,6 +51,7 @@ const localFlags = new Set([
   '--dangerously-skip-permissions',
   '--dangerously-bypass-approvals-and-sandbox',
   '--no-alt-screen',
+  '--no-daemon',
   '--verbose',
 ]);
 
@@ -91,7 +93,7 @@ export async function listAgentModels(
   const start = commandFor(executable, args, { cwd, env });
   const child = spawnTree(start.command, start.args, {
     cwd,
-    env,
+    env: childEnv(env),
     stdio: ['pipe', 'pipe', 'ignore'],
     ...start.options,
   });
