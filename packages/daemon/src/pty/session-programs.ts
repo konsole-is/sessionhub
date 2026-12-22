@@ -14,15 +14,22 @@ const GRACE_MS = 500;
 const STOP_MS = 2000;
 
 let lastScan = Promise.resolve();
-let queuedScan: ReturnType<typeof readProcesses> | undefined;
+let queuedScan: ReturnType<typeof scan> | undefined;
 
-function unixProcesses() {
+async function scan() {
+  const rows = process.platform === 'win32' ? windowsProgramsAtStop() : await readProcesses();
+  if (!rows.some((row) => row.pid === process.pid))
+    throw new RpcError('Could not list processes.', 'unavailable');
+  return { rows, markers: new Map<number, string | undefined>() };
+}
+
+function nextScan() {
   // A bulk archive can exhaust file descriptors with one ps per session. Only share a
   // scan that has not started yet, so it includes programs launched before the request.
   if (!queuedScan) {
     queuedScan = lastScan.then(() => {
       queuedScan = undefined;
-      return readProcesses();
+      return scan();
     });
     lastScan = queuedScan.then(
       () => {},
@@ -50,9 +57,7 @@ function owner(pid: number): string | undefined {
 
 async function programs(variable: string, known: Map<number, string>, shells: number[] = []) {
   const windows = process.platform === 'win32';
-  const rows = windows ? windowsProgramsAtStop() : await unixProcesses();
-  if (!rows.some((row) => row.pid === process.pid))
-    throw new RpcError('Could not list processes.', 'unavailable');
+  const { rows, markers } = await nextScan();
 
   const own = new Map<number, string>();
   const unmarked: { pid: number; ppid: number; started: string }[] = [];
@@ -66,7 +71,8 @@ async function programs(variable: string, known: Map<number, string>, shells: nu
       pid === process.pid
     )
       continue;
-    const marker = owner(pid);
+    if (!markers.has(pid)) markers.set(pid, owner(pid));
+    const marker = markers.get(pid);
     if (marker && marker !== variable) continue;
     if (
       marker === variable ||
@@ -114,7 +120,7 @@ export async function trackSessionPrograms(
       const starts =
         process.platform === 'win32'
           ? null
-          : new Map((await unixProcesses()).map((row) => [row.pid, row.started]));
+          : new Map((await nextScan()).rows.map((row) => [row.pid, row.started]));
       const now = performance.now();
       start ??= now;
       if (forced && now - start >= STOP_MS) break;

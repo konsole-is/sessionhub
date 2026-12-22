@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { windowsProgramsAtStop } from '@sessionhub/protocol/windows';
+import { macProcessVariable } from '@sessionhub/protocol/node';
 import * as processList from './background-commands.ts';
 import { trackSessionPrograms } from './session-programs.ts';
 
@@ -31,7 +32,7 @@ vi.mock('node:child_process', async (original) => ({
 }));
 
 vi.mock('@sessionhub/protocol/node', () => ({
-  macProcessVariable: () => 'SESSIONHUB_PROCESS_OWNER=own',
+  macProcessVariable: vi.fn(() => 'SESSIONHUB_PROCESS_OWNER=own'),
 }));
 
 const platform = process.platform;
@@ -151,11 +152,14 @@ it('skips a Unix pid reused during the environment scan', async () => {
 it('shares a fresh process list across concurrent stops on macOS', async () => {
   Object.defineProperty(process, 'platform', { value: 'darwin' });
   const self = { ...daemon, pgid: 1, tpgid: 1 };
-  const read = vi.spyOn(processList, 'readProcesses').mockResolvedValue([self]);
+  const other = { ...launcher, pgid: 2, tpgid: 2 };
+  vi.mocked(macProcessVariable).mockClear();
+  const read = vi.spyOn(processList, 'readProcesses').mockResolvedValue([self, other]);
   const stops = await Promise.all(
     Array.from({ length: 100 }, (_, id) => trackSessionPrograms(String(id), [], new Map())),
   );
   expect(read).toHaveBeenCalledTimes(1);
   await Promise.all(stops.map((stop) => stop()));
   expect(read).toHaveBeenCalledTimes(3);
+  expect(macProcessVariable).toHaveBeenCalledTimes(3);
 });
