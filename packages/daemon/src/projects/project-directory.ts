@@ -117,6 +117,7 @@ function windowsApi() {
       const fs = String.fromCharCode(...name)
         .split('\0')[0]!
         .toUpperCase();
+      if (fs === 'UDF' || fs === 'UDFS') return `${fs}/${volume}/${id}`;
       if (fs === 'FAT' || fs === 'FAT32' || fs === 'EXFAT') {
         // FAT can reuse the file ID when another file takes the same directory slot.
         const created = details.readBigUInt64LE(4);

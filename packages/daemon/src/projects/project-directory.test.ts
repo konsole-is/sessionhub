@@ -83,13 +83,16 @@ it('rejects directories with matching low file IDs but different ReFS identities
   expect(close).toHaveBeenCalledTimes(2);
 });
 
-it.each(['FAT32', 'exFAT'])('accepts verified legacy IDs on %s', async (fs) => {
-  const { pin, close } = await windowsDirectory(fs);
-  pin().close();
-  expect(close).toHaveBeenCalledTimes(2);
-});
+it.each(['FAT', 'FAT32', 'exFAT', 'UDF', 'UDFS'])(
+  'accepts verified legacy IDs on %s',
+  async (fs) => {
+    const { pin, close } = await windowsDirectory(fs);
+    pin().close();
+    expect(close).toHaveBeenCalledTimes(2);
+  },
+);
 
-it.each(['ReFS', 'unknown'])('refuses a missing full file ID on %s', async (fs) => {
+it.each(['ReFS', 'CDFS', 'unknown'])('refuses a missing full file ID on %s', async (fs) => {
   const { pin, close } = await windowsDirectory(fs);
   expect(pin).toThrow(/identity/);
   expect(close).toHaveBeenCalledTimes(1);
