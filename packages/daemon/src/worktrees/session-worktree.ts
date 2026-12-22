@@ -237,22 +237,21 @@ async function addWorktree(
 ): Promise<SessionWorktree['checkout']> {
   const folderExisted = occupied(made.path);
   let checkout: SessionWorktree['checkout'] | undefined;
+  const mainEnv = await withoutRepoFilters(mainCheckout);
+  await git(
+    mainCheckout,
+    ['branch', '--no-track', made.branch, made.baseCommit],
+    undefined,
+    mainEnv,
+    undefined,
+    signal,
+  );
   try {
     await git(
       mainCheckout,
-      [
-        'worktree',
-        'add',
-        '--quiet',
-        '--no-checkout',
-        '--no-track',
-        '-b',
-        made.branch,
-        made.path,
-        made.baseCommit,
-      ],
+      ['worktree', 'add', '--quiet', '--no-checkout', made.path, made.branch],
       undefined,
-      await withoutRepoFilters(mainCheckout),
+      mainEnv,
       undefined,
       signal,
     );

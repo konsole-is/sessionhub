@@ -787,6 +787,18 @@ describe('rollBackSessionWorktree', () => {
     expect(repo.git(path, 'branch', '--show-current')).toBe(branch);
   });
 
+  it('keeps a competing branch created at the same commit before the addition', async () => {
+    const repo = testRepo();
+    const branch = 'session/3f9a2c1d';
+    const base = repo.git(repo.dir, 'rev-parse', 'HEAD');
+    await expect(
+      create(repo, {
+        reservePath: () => repo.git(repo.dir, 'branch', branch, base),
+      }),
+    ).rejects.toEqual(failsWith('worktree_failed'));
+    expect(repo.git(repo.dir, 'rev-parse', branch)).toBe(base);
+  });
+
   it('keeps a folder that existed before the attempt', async () => {
     const repo = testRepo();
     const folder = join(repo.home, 'widgets-3f9a2c1d');
