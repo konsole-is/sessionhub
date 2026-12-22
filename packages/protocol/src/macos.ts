@@ -76,6 +76,8 @@ const EV_CLEAR = 0x20;
 const NOTE_FORK = 0x40000000;
 const NOTE_EXIT = 0x80000000;
 const EVENT_SIZE = 48;
+// Koffi borrows the timespec pointer until the asynchronous kevent64 call returns.
+const FORK_WAIT_TIMEOUT = new BigInt64Array([0n, 250_000_000n]);
 
 type ObserveChild = (pid: number, parentId: bigint) => bigint | undefined;
 type Watch = { uniqueId: bigint; observe: ObserveChild };
@@ -127,8 +129,6 @@ function waitForForks() {
     return;
   }
   const events = Buffer.alloc(EVENT_SIZE * 64);
-  const timeout = Buffer.alloc(16);
-  timeout.writeBigInt64LE(250_000_000n, 8);
   waiting = true;
   api!.events.async(
     queue,
@@ -137,7 +137,7 @@ function waitForForks() {
     events,
     64,
     0,
-    timeout,
+    FORK_WAIT_TIMEOUT,
     (error: Error | null, count: number) => {
       waiting = false;
       if (error || count < 0) {
