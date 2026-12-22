@@ -2298,6 +2298,41 @@ describe('daemon over its socket', () => {
       }
     });
 
+    it('refuses new descendants while a child archive outlasts a failed parent archive', async () => {
+      const { parent, ended } = await family();
+      const scanning = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const track = sessionPrograms.trackSessionPrograms;
+      let first = true;
+      const scan = vi
+        .spyOn(sessionPrograms, 'trackSessionPrograms')
+        .mockImplementation(async (...args) => {
+          if (args[0] === ended.id) {
+            if (first) {
+              first = false;
+              throw new Error('child scan failed');
+            }
+            scanning.resolve();
+            await release.promise;
+          }
+          return track(...args);
+        });
+      const keeping = daemon.sessions.archive(parent.id, 'keep');
+      const archiving = daemon.sessions.archive(ended.id, 'archive');
+      try {
+        await expect(keeping).rejects.toThrow('child scan failed');
+        await scanning.promise;
+        await expect(
+          daemon.sessions.create({ cwd: '.', prompt: 'D', parentId: ended.id }),
+        ).rejects.toThrow('the parent session is archived');
+      } finally {
+        release.resolve();
+        scan.mockRestore();
+        await archiving;
+      }
+      expect(daemon.sessions.get(ended.id).state).toBe('archived');
+    });
+
     it('archives a session below that a stop sent first ended', async () => {
       const { parent, live } = await family();
       const stop = daemon.sessions.stop(live.id);
