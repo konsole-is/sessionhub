@@ -385,6 +385,20 @@ describe('TerminalPane', () => {
       expect(term.written).toEqual(['ab', 'cd', 'EF']);
     });
 
+    it('finishes replay when a stalled pane receives a burst of live output', async () => {
+      const read = vi.fn(() => ({ buffer: 'cd' }));
+      const reply = attachWith(read);
+      await reply({ buffer: 'ab', end: 4, replayId: 'r' });
+      const term = terminals.at(-1)!;
+      const lateDrain = term.drained!;
+      const burst = 'x'.repeat(256 * 1024);
+      await emit(burst, 4);
+      expect(term.written).toHaveLength(3);
+      expect(term.written).toEqual(['ab', 'cd', burst]);
+      await act(async () => lateDrain());
+      expect(read).toHaveBeenCalledTimes(1);
+    });
+
     it('keeps the end marker and the next shell in order during replay', async () => {
       const reply = attachWith(() => ({ buffer: 'cd' }));
       await reply({ buffer: 'ab', end: 4, replayId: 'r' });

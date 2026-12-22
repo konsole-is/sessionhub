@@ -363,6 +363,9 @@ export function TerminalPane({
     // Output that arrives before the scrollback is written waits, so it keeps its order.
     type Output = { data: string; start?: number } | 'exit';
     let pending: Output[] | null = [];
+    let queued = 0;
+    let resume: (() => void) | undefined;
+    const urgent = () => queued >= 256 * 1024;
     // Where the attached scrollback ends. The main process does not keep the order of the attach
     // reply and the output events, so output that the scrollback holds can come before or after it.
     let attachedEnd: number | undefined;
@@ -377,15 +380,18 @@ export function TerminalPane({
       if (start + data.length <= attachedEnd) return;
       term.write(start < attachedEnd ? data.slice(attachedEnd - start) : data);
     };
+    const receive = (event: Output) => {
+      if (!pending) return show(event);
+      pending.push(event);
+      queued += 64 + (event === 'exit' ? 0 : event.data.length);
+      // A background xterm can stall. Finish fetching history before live output piles up.
+      if (urgent()) resume?.();
+    };
     const offData = bridge().on('terminal.data', (event) => {
-      if (event.terminalId !== terminalId) return;
-      if (pending) pending.push(event);
-      else show(event);
+      if (event.terminalId === terminalId) receive(event);
     });
     const offExit = bridge().on('terminal.exit', (event) => {
-      if (event.terminalId !== terminalId) return;
-      if (pending) pending.push('exit');
-      else show('exit');
+      if (event.terminalId === terminalId) receive('exit');
     });
     let currentReplay: string | undefined;
     const cancelReplay = () => {
@@ -410,15 +416,19 @@ export function TerminalPane({
         flush();
         return;
       }
-      term.write(buffer, () => {
-        if (disposed) return;
+      const readNext = () => {
+        if (disposed || resume !== readNext) return;
+        resume = undefined;
         void request('terminals.replay', { terminalId, replayId })
           .then(page)
           .catch(() => {
             cancelReplay();
             flush();
           });
-      });
+      };
+      resume = readNext;
+      term.write(buffer, readNext);
+      if (urgent()) readNext();
     };
     void request('terminals.attach', { terminalId, paged: true })
       .then(({ buffer, end, cols, rows, replayId }) => {

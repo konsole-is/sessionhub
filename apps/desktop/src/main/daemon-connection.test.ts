@@ -151,6 +151,42 @@ describe('DaemonConnection', () => {
     ]);
   });
 
+  it('releases pending and late replays when another window still holds the terminal', async () => {
+    const calls: unknown[] = [];
+    server = await listenAsDaemon(resolvePaths(), (peer) => {
+      peer.setEncoding('utf8');
+      let attaches = 0;
+      peer.on('data', (chunk: string) => {
+        for (const line of chunk.split('\n').filter(Boolean)) {
+          const { id, method, params } = JSON.parse(line);
+          if (method === 'terminals.replay' || method === 'terminals.detach') calls.push(params);
+          const result =
+            method === 'hello'
+              ? { version: '0.1.0', pid: 1 }
+              : method === 'terminals.attach'
+                ? { buffer: 'first', replayId: String(++attaches) }
+                : { buffer: '' };
+          peer.write(JSON.stringify({ id, result }) + '\n');
+        }
+      });
+    });
+    connection = new DaemonConnection({ cli: fakeCli() });
+    connection.connect();
+    await vi.waitFor(() => expect(connection!.state).toBe('connected'));
+    const params = { terminalId: 't1', paged: true };
+    await connection.request('terminals.attach', params, 1);
+    await connection.request('terminals.attach', params, 2);
+    const late = connection.request('terminals.attach', params, 2);
+    connection.forgetWindow(2);
+    await late;
+    await vi.waitFor(() =>
+      expect(calls).toEqual([
+        { terminalId: 't1', replayId: '2', cancel: true },
+        { terminalId: 't1', replayId: '3', cancel: true },
+      ]),
+    );
+  });
+
   it('keeps the count of a reloaded page when an attach of the old page fails late', async () => {
     const methods: string[] = [];
     let failFirstAttach = () => {};
