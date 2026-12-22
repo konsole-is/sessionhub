@@ -358,6 +358,18 @@ export function windowsProgramsAtStop() {
   }
 }
 
+/** The current creation time in the units of windowsProgramsAtStop, if readable. */
+export function windowsProcessStart(pid: number): string | undefined {
+  const { open, close, times } = (api ??= load());
+  const handle = open(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) as number;
+  if (!handle) return;
+  try {
+    return startTime(times, handle)?.toString();
+  } finally {
+    close(handle);
+  }
+}
+
 /** Ends the program only if its creation time still matches the one from windowsProgramsAtStop. */
 export function endWindowsProgram(pid: number, started: string): void {
   const { open, close, times, terminate } = (api ??= load());

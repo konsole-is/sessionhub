@@ -98,25 +98,31 @@ function processesFromProc(): ProcessRow[] {
   }
   for (const entry of entries) {
     if (!/^\d+$/.test(entry)) continue;
-    try {
-      const text = readFileSync(`/proc/${entry}/stat`, 'utf8');
-      // proc_pid_stat(5): the command name is field 2, in parentheses. The state, ppid,
-      // pgrp, session, tty_nr and tpgid follow it.
-      const fields = text.slice(text.lastIndexOf(')') + 2).split(' ');
-      rows.push({
-        pid: Number(entry),
-        name: text.slice(text.indexOf('(') + 1, text.lastIndexOf(')')),
-        ppid: Number(fields[1]),
-        pgid: Number(fields[2]),
-        tpgid: Number(fields[5]),
-        zombie: fields[0] === 'Z',
-        started: fields[19],
-      });
-    } catch {
-      // The process ended while the list was read.
-    }
+    const row = linuxProcess(Number(entry));
+    if (row) rows.push(row);
   }
   return rows;
+}
+
+/** A fresh /proc entry, or undefined if the process exited or cannot be read. */
+export function linuxProcess(pid: number): ProcessRow | undefined {
+  try {
+    const text = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    // proc_pid_stat(5): the command name is field 2, in parentheses. The state, ppid,
+    // pgrp, session, tty_nr and tpgid follow it.
+    const fields = text.slice(text.lastIndexOf(')') + 2).split(' ');
+    return {
+      pid,
+      name: text.slice(text.indexOf('(') + 1, text.lastIndexOf(')')),
+      ppid: Number(fields[1]),
+      pgid: Number(fields[2]),
+      tpgid: Number(fields[5]),
+      zombie: fields[0] === 'Z',
+      started: fields[19],
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 function processesFromPs(): Promise<ProcessRow[]> {

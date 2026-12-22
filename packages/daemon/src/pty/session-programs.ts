@@ -5,9 +5,10 @@ import { macProcessInfo, macProcessVariable } from '@sessionhub/protocol/node';
 import {
   endWindowsProgram,
   windowsProcessEnvironment,
+  windowsProcessStart,
   windowsProgramsAtStop,
 } from '@sessionhub/protocol/windows';
-import { readProcesses } from './background-commands.ts';
+import { linuxProcess, readProcesses } from './background-commands.ts';
 
 const OWNER = 'SESSIONHUB_PROCESS_OWNER=';
 const GRACE_MS = 500;
@@ -31,7 +32,27 @@ async function scan() {
   const rows = await processesAtStop();
   if (!rows.some((row) => row.pid === process.pid))
     throw new RpcError('Could not list processes.', 'unavailable');
-  return { rows, markers: new Map<number, string | undefined>() };
+  return rows.flatMap((row) => {
+    const { pid, ppid, started } = row;
+    if (
+      !started ||
+      ('zombie' in row && row.zombie) ||
+      !Number.isSafeInteger(pid) ||
+      pid <= 1 ||
+      pid === process.pid
+    )
+      return [];
+    const marker = owner(pid);
+    // A replacement's marker must never give us the previous process's children.
+    if (marker && marker !== OWNER && currentStart(pid) !== started) return [];
+    return [{ pid, ppid, started, marker }];
+  });
+}
+
+function currentStart(pid: number) {
+  if (process.platform === 'win32') return windowsProcessStart(pid);
+  if (process.platform === 'darwin') return macProcessInfo(pid)?.started;
+  return linuxProcess(pid)?.started;
 }
 
 function nextScan() {
@@ -68,22 +89,11 @@ function owner(pid: number): string | undefined {
 
 async function programs(variable: string, known: Map<number, string>, shells: number[] = []) {
   const windows = process.platform === 'win32';
-  const { rows, markers } = await nextScan();
+  const rows = await nextScan();
 
   const own = new Map<number, string>();
   const unmarked: { pid: number; ppid: number; started: string }[] = [];
-  for (const row of rows) {
-    const { pid, ppid, started } = row;
-    if (
-      !started ||
-      ('zombie' in row && row.zombie) ||
-      !Number.isSafeInteger(pid) ||
-      pid <= 1 ||
-      pid === process.pid
-    )
-      continue;
-    if (!markers.has(pid)) markers.set(pid, owner(pid));
-    const marker = markers.get(pid);
+  for (const { pid, ppid, started, marker } of rows) {
     if (marker && marker !== OWNER && marker !== variable) continue;
     if (
       marker === variable ||

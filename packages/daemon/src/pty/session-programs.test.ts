@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { windowsProgramsAtStop } from '@sessionhub/protocol/windows';
 import { macProcessInfo, macProcessVariable } from '@sessionhub/protocol/node';
@@ -10,6 +11,7 @@ const programs = vi.hoisted(() => [] as { pid: number; ppid: number; started: st
 
 vi.mock('@sessionhub/protocol/windows', () => ({
   windowsProgramsAtStop: vi.fn(() => programs),
+  windowsProcessStart: (pid: number) => programs.find((row) => row.pid === pid)?.started,
   windowsProcessEnvironment: (pid: number) => {
     if (pid === 101) return ['SESSIONHUB_PROCESS_OWNER=own'];
     if (pid === 102) return ['SESSIONHUB_PROCESS_OWNER='];
@@ -21,6 +23,8 @@ vi.mock('@sessionhub/protocol/windows', () => ({
     if (index >= 0) programs.splice(index, 1);
   },
 }));
+
+vi.mock('node:fs', async (original) => ({ ...(await original<object>()), readFileSync: vi.fn() }));
 
 vi.mock('node:child_process', async (original) => ({
   ...(await original<object>()),
@@ -44,11 +48,55 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.mocked(readFileSync).mockReset();
   vi.mocked(macProcessInfo).mockReset();
   vi.mocked(macProcessVariable).mockReset();
   Object.defineProperty(process, 'platform', { value: platform });
   vi.restoreAllMocks();
 });
+
+it.each(['linux', 'darwin', 'win32'])(
+  'spares a reparented child when a replacement supplied the owner marker on %s',
+  async (platform) => {
+    Object.defineProperty(process, 'platform', { value: platform });
+    const self = { ...daemon, pgid: 1, tpgid: 1 };
+    const parent = { ...launcher, pgid: 2, tpgid: 2 };
+    const child = { ...parent, pid: 102, ppid: parent.pid, started: '11' };
+    const orphan = { ...child, ppid: 1 };
+    const replacement = { ...parent, started: '12' };
+    const marker = 'SESSIONHUB_PROCESS_OWNER=own';
+    programs.splice(1, 1, replacement, orphan);
+    if (platform === 'win32')
+      vi.mocked(windowsProgramsAtStop).mockReturnValueOnce([self, parent, child]);
+    vi.mocked(macProcessInfo)
+      .mockReturnValueOnce(self)
+      .mockReturnValueOnce(parent)
+      .mockReturnValueOnce(child);
+    vi.mocked(macProcessVariable).mockImplementation((pid) =>
+      pid === parent.pid ? marker : undefined,
+    );
+    vi.mocked(readFileSync).mockImplementation((path) => {
+      if (path === '/proc/101/environ') return Buffer.from(marker + '\0');
+      if (path === '/proc/101/stat')
+        return '101 (replacement) S ' + '0 '.repeat(18) + replacement.started;
+      return Buffer.alloc(0);
+    });
+    vi.spyOn(processList, 'readProcesses')
+      .mockResolvedValueOnce([self, parent, child])
+      .mockResolvedValueOnce([self, orphan])
+      .mockResolvedValueOnce([self, orphan])
+      .mockResolvedValue([self]);
+    const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
+    const known = new Map<number, string>();
+    const stop = await trackSessionPrograms('own', [], known);
+    programs.splice(1, 1);
+    await stop();
+    expect(known.has(child.pid)).toBe(false);
+    expect(known.has(parent.pid)).toBe(false);
+    expect(programs).toContain(orphan);
+    expect(signal).not.toHaveBeenCalled();
+  },
+);
 
 it('remembers Windows descendants across terminal exit and skips reused ids and other sessions', async () => {
   programs.push(
@@ -179,7 +227,7 @@ it('retains the identity of an unmarked job missing from one snapshot', async ()
   expect(programs).toEqual([daemon]);
 });
 
-it.each([1, 2, 3])(
+it.each([1, 2, 3, 4])(
   'skips a macOS pid reused within one second after read %i',
   async (reuseAfter) => {
     Object.defineProperty(process, 'platform', { value: 'darwin' });
