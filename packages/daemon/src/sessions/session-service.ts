@@ -1,7 +1,7 @@
 import { hookEnv } from '../worktrees/hooks.ts';
 import { randomUUID } from 'node:crypto';
-import { existsSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type {
   Config,
@@ -1924,7 +1924,10 @@ export class SessionService {
    * path, which starts at the caller's folder.
    */
   private absoluteFolder(path: string, callerId: string | null): string {
-    let folder = expandHome(path);
+    let folder =
+      process.platform !== 'win32' && path.startsWith('~/')
+        ? homedir() + path.slice(1)
+        : expandHome(path);
     if (!isAbsolute(folder)) {
       if (!callerId) throw new RpcError(`the folder ${path} is not an absolute path`, 'invalid');
       const base = this.get(callerId).cwd;
@@ -1932,7 +1935,7 @@ export class SessionService {
     }
     if (!existsSync(folder) || !statSync(folder).isDirectory())
       throw new RpcError(`${folder} is not a folder`, 'invalid');
-    return realPath(folder);
+    return realpathSync.native(folder);
   }
 
   /**

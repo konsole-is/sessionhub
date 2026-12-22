@@ -6244,6 +6244,32 @@ describe('daemon over its socket', () => {
       },
     );
 
+    it.skipIf(process.platform === 'win32')(
+      'follows a symlink before .. in a sibling launch path',
+      async () => {
+        const caller = await daemon.sessions.create({ cwd: repo });
+        const target = join(home, 'target');
+        mkdirSync(join(target, 'sub'), { recursive: true });
+        gitRepo(target);
+        symlinkSync(join(target, 'sub'), join(repo, 'link'));
+        vi.stubEnv('HOME', repo);
+        try {
+          for (const cwd of ['link/..', `${repo}/link/..`, '~/link/..']) {
+            const reply = await daemon.mcp.call(
+              { sessionEnv: caller.id, parentPid: 0 },
+              'spawn_sibling_session',
+              { placement: 'root', cwd, prompt: 'Improve search' },
+            );
+            const started = daemon.sessions.get(/Started session (\S+) /.exec(reply)![1]!);
+            expect(started.cwd).toBe(realpathSync(target));
+            expect(daemon.sessions.agentTerminal(started.id)?.cwd).toBe(realpathSync(target));
+          }
+        } finally {
+          vi.unstubAllEnvs();
+        }
+      },
+    );
+
     it.skipIf(process.platform === 'win32').each(['absolute', 'relative'])(
       'rejects a sibling launch through a file (%s path)',
       async (kind) => {
