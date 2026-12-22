@@ -65,7 +65,11 @@ if [ "$name" = post-checkout ] && [ -n "$SESSIONHUB_SESSION" ] && [ "$3" = 1 ]; 
       if [ -n "$gitdir" ] && [ -n "$common" ] && [ "$(cd "$gitdir" && pwd -P)" != "$common" ]; then
         marker="$gitdir/${MARKER_FILE}"
         if [ ! -e "$marker" ] && [ ! -L "$marker" ] && owner=$(mktemp "$marker.XXXXXXXX"); then
-          printf '%s\\n' "$SESSIONHUB_SESSION" > "$owner" && ln -n "$owner" "$marker" 2>/dev/null
+          if printf '%s\\n' "$SESSIONHUB_SESSION" > "$owner" && ! ln -n "$owner" "$marker" 2>/dev/null; then
+            if [ ! -e "$marker" ] && [ ! -L "$marker" ]; then
+              (umask 077; set -C; printf '%s\\n' "$SESSIONHUB_SESSION" > "$marker") 2>/dev/null || :
+            fi
+          fi
           rm -f "$owner"
         fi
       fi

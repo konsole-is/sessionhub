@@ -7890,21 +7890,27 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
       expect(git('worktree', 'list', '--porcelain')).not.toContain(`${repo}-`);
     });
 
-    it.each(['branch', 'add', 'checkout-index', 'new owner', 'other branch'])(
+    it.each([
+      ['branch', 'update-ref'],
+      ['add', 'worktree'],
+      ['read-tree', 'read-tree'],
+      ['staged edit', 'read-tree'],
+      ['index lock', 'read-tree'],
+      ['checkout-index', 'checkout-index'],
+      ['new owner', 'checkout-index'],
+      ['other branch', 'update-ref'],
+    ] as const)(
       'bounds shutdown and checks the owner on restart after an interrupted %s',
-      async (stage) => {
+      async (stage, command) => {
         await turnOn();
         const git = gitCommands.git;
         const ready = Promise.withResolvers<void>();
         const release = Promise.withResolvers<void>();
         const spy = vi.spyOn(gitCommands, 'git').mockImplementation(async (dir, args, ...rest) => {
           const pause =
-            stage === 'branch' || stage === 'other branch'
-              ? args[0] === 'branch' ||
-                (args[0] === 'update-ref' && args.includes('--create-reflog'))
-              : stage === 'add'
-                ? args[1] === 'add'
-                : args[0] === 'checkout-index';
+            args[0] === command &&
+            (command !== 'worktree' || args[1] === 'add') &&
+            (command !== 'update-ref' || args.includes('--create-reflog'));
           const result = await git(dir, args, ...rest);
           if (pause) {
             ready.resolve();
@@ -7928,7 +7934,12 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
           expect(stopped).toBe(true);
           spy.mockRestore();
           await daemon.stop();
-          if (stage === 'new owner') {
+          if (stage === 'staged edit') {
+            run('-C', path, 'read-tree', '--empty');
+          } else if (stage === 'index lock') {
+            const gitDir = run('-C', path, 'rev-parse', '--absolute-git-dir');
+            writeFileSync(join(gitDir, 'index.lock'), 'busy');
+          } else if (stage === 'new owner') {
             const gitDir = run('-C', path, 'rev-parse', '--absolute-git-dir');
             writeFileSync(join(gitDir, MARKER_FILE), 'another-session');
           } else if (stage === 'other branch') {
@@ -7939,9 +7950,10 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
           expect(await start).toBeInstanceOf(Error);
           await startDaemon();
           await waitFor(() => daemon.store.value('pendingWorktrees') === null);
-          const kept = stage === 'new owner' || stage === 'other branch';
+          const keepFolder = ['new owner', 'staged edit', 'index lock'].includes(stage);
+          const kept = keepFolder || stage === 'other branch';
           expect(run('branch', '--list', branch) !== '').toBe(kept);
-          expect(existsSync(path)).toBe(stage === 'new owner');
+          expect(existsSync(path)).toBe(keepFolder);
           expect(daemon.store.listSessions()).toHaveLength(0);
         } finally {
           spy.mockRestore();

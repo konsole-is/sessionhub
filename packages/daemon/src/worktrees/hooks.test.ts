@@ -121,6 +121,26 @@ describe('the marker of a new worktree', () => {
     },
   );
 
+  it.each([false, true])(
+    'claims without hard links and preserves a concurrent owner (%s)',
+    (race) => {
+      const { top, dir, plain, agent, hooks } = setup();
+      const path = join(top, 'wt');
+      plain('worktree', 'add', '-q', path, '-b', 'feat/b');
+      const script = join(hooks, 'post-checkout');
+      const failure = race ? 'ln() { echo other > "$marker"; return 1; }' : 'ln() { return 1; }';
+      writeFileSync(
+        script,
+        readFileSync(script, 'utf8').replace('#!/bin/sh', '#!/bin/sh\n' + failure),
+      );
+      const result = agent(['hook', 'run', 'post-checkout', '--', '0000', 'abcd', '1'], {}, path);
+      expect(result.status).toBe(0);
+      expect(readFileSync(join(dir, '.git', 'worktrees', 'wt', MARKER_FILE), 'utf8')).toBe(
+        race ? 'other\n' : 's-1\n',
+      );
+    },
+  );
+
   it('cleans up a failed marker write and lets the next hook claim it', () => {
     const { top, dir, plain, agent, hooks } = setup();
     const path = join(top, 'wt');
@@ -129,10 +149,7 @@ describe('the marker of a new worktree', () => {
     const args = ['hook', 'run', 'post-checkout', '--', '0000', 'abcd', '1'];
     const script = join(hooks, 'post-checkout');
     const original = readFileSync(script, 'utf8');
-    writeFileSync(
-      script,
-      original.replace('#!/bin/sh', '#!/bin/sh\nmv() { return 1; }\nln() { return 1; }'),
-    );
+    writeFileSync(script, original.replace('#!/bin/sh', '#!/bin/sh\nprintf() { return 1; }'));
     expect(agent(args, {}, path).status).toBe(0);
     expect(readdirSync(gitDir).filter((name) => name.startsWith(MARKER_FILE))).toEqual([]);
     writeFileSync(script, original);

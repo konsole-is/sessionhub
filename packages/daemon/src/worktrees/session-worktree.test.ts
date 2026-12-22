@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -85,6 +85,50 @@ function addOrigin(repo: Repo): string {
 const failsWith = (code: string) => expect.objectContaining({ code });
 
 describe('createSessionWorktree', () => {
+  it('resolves the branch of a reftable checkout and detects a later switch', async ({ skip }) => {
+    const repo = testRepo();
+    const dir = join(repo.home, 'tables');
+    const help = spawnSync('git', ['init', '-h'], { encoding: 'utf8' });
+    if (!(help.stdout + help.stderr).includes('--ref-format')) skip('Git lacks reftable support');
+    repo.git(repo.home, 'init', '-q', '--ref-format=reftable', '-b', 'main', dir);
+    const tables = { ...repo, dir };
+    commit(tables, { 'file.txt': 'base\n' });
+    const { checkout } = await create(tables);
+    expect(checkout.unchanged()).toBe(true);
+    expect(repo.git(checkout.path, 'symbolic-ref', 'HEAD')).toBe('refs/heads/' + checkout.branch);
+    expect(readFileSync(join(checkout.path, 'file.txt'), 'utf8')).toBe('base\n');
+    repo.git(checkout.path, 'switch', '-q', '-c', 'other');
+    expect(checkout.unchanged()).toBe(false);
+  });
+
+  it('creates its marker when the filesystem cannot make hard links', async () => {
+    const repo = testRepo();
+    const fs = await import('node:fs');
+    const spy = vi.spyOn(fs, 'linkSync').mockImplementation(() => {
+      throw Object.assign(new Error('unsupported'), { code: 'ENOTSUP' });
+    });
+    try {
+      const { checkout } = await create(repo);
+      expect(await sessionMarker(checkout.path)).toBe(sessionId);
+      const marker = (await sessionMarkerFile(checkout.path))!;
+      expect(marker.replace(null, 'other')).toBe(false);
+      expect(marker.read()).toBe(sessionId);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('checks the owner again inside the deferred trust write', async () => {
+    const repo = testRepo();
+    const trust = vi.fn<WorktreePreparer['trust']>(async (_, path, _config, mayTrust) => {
+      await writeSessionMarker(path, 'new-owner');
+      expect(mayTrust?.()).toBe(false);
+    });
+    const worktree = await create(repo, { preparerFor: () => ({ trust, extraCopyFiles: [] }) });
+    expect(await worktree.trust()).toBeNull();
+    expect(trust).toHaveBeenCalledOnce();
+  });
+
   it('preserves a file saved at a tracked path during registration', async () => {
     const repo = testRepo();
     const folder = join(repo.home, 'widgets-3f9a2c1d');
@@ -746,17 +790,17 @@ describe('sessionMarker', () => {
 });
 
 describe('rollBackSessionWorktree', () => {
-  function unpopulatedCheckout(repo: Repo) {
+  async function unpopulatedCheckout(repo: Repo) {
     const path = join(repo.home, 'widgets-3f9a2c1d');
     const branch = 'session/3f9a2c1d';
     const baseCommit = repo.git(repo.dir, 'rev-parse', 'main');
     repo.git(repo.dir, 'worktree', 'add', '-q', '--no-checkout', '-b', branch, path, baseCommit);
-    return { ...captureCheckout({ path, branch, baseCommit }), folderExisted: false };
+    return { ...(await captureCheckout({ path, branch, baseCommit })), folderExisted: false };
   }
 
   it('unregisters an empty partial checkout and removes its branch', async () => {
     const repo = testRepo();
-    const checkout = unpopulatedCheckout(repo);
+    const checkout = await unpopulatedCheckout(repo);
     await rollBackSessionWorktree(repo.dir, checkout);
     expect(existsSync(checkout.path)).toBe(false);
     expect(existsSync(checkout.gitDir!)).toBe(false);
@@ -765,7 +809,7 @@ describe('rollBackSessionWorktree', () => {
 
   it('leaves a locked partial checkout registered', async () => {
     const repo = testRepo();
-    const checkout = unpopulatedCheckout(repo);
+    const checkout = await unpopulatedCheckout(repo);
     repo.git(repo.dir, 'worktree', 'lock', checkout.path);
     await rollBackSessionWorktree(repo.dir, checkout);
     expect(repo.git(checkout.path, 'branch', '--show-current')).toBe(checkout.branch);
@@ -774,7 +818,7 @@ describe('rollBackSessionWorktree', () => {
 
   it('keeps a file that arrives during empty-folder removal and restores the Git link', async () => {
     const repo = testRepo();
-    const checkout = unpopulatedCheckout(repo);
+    const checkout = await unpopulatedCheckout(repo);
     const file = join(checkout.path, 'notes.txt');
     const fs = await import('node:fs');
     const remove = fs.rmdirSync;
@@ -861,7 +905,7 @@ describe('rollBackSessionWorktree', () => {
     async (stage) => {
       const repo = testRepo();
       const created =
-        stage === 'partial' ? unpopulatedCheckout(repo) : (await create(repo)).checkout;
+        stage === 'partial' ? await unpopulatedCheckout(repo) : (await create(repo)).checkout;
       const moved = join(repo.home, 'moved');
       await rollBackSessionWorktree(repo.dir, created, async (path) => {
         repo.git(repo.dir, 'worktree', 'move', path, moved);
@@ -901,7 +945,7 @@ describe('rollBackSessionWorktree', () => {
     const baseCommit = two.git(two.dir, 'rev-parse', 'HEAD');
     await rollBackSessionWorktree(
       two.dir,
-      captureCheckout({
+      await captureCheckout({
         path: folder,
         branch: 'session/3f9a2c1d',
         baseCommit,
@@ -918,7 +962,7 @@ describe('rollBackSessionWorktree', () => {
     await expect(
       rollBackSessionWorktree(
         repo.dir,
-        captureCheckout({ path: folder, branch: 'session/3f9a2c1d', baseCommit }),
+        await captureCheckout({ path: folder, branch: 'session/3f9a2c1d', baseCommit }),
       ),
     ).resolves.toBeUndefined();
   });
@@ -999,7 +1043,7 @@ describe('rollBackSessionWorktree', () => {
     const origin = source === 'same' ? repo : testRepo('other');
     commit(repo, { '.gitignore': 'nested/\n' });
     const checkout =
-      stage === 'partial' ? unpopulatedCheckout(repo) : (await create(repo)).checkout;
+      stage === 'partial' ? await unpopulatedCheckout(repo) : (await create(repo)).checkout;
     const nested = join(checkout.path, 'nested', 'project');
     const file = join(nested, 'base.txt');
     await rollBackSessionWorktree(repo.dir, checkout, async () => {
@@ -1034,7 +1078,7 @@ describe('rollBackSessionWorktree', () => {
     async (stage) => {
       const repo = testRepo();
       const checkout =
-        stage === 'partial' ? unpopulatedCheckout(repo) : (await create(repo)).checkout;
+        stage === 'partial' ? await unpopulatedCheckout(repo) : (await create(repo)).checkout;
       const tryGit = gitCommands.tryGit;
       const spy = vi.spyOn(gitCommands, 'tryGit').mockImplementation(async (cwd, args, env) => {
         if (args[0] === 'worktree' && args[1] === 'list') return null;
@@ -1076,7 +1120,7 @@ describe('rollBackSessionWorktree', () => {
     writeFileSync(join(folder, 'notes.txt'), 'notes\n');
     const baseCommit = repo.git(repo.dir, 'rev-parse', 'HEAD');
     await rollBackSessionWorktree(repo.dir, {
-      ...captureCheckout({ path: folder, branch: 'session/3f9a2c1d', baseCommit }),
+      ...(await captureCheckout({ path: folder, branch: 'session/3f9a2c1d', baseCommit })),
       folderExisted: true,
     });
     expect(readFileSync(join(folder, 'notes.txt'), 'utf8')).toBe('notes\n');
