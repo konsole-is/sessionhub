@@ -744,10 +744,10 @@ export class SessionService {
         ids.map((id) =>
           this.inTurn(id, async () => {
             const before = this.get(id).state;
-            if (running === 'keep' && id !== sessionId && before !== 'ended') return;
-            if (!this.archiving.has(id)) marked.push(id);
-            this.archiving.set(id, finished.promise);
             if (running === 'keep' && id !== sessionId) {
+              if (before !== 'ended') return;
+              marked.push(id);
+              this.archiving.set(id, finished.promise);
               if (!(await this.stopNow(id, 'Stopped', (current) => current.state === 'ended')))
                 return;
             } else if (
@@ -1345,7 +1345,7 @@ export class SessionService {
     const session = this.store.getSession(sessionId);
     if (
       !session ||
-      this.closing.has(sessionId) ||
+      this.isStopping(sessionId) ||
       session.state === 'ended' ||
       session.state === 'archived'
     )

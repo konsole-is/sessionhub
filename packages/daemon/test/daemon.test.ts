@@ -2186,6 +2186,28 @@ describe('daemon over its socket', () => {
       await waitFor(() => daemon.host.buffer(agent.id).includes('fake agent ready'));
     });
 
+    it('releases a child that becomes live during overlapping archives', async () => {
+      const { parent, live } = await family();
+      daemon.store.updateSession(live.id, { state: 'ended' });
+      const track = sessionPrograms.trackSessionPrograms;
+      const scan = vi
+        .spyOn(sessionPrograms, 'trackSessionPrograms')
+        .mockImplementation(async (...args) => {
+          if (args[0] === live.id) daemon.store.updateSession(live.id, { state: 'idle' });
+          return track(...args);
+        });
+      try {
+        await Promise.all([
+          daemon.sessions.archive(parent.id, 'keep'),
+          daemon.sessions.archiveEnded([live.id]),
+        ]);
+        expect(isLive(live.id)).toBe(true);
+        await expect(daemon.sessions.openShell(live.id)).resolves.toMatchObject({ kind: 'shell' });
+      } finally {
+        scan.mockRestore();
+      }
+    });
+
     it('archives a session below that a stop sent first ended', async () => {
       const { parent, live } = await family();
       const stop = daemon.sessions.stop(live.id);
@@ -4571,6 +4593,7 @@ describe('daemon over its socket', () => {
 
   it('keeps a permission request when Stop cannot read the process list', async () => {
     const { session } = await startSession();
+    vi.spyOn(daemon.host, 'runsJob').mockReturnValue(true);
     const scanning = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     const scan = vi
@@ -4583,6 +4606,7 @@ describe('daemon over its socket', () => {
     const stop = daemon.sessions.stop(session.id);
     await scanning.promise;
     try {
+      expect(daemon.sessions.agentRunning(session.id)).toBe(true);
       await client.request(
         'hooks.event',
         hookEvent(
