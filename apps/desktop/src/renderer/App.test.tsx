@@ -4180,15 +4180,55 @@ describe('App: starting a session', () => {
   });
 
   it('renames the ready session from its focused sidebar row during the finale', async () => {
-    const { refresh } = startSetup(async () => session({ id: 's9', title: 'widgets-api' }));
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const { refresh, client } = startSetup(async () => session({ id: 's9', title: 'widgets-api' }));
     await screen.findByRole('heading', { name: 'Add retries' });
     await launch();
     await refresh();
     await screen.findByText('Session ready');
     act(() => screen.getByRole('button', { name: /widgets-api/, current: true }).focus());
     press({ code: 'KeyR', key: 'r' });
-    expect(screen.getByRole('textbox', { name: 'Session title' })).toHaveFocus();
+    const title = screen.getByRole('textbox', { name: 'Session title' });
+    expect(title).toHaveFocus();
+    await waitFor(() => expect(client.getQueryData(keys.terminals('s9'))).toEqual([]));
+    act(() => {
+      client.setQueryData(keys.terminals('s9'), [terminal({ sessionId: 's9' })]);
+    });
+    await waitFor(() =>
+      expect(document.querySelector('.xterm-helper-textarea')).toBeInTheDocument(),
+    );
+    expect(title).toHaveFocus();
   });
+
+  it.each(['before', 'during'])(
+    'shows Reopen when the session ends %s the finale',
+    async (when) => {
+      vi.mocked(Math.random).mockReturnValue(0);
+      const live = session({ id: 's9', title: 'widgets-api' });
+      const ended = { ...live, state: 'ended' as const };
+      const { refresh, client } = startSetup(async () => (when === 'before' ? ended : live));
+      await screen.findByRole('heading', { name: 'Add retries' });
+      await launch();
+      await refresh();
+      if (when === 'during') {
+        await screen.findByText('Session ready');
+        act(() => {
+          client.setQueryData(keys.sessions, [session({ id: 's1' }), ended]);
+        });
+      }
+      expect(await screen.findByRole('button', { name: 'Reopen' })).toBeVisible();
+      expect(screen.queryByText('Session ready')).not.toBeInTheDocument();
+    },
+  );
 
   it('opens and focuses Overview when its shortcut interrupts the finale', async () => {
     const { refresh } = startSetup(async () => session({ id: 's9', title: 'widgets-api' }));

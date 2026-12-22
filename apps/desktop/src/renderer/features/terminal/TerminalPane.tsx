@@ -8,6 +8,7 @@ import { dialogOrInboxOpen } from '../../components/Dialog.tsx';
 import type { Zone } from '../../keys/focus-map.ts';
 import { useFocusZone } from '../../keys/FocusZones.tsx';
 import { platform } from '../../platform.ts';
+import { isTextField } from '../../shortcuts.ts';
 import { token } from '../../styles/tokens.ts';
 import { countCellsAsAgents } from './cell-widths.ts';
 import { claudeGap } from './claude-gap.ts';
@@ -30,7 +31,7 @@ export interface TerminalPaneProps {
   rightClick: 'paste' | 'menu';
   /** Changes when the app reconnects to the daemon, so the pane attaches again. */
   connectionEpoch: number;
-  /** Focuses the terminal when it opens, and when it opens again on a new setting. */
+  /** Focuses the terminal on open or reattach unless a dialog, inbox or text field has focus. */
   autoFocus?: boolean;
   /** Keeps short conversations at the bottom, including Claude's full-screen view. */
   alignBottom?: 'claude' | 'codex';
@@ -413,7 +414,8 @@ export function TerminalPane({
     });
     observer.observe(element);
     fit.fit();
-    if (focusOnOpen.current && !dialogOrInboxOpen()) term.focus();
+    if (focusOnOpen.current && !dialogOrInboxOpen() && !isTextField(document.activeElement))
+      term.focus();
 
     return () => {
       disposed = true;

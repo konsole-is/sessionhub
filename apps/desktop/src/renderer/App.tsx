@@ -160,6 +160,8 @@ export function App() {
   );
 
   const starts = useStarts();
+  // The session whose prompt bar is open. Another session shows its bar closed.
+  const [promptsFor, setPromptsFor] = useState<string | null>(null);
   // A start leaves when the sessions list holds its session, so the session never shows twice.
   const shownStarts = useMemo(
     () =>
@@ -170,26 +172,24 @@ export function App() {
   );
   // Only the visible start waits for the sunglasses. The sidebar can show the real session now.
   const selectedStart = starts.list.find((start) => start.key === selectedId);
-  const readyId =
-    selectedStart && !shownStarts.includes(selectedStart) ? selectedStart.sessionId : null;
+  const ready = selectedStart?.sessionId
+    ? sessions.find((session) => session.id === selectedStart.sessionId)
+    : null;
+  const readyId = ready?.id ?? null;
   const selection = readyId ?? selectedId;
+  const finishing = ready && isLive(ready) && view === 'session' && tab === 'terminal';
   const handedOver = starts.list.find(
-    (start) =>
-      !shownStarts.includes(start) &&
-      (start !== selectedStart || view !== 'session' || tab !== 'terminal'),
+    (start) => !shownStarts.includes(start) && (start !== selectedStart || !finishing),
   );
   if (handedOver) {
     starts.remove(handedOver.key);
     if (selectedStart === handedOver) setSelectedId(handedOver.sessionId);
   }
-  // The session whose prompt bar is open. Another session shows its bar closed.
-  const [promptsFor, setPromptsFor] = useState<string | null>(null);
-  const selected =
-    selectedStart && !readyId
-      ? null
-      : (sessions.find((session) => session.id === selection) ??
-        sessions.find((session) => session.id === rows[0]) ??
-        null);
+  const selected = selectedStart
+    ? (ready ?? null)
+    : (sessions.find((session) => session.id === selectedId) ??
+      sessions.find((session) => session.id === rows[0]) ??
+      null);
   // A bar that a switch to another session unmounted stays closed when the session shows again.
   const [shownSession, setShownSession] = useState(selected?.id ?? null);
   if ((selected?.id ?? null) !== shownSession) {
