@@ -4580,57 +4580,88 @@ describe('daemon over its socket', () => {
     expect(daemon.sessions.get(session.id).state).toBe('ended');
   });
 
-  it('does not restore the previous report after a new prompt during the process scan', async () => {
+  it.each(['stop', 'clear'])(
+    'handles a new prompt during the process scan for %s',
+    async (action) => {
+      const { session } = await startSession();
+      const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
+      daemon.store.updateSession(session.id, { state: 'idle', done });
+      const track = sessionPrograms.trackSessionPrograms;
+      const scan = vi
+        .spyOn(sessionPrograms, 'trackSessionPrograms')
+        .mockImplementationOnce(async (...args) => {
+          await client.request(
+            'hooks.event',
+            hookEvent('UserPromptSubmit', { prompt: 'More work' }, { sessionEnv: session.id }),
+          );
+          return track(...args);
+        });
+      try {
+        if (action === 'clear') {
+          expect(await daemon.sessions.clearDone([session.id])).toBe(0);
+          expect(daemon.sessions.agentShellPid(session.id)).not.toBeNull();
+        } else {
+          await daemon.sessions.stop(session.id);
+          expect(daemon.sessions.get(session.id).state).toBe('ended');
+        }
+        expect(daemon.sessions.get(session.id).done).toBeNull();
+      } finally {
+        scan.mockRestore();
+      }
+    },
+  );
+
+  it('ends a session that became live during the initial scan for Stop', async () => {
     const { session } = await startSession();
-    const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
-    daemon.store.updateSession(session.id, { state: 'idle', done });
+    daemon.store.updateSession(session.id, { state: 'ended' });
     const track = sessionPrograms.trackSessionPrograms;
     const scan = vi
       .spyOn(sessionPrograms, 'trackSessionPrograms')
       .mockImplementationOnce(async (...args) => {
-        await client.request(
-          'hooks.event',
-          hookEvent('UserPromptSubmit', { prompt: 'More work' }, { sessionEnv: session.id }),
-        );
+        daemon.store.updateSession(session.id, { state: 'idle' });
         return track(...args);
       });
     try {
       await daemon.sessions.stop(session.id);
-      expect(daemon.sessions.get(session.id).done).toBeNull();
+      expect(daemon.sessions.get(session.id).state).toBe('ended');
     } finally {
       scan.mockRestore();
     }
   });
 
-  it('launches the agent when Stop fails as the first shell prompt arrives', async () => {
-    const prompt = Promise.withResolvers<string>();
-    const ready = Promise.withResolvers<void>();
-    const wait = daemon.host.waitForOutput.bind(daemon.host);
-    vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async (id, timeout) => {
-      await wait(id, timeout);
-      prompt.resolve(id);
-      await ready.promise;
-    });
-    const start = daemon.sessions.create({ cwd: repo });
-    const terminal = await prompt.promise;
-    const writes = vi.spyOn(daemon.host, 'write');
-    const scan = vi
-      .spyOn(sessionPrograms, 'trackSessionPrograms')
-      .mockImplementationOnce(async () => {
-        ready.resolve();
-        await new Promise((resolve) => setImmediate(resolve));
-        throw new Error('scan failed');
+  it.each(['stop', 'archive'])(
+    'launches the agent when %s fails as the first shell prompt arrives',
+    async (action) => {
+      const prompt = Promise.withResolvers<string>();
+      const ready = Promise.withResolvers<void>();
+      const wait = daemon.host.waitForOutput.bind(daemon.host);
+      vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async (id, timeout) => {
+        await wait(id, timeout);
+        prompt.resolve(id);
+        await ready.promise;
       });
-    try {
-      await expect(
-        daemon.sessions.stop(daemon.store.getTerminal(terminal)!.sessionId),
-      ).rejects.toThrow('scan failed');
-      await start;
-      expect(writes).toHaveBeenCalledWith(terminal, expect.stringContaining('fake-agent.mjs'));
-    } finally {
-      scan.mockRestore();
-    }
-  });
+      const start = daemon.sessions.create({ cwd: repo });
+      const terminal = await prompt.promise;
+      const writes = vi.spyOn(daemon.host, 'write');
+      const scan = vi
+        .spyOn(sessionPrograms, 'trackSessionPrograms')
+        .mockImplementationOnce(async () => {
+          ready.resolve();
+          await new Promise((resolve) => setImmediate(resolve));
+          throw new Error('scan failed');
+        });
+      try {
+        const id = daemon.store.getTerminal(terminal)!.sessionId;
+        const stopping =
+          action === 'stop' ? daemon.sessions.stop(id) : daemon.sessions.archive(id, 'archive');
+        await expect(stopping).rejects.toThrow('scan failed');
+        await start;
+        expect(writes).toHaveBeenCalledWith(terminal, expect.stringContaining('fake-agent.mjs'));
+      } finally {
+        scan.mockRestore();
+      }
+    },
+  );
 
   it('keeps a session that the owner stopped in Ended after a restart', async () => {
     const { session } = await startSession();
