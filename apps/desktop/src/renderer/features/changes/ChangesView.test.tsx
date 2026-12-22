@@ -710,43 +710,53 @@ describe('ChangesView', () => {
     }
   });
 
-  it('shows the discussion when a linked test fails to load and does not scroll again on recovery', async () => {
-    let failRead = true;
-    const testFile = changeFile({
-      tests: [{ testPath: 'retry_test.go', notes: [], check: 'unchecked', checkedAt: null }],
-    });
-    installBridge({
-      'changes.get': () =>
-        changesView({
-          workspaces: [workspace({ changes: [change([testFile])] })],
-          threads: [thread({ id: 7, path: 'retry_test.go', fromLine: 3, toLine: 3 })],
-        }),
-      'files.read': ({ path }: { path: string }) => {
-        if (path === 'retry_test.go' && failRead) throw new Error('The file is gone');
-        // A read that takes a moment, as a real one does.
-        return new Promise((resolve) => setTimeout(() => resolve({ content: fileContent }), 20));
-      },
-    });
-    const stepped = steppedFrames();
-    try {
-      const { client, findByText } = renderWithQueries(
-        <ChangesView sessionId="s1" focus={{ threadId: 7, nonce: 1 }} />,
-      );
-      await findByText('The file is gone');
-      await stepped.runUntilIdle();
-      expect(scrollIntoView.mock.contexts).toEqual([
-        screen.getByRole('region', { name: /Comment.*Line 3/ }),
-      ]);
-      scrollIntoView.mockClear();
-      failRead = false;
-      await act(() => client.invalidateQueries({ queryKey: keys.allFiles }));
-      await screen.findByRole('button', { name: 'Select line 3' });
-      await stepped.runUntilIdle();
-      expect(scrollIntoView).not.toHaveBeenCalled();
-    } finally {
-      stepped.restore();
-    }
-  });
+  it.each(['discussion', 'back button'])(
+    'keeps focus on the %s without scrolling when a linked test recovers',
+    async (target) => {
+      let failRead = true;
+      const testFile = changeFile({
+        tests: [{ testPath: 'retry_test.go', notes: [], check: 'unchecked', checkedAt: null }],
+      });
+      installBridge({
+        'changes.get': () =>
+          changesView({
+            workspaces: [workspace({ changes: [change([testFile])] })],
+            threads: [thread({ id: 7, path: 'retry_test.go', fromLine: 3, toLine: 3 })],
+          }),
+        'files.read': ({ path }: { path: string }) => {
+          if (path === 'retry_test.go' && failRead) throw new Error('The file is gone');
+          // A read that takes a moment, as a real one does.
+          return new Promise((resolve) => setTimeout(() => resolve({ content: fileContent }), 20));
+        },
+      });
+      const stepped = steppedFrames();
+      try {
+        const { client, findByText } = renderWithQueries(
+          <ChangesView sessionId="s1" focus={{ threadId: 7, nonce: 1 }} />,
+        );
+        await findByText('The file is gone');
+        await stepped.runUntilIdle();
+        const discussion = () => screen.getByRole('region', { name: /Comment.*Line 3/ });
+        expect(scrollIntoView.mock.contexts).toEqual([discussion()]);
+        const back = screen.getByRole('button', { name: /Back to retry\.go/ });
+        const control =
+          target === 'discussion'
+            ? within(discussion()).getByRole('button', { name: 'Resolve' })
+            : back;
+        control.focus();
+        expect(control).toHaveFocus();
+        scrollIntoView.mockClear();
+        failRead = false;
+        await act(() => client.invalidateQueries({ queryKey: keys.allFiles }));
+        await screen.findByRole('button', { name: 'Select line 3' });
+        await stepped.runUntilIdle();
+        expect(target === 'discussion' ? discussion() : back).toHaveFocus();
+        expect(scrollIntoView).not.toHaveBeenCalled();
+      } finally {
+        stepped.restore();
+      }
+    },
+  );
 
   it('keeps a reply draft to a review thread when another copy of it takes replies, and names the view', async () => {
     const message = (id: number, author: 'host' | 'you', body: string) => ({
@@ -1410,6 +1420,7 @@ describe('on-demand patches', () => {
     expect(reply()).toBeNull();
     await act(async () => retry.resolve(diffFile()));
     await screen.findByRole('button', { name: 'Select line 20' });
+    expect(screen.getByRole('region', { name: /Comment.*Line 20/ })).toHaveFocus();
     expect(comment()).toBeInTheDocument();
     expect(reply()).toBeInTheDocument();
     expect(screen.queryByText(/Comments on lines that the diff does not show/)).toBeNull();

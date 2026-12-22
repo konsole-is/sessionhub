@@ -40,6 +40,18 @@ export function rangeLabel(thread: Pick<Thread, 'fromLine' | 'toLine'>): string 
     : `Lines ${thread.fromLine}-${thread.toLine}`;
 }
 
+function keepFocusOnMove(section: HTMLElement | null) {
+  if (!section) return;
+  return () => {
+    if (!section.contains(document.activeElement)) return;
+    const file = section.closest('article');
+    queueMicrotask(() => {
+      if (document.activeElement === document.body)
+        file?.querySelector<HTMLElement>(`#${section.id}`)?.focus({ preventScroll: true });
+    });
+  };
+}
+
 /**
  * A comment thread as a chat with the session. A review thread of a code host works the
  * same way, and adds posting to the code host and resolving there.
@@ -102,6 +114,7 @@ export function ThreadBlock({
   return (
     // In a view with parts, a thread is a part that takes the focus itself; Tab then goes into it.
     <section
+      ref={focused ? keepFocusOnMove : undefined}
       id={`thread-${thread.id}`}
       aria-label={`${kind} · ${range}`}
       className={`${styles.thread} ${focused ? styles.focused : ''}`}
