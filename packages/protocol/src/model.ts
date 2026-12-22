@@ -766,6 +766,8 @@ export type FileRole = 'core' | 'generated' | 'mechanical' | 'test';
 export interface DiffFile {
   /** A summary has empty hunks. Pass this version to changes.patch to read them. */
   patchVersion?: string;
+  /** A symlink's patch version does not cover the target that files.read returns. */
+  symlink?: boolean;
   path: string;
   oldPath: string | null;
   status: FileStatus;

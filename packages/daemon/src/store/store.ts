@@ -1426,6 +1426,15 @@ export class Store {
     return id;
   }
 
+  latestCoverageId(sessionId: string, root: string): number | null {
+    const row = this.db
+      .prepare(
+        'SELECT id FROM coverage_reports WHERE session_id = ? AND root = ? ORDER BY at DESC, id DESC LIMIT 1',
+      )
+      .get(sessionId, root);
+    return row ? Number(row.id) : null;
+  }
+
   latestCoverage(sessionId: string, root: string): CoverageRecord | null {
     const row = this.db
       .prepare(

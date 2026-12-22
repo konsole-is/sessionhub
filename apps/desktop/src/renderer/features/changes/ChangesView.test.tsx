@@ -1,7 +1,7 @@
 import { RpcError } from '@sessionhub/protocol';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { keys } from '../../api/queries.ts';
+import { invalidateTopic, keys } from '../../api/queries.ts';
 import type { Move } from '../../keys/focus-map.ts';
 import { claimMove } from '../../keys/FocusZones.tsx';
 import { installBridge } from '../../test/bridge.ts';
@@ -820,5 +820,56 @@ describe('on-demand patches', () => {
     await screen.findByRole('button', { name: 'Select line 5' });
     expect(request).toHaveBeenCalledWith('changes.get', { sessionId: 's1' });
     expect(request.mock.calls.some(([method]) => method === 'changes.patch')).toBe(false);
+  });
+
+  it('only offers a line reply once its initial patch places the thread', async () => {
+    const pending = Promise.withResolvers<ReturnType<typeof diffFile>>();
+    installBridge({
+      'changes.get': () => ({ ...listed(), threads: [thread()] }),
+      'changes.patch': () => pending.promise,
+      'files.read': () => ({ content: fileContent }),
+    });
+    renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+    await screen.findByText(/Loading diff/);
+    expect(screen.queryByRole('textbox', { name: 'Reply to the session' })).toBeNull();
+    await act(async () => pending.resolve(diffFile()));
+    const reply = await screen.findByRole('textbox', { name: 'Reply to the session' });
+    await userEvent.type(reply, 'Keep this reply');
+    expect(reply).toHaveValue('Keep this reply');
+    expect(screen.queryByText(/Comments on lines that the diff does not show/)).toBeNull();
+  });
+
+  it('refreshes the whole file when the target of an unchanged symlink changes', async () => {
+    const list = listed();
+    list.workspaces[0]!.diff[0]!.symlink = true;
+    let content = 'original content';
+    const patch = vi.fn(() => diffFile());
+    installBridge({
+      'changes.get': () => list,
+      'changes.patch': patch,
+      'files.read': () => ({ content }),
+    });
+    const { client } = renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Whole file' }));
+    await waitFor(() => expect(screen.getByRole('article')).toHaveTextContent(content));
+    content = 'updated content';
+    act(() => invalidateTopic(client, 'changes', 's1'));
+    await waitFor(() => expect(screen.getByRole('article')).toHaveTextContent(content));
+    expect(patch).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the summary counts in the file header when the patch exceeds the size limit', async () => {
+    const list = listed();
+    Object.assign(list.workspaces[0]!.diff[0]!, { additions: 1, deletions: 1 });
+    installBridge({
+      'changes.get': () => list,
+      'changes.patch': () => diffFile({ tooLarge: true, hunks: [], additions: 0, deletions: 0 }),
+      'files.read': () => {
+        throw new RpcError('Too large', 'too_large');
+      },
+    });
+    renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+    await screen.findByRole('button', { name: 'Open externally' });
+    expect(screen.getByRole('article')).toHaveTextContent('+1 -1');
   });
 });

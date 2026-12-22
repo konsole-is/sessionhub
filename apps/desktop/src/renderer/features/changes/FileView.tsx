@@ -350,7 +350,7 @@ export function FileView({
     deleted && !source.readsBase ? null : file.path,
     visible,
     deleted ? 'base' : 'head',
-    summary?.patchVersion,
+    summary?.symlink ? undefined : summary?.patchVersion,
   );
   const noPreview = diff?.binary || (diff?.tooLarge && (mode === 'diff' || error !== null));
   const local = !deleted && source === filesSource;
@@ -417,7 +417,7 @@ export function FileView({
         )}
         <code className={styles.filePath}>{file.path}</code>
         {role && <Badge {...(file.foldReason ? { title: file.foldReason } : {})}>{role}</Badge>}
-        {diff && <DiffStat additions={diff.additions} deletions={diff.deletions} />}
+        {summary && <DiffStat additions={summary.additions} deletions={summary.deletions} />}
         <div className={styles.segmented} role="group" aria-label="View">
           <button type="button" aria-pressed={mode === 'diff'} onClick={() => onModeChange('diff')}>
             Diff
@@ -458,7 +458,7 @@ export function FileView({
         <p className={styles.muted}>A binary file changed.</p>
       ) : diff?.tooLarge && mode === 'diff' ? (
         <p className={styles.muted}>This change is too large to show.</p>
-      ) : (
+      ) : summary?.patchVersion && patch.isPending ? null : (
         <CommentableCode
           key={`${workspace.root}/${file.path}`}
           sessionId={workspace.sessionId}

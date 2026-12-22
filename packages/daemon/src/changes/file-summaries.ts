@@ -74,6 +74,10 @@ export interface FileDetails {
   landed: boolean;
 }
 
+export type SummaryRequest =
+  | { mode: 'summary'; coverageId: number | null }
+  | { mode: 'details'; coverage: CoverageRecord | null };
+
 interface Cached {
   counts: DiffCounts;
   details?: FileDetails & {
@@ -85,6 +89,7 @@ interface Cached {
 
 interface Entry extends ChangedPath {
   version: string;
+  state: ReturnType<typeof stamp>;
   generated: boolean;
   cached?: Cached;
 }
@@ -96,7 +101,10 @@ function fingerprint(...values: unknown[]): string {
 function stamp(full: string) {
   try {
     const stat = lstatSync(full, { bigint: true });
-    return [stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
+    return {
+      id: [stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeNs, stat.ctimeNs].join(':'),
+      symlink: stat.isSymbolicLink(),
+    };
   } catch {
     return null;
   }
@@ -250,12 +258,12 @@ export class FileSummaries {
     return edits.map((edit): Entry => {
       const attrs = attributes.get(edit.path);
       const generated = attrs?.get('linguist-generated');
-      const version = fingerprint(root, base.commit, edit, stamp(join(root, edit.path)), [
-        ...(attrs ?? []),
-      ]);
+      const state = stamp(join(root, edit.path));
+      const version = fingerprint(root, base.commit, edit, state?.id, [...(attrs ?? [])]);
       return {
         ...edit,
         version,
+        state,
         generated: generated === 'true' || generated === 'set',
         cached: this.cache.get(version),
       };
@@ -268,7 +276,6 @@ export class FileSummaries {
     const file = entries.find((entry) => entry.version === version);
     if (!file) throw outdated();
     const full = join(root, path);
-    const before = stamp(full);
     let result: DiffFile | undefined;
     if (file.raw) {
       const patches = await trackedPatches(root, base.commit!, pathsFor([file]));
@@ -277,7 +284,8 @@ export class FileSummaries {
       const content = untrackedContent(full);
       if (content !== undefined) result = untrackedFileDiff(path, content);
     }
-    if (!result || result.oldPath !== file.oldPath || stamp(full) !== before) throw outdated();
+    if (!result || result.oldPath !== file.oldPath || stamp(full)?.id !== file.state?.id)
+      throw outdated();
     return result;
   }
 
@@ -308,18 +316,16 @@ export class FileSummaries {
         ...cached.counts,
         hunks: [],
         patchVersion: version,
+        ...(entry.state?.symlink ? { symlink: true } : {}),
       };
       rows.set(path, { file, cached, generated });
     }
     return rows;
   }
 
-  async list(
-    root: string,
-    base: Base,
-    coverage: CoverageRecord | null,
-    mode: 'summary' | 'details',
-  ) {
+  async list(root: string, base: Base, request: SummaryRequest) {
+    const coverageId =
+      request.mode === 'summary' ? request.coverageId : (request.coverage?.id ?? null);
     const rows = await this.rows(root, base);
     const files = [...rows.values()].map((row) => row.file);
     const tip =
@@ -338,13 +344,14 @@ export class FileSummaries {
       if (
         prior &&
         prior.tip === tip &&
-        prior.coverage === (coverage?.id ?? null) &&
+        prior.coverage === coverageId &&
         importsCurrent(root, moves, prior)
       ) {
         details.set(row.file.path, prior);
       } else pending.push(row.file);
     }
-    if (mode === 'details' && pending.length) {
+    if (request.mode === 'details' && pending.length) {
+      const { coverage } = request;
       const onRef = tip
         ? await filesOnRef(root, tip, pending, base.mirror, base.commit).catch(() => null)
         : new Set<string>();
@@ -369,7 +376,7 @@ export class FileSummaries {
           row.cached.details = {
             ...result,
             tip,
-            coverage: coverage?.id ?? null,
+            coverage: coverageId,
             ...(candidates
               ? {
                   imports: {
@@ -393,7 +400,7 @@ export class FileSummaries {
       landed,
       generated,
       moves: fileMoves(files, new Set(), new Set()),
-      pending: mode === 'summary' && pending.length > 0,
+      pending: request.mode === 'summary' && (pending.length > 0 || coverageId !== null),
     };
   }
 }

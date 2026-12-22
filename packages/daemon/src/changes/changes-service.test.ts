@@ -610,7 +610,9 @@ describe('loading a Changes list before opening a file', () => {
         expect.objectContaining({ path: 'generated.ts', role: 'generated' }),
       ]),
     );
-    expect((await changes.view(session, 'summary')).workspaces[0]).toEqual(ready);
+    const [cached] = (await changes.view(session, 'summary')).workspaces;
+    expect(cached!.changes).toEqual(ready!.changes);
+    expect(cached!.diff).toEqual(ready!.diff);
   });
 
   it('reuses unchanged files, rejects stale patches and checks folder and literal path membership', async () => {
@@ -645,5 +647,51 @@ describe('loading a Changes list before opening a file', () => {
     ).rejects.toMatchObject({ code: 'invalid' });
     for (const path of ['*.txt', '../stable.txt', '.git/config'])
       await expect(changes.patch(session, dir, path, stable!.patchVersion!)).rejects.toBeDefined();
+  });
+
+  it('defers reading the coverage report and checking file times until details', async () => {
+    const { dir } = repo();
+    writeFileSync(join(dir, 'base.txt'), 'new line\n');
+    const { changes, session, store } = service(dir);
+    const report = (missed: number[]) =>
+      store.addCoverage('s', {
+        root: dir,
+        path: 'report',
+        format: 'lcov',
+        fileTimes: { 'base.txt': 0 },
+        lines: { 'base.txt': { ran: [], missed } },
+      });
+    report([1]);
+    const read = vi.spyOn(store, 'latestCoverage');
+    const view = async (mode: 'summary' | 'details') =>
+      (await changes.view(session, mode)).workspaces[0]!;
+    const first = await view('summary');
+    expect(read).not.toHaveBeenCalled();
+    expect(first.detailsPending).toBe(true);
+    expect(first.coverageAt).toBeNull();
+    const ready = await view('details');
+    expect(ready.coverageStale).toBe(true);
+    expect(ready.changes[0]!.files[0]!.uncovered).toEqual([[1, 1]]);
+    expect((await view('summary')).detailsPending).toBe(true);
+    report([]);
+    const replaced = await view('summary');
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(replaced.changes[0]!.files[0]!.uncovered).toBeNull();
+    expect((await view('details')).changes[0]!.files[0]!.uncovered).toEqual([]);
+  });
+
+  it('identifies symlinks whose patch stays the same when the preview content changes', async () => {
+    const { dir } = repo();
+    symlinkSync('base.txt', join(dir, 'alias.txt'));
+    const { changes, session } = service(dir);
+    const alias = async () =>
+      (await changes.view(session, 'summary')).workspaces[0]!.diff.find(
+        (file) => file.path === 'alias.txt',
+      )!;
+    const listed = await alias();
+    expect(listed).toMatchObject({ symlink: true });
+    writeFileSync(join(dir, 'base.txt'), 'new content\n');
+    expect((await alias()).patchVersion).toBe(listed.patchVersion);
+    expect(await changes.readFile(session, dir, listed.path)).toBe('new content\n');
   });
 });

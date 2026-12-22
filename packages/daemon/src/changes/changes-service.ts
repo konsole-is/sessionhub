@@ -17,6 +17,7 @@ import {
   uncoveredRanges,
   untrackedContent,
   type FileDetails,
+  type SummaryRequest,
 } from './file-summaries.ts';
 import { classifyFile, fileMoves, importCandidates } from '../git/classify.ts';
 import { mergeHostCopies, type AgentRunning } from './thread-copies.ts';
@@ -500,17 +501,16 @@ export class ChangesService {
   private async workspaceFiles(
     root: string,
     found: Awaited<ReturnType<typeof folderPullRequest>>,
-    coverage: CoverageRecord | null,
-    mode?: 'summary' | 'details',
+    request?: SummaryRequest,
   ) {
-    if (mode) {
+    if (request) {
       const branch = found?.pr.baseRefName;
       const base = await workspaceBase(
         root,
         found && branch ? { branch, slug: found.slug } : null,
         this.mirrors,
       );
-      return this.summaries.list(root, base, coverage, mode);
+      return this.summaries.list(root, base, request);
     }
     const { base, files, landed } = await this.comparison(root, found);
     const generated = await generatedByAttributes(
@@ -546,9 +546,15 @@ export class ChangesService {
       };
     }
     const found = await folderPullRequest(this.store, ref.sessionId, ref.root);
-    const coverage = this.store.latestCoverage(ref.sessionId, ref.root);
+    const coverage = mode === 'summary' ? null : this.store.latestCoverage(ref.sessionId, ref.root);
+    const request: SummaryRequest | undefined =
+      mode === 'summary'
+        ? { mode, coverageId: this.store.latestCoverageId(ref.sessionId, ref.root) }
+        : mode === 'details'
+          ? { mode, coverage }
+          : undefined;
     const links = this.store.testLinksOf(ref.sessionId, ref.root);
-    const comparison = await this.workspaceFiles(ref.root, found, coverage, mode);
+    const comparison = await this.workspaceFiles(ref.root, found, request);
     const { base, files, pending } = comparison;
     const changes = groupChanges({
       ...comparison,
