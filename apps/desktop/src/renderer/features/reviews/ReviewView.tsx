@@ -277,7 +277,7 @@ export function ReviewView({
   }, [handledFocus, onFocusHandled]);
 
   useEffect(() => {
-    if (!scrollTarget) return;
+    if (!visible || !scrollTarget) return;
     let frame = 0;
     let tries = 0;
     const attempt = () => {
@@ -301,7 +301,7 @@ export function ReviewView({
     };
     frame = requestAnimationFrame(attempt);
     return () => cancelAnimationFrame(frame);
-  }, [scrollTarget, mode, queryClient]);
+  }, [scrollTarget, mode, queryClient, visible]);
 
   // A new grouping must not move the questions about the whole pull request, so they hang on
   // the first path of the pinned diff, not on the first file of a group.
@@ -565,6 +565,9 @@ export function ReviewView({
                           onBack={() => setTestPath(null)}
                           focusedThread={focusedThread}
                           visible={visible}
+                          targetLine={
+                            scrollTarget && 'line' in scrollTarget ? scrollTarget.line : undefined
+                          }
                         />
                       ) : located ? (
                         <FileView
@@ -587,6 +590,9 @@ export function ReviewView({
                             }
                           }}
                           visible={visible}
+                          targetLine={
+                            scrollTarget && 'line' in scrollTarget ? scrollTarget.line : undefined
+                          }
                           renderLineExtras={renderLineExtras}
                           renderLineForm={(filePath, range, close) => (
                             <LineForm view={view} path={filePath} range={range} close={close} />

@@ -364,6 +364,9 @@ export function TerminalPane({
     // Output that arrives before the scrollback is written waits, so it keeps its order.
     type Output = Notifications['terminal.data' | 'terminal.exit'];
     let pending: Output[] | null = [];
+    let queued = 0;
+    let resume: (() => void) | undefined;
+    const urgent = () => queued >= 256 * 1024;
     // Where the attached scrollback ends. The main process does not keep the order of the attach
     // reply and the output events, so output that the scrollback holds can come before or after it.
     let attachedEnd: number | undefined;
@@ -400,8 +403,11 @@ export function TerminalPane({
     };
     const receive = (event: Output) => {
       if (event.terminalId !== terminalId) return;
-      if (pending) pending.push(event);
-      else show(event);
+      if (!pending) return show(event);
+      pending.push(event);
+      queued += 64 + ('data' in event ? event.data.length : 0);
+      // A background xterm can stall. Finish fetching history before live output piles up.
+      if (urgent()) resume?.();
     };
     const offData = bridge().on('terminal.data', receive);
     const offExit = bridge().on('terminal.exit', receive);
@@ -417,36 +423,79 @@ export function TerminalPane({
       // Fitting emits no resize when xterm already fits, even if the PTY differs.
       if (shellSize?.cols !== term.cols || shellSize.rows !== term.rows) resizeShell(term);
     };
-    void request('terminals.attach', { terminalId })
-      .then(({ buffer, end, generation: attachedGeneration, cols, rows, sizes }) => {
-        if (disposed) return;
+    let currentReplay: string | undefined;
+    const cancelReplay = () => {
+      if (currentReplay) {
+        void request('terminals.replay', {
+          terminalId,
+          replayId: currentReplay,
+          cancel: true,
+        }).catch(() => {});
+        currentReplay = undefined;
+      }
+    };
+    const flush = () => {
+      if (disposed) return;
+      for (const event of pending ?? []) show(event);
+      pending = null;
+      fitPane();
+    };
+    void request('terminals.attach', { terminalId, paged: true })
+      .then(({ buffer, end, generation: attachedGeneration, cols, rows, sizes, replayId }) => {
+        currentReplay = replayId;
+        if (disposed) return cancelReplay();
         attachedEnd = end;
         generation = attachedGeneration;
         shellSize = cols && rows ? { cols, rows } : undefined;
         // A hidden pane cannot measure its box. Wrapping at xterm's default
         // 80x24 can corrupt partial redraws even after the pane becomes visible.
         const first = sizes?.[0] ?? shellSize;
-        let start = 0;
         if (first) {
           // Buffered redraws still target the old PTY size. Fitting early can
           // clamp a footer redraw onto the prompt when the pane gets shorter.
           term.resize(first.cols, first.rows);
-          for (const size of sizes?.slice(1) ?? []) {
-            term.write(buffer.slice(start, size.offset), () => {
+        } else if (element.clientWidth && element.clientHeight) fit.fit();
+        let position = 0;
+        let resize = 1;
+        const page = (data: string, id?: string) => {
+          currentReplay = id;
+          if (disposed) return cancelReplay();
+          let start = 0;
+          while (
+            sizes &&
+            resize < sizes.length &&
+            sizes[resize]!.offset <= position + data.length
+          ) {
+            const size = sizes[resize++]!;
+            const offset = size.offset - position;
+            term.write(data.slice(start, offset), () => {
               if (!disposed) term.resize(size.cols, size.rows);
             });
-            start = size.offset;
+            start = offset;
           }
-        } else if (element.clientWidth && element.clientHeight) fit.fit();
-        writeOutput(buffer.slice(start));
-        for (const event of pending ?? []) show(event);
-        pending = null;
-        fitPane();
+          position += data.length;
+          if (!id) {
+            writeOutput(data.slice(start));
+            flush();
+            return;
+          }
+          const readNext = () => {
+            if (disposed || resume !== readNext) return;
+            resume = undefined;
+            void request('terminals.replay', { terminalId, replayId: id })
+              .then((next) => page(next.buffer, next.replayId))
+              .catch(() => {
+                cancelReplay();
+                flush();
+              });
+          };
+          resume = readNext;
+          term.write(data.slice(start), readNext);
+          if (urgent()) readNext();
+        };
+        page(buffer, replayId);
       })
-      .catch(() => {
-        pending = null;
-        fitPane();
-      });
+      .catch(flush);
 
     // On the second screen, where a full-screen program such as Claude Code draws, the
     // terminal still offers a scrollbar over the history of the first screen. A drag there
@@ -484,6 +533,7 @@ export function TerminalPane({
       element.removeEventListener('wheel', stopJump, true);
       offData();
       offExit();
+      cancelReplay();
       void request('terminals.detach', { terminalId }).catch(() => {});
       terminal.current = null;
       term.dispose();

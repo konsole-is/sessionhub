@@ -24,7 +24,7 @@ const terminal = (patch: Partial<Terminal> = {}): Terminal => ({
 
 // The recorder that the controller opened last, with the callbacks that it gave.
 let recorder: {
-  close: ReturnType<typeof vi.fn<() => void>>;
+  close: ReturnType<typeof vi.fn<(done?: () => void) => void>>;
   onSamples: (samples: Float32Array) => void;
   onLevel: (level: number) => void;
 } | null = null;
@@ -32,7 +32,7 @@ let recorder: {
 beforeEach(() => {
   recorder = null;
   vi.mocked(openRecorder).mockImplementation(async (onSamples, onLevel) => {
-    recorder = { close: vi.fn<() => void>(), onSamples, onLevel };
+    recorder = { close: vi.fn((done?: () => void) => done?.()), onSamples, onLevel };
     return recorder;
   });
 });
@@ -129,7 +129,7 @@ describe('useSpeechController', () => {
     vi.mocked(openRecorder).mockImplementationOnce(async (onSamples, onLevel) => {
       onSamples(new Float32Array(800));
       onLevel(0.5);
-      recorder = { close: vi.fn<() => void>(), onSamples, onLevel };
+      recorder = { close: vi.fn((done?: () => void) => done?.()), onSamples, onLevel };
       return recorder;
     });
     const s = setup();
@@ -197,6 +197,41 @@ describe('useSpeechController', () => {
     expect(s.hook.result.current.view.phase).toBe('idle');
   });
 
+  it('keeps the only block of a short press when it arrives on release', async () => {
+    const s = setup();
+    await openMicrophone(s);
+    let finish: (() => void) | undefined;
+    recorder!.close.mockImplementationOnce((done) => {
+      finish = done;
+    });
+    release(s);
+    expect(s.speech.speech.cancel).not.toHaveBeenCalled();
+    expect(s.speech.speech.stop).not.toHaveBeenCalled();
+    act(() => {
+      recorder!.onSamples(new Float32Array([1, 2]));
+      recorder!.onLevel(0.5);
+      finish?.();
+    });
+    expect(s.speech.speech.pushAudio.mock.calls).toEqual([[new Float32Array([1, 2])]]);
+    expect(s.speech.speech.stop).toHaveBeenCalledOnce();
+    act(() => s.speech.emit({ type: 'final', text: 'short' }));
+    await waitFor(() => expect(s.writes()).toEqual([{ terminalId: 't1', data: 'short ' }]));
+  });
+
+  it('cannot finish a cancelled recording after its window closed during the drain', async () => {
+    const s = setup();
+    await listen(s);
+    let finish: (() => void) | undefined;
+    recorder!.close.mockImplementationOnce((done) => {
+      finish = done;
+    });
+    release(s);
+    s.hook.unmount();
+    finish?.();
+    expect(s.speech.speech.cancel).toHaveBeenCalled();
+    expect(s.speech.speech.stop).not.toHaveBeenCalled();
+  });
+
   it('types into the session where listening started after the owner moved to another', async () => {
     const s = setup();
     act(() => void s.hook.result.current.talk({ kind: 'click' }, 's1'));
@@ -255,6 +290,21 @@ describe('useSpeechController', () => {
       message: 'Speech to text stopped. Try again.',
     });
     expect(s.hook.result.current.target).toBe('s1');
+  });
+
+  it('aborts microphone setup when the engine fails to load', async () => {
+    const s = setup();
+    const opening = Promise.withResolvers<{ close: () => void }>();
+    vi.mocked(openRecorder).mockReturnValueOnce(opening.promise);
+    hold(s);
+    await waitFor(() => expect(s.speech.speech.start).toHaveBeenCalled());
+    await act(async () => s.speech.ready());
+    const signal = vi.mocked(openRecorder).mock.calls.at(-1)?.[3];
+    act(() => s.speech.emit({ type: 'error', reason: 'engine', message: 'load failed' }));
+    expect(signal?.aborted).toBe(true);
+    expect(s.hook.result.current.view.phase).toBe('error');
+    await act(async () => opening.reject(new Error('aborted')));
+    expect(s.writes()).toEqual([]);
   });
 
   it('starts again after an error', async () => {
@@ -327,6 +377,16 @@ describe('useSpeechController', () => {
     await waitFor(() =>
       expect(s.hook.result.current.view).toEqual({ phase: 'error', message: NOT_SENT_MESSAGE }),
     );
+    expect(s.writes()).toEqual([]);
+  });
+
+  it('does not type when the controller unmounts while checking the target', async () => {
+    const s = setup();
+    await listen(s);
+    release(s);
+    act(() => s.speech.emit({ type: 'final', text: 'late' }));
+    s.hook.unmount();
+    await act(async () => {});
     expect(s.writes()).toEqual([]);
   });
 

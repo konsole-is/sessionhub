@@ -26,6 +26,7 @@ export const RENDERER_METHODS: ReadonlySet<string> = new Set<MethodName>([
   'terminals.openShell',
   'terminals.close',
   'terminals.attach',
+  'terminals.replay',
   'terminals.detach',
   'terminals.write',
   'terminals.resize',

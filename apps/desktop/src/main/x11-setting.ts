@@ -16,8 +16,8 @@ export function readX11Setting(): boolean {
 export const X11_SWITCH = '--ozone-platform=x11';
 
 /**
- * Whether the app must start again with X11_SWITCH: on Linux under Wayland, when
- * `wantX11` asks for XWayland and `argv` does not have the switch yet.
+ * On Linux under Wayland, use XWayland when requested by the setting
+ * unless the caller has already selected an Ozone platform.
  */
 export function needsX11Restart(
   platform: NodeJS.Platform,
@@ -26,6 +26,9 @@ export function needsX11Restart(
   wantX11: boolean,
 ): boolean {
   return (
-    platform === 'linux' && Boolean(env.WAYLAND_DISPLAY) && wantX11 && !argv.includes(X11_SWITCH)
+    platform === 'linux' &&
+    Boolean(env.WAYLAND_DISPLAY) &&
+    wantX11 &&
+    !argv.some((arg) => arg === '--ozone-platform' || arg.startsWith('--ozone-platform='))
   );
 }

@@ -260,11 +260,10 @@ function speechModel(model: unknown): SpeechModelId {
 
 function registerSpeech(speech: SpeechService): void {
   const userData = app.getPath('userData');
-  handle(channels.speechStart, (event, model: unknown) =>
-    speechReply(() => speech.start(event.sender, speechModel(model))),
+  handle(channels.speechStart, (event, model: unknown, request: number) =>
+    speechReply(() => speech.start(event.sender, speechModel(model), request)),
   );
-  handle(channels.speechStop, () => speechReply(() => speech.stop()));
-  handle(channels.speechCancel, () => speechReply(() => speech.cancel()));
+  handle(channels.speechCancel, (event) => speechReply(() => speech.forgetSender(event.sender.id)));
   handle(channels.speechListModels, () => speechReply(() => listModels(userData)));
   handle(channels.speechDeleteModel, (_event, model: unknown) =>
     speechReply(() => deleteModel(userData, speechModel(model))),

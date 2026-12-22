@@ -15,6 +15,38 @@ describe('highlighting', () => {
     expect(highlightLanguage('x\n'.repeat(9000), 'big.ts')).toBeNull();
   });
 
+  it('releases the previous tokens when a file is hidden', async () => {
+    const code = 'const x = 1;';
+    const { result, rerender } = renderHook((text: string | null) => useTokens(text, 'sample.ts'), {
+      initialProps: code as string | null,
+    });
+    await waitFor(() => expect(result.current).not.toBeNull(), { timeout: 10000 });
+    rerender(null);
+    rerender(code);
+    expect(result.current).toBeNull();
+    await waitFor(() => expect(result.current).not.toBeNull());
+  }, 15000);
+
+  it('highlights only requested lines while preserving syntax across skipped lines', async () => {
+    const code =
+      'const before = 1;\n/* start\n' +
+      'comment\n'.repeat(1000) +
+      'const inside = 2;\n*/\nconst after = 3;';
+    const { result, rerender } = renderHook(
+      (lines: number[]) => useTokens(code, 'sample.ts', lines),
+      { initialProps: [1003, 1005] },
+    );
+    await waitFor(() => expect(result.current?.[1004]).toBeDefined(), { timeout: 10000 });
+    expect(result.current?.[1002]).toHaveLength(1);
+    expect(result.current?.[1004]!.length).toBeGreaterThan(1);
+    expect(result.current?.[0]).toBeUndefined();
+    rerender([1]);
+    await waitFor(() => expect(result.current?.[0]).toBeDefined());
+    expect(result.current?.[1002]).toBeUndefined();
+    rerender([1003]);
+    await waitFor(() => expect(result.current?.[1002]).toHaveLength(1));
+  }, 15000);
+
   it('keeps a line over 2,000 characters as one plain token', async () => {
     const long = `const data = "${'a'.repeat(2500)}";`;
     const { result } = renderHook(() => useTokens(`${long}\nconst x = 1;\n`, 'bundle.ts'));

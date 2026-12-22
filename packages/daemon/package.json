@@ -7,6 +7,7 @@
     ".": "./src/index.ts",
     "./editor": "./src/sessions/editor.ts",
     "./main": "./src/main.ts",
+    "./mcp-server": "./src/agents/mcp-server.ts",
     "./tool-schemas": "./src/agents/tool-schemas.ts",
     "./spool": "./src/spool.ts",
     "./install": "./src/install/claude-install.ts"
@@ -18,6 +19,7 @@
     "typecheck": "tsc"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@sessionhub/protocol": "workspace:*",
     "@xterm/addon-serialize": "0.14.0",
     "@xterm/addon-unicode-graphemes": "0.4.0",

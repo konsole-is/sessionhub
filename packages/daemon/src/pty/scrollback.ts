@@ -1,3 +1,6 @@
+import { promisify } from 'node:util';
+import { deflateRaw, inflateRawSync } from 'node:zlib';
+
 import type { ReplaySize } from '@sessionhub/protocol';
 import { SerializeAddon } from '@xterm/addon-serialize';
 import xterm from '@xterm/headless';
@@ -11,6 +14,36 @@ const { UnicodeGraphemesAddon } = await import('@xterm/addon-unicode-graphemes')
   Buffer.poolSize = poolSize;
 });
 
+const compress = promisify(deflateRaw);
+const blockSize = 64 * 1024;
+const pageSize = 96 * 1024;
+
+interface Block {
+  data: string | Buffer;
+  /** Original write boundaries, so compression cannot change the eviction policy. */
+  ends: number[];
+  sealed: boolean;
+}
+
+function unpack(data: string | Buffer): string {
+  return typeof data === 'string' ? data : inflateRawSync(data).toString('utf16le');
+}
+
+function* replayPages(prefix: string, blocks: (string | Buffer)[], cut: number) {
+  let page = prefix;
+  for (const data of blocks) {
+    page += unpack(data).slice(cut);
+    cut = 0;
+    while (page.length > pageSize) {
+      const high = page.charCodeAt(pageSize - 1);
+      const end = high >= 0xd800 && high <= 0xdbff ? pageSize - 1 : pageSize;
+      yield page.slice(0, end);
+      page = page.slice(end);
+    }
+  }
+  if (page) yield page;
+}
+
 type Output = Pick<IPty, 'cols' | 'rows' | 'pause' | 'resume'>;
 const MAX_PENDING_CHARS = 1_000_000;
 
@@ -19,7 +52,10 @@ const MAX_PENDING_CHARS = 1_000_000;
  * that attaches later can redraw the screen.
  */
 export class Scrollback {
-  private chunks: string[] = [];
+  private blocks: Block[] = [];
+  private skip = 0;
+  private firstWrite = 0;
+  private packing?: Promise<number>;
   private size = 0;
   private readonly cut = new TerminalModes();
   private readonly resizes: ReplaySize[] = [];
@@ -40,25 +76,63 @@ export class Scrollback {
   }
 
   append(data: string): void {
+    if (!data) return;
     this.end += data.length;
-    this.chunks.push(data);
     this.size += data.length;
-    if (this.size <= this.limit) return;
-    while (this.size > this.limit && this.chunks.length > 1) {
-      const dropped = this.chunks.shift()!;
-      this.drop(dropped);
-      this.size -= dropped.length;
+    const tail = this.blocks.at(-1);
+    if (tail && typeof tail.data === 'string' && tail.data.length < blockSize) {
+      tail.data += data;
+      tail.ends.push(tail.data.length);
+    } else {
+      this.blocks.push({ data, ends: [data.length], sealed: false });
+      if (tail && !this.packing) void this.compressOlder();
     }
-    if (this.size <= this.limit) return;
-    const only = this.chunks[0]!;
-    let kept = only.slice(only.length - this.limit);
-    // The cut can fall inside an escape sequence, which a client would draw as text.
-    // Starting after the next line break avoids that when the kept output has one.
-    const newline = kept.indexOf('\n');
-    if (newline !== -1) kept = kept.slice(newline + 1);
-    this.drop(only.slice(0, only.length - kept.length));
-    this.chunks = [kept];
-    this.size = kept.length;
+    while (this.size > this.limit) {
+      const block = this.blocks[0]!;
+      const text = unpack(block.data);
+      block.data = text;
+      let end = block.ends[this.firstWrite++]!;
+      if (this.blocks.length === 1 && this.firstWrite === block.ends.length) {
+        // A single oversized write can start mid-escape after clipping. Keep the next full line.
+        const start = text.length - this.limit;
+        const newline = text.indexOf('\n', start);
+        end = newline < 0 ? start : newline + 1;
+        this.firstWrite--;
+      }
+      this.drop(text.slice(this.skip, end));
+      this.size -= end - this.skip;
+      this.skip = end;
+      if (end === text.length) {
+        this.blocks.shift();
+        this.firstWrite = this.skip = 0;
+      }
+    }
+  }
+
+  /** Packs closed blocks off the input path and reports how many bytes the strings saved. */
+  compressOlder(): Promise<number> {
+    return (this.packing ??= this.pack().finally(() => {
+      this.packing = undefined;
+    }));
+  }
+
+  private async pack(): Promise<number> {
+    let saved = 0;
+    for (;;) {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const block = this.blocks.find((b) => !b.sealed);
+      if (!block || block === this.blocks.at(-1)) return saved;
+      block.sealed = true;
+      if (typeof block.data !== 'string' || (block === this.blocks[0] && this.skip)) continue;
+      const text = block.data;
+      // UTF-16 also preserves a surrogate pair split across separate pty writes.
+      const packed = await compress(Buffer.from(text, 'utf16le'), { level: 1 }).catch(() => null);
+      if (!packed || packed.length >= text.length || !this.blocks.includes(block)) continue;
+      if (block === this.blocks[0] && this.skip) continue;
+      // zlib can return a short view of a much larger output buffer.
+      block.data = Buffer.from(packed);
+      saved += text.length - packed.length;
+    }
   }
 
   private drop(data: string): void {
@@ -142,35 +216,68 @@ export class Scrollback {
 
   /** Restores the screen and input modes for a new client without advancing the output offset. */
   async replay(): Promise<{ buffer: string; sizes?: ReplaySize[] }> {
+    const { pages, sizes } = await this.pagedReplay();
+    return { buffer: Array.from(pages).join(''), ...(sizes && { sizes }) };
+  }
+
+  /** Pages and resize offsets share one snapshot, even if the PTY writes during serialization. */
+  async pagedReplay(): Promise<{ pages: IterableIterator<string>; sizes?: ReplaySize[] }> {
     // Only the discarded prefix becomes a screen. Recent output can also
     // contain shell history and links that a screen alone cannot reproduce.
-    const suffix = this.cut.prefix() + this.text();
-    if (!this.screen && !this.resizes.length) return { buffer: suffix };
-    const end = this.end;
+    const blocks = this.blocks.map((block) => block.data);
+    const skip = this.skip;
+    const modes = this.cut.prefix();
+    if (!this.screen && !this.resizes.length) return { pages: replayPages(modes, blocks, skip) };
+    const start = this.end - this.size;
     const resizes = this.resizes.slice();
     const { cols, rows } = this;
     const screen = await this.screen?.serialize();
     const sizes = [{ offset: 0, cols: screen?.width ?? cols, rows }];
     if (screen && screen.width !== cols) sizes.push({ offset: screen.content.length, cols, rows });
-    const buffer = screen ? screen.content + screen.cursor + suffix : suffix;
+    const prefix = screen ? screen.content + screen.cursor + modes : modes;
     for (const { offset, cols, rows } of resizes)
-      sizes.push({ offset: buffer.length - (end - offset), cols, rows });
-    return { buffer, sizes };
+      sizes.push({ offset: prefix.length + offset - start, cols, rows });
+    return { pages: replayPages(prefix, blocks, skip), sizes };
   }
 
   text(): string {
-    return this.chunks.join('');
+    return this.blocks
+      .map((block, i) => unpack(block.data).slice(i === 0 ? this.skip : 0))
+      .join('');
   }
 
   /** The last lines of output without escape sequences, for checks on the screen. */
   tail(lines: number): string {
-    const plain = stripAnsi(this.text());
-    return plain.split(/\r?\n/).slice(-lines).join('\n');
+    const recent: string[] = [];
+    let found = 0;
+    for (let i = this.blocks.length - 1; i >= 0; i--) {
+      const text = unpack(this.blocks[i]!.data).slice(i === 0 ? this.skip : 0);
+      recent.push(text);
+      let index = text.length;
+      while (found < lines && (index = text.lastIndexOf('\n', index - 1)) !== -1) {
+        found++;
+        if (index === 0) break;
+      }
+      if (lines > 0 && found >= lines) break;
+    }
+    const raw = recent.reverse().join('');
+    const visible = stripAnsi(raw).split(/\r?\n/);
+    // A terminal title can hide newlines or start in an older block.
+    if (
+      recent.length < this.blocks.length &&
+      (visible.length <= lines || possibleTitleEnd.test(raw))
+    ) {
+      return stripAnsi(this.text()).split(/\r?\n/).slice(-lines).join('\n');
+    }
+    return visible.slice(-lines).join('\n');
   }
 }
 
 // eslint-disable-next-line no-control-regex
-const ansi = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[@-Z\\-_]/g;
+const possibleTitleEnd = /^[^\x07\x1b]*(?:\x07|\x1b\\)/;
+
+// eslint-disable-next-line no-control-regex
+const ansi = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[ -/]+[0-~]|[@-Z\\-_])/g;
 
 export function stripAnsi(text: string): string {
   return text.replace(ansi, '');
