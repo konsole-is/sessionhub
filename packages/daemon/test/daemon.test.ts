@@ -6485,6 +6485,72 @@ describe('daemon over its socket', () => {
       }
     });
 
+    it('rejects a workspace declaration while preparing a sibling launch', async () => {
+      await turnOn();
+      const owner = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+      const copy = worktreeFiles.copyIgnoredFiles;
+      let declaration: PromiseSettledResult<unknown> | undefined;
+      const spy = vi
+        .spyOn(worktreeFiles, 'copyIgnoredFiles')
+        .mockImplementationOnce(async (...args) => {
+          [declaration] = await Promise.allSettled([
+            daemon.mcp.call({ sessionEnv: owner.id, parentPid: 0 }, 'declare_workspace', {
+              path: args[1],
+            }),
+          ]);
+          return copy(...args);
+        });
+      try {
+        const creator = await daemon.sessions.create({ cwd: repo }, 'agent', {
+          siblingOf: owner.id,
+        });
+        expect(declaration).toMatchObject({
+          status: 'rejected',
+          reason: { code: 'worktree_in_use' },
+        });
+        expect(daemon.sessions.get(owner.id).workspaces).not.toContain(creator.cwd);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it.each(['session', 'process', 'marker'])(
+      'keeps the new checkout when a %s claims it during a sibling launch',
+      async (holder) => {
+        let checkout = '';
+        await restartDaemon(() => {}, {
+          processFolders: async () => (holder === 'process' && checkout ? [checkout] : []),
+        });
+        await turnOn();
+        const owner = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+        const copy = worktreeFiles.copyIgnoredFiles;
+        const spy = vi
+          .spyOn(worktreeFiles, 'copyIgnoredFiles')
+          .mockImplementationOnce(async (...args) => {
+            checkout = args[1];
+            if (holder === 'session')
+              daemon.store.updateSession(owner.id, { workspaces: [checkout] });
+            if (holder === 'marker') {
+              const dir = execFileSync('git', ['rev-parse', '--absolute-git-dir'], {
+                cwd: checkout,
+                encoding: 'utf8',
+              }).trim();
+              writeFileSync(join(dir, MARKER_FILE), owner.id);
+            }
+            return copy(...args);
+          });
+        try {
+          await expect(
+            daemon.sessions.create({ cwd: repo }, 'agent', { siblingOf: owner.id }),
+          ).rejects.toMatchObject({ code: 'worktree_in_use' });
+          expect(existsSync(join(checkout, 'restore.go'))).toBe(true);
+          expect(daemon.store.listSessions()).toHaveLength(1);
+        } finally {
+          spy.mockRestore();
+        }
+      },
+    );
+
     it('lets only one of two starts at once in a linked worktree pass the check', async () => {
       await turnOn();
       const linked = join(home, 'linked');

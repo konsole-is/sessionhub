@@ -31,6 +31,8 @@ export interface SessionWorktreeOptions {
   configDir: string | null;
   /** Reserves the destination for session admission before Git makes it visible. */
   reservePath?: (path: string) => void;
+  /** Return false to keep a checkout that another session or process has claimed. */
+  canRollBack?: (path: string) => Promise<boolean>;
   fetchTimeoutMs?: number;
   /**
    * The commit to start the branch at, in place of the default branch. The creation then
@@ -81,7 +83,7 @@ const SHORT_FILE_BYTES = 4096;
  * main checkout, or from `options.startAt` when it is set. The id is the session's short id, made longer until the folder and the
  * branch are free. Writes the session marker, copies the ignored files that
  * `settings.copyFiles` and the agent's preparer name, and leaves trust to the caller.
- * Throws `worktree_failed` after it removes what it created.
+ * On failure, removes what it created unless `canRollBack` refuses, then throws `worktree_failed`.
  */
 export async function createSessionWorktree(
   options: SessionWorktreeOptions,
@@ -98,7 +100,12 @@ export async function createSessionWorktree(
       const { path, branch, key } = await freeName(sessionId, mainCheckout, settings.path);
       try {
         options.reservePath?.(path);
-        return await addWorktree(mainCheckout, { path, branch, baseCommit: base.commit }, signal);
+        return await addWorktree(
+          mainCheckout,
+          { path, branch, baseCommit: base.commit },
+          signal,
+          options.canRollBack,
+        );
       } finally {
         reservedFolders.delete(key);
       }
@@ -136,7 +143,7 @@ export async function createSessionWorktree(
       },
     };
   } catch (error) {
-    if (made) await rollBackSessionWorktree(mainCheckout, made);
+    if (made) await rollBackSessionWorktree(mainCheckout, made, options.canRollBack);
     const message = error instanceof Error ? error.message : String(error);
     throw new RpcError(
       `could not create a worktree for the session: ${message}`,
@@ -190,13 +197,13 @@ async function linkedGitFolder(folder: string): Promise<string | null> {
 }
 
 /**
- * Adds the worktree `made` with its new branch, and checks out its files. Removes what it
- * created when it fails.
+ * Adds the worktree and branch. On failure, removes them unless `canRollBack` refuses.
  */
 async function addWorktree(
   mainCheckout: string,
   made: Pick<CreatedWorktree, 'path' | 'branch' | 'baseCommit'>,
   signal: AbortSignal | undefined,
+  canRollBack: SessionWorktreeOptions['canRollBack'],
 ): Promise<Pick<CreatedWorktree, 'path' | 'branch' | 'baseCommit'>> {
   const attempt = { ...made, folderExisted: occupied(made.path) };
   try {
@@ -230,7 +237,7 @@ async function addWorktree(
     );
   } catch (error) {
     // Git can create the branch, or a part of the folder, before it fails.
-    await rollBackSessionWorktree(mainCheckout, attempt);
+    await rollBackSessionWorktree(mainCheckout, attempt, canRollBack);
     throw error;
   }
   return made;
@@ -333,15 +340,15 @@ function sameSubfolder(startFolder: string, mainCheckout: string, worktree: stri
 }
 
 /**
- * Removes the session worktree `made` of the main checkout `mainCheckout`, or the part of
- * it that exists. Call it only before the session runs: it deletes the folder when git
- * does not remove it, unless the folder is a linked worktree of another repository, or is
- * no linked worktree and `made.folderExisted` says that it was there before the creation.
- * Never throws.
+ * Removes the new worktree or its partial checkout unless `canRollBack` refuses.
+ * Call only before the session runs. If Git fails, preserves linked worktrees of other
+ * repositories and folders that `made.folderExisted` marks as pre-existing and that
+ * have no linked worktree. Never throws.
  */
 export async function rollBackSessionWorktree(
   mainCheckout: string,
   made: Pick<CreatedWorktree, 'path' | 'branch' | 'baseCommit'> & { folderExisted?: boolean },
+  canRollBack?: SessionWorktreeOptions['canRollBack'],
 ): Promise<void> {
   // git status in the worktree runs the filters that its own configuration turns on.
   let hasGitFile: boolean;
@@ -351,6 +358,7 @@ export async function rollBackSessionWorktree(
     hasGitFile = false;
   }
   const env = await withoutRepoFilters(hasGitFile ? made.path : mainCheckout).catch(() => null);
+  if (canRollBack && !(await canRollBack(made.path).catch(() => false))) return;
   if (!env || (await tryGit(mainCheckout, ['worktree', 'remove', made.path], env)) === null) {
     // The copied files are ignored, so git keeps a worktree only when it is broken.
     const common = await tryGit(mainCheckout, [
@@ -359,6 +367,7 @@ export async function rollBackSessionWorktree(
       '--git-common-dir',
     ]);
     const gitDir = privateGitFolder(made.path);
+    if (canRollBack && !(await canRollBack(made.path).catch(() => false))) return;
     const ours = Boolean(
       common && gitDir && dirname(gitDir) === join(pathFromGit(common), 'worktrees'),
     );

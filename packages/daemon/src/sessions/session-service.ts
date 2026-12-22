@@ -416,10 +416,7 @@ export class SessionService {
     if (params.projectId !== undefined && !this.store.project(params.projectId))
       throw new RpcError(`no project ${params.projectId}`, 'not_found');
     const folder = this.absoluteFolder(params.cwd, callerId);
-    for (const path of this.creatingWorktrees.values()) {
-      if (isWithin(realPathOrSame(path), folder))
-        throw new RpcError(`Another session is creating a worktree at ${path}`, 'worktree_in_use');
-    }
+    this.rejectCreatingWorktree(folder);
     if (internal.untrustedCode || this.inUntrustedCode(folder))
       this.requireIsolatedLaunch(
         agent,
@@ -450,6 +447,7 @@ export class SessionService {
         try {
           const worktrees = linked ? [linked] : [];
           if (siblingOf && repo) {
+            if (placed.createdWorktree) worktrees.push(placed.createdWorktree.path);
             const destination = placed.createdWorktree?.path ?? linked ?? repo.main;
             worktrees.push(...(await this.enclosingWorktrees(destination)));
           }
@@ -491,6 +489,7 @@ export class SessionService {
             await rollBackSessionWorktree(
               placed.createdWorktree.mainCheckout ?? repo!.main,
               placed.createdWorktree,
+              (path) => this.canRollBack(path),
             );
           throw error;
         }
@@ -875,7 +874,7 @@ export class SessionService {
   /**
    * Runs `work` with the real path of the folder at `path`, once no worktree cleanup holds
    * the folder. A cleanup that starts while `work` runs keeps the worktree of the folder.
-   * Throws when the folder is not there after the wait.
+   * Throws if the folder is missing or belongs to a worktree still being created.
    */
   async withFolderInUse<T>(path: string, work: (real: string) => T | Promise<T>): Promise<T> {
     const held = realPathOrSame(path);
@@ -886,6 +885,7 @@ export class SessionService {
     if (!existsSync(path) || !statSync(path).isDirectory())
       throw new RpcError(`${path} is not a folder`, 'invalid');
     const real = realPath(path);
+    this.rejectCreatingWorktree(real);
     this.reserved.set(real, (this.reserved.get(real) ?? 0) + 1);
     try {
       return await work(real);
@@ -2051,6 +2051,7 @@ export class SessionService {
     const configDir = this.codexHome(agent);
     const made = await createSessionWorktree({
       reservePath: (path) => this.creatingWorktrees.set(sessionId, path),
+      canRollBack: (path) => this.canRollBack(path),
       ...(internal.worktreeAt ? { startAt: internal.worktreeAt } : {}),
       ...(internal.untrustedCode ? { untrustedCode: true } : {}),
       sessionId,
@@ -2075,6 +2076,33 @@ export class SessionService {
         `The folder ${relative(mainCheckout, folder)} does not exist on the base, so the session starts at the root of the worktree`,
       );
     return { cwd: made.cwd, createdWorktree: made.created, notes, trust: made.trust };
+  }
+
+  private rejectCreatingWorktree(folder: string): void {
+    for (const path of this.creatingWorktrees.values()) {
+      if (isWithin(realPathOrSame(path), folder))
+        throw new RpcError(`Another session is creating a worktree at ${path}`, 'worktree_in_use');
+    }
+  }
+
+  private async canRollBack(path: string): Promise<boolean> {
+    if (!existsSync(path)) return true;
+    const folder = realPathOrSame(path);
+    const marked = await sessionMarker(folder);
+    const processes = await this.processFolders().catch(() => null);
+    return (
+      processes !== null &&
+      !processes.some((cwd) => isWithin(folder, cwd)) &&
+      ![...this.reserved.keys()].some((cwd) => isWithin(folder, cwd)) &&
+      !this.store
+        .listSessions()
+        .some(
+          (session) =>
+            session.state !== 'archived' &&
+            (session.id === marked || sessionUsesFolder(session, folder)),
+        ) &&
+      !isHeldOpen(folder)
+    );
   }
 
   private async enclosingWorktrees(checkout: string): Promise<string[]> {
