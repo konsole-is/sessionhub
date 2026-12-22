@@ -2814,66 +2814,57 @@ describe('daemon over its socket', () => {
     },
   );
 
-  it('frees a detached server port before releasing ownership after two cleanup failures', async () => {
-    writeServerLauncher(true);
-    const { session } = await startSession();
-    const port = await launchServer(session.id, 'own');
-    const track = sessionPrograms.trackSessionPrograms;
-    const retry = Promise.withResolvers<sessionPrograms.ProcessFamily>();
-    const release = Promise.withResolvers<void>();
-    const close = vi.spyOn(sessionPrograms.ProcessFamily.prototype, 'close');
-    let cleanup: (() => Promise<void>) | undefined;
-    const scan = vi
-      .spyOn(sessionPrograms, 'trackSessionPrograms')
-      .mockImplementationOnce(async (...args) => {
-        cleanup = await track(...args);
-        return async () => {
-          throw new Error('cleanup failed');
-        };
-      })
-      .mockRejectedValueOnce(new Error('retry failed'))
-      .mockImplementationOnce(async (...args) => {
-        retry.resolve(args[2]);
-        await release.promise;
-        return track(...args);
+  it.each(['scan', 'cleanup'])(
+    'frees a detached server port and finishes shutdown when another session fails during %s',
+    async (failure) => {
+      writeServerLauncher(true);
+      const { session: broken } = await startSession();
+      const { session: other } = await startSession();
+      const port = await launchServer(other.id, 'other');
+      const track = sessionPrograms.trackSessionPrograms;
+      const close = vi.spyOn(sessionPrograms.ProcessFamily.prototype, 'close');
+      const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+      const error = new Error(`${failure} failed`);
+      let scans = 0;
+      const stop = vi.fn(async () => {
+        throw error;
       });
-    const stopping = daemon.stop();
-    try {
-      const family = await Promise.race([retry.promise, daemon.stopped.then(() => null)]);
-      expect(family).toBe(scan.mock.calls[0]![2]);
-      expect(close).not.toHaveBeenCalled();
-      expect(await client.request('hello', { client: 'test' })).toMatchObject({ pid: process.pid });
-      release.resolve();
-      await stopping;
-      expect(close).toHaveBeenCalledOnce();
-      await expectPortFree(port);
-    } finally {
-      release.resolve();
-      scan.mockRestore();
-      close.mockRestore();
-      await stopping;
-      if (process.platform !== 'win32') await cleanup?.();
-    }
-  });
+      const scan = vi
+        .spyOn(sessionPrograms, 'trackSessionPrograms')
+        .mockImplementation(async (...args) => {
+          if (args[0] !== broken.id) return track(...args);
+          // Let a regression finish shutdown so the test can report the extra attempts.
+          if (++scans > 2) return track(...args);
+          if (failure === 'scan') throw error;
+          return stop;
+        });
+      try {
+        client.close();
+        await daemon.stop();
+        expect(scans).toBeLessThanOrEqual(2);
+        expect(stop).toHaveBeenCalledTimes(failure === 'cleanup' ? 1 : 0);
+        expect(stderr).toHaveBeenCalledWith(
+          expect.stringContaining(`could not stop programs for ${broken.id}: ${error}`),
+        );
+        expect(close).toHaveBeenCalledTimes(2);
+        await expectPortFree(port);
+      } finally {
+        scan.mockRestore();
+        close.mockRestore();
+        stderr.mockRestore();
+      }
+    },
+  );
 
-  it.each(['normal', 'failed initial scan', 'failed cleanup scan'])(
+  it.each(['normal', 'failed initial scan'])(
     'frees a detached server port before daemon restart (%s)',
     async (scanResult) => {
       writeServerLauncher(true);
       const { session } = await startSession();
       const port = await launchServer(session.id, 'own');
-      const track = sessionPrograms.trackSessionPrograms;
       const scan = vi.spyOn(sessionPrograms, 'trackSessionPrograms');
       if (scanResult === 'failed initial scan')
         scan.mockRejectedValueOnce(new Error('scan failed'));
-      if (scanResult === 'failed cleanup scan') {
-        scan.mockImplementationOnce(async (...args) => {
-          await track(...args);
-          return async () => {
-            throw new Error('scan failed');
-          };
-        });
-      }
       try {
         client.close();
         await daemon.stop();
