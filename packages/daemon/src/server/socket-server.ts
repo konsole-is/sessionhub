@@ -11,6 +11,7 @@ import type {
 import { encodeFrame, FrameDecoder, MAX_REQUEST_LENGTH, RpcError } from '@sessionhub/protocol';
 import { answerChallenge, isPipe, type Paths } from '@sessionhub/protocol/node';
 import { makePrivateDir } from '../private-dir.ts';
+import { TerminalReplays } from '../pty/terminal-replays.ts';
 
 export const MAX_PENDING_OUTPUT = 8 * 1024 * 1024;
 
@@ -18,6 +19,7 @@ export interface Connection {
   readonly id: number;
   /** Terminals whose output this client receives. */
   readonly attached: Set<string>;
+  readonly replays: TerminalReplays;
   notify<N extends NotificationName>(name: N, params: Notifications[N]): void;
 }
 
@@ -122,6 +124,7 @@ export class SocketServer {
       id: this.nextId++,
       socket,
       attached: new Set<string>(),
+      replays: new TerminalReplays(),
       notify: <N extends NotificationName>(name: N, params: Notifications[N]) => {
         if (socket.destroyed || !sentRequest) return;
         // A client that falls this far behind would make the daemon hold its output

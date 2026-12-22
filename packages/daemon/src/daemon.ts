@@ -752,11 +752,15 @@ export class Daemon {
       'terminals.list': ({ sessionId }) => this.sessions.terminals(sessionId),
       'terminals.openShell': ({ sessionId }) => this.sessions.openShell(sessionId),
       'terminals.close': ({ terminalId }) => (this.sessions.closeTerminal(terminalId), null),
-      'terminals.attach': ({ terminalId }, connection) => {
+      'terminals.attach': ({ terminalId, paged }, connection) => {
+        const snapshot = this.host.snapshot(terminalId, paged ? connection.replays : undefined);
         connection.attached.add(terminalId);
-        return this.host.snapshot(terminalId);
+        return snapshot;
       },
+      'terminals.replay': ({ terminalId, replayId, cancel }, connection) =>
+        connection.replays.read(terminalId, replayId, cancel),
       'terminals.detach': ({ terminalId }, connection) => (
+        connection.replays.detach(terminalId),
         connection.attached.delete(terminalId),
         null
       ),

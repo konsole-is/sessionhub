@@ -78,6 +78,7 @@ export class DaemonConnection extends EventEmitter<{
   private closed = false;
   private info: DaemonInfo = { app: VERSION, daemon: null, features: [] };
   private readonly attachments = new TerminalAttachments();
+  private readonly replays = new Map<string, { windowId: number; terminalId: string }>();
   /** Window id to the number of page ends, so a late answer for an old page is ignored. */
   private readonly pages = new Map<number, number>();
   private readonly paths = resolvePaths();
@@ -122,6 +123,13 @@ export class DaemonConnection extends EventEmitter<{
       const { terminalId } = params as ParamsOf<'terminals.detach'>;
       if (!this.attachments.detach(terminalId, windowId)) return null as ResultOf<M>;
     }
+    if (method === 'terminals.replay') {
+      const { replayId, cancel } = params as ParamsOf<'terminals.replay'>;
+      if (cancel) this.replays.delete(replayId);
+      const result = await this.client.request(method, params);
+      if (!(result as ResultOf<'terminals.replay'>).replayId) this.replays.delete(replayId);
+      return result;
+    }
     if (method !== 'terminals.attach') return this.client.request(method, params);
     // Counted before it is sent, so that a detach of another pane in the meantime
     // does not detach the terminal under this one.
@@ -129,7 +137,14 @@ export class DaemonConnection extends EventEmitter<{
     this.attachments.attach(terminalId, windowId);
     const page = this.pages.get(windowId);
     try {
-      return await this.client.request(method, params);
+      const client = this.client;
+      const result = await client.request(method, params);
+      const replayId = (result as ResultOf<'terminals.attach'>)?.replayId;
+      if (replayId && client === this.client) {
+        if (this.pages.get(windowId) === page) this.replays.set(replayId, { windowId, terminalId });
+        else this.cancelReplay(terminalId, replayId);
+      }
+      return result;
     } catch (error) {
       if (this.pages.get(windowId) === page) this.attachments.detach(terminalId, windowId);
       throw error;
@@ -139,8 +154,17 @@ export class DaemonConnection extends EventEmitter<{
   /** Detaches the terminals that only the window `windowId` held, when its page ends. */
   forgetWindow(windowId: number): void {
     this.pages.set(windowId, (this.pages.get(windowId) ?? 0) + 1);
+    for (const [id, replay] of this.replays)
+      if (replay.windowId === windowId) this.cancelReplay(replay.terminalId, id);
     for (const terminalId of this.attachments.forgetWindow(windowId))
       void this.client?.request('terminals.detach', { terminalId }).catch(() => {});
+  }
+
+  private cancelReplay(terminalId: string, replayId: string): void {
+    this.replays.delete(replayId);
+    void this.client
+      ?.request('terminals.replay', { terminalId, replayId, cancel: true })
+      .catch(() => {});
   }
 
   /**
@@ -179,6 +203,7 @@ export class DaemonConnection extends EventEmitter<{
       );
       this.checkVersion(version, features ?? []);
       this.attachments.clear();
+      this.replays.clear();
       this.client = client;
       for (const name of NOTIFICATIONS)
         client.on(name, (params) => this.emit('notification', name, params));

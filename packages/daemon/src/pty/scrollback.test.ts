@@ -20,6 +20,77 @@ async function replay(scrollback: Scrollback, cols = 10, extra = '') {
 }
 
 describe('Scrollback', () => {
+  it('compresses older output losslessly and keeps the original cuts on eviction', async () => {
+    const scrollback = new Scrollback(210_000);
+    const first = '\x1b[?1049h' + '𐐷'.repeat(20_000);
+    const second = 'c'.repeat(40_000);
+    const last = 'd'.repeat(120_000);
+    for (const data of [first, second, last]) scrollback.append(data);
+    expect(await scrollback.compressOlder()).toBeGreaterThan(32_000);
+    expect(scrollback.text()).toBe(first + second + last);
+    scrollback.append('z'.repeat(21_000));
+    expect((await scrollback.replay()).buffer.endsWith(second + last + 'z'.repeat(21_000))).toBe(
+      true,
+    );
+    expect(scrollback.end).toBe(first.length + second.length + last.length + 21_000);
+  });
+
+  it('takes an immutable snapshot with bounded pages and does not split a surrogate pair', async () => {
+    const scrollback = new Scrollback(300_000);
+    const text = 'x'.repeat(98_303) + '😀' + 'a'.repeat(180_000);
+    scrollback.append(text);
+    const snapshot = scrollback.pagedReplay();
+    scrollback.append('next'.repeat(60_000));
+    const pages = [...(await snapshot).pages];
+    expect(pages.length).toBeGreaterThan(1);
+    expect(pages.every((page) => page.length <= 98_304 && page.isWellFormed())).toBe(true);
+    expect(pages.join('')).toBe(text);
+  });
+
+  it('reads recent lines across blocks and a multiline terminal title', async () => {
+    const scrollback = new Scrollback();
+    scrollback.append('first\n' + 'a'.repeat(70_000) + '\nscreen\x1b]title\n');
+    scrollback.append('extra\ntext\x07 end\r\nlast');
+    await scrollback.compressOlder();
+    expect(scrollback.tail(2)).toBe('screen end\nlast');
+    expect(scrollback.tail(1)).toBe('last');
+  });
+
+  it('counts only visible newlines when a title spans several lines in the last block', () => {
+    const scrollback = new Scrollback();
+    scrollback.append('x'.repeat(70_000) + '\nfirst\n');
+    scrollback.append('before\x1b]title\nmore\ntext\x07after');
+    expect(scrollback.tail(2)).toBe('first\nbeforeafter');
+  });
+
+  it('keeps new output when history rolls over during compression', async () => {
+    const scrollback = new Scrollback(150_000);
+    scrollback.append('a'.repeat(80_000));
+    scrollback.append('b'.repeat(70_000));
+    const packing = scrollback.compressOlder();
+    scrollback.append('c'.repeat(65_000));
+    await packing;
+    expect(scrollback.text()).toBe('b'.repeat(70_000) + 'c'.repeat(65_000));
+  });
+
+  it('matches full replay across a compressed cut, a screen restore and a late resize', async () => {
+    const history = new Scrollback(220_000);
+    history.append('\x1b[?1049hprompt');
+    history.append('a'.repeat(110_000));
+    history.resize(115, 36);
+    history.append('b'.repeat(110_000));
+    await history.compressOlder();
+    const snapshot = history.pagedReplay();
+    const whole = history.replay();
+    history.resize(20, 10);
+    history.append('later');
+    const { pages, sizes } = await snapshot;
+    const chunks = [...pages];
+    expect(chunks.length).toBeGreaterThan(2);
+    expect(sizes!.at(-1)!.offset).toBeGreaterThan(chunks[0]!.length);
+    expect({ buffer: chunks.join(''), sizes }).toEqual(await whole);
+  });
+
   it('counts the second column of a wide character once after a pane widens again', async () => {
     const edits = '\x1b[5;1H\x1b[2Knext';
     const scrollback = new Scrollback(edits.length, { cols: 13, rows: 5, pause() {}, resume() {} });
