@@ -68,6 +68,7 @@ import { labelled, messageRule, type MessageLabel } from '../agents/message-labe
 import {
   createSessionWorktree,
   rollBackSessionWorktree,
+  type SessionWorktree,
   sessionMarker,
   writeSessionMarker,
 } from '../worktrees/session-worktree.ts';
@@ -474,6 +475,8 @@ export class SessionService {
                   : null;
           const error = refusal ?? (siblingOf && this.siblingRefusal(siblingOf, params));
           if (error) throw error;
+          if (placed.checkout && !placed.checkout.unchanged())
+            throw new RpcError('The new worktree changed during setup', 'worktree_in_use');
           for (const { path, marked } of checked) {
             const holders = this.liveHolders(path, marked);
             if ((siblingOf || params.warnIfWorktreeInUse) && holders.length > 0)
@@ -486,11 +489,9 @@ export class SessionService {
             if (path === linked && holders.length === 0) mark = true;
           }
         } catch (error) {
-          if (placed.createdWorktree)
-            await rollBackSessionWorktree(
-              placed.createdWorktree.mainCheckout ?? repo!.main,
-              placed.createdWorktree,
-              (path) => this.canRollBack(path),
+          if (placed.checkout)
+            await rollBackSessionWorktree(repo!.main, placed.checkout, (path) =>
+              this.canRollBack(path),
             );
           throw error;
         }
@@ -2035,6 +2036,7 @@ export class SessionService {
     cwd: string;
     createdWorktree: CreatedWorktree | null;
     notes: string[];
+    checkout?: SessionWorktree['checkout'];
     trust?: () => Promise<string | null>;
   }> {
     const inPlace = { cwd: folder, createdWorktree: null, notes: [] };
@@ -2090,7 +2092,13 @@ export class SessionService {
       notes.push(
         `The folder ${relative(mainCheckout, folder)} does not exist on the base, so the session starts at the root of the worktree`,
       );
-    return { cwd: made.cwd, createdWorktree: made.created, notes, trust: made.trust };
+    return {
+      cwd: made.cwd,
+      createdWorktree: made.created,
+      checkout: made.checkout,
+      notes,
+      trust: made.trust,
+    };
   }
 
   private rejectCreatingWorktree(folder: string): void {

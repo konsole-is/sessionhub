@@ -18,6 +18,7 @@ import type { WorktreePreparer } from '../agents/worktree-preparers.ts';
 import { copyIgnoredFiles } from './copy-ignored-files.ts';
 import { MARKER_FILE } from './hooks.ts';
 import {
+  captureCheckout,
   createSessionWorktree,
   rollBackSessionWorktree,
   sessionMarker,
@@ -683,7 +684,7 @@ describe('sessionMarker', () => {
 describe('rollBackSessionWorktree', () => {
   it('keeps edits and the branch when Git refuses to remove a completed checkout', async () => {
     const repo = testRepo();
-    const { created } = await create(repo);
+    const { checkout: created } = await create(repo);
     const file = join(created.path, 'base.txt');
     writeFileSync(file, 'work in progress\n');
     await rollBackSessionWorktree(repo.dir, created, async () => true);
@@ -694,7 +695,7 @@ describe('rollBackSessionWorktree', () => {
 
   it.each([1, 2])('keeps a replacement checkout during rollback guard %i', async (replaceAt) => {
     const repo = testRepo();
-    const { created } = await create(repo);
+    const { checkout: created } = await create(repo);
     const moved = join(repo.home, 'moved');
     if (replaceAt === 2) writeFileSync(join(created.path, 'base.txt'), 'unfinished\n');
     let checks = 0;
@@ -712,7 +713,7 @@ describe('rollBackSessionWorktree', () => {
 
   it('keeps a replacement checkout when Git reuses the private directory name', async () => {
     const repo = testRepo();
-    const { created } = await create(repo);
+    const { checkout: created } = await create(repo);
     await rollBackSessionWorktree(repo.dir, created, async (path) => {
       repo.git(repo.dir, 'worktree', 'remove', path);
       repo.git(repo.dir, 'worktree', 'add', '-q', path, '-b', 'replacement');
@@ -723,7 +724,7 @@ describe('rollBackSessionWorktree', () => {
 
   it('keeps the branch of a moved worktree when the original path is gone', async () => {
     const repo = testRepo();
-    const { created } = await create(repo);
+    const { checkout: created } = await create(repo);
     const moved = join(repo.home, 'moved');
     repo.git(repo.dir, 'worktree', 'move', created.path, moved);
     await rollBackSessionWorktree(repo.dir, { ...created, folderExisted: false });
@@ -736,11 +737,14 @@ describe('rollBackSessionWorktree', () => {
     const folder = join(one.home, 'session-3f9a2c1d');
     one.git(one.dir, 'worktree', 'add', '-q', folder, '-b', 'session/3f9a2c1d');
     const baseCommit = two.git(two.dir, 'rev-parse', 'HEAD');
-    await rollBackSessionWorktree(two.dir, {
-      path: folder,
-      branch: 'session/3f9a2c1d',
-      baseCommit,
-    });
+    await rollBackSessionWorktree(
+      two.dir,
+      captureCheckout({
+        path: folder,
+        branch: 'session/3f9a2c1d',
+        baseCommit,
+      }),
+    );
     expect(one.git(folder, 'rev-parse', '--show-toplevel')).toBe(slashed(folder));
   });
 
@@ -750,7 +754,10 @@ describe('rollBackSessionWorktree', () => {
     symlinkSync(folder, folder);
     const baseCommit = repo.git(repo.dir, 'rev-parse', 'HEAD');
     await expect(
-      rollBackSessionWorktree(repo.dir, { path: folder, branch: 'session/3f9a2c1d', baseCommit }),
+      rollBackSessionWorktree(
+        repo.dir,
+        captureCheckout({ path: folder, branch: 'session/3f9a2c1d', baseCommit }),
+      ),
     ).resolves.toBeUndefined();
   });
 
@@ -761,9 +768,7 @@ describe('rollBackSessionWorktree', () => {
     writeFileSync(join(folder, 'notes.txt'), 'notes\n');
     const baseCommit = repo.git(repo.dir, 'rev-parse', 'HEAD');
     await rollBackSessionWorktree(repo.dir, {
-      path: folder,
-      branch: 'session/3f9a2c1d',
-      baseCommit,
+      ...captureCheckout({ path: folder, branch: 'session/3f9a2c1d', baseCommit }),
       folderExisted: true,
     });
     expect(readFileSync(join(folder, 'notes.txt'), 'utf8')).toBe('notes\n');

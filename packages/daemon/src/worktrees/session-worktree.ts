@@ -50,7 +50,10 @@ export interface SessionWorktreeOptions {
   preparerFor?: (agent: string) => WorktreePreparer | null;
 }
 
+type Destination = Pick<CreatedWorktree, 'path' | 'branch' | 'baseCommit'>;
+
 export interface SessionWorktree {
+  checkout: ReturnType<typeof captureCheckout>;
   created: CreatedWorktree;
   /**
    * The folder to start the session in: the subfolder of the worktree at the place of the
@@ -89,7 +92,7 @@ export async function createSessionWorktree(
   options: SessionWorktreeOptions,
 ): Promise<SessionWorktree> {
   const { sessionId, mainCheckout, settings } = options;
-  let made: { path: string; branch: string; baseCommit: string } | null = null;
+  let made: SessionWorktree['checkout'] | null = null;
   try {
     const { signal } = options;
     const base = options.startAt
@@ -111,6 +114,7 @@ export async function createSessionWorktree(
       }
     });
     signal?.throwIfAborted();
+    if (!made.unchanged()) throw new Error('The worktree changed during creation');
     const path = realPath(made.path);
     await writeSessionMarker(path, sessionId);
     const preparer = (options.preparerFor ?? preparerFor)(options.agent);
@@ -120,6 +124,7 @@ export async function createSessionWorktree(
     ]);
     signal?.throwIfAborted();
     return {
+      checkout: made,
       created: {
         path,
         branch: made.branch,
@@ -201,11 +206,12 @@ async function linkedGitFolder(folder: string): Promise<string | null> {
  */
 async function addWorktree(
   mainCheckout: string,
-  made: Pick<CreatedWorktree, 'path' | 'branch' | 'baseCommit'>,
+  made: Destination,
   signal: AbortSignal | undefined,
   canRollBack: SessionWorktreeOptions['canRollBack'],
-): Promise<Pick<CreatedWorktree, 'path' | 'branch' | 'baseCommit'>> {
-  const attempt = { ...made, folderExisted: occupied(made.path) };
+): Promise<SessionWorktree['checkout']> {
+  const folderExisted = occupied(made.path);
+  let checkout: SessionWorktree['checkout'] | undefined;
   try {
     await git(
       mainCheckout,
@@ -225,22 +231,32 @@ async function addWorktree(
       undefined,
       signal,
     );
+    checkout = captureCheckout(made);
     // The configuration on the new branch can turn on more filters, such as
     // through includeIf "onbranch:", so the list comes from the worktree.
+    const env = await withoutRepoFilters(made.path);
+    if (!checkout.unchanged()) throw new Error('The worktree changed before checkout');
     await git(
       made.path,
       ['reset', '--hard', '--quiet', '--no-recurse-submodules'],
       undefined,
-      await withoutRepoFilters(made.path),
+      env,
       undefined,
       signal,
     );
   } catch (error) {
     // Git can create the branch, or a part of the folder, before it fails.
-    await rollBackSessionWorktree(mainCheckout, attempt, canRollBack);
+    await rollBackSessionWorktree(
+      mainCheckout,
+      {
+        ...(checkout ?? captureCheckout(made)),
+        folderExisted,
+      },
+      canRollBack,
+    );
     throw error;
   }
-  return made;
+  return checkout;
 }
 
 /** Runs `work` after the earlier work for the same main checkout ends. */
@@ -346,11 +362,11 @@ function sameSubfolder(startFolder: string, mainCheckout: string, worktree: stri
  */
 export async function rollBackSessionWorktree(
   mainCheckout: string,
-  made: Pick<CreatedWorktree, 'path' | 'branch' | 'baseCommit'> & { folderExisted?: boolean },
+  made: SessionWorktree['checkout'] & { folderExisted?: boolean },
   canRollBack?: SessionWorktreeOptions['canRollBack'],
 ): Promise<void> {
-  const original = checkoutIdentity(made.path, made.branch);
-  if (!original) {
+  const { gitDir, unchanged } = made;
+  if (!gitDir || !unchanged()) {
     try {
       if (made.folderExisted === false && !occupied(made.path))
         await deleteBranchAt(mainCheckout, made.branch, made.baseCommit);
@@ -359,16 +375,6 @@ export async function rollBackSessionWorktree(
     }
     return;
   }
-  const { gitDir } = original;
-  const unchanged = () => {
-    const now = checkoutIdentity(made.path, made.branch);
-    return (
-      now?.gitDir === gitDir &&
-      now.dev === original.dev &&
-      now.ino === original.ino &&
-      now.birthtimeNs === original.birthtimeNs
-    );
-  };
   // git status in the worktree runs the filters that its own configuration turns on.
   const env = await withoutRepoFilters(made.path).catch(() => null);
   if (canRollBack && !(await canRollBack(made.path).catch(() => false))) return;
@@ -403,6 +409,25 @@ function occupied(path: string): boolean {
     if (code === 'ENOENT' || code === 'ENOTDIR') return false;
     throw error;
   }
+}
+
+/** Capture immediately after Git adds the checkout, before any further work. */
+export function captureCheckout(made: Destination) {
+  const original = checkoutIdentity(made.path, made.branch);
+  return {
+    ...made,
+    gitDir: original?.gitDir,
+    unchanged: () => {
+      const now = checkoutIdentity(made.path, made.branch);
+      return (
+        !!original &&
+        now?.gitDir === original.gitDir &&
+        now.dev === original.dev &&
+        now.ino === original.ino &&
+        now.birthtimeNs === original.birthtimeNs
+      );
+    },
+  };
 }
 
 /** Git can reuse the private folder name when a new checkout replaces the old one. */

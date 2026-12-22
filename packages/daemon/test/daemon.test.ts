@@ -6910,6 +6910,42 @@ describe('daemon over its socket', () => {
       },
     );
 
+    const linkedCheckout = () => {
+      const list = execFileSync('git', ['worktree', 'list', '--porcelain', '-z'], {
+        cwd: repo,
+        encoding: 'utf8',
+      });
+      const paths = list.split('\0').filter((field) => field.startsWith('worktree '));
+      return realpathSync(paths[1]!.slice('worktree '.length));
+    };
+
+    it.each([true, false])(
+      'keeps a replacement on the same branch during sibling admission (occupied %s)',
+      async (occupied) => {
+        let checkout = '';
+        let branch = '';
+        const git = (...args: string[]) =>
+          execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+        await restartDaemon(() => {}, {
+          processFolders: async () => {
+            if (checkout) return [];
+            checkout = linkedCheckout();
+            branch = git('-C', checkout, 'branch', '--show-current');
+            git('worktree', 'remove', checkout);
+            git('worktree', 'add', '-q', checkout, branch);
+            return occupied ? [checkout] : [];
+          },
+        });
+        await turnOn();
+        const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+        await expect(
+          daemon.sessions.create({ cwd: repo }, 'agent', { siblingOf: caller.id }),
+        ).rejects.toMatchObject({ code: 'worktree_in_use' });
+        expect(git('-C', checkout, 'branch', '--show-current')).toBe(branch);
+        expect(daemon.store.listSessions()).toHaveLength(1);
+      },
+    );
+
     it('lets a stop wait for a start that waits for its snapshot, and starts no agent', async () => {
       const { release, reading, launches } = await holdMainCheckoutReads();
       let settled = false;
