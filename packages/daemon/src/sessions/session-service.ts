@@ -479,11 +479,8 @@ export class SessionService {
           throw error;
         }
       }
-      const scan = this.stopScan(record.id);
-      if (scan) {
-        await scan;
-        await this.archiving.get(record.id);
-      }
+      let pending;
+      while ((pending = this.pendingStop(record.id))) await pending;
       const now = this.get(record.id);
       // The parent can be archived, or the daemon stopped, while the start waited.
       if (!this.mayLaunch(record.id)) return publicSession(now);
@@ -2240,10 +2237,13 @@ export class SessionService {
     return { SESSIONHUB_PROMPT: prompt, ...exclusion };
   }
 
-  /** Reopen shares a queue with archive. The initial launch runs outside that queue. */
-  private mayLaunch(sessionId: string, action: 'start' | 'reopen' = 'start'): boolean {
+  /** Reopen shares a queue with archive. Only the initial launch can wait here. */
+  private pendingStop(sessionId: string) {
+    return this.stopScan(sessionId) ?? this.archiving.get(sessionId);
+  }
+
+  private mayLaunch(sessionId: string): boolean {
     if (this.stopping || this.closing.has(sessionId)) return false;
-    if (action === 'start' && this.archiving.has(sessionId)) return false;
     const session = this.store.getSession(sessionId);
     return !!session && session.state !== 'archived' && session.state !== 'ended';
   }
@@ -2279,10 +2279,9 @@ export class SessionService {
     // Typing the command into the user's own shell applies the shell profile,
     // direnv and shell functions that choose the agent's configuration.
     await this.host.waitForOutput(record.id, 3000);
-    const scan = this.stopScan(session.id);
-    if (scan) {
-      await scan;
-      await this.archiving.get(session.id);
+    if (action === 'start') {
+      let pending;
+      while ((pending = this.pendingStop(session.id))) await pending;
     }
     // Keep exec in a foreground job so that the terminal can still tell it from an idle shell.
     const { foreground } = codexCommand(command, basename(shell.shell));
@@ -2291,7 +2290,8 @@ export class SessionService {
       command = basename(shell.shell) === 'fish' ? foreground : `( eval ${shellQuote(command)} )`;
     }
     // The normal stop or archive closes the shell.
-    if (this.mayLaunch(session.id, action)) this.host.write(record.id, command + '\r');
+    if (this.mayLaunch(session.id) && this.host.isAlive(record.id))
+      this.host.write(record.id, command + '\r');
     terminalsChanged(this.notifier, this.store, session.id);
     // A running agent takes replies to review threads, which changes their firstReply.
     changesChanged(this.notifier, this.store, session.id);

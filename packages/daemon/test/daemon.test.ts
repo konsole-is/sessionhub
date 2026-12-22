@@ -6689,6 +6689,34 @@ describe('daemon over its socket', () => {
       return { release, reading, launches };
     };
 
+    it('launches a child whose scan failed while the parent is still archiving', async () => {
+      const parent = await client.request('sessions.create', { cwd: repo, inMainCheckout: true });
+      const { release, reading, launches } = await holdMainCheckoutReads();
+      const child = daemon.sessions.create({ cwd: repo, parentId: parent.id, prompt: 'Check it' });
+      await reading;
+      const track = sessionPrograms.trackSessionPrograms;
+      const scan = vi
+        .spyOn(sessionPrograms, 'trackSessionPrograms')
+        .mockImplementation(async (...args) => {
+          if (args[0] !== parent.id) throw new Error('child scan failed');
+          await new Promise((resolve) => setImmediate(resolve));
+          release();
+          await snapshotTime();
+          return track(...args);
+        });
+      try {
+        await expect(daemon.sessions.archive(parent.id, 'archive')).rejects.toThrow(
+          'child scan failed',
+        );
+        const session = await child;
+        expect(launches).toHaveBeenCalledOnce();
+        expect(daemon.sessions.agentShellPid(session.id)).not.toBeNull();
+      } finally {
+        scan.mockRestore();
+        release();
+      }
+    });
+
     it('runs review setup before launch when archive fails during the first snapshot', async () => {
       const { release, reading, launches } = await holdMainCheckoutReads();
       const beforeLaunch = vi.fn(async () => {});
