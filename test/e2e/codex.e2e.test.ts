@@ -28,15 +28,23 @@ it('runs installed Codex hooks and applies an MCP question at Stop', async () =>
     const session = async () => (await client.request('overview.get', { sessionId })).session;
     const [terminal] = await client.request('terminals.list', { sessionId });
     const terminalId = terminal!.id;
+    const output = async () => {
+      const { buffer } = await client.request('terminals.attach', { terminalId });
+      await client.request('terminals.detach', { terminalId });
+      return buffer;
+    };
     const waitForState = async (state: 'working' | 'needs_you') => {
+      const event = state === 'working' ? 'UserPromptSubmit' : 'Stop';
       try {
+        // Two hooks run in sequence before work starts. A hook can change state before it exits.
         await waitFor(
-          async () => (await session()).state === state,
-          `Codex did not reach ${state}`,
+          async () =>
+            (await session()).state === state && (await output()).includes(`Sent ${event}`),
+          `Codex did not finish ${event} and reach ${state}`,
+          state === 'working' ? 25_000 : 15_000,
         );
       } catch (error) {
-        const { buffer } = await client.request('terminals.attach', { terminalId });
-        await client.request('terminals.detach', { terminalId });
+        const buffer = await output();
         const current = await session();
         throw new Error(
           `Codex state ${current.state}, thread ${current.agentSessionId}\n${buffer}\n${daemon.log()}`,
