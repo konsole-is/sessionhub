@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { windowsProgramsAtStop } from '@sessionhub/protocol/windows';
+import * as processList from './background-commands.ts';
 import { trackSessionPrograms } from './session-programs.ts';
 
 const daemon = { pid: process.pid, ppid: 0, started: '1' };
@@ -27,6 +28,10 @@ vi.mock('node:child_process', async (original) => ({
     _options: object,
     callback: (error: Error, stdout: string) => void,
   ) => callback(new Error('timeout'), `${process.pid} 1 1 1 S Mon Jan 1 10:00:00 2024 node`),
+}));
+
+vi.mock('@sessionhub/protocol/node', () => ({
+  macProcessVariable: () => 'SESSIONHUB_PROCESS_OWNER=own',
 }));
 
 const platform = process.platform;
@@ -64,6 +69,9 @@ it('catches a marked Windows program that appeared between snapshots', async () 
 
 it('checks for exit after the final wait before reporting a timeout', async () => {
   const stop = await trackSessionPrograms('own', [101], new Map());
+  vi.mocked(windowsProgramsAtStop)
+    .mockReturnValueOnce([daemon, launcher])
+    .mockReturnValueOnce([daemon, launcher]);
   vi.spyOn(performance, 'now')
     .mockReturnValueOnce(0)
     .mockReturnValueOnce(1999)
@@ -77,4 +85,38 @@ it('rejects a partial macOS process list after ps fails', async () => {
   await expect(trackSessionPrograms('own', [], new Map())).rejects.toThrow(
     'Could not list processes',
   );
+});
+
+it('rechecks an empty Unix scan when the parent exits as its child starts', async () => {
+  Object.defineProperty(process, 'platform', { value: 'darwin' });
+  const self = { ...daemon, pgid: 1, tpgid: 1 };
+  const child = { ...launcher, pgid: 2, tpgid: 2 };
+  vi.spyOn(processList, 'readProcesses')
+    .mockResolvedValueOnce([self])
+    .mockResolvedValueOnce([self])
+    .mockResolvedValueOnce([self, child])
+    .mockResolvedValue([self]);
+  const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
+  const stop = await trackSessionPrograms('own', [], new Map());
+  await stop();
+  expect(signal).toHaveBeenCalledWith(child.pid, 'SIGTERM');
+});
+
+it('attempts termination even when a slow process scan takes the entire timeout', async () => {
+  Object.defineProperty(process, 'platform', { value: 'darwin' });
+  const self = { ...daemon, pgid: 1, tpgid: 1 };
+  const child = { ...launcher, pgid: 2, tpgid: 2 };
+  vi.spyOn(processList, 'readProcesses')
+    .mockResolvedValueOnce([self, child])
+    .mockResolvedValueOnce([self, child])
+    .mockResolvedValueOnce([self, child])
+    .mockResolvedValue([self]);
+  const signal = vi.spyOn(process, 'kill').mockReturnValue(true);
+  const stop = await trackSessionPrograms('own', [101], new Map());
+  vi.spyOn(performance, 'now').mockReturnValueOnce(0).mockReturnValue(2100);
+  await stop();
+  expect(signal.mock.calls).toEqual([
+    [child.pid, 'SIGTERM'],
+    [child.pid, 'SIGKILL'],
+  ]);
 });

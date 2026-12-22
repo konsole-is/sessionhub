@@ -84,23 +84,25 @@ export async function trackSessionPrograms(
   await programs(variable, known, shells);
 
   return async () => {
-    const start = performance.now();
+    let start: number | undefined;
+    let forced = false;
     const signaled = new Map<number, string>();
     for (;;) {
       await programs(variable, known);
-      // A Windows launcher can exit between snapshots before its child has a pinned id.
-      if (!known.size && process.platform === 'win32') await programs(variable, known);
+      // A launcher can exit while the scan runs, before it sees the new server.
+      if (!known.size) await programs(variable, known);
       if (!known.size) return;
-      const elapsed = performance.now() - start;
-      if (elapsed >= STOP_MS) break;
-      const force = elapsed >= GRACE_MS;
+      const now = performance.now();
+      start ??= now;
+      if (forced && now - start >= STOP_MS) break;
+      forced = process.platform === 'win32' || now - start >= GRACE_MS;
       for (const [pid, started] of known) {
         if (process.platform === 'win32') {
           endWindowsProgram(pid, started);
         } else {
-          if (!force && signaled.get(pid) === started) continue;
+          if (!forced && signaled.get(pid) === started) continue;
           try {
-            process.kill(pid, force ? 'SIGKILL' : 'SIGTERM');
+            process.kill(pid, forced ? 'SIGKILL' : 'SIGTERM');
             signaled.set(pid, started);
           } catch (error) {
             const code = (error as NodeJS.ErrnoException).code;
