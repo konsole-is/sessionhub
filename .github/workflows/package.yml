@@ -22,7 +22,7 @@ on:
       - pnpm-workspace.yaml
       - scripts/smoke-test-package.sh
       - scripts/test-windows-installer.sh
-      - test/packaged-project.ts
+      - test/packaged-*.ts
   workflow_dispatch:
 
 permissions:
