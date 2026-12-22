@@ -92,6 +92,9 @@ function windowsApi() {
   const infoEx = kernel.func(
     'int __stdcall GetFileInformationByHandleEx(intptr, int, _Out_ uint8 *, uint32)',
   );
+  const volumeInfo = kernel.func(
+    'int __stdcall GetVolumeInformationByHandleW(intptr, void *, uint32, void *, void *, void *, _Out_ uint16 *, uint32)',
+  );
   const shareRead = 1;
   const shareWrite = 2;
   const shareDelete = 4;
@@ -99,13 +102,19 @@ function windowsApi() {
   const openReparsePoint = 0x00200000;
   const openExisting = 3;
   const backupSemantics = 0x02000000;
-  function identity(handle: number) {
+  function identity(handle: number, volume: bigint, id: bigint) {
     // ReFS needs the full 128-bit file ID alongside the volume serial number.
     const fileIdInfo = 18;
     const data = Buffer.alloc(24);
-    if (!infoEx(handle, fileIdInfo, data, data.length))
-      throw new Error('Cannot verify project file identity.');
-    return data.toString('hex');
+    if (infoEx(handle, fileIdInfo, data, data.length)) return data.toString('hex');
+    const name = new Uint16Array(261);
+    if (volumeInfo(handle, null, 0, null, null, null, name, name.length)) {
+      const fs = String.fromCharCode(...name)
+        .split('\0')[0]!
+        .toUpperCase();
+      if (fs === 'FAT' || fs === 'FAT32' || fs === 'EXFAT') return `${fs}/${volume}/${id}`;
+    }
+    throw new Error('Cannot verify project file identity.');
   }
   function pathIdentity(path: string, expected: BigIntStats) {
     const handle = open(
@@ -119,8 +128,7 @@ function windowsApi() {
     ) as number;
     if (handle === -1) throw new Error('Cannot inspect project file.');
     try {
-      checkHandle(handle, expected);
-      return identity(handle);
+      return checkedIdentity(handle, expected);
     } finally {
       close(handle);
     }
@@ -171,7 +179,7 @@ function windowsApi() {
     if (status !== 0) throw new Error('Cannot open project file: ' + status);
     return output[0]!;
   }
-  function checkHandle(handle: number, expected: BigIntStats) {
+  function checkedIdentity(handle: number, expected: BigIntStats) {
     const data = Buffer.alloc(52);
     if (!info(handle, data)) throw new Error('Cannot verify project file.');
     const flags = data.readUInt32LE(0);
@@ -189,12 +197,12 @@ function windowsApi() {
       (expected.isFile() && (links !== 1 || size !== expected.size))
     )
       throw new Error('Project file changed.');
+    return identity(handle, volume, id);
   }
   function checkedFile(root: number, name: string, expected: BigIntStats, id: string) {
     const handle = relativeFile(root, name, 'read');
     try {
-      checkHandle(handle, expected);
-      if (identity(handle) !== id) throw new Error('Project file changed.');
+      if (checkedIdentity(handle, expected) !== id) throw new Error('Project file changed.');
       return handle;
     } catch (error) {
       close(handle);
@@ -234,8 +242,7 @@ function windowsApi() {
       ) as number;
       if (handle === -1) throw new Error('Cannot pin project directory.');
       try {
-        checkHandle(handle, expected);
-        if (identity(handle) !== id) throw new Error('Project directory changed.');
+        if (checkedIdentity(handle, expected) !== id) throw new Error('Project directory changed.');
         return handle;
       } catch (error) {
         close(handle);
@@ -250,7 +257,7 @@ function windowsApi() {
       try {
         const bytes = Buffer.alloc(Number(expected.size));
         await transfer('read', handle, bytes);
-        checkHandle(handle, expected);
+        if (checkedIdentity(handle, expected) !== id) throw new Error('Project file changed.');
         return bytes;
       } finally {
         close(handle);
