@@ -61,44 +61,6 @@ function hook(
 }
 
 describe('ClaudeAdapter', () => {
-  it('keeps new Codex turn results and releases the turn during shutdown', () => {
-    const store = memoryStore();
-    const turns = new TurnReports({
-      roots: async () => [],
-      covered: () => new Set(),
-      linkedTests: () => new Set(),
-    });
-    const forget = vi.spyOn(turns, 'forget');
-    let closing = false;
-    const adapter = new ClaudeAdapter({
-      store,
-      turns,
-      notifier: quietNotifier(),
-      savedCopiesDir: tmpdir(),
-      agentProcessRunning: () => true,
-      agentShellPid: () => SHELL,
-      ignoreHook: () => closing,
-    });
-    store.insertSession(sessionRecord({ id: 'hosted', agent: 'codex', agentSessionId: 'main' }));
-    const send = (event: string, payload: Record<string, unknown>) =>
-      adapter.handle(
-        hook(event, { session_id: 'main', ...payload }, { agent: 'codex', sessionEnv: 'hosted' }),
-      );
-    send('UserPromptSubmit', { turn_id: 'a' });
-    closing = true;
-    send('UserPromptSubmit', { turn_id: 'b' });
-    const url = 'https://github.com/acme/app/pull/42';
-    send('PostToolUse', {
-      turn_id: 'b',
-      tool_name: 'exec_command',
-      tool_input: { cmd: 'gh pr create --fill' },
-      tool_response: { exit_code: 0, output: url },
-    });
-    send('SessionEnd', {});
-    expect(store.artifactsOf(['hosted'])).toMatchObject([{ url }]);
-    expect(forget).toHaveBeenCalledWith('hosted');
-  });
-
   it('rejects a delayed socket check-in from the previous Claude shell', () => {
     const { store, adapter } = setup();
     store.insertSession(sessionRecord({ id: 'hosted', state: 'idle', agentSessionId: 'claude-1' }));
@@ -2569,6 +2531,44 @@ describe('Codex hooks', () => {
     });
     expect(send('Stop', {}, from(902, 801))).toBeNull();
     expect(send('Stop', {}, from(903))).not.toBeNull();
+  });
+
+  it('keeps new Codex turn results and releases the turn during shutdown', () => {
+    const store = memoryStore();
+    const turns = new TurnReports({
+      roots: async () => [],
+      covered: () => new Set(),
+      linkedTests: () => new Set(),
+    });
+    const forget = vi.spyOn(turns, 'forget');
+    let closing = false;
+    const adapter = new ClaudeAdapter({
+      store,
+      turns,
+      notifier: quietNotifier(),
+      savedCopiesDir: tmpdir(),
+      agentProcessRunning: () => true,
+      agentShellPid: () => SHELL,
+      ignoreHook: () => closing,
+    });
+    store.insertSession(sessionRecord({ id: 'hosted', agent: 'codex', agentSessionId: 'main' }));
+    const send = (event: string, payload: Record<string, unknown>) =>
+      adapter.handle(
+        hook(event, { session_id: 'main', ...payload }, { agent: 'codex', sessionEnv: 'hosted' }),
+      );
+    send('UserPromptSubmit', { turn_id: 'a' });
+    closing = true;
+    send('UserPromptSubmit', { turn_id: 'b' });
+    const url = 'https://github.com/acme/app/pull/42';
+    send('PostToolUse', {
+      turn_id: 'b',
+      tool_name: 'exec_command',
+      tool_input: { cmd: 'gh pr create --fill' },
+      tool_response: { exit_code: 0, output: url },
+    });
+    send('SessionEnd', {});
+    expect(store.artifactsOf(['hosted'])).toMatchObject([{ url }]);
+    expect(forget).toHaveBeenCalledWith('hosted');
   });
 
   it('recovers a spooled Codex start only before the replacement shell exists', () => {
