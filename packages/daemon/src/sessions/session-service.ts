@@ -388,9 +388,15 @@ export class SessionService {
         /(^|\s)--\s+(["']?)\{prompt\}\2/.test(agentConfig.prompt ?? ''),
       );
     if (this.stopping) throw new RpcError('sessionhub is stopping', 'unavailable');
-    for (let wait = this.cleanupOf(params); wait; wait = this.cleanupOf(params)) await wait;
     const parentId = params.parentId ?? null;
     const { siblingOf } = internal;
+    const callerId = siblingOf ?? parentId;
+    for (
+      let wait = this.cleanupOf(params.cwd, callerId);
+      wait;
+      wait = this.cleanupOf(params.cwd, callerId)
+    )
+      await wait;
     const invalidSibling = siblingOf && this.siblingRefusal(siblingOf, params);
     if (invalidSibling) throw invalidSibling;
     if (parentId) this.checkParent(parentId);
@@ -407,7 +413,7 @@ export class SessionService {
       );
     if (params.projectId !== undefined && !this.store.project(params.projectId))
       throw new RpcError(`no project ${params.projectId}`, 'not_found');
-    const folder = this.absoluteFolder(params.cwd, parentId);
+    const folder = this.absoluteFolder(params.cwd, callerId);
     if (internal.untrustedCode || this.inUntrustedCode(folder))
       this.requireIsolatedLaunch(
         agent,
@@ -783,10 +789,10 @@ export class SessionService {
   }
 
   /** The end of the cleanup of the worktree that holds the folder of a new session, or null. */
-  private cleanupOf(params: CreateSessionParams): Promise<void> | null {
+  private cleanupOf(path: string, callerId: string | null): Promise<void> | null {
     if (this.cleaning.size === 0) return null;
     try {
-      return this.cleanupHolding(this.absoluteFolder(params.cwd, params.parentId));
+      return this.cleanupHolding(this.absoluteFolder(path, callerId));
     } catch {
       return null;
     }
@@ -1871,14 +1877,14 @@ export class SessionService {
   }
 
   /**
-   * Gives the real path of a folder. A relative path of a session that another session
-   * starts is relative to the folder of that session; any other path must be absolute.
+   * Gives the real path of a folder. Only a session with a caller can use a relative
+   * path, which starts at the caller's folder.
    */
-  private absoluteFolder(path: string, parentId: string | null | undefined): string {
+  private absoluteFolder(path: string, callerId: string | null): string {
     let folder = expandHome(path);
     if (!isAbsolute(folder)) {
-      if (!parentId) throw new RpcError(`the folder ${path} is not an absolute path`, 'invalid');
-      folder = resolve(this.get(parentId).cwd, folder);
+      if (!callerId) throw new RpcError(`the folder ${path} is not an absolute path`, 'invalid');
+      folder = resolve(this.get(callerId).cwd, folder);
     }
     if (!existsSync(folder) || !statSync(folder).isDirectory())
       throw new RpcError(`${folder} is not a folder`, 'invalid');

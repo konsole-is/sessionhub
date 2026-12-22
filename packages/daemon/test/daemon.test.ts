@@ -6008,6 +6008,22 @@ describe('daemon over its socket', () => {
       await expect(start()).resolves.toContain(owner.cwd);
     });
 
+    it.skipIf(process.platform === 'win32')(
+      'rejects an absolute sibling launch path through a file',
+      async () => {
+        const caller = await daemon.sessions.create({ cwd: repo });
+        writeFileSync(join(repo, 'file.txt'), 'text');
+        await expect(
+          daemon.mcp.call({ sessionEnv: caller.id, parentPid: 0 }, 'spawn_sibling_session', {
+            placement: 'root',
+            cwd: `${repo}/file.txt/..`,
+            prompt: 'Improve search',
+          }),
+        ).rejects.toThrow(/not a folder/);
+        expect(daemon.store.listSessions()).toHaveLength(1);
+      },
+    );
+
     it('refuses a sibling launch when Git cannot identify an occupied linked worktree', async () => {
       const linked = join(home, 'manual');
       execFileSync('git', ['worktree', 'add', '-q', linked, '-b', 'manual'], { cwd: repo });

@@ -14,7 +14,6 @@ import type {
 import { firstPullRequest, phaseLinks, RpcError, stopText } from '@sessionhub/protocol';
 import type { ChangesService } from '../changes/changes-service.ts';
 import { pullRequestBase } from '../changes/changes-service.ts';
-import { expandHome } from '../config.ts';
 import { readRegularFile, readRegularFileAsync } from '../fs/regular-file.ts';
 import { detectFormat, parseCoverage } from '../coverage/parse.ts';
 import { addedLines } from '../git/diff-parser.ts';
@@ -896,7 +895,7 @@ export class McpTools {
       throw new RpcError('No live parent. Use root only for independent work.', 'invalid');
     const started = await this.sessions.create(
       {
-        cwd: placement === 'child' ? args.cwd : resolve(session.cwd, expandHome(args.cwd)),
+        cwd: args.cwd,
         prompt: args.prompt,
         ...(parent ? { parentId: parent.id } : {}),
         ...(parent?.projectId ? { projectId: parent.projectId } : {}),
