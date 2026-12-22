@@ -73,7 +73,7 @@ export function Activity({
   );
   const list = useRef<HTMLDivElement>(null);
   useArrowList(list, {
-    items: `${activityActions}, [data-agent-request]:not(:has(button, a[href], summary))`,
+    items: `${activityActions}, [data-agent-request]:focus, [data-agent-request]:not(:has(button, a[href], summary))`,
     rows: true,
   });
   const choose = (next: Filter) => {

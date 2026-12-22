@@ -4399,6 +4399,33 @@ describe('App side column of the terminal', () => {
     expect(screen.getByRole('region', { name: 'Worktrees' })).toHaveFocus();
   });
 
+  it('moves from a focused plain question to a new Git action with Down', async () => {
+    const waiting = session({
+      state: 'needs_you',
+      attention: 'Keep going?',
+      attentionKind: 'question',
+    });
+    const { client } = setup([waiting], {
+      ...liveTerminals(),
+      'overview.get': () => overviewOf({ session: waiting }),
+      'git.get': () => ({ items: [], hosts: [], threads: [] }),
+    });
+    const user = userEvent.setup();
+    const card = await screen.findByRole('region', { name: 'Needs you' });
+    await user.keyboard('{Control>}p{/Control}');
+    expect(card).toHaveFocus();
+    act(() => {
+      client.setQueryData(keys.git('s1'), {
+        items: [prItem(7, { waiting: [{ ...waitingComment(), question: 'Retry?', askedAt: 20 }] })],
+        hosts: [],
+        threads: [],
+      });
+    });
+    const open = await screen.findByRole('button', { name: 'Open comment' });
+    await user.keyboard('{ArrowDown}');
+    expect(open).toHaveFocus();
+  });
+
   it('goes through the tabs of the column on Ctrl+Shift+P', async () => {
     withPhasesAndShell();
     await screen.findByRole('tab', { name: /^Shells 1$/ });
