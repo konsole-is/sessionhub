@@ -1,0 +1,67 @@
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { assert, expect, it } from 'vitest';
+import { macProcessInfo } from '@sessionhub/protocol/node';
+import { endWindowsProgram, windowsProgramsAtStop } from '@sessionhub/protocol/windows';
+import { readProcesses } from './background-commands.ts';
+import { trackSessionPrograms } from './session-programs.ts';
+
+async function identity(pid: number) {
+  if (process.platform === 'darwin') return macProcessInfo(pid);
+  const rows = process.platform === 'win32' ? windowsProgramsAtStop() : await readProcesses();
+  return rows.find((row) => row.pid === pid);
+}
+
+function start(owner?: string) {
+  return spawn(
+    process.execPath,
+    ['-e', 'process.stdout.write("!"); process.stdin.pipe(process.stdout)'],
+    {
+      env: { ...process.env, SESSIONHUB_PROCESS_OWNER: owner },
+    },
+  );
+}
+
+it('stops the marked program and spares a live PID whose start time differs by one tick', async () => {
+  const session = randomUUID();
+  const before = Date.now();
+  const other = start();
+  const owned = start(session);
+  const exited = once(owned, 'exit');
+  try {
+    await Promise.all([once(other.stdout, 'data'), once(owned.stdout, 'data')]);
+    const pid = other.pid!;
+    const info = await identity(pid);
+    expect(info?.ppid).toBe(process.pid);
+    assert(info?.started);
+    const started = BigInt(info.started);
+    if (process.platform === 'darwin' || process.platform === 'win32') {
+      const time =
+        process.platform === 'darwin'
+          ? Number(started / 1000n)
+          : Date.UTC(1601, 0, 1) + Number(started / 10000n);
+      expect(time).toBeGreaterThanOrEqual(before - 100);
+      expect(time).toBeLessThanOrEqual(Date.now() + 100);
+    }
+
+    const stale = String(started - 1n);
+    const known = new Map([[pid, stale]]);
+    const stop = await trackSessionPrograms(session, [], known);
+    const marked = await identity(owned.pid!);
+    assert(marked?.started);
+    expect(known.get(owned.pid!)).toBe(marked.started);
+    expect(known.get(pid)).toBe(stale);
+    if (process.platform === 'win32') endWindowsProgram(pid, stale);
+    await stop();
+    await exited;
+    expect(other.exitCode).toBeNull();
+    expect(other.signalCode).toBeNull();
+    const reply = once(other.stdout, 'data');
+    other.stdin.write('?');
+    expect(String((await reply)[0])).toBe('?');
+  } finally {
+    owned.kill();
+    other.kill();
+  }
+});
