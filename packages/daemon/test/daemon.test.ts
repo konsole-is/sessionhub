@@ -6993,6 +6993,54 @@ describe('daemon over its socket', () => {
       expect(existsSync(join(checkout, 'restore.go'))).toBe(true);
     });
 
+    it.each(['snapshot', 'shell'])(
+      'cancels a sibling launch when the checkout changes during the %s',
+      async (stage) => {
+        const { release, reading, launches } = await holdMainCheckoutReads();
+        const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+        launches.mockClear();
+        const writes = vi.spyOn(daemon.host, 'write');
+        let checkout = '';
+        const replace = () => {
+          checkout = linkedCheckout();
+          const git = (...args: string[]) =>
+            execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+          const branch = git('-C', checkout, 'branch', '--show-current');
+          git('worktree', 'remove', checkout);
+          git('worktree', 'add', '-q', checkout, branch);
+        };
+        if (stage === 'shell') {
+          release();
+          // On Windows a shell holds its working directory open.
+          if (process.platform === 'win32') {
+            const spawn = daemon.host.spawn.bind(daemon.host);
+            vi.spyOn(daemon.host, 'spawn').mockImplementationOnce((options) =>
+              spawn({ ...options, cwd: repo }),
+            );
+          }
+          vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async () => replace());
+        }
+        const start = daemon.sessions.create({ cwd: repo }, 'agent', { siblingOf: caller.id });
+        if (stage === 'snapshot') {
+          await reading;
+          try {
+            replace();
+          } finally {
+            release();
+          }
+        }
+        await expect(start).rejects.toThrow(/cancelled/i);
+        if (stage === 'snapshot') expect(launches).not.toHaveBeenCalled();
+        expect(writes).not.toHaveBeenCalled();
+        expect(existsSync(join(checkout, 'restore.go'))).toBe(true);
+        const sibling = daemon.store.listSessions().find((s) => s.id !== caller.id)!;
+        expect(sibling.state).toBe('archived');
+        expect(sibling.createdWorktree).toBeNull();
+        expect(daemon.sessions.terminals(sibling.id).some((t) => t.alive)).toBe(false);
+        expect(daemon.store.liveIndependentCount(caller.id)).toBe(0);
+      },
+    );
+
     it('lets a stop wait for a start that waits for its snapshot, and starts no agent', async () => {
       const { release, reading, launches } = await holdMainCheckoutReads();
       let settled = false;

@@ -6,16 +6,17 @@ import { SESSION_BRANCH_PREFIX } from './session-worktree-names.ts';
 import { isWithin, realPathOrSame } from '../fs/folders.ts';
 
 /**
- * Removes a session worktree and its branch when the session left no trace in it: HEAD is
- * still the base commit, nothing is uncommitted (ignored files aside), the branch is still
- * `created.branch`, checked out there and without an upstream, no submodule is checked
- * out in it, and `inUseByOtherSession` is false. Never forces a removal. 'kept' means that nothing changed. It returns 'branch-kept'
+ * Removes the worktree and branch only at the base commit on the original branch, with
+ * no upstream, local edits (ignored files aside), checked-out submodules or other sessions
+ * using it. If supplied, the checkout identity check must pass before removal.
+ * Never forces removal. 'kept' means nothing changed. It returns 'branch-kept'
  * when git removed the folder but not the branch, and 'holds-worktree', with nothing
  * changed, when another worktree of the repository is inside the folder.
  */
 export async function removeUnusedWorktree(
   created: CreatedWorktree,
   inUseByOtherSession: boolean,
+  unchanged?: () => boolean,
 ): Promise<'removed' | 'kept' | 'branch-kept' | 'holds-worktree'> {
   if (inUseByOtherSession) return 'kept';
   // A filter program of the repository's configuration would run in the daemon when git
@@ -33,6 +34,7 @@ export async function removeUnusedWorktree(
   if (!commonDir) return 'kept';
   // The commands run in the repository's git folder, because the worktree folder goes away.
   const gitDir = resolve(commonDir);
+  if (unchanged && !unchanged()) return 'kept';
   if ((await tryGit(gitDir, ['worktree', 'remove', created.path], env)) === null) return 'kept';
   return (await deleteBranchAt(gitDir, created.branch, created.baseCommit, env))
     ? 'removed'

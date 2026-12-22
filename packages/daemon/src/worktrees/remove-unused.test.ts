@@ -36,6 +36,13 @@ describe('removeUnusedWorktree', () => {
     expect(branchExists()).toBe(false);
   });
 
+  it('keeps a clean checkout when the final identity check fails', async () => {
+    const { created, branchExists } = sessionWorktree();
+    expect(await removeUnusedWorktree(created, false, () => false)).toBe('kept');
+    expect(existsSync(created.path)).toBe(true);
+    expect(branchExists()).toBe(true);
+  });
+
   it('keeps the worktree when git cannot list the filters of the worktree', async () => {
     const { created, home, branchExists } = sessionWorktree();
     vi.stubEnv(

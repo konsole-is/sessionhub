@@ -274,6 +274,7 @@ export class SessionService {
   private readonly placings = new Set<Promise<unknown>>();
   /** Reopening a session waits for its first launch, including worktree placement. */
   private readonly starts = new Map<string, Promise<void>>();
+  private readonly startingCheckouts = new Map<string, () => boolean>();
   /** The last admission to each linked worktree, by its real path. */
   private readonly admissions = new Map<string, Promise<unknown>>();
   private readonly creatingWorktrees = new Map<string, string>();
@@ -504,6 +505,7 @@ export class SessionService {
             );
           throw error;
         }
+        if (siblingOf && placed.checkout) this.startingCheckouts.set(id, placed.checkout.unchanged);
         const inserted = this.insertNewSession(
           id,
           folder,
@@ -546,12 +548,14 @@ export class SessionService {
         }
       }
       const now = this.get(record.id);
+      const unchanged = this.startingCheckouts.get(record.id);
       // Archiving a parent with "keep" leaves even an unlaunched sibling in starting.
       const mayStart = () =>
-        this.mayLaunch(record.id) && (!siblingOf || !parentId || this.mayLaunch(parentId));
+        this.mayLaunch(record.id) &&
+        (!siblingOf || !parentId || this.mayLaunch(parentId)) &&
+        (!unchanged || unchanged());
       const cancelled = async () => {
-        if (siblingOf && parentId && this.mayLaunch(record.id) && !this.mayLaunch(parentId))
-          await this.archive(record.id, 'archive');
+        if (siblingOf && this.mayLaunch(record.id)) await this.archive(record.id, 'archive');
         if (siblingOf) throw new RpcError('The sibling launch was cancelled.', 'invalid');
         return publicSession(this.get(record.id));
       };
@@ -590,6 +594,7 @@ export class SessionService {
         return await launch(record);
       } finally {
         releasePlace();
+        this.startingCheckouts.delete(id);
         this.starts.delete(id);
         started();
       }
@@ -786,6 +791,7 @@ export class SessionService {
    * that still runs is not changed, and its activity names the parent that was archived.
    */
   async archive(sessionId: string, running: 'keep' | 'archive'): Promise<void> {
+    const starting = new Map(this.startingCheckouts);
     const ids = [sessionId, ...this.store.descendantsOf(sessionId).map((session) => session.id)];
     // With 'keep', a stop or a reopen that was sent before the archive can still change
     // whether a session below is ended. So each of them gets the mark only in its turn, when
@@ -819,10 +825,17 @@ export class SessionService {
     if (running === 'keep') this.tellKeptSessions(parents);
     this.notifier.changed('sessions');
     await Promise.all(projectAnswers);
-    for (const id of archived) this.removeCiLogs(id);
+    await this.cleanArchivedSessions(archived, starting);
+  }
+
+  private async cleanArchivedSessions(
+    archived: string[],
+    starting: Map<string, () => boolean>,
+  ): Promise<void> {
+    for (const id of archived) if (starting.get(id)?.() !== false) this.removeCiLogs(id);
     for (const id of archived) await this.unpinReview(id);
     // After every session of the archive stopped, none of them works in a worktree any more.
-    for (const id of archived) await this.removeCreatedWorktree(id, archived);
+    for (const id of archived) await this.removeCreatedWorktree(id, archived, starting.get(id));
   }
 
   /** Writes, in the activity of each live session that a session of `parents` started, that its parent was archived. */
@@ -938,19 +951,28 @@ export class SessionService {
    * left it unused and no session outside `archived` that is not archived, and no process,
    * works in it. Logs the result in the session's activity.
    */
-  private async removeCreatedWorktree(sessionId: string, archived: string[]): Promise<void> {
+  private async removeCreatedWorktree(
+    sessionId: string,
+    archived: string[],
+    unchanged?: () => boolean,
+  ): Promise<void> {
     const created = this.get(sessionId).createdWorktree;
     if (!created) return;
+    if (unchanged && !unchanged()) {
+      this.store.updateSession(sessionId, { createdWorktree: null });
+      worktreesChanged(this.notifier, this.store, sessionId);
+      return;
+    }
     const folder = realPathOrSame(created.path);
     const earlier = this.cleaning.get(folder);
     if (earlier) {
       await earlier;
-      return this.removeCreatedWorktree(sessionId, archived);
+      return this.removeCreatedWorktree(sessionId, archived, unchanged);
     }
     let finish!: () => void;
     this.cleaning.set(folder, new Promise((resolve) => (finish = resolve)));
     try {
-      await this.cleanWorktree(sessionId, created, folder, archived);
+      await this.cleanWorktree(sessionId, created, folder, archived, unchanged);
     } finally {
       this.cleaning.delete(folder);
       finish();
@@ -975,6 +997,7 @@ export class SessionService {
     created: CreatedWorktree,
     folder: string,
     archived: string[],
+    unchanged?: () => boolean,
   ): Promise<void> {
     const reserved = () => [...this.reserved.keys()].some((dir) => isWithin(folder, dir));
     // An editor can start and end its reservation while the process scan runs, and the
@@ -998,10 +1021,11 @@ export class SessionService {
     const result = await removeUnusedWorktree(
       created,
       sessionUses || reservedUses || processUses || folders === null,
+      unchanged,
     );
     const what = `worktree ${created.path} and its branch ${created.branch}`;
     const removed = result === 'removed' || result === 'branch-kept';
-    if (removed) {
+    if (removed || (unchanged && !unchanged())) {
       this.store.updateSession(sessionId, { createdWorktree: null });
       worktreesChanged(this.notifier, this.store, sessionId);
     }
@@ -1075,6 +1099,7 @@ export class SessionService {
    * that sessionhub created for an archived session when nothing was done in it.
    */
   async archiveEnded(sessionIds: string[]): Promise<number> {
+    const starting = new Map(this.startingCheckouts);
     const ids = [...new Set(sessionIds)].filter((id) => !this.archiving.has(id));
     for (const id of ids) this.archiving.add(id);
     const archived: string[] = [];
@@ -1098,9 +1123,7 @@ export class SessionService {
     }
     this.notifier.changed('sessions');
     await Promise.all(projectAnswers);
-    for (const id of archived) this.removeCiLogs(id);
-    for (const id of archived) await this.unpinReview(id);
-    for (const id of archived) await this.removeCreatedWorktree(id, archived);
+    await this.cleanArchivedSessions(archived, starting);
     return archived.length;
   }
 
