@@ -33,6 +33,7 @@ import { HostRegistry } from '../src/hosts/registry.ts';
 import type { TerminalHost } from '../src/pty/terminal-host.ts';
 import { ciDelivery } from '../src/review/ci-sender.ts';
 import * as worktreeFiles from '../src/worktrees/copy-ignored-files.ts';
+import * as folderUse from '../src/worktrees/folders-in-use.ts';
 import { MARKER_FILE } from '../src/worktrees/hooks.ts';
 import { readMainCheckout } from '../src/worktrees/main-checkout-watch.ts';
 import { windowsProcesses } from '@sessionhub/protocol/windows';
@@ -7151,6 +7152,60 @@ describe('daemon over its socket', () => {
         expect(daemon.store.liveIndependentCount(caller.id)).toBe(0);
       },
     );
+
+    it('refuses a sibling launch when a program holds the checkout open outside the process scan', async () => {
+      await restartDaemon(() => {}, { processFolders: async () => [] });
+      const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+      const cwd = linkedWorktree();
+      const marker = join(repo, '.git/worktrees/repo-wt', MARKER_FILE);
+      writeFileSync(marker, 'previous-owner');
+      const held = vi.spyOn(folderUse, 'isHeldOpen').mockImplementation((path) => path === cwd);
+      const start = () => daemon.sessions.create({ cwd }, 'agent', { siblingOf: caller.id });
+      try {
+        await expect(start()).rejects.toMatchObject({ code: 'worktree_in_use' });
+        expect(readFileSync(marker, 'utf8')).toBe('previous-owner');
+        expect(daemon.store.listSessions()).toHaveLength(1);
+      } finally {
+        held.mockRestore();
+      }
+      await expect(start()).resolves.toMatchObject({ cwd });
+    });
+
+    it('refuses to reopen an ended session in a linked worktree reserved by a starting sibling', async () => {
+      await restartDaemon(() => {}, { processFolders: async () => [] });
+      const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+      const cwd = linkedWorktree();
+      const ended = await daemon.sessions.create({ cwd });
+      await daemon.sessions.stop(ended.id);
+      let reopen: PromiseSettledResult<unknown> | undefined;
+      vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async () => {
+        [reopen] = await Promise.allSettled([daemon.sessions.reopen(ended.id)]);
+      });
+      const sibling = await daemon.sessions.create({ cwd }, 'agent', { siblingOf: caller.id });
+      expect(reopen).toMatchObject({ status: 'rejected', reason: { code: 'worktree_in_use' } });
+      expect(daemon.sessions.get(ended.id).state).toBe('ended');
+      expect(daemon.sessions.terminals(ended.id).some((t) => t.alive)).toBe(false);
+      await daemon.sessions.stop(sibling.id);
+      await expect(daemon.sessions.reopen(ended.id)).resolves.toMatchObject({ cwd });
+    });
+
+    it('holds a linked worktree while an ended session reopens before its replacement is live', async () => {
+      await restartDaemon(() => {}, { processFolders: async () => [] });
+      const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+      const cwd = linkedWorktree();
+      const ended = await daemon.sessions.create({ cwd });
+      await daemon.sessions.stop(ended.id);
+      const start = () => daemon.sessions.create({ cwd }, 'agent', { siblingOf: caller.id });
+      let attempt: PromiseSettledResult<unknown> | undefined;
+      vi.spyOn(daemon.sessions, 'refreshAgents').mockImplementationOnce(async () => {
+        [attempt] = await Promise.allSettled([start()]);
+      });
+      await daemon.sessions.reopen(ended.id);
+      expect(attempt).toMatchObject({ status: 'rejected', reason: { code: 'worktree_in_use' } });
+      await expect(start()).rejects.toMatchObject({ code: 'worktree_in_use' });
+      await daemon.sessions.stop(ended.id);
+      await expect(start()).resolves.toMatchObject({ cwd });
+    });
 
     it('starts a sibling in a detached linked worktree', async () => {
       await restartDaemon(() => {}, { processFolders: async () => [] });

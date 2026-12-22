@@ -1188,9 +1188,9 @@ export class SessionService {
 
   /**
    * Starts the agent again with its resume command, and reopens the shell tabs empty.
-   * An agent terminal whose agent no longer runs is replaced. Throws for a session that
-   * is archived or being archived, or if restarting the agent would exceed the independent
-   * session limit or require a model the agent configuration can no longer pass.
+   * Replaces the agent terminal if its agent exited. Throws during or after archive,
+   * for a missing folder or a worktree reserved by a launch, or if restarting would
+   * exceed the independent session limit or need a model the agent can no longer pass.
    */
   async reopen(sessionId: string, interrupted?: string): Promise<Session> {
     if (this.archiving.has(sessionId))
@@ -1198,13 +1198,15 @@ export class SessionService {
     const starting = this.starts.get(sessionId);
     // The start launches the agent, and the reopen then finds it running.
     if (starting) await starting;
-    return this.inTurn(sessionId, () => this.reopenNow(sessionId, interrupted));
+    return this.inTurn(sessionId, () => {
+      const session = this.get(sessionId);
+      if (session.state === 'archived') throw new RpcError('the session is archived', 'invalid');
+      return this.withFolderInUse(session.cwd, () => this.reopenNow(sessionId, interrupted));
+    });
   }
 
   private async reopenNow(sessionId: string, interrupted?: string): Promise<Session> {
-    await this.waitForCleanup(this.get(sessionId).cwd);
     const session = this.get(sessionId);
-    if (session.state === 'archived') throw new RpcError('the session is archived', 'invalid');
     const agentConfig = this.agentConfig(session.agent);
     const agentSessionId = session.agentSessionId;
     const resume =
@@ -2234,7 +2236,9 @@ export class SessionService {
     processes: string[],
     independentCaller: string | null,
   ): void {
-    if (processes.some((path) => isWithin(worktree, path)))
+    if ([...this.reserved.keys()].some((folder) => isWithin(worktree, folder)))
+      throw new RpcError(`Another session is opening ${worktree}`, 'worktree_in_use');
+    if (processes.some((path) => isWithin(worktree, path)) || isHeldOpen(worktree))
       throw new RpcError(
         `A process works in ${worktree}. Use a fresh worktree.`,
         'worktree_in_use',
