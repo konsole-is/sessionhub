@@ -1,4 +1,6 @@
 import {
+  constants,
+  copyFileSync,
   linkSync,
   lstatSync,
   mkdtempSync,
@@ -397,17 +399,23 @@ async function addWorktree(
     // The configuration on the new branch can turn on more filters, such as
     // through includeIf "onbranch:", so the list comes from the worktree.
     const env = await withoutRepoFilters(made.path);
-    if (occupied(join(checkout.gitDir, 'index')))
-      throw new Error('The checkout already has an index');
-    // checkout-index without --force refuses files saved since registration.
-    for (const args of [
-      ['read-tree', made.baseCommit],
-      ['checkout-index', '--all', '--index'],
-    ]) {
-      if (!checkout.unchanged() || readMarker(join(checkout.gitDir, MARKER_FILE)) !== sessionId)
+    const { gitDir, unchanged } = checkout;
+    const checkOwner = () => {
+      if (!unchanged() || readMarker(join(gitDir, MARKER_FILE)) !== sessionId)
         throw new Error('The worktree changed before checkout');
-      await git(made.path, args, undefined, env, undefined, signal);
-    }
+    };
+    checkOwner();
+    await initializeIndex(made, gitDir, env, checkOwner, signal);
+    checkOwner();
+    // checkout-index without --force refuses files saved since registration.
+    await git(
+      made.path,
+      ['checkout-index', '--all', '--index'],
+      undefined,
+      { ...env, GIT_INDEX_FILE: join(gitDir, 'index') },
+      undefined,
+      signal,
+    );
   } catch (error) {
     if (signal?.aborted) throw error;
     if (checkout)
@@ -415,6 +423,46 @@ async function addWorktree(
     throw error;
   }
   return checkout;
+}
+
+async function initializeIndex(
+  made: WorktreeRegistration,
+  gitDir: string,
+  env: NodeJS.ProcessEnv,
+  checkOwner: () => void,
+  signal?: AbortSignal,
+) {
+  const stage = mkdtempSync(join(gitDir, 'sessionhub-index-'));
+  const sameStage = captureFolder(stage);
+  const prepared = join(stage, 'index');
+  const index = join(gitDir, 'index');
+  const lock = index + '.lock';
+  try {
+    await git(
+      made.path,
+      ['read-tree', made.baseCommit],
+      undefined,
+      { ...env, GIT_INDEX_FILE: prepared },
+      undefined,
+      signal,
+    );
+    signal?.throwIfAborted();
+    checkOwner();
+    if (!sameStage()) throw new Error('The temporary index folder changed');
+    copyFileSync(prepared, lock, constants.COPYFILE_EXCL);
+    try {
+      if (occupied(index)) throw new Error('The checkout already has an index');
+      renameSync(lock, index);
+    } catch (error) {
+      unlinkSync(lock);
+      throw error;
+    }
+  } finally {
+    if (sameStage()) {
+      if (occupied(prepared)) unlinkSync(prepared);
+      rmdirSync(stage);
+    }
+  }
 }
 
 /** Runs `work` after the earlier work for the same main checkout ends. */

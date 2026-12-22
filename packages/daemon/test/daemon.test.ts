@@ -7847,6 +7847,44 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
       },
     );
 
+    it.each(['crash', 'shutdown'])(
+      'preserves a replacement checkout when archiving an interrupted sibling after %s',
+      async (stage) => {
+        const { release, reading } = await holdMainCheckoutReads(async () => []);
+        const owner = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+        const start = daemon.sessions.create({ cwd: repo }, 'agent', { siblingOf: owner.id });
+        await reading;
+        const sibling = daemon.store.listSessions().find((s) => s.id !== owner.id)!;
+        const { path, branch } = sibling.createdWorktree!;
+        const database = join(home, 'interrupted.db');
+        if (stage === 'crash') daemon.store.db.prepare('VACUUM INTO ?').run(database);
+        daemon.sessions.beginStop();
+        release();
+        await expect(start).rejects.toThrow(/cancelled/i);
+        await restartDaemon(() => {
+          if (stage === 'crash') paths = { ...paths, database };
+        });
+        const git = (...args: string[]) =>
+          execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+        git('worktree', 'remove', path);
+        git('worktree', 'add', '-q', path, branch);
+        const exclude = join(repo, '.git', 'info', 'exclude');
+        writeFileSync(exclude, 'notes.txt\n.sessionhub/\n');
+        const notes = join(path, 'notes.txt');
+        writeFileSync(notes, 'private notes');
+        const logs = join(path, '.sessionhub', 'ci-logs');
+        mkdirSync(logs, { recursive: true });
+        writeFileSync(join(logs, 'build.log'), 'replacement log');
+        expect(git('-C', path, 'status', '--porcelain')).toBe('');
+        await restartDaemon();
+        await daemon.sessions.archive(sibling.id, 'archive');
+        expect(readFileSync(notes, 'utf8')).toBe('private notes');
+        expect(readFileSync(join(logs, 'build.log'), 'utf8')).toBe('replacement log');
+        expect(git('-C', path, 'branch', '--show-current')).toBe(branch);
+        expect(daemon.sessions.get(sibling.id).createdWorktree).toBeNull();
+      },
+    );
+
     it.each(['parent', 'root'])(
       'ends a pending %s sibling launch on crash recovery and reopens a sent one',
       async (placement) => {

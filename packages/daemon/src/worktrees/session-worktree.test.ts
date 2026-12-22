@@ -8,6 +8,7 @@ import {
   readlinkSync,
   statSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
@@ -86,6 +87,40 @@ function addOrigin(repo: Repo): string {
 const failsWith = (code: string) => expect.objectContaining({ code });
 
 describe('createSessionWorktree', () => {
+  it.each(['staged change', 'index lock'])(
+    'preserves a competing %s during initial index creation',
+    async (kind) => {
+      const repo = testRepo();
+      const git = gitCommands.git;
+      let path = '';
+      let lock = '';
+      const spy = vi.spyOn(gitCommands, 'git').mockImplementation(async (cwd, args, ...rest) => {
+        if (args[0] === 'read-tree') {
+          path = cwd;
+          lock = join(repo.git(path, 'rev-parse', '--absolute-git-dir'), 'index.lock');
+          if (kind === 'index lock') writeFileSync(lock, 'other writer', { flag: 'wx' });
+          else {
+            const file = join(path, 'base.txt');
+            writeFileSync(file, 'staged only\n');
+            repo.git(path, 'add', 'base.txt');
+            unlinkSync(file);
+          }
+        }
+        return git(cwd, args, ...rest);
+      });
+      try {
+        await expect(create(repo)).rejects.toMatchObject({ code: 'worktree_failed' });
+      } finally {
+        spy.mockRestore();
+      }
+      if (kind === 'index lock') expect(readFileSync(lock, 'utf8')).toBe('other writer');
+      else {
+        expect(repo.git(path, 'show', ':base.txt')).toBe('staged only');
+        expect(existsSync(lock)).toBe(false);
+      }
+    },
+  );
+
   it('resolves the branch of a reftable checkout and detects a later switch', async ({ skip }) => {
     const repo = testRepo();
     const dir = join(repo.home, 'tables');

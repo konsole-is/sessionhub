@@ -134,7 +134,7 @@ const SETTLE_STARTS_MS = 4000;
 /** How long one list of processes answers restart checks. Reading /proc costs milliseconds. */
 const PROCESSES_FRESH_MS = 2000;
 
-const pendingSiblingKey = (id: string) => `pendingSiblingLaunch:${id}`;
+const siblingLaunchKey = (id: string) => `pendingSiblingLaunch:${id}`;
 const pendingTrustKey = (id: string) => `pendingWorktreeTrust:${id}`;
 
 /** The largest start prompt, in bytes. Linux refuses a larger variable at exec. */
@@ -558,7 +558,7 @@ export class SessionService {
         }
         const inserted = this.store.transaction(() => {
           this.forgetRegistration(id);
-          if (siblingOf) this.store.setValue(pendingSiblingKey(id), '1');
+          if (siblingOf) this.store.setValue(siblingLaunchKey(id), '1');
           else if (placed.createdWorktree)
             this.store.setValue(pendingTrustKey(id), trustIdentity(placed.createdWorktree, id));
           return this.insertNewSession(
@@ -842,7 +842,9 @@ export class SessionService {
   private endPendingSibling(id: string): void {
     this.store.transaction(() => {
       this.markStopped(id);
-      this.store.setValue(pendingSiblingKey(id), null);
+      // A later archive cannot prove that the path still holds the interrupted checkout.
+      this.store.updateSession(id, { createdWorktree: null });
+      this.store.setValue(siblingLaunchKey(id), 'cancelled');
     });
   }
 
@@ -921,7 +923,7 @@ export class SessionService {
     archived: string[],
     starting: Map<string, StartingSibling>,
   ): Promise<void> {
-    for (const id of archived) if (starting.get(id)?.unchanged() !== false) this.removeCiLogs(id);
+    for (const id of archived) if (!this.store.value(siblingLaunchKey(id))) this.removeCiLogs(id);
     for (const id of archived) await this.unpinReview(id);
     // After every session of the archive stopped, none of them works in a worktree any more.
     for (const id of archived)
@@ -2079,7 +2081,7 @@ export class SessionService {
     this.recoverRegistrations();
     const interrupted = new Map<string, string>();
     for (const session of this.store.listSessions()) {
-      if (this.store.value(pendingSiblingKey(session.id))) {
+      if (this.store.value(siblingLaunchKey(session.id)) === '1') {
         this.endPendingSibling(session.id);
         continue;
       }
@@ -2737,7 +2739,7 @@ export class SessionService {
         : '';
       this.host.write(record.id, enter + (launch?.command ?? command) + '\r');
       if (this.startingSiblings.delete(record.sessionId))
-        this.store.setValue(pendingSiblingKey(record.sessionId), null);
+        this.store.setValue(siblingLaunchKey(record.sessionId), null);
       else if (trust || this.store.value(pendingTrustKey(record.sessionId)))
         this.store.setValue(pendingTrustKey(record.sessionId), null);
       return true;
