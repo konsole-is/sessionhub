@@ -256,7 +256,7 @@ export class SessionService {
   private loggedUnreadableProcesses = false;
   private readonly queues = new Map<string, Promise<unknown>>();
   private readonly archiving = new Set<string>();
-  private readonly closing = new Set<string>();
+  private readonly closing = new Map<string, 'scanning' | 'closing'>();
   private readonly remainingPrograms = new Map<string, Map<number, string>>();
   private readonly stops = new Set<Promise<unknown>>();
   /** The number of children of each session that are starting and not yet stored. */
@@ -653,12 +653,13 @@ export class SessionService {
   private async stopNow(sessionId: string, reason: 'Stopped' | 'Ended' = 'Stopped'): Promise<void> {
     const session = this.get(sessionId);
     const terminals = this.store.terminalsOf(sessionId);
-    this.closing.add(sessionId);
+    this.closing.set(sessionId, 'scanning');
     try {
       const shells = terminals.map(({ id }) => this.host.pid(id)).filter((pid) => pid !== null);
       const known = this.remainingPrograms.get(sessionId) ?? new Map<number, string>();
       this.remainingPrograms.set(sessionId, known);
       const stopPrograms = await trackSessionPrograms(sessionId, shells, known);
+      this.closing.set(sessionId, 'closing');
       for (const terminal of terminals) this.host.kill(terminal.id);
       await Promise.all(
         terminals.map((terminal) => this.host.waitForExit(terminal.id, TERMINAL_EXIT_MS)),
@@ -691,6 +692,11 @@ export class SessionService {
 
   isStopping(sessionId: string): boolean {
     return this.closing.has(sessionId);
+  }
+
+  ignoreHook(sessionId: string, event: string): boolean {
+    const phase = this.closing.get(sessionId);
+    return phase === 'closing' || (phase === 'scanning' && event === 'SessionEnd');
   }
 
   /**
@@ -2287,7 +2293,7 @@ export class SessionService {
       ) {
         void this.queueStop(session.id, async () => {
           // A reopen can replace the agent while its old terminal closes.
-          if (this.stopping || this.agentTerminal(session.id)?.id !== terminalId) return;
+          if (this.agentTerminal(session.id)?.id !== terminalId) return;
           await this.stopNow(session.id, 'Ended');
         }).catch((error: Error) => {
           process.stderr.write(`could not end session ${session.id}: ${error.message}\n`);

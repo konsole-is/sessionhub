@@ -309,7 +309,7 @@ export class Daemon {
       notifier: this.notifier,
       savedCopiesDir: this.paths.savedCopies,
       agentProcessRunning: (id) => this.sessions.agentProcessRunning(id),
-      isStopping: (id) => this.sessions.isStopping(id),
+      ignoreHook: (id, event) => this.sessions.ignoreHook(id, event),
       isCodex: (agent) => this.sessions.isCodex(agent),
       agentShellPid: (id) => this.sessions.agentShellPid(id),
       inboxOf: (session, event, hook) => {

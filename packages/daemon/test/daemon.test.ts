@@ -4527,6 +4527,59 @@ describe('daemon over its socket', () => {
     expect(daemon.sessions.get(id).state).toBe('archived');
   });
 
+  it('keeps a permission request when Stop cannot read the process list', async () => {
+    const { session } = await startSession();
+    const scanning = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const scan = vi
+      .spyOn(sessionPrograms, 'trackSessionPrograms')
+      .mockImplementationOnce(async () => {
+        scanning.resolve();
+        await release.promise;
+        throw new Error('scan failed');
+      });
+    const stop = daemon.sessions.stop(session.id);
+    await scanning.promise;
+    try {
+      await client.request(
+        'hooks.event',
+        hookEvent(
+          'PermissionRequest',
+          {
+            tool_name: 'Bash',
+            tool_use_id: 'one',
+            tool_input: { command: 'print' },
+          },
+          { sessionEnv: session.id },
+        ),
+      );
+    } finally {
+      release.resolve();
+      scan.mockRestore();
+      await expect(stop).rejects.toThrow('scan failed');
+    }
+    expect(daemon.sessions.get(session.id).state).toBe('needs_you');
+  });
+
+  it('finishes an agent exit queued behind a reopen before a daemon restart', async () => {
+    const { session } = await startSession();
+    await daemon.sessions.stop(session.id);
+    const exited = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async (id) => {
+      daemon.host.kill(id);
+      await daemon.host.waitForExit(id, 2000);
+      exited.resolve();
+      await release.promise;
+    });
+    const reopen = daemon.sessions.reopen(session.id);
+    await exited.promise;
+    const restarting = restartDaemon();
+    release.resolve();
+    await Promise.all([reopen, restarting]);
+    expect(daemon.sessions.get(session.id).state).toBe('ended');
+  });
+
   it('keeps a session that the owner stopped in Ended after a restart', async () => {
     const { session } = await startSession();
     await client.request('sessions.stop', { sessionId: session.id });
