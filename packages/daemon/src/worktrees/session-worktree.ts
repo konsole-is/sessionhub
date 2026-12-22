@@ -40,8 +40,8 @@ export interface SessionWorktreeOptions {
    */
   startAt?: string;
   /**
-   * Stops the creation when it aborts: the git command that runs is killed, and the
-   * creation attempts cleanup and throws `worktree_failed`.
+   * Cancels creation with `worktree_failed`. Branch and worktree registration finish
+   * before cleanup. Checking out files can be interrupted.
    */
   signal?: AbortSignal;
   /** The worktree holds code that the owner does not trust, so no agent trusts it. */
@@ -240,24 +240,24 @@ async function addWorktree(
   const folderExisted = occupied(made.path);
   let checkout: SessionWorktree['checkout'] | undefined;
   const mainEnv = await withoutRepoFilters(mainCheckout);
+  // Killing either Git command after it writes loses the proof of ownership needed for cleanup.
+  signal?.throwIfAborted();
   await git(
     mainCheckout,
     ['branch', '--no-track', made.branch, made.baseCommit],
     undefined,
     mainEnv,
-    undefined,
-    signal,
   );
   try {
+    signal?.throwIfAborted();
     await git(
       mainCheckout,
       ['worktree', 'add', '--quiet', '--no-checkout', made.path, made.branch],
       undefined,
       mainEnv,
-      undefined,
-      signal,
     );
     checkout = captureCheckout(made);
+    signal?.throwIfAborted();
     // The configuration on the new branch can turn on more filters, such as
     // through includeIf "onbranch:", so the list comes from the worktree.
     const env = await withoutRepoFilters(made.path);

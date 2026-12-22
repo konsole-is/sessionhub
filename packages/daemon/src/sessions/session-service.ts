@@ -1287,8 +1287,8 @@ export class SessionService {
   /**
    * Waits up to `limitMs` for the starts that have not launched their agent, such as one
    * that creates its worktree. After beginStop, each of them launches no agent, one that
-   * creates its worktree stops the git command that runs, and one that did not store its
-   * session yet stores nothing and removes the worktree that it created. Call it after
+   * creates its worktree can finish registering it with Git, and one that did not store its
+   * session yet stores nothing and attempts to remove its worktree. Call it after
    * beginStop and before the store closes.
    */
   async settleStarts(limitMs = SETTLE_STARTS_MS): Promise<void> {
