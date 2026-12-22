@@ -258,7 +258,7 @@ The app shows a review session with a Review tab in place of Changes, and withou
 - The preload script gives the page a small typed API (`src/shared/bridge.ts`): requests, notifications, the clipboard and opening links. The page has no Node.js access.
 - The renderer is React with TanStack Query. A `changed` notification marks the queries of its topic stale, so the page never polls.
 
-On Wayland, no window can keep itself above other windows. To keep the floating panel on top, the app runs under XWayland when the `floatingPanelX11` setting is true, which is the default. Electron reads `--ozone-platform=x11` only from the command line that it starts with, so the app starts itself again with that switch (`src/main/x11-setting.ts`). A source run waits for the restarted app, because electron-vite stops when the Electron that it started exits. The Settings page of the app shows every setting.
+On Wayland, the app uses XWayland to keep the floating panel on top when `floatingPanelX11` is on, the default. An explicit `--ozone-platform` choice takes precedence over this setting. Electron needs `--ozone-platform=x11` on its initial command line. Both `make dev` and `make start` read the setting before launching Electron (`src/main/start-source.ts`). The development server stays available for hot reload. On Linux and macOS, `make start` replaces the Node launcher with Electron. Other launchers can still restart under XWayland if the caller has not selected a platform (`src/main/x11-setting.ts`).
 
 On macOS, the app has an application menu, because Command+C and Command+V work only through its Edit menu. The page reads the platform from the bridge and uses the Command key for its shortcuts (`src/renderer/platform.ts`).
 
