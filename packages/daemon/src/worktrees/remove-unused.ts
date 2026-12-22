@@ -2,14 +2,14 @@ import { existsSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { CreatedWorktree } from '@sessionhub/protocol';
-import { tryGit, withoutRepoFilters } from '../git/git.ts';
+import { ignoredFiles, tryGit, withoutRepoFilters } from '../git/git.ts';
 import { SESSION_BRANCH_PREFIX } from './session-worktree-names.ts';
 import { isWithin, realPathOrSame } from '../fs/folders.ts';
 
 /**
  * Removes the worktree and branch only at the base commit on the original branch, with
- * no upstream, local edits (ignored files aside), checked-out submodules or other sessions
- * using it. If supplied, the checkout identity check must pass before removal.
+ * no upstream, local edits, checked-out submodules or other sessions using it. Supply the
+ * identity check for a cancelled launch, when ignored files also prevent removal.
  * Never forces removal. 'kept' means nothing changed. It returns 'branch-kept'
  * when git removed the folder but not the branch, and 'holds-worktree', with nothing
  * changed, when the folder contains another checkout.
@@ -35,11 +35,17 @@ export async function removeUnusedWorktree(
   const nested = await holdsWorktree(created.path, env);
   if (nested === null) return 'kept';
   if (nested) return 'holds-worktree';
-  if (unchanged && !unchanged()) return 'kept';
+  if (unchanged && (!(await hasNoIgnoredFiles(created.path)) || !unchanged())) return 'kept';
   if ((await tryGit(gitDir, ['worktree', 'remove', created.path], env)) === null) return 'kept';
   return (await deleteBranchAt(gitDir, created.branch, created.baseCommit, env))
     ? 'removed'
     : 'branch-kept';
+}
+
+/** Git removes ignored files even without force. A failed listing cannot confirm their absence. */
+export async function hasNoIgnoredFiles(path: string): Promise<boolean> {
+  const files = await ignoredFiles(path).catch(() => null);
+  return files?.length === 0;
 }
 
 /**

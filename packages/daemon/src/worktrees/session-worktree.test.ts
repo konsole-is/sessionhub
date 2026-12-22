@@ -779,6 +779,34 @@ describe('rollBackSessionWorktree', () => {
     expect(repo.git(repo.dir, 'rev-parse', created.branch)).toBe(created.baseCommit);
   });
 
+  it('keeps ignored files saved before admission fails, even after the writer exits', async () => {
+    const repo = testRepo();
+    commit(repo, { '.gitignore': 'private/\n' });
+    const { checkout } = await create(repo);
+    const dir = join(checkout.path, 'private');
+    const file = join(dir, 'notes.txt');
+    await rollBackSessionWorktree(repo.dir, checkout, async () => {
+      mkdirSync(dir);
+      writeFileSync(file, 'work in progress\n');
+      return true;
+    });
+    expect(readFileSync(file, 'utf8')).toBe('work in progress\n');
+    expect(repo.git(checkout.path, 'branch', '--show-current')).toBe(checkout.branch);
+  });
+
+  it('keeps a completed checkout and branch if Git cannot list ignored files', async () => {
+    const repo = testRepo();
+    const { checkout } = await create(repo);
+    const spy = vi.spyOn(gitCommands, 'ignoredFiles').mockRejectedValue(new Error('cannot list'));
+    try {
+      await rollBackSessionWorktree(repo.dir, checkout);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(existsSync(checkout.path)).toBe(true);
+    expect(repo.git(repo.dir, 'rev-parse', checkout.branch)).toBe(checkout.baseCommit);
+  });
+
   it.each(['complete', 'partial'])(
     'keeps a replacement during rollback of a %s checkout',
     async (stage) => {

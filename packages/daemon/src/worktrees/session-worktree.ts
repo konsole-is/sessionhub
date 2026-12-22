@@ -22,7 +22,7 @@ import { readRegularFile } from '../fs/regular-file.ts';
 import { defaultBranch, fetchFromOrigin, git, tryGit, withoutRepoFilters } from '../git/git.ts';
 import { copyIgnoredFiles } from './copy-ignored-files.ts';
 import { MARKER_FILE } from './hooks.ts';
-import { deleteBranchAt, holdsWorktree } from './remove-unused.ts';
+import { deleteBranchAt, hasNoIgnoredFiles, holdsWorktree } from './remove-unused.ts';
 import { SESSION_BRANCH_PREFIX, shortId } from './session-worktree-names.ts';
 import { isBelow, pathFromGit, realPath } from '../fs/folders.ts';
 
@@ -402,8 +402,8 @@ async function cleanUpMissingCheckout(mainCheckout: string, made: Destination): 
 
 /**
  * Call only before the session runs. Only a failed addition passes `folderExisted`.
- * Keeps partial checkouts with files, pre-existing folders and completed checkouts
- * that Git refuses to remove. Never throws.
+ * Keeps pre-existing folders and partial checkouts with files. Keeps completed checkouts
+ * if Git finds ignored files, cannot list them or refuses removal. Never throws.
  */
 export async function rollBackSessionWorktree(
   mainCheckout: string,
@@ -422,6 +422,7 @@ export async function rollBackSessionWorktree(
     const owner = readMarker(marker);
     if (canRollBack && !(await canRollBack(made.path))) return false;
     if (!unchanged() || (await holdsWorktree(made.path, env ?? undefined)) !== false) return false;
+    if (made.folderExisted === undefined && !(await hasNoIgnoredFiles(made.path))) return false;
     return unchanged() && readMarker(marker) === owner;
   };
   if (made.folderExisted !== undefined) {

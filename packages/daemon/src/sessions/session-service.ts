@@ -276,7 +276,7 @@ export class SessionService {
   private readonly placings = new Set<Promise<unknown>>();
   /** Reopening a session waits for its first launch, including worktree placement. */
   private readonly starts = new Map<string, Promise<void>>();
-  private readonly startingCheckouts = new Map<string, () => boolean>();
+  private readonly startingSiblings = new Map<string, () => boolean>();
   /** The last admission to each linked worktree, by its real path. */
   private readonly admissions = new Map<string, Promise<unknown>>();
   private readonly creatingWorktrees = new Map<string, string>();
@@ -514,7 +514,6 @@ export class SessionService {
             );
           throw error;
         }
-        if (siblingOf && checks.length) this.startingCheckouts.set(id, unchanged);
         const inserted = this.insertNewSession(
           id,
           folder,
@@ -527,6 +526,7 @@ export class SessionService {
           origin,
           placed,
         );
+        if (siblingOf) this.startingSiblings.set(id, unchanged);
         if (params.projectId !== undefined) this.projects?.addSession(params.projectId, id);
         releasePlace();
         const firstSnapshot = placed.createdWorktree ? this.seeMainCheckout?.(inserted) : undefined;
@@ -553,7 +553,7 @@ export class SessionService {
         }
       }
       const now = this.get(record.id);
-      const unchanged = this.startingCheckouts.get(record.id);
+      const unchanged = this.startingSiblings.get(record.id);
       // Archiving a parent with "keep" leaves even an unlaunched sibling in starting.
       const mayStart = () =>
         this.mayLaunch(record.id) &&
@@ -599,7 +599,7 @@ export class SessionService {
         return await launch(await placing);
       } finally {
         releasePlace();
-        this.startingCheckouts.delete(id);
+        this.startingSiblings.delete(id);
         this.starts.delete(id);
         started();
       }
@@ -766,10 +766,8 @@ export class SessionService {
     return this.inTurn(sessionId, () => this.stopNow(sessionId));
   }
 
-  private async stopNow(sessionId: string): Promise<void> {
+  private markStopped(sessionId: string): void {
     const session = this.get(sessionId);
-    const terminals = this.store.terminalsOf(sessionId);
-    for (const terminal of terminals) this.host.kill(terminal.id);
     if (session.state !== 'ended' && session.state !== 'archived') {
       this.store.updateSession(sessionId, {
         state: 'ended',
@@ -780,9 +778,15 @@ export class SessionService {
       this.projects?.discussionEnded(sessionId, true);
       this.store.addActivity(sessionId, 'Stopped', 'done');
     }
+  }
+
+  private async stopNow(sessionId: string): Promise<void> {
+    const terminals = this.store.terminalsOf(sessionId);
+    for (const terminal of terminals) this.host.kill(terminal.id);
+    this.markStopped(sessionId);
     // A stop moves a done session from the Done group to Ended, and keeps its report.
-    const { done } = this.get(sessionId);
-    if (done && done.clearedAt === null && session.state !== 'archived')
+    const { done, state } = this.get(sessionId);
+    if (done && done.clearedAt === null && state !== 'archived')
       this.store.updateSession(sessionId, { done: { ...done, clearedAt: Date.now() } });
     this.notifier.changed('sessions');
     await Promise.all(
@@ -796,7 +800,7 @@ export class SessionService {
    * that still runs is not changed, and its activity names the parent that was archived.
    */
   async archive(sessionId: string, running: 'keep' | 'archive'): Promise<void> {
-    const starting = new Map(this.startingCheckouts);
+    const starting = new Map(this.startingSiblings);
     const ids = [sessionId, ...this.store.descendantsOf(sessionId).map((session) => session.id)];
     // With 'keep', a stop or a reopen that was sent before the archive can still change
     // whether a session below is ended. So each of them gets the mark only in its turn, when
@@ -1104,7 +1108,7 @@ export class SessionService {
    * that sessionhub created for an archived session when nothing was done in it.
    */
   async archiveEnded(sessionIds: string[]): Promise<number> {
-    const starting = new Map(this.startingCheckouts);
+    const starting = new Map(this.startingSiblings);
     const ids = [...new Set(sessionIds)].filter((id) => !this.archiving.has(id));
     for (const id of ids) this.archiving.add(id);
     const archived: string[] = [];
@@ -1284,6 +1288,8 @@ export class SessionService {
    */
   beginStop(): void {
     this.stopping = true;
+    // Recovery cannot replay a sibling's initial prompt if the command never reached the shell.
+    for (const id of this.startingSiblings.keys()) this.markStopped(id);
     this.stopSignal.abort();
     for (const { launch } of this.mcpCallers.values()) launch.remove();
     this.mcpCallers.clear();
@@ -2512,6 +2518,7 @@ export class SessionService {
         hosted && prepareMcpLaunch(hosted, command, this.shellStateDir, record.id, shell.stateFile);
       if (launch) this.mcpCallers.set(launch.token, { record, launch });
       this.host.write(record.id, (launch?.command ?? command) + '\r');
+      this.startingSiblings.delete(record.sessionId);
       return true;
     }
     return false;

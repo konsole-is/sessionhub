@@ -7112,6 +7112,48 @@ describe('daemon over its socket', () => {
       },
     );
 
+    it.each(['snapshot', 'shell'])(
+      'does not reopen a sibling launch cancelled by shutdown during the %s',
+      async (stage) => {
+        const { release, reading } = await holdMainCheckoutReads();
+        const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+        const sent = await daemon.sessions.create({ cwd: repo, inMainCheckout: true }, 'agent', {
+          siblingOf: caller.id,
+        });
+        const writes = vi.spyOn(daemon.host, 'write');
+        if (stage === 'shell') {
+          release();
+          vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async () => {
+            daemon.sessions.beginStop();
+          });
+        }
+        const start = daemon.sessions.create(
+          { cwd: repo, prompt: 'Check the import.', inMainCheckout: stage === 'shell' },
+          'agent',
+          { siblingOf: caller.id },
+        );
+        if (stage === 'snapshot') {
+          await reading;
+          daemon.sessions.beginStop();
+          release();
+        }
+        await expect(start).rejects.toThrow(/cancelled/i);
+        expect(writes).not.toHaveBeenCalled();
+        const sibling = daemon.store
+          .listSessions()
+          .find((s) => s.id !== caller.id && s.id !== sent.id)!;
+        await restartDaemon();
+        await waitFor(() => !daemon.sessions.get(sent.id).needsReopen);
+        expect(daemon.sessions.terminals(sent.id).some((t) => t.alive)).toBe(true);
+        expect(daemon.sessions.get(sibling.id)).toMatchObject({
+          state: 'ended',
+          needsReopen: false,
+        });
+        expect(daemon.sessions.terminals(sibling.id).some((t) => t.alive)).toBe(false);
+        expect(daemon.store.liveIndependentCount(caller.id)).toBe(1);
+      },
+    );
+
     it('lets a stop wait for a start that waits for its snapshot, and starts no agent', async () => {
       const { release, reading, launches } = await holdMainCheckoutReads();
       let settled = false;
