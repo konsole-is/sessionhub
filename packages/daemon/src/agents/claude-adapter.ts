@@ -795,7 +795,13 @@ export class ClaudeAdapter {
     } else if (saved && !this.stale && event.event === 'PostToolUse' && toolId) {
       this.saveHooks(session.id, { ...saved, results: [...results] });
     }
-    this.notifier.changed('sessions');
+    // Routine tool hooks already report the affected overviews below. A new profile
+    // still needs a global refresh so the install notice can pick it up.
+    const activity =
+      (event.event === 'PreToolUse' || event.event === 'PostToolUse') &&
+      session.hooksSeen &&
+      current?.configDir === session.configDir;
+    this.notifier.changed('sessions', activity ? session.id : null);
     overviewChanged(this.notifier, this.store, session.id);
     return this.stale ? null : current;
   }

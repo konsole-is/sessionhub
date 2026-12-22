@@ -22,14 +22,15 @@ import { TurnReports } from './turn-reports.ts';
 
 function setup(store = memoryStore()) {
   const agent = { running: true };
+  const notifier = quietNotifier();
   const adapter = new ClaudeAdapter({
     store,
-    notifier: quietNotifier(),
+    notifier,
     savedCopiesDir: mkdtempSync(join(tmpdir(), 'saved-')),
     agentProcessRunning: () => agent.running,
     agentShellPid: () => SHELL,
   });
-  return { store, adapter, agent };
+  return { store, adapter, agent, notifier };
 }
 
 /** The pid of the shell of the agent terminal. */
@@ -61,6 +62,37 @@ function hook(
 }
 
 describe('ClaudeAdapter', () => {
+  it('scopes tool activity to the session and its parent until the configuration folder changes', async () => {
+    const { store, adapter, notifier } = setup();
+    store.insertSession(sessionRecord({ id: 'parent' }));
+    store.insertSession(
+      sessionRecord({
+        id: 'child',
+        parentId: 'parent',
+        agentSessionId: 'claude-1',
+        hooksSeen: true,
+        state: 'working',
+      }),
+    );
+    const notices: unknown[] = [];
+    notifier.on('changed', (event) => notices.push(event));
+    const send = async (event: string, configDir: string | null) => {
+      adapter.handle(hook(event, { tool_name: 'Read' }, { sessionEnv: 'child', configDir }));
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    };
+    await send('PreToolUse', null);
+    expect(notices).toEqual(
+      expect.arrayContaining([
+        { topic: 'sessions', sessionId: 'child' },
+        { topic: 'overview', sessionId: 'child' },
+        { topic: 'overview', sessionId: 'parent' },
+      ]),
+    );
+    expect(notices).not.toContainEqual({ topic: 'sessions', sessionId: null });
+    await send('PostToolUse', join(tmpdir(), 'new-profile'));
+    expect(notices).toContainEqual({ topic: 'sessions', sessionId: null });
+  });
+
   it('rejects a delayed socket check-in from the previous Claude shell', () => {
     const { store, adapter } = setup();
     store.insertSession(sessionRecord({ id: 'hosted', state: 'idle', agentSessionId: 'claude-1' }));

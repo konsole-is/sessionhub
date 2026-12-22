@@ -7,6 +7,18 @@ import { installBridge } from '../test/bridge.ts';
 import { invalidateTopic, keys, useProject, useProjects } from './queries.ts';
 
 describe('invalidateTopic', () => {
+  it('keeps global settings and unrelated sessions fresh on a scoped activity notice', () => {
+    const client = new QueryClient();
+    const global = [keys.config, keys.install, keys.repositories, keys.overview('other')];
+    for (const key of [keys.sessions, keys.restart, ...global]) client.setQueryData(key, {});
+    invalidateTopic(client, 'sessions', 'agent');
+    expect(client.getQueryState(keys.sessions)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(keys.restart)?.isInvalidated).toBe(true);
+    for (const key of global) expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+    invalidateTopic(client, 'sessions');
+    for (const key of global) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+  });
+
   it('marks the review of the session stale on a changes notice', () => {
     const client = new QueryClient();
     client.setQueryData(keys.review('s1'), {});

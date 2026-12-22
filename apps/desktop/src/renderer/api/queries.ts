@@ -236,6 +236,7 @@ export function invalidateTopic(
   if (topic === 'sessions') {
     void client.invalidateQueries({ queryKey: keys.sessions });
     void client.invalidateQueries({ queryKey: keys.restart });
+    if (sessionId) return;
     void client.invalidateQueries({ queryKey: ['overview'] });
     void client.invalidateQueries({ queryKey: keys.config });
     void client.invalidateQueries({ queryKey: keys.repositories });
