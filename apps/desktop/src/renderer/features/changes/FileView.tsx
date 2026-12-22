@@ -298,6 +298,14 @@ const roleLabel = {
   test: 'test',
 } as const;
 
+function OpenExternally({ root, path }: { root: string; path: string }) {
+  return (
+    <Button size="sm" onClick={() => void bridge().openPath(`${root}/${path}`)}>
+      Open externally
+    </Button>
+  );
+}
+
 export function FileFallback({
   root,
   path,
@@ -313,9 +321,7 @@ export function FileFallback({
   return (
     <div>
       <p className={styles.muted}>{error?.message ?? message}</p>
-      <Button size="sm" onClick={() => void bridge().openPath(`${root}/${path}`)}>
-        Open externally
-      </Button>
+      <OpenExternally root={root} path={path} />
     </div>
   );
 }
@@ -356,21 +362,23 @@ export function FileView({
     summary,
     visible,
     read,
+    mode === 'file',
   );
   const diff = patch.data ?? summary;
   const deleted = diff?.status === 'deleted';
   const { error } = read;
-  const previousSource = read.data === undefined && patch.content !== null;
-  const refreshError = patch.error ?? (previousSource ? error : null);
   const paired = summary?.patchVersion && !summary.symlink;
   const content = paired
     ? patch.content
     : summary?.symlink && mode === 'diff'
       ? null
       : (read.data ?? null);
+  const previousSource = read.data === undefined && content !== null;
+  const refreshError = patch.error ?? (previousSource ? error : null);
+  const oversizedFile = mode === 'file' && isFileTooLarge(error, file.path);
   const noPreview =
     diff?.binary ||
-    (mode === 'file' && isFileTooLarge(error, file.path)) ||
+    (oversizedFile && !previousSource) ||
     (diff?.tooLarge && (mode === 'diff' || (error !== null && !previousSource)));
   const local = !deleted && source === filesSource;
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -469,6 +477,9 @@ export function FileView({
             : (refreshError?.message ?? null)
         }
       />
+      {local && oversizedFile && !noPreview && (
+        <OpenExternally root={workspace.root} path={file.path} />
+      )}
       {patch.isFetching && <p className={styles.muted}>Loading diff…</p>}
       {noPreview && local && (content !== null || error !== null) ? (
         <FileFallback

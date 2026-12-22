@@ -898,6 +898,82 @@ describe('on-demand patches', () => {
     expect(draft()).toHaveValue('Keep this draft');
   });
 
+  it.each(['fails', 'succeeds'])(
+    'keeps a Whole file draft when the source is too large and the pending patch %s',
+    async (outcome) => {
+      let version = 'a';
+      const pending = Promise.withResolvers<ReturnType<typeof diffFile>>();
+      installBridge({
+        'changes.get': () => listed(version),
+        'changes.patch': () => (version === 'large' ? pending.promise : diffFile()),
+        'files.read': () => {
+          if (version === 'large') throw new RpcError('retry.go is too large to show', 'too_large');
+          return {
+            content: version === 'a' ? fileContent : fileContent.replace('line 12', 'updated'),
+          };
+        },
+      });
+      const { client } = renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+      client.setQueryDefaults(keys.patches, { retryDelay: 0 });
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('button', { name: 'Whole file' }));
+      await user.click(await screen.findByRole('button', { name: 'Select line 12' }));
+      const draft = screen.getByRole('textbox', { name: /on line 12/ });
+      await user.type(draft, 'Keep this draft');
+      version = 'large';
+      await act(() => client.invalidateQueries({ queryKey: keys.changes('s1') }));
+      await screen.findByText(/Loading diff/);
+      await screen.findByText(/last loaded file.*too large to show/);
+      expect(draft).toBeInTheDocument();
+      if (outcome === 'fails') {
+        await act(async () => pending.reject(new Error('Cannot refresh patch')));
+        expect(await screen.findByText(/Cannot refresh patch/)).toHaveTextContent(
+          'last loaded file',
+        );
+      } else {
+        await act(async () => pending.resolve(diffFile({ hunks: [changedLine(25)] })));
+        await waitFor(() => expect(screen.queryByText(/Loading diff/)).toBeNull());
+        expect(draft).toBeInTheDocument();
+        expect(screen.getByText(/last loaded file.*too large to show/)).toBeInTheDocument();
+        const open = vi.spyOn(window.sessionhub!, 'openPath');
+        await user.click(screen.getByRole('button', { name: 'Open externally' }));
+        expect(open).toHaveBeenCalledWith('/work/widgets-api/retry.go');
+      }
+      expect(draft).toHaveValue('Keep this draft');
+      expect(draft).toBeInTheDocument();
+      version = 'recovered';
+      await act(() => client.invalidateQueries({ queryKey: keys.changes('s1') }));
+      await waitFor(() =>
+        expect(document.querySelector('[data-line="12"]')).toHaveTextContent('updated'),
+      );
+      expect(draft).toBeInTheDocument();
+      expect(draft).toHaveValue('Keep this draft');
+      expect(screen.queryByText(/last loaded file/)).toBeNull();
+    },
+  );
+
+  it('shows the latest Diff after leaving a Whole file preview that grew too large', async () => {
+    let large = false;
+    installBridge({
+      'changes.get': () => listed(large ? 'large' : 'a'),
+      'changes.patch': () => (large ? diffFile({ hunks: [changedLine(25)] }) : diffFile()),
+      'files.read': () => {
+        if (large) throw new RpcError('retry.go is too large to show', 'too_large');
+        return { content: fileContent };
+      },
+    });
+    const { client } = renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Whole file' }));
+    await screen.findByRole('button', { name: 'Select line 12' });
+    large = true;
+    await act(() => client.invalidateQueries({ queryKey: keys.changes('s1') }));
+    await screen.findByText(/last loaded file.*too large to show/);
+    await userEvent.click(screen.getByRole('button', { name: 'Diff' }));
+    await screen.findByRole('button', { name: 'Select line 25' });
+    expect(screen.queryByRole('button', { name: 'Select line 5' })).toBeNull();
+    expect(screen.queryByText(/last loaded/)).toBeNull();
+  });
+
   it('refreshes the whole file when the target of an unchanged symlink changes', async () => {
     const list = listed();
     list.workspaces[0]!.diff[0]!.symlink = true;

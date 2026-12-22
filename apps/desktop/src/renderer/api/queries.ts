@@ -146,6 +146,7 @@ export function useChangePatch(
   summary: DiffFile | undefined,
   active: boolean,
   source: Pick<ReturnType<typeof useFile>, 'data' | 'error' | 'isPlaceholderData' | 'isFetching'>,
+  wholeFile: boolean,
 ) {
   const client = useQueryClient();
   const version = summary?.patchVersion;
@@ -174,7 +175,7 @@ export function useChangePatch(
     source.data === undefined &&
     last.content !== null &&
     data?.status !== 'deleted' &&
-    !isFileTooLarge(source.error, path);
+    (wholeFile || !isFileTooLarge(source.error, path));
   if (version && sameFile && last.data && (!data || source.isPlaceholderData || missingSource))
     return {
       data: last.data,
