@@ -86,10 +86,14 @@ export async function trackSessionPrograms(
   return async () => {
     const start = performance.now();
     const signaled = new Map<number, string>();
-    do {
+    for (;;) {
       await programs(variable, known);
+      // A Windows launcher can exit between snapshots before its child has a pinned id.
+      if (!known.size && process.platform === 'win32') await programs(variable, known);
       if (!known.size) return;
-      const force = performance.now() - start >= GRACE_MS;
+      const elapsed = performance.now() - start;
+      if (elapsed >= STOP_MS) break;
+      const force = elapsed >= GRACE_MS;
       for (const [pid, started] of known) {
         if (process.platform === 'win32') {
           endWindowsProgram(pid, started);
@@ -105,7 +109,7 @@ export async function trackSessionPrograms(
         }
       }
       await sleep(50);
-    } while (performance.now() - start < STOP_MS);
+    }
     throw new RpcError(
       'Some programs are still running. Try stopping the session again.',
       'unavailable',

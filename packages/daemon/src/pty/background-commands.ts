@@ -130,7 +130,8 @@ function processesFromPs(): Promise<ProcessRow[]> {
         killSignal: 'SIGKILL',
         maxBuffer: 16 * 1024 * 1024,
       },
-      (_error, stdout) => {
+      (error, stdout) => {
+        if (error) return resolve([]);
         const rows: ProcessRow[] = [];
         for (const line of String(stdout ?? '').split('\n')) {
           const [pid, ppid, pgid, tpgid, stat, ...rest] = line.trim().split(/\s+/);

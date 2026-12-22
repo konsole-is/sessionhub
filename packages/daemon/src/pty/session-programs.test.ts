@@ -1,17 +1,13 @@
-import { expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { windowsProgramsAtStop } from '@sessionhub/protocol/windows';
 import { trackSessionPrograms } from './session-programs.ts';
 
-const programs = vi.hoisted(() => [
-  { pid: process.pid, ppid: 0, started: '1' },
-  { pid: 101, ppid: process.pid, started: '10' },
-  { pid: 102, ppid: 101, started: '11' },
-  { pid: 103, ppid: 101, started: '9' },
-  { pid: 104, ppid: 101, started: '12' },
-  { pid: 105, ppid: 101, started: '13' },
-]);
+const daemon = { pid: process.pid, ppid: 0, started: '1' };
+const launcher = { pid: 101, ppid: process.pid, started: '10' };
+const programs = vi.hoisted(() => [] as { pid: number; ppid: number; started: string }[]);
 
 vi.mock('@sessionhub/protocol/windows', () => ({
-  windowsProgramsAtStop: () => programs,
+  windowsProgramsAtStop: vi.fn(() => programs),
   windowsProcessEnvironment: (pid: number) => {
     if (pid === 101) return ['SESSIONHUB_PROCESS_OWNER=own'];
     if (pid === 104) return ['SESSIONHUB_PROCESS_OWNER=other'];
@@ -23,16 +19,62 @@ vi.mock('@sessionhub/protocol/windows', () => ({
   },
 }));
 
-it('remembers Windows descendants across terminal exit and skips reused ids and other sessions', async () => {
-  const platform = process.platform;
+vi.mock('node:child_process', async (original) => ({
+  ...(await original<object>()),
+  execFile: (
+    _name: string,
+    _args: string[],
+    _options: object,
+    callback: (error: Error, stdout: string) => void,
+  ) => callback(new Error('timeout'), `${process.pid} 1 1 1 S Mon Jan 1 10:00:00 2024 node`),
+}));
+
+const platform = process.platform;
+beforeEach(() => {
+  programs.splice(0, programs.length, daemon, launcher);
   Object.defineProperty(process, 'platform', { value: 'win32' });
-  try {
-    const stop = await trackSessionPrograms('own', [101], new Map());
-    programs.splice(1, 1);
-    programs.find((row) => row.pid === 105)!.started = '20';
-    await stop();
-    expect(programs.map((row) => row.pid)).toEqual([process.pid, 103, 104, 105]);
-  } finally {
-    Object.defineProperty(process, 'platform', { value: platform });
-  }
+});
+
+afterEach(() => {
+  Object.defineProperty(process, 'platform', { value: platform });
+  vi.restoreAllMocks();
+});
+
+it('remembers Windows descendants across terminal exit and skips reused ids and other sessions', async () => {
+  programs.push(
+    { pid: 102, ppid: 101, started: '11' },
+    { pid: 103, ppid: 101, started: '9' },
+    { pid: 104, ppid: 101, started: '12' },
+    { pid: 105, ppid: 101, started: '13' },
+  );
+  const stop = await trackSessionPrograms('own', [101], new Map());
+  programs.splice(1, 1);
+  programs.find((row) => row.pid === 105)!.started = '20';
+  await stop();
+  expect(programs.map((row) => row.pid)).toEqual([process.pid, 103, 104, 105]);
+});
+
+it('catches a marked Windows program that appeared between snapshots', async () => {
+  const stop = await trackSessionPrograms('own', [101], new Map());
+  programs.splice(1, 1, { ...launcher, started: '20' });
+  vi.mocked(windowsProgramsAtStop).mockReturnValueOnce([daemon]);
+  await stop();
+  expect(programs).toEqual([daemon]);
+});
+
+it('checks for exit after the final wait before reporting a timeout', async () => {
+  const stop = await trackSessionPrograms('own', [101], new Map());
+  vi.spyOn(performance, 'now')
+    .mockReturnValueOnce(0)
+    .mockReturnValueOnce(1999)
+    .mockReturnValue(2050);
+  await stop();
+  expect(programs).toEqual([daemon]);
+});
+
+it('rejects a partial macOS process list after ps fails', async () => {
+  Object.defineProperty(process, 'platform', { value: 'darwin' });
+  await expect(trackSessionPrograms('own', [], new Map())).rejects.toThrow(
+    'Could not list processes',
+  );
 });
