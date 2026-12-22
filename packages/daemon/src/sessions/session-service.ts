@@ -595,14 +595,20 @@ export class SessionService {
     return this.pendingStarts.get(key) ?? 0;
   }
 
+  hasIndependentSlot(origin: string): boolean {
+    return (
+      this.store.liveIndependentCount(origin) + this.startingCount(`root:${origin}`) <
+      MAX_LIVE_CHILDREN
+    );
+  }
+
   private checkIndependentStart(origin: string): string {
-    const key = `root:${origin}`;
-    if (this.store.liveIndependentCount(origin) + this.startingCount(key) >= MAX_LIVE_CHILDREN)
+    if (!this.hasIndependentSlot(origin))
       throw new RpcError(
         `The original session tree can run at most ${MAX_LIVE_CHILDREN} independent sessions at a time. Wait for one to end.`,
         'invalid',
       );
-    return key;
+    return `root:${origin}`;
   }
 
   private independentOrigin(callerId: string): string {

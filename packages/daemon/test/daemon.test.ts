@@ -5452,6 +5452,35 @@ describe('daemon over its socket', () => {
     });
   });
 
+  it('keeps an independent session ended when a hook would take an occupied or reserved slot', async () => {
+    const { session } = await startSession();
+    const origin = await daemon.sessions.create({ cwd: repo });
+    daemon.store.updateSession(session.id, { independentOrigin: origin.id });
+    const env = { sessionEnv: session.id, ...agentChain(session.id) };
+    const send = (event: string, id: string) =>
+      daemon.claude.handle(hookEvent(event, { session_id: id }, env));
+    send('SessionStart', 'claude-1');
+    send('SessionEnd', 'claude-1');
+    for (let i = 0; i < 9; i++)
+      daemon.store.insertSession(sessionRecord({ id: `other-${i}`, independentOrigin: origin.id }));
+    const pending = daemon.sessions.create({ cwd: repo }, 'agent', { siblingOf: origin.id });
+    send('SessionStart', 'claude-2');
+    const replacement = await pending;
+    expect(daemon.sessions.get(session.id)).toMatchObject({
+      state: 'ended',
+      agentSessionId: 'claude-1',
+    });
+    send('SessionStart', 'claude-2');
+    send('UserPromptSubmit', 'claude-2');
+    expect(daemon.sessions.get(session.id).state).toBe('ended');
+    await daemon.sessions.stop(replacement.id);
+    send('SessionStart', 'claude-2');
+    expect(daemon.sessions.get(session.id)).toMatchObject({
+      state: 'idle',
+      agentSessionId: 'claude-2',
+    });
+  });
+
   it('starts a new agent when a reopen finds only the shell of an agent that exited', async () => {
     const { session, terminal } = await startSession();
     await client.request('terminals.write', { terminalId: terminal.id, data: 'quit\r' });

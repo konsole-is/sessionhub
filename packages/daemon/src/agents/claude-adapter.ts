@@ -135,6 +135,7 @@ export interface ClaudeAdapterOptions {
   notifier: Notifier;
   savedCopiesDir: string;
   isCodex?: (agent: string) => boolean;
+  hasIndependentSlot?: (origin: string) => boolean;
   /** SessionService.agentProcessRunning. */
   agentProcessRunning: (sessionId: string) => boolean;
   /** SessionService.agentShellPid. */
@@ -236,6 +237,7 @@ export class ClaudeAdapter {
   private readonly store: Store;
   private readonly notifier: Notifier;
   private readonly savedCopiesDir: string;
+  private readonly hasIndependentSlot: ClaudeAdapterOptions['hasIndependentSlot'];
   private readonly agentProcessRunning: (sessionId: string) => boolean;
   private readonly agentShellPid: (sessionId: string) => number | null;
   private readonly inboxOf: InboxOf;
@@ -267,6 +269,7 @@ export class ClaudeAdapter {
     this.store = options.store;
     this.notifier = options.notifier;
     this.savedCopiesDir = options.savedCopiesDir;
+    this.hasIndependentSlot = options.hasIndependentSlot;
     this.agentProcessRunning = options.agentProcessRunning;
     this.agentShellPid = options.agentShellPid;
     this.inboxOf = options.inboxOf ?? (() => undefined);
@@ -292,6 +295,12 @@ export class ClaudeAdapter {
       delete payload.session_id;
     const session = this.resolveSession(event, payload);
     if (!session) return null;
+    if (
+      session.state === 'ended' &&
+      session.independentOrigin &&
+      !this.hasIndependentSlot?.(session.independentOrigin)
+    )
+      return null;
     if (
       !session.outside &&
       !session.hooksSeen &&
