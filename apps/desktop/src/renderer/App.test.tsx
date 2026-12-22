@@ -4145,7 +4145,46 @@ describe('App: starting a session', () => {
     await screen.findByText('Session ready');
     await userEvent.setup().click(screen.getByRole('button', { name: /Add retries/ }));
     expect(screen.queryByText('Session ready')).not.toBeInTheDocument();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 1100)));
     expect(screen.getByRole('heading', { name: 'Add retries' })).toBeInTheDocument();
+  });
+
+  it.each(['{Alt>}{ArrowUp}{/Alt}', '{Control>}{Shift>}{Tab}{/Shift}{/Control}'])(
+    'switches from the ready session during the finale with %s',
+    async (keys) => {
+      const { refresh } = startSetup(async () => session({ id: 's9', title: 'widgets-api' }));
+      await screen.findByRole('heading', { name: 'Add retries' });
+      await launch();
+      await refresh();
+      await screen.findByText('Session ready');
+      await userEvent.setup().keyboard(keys);
+      expect(screen.getByRole('heading', { name: 'Add retries' })).toBeInTheDocument();
+    },
+  );
+
+  it('keeps a notification that waits for a refresh across the finale', async () => {
+    const made = session({ id: 's9', title: 'widgets-api' });
+    const { refresh, client, alerts } = startSetup(async () => made);
+    await screen.findByRole('heading', { name: 'Add retries' });
+    await launch();
+    await refresh();
+    await screen.findByText('Session ready');
+    const pending = Promise.withResolvers<Session[]>();
+    const loading = client.fetchQuery({
+      queryKey: keys.sessions,
+      queryFn: () => pending.promise,
+      staleTime: 0,
+    });
+    await waitFor(() => expect(client.isFetching({ queryKey: keys.sessions })).toBe(1));
+    act(() => alerts.open({ kind: 'session', sessionId: 's1' }, 'question'));
+    await screen.findByRole('tab', { name: 'Terminal' }, { timeout: 2000 });
+    expect(screen.getByRole('heading', { name: 'widgets-api' })).toBeInTheDocument();
+    await act(async () => {
+      pending.resolve([session({ id: 's1', title: 'Add retries' }), made]);
+      await loading;
+    });
+    expect(await screen.findByRole('heading', { name: 'Add retries' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('plays the USB surprise on a fast launch and then opens the terminal', async () => {
@@ -4226,6 +4265,7 @@ describe('App: starting a session', () => {
       .click(screen.getByRole('button', { name: 'Start in the main checkout' }));
     expect(request).toHaveBeenLastCalledWith('sessions.create', {
       cwd: '/work/widgets-api',
+      agent: defaultConfig().defaultAgent,
       inMainCheckout: true,
     });
     await refresh();
@@ -4241,12 +4281,14 @@ describe('App: starting a session', () => {
     await launch('{Shift>}{Enter}{/Shift}');
     expect(request).toHaveBeenCalledWith('sessions.create', {
       cwd: '/work/widgets-api',
+      agent: defaultConfig().defaultAgent,
       inMainCheckout: true,
       warnIfWorktreeInUse: true,
     });
     await userEvent.setup().click(await screen.findByRole('button', { name: 'Start anyway' }));
     expect(request).toHaveBeenLastCalledWith('sessions.create', {
       cwd: '/work/widgets-api',
+      agent: defaultConfig().defaultAgent,
       inMainCheckout: true,
     });
   });

@@ -196,6 +196,7 @@ export function App() {
         .length
     : 0;
   const runningBelow = selected ? liveBelow(sessions, selected.id) : 0;
+  const currentId = readyId ?? selected?.id ?? null;
 
   const {
     reader,
@@ -208,7 +209,7 @@ export function App() {
     leaveSettings,
   } = useNavigation({
     view,
-    sessionId: selected?.id ?? null,
+    sessionId: currentId,
     projectId: view === 'project' ? projectId : null,
     tab,
     visibleTab: shownTabOf(tab, Boolean(selected?.review)),
@@ -230,9 +231,8 @@ export function App() {
     if (selectedId && !isStartKey(selectedId)) localStorage.setItem(LAST_SESSION, selectedId);
   }, [selectedId]);
 
-  const openId = selected?.id ?? null;
   // The main process shows no notification about this session while the window has the focus.
-  const shownId = view === 'session' ? openId : null;
+  const shownId = view === 'session' ? (selected?.id ?? null) : null;
   useEffect(() => bridge().alerts.setShownSession(shownId), [shownId]);
   // A clicked notification opens its entry once: the owner who leaves the Git tab or the
   // session and comes back sees the tab as they left it.
@@ -240,7 +240,7 @@ export function App() {
   const switchTarget = useSessionSwitcher({
     active: order,
     // The project view shows no session, so Ctrl+Tab can open the one that was open before.
-    current: view === 'project' ? null : openId,
+    current: view === 'project' ? null : currentId,
     enabled: () => !dialogOrInboxOpen(),
     onOpen: select,
   });
@@ -259,6 +259,7 @@ export function App() {
   } | null>(null);
   const [openedNotice, setOpenedNotice] = useState<typeof pendingNotice>(null);
   const cancelOpen = useRef<(() => void) | undefined>(undefined);
+  const noticeOrigin = readyId ?? selectedId;
   const openNotice = useCallback(
     (source: NoticeSource, noticeId: string) => {
       cancelOpen.current?.();
@@ -271,13 +272,13 @@ export function App() {
           source,
           noticeId,
           nonce: Date.now(),
-          fromSession: selectedId,
+          fromSession: noticeOrigin,
           fromView: view,
           fromTab: tab,
         });
       });
     },
-    [selectedId, view, tab, captureOrigin],
+    [noticeOrigin, view, tab, captureOrigin],
   );
   useEffect(() => {
     const off = bridge().alerts.onOpen(openNotice);
@@ -288,7 +289,7 @@ export function App() {
   }, [openNotice]);
   if (
     pendingNotice &&
-    (pendingNotice.fromSession !== selectedId ||
+    ((pendingNotice.fromSession !== selectedId && pendingNotice.fromSession !== noticeOrigin) ||
       pendingNotice.fromView !== view ||
       pendingNotice.fromTab !== tab)
   ) {
@@ -503,7 +504,7 @@ export function App() {
         setView('settings');
       } else if (action === 'prevSession' || action === 'nextSession') {
         const step = action === 'nextSession' ? 1 : -1;
-        const next = stepSession(order, selected?.id ?? null, step);
+        const next = stepSession(order, currentId, step);
         if (next) select(next);
       }
       // The other actions act on the session view, which Settings hides.
@@ -578,6 +579,7 @@ export function App() {
     sessions,
     select,
     order,
+    currentId,
     selected,
     openShell,
     shortcutMap,
@@ -659,9 +661,7 @@ export function App() {
             <Sidebar
               grouped={grouped}
               starts={shownStarts}
-              selectedId={
-                view === 'project' ? null : (readyId ?? selectedStart?.key ?? selected?.id ?? null)
-              }
+              selectedId={view === 'project' ? null : (currentId ?? selectedStart?.key ?? null)}
               switchTargetId={switchTarget}
               onSelect={select}
               selectedProjectId={view === 'project' ? projectId : null}
