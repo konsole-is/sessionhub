@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { CreatedWorktree } from '@sessionhub/protocol';
 import { tryGit, withoutRepoFilters } from '../git/git.ts';
@@ -11,7 +12,7 @@ import { isWithin, realPathOrSame } from '../fs/folders.ts';
  * using it. If supplied, the checkout identity check must pass before removal.
  * Never forces removal. 'kept' means nothing changed. It returns 'branch-kept'
  * when git removed the folder but not the branch, and 'holds-worktree', with nothing
- * changed, when another worktree of the repository is inside the folder.
+ * changed, when the folder contains another checkout.
  */
 export async function removeUnusedWorktree(
   created: CreatedWorktree,
@@ -23,9 +24,6 @@ export async function removeUnusedWorktree(
   // reads the files of the worktree.
   const env = await withoutRepoFilters(created.path).catch(() => null);
   if (!env || !(await isUnused(created, env))) return 'kept';
-  const nested = await holdsWorktree(created.path, env);
-  if (nested === null) return 'kept';
-  if (nested) return 'holds-worktree';
   const commonDir = await tryGit(created.path, [
     'rev-parse',
     '--path-format=absolute',
@@ -34,6 +32,9 @@ export async function removeUnusedWorktree(
   if (!commonDir) return 'kept';
   // The commands run in the repository's git folder, because the worktree folder goes away.
   const gitDir = resolve(commonDir);
+  const nested = await holdsWorktree(created.path, env);
+  if (nested === null) return 'kept';
+  if (nested) return 'holds-worktree';
   if (unchanged && !unchanged()) return 'kept';
   if ((await tryGit(gitDir, ['worktree', 'remove', created.path], env)) === null) return 'kept';
   return (await deleteBranchAt(gitDir, created.branch, created.baseCommit, env))
@@ -60,8 +61,8 @@ export async function deleteBranchAt(
 }
 
 /**
- * Whether another worktree of the repository of `path` lies inside it, or null when git
- * fails. Its files do not show in the status of `path`.
+ * Whether the folder contains another checkout, or null when Git or the directory
+ * scan fails. Ignored checkouts do not show in the outer repository's status.
  */
 export async function holdsWorktree(
   path: string,
@@ -70,9 +71,25 @@ export async function holdsWorktree(
   const worktrees = await worktreeList(path, env);
   if (worktrees === null) return null;
   const root = realPathOrSame(path);
-  return worktrees
+  const registered = worktrees
     .map((worktree) => realPathOrSame(worktree.path))
     .some((folder) => folder !== root && isWithin(root, folder));
+  if (registered) return true;
+  // Git lists only worktrees of its own repository.
+  const pending = [root];
+  try {
+    while (pending.length) {
+      const dir = pending.pop()!;
+      for (const entry of await readdir(dir, { withFileTypes: true })) {
+        if (entry.name.toLowerCase() === '.git') {
+          if (dir !== root || !entry.isFile()) return true;
+        } else if (entry.isDirectory()) pending.push(join(dir, entry.name));
+      }
+    }
+    return false;
+  } catch {
+    return null;
+  }
 }
 
 /** The worktrees that git lists for the repository of `cwd`, or null when git fails. */

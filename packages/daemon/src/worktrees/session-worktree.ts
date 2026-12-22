@@ -448,35 +448,57 @@ function occupied(path: string): boolean {
 
 /** Capture immediately after Git adds the checkout, before any further work. */
 export function captureCheckout(made: Destination) {
-  const original = checkoutIdentity(made.path, made.branch);
+  return { ...made, ...captureLinkedCheckout(made.path, made.branch) };
+}
+
+/** An unreadable checkout or a mismatch with the requested branch never passes the check. */
+export function captureLinkedCheckout(path: string, branch?: string) {
+  const sameFolder = captureFolder(path);
+  const original = checkoutIdentity(path);
   return {
-    ...made,
     gitDir: original?.gitDir,
     unchanged: () => {
-      const now = checkoutIdentity(made.path, made.branch);
-      return (
-        !!original &&
-        now?.gitDir === original.gitDir &&
-        now.dev === original.dev &&
-        now.ino === original.ino &&
-        now.birthtimeNs === original.birthtimeNs
-      );
+      if (!original || !sameFolder()) return false;
+      if (branch !== undefined && original.head !== `ref: refs/heads/${branch}`) return false;
+      const now = checkoutIdentity(path);
+      return now?.gitDir === original.gitDir && now.head === original.head;
     },
   };
 }
 
-/** Git can reuse the private folder name when a new checkout replaces the old one. */
-function checkoutIdentity(path: string, branch: string) {
+/** The check fails for a missing or replaced folder, even when Git reuses its name. */
+export function captureFolder(path: string): () => boolean {
+  const identity = () => {
+    try {
+      const stat = lstatSync(path, { bigint: true });
+      return stat.isDirectory() ? stat : null;
+    } catch {
+      return null;
+    }
+  };
+  const original = identity();
+  return () => {
+    const now = identity();
+    return (
+      !!original &&
+      now?.dev === original.dev &&
+      now.ino === original.ino &&
+      now.birthtimeNs === original.birthtimeNs
+    );
+  };
+}
+
+function checkoutIdentity(path: string) {
   try {
-    const { dev, ino, birthtimeNs } = lstatSync(path, { bigint: true });
-    const line =
-      readRegularFile(join(path, '.git'), SHORT_FILE_BYTES)?.bytes.toString('utf8').trim() ?? '';
+    const file = readRegularFile(join(path, '.git'), SHORT_FILE_BYTES);
+    if (!file || file.truncated) return null;
+    const line = file.bytes.toString('utf8').trim();
     if (!line.startsWith('gitdir: ')) return null;
     const folder = pathFromGit(line.slice('gitdir: '.length));
     const gitDir = isAbsolute(folder) ? folder : resolve(path, folder);
-    const head = readRegularFile(join(gitDir, 'HEAD'), SHORT_FILE_BYTES);
-    if (head?.bytes.toString('utf8').trim() !== `ref: refs/heads/${branch}`) return null;
-    return { gitDir, dev, ino, birthtimeNs };
+    const ref = readRegularFile(join(gitDir, 'HEAD'), SHORT_FILE_BYTES);
+    if (!ref || ref.truncated) return null;
+    return { gitDir, head: ref.bytes.toString('utf8').trim() };
   } catch {
     return null;
   }

@@ -66,6 +66,8 @@ import {
 import { codexLaunchArgs } from '../agents/codex-launch.ts';
 import { labelled, messageRule, type MessageLabel } from '../agents/message-label.ts';
 import {
+  captureFolder,
+  captureLinkedCheckout,
   createSessionWorktree,
   rollBackSessionWorktree,
   type SessionWorktree,
@@ -445,12 +447,20 @@ export class SessionService {
       return this.inAdmission(linked, async () => {
         const placed = await this.placeSession(id, folder, repo, agent, params, internal);
         let claim: (() => boolean) | undefined;
+        const checks = placed.checkout ? [placed.checkout.unchanged] : [];
+        const unchanged = () => checks.every((check) => check());
         try {
           const worktrees = linked ? [linked] : [];
           if (siblingOf && repo) {
             if (placed.createdWorktree) worktrees.push(placed.createdWorktree.path);
             const destination = placed.createdWorktree?.path ?? linked ?? repo.main;
             worktrees.push(...(await this.enclosingWorktrees(destination)));
+            for (const path of worktrees) {
+              if (path !== placed.createdWorktree?.path)
+                checks.push(captureLinkedCheckout(path).unchanged);
+            }
+            if (worktrees.length && !worktrees.includes(placed.cwd))
+              checks.push(captureFolder(placed.cwd));
           }
           const cwd = realPathOrSame(placed.cwd);
           let markers: Awaited<ReturnType<typeof sessionMarkerFile>>[];
@@ -472,8 +482,8 @@ export class SessionService {
                   : null;
           const error = refusal ?? (siblingOf && this.siblingRefusal(siblingOf, params));
           if (error) throw error;
-          if (placed.checkout && !placed.checkout.unchanged())
-            throw new RpcError('The new worktree changed during setup', 'worktree_in_use');
+          if (!unchanged())
+            throw new RpcError('The worktree changed during setup', 'worktree_in_use');
           for (const [index, path] of worktrees.entries()) {
             const marker = markers[index];
             if (siblingOf && marker === undefined)
@@ -504,7 +514,7 @@ export class SessionService {
             );
           throw error;
         }
-        if (siblingOf && placed.checkout) this.startingCheckouts.set(id, placed.checkout.unchanged);
+        if (siblingOf && checks.length) this.startingCheckouts.set(id, unchanged);
         const inserted = this.insertNewSession(
           id,
           folder,

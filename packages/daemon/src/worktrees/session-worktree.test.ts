@@ -815,11 +815,17 @@ describe('rollBackSessionWorktree', () => {
     expect(repo.git(repo.dir, 'branch', '--list', 'session/*')).toBe('');
   });
 
-  it.each(['git', 'recursive'])('keeps ignored nested work during %s removal', async (step) => {
+  it.each([
+    ['git', 'same'],
+    ['recursive', 'same'],
+    ['git', 'other'],
+    ['recursive', 'other'],
+  ])('keeps ignored nested work during %s removal (%s repository)', async (step, source) => {
     const repo = testRepo();
+    const origin = source === 'same' ? repo : testRepo('other');
     commit(repo, { '.gitignore': 'nested/\n' });
     const { checkout } = await create(repo);
-    const nested = join(checkout.path, 'nested');
+    const nested = join(checkout.path, 'nested', 'project');
     const file = join(nested, 'base.txt');
     const partial = step === 'recursive';
     if (partial) writeFileSync(join(checkout.path, 'base.txt'), 'unfinished\n');
@@ -829,7 +835,7 @@ describe('rollBackSessionWorktree', () => {
       partial ? { ...checkout, folderExisted: false } : checkout,
       async () => {
         if (++checks === (partial ? 2 : 1)) {
-          repo.git(repo.dir, 'worktree', 'add', '-q', '-b', 'nested', nested, 'main');
+          origin.git(origin.dir, 'worktree', 'add', '-q', '-b', 'nested', nested, 'main');
           writeFileSync(file, 'work in progress\n');
         }
         return true;
@@ -839,6 +845,23 @@ describe('rollBackSessionWorktree', () => {
     expect(repo.git(nested, 'branch', '--show-current')).toBe('nested');
     expect(repo.git(checkout.path, 'branch', '--show-current')).toBe(checkout.branch);
   });
+
+  it.skipIf(process.getuid?.() === 0 || windowsLacks('file modes'))(
+    'keeps the checkout when a nested directory cannot be inspected',
+    async () => {
+      const repo = testRepo();
+      const { checkout } = await create(repo);
+      const dir = join(checkout.path, 'unreadable');
+      mkdirSync(dir, { mode: 0o000 });
+      try {
+        await rollBackSessionWorktree(repo.dir, { ...checkout, folderExisted: false });
+        expect(existsSync(dir)).toBe(true);
+        expect(repo.git(checkout.path, 'branch', '--show-current')).toBe(checkout.branch);
+      } finally {
+        if (existsSync(dir)) chmodSync(dir, 0o755);
+      }
+    },
+  );
 
   it.each(['git', 'recursive'])(
     'keeps the checkout when Git cannot list worktrees before %s removal',

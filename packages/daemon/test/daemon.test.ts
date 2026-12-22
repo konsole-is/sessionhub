@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -6993,6 +6994,17 @@ describe('daemon over its socket', () => {
       expect(existsSync(join(checkout, 'restore.go'))).toBe(true);
     });
 
+    const changeDuringShellStart = (change: () => void) => {
+      // On Windows a shell holds its working directory open.
+      if (process.platform === 'win32') {
+        const spawn = daemon.host.spawn.bind(daemon.host);
+        vi.spyOn(daemon.host, 'spawn').mockImplementationOnce((options) =>
+          spawn({ ...options, cwd: repo }),
+        );
+      }
+      vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async () => change());
+    };
+
     it.each(['snapshot', 'shell'])(
       'cancels a sibling launch when the checkout changes during the %s',
       async (stage) => {
@@ -7024,14 +7036,7 @@ describe('daemon over its socket', () => {
         };
         if (stage === 'shell') {
           release();
-          // On Windows a shell holds its working directory open.
-          if (process.platform === 'win32') {
-            const spawn = daemon.host.spawn.bind(daemon.host);
-            vi.spyOn(daemon.host, 'spawn').mockImplementationOnce((options) =>
-              spawn({ ...options, cwd: repo }),
-            );
-          }
-          vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async () => replace());
+          changeDuringShellStart(replace);
         }
         vi.stubEnv('CLAUDE_CONFIG_DIR', configDir);
         try {
@@ -7057,6 +7062,51 @@ describe('daemon over its socket', () => {
         const sibling = daemon.store.listSessions().find((s) => s.id !== caller.id)!;
         expect(sibling.state).toBe('archived');
         expect(sibling.createdWorktree).toBeNull();
+        expect(daemon.sessions.terminals(sibling.id).some((t) => t.alive)).toBe(false);
+        expect(daemon.store.liveIndependentCount(caller.id)).toBe(0);
+      },
+    );
+
+    it('starts a sibling in a detached linked worktree', async () => {
+      await restartDaemon(() => {}, { processFolders: async () => [] });
+      const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+      const cwd = linkedWorktree();
+      execFileSync('git', ['checkout', '-q', '--detach'], { cwd, env: gitTestEnv });
+      const sibling = await daemon.sessions.create({ cwd }, 'agent', { siblingOf: caller.id });
+      expect(sibling.cwd).toBe(cwd);
+      expect(daemon.sessions.terminals(sibling.id).some((t) => t.alive)).toBe(true);
+    });
+
+    it.each(['moved', 'replaced', 'subfolder replaced'])(
+      'cancels a sibling launch in an existing linked worktree during shell startup (%s)',
+      async (change) => {
+        await restartDaemon(() => {}, { processFolders: async () => [] });
+        const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+        const checkout = linkedWorktree();
+        const cwd = join(checkout, 'subfolder');
+        mkdirSync(cwd);
+        const moved = join(home, 'moved');
+        const git = (...args: string[]) =>
+          execFileSync('git', args, { cwd: repo, env: gitTestEnv });
+        const writes = vi.spyOn(daemon.host, 'write');
+        changeDuringShellStart(() => {
+          if (change === 'moved') git('worktree', 'move', checkout, moved);
+          else if (change === 'replaced') {
+            git('worktree', 'remove', checkout);
+            git('worktree', 'add', '-q', checkout, 'session/wt');
+            mkdirSync(cwd);
+          } else {
+            renameSync(cwd, moved);
+            mkdirSync(cwd);
+          }
+        });
+        await expect(
+          daemon.sessions.create({ cwd }, 'agent', { siblingOf: caller.id }),
+        ).rejects.toThrow(/cancelled/i);
+        expect(writes).not.toHaveBeenCalled();
+        expect(existsSync(join(change === 'moved' ? moved : checkout, 'restore.go'))).toBe(true);
+        const sibling = daemon.store.listSessions().find((s) => s.id !== caller.id)!;
+        expect(sibling.state).toBe('archived');
         expect(daemon.sessions.terminals(sibling.id).some((t) => t.alive)).toBe(false);
         expect(daemon.store.liveIndependentCount(caller.id)).toBe(0);
       },
