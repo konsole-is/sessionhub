@@ -36,16 +36,9 @@ describe('removeUnusedWorktree', () => {
     expect(branchExists()).toBe(false);
   });
 
-  it('keeps the published branch when cancelling a clean launch', async () => {
+  it('keeps a clean checkout and its branch when cancelling a launch', async () => {
     const { created, branchExists } = sessionWorktree();
-    expect(await removeUnusedWorktree(created, false, () => true)).toBe('branch-kept');
-    expect(existsSync(created.path)).toBe(false);
-    expect(branchExists()).toBe(true);
-  });
-
-  it('keeps a clean checkout when the final identity check fails', async () => {
-    const { created, branchExists } = sessionWorktree();
-    expect(await removeUnusedWorktree(created, false, () => false)).toBe('kept');
+    expect(await removeUnusedWorktree(created, false, true)).toBe('kept');
     expect(existsSync(created.path)).toBe(true);
     expect(branchExists()).toBe(true);
   });
@@ -141,7 +134,7 @@ describe('removeUnusedWorktree', () => {
       git(created.path, 'merge', '-q', '--ff-only', 'main');
       const atMain = { ...created, baseCommit: git(dir, 'rev-parse', 'main') };
       writeFileSync(join(created.path, '.env'), 'TOKEN=1\n');
-      const result = await removeUnusedWorktree(atMain, false, starting ? () => true : undefined);
+      const result = await removeUnusedWorktree(atMain, false, starting);
       expect(result).toBe(starting ? 'kept' : 'removed');
       expect(existsSync(created.path)).toBe(starting);
       expect(existsSync(join(created.path, '.env'))).toBe(starting);

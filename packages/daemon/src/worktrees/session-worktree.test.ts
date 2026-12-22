@@ -20,7 +20,6 @@ import * as gitCommands from '../git/git.ts';
 import { prepareIgnoredFiles } from './copy-ignored-files.ts';
 import { worktreeMaker } from './git-worktrees.ts';
 import { MARKER_FILE } from './hooks.ts';
-import { removeUnusedWorktree } from './remove-unused.ts';
 import {
   captureCheckout,
   createSessionWorktree,
@@ -625,7 +624,7 @@ describe('createSessionWorktree', () => {
 
   // root reads a file of mode 000.
   it.skipIf(process.getuid?.() === 0 || windowsLacks('file modes'))(
-    'removes the worktree but keeps its published branch when a later step fails',
+    'keeps the completed worktree and branch when a later step fails',
     async () => {
       const repo = testRepo();
       commit(repo, { '.gitignore': '.env\n' });
@@ -633,11 +632,11 @@ describe('createSessionWorktree', () => {
       // The copy cannot read the file.
       chmodSync(join(repo.dir, '.env'), 0o000);
       await expect(create(repo)).rejects.toEqual(failsWith('worktree_failed'));
-      expect(existsSync(join(repo.home, 'widgets-3f9a2c1d'))).toBe(false);
-      expect(repo.git(repo.dir, 'branch', '--list', 'session/*').trim()).toBe('session/3f9a2c1d');
-      expect(repo.git(repo.dir, 'worktree', 'list', '--porcelain')).not.toContain(
-        'widgets-3f9a2c1d',
+      expect(existsSync(join(repo.home, 'widgets-3f9a2c1d'))).toBe(true);
+      expect(repo.git(repo.dir, 'branch', '--list', 'session/*', '--format=%(refname:short)')).toBe(
+        'session/3f9a2c1d',
       );
+      expect(repo.git(repo.dir, 'worktree', 'list', '--porcelain')).toContain('widgets-3f9a2c1d');
     },
   );
 
@@ -1062,72 +1061,34 @@ describe('rollBackSessionWorktree', () => {
     const { checkout } = await create(repo);
     const dir = join(checkout.path, 'private');
     const file = join(dir, 'notes.txt');
-    await rollBackSessionWorktree(repo.dir, checkout, async () => {
-      mkdirSync(dir);
-      writeFileSync(file, 'work in progress\n');
-      return true;
-    });
+    mkdirSync(dir);
+    writeFileSync(file, 'work in progress\n');
+    await rollBackSessionWorktree(repo.dir, checkout);
     expect(readFileSync(file, 'utf8')).toBe('work in progress\n');
     expect(repo.git(checkout.path, 'branch', '--show-current')).toBe(checkout.branch);
   });
 
-  it.each(['rollback', 'cancellation'])(
-    'keeps ignored files saved after the last public scan during %s',
-    async (stage) => {
-      const repo = testRepo();
-      commit(repo, { '.gitignore': '.env\n' });
-      const { checkout, created: createdWorktree } = await create(repo);
-      const file = join(checkout.path, '.env');
-      const { ignoredFiles } = gitCommands;
-      const spy = vi.spyOn(gitCommands, 'ignoredFiles').mockImplementation(async (dir) => {
-        const result = await ignoredFiles(dir);
-        if (dir === checkout.path) writeFileSync(file, 'LOCAL=1\n');
-        return result;
-      });
-      try {
-        if (stage === 'rollback') await rollBackSessionWorktree(repo.dir, checkout);
-        else await removeUnusedWorktree(createdWorktree, false, checkout.unchanged);
-        expect(readFileSync(file, 'utf8')).toBe('LOCAL=1\n');
-        expect(repo.git(checkout.path, 'branch', '--show-current')).toBe(checkout.branch);
-      } finally {
-        spy.mockRestore();
-      }
-    },
-  );
-
-  it('leaves a late save at the original path untouched when Git removes the checkout', async () => {
+  it('keeps the completed checkout for a writer still using the directory', async () => {
     const repo = testRepo();
     commit(repo, { '.gitignore': '.env\n' });
     const { checkout } = await create(repo);
-    const file = join(checkout.path, '.env');
     const { tryGit } = gitCommands;
     const spy = vi.spyOn(gitCommands, 'tryGit').mockImplementation(async (dir, args, env) => {
-      if (args[0] === 'worktree' && args[1] === 'remove') {
-        mkdirSync(checkout.path, { recursive: true });
-        writeFileSync(file, 'LOCAL=1\n');
-      }
+      if (args[0] === 'worktree' && args[1] === 'remove')
+        writeFileSync(join(args[2]!, '.env'), 'LOCAL=1\n');
       return tryGit(dir, args, env);
     });
     try {
       await rollBackSessionWorktree(repo.dir, checkout);
-      expect(readFileSync(file, 'utf8')).toBe('LOCAL=1\n');
-      expect(existsSync(checkout.gitDir!)).toBe(false);
+      expect(repo.git(checkout.path, 'branch', '--show-current')).toBe(checkout.branch);
+      expect(
+        spy.mock.calls.some(
+          ([, args]) => args[0] === 'worktree' && ['move', 'remove'].includes(args[1]!),
+        ),
+      ).toBe(false);
     } finally {
       spy.mockRestore();
     }
-  });
-
-  it('keeps a completed checkout and branch if Git cannot list ignored files', async () => {
-    const repo = testRepo();
-    const { checkout } = await create(repo);
-    const spy = vi.spyOn(gitCommands, 'ignoredFiles').mockRejectedValue(new Error('cannot list'));
-    try {
-      await rollBackSessionWorktree(repo.dir, checkout);
-    } finally {
-      spy.mockRestore();
-    }
-    expect(existsSync(checkout.path)).toBe(true);
-    expect(repo.git(repo.dir, 'rev-parse', checkout.branch)).toBe(checkout.baseCommit);
   });
 
   it.each(['complete', 'partial'])(
@@ -1137,11 +1098,9 @@ describe('rollBackSessionWorktree', () => {
       const created =
         stage === 'partial' ? await unpopulatedCheckout(repo) : (await create(repo)).checkout;
       const moved = join(repo.home, 'moved');
-      await rollBackSessionWorktree(repo.dir, created, async (path) => {
-        repo.git(repo.dir, 'worktree', 'move', path, moved);
-        repo.git(repo.dir, 'worktree', 'add', '-q', path, '-b', 'replacement');
-        return true;
-      });
+      repo.git(repo.dir, 'worktree', 'move', created.path, moved);
+      repo.git(repo.dir, 'worktree', 'add', '-q', created.path, '-b', 'replacement');
+      await rollBackSessionWorktree(repo.dir, created);
       expect(repo.git(created.path, 'branch', '--show-current')).toBe('replacement');
       expect(repo.git(moved, 'rev-parse', 'HEAD')).toBe(created.baseCommit);
     },
@@ -1150,11 +1109,9 @@ describe('rollBackSessionWorktree', () => {
   it('keeps a replacement checkout when Git reuses the private directory name', async () => {
     const repo = testRepo();
     const { checkout: created } = await create(repo);
-    await rollBackSessionWorktree(repo.dir, created, async (path) => {
-      repo.git(repo.dir, 'worktree', 'remove', path);
-      repo.git(repo.dir, 'worktree', 'add', '-q', path, '-b', 'replacement');
-      return true;
-    });
+    repo.git(repo.dir, 'worktree', 'remove', created.path);
+    repo.git(repo.dir, 'worktree', 'add', '-q', created.path, '-b', 'replacement');
+    await rollBackSessionWorktree(repo.dir, created);
     expect(repo.git(created.path, 'branch', '--show-current')).toBe('replacement');
   });
 
@@ -1276,11 +1233,9 @@ describe('rollBackSessionWorktree', () => {
       stage === 'partial' ? await unpopulatedCheckout(repo) : (await create(repo)).checkout;
     const nested = join(checkout.path, 'nested', 'project');
     const file = join(nested, 'base.txt');
-    await rollBackSessionWorktree(repo.dir, checkout, async () => {
-      origin.git(origin.dir, 'worktree', 'add', '-q', '-b', 'nested', nested, 'main');
-      writeFileSync(file, 'work in progress\n');
-      return true;
-    });
+    origin.git(origin.dir, 'worktree', 'add', '-q', '-b', 'nested', nested, 'main');
+    writeFileSync(file, 'work in progress\n');
+    await rollBackSessionWorktree(repo.dir, checkout);
     expect(readFileSync(file, 'utf8')).toBe('work in progress\n');
     expect(repo.git(nested, 'branch', '--show-current')).toBe('nested');
     expect(repo.git(checkout.path, 'branch', '--show-current')).toBe(checkout.branch);
@@ -1326,7 +1281,7 @@ describe('rollBackSessionWorktree', () => {
 
   it('keeps a checkout claimed while Git lists worktrees for rollback', async () => {
     const repo = testRepo();
-    const { checkout } = await create(repo);
+    const checkout = await unpopulatedCheckout(repo);
     const marker = join(checkout.gitDir!, MARKER_FILE);
     const tryGit = gitCommands.tryGit;
     const spy = vi.spyOn(gitCommands, 'tryGit').mockImplementation(async (cwd, args, env) => {

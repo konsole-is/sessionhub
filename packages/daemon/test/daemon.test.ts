@@ -6401,7 +6401,7 @@ describe('daemon over its socket', () => {
     };
 
     it.each(['occupied', 'unreadable'])(
-      'rolls back a sibling launch inside an %s enclosing checkout',
+      'keeps the checkout without copying secrets inside an %s enclosing checkout',
       async (condition) => {
         await restartDaemon(() => {}, { processFolders: async () => [] });
         await turnOn();
@@ -6421,7 +6421,9 @@ describe('daemon over its socket', () => {
         ).rejects.toMatchObject({
           code: condition === 'occupied' ? 'worktree_in_use' : 'worktree_failed',
         });
-        expect(readdirSync(owner.cwd).sort()).toEqual(before);
+        const added = readdirSync(owner.cwd).filter((entry) => !before.includes(entry));
+        expect(added).toHaveLength(1);
+        expect(existsSync(join(owner.cwd, added[0]!, '.env'))).toBe(false);
         expect(readFileSync(join(nested, '.env'), 'utf8')).toBe('LOCAL=1\n');
         expect(
           execFileSync('git', ['branch', '--list', 'session/*'], { cwd: nested, encoding: 'utf8' }),
@@ -6543,7 +6545,7 @@ describe('daemon over its socket', () => {
       expect(activityOf(sibling.id)).not.toContain('Copied from the main checkout: .env');
     });
 
-    it('rolls back a sibling launch when the selected file disappears before copying', async () => {
+    it('reports the retained checkout when the selected file disappears before copying', async () => {
       const source = join(repo, '.env');
       await restartDaemon(() => {}, {
         processFolders: async () => {
@@ -6556,12 +6558,15 @@ describe('daemon over its socket', () => {
       addIgnoredEnv(repo);
       await expect(
         daemon.sessions.create({ cwd: repo }, 'agent', { siblingOf: owner.id }),
-      ).rejects.toMatchObject({ code: 'worktree_failed' });
+      ).rejects.toMatchObject({
+        code: 'worktree_failed',
+        message: expect.stringContaining('for manual cleanup'),
+      });
       expect(daemon.store.listSessions()).toHaveLength(1);
       const git = (...args: string[]) =>
         execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
       expect(git('branch', '--list', 'session/*')).toMatch(/session\/[a-f0-9]{8}/);
-      expect(git('worktree', 'list', '--porcelain')).not.toContain(`${repo}-`);
+      expect(git('worktree', 'list', '--porcelain')).toContain(`${repo}-`);
     });
 
     it('refuses an in-place sibling launch when the enclosing checkout is unreadable', async () => {
@@ -7188,7 +7193,7 @@ describe('daemon over its socket', () => {
         const sibling = daemon.store.childrenOf(parent.id).find((s) => s.id !== caller.id)!;
         expect(sibling.state).toBe('archived');
         expect(daemon.sessions.terminals(sibling.id).some((t) => t.alive)).toBe(false);
-        expect(existsSync(sibling.cwd)).toBe(false);
+        expect(existsSync(sibling.cwd)).toBe(true);
         expect(daemon.sessions.get(caller.id).state).not.toBe('archived');
         expect(writes).not.toHaveBeenCalled();
       },
@@ -7264,11 +7269,11 @@ describe('daemon over its socket', () => {
       const archive = daemon.sessions.archive(sibling.id, 'archive');
       release();
       await Promise.all([archive, expect(start).rejects.toThrow(/cancelled/i)]);
-      expect(existsSync(path)).toBe(false);
+      expect(existsSync(path)).toBe(true);
       expect(git('rev-parse', branch + '@{1}')).toBe(saved);
     });
 
-    it('keeps a checkout claimed during cleanup of a cancelled sibling launch', async () => {
+    it('keeps a checkout claimed before cancellation of a sibling launch', async () => {
       const processFolders = vi.fn(async () => [] as string[]);
       const { release, reading } = await holdMainCheckoutReads(processFolders);
       const owner = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
@@ -7279,10 +7284,7 @@ describe('daemon over its socket', () => {
       const git = (...args: string[]) =>
         execFileSync('git', args, { cwd: path, encoding: 'utf8' }).trim();
       const marker = join(git('rev-parse', '--absolute-git-dir'), MARKER_FILE);
-      processFolders.mockImplementationOnce(async () => {
-        writeFileSync(marker, owner.id);
-        return [];
-      });
+      writeFileSync(marker, owner.id);
       const archive = daemon.sessions.archive(sibling.id, 'archive');
       release();
       await Promise.all([archive, expect(start).rejects.toThrow(/cancelled/i)]);
@@ -7292,22 +7294,19 @@ describe('daemon over its socket', () => {
       expect(daemon.sessions.get(sibling.id).createdWorktree).toBeNull();
     });
 
-    it('keeps a checkout claimed during the rollback process scan', async () => {
+    it('keeps a checkout claimed during the admission process scan', async () => {
       let owner = '';
       let marker = '';
       let checkout = '';
       await restartDaemon(() => {}, {
         processFolders: async () => {
-          if (marker) {
-            writeFileSync(marker, owner);
-            return [];
-          }
           checkout = linkedCheckout();
           const gitDir = execFileSync('git', ['rev-parse', '--absolute-git-dir'], {
             cwd: checkout,
             encoding: 'utf8',
           }).trim();
           marker = join(gitDir, MARKER_FILE);
+          writeFileSync(marker, owner);
           return [checkout];
         },
       });
@@ -8028,41 +8027,61 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
       },
     );
 
-    it.each(['owner', 'process', 'process during shell startup', 'unknown'])(
-      'refuses an occupied interrupted sibling checkout on reopen (%s)',
-      async (holder) => {
-        await restartDaemon(undefined, { processFolders: async () => [] });
-        const owner = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
-        await daemon.sessions.stop(owner.id);
-        const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
-        const cwd = linkedWorktree();
-        const marker = join(repo, '.git/worktrees/repo-wt', MARKER_FILE);
-        writeFileSync(marker, owner.id);
-        changeDuringShellStart(() => daemon.sessions.beginStop());
-        await expect(
-          daemon.sessions.create({ cwd }, 'agent', { siblingOf: caller.id }),
-        ).rejects.toThrow(/cancelled/i);
-        const sibling = daemon.store.listSessions().find((s) => s.cwd === cwd)!;
-        await restartDaemon(undefined, {
-          processFolders: async (pid?: number) => {
-            if (holder === 'unknown') throw new Error('cannot scan');
-            return holder === 'process' || (pid && holder === 'process during shell startup')
-              ? [cwd]
-              : [];
-          },
+    it.each([
+      'free',
+      'write failure',
+      'reservation',
+      'owner',
+      'process',
+      'process during shell startup',
+      'unknown',
+    ])('rechecks and claims an interrupted sibling checkout on reopen (%s)', async (holder) => {
+      await restartDaemon(undefined, { processFolders: async () => [] });
+      const owner = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+      await daemon.sessions.stop(owner.id);
+      const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+      const cwd = linkedWorktree();
+      const marker = join(repo, '.git/worktrees/repo-wt', MARKER_FILE);
+      writeFileSync(marker, owner.id);
+      changeDuringShellStart(() => daemon.sessions.beginStop());
+      await expect(
+        daemon.sessions.create({ cwd }, 'agent', { siblingOf: caller.id }),
+      ).rejects.toThrow(/cancelled/i);
+      const sibling = daemon.store.listSessions().find((s) => s.cwd === cwd)!;
+      await restartDaemon(undefined, {
+        processFolders: async (pid?: number) => {
+          if (holder === 'unknown') throw new Error('cannot scan');
+          return holder === 'process' || (pid && holder === 'process during shell startup')
+            ? [cwd]
+            : [];
+        },
+      });
+      await waitFor(() => !daemon.sessions.get(caller.id).needsReopen);
+      if (holder === 'owner') await daemon.sessions.reopen(owner.id);
+      const writes = vi.spyOn(daemon.host, 'write');
+      if (holder === 'free') {
+        await daemon.sessions.reopen(sibling.id);
+        expect(writes).toHaveBeenCalled();
+        expect(readFileSync(marker, 'utf8').trim()).toBe(sibling.id);
+        return;
+      }
+      if (holder === 'write failure') {
+        writes.mockImplementationOnce(() => {
+          expect(readFileSync(marker, 'utf8').trim()).toBe(sibling.id);
+          throw new Error('terminal write failed');
         });
-        await waitFor(() => !daemon.sessions.get(caller.id).needsReopen);
-        if (holder === 'owner') await daemon.sessions.reopen(owner.id);
-        const writes = vi.spyOn(daemon.host, 'write');
-        await expect(daemon.sessions.reopen(sibling.id)).rejects.toMatchObject({
-          code: 'worktree_in_use',
-        });
+        await expect(daemon.sessions.reopen(sibling.id)).rejects.toThrow('terminal write failed');
+      } else {
+        const reopen = () => daemon.sessions.reopen(sibling.id);
+        const result =
+          holder === 'reservation' ? daemon.sessions.withFolderInUse(cwd, reopen) : reopen();
+        await expect(result).rejects.toMatchObject({ code: 'worktree_in_use' });
         expect(writes).not.toHaveBeenCalled();
-        expect(readFileSync(marker, 'utf8')).toBe(owner.id);
-        expect(daemon.sessions.get(sibling.id).state).toBe('ended');
-        expect(daemon.sessions.terminals(sibling.id).some((t) => t.alive)).toBe(false);
-      },
-    );
+      }
+      expect(readFileSync(marker, 'utf8').trim()).toBe(owner.id);
+      expect(daemon.sessions.get(sibling.id).state).toBe('ended');
+      expect(daemon.sessions.terminals(sibling.id).some((t) => t.alive)).toBe(false);
+    });
 
     it.each(['unchanged', 'owner changed', 'private directory replaced'])(
       'rechecks an interrupted sibling checkout during reopen (%s)',
@@ -8320,7 +8339,7 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
     });
 
     it.each(['spawn', 'exit', 'changed owner'])(
-      'cleans up only the original unused checkout after a failed sibling start (%s)',
+      'keeps the completed checkout after a failed sibling start (%s)',
       async (stage) => {
         await turnOn();
         const owner = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
@@ -8348,7 +8367,7 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
         const sibling = daemon.store.listSessions().find((s) => s.id !== owner.id)!;
         expect(sibling.state).toBe('ended');
         expect(writes).not.toHaveBeenCalled();
-        expect(existsSync(sibling.cwd)).toBe(stage === 'changed owner');
+        expect(existsSync(sibling.cwd)).toBe(true);
         expect(sibling.createdWorktree).toBeNull();
         expect(
           execFileSync('git', ['branch', '--list', 'session/*'], { cwd: repo, encoding: 'utf8' }),
@@ -8356,7 +8375,7 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
       },
     );
 
-    it('hands the sibling checkout to an archive still waiting for shell exit', async () => {
+    it('keeps the sibling checkout after archive waits for shell exit', async () => {
       await turnOn();
       const owner = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
       const shell = Promise.withResolvers<void>();
@@ -8383,7 +8402,7 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
         release.resolve();
         await archive;
       }
-      expect(existsSync(sibling.cwd)).toBe(false);
+      expect(existsSync(sibling.cwd)).toBe(true);
       expect(daemon.sessions.get(sibling.id).state).toBe('archived');
     });
 
@@ -8446,7 +8465,7 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
         expect(daemon.store.value('pendingWorktrees')).toBe(pending);
         await restartDaemon();
         await waitFor(() => daemon.store.value('pendingWorktrees') === null);
-        expect(existsSync(failed)).toBe(false);
+        expect(existsSync(failed)).toBe(true);
         expect(existsSync(next.cwd)).toBe(true);
       },
     );
@@ -8493,6 +8512,7 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
       ['branch', 'update-ref'],
       ['add', 'worktree'],
       ['occupied', 'worktree'],
+      ['foreign lock', 'worktree'],
       ['read-tree', 'read-tree'],
       ['staged edit', 'read-tree'],
       ['index lock', 'read-tree'],
@@ -8534,7 +8554,10 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
           expect(stopped).toBe(true);
           spy.mockRestore();
           await daemon.stop();
-          if (stage === 'staged edit') {
+          if (stage === 'foreign lock') {
+            run('worktree', 'unlock', path);
+            run('worktree', 'lock', '--reason', 'another owner', path);
+          } else if (stage === 'staged edit') {
             run('-C', path, 'read-tree', '--empty');
           } else if (stage === 'index lock') {
             const gitDir = run('-C', path, 'rev-parse', '--absolute-git-dir');
@@ -8548,7 +8571,7 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
           }
           release.resolve();
           expect(await start).toBeInstanceOf(Error);
-          const folders = stage === 'occupied' ? [path] : [];
+          const folders = stage === 'occupied' || stage === 'foreign lock' ? [path] : [];
           await startDaemon({ processFolders: async () => folders });
           await waitFor(() => daemon.store.value('pendingWorktrees') === null);
           if (stage === 'occupied') {
@@ -8556,7 +8579,16 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
             folders.length = 0;
             await daemon.sessions.withFolderInUse(path, () => {});
           }
-          const keepFolder = ['occupied', 'new owner', 'staged edit', 'index lock'].includes(stage);
+          if (stage === 'foreign lock')
+            expect(run('worktree', 'list', '--porcelain')).toContain('locked another owner');
+          const keepFolder = [
+            'occupied',
+            'foreign lock',
+            'checkout-index',
+            'new owner',
+            'staged edit',
+            'index lock',
+          ].includes(stage);
           expect(run('branch', '--list', branch)).toContain(branch);
           expect(existsSync(path)).toBe(keepFolder);
           expect(daemon.store.listSessions()).toHaveLength(0);

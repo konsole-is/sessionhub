@@ -73,7 +73,6 @@ import {
   createSessionWorktree,
   recoverRegistration,
   registrationLockFolder,
-  rollBackSessionWorktree,
   type SessionWorktree,
   type WorktreeRegistration,
   sessionMarkerFile,
@@ -247,6 +246,21 @@ interface StartingSibling {
   worktrees: { path: string; marked: string | null }[];
   unchanged: () => boolean;
   claim: (() => false | (() => void)) | undefined;
+}
+
+function claimAtLaunch(
+  path: string,
+  marker: NonNullable<Awaited<ReturnType<typeof sessionMarkerFile>>>,
+  marked: string | null,
+  id: string,
+): StartingSibling['claim'] {
+  return () => {
+    const checkout = captureLinkedCheckout(path);
+    if (!marker.replace(marked, id)) return false;
+    return () => {
+      if (checkout.unchanged()) marker.replace(id, marked);
+    };
+  };
 }
 
 function gitLayout(folder: string) {
@@ -579,13 +593,7 @@ export class SessionService {
               admitted.push({ path, marked });
             }
             if (path === linked && holders.length === 0 && marker)
-              claim = () => {
-                const checkout = captureLinkedCheckout(path);
-                if (!marker.replace(marked, id)) return false;
-                return () => {
-                  if (checkout.unchanged()) marker.replace(id, marked);
-                };
-              };
+              claim = claimAtLaunch(path, marker, marked, id);
           }
           if (selection) {
             try {
@@ -596,10 +604,8 @@ export class SessionService {
             }
           }
         } catch (error) {
-          if (placed.checkout)
-            await rollBackSessionWorktree(repo!.main, placed.checkout, (path) =>
-              this.canRollBack(path, id),
-            );
+          if (placed.checkout && error instanceof Error)
+            error.message += ` Kept the worktree at ${placed.checkout.path} for manual cleanup.`;
           throw error;
         }
         insertStarted = true;
@@ -1137,7 +1143,7 @@ export class SessionService {
     let finish!: () => void;
     this.cleaning.set(folder, new Promise((resolve) => (finish = resolve)));
     try {
-      await this.cleanWorktree(sessionId, created, folder, archived, unchanged);
+      await this.cleanWorktree(sessionId, created, folder, archived, !!sibling);
     } finally {
       this.cleaning.delete(folder);
       finish();
@@ -1162,7 +1168,7 @@ export class SessionService {
     created: CreatedWorktree,
     folder: string,
     archived: string[],
-    unchanged?: () => boolean,
+    cancelled: boolean,
   ): Promise<void> {
     const reserved = () =>
       [...this.reserved.keys(), ...this.creatingWorktrees.values()].some((dir) =>
@@ -1189,21 +1195,21 @@ export class SessionService {
     const result = await removeUnusedWorktree(
       created,
       sessionUses || reservedUses || processUses || folders === null,
-      unchanged,
+      cancelled,
     );
     const what = `worktree ${created.path} and its branch ${created.branch}`;
     const removed = result === 'removed' || result === 'branch-kept';
-    if (removed || (unchanged && !unchanged())) {
+    if (removed || cancelled) {
       this.store.updateSession(sessionId, { createdWorktree: null });
       worktreesChanged(this.notifier, this.store, sessionId);
     }
-    if (result === 'removed') this.store.addActivity(sessionId, `Removed the unused ${what}`);
+    if (cancelled)
+      this.store.addActivity(sessionId, `Kept the ${what} for manual cleanup after cancellation`);
+    else if (result === 'removed') this.store.addActivity(sessionId, `Removed the unused ${what}`);
     else if (result === 'branch-kept')
       this.store.addActivity(
         sessionId,
-        unchanged
-          ? `Removed the cancelled launch’s worktree ${created.path} and kept branch ${created.branch}`
-          : `Removed the unused worktree ${created.path}, but git did not delete its branch ${created.branch}`,
+        `Removed the unused worktree ${created.path}, but git did not delete its branch ${created.branch}`,
       );
     else if (result === 'holds-worktree')
       this.store.addActivity(sessionId, `Kept the ${what}, because another worktree is inside it`);
@@ -1335,15 +1341,20 @@ export class SessionService {
     const session = this.get(sessionId);
     const cancelled = this.store.value(pendingLaunchKey(sessionId)) === 'cancelled';
     const saved = cancelled && this.store.value(siblingCheckoutKey(sessionId));
+    const layout = cancelled && gitLayout(session.cwd);
     const original = cancelled && siblingIdentity(session.cwd);
-    const sibling: StartingSibling | undefined = original
-      ? {
-          createdWorktree: null,
-          worktrees: original.checkouts.map(({ root, owner }) => ({ path: root, marked: owner })),
-          unchanged: () => !!saved && JSON.stringify(siblingIdentity(session.cwd)) === saved,
-          claim: undefined,
-        }
-      : undefined;
+    const sibling: StartingSibling | undefined =
+      original && layout
+        ? {
+            createdWorktree: null,
+            worktrees: original.checkouts.map(({ root, owner }) => ({ path: root, marked: owner })),
+            unchanged: () =>
+              !!saved &&
+              isDeepStrictEqual(gitLayout(session.cwd), layout) &&
+              JSON.stringify(siblingIdentity(session.cwd)) === saved,
+            claim: undefined,
+          }
+        : undefined;
     const verifyCheckout = () => {
       if (cancelled && !sibling?.unchanged())
         throw new RpcError(
@@ -1395,8 +1406,21 @@ export class SessionService {
           this.host.kill(agentTerminal.id);
           await this.host.waitForExit(agentTerminal.id, TERMINAL_EXIT_MS);
         }
-        if (sibling?.worktrees.length && !(await this.noOtherProcesses(sibling)))
-          throw new RpcError('Cannot confirm the worktree is free.', 'worktree_in_use');
+        if (sibling?.worktrees.length) {
+          const direct = sibling.worktrees[0]!;
+          if (layout && direct.path === layout[0]?.root && direct.marked !== sessionId) {
+            const marker = await sessionMarkerFile(direct.path);
+            if (!marker) throw new RpcError('Cannot verify the worktree owner.', 'worktree_in_use');
+            sibling.claim = claimAtLaunch(direct.path, marker, direct.marked, sessionId);
+          }
+          const processes = await this.processFolders().catch(() => null);
+          if (!processes)
+            throw new RpcError('Cannot confirm the worktree is free.', 'worktree_in_use');
+          const held = realPathOrSame(session.cwd);
+          this.rejectReservedWorktree(held);
+          for (const { path, marked } of sibling.worktrees)
+            this.checkSiblingWorktree(path, marked, processes, origin ?? null, held);
+        }
         verifyCheckout();
         if (this.stopping) throw new RpcError('sessionhub is stopping', 'unavailable');
         if (agentTerminal) this.store.deleteTerminal(agentTerminal.id);
@@ -2482,8 +2506,13 @@ export class SessionService {
     marked: string | null,
     processes: string[],
     independentCaller: string | null,
+    held?: string,
   ): void {
-    if ([...this.reserved.keys()].some((folder) => isWithin(worktree, folder)))
+    if (
+      [...this.reserved].some(
+        ([folder, count]) => isWithin(worktree, folder) && (folder !== held || count > 1),
+      )
+    )
       throw new RpcError(`Another session is opening ${worktree}`, 'worktree_in_use');
     if (processes.some((path) => isWithin(worktree, path)) || isHeldOpen(worktree))
       throw new RpcError(

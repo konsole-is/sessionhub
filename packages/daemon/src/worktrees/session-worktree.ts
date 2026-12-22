@@ -23,7 +23,7 @@ import { readRegularFile } from '../fs/regular-file.ts';
 import { defaultBranch, fetchFromOrigin, git, tryGit, withoutRepoFilters } from '../git/git.ts';
 import { prepareIgnoredFiles, type IgnoredFileSelection } from './copy-ignored-files.ts';
 import { MARKER_FILE, markerOwnerPath, readMarker } from './hooks.ts';
-import { holdsWorktree, removeCancelledWorktree } from './remove-unused.ts';
+import { holdsWorktree } from './remove-unused.ts';
 import { SESSION_BRANCH_PREFIX, shortId } from './session-worktree-names.ts';
 import { folderIdentity, isBelow, pathFromGit, realPath } from '../fs/folders.ts';
 
@@ -101,7 +101,7 @@ const SHORT_FILE_BYTES = 4096;
  * main checkout, or from `options.startAt` when it is set. The id is the session's short id, made longer until the folder and the
  * branch are free. Writes the marker and copies ignored files from the settings and
  * preparer unless `deferCopy` is set. The caller handles trust.
- * On failure, attempts checkout cleanup, keeps any published branch and throws `worktree_failed`.
+ * On failure, keeps completed checkouts and published branches and throws `worktree_failed`.
  */
 export async function createSessionWorktree(
   options: SessionWorktreeOptions,
@@ -166,10 +166,10 @@ export async function createSessionWorktree(
       ),
     };
   } catch (error) {
-    if (made) await rollBackSessionWorktree(mainCheckout, made, options.canRollBack);
+    const kept = made ? ` Kept the worktree at ${made.path} for manual cleanup.` : '';
     const message = error instanceof Error ? error.message : String(error);
     throw new RpcError(
-      `could not create a worktree for the session: ${message}`,
+      `could not create a worktree for the session: ${message}${kept}`,
       'worktree_failed',
     );
   }
@@ -355,9 +355,10 @@ export async function recoverRegistration(
   const marker = join(checkout.gitDir, MARKER_FILE);
   if (readMarker(marker) !== sessionId) return;
   const partial = !occupied(join(checkout.gitDir, 'index')) || onlyGitFile(path);
+  if (!partial) return;
   await rollBackSessionWorktree(
     mainCheckout,
-    partial ? { ...checkout, folderExisted: false } : checkout,
+    { ...checkout, folderExisted: false },
     async () => (await canRollBack(path)) && readMarker(marker) === sessionId,
   );
 }
@@ -626,9 +627,9 @@ function sameSubfolder(startFolder: string, mainCheckout: string, worktree: stri
 }
 
 /**
- * Call only before the session runs. Keeps the branch. Only a failed addition passes `folderExisted`.
- * Keeps pre-existing folders and partial checkouts with files. Keeps completed checkouts
- * if Git finds ignored files, cannot list them or refuses removal. Never throws.
+ * Only unregister an empty, unfinished checkout we created. Git can delete ignored
+ * files written after a scan, even by a writer that followed a directory move.
+ * Keep completed checkouts and published branches for manual cleanup.
  */
 export async function rollBackSessionWorktree(
   mainCheckout: string,
@@ -636,12 +637,11 @@ export async function rollBackSessionWorktree(
   canRollBack?: SessionWorktreeOptions['canRollBack'],
 ): Promise<void> {
   const { gitDir, unchanged } = made;
-  if (!gitDir || !unchanged()) return;
+  if (made.folderExisted !== false || !gitDir || !unchanged()) return;
   // git status in the worktree runs the filters that its own configuration turns on.
   const env = await withoutRepoFilters(made.path).catch(() => null);
   const marker = join(gitDir, MARKER_FILE);
   const owner = readMarker(marker);
-  const sameOwner = () => unchanged() && readMarker(marker) === owner;
   let index: string | null = null;
   const mayRemove = async () => {
     if (made.sessionId && owner !== null && owner !== made.sessionId) return false;
@@ -652,7 +652,7 @@ export async function rollBackSessionWorktree(
       return false;
     if (canRollBack && !(await canRollBack(made.path))) return false;
     if (!unchanged() || (await holdsWorktree(made.path, env ?? undefined)) !== false) return false;
-    if (made.folderExisted === false) index = indexStamp(gitDir);
+    index = indexStamp(gitDir);
     if (index !== null) {
       if (!env || !made.sessionId || owner !== made.sessionId || !onlyGitFile(made.path))
         return false;
@@ -668,22 +668,15 @@ export async function rollBackSessionWorktree(
       ];
       if ((await tryGit(made.path, diff, env)) !== '') return false;
     }
-    return sameOwner();
+    return unchanged() && readMarker(marker) === owner;
   };
-  if (made.folderExisted !== undefined) {
-    if (made.folderExisted) return;
-    const common = await tryGit(mainCheckout, [
-      'rev-parse',
-      '--path-format=absolute',
-      '--git-common-dir',
-    ]);
-    if (!common || dirname(gitDir) !== join(pathFromGit(common), 'worktrees')) return;
-  } else if (!env) return;
+  const common = await tryGit(mainCheckout, [
+    'rev-parse',
+    '--path-format=absolute',
+    '--git-common-dir',
+  ]);
+  if (!common || dirname(gitDir) !== join(pathFromGit(common), 'worktrees')) return;
   if (!(await mayRemove().catch(() => false))) return;
-  if (made.folderExisted === undefined && env) {
-    await removeCancelledWorktree(mainCheckout, made, env, sameOwner);
-    return;
-  }
   if (!removeUnpopulatedCheckout(made.path, gitDir, index)) return;
   await tryGit(mainCheckout, ['worktree', 'remove', made.path], env ?? undefined);
 }
