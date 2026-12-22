@@ -23,7 +23,7 @@ import { Icon } from '../../components/Icon.tsx';
 import { useFocusZone, useZones } from '../../keys/FocusZones.tsx';
 import { shellZone } from '../../keys/focus-map.ts';
 import { useParts } from '../../keys/useParts.ts';
-import { AgentRequest, requestsFor } from '../overview/AgentRequest.tsx';
+import { AgentRequest, useAgentRequests } from '../overview/AgentRequest.tsx';
 import { Overview } from '../overview/Overview.tsx';
 import { SharedFileContext } from '../overview/FilePage.tsx';
 import type { ArtifactFocus } from '../overview/Artifacts.tsx';
@@ -323,10 +323,7 @@ export function TerminalView({
   const git = useGit(session.id);
   const gitItems = git.data?.items;
   const current = overview.data?.session;
-  const requests = useMemo(
-    () => (current ? requestsFor(current, gitItems) : []),
-    [current, gitItems],
-  );
+  const requests = useAgentRequests(current, gitItems);
   const promptIds = useMemo(() => requests.map(({ id }) => id), [requests]);
   const phases = overview.data?.status?.phases ?? [];
   // A failed read of the overview counts as no phases, so the shells show as before.
@@ -673,6 +670,7 @@ export function TerminalView({
       {overviewPanel && (
         <div className={styles.column} style={mainWidth}>
           <Overview
+            requests={requests}
             sessionId={session.id}
             onResult={overviewPanel.onResult}
             onShowSession={overviewPanel.onShowSession}

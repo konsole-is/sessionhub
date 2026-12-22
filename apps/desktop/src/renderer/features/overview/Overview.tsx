@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { Session } from '@sessionhub/protocol';
-import { AgentRequest, requestsFor } from './AgentRequest.tsx';
+import { AgentRequest, useAgentRequests } from './AgentRequest.tsx';
 import type { OpenGit } from '../git/target.ts';
 import { useGit, useOverview } from '../../api/queries.ts';
 import { isDone, stateLabel } from '../../components/sessionState.ts';
@@ -17,6 +17,7 @@ import styles from './Overview.module.css';
 
 interface OverviewProps {
   sessionId: string;
+  requests?: ReturnType<typeof useAgentRequests>;
   onResult?: ((loaded: boolean) => void) | undefined;
   onShowSession: (sessionId: string) => void;
   onShowArtifact?: (id: number) => void;
@@ -49,6 +50,7 @@ function Waiting({ session, now }: { session: Session; now: number }) {
 /** What the session did, what comes next, and what it produced. */
 export function Overview({
   sessionId,
+  requests,
   onResult,
   onShowSession,
   onShowArtifact,
@@ -63,6 +65,7 @@ export function Overview({
     onResult(isSuccess);
   }, [onResult, isFetching, isPending, isSuccess]);
   const { data: git } = useGit(sessionId);
+  const ownRequests = useAgentRequests(requests ? undefined : overview?.session, git?.items);
   const now = useNow();
   const phasesRef = useRef<HTMLElement>(null);
   if (error) return <p className={styles.empty}>{error.message}</p>;
@@ -91,7 +94,7 @@ export function Overview({
       <AgentRequest
         ref={prompt}
         overview={overview}
-        requests={requestsFor(session, git?.items)}
+        requests={requests ?? ownRequests}
         gitItems={git?.items}
         onOpenGit={onOpenGit}
         onOpenFile={onOpenFile}

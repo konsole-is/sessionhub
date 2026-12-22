@@ -4063,6 +4063,38 @@ describe('App side column of the terminal', () => {
 
   const preview = () => screen.getByRole('status', { name: 'Session panel' });
 
+  it('keeps the original question order across a rename and a switch to Overview', async () => {
+    const { client } = withPhasesAndShell();
+    await screen.findByRole('region', { name: 'Shell' });
+    const agent = await agentTextarea();
+    act(() => agent.focus());
+    const waiting = session({
+      state: 'needs_you',
+      attention: 'Continue?',
+      attentionKind: 'question',
+      updatedAt: 10,
+    });
+    act(() => {
+      client.setQueryData(keys.overview('s1'), overviewOf({ session: waiting }));
+      client.setQueryData(keys.git('s1'), {
+        items: [prItem(7, { waiting: [{ ...waitingComment(), question: 'Retry?', askedAt: 20 }] })],
+        hosts: [],
+        threads: [],
+      });
+    });
+    await userEvent.click(await screen.findByRole('tab', { name: /Activity/ }));
+    expect(await screen.findByText('Retry?')).toBeVisible();
+    act(() => {
+      client.setQueryData(
+        keys.overview('s1'),
+        overviewOf({ session: { ...waiting, title: 'Renamed', updatedAt: 30 } }),
+      );
+    });
+    await userEvent.click(screen.getByRole('tab', { name: 'Overview' }));
+    expect(await screen.findByText('Retry?')).toBeVisible();
+    expect(screen.queryByText('Continue?')).toBeNull();
+  });
+
   it('marks the current section first and wraps through all sections before opening one', async () => {
     withPhasesAndShell();
     const shell = await screen.findByRole('region', { name: 'Shell' });

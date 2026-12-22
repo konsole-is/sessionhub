@@ -63,6 +63,7 @@ const mac = platform === 'mac';
 const refusals: Record<KeyRefusal, string> = {
   unreadable: 'sessionhub cannot use this key.',
   escape: 'Esc stays with the terminal and the dialogs.',
+  sessionSwitcher: 'Ctrl+Tab and Ctrl+Shift+Tab switch sessions.',
   reserved: 'Enter, Tab and the arrows act on the focused item, so a single key cannot use them.',
   moveModifier: mac
     ? 'A move needs Control, Option, Shift or Command.'

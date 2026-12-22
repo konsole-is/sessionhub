@@ -1,4 +1,4 @@
-import { useState, type Ref } from 'react';
+import { useMemo, useState, type Ref } from 'react';
 import {
   REVIEW_QUESTION_NOTICE,
   type HostItem,
@@ -68,6 +68,20 @@ export function requestsFor(session: Session, items: HostItem[] = []): Prompt[] 
   return prompts;
 }
 
+export function useAgentRequests(session: Session | undefined, items: HostItem[] | undefined) {
+  const prompts = useMemo(() => (session ? requestsFor(session, items) : []), [session, items]);
+  const standalone = prompts.find((prompt) => !prompt.review);
+  const [observed, setObserved] = useState(standalone);
+  if (observed?.id !== standalone?.id) setObserved(standalone);
+  return useMemo(
+    () =>
+      prompts
+        .map((prompt) => (observed?.id === prompt.id ? observed : prompt))
+        .sort((a, b) => b.at - a.at),
+    [prompts, observed],
+  );
+}
+
 function Answers({ session, canAnswer }: { session: Session; canAnswer: boolean }) {
   const action = useAction();
   if (!session.attention || session.outside) return null;
@@ -128,7 +142,7 @@ function Answers({ session, canAnswer }: { session: Session; canAnswer: boolean 
 
 export function AgentRequest({
   overview,
-  requests: prompts,
+  requests,
   gitItems,
   onOpenGit,
   onOpenFile,
@@ -142,12 +156,6 @@ export function AgentRequest({
   ref?: Ref<HTMLElement>;
 }) {
   const { session, artifactRequest: asked, artifacts } = overview;
-  const standalone = prompts.find((prompt) => !prompt.review);
-  const [observed, setObserved] = useState(standalone);
-  if (observed?.id !== standalone?.id) setObserved(standalone);
-  const requests = prompts
-    .map((prompt) => (observed?.id === prompt.id ? observed : prompt))
-    .sort((a, b) => b.at - a.at);
   const [expanded, setExpanded] = useState(false);
   const [focused, setFocused] = useState<string | null>(null);
   if (!expanded && focused && requests.slice(1).some(({ id }) => id === focused)) setExpanded(true);
