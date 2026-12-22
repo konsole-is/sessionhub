@@ -52,6 +52,15 @@ interface CodeViewProps {
 
 const noNotes: LineNote[] = [];
 
+function TextBlock({ index, text }: { index: number; text: string }) {
+  return (
+    <tr data-row={index} data-text-block>
+      <td colSpan={3} />
+      <td className={styles.text}>{text || ' '}</td>
+    </tr>
+  );
+}
+
 function Code({ text, tokens }: { text: string; tokens: ThemedToken[] | undefined }) {
   if (!tokens) return <>{text || ' '}</>;
   return (
@@ -72,6 +81,7 @@ interface CodeLineProps {
   index: number;
   tabStop: boolean;
   visible: boolean;
+  compact: boolean;
   type: DiffLineKind;
   oldNo: number | null;
   newNo: number | null;
@@ -102,6 +112,7 @@ const CodeLine = memo(function CodeLine({
   index,
   tabStop,
   visible,
+  compact,
   type,
   oldNo,
   newNo,
@@ -129,7 +140,8 @@ const CodeLine = memo(function CodeLine({
     .join(' ');
   return (
     <>
-      {visible && (
+      {visible && compact && <TextBlock index={index} text={text} />}
+      {visible && !compact && (
         <tr
           data-row={index}
           className={classes}
@@ -465,7 +477,7 @@ export function CodeView({
     }
     for (let i = from; i <= to; i++) {
       const row = rows[i]!;
-      if (row.kind === 'line' && row.type !== 'del' && row.newNo !== null)
+      if (!compact && row.kind === 'line' && row.type !== 'del' && row.newNo !== null)
         requested.push(row.newNo);
       items.push({ index: i, extras, compact });
     }
@@ -499,12 +511,7 @@ export function CodeView({
         {items.map(({ index, extras, text, compact }) => {
           // A single text cell preserves wrapping, native search and selection across distant lines.
           if (text !== undefined)
-            return (
-              <tr key={`text-${index}`} data-row={index} data-text-block>
-                <td colSpan={3} />
-                <td className={styles.text}>{text}</td>
-              </tr>
-            );
+            return <TextBlock key={`text-${index}`} index={index} text={text} />;
           const row = rows[index]!;
           if (row.kind === 'gap') {
             const label = (
@@ -541,6 +548,7 @@ export function CodeView({
             <CodeLine
               key={row.type === 'del' ? `del-${row.oldNo}` : `line-${row.newNo}`}
               visible={visible}
+              compact={compact}
               index={index}
               tabStop={stop === index}
               type={row.type}

@@ -15,6 +15,8 @@ import { renderWithQueries } from '../../test/render.tsx';
 import { reviewView } from '../../test/reviews.ts';
 import { ReviewView } from '../reviews/ReviewView.tsx';
 import { ChangesView } from './ChangesView.tsx';
+import { CodeView } from './CodeView.tsx';
+import { fileRows } from './rows.ts';
 
 const content = Array.from({ length: 1200 }, (_, index) => `const value${index + 1} = 42;`).join(
   '\n',
@@ -181,5 +183,73 @@ describe('large code views', () => {
     );
     unmount();
     await waitFor(() => expect(client.getQueriesData({ queryKey: keys.allFiles }).length).toBe(0));
+  });
+
+  it('keeps distant notes and drafts without loading their line buttons or syntax spans', async () => {
+    const lines = Array.from({ length: 6400 }, (_, i) => `const value${i + 1} = 42;`);
+    const notes = Array.from({ length: 100 }, (_, i) => ({
+      line: 64 * (i + 1),
+      text: `Test ${i + 1}`,
+    }));
+    renderWithQueries(
+      <div data-main-scroller>
+        <CodeView
+          rows={fileRows(lines)}
+          source={{ content: lines.join('\n'), path: file.path }}
+          notes={notes}
+          threads={[thread({ fromLine: 701, toLine: 701 })]}
+          lineExtras={(line) => (line === 702 ? <span>Review detail</span> : null)}
+          selection={{ from: 703, to: 703 }}
+          composer={<input aria-label="New comment" />}
+          focusedThread={null}
+          onSelect={vi.fn()}
+        />
+      </div>,
+    );
+    await waitFor(() => expect(highlights()).toBeGreaterThan(0), { timeout: 10000 });
+    expect(screen.getByText('Test 100')).toBeInTheDocument();
+    expect(screen.getByText('Review detail')).toBeInTheDocument();
+    expect(document.querySelector('table')).toHaveTextContent('const value6400 = 42;');
+    expect(rendered()).toBeLessThan(160);
+    expect(highlights()).toBeLessThan(1200);
+    for (const number of [701, 702, 703, 6400]) expect(line(number)).toBeNull();
+    const reply = screen.getByRole('textbox', { name: 'Reply to the session' });
+    const comment = screen.getByRole('textbox', { name: 'New comment' });
+    fireEvent.change(reply, { target: { value: 'Reply draft' } });
+    fireEvent.change(comment, { target: { value: 'New draft' } });
+    scrollToMiddle(document.querySelector<HTMLElement>('[data-main-scroller]')!);
+    expect(line(701)).toBeInTheDocument();
+    expect(line(703)).toHaveAttribute('aria-pressed', 'true');
+    expect(reply).toBeInTheDocument();
+    expect(comment).toBeInTheDocument();
+    expect(reply).toHaveValue('Reply draft');
+    expect(comment).toHaveValue('New draft');
+  });
+
+  it('preserves a native find match in the context of a distant gap when its button mounts', () => {
+    const rows = fileRows(content.split('\n'));
+    rows.splice(718, 5, { kind: 'gap', from: 719, to: 723, context: 'function value719()' });
+    renderWithQueries(
+      <div data-main-scroller>
+        <CodeView
+          rows={rows}
+          threads={[]}
+          selection={null}
+          onSelect={vi.fn()}
+          onExpandGap={vi.fn()}
+          composer={null}
+          focusedThread={null}
+        />
+      </div>,
+    );
+    const label = screen.getByText(/function value719/);
+    expect(label.closest('button')).toBeNull();
+    const text = label.lastChild!;
+    const start = text.textContent!.indexOf('value719');
+    const selection = document.getSelection()!;
+    selection.setBaseAndExtent(text, start, text, start + 8);
+    scrollToMiddle(document.querySelector<HTMLElement>('[data-main-scroller]')!);
+    expect(screen.getByText(/function value719/).closest('button')).toBeInTheDocument();
+    expect(selection.toString()).toBe('value719');
   });
 });

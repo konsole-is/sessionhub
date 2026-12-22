@@ -21,6 +21,7 @@ interface Endpoint {
   row: number;
   node: Node;
   offset: number;
+  column?: number;
 }
 
 // Browser Find can select part of a plain text block. It loses the match
@@ -31,18 +32,25 @@ function endpoint(table: HTMLTableElement, node: Node, offset: number): Endpoint
     'tr[data-row]',
   );
   const row = Number(tr?.dataset.row ?? -1);
-  if (!tr?.hasAttribute('data-text-block')) return { row, node, offset };
-  const prefix = node.textContent?.slice(0, offset) ?? '';
+  const cell = tr?.lastElementChild;
+  if (!cell?.contains(node)) return { row, node, offset };
+  const before = document.createRange();
+  before.setStart(cell, 0);
+  before.setEnd(node, offset);
+  const prefix = before.toString();
+  if (!tr?.hasAttribute('data-text-block')) return { row, node, offset, column: prefix.length };
   return {
     row: row + prefix.split('\n').length - 1,
     node,
-    offset: prefix.length - prefix.lastIndexOf('\n') - 1,
+    offset,
+    column: prefix.length - prefix.lastIndexOf('\n') - 1,
   };
 }
 
 function resolve(table: HTMLTableElement, point: Endpoint): [Node, number] | null {
-  let { offset } = point;
-  if (point.node.isConnected) return [point.node, offset];
+  if (point.node.isConnected) return [point.node, point.offset];
+  if (point.column === undefined) return null;
+  let offset = point.column;
   const cell = table.querySelector(`tr[data-row="${point.row}"] td:last-child`);
   if (!cell) return null;
   const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
