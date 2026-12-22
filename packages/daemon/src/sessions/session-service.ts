@@ -2795,9 +2795,17 @@ export class SessionService {
         return false;
       }
       if (launch) this.mcpCallers.set(launch.token, { record, launch });
-      const cd = ['bash', 'zsh', 'fish'].includes(this.shellName()) ? 'builtin cd' : 'command cd';
-      const enter = sibling ? `${cd} "$SESSIONHUB_LAUNCH_CWD" || exit 1; ` : '';
-      this.host.write(record.id, enter + (launch?.command ?? command) + '\r');
+      let input = launch?.command ?? command;
+      if (sibling) {
+        const name = this.shellName();
+        if (['csh', 'tcsh', 'bsd-csh'].includes(name)) {
+          input = `unalias cd\rcd "$SESSIONHUB_LAUNCH_CWD" && ( ${input} )`;
+        } else {
+          const cd = ['bash', 'zsh', 'fish'].includes(name) ? 'builtin cd' : 'command cd';
+          input = `${cd} "$SESSIONHUB_LAUNCH_CWD" || exit 1; ${input}`;
+        }
+      }
+      this.host.write(record.id, input + '\r');
       if (this.startingSiblings.delete(record.sessionId))
         this.store.setValue(siblingLaunchKey(record.sessionId), null);
       else if (trust || this.store.value(pendingTrustKey(record.sessionId)))

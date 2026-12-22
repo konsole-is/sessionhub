@@ -102,9 +102,12 @@ async function configInputs(root: string): Promise<Set<string>> {
       ? [resolve(root, process.env.GIT_CONFIG_GLOBAL)]
       : [join(home, '.gitconfig'), join(xdg, 'config')],
   );
-  const system =
-    process.env.GIT_CONFIG_SYSTEM ?? (await tryGit(root, ['var', 'GIT_CONFIG_SYSTEM']));
-  if (system) files.add(resolve(root, pathFromGit(system)));
+  if (!/^(1|true|yes|on)$/i.test(process.env.GIT_CONFIG_NOSYSTEM ?? '')) {
+    const system =
+      process.env.GIT_CONFIG_SYSTEM ?? (await tryGit(root, ['var', 'GIT_CONFIG_SYSTEM']));
+    if (!system) throw new Error('Cannot verify the system Git configuration path');
+    files.add(resolve(root, pathFromGit(system)));
+  }
   const entries = async (...args: string[]) => {
     const config = await git(root, ['config', '--includes', '--show-origin', '-z', ...args]);
     const fields = config.split('\0');

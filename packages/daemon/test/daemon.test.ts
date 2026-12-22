@@ -7406,26 +7406,42 @@ describe('daemon over its socket', () => {
       }
     });
 
-    it.skipIf(process.platform === 'win32')(
-      'returns to the approved sibling folder after a shell profile changes directory',
-      async () => {
-        await restartDaemon(undefined, { env: { ...daemonEnv(), SHELL: '/bin/bash' } });
-        const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
-        const cwd = join(linkedWorktree(), "owner's files");
-        mkdirSync(cwd);
-        writeFileSync(join(home, '.bashrc'), 'cd "$HOME/repo" && pwd -P > "$HOME/profile-dir"\n');
-        await setConfig({
-          agents: {
-            fake: { command: `pwd -P > "$HOME/agent-dir" && ${fakeAgentCommand}`, resume: null },
-          },
-        });
-        const sibling = await daemon.sessions.create({ cwd }, 'agent', { siblingOf: caller.id });
-        const [terminal] = daemon.sessions.terminals(sibling.id);
-        await waitFor(() => daemon.host.buffer(terminal!.id).includes('fake agent ready'));
-        expect(readFileSync(join(home, 'profile-dir'), 'utf8').trim()).toBe(repo);
-        expect(readFileSync(join(home, 'agent-dir'), 'utf8').trim()).toBe(sibling.cwd);
-      },
-    );
+    for (const name of ['bash', 'csh', 'tcsh']) {
+      const shell =
+        name === 'bash'
+          ? '/bin/bash'
+          : process.env.PATH?.split(delimiter)
+              .map((dir) => join(dir, name))
+              .find(existsSync);
+      it.skipIf(process.platform === 'win32' || !shell)(
+        `returns to the approved sibling folder after the ${name} profile changes directory`,
+        async () => {
+          await restartDaemon(undefined, { env: { ...daemonEnv(), SHELL: shell } });
+          const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+          const cwd = join(linkedWorktree(), "owner's files");
+          mkdirSync(cwd);
+          const profile = name === 'bash' ? '.bashrc' : '.cshrc';
+          const alias = name === 'bash' ? 'alias cd="exit 1"' : 'alias cd "exit 1"';
+          writeFileSync(
+            join(home, profile),
+            `cd "$HOME/repo" && /bin/pwd -P > "$HOME/profile-dir"\n${alias}\n`,
+          );
+          await setConfig({
+            agents: {
+              fake: {
+                command: `/bin/pwd -P > "$HOME/agent-dir" && ${fakeAgentCommand}`,
+                resume: null,
+              },
+            },
+          });
+          const sibling = await daemon.sessions.create({ cwd }, 'agent', { siblingOf: caller.id });
+          const [terminal] = daemon.sessions.terminals(sibling.id);
+          await waitFor(() => daemon.host.buffer(terminal!.id).includes('fake agent ready'));
+          expect(readFileSync(join(home, 'profile-dir'), 'utf8').trim()).toBe(repo);
+          expect(readFileSync(join(home, 'agent-dir'), 'utf8').trim()).toBe(sibling.cwd);
+        },
+      );
+    }
 
     it.runIf(process.platform === 'win32')(
       'loads the Git Bash profile and prompt hooks in the sibling checkout before launching',
