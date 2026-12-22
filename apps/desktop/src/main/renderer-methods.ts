@@ -81,6 +81,7 @@ export const RENDERER_METHODS: ReadonlySet<string> = new Set<MethodName>([
   'reviews.propose',
   'reviews.submit',
   'config.get',
+  'agents.models',
   'install.status',
   'install.run',
   'install.remove',

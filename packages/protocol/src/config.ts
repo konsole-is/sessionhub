@@ -15,6 +15,15 @@ const defaultExternalTerminal =
     ? 'open -a Terminal {dir}'
     : 'x-terminal-emulator --working-directory={dir}';
 
+/** A model name that the agent can take as one argument. */
+export const modelNameSchema = z
+  .string()
+  .max(200, 'the model must not be longer than 200 characters')
+  .regex(/^\P{Cc}*$/u, 'the model must not hold control characters')
+  .trim()
+  .min(1, 'the model must not be empty')
+  .refine((name) => !name.startsWith('-'), 'the model must not start with "-"');
+
 export const agentConfigSchema = z.object({
   /** The command typed into the shell to start the agent. */
   command: z.string().min(1),
@@ -31,6 +40,8 @@ export const agentConfigSchema = z.object({
    * of any other agent cannot start with a model.
    */
   model: z.string().optional(),
+  /** The model for new sessions that request none. Without it, the agent chooses. */
+  defaultModel: modelNameSchema.optional(),
 });
 
 /**

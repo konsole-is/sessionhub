@@ -5,6 +5,7 @@ import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { TextSetting } from './fields.tsx';
+import { DefaultModel } from './DefaultModel.tsx';
 import type { SectionProps } from './SettingsView.tsx';
 import styles from './Settings.module.css';
 
@@ -65,13 +66,20 @@ export function Providers({ config, save, errors }: SectionProps) {
               isDefault={agent === config.defaultAgent}
               open={
                 open.has(agent) ||
-                Boolean(field('command') ?? field('resume') ?? field('prompt') ?? field('model'))
+                Boolean(
+                  field('command') ??
+                  field('resume') ??
+                  field('prompt') ??
+                  field('model') ??
+                  field('defaultModel'),
+                )
               }
               errors={{
                 command: field('command'),
                 resume: field('resume'),
                 prompt: field('prompt'),
                 model: field('model'),
+                defaultModel: field('defaultModel'),
               }}
               onToggle={() => toggle(agent)}
               setAgent={(key, change) => setAgent(agent, key, change)}
@@ -118,7 +126,7 @@ function Provider({
   settings: AgentConfig;
   isDefault: boolean;
   open: boolean;
-  errors: { command?: string; resume?: string; prompt?: string; model?: string };
+  errors: Partial<Record<keyof AgentConfig, string>>;
   onToggle: () => void;
   setAgent: (
     key: string,
@@ -189,6 +197,18 @@ function Provider({
             )
           }
         />
+        {open && (agent === 'claude' || agent === 'codex') && (
+          <DefaultModel
+            agent={agent}
+            value={settings.defaultModel ?? ''}
+            error={errors.defaultModel}
+            onSave={(defaultModel) =>
+              setAgent('defaultModel', ({ defaultModel: _old, ...value }) =>
+                defaultModel.trim() ? { ...value, defaultModel } : value,
+              )
+            }
+          />
+        )}
         <TextSetting
           explicitSave
           label="Model arguments"

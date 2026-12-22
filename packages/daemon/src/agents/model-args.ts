@@ -1,23 +1,14 @@
 import type { AgentConfig } from '@sessionhub/protocol';
-import { DEFAULT_AGENTS, RpcError } from '@sessionhub/protocol';
-import { ANY_CONTROL_CHARACTER } from '../sessions/terminal-input.ts';
-
-/** The longest model name. */
-const MODEL_LIMIT = 200;
+import { DEFAULT_AGENTS, modelNameSchema, RpcError } from '@sessionhub/protocol';
 
 /**
  * The model name without the spaces around it. Throws for a name that is blank or too long,
  * that holds a control character, or that the agent can read as an option.
  */
 export function checkedModel(model: string): string {
-  if (model.length > MODEL_LIMIT)
-    throw new RpcError(`the model must not be longer than ${MODEL_LIMIT} characters`, 'invalid');
-  if (ANY_CONTROL_CHARACTER.test(model))
-    throw new RpcError('the model must not hold control characters', 'invalid');
-  const trimmed = model.trim();
-  if (!trimmed) throw new RpcError('the model must not be empty', 'invalid');
-  if (trimmed.startsWith('-')) throw new RpcError('the model must not start with "-"', 'invalid');
-  return trimmed;
+  const parsed = modelNameSchema.safeParse(model);
+  if (!parsed.success) throw new RpcError(parsed.error.issues[0]!.message, 'invalid');
+  return parsed.data;
 }
 
 /** Model arguments that hold `{model}`, or undefined for blank arguments or arguments without it. */

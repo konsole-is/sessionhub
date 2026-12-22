@@ -24,13 +24,13 @@ Only run built-in lookups outside project folders. Never send a chat prompt. Kee
 
 ## One change for #399
 
-- [ ] In `packages/protocol/src/config.test.ts` and `packages/daemon/test/daemon.test.ts`, test independent defaults, invalid values, child overrides and resume. Run the new tests and expect missing defaults.
-- [ ] In `packages/protocol/src/config.ts`, share the model name schema with `packages/daemon/src/agents/model-args.ts`. Use the optional `defaultModel` in `sessions/session-service.ts` only at creation. Run the tests again.
-- [ ] In `packages/daemon/src/agents/agent-models.test.ts`, drive fake CLIs through both protocols. Test paging, invalid responses and timeouts. Expect a missing implementation.
-- [ ] Use the shared schema to filter choices in `agent-models.ts`. Wire `agents.models` from `packages/protocol/src/methods.ts` to `packages/daemon/src/daemon.ts`. Accept only claude or codex and return an array of { value, label } strings. Run the tests again.
-- [ ] In `apps/desktop/src/renderer/features/settings`, test both dropdowns, clearing, missing choices, retry and custom entry. Expect no Default model control.
-- [ ] Allow the request in `apps/desktop/src/main/renderer-methods.ts`. Add `DefaultModel.tsx` to `Providers.tsx` and index the field in `tabs.ts`. Run the settings tests.
-- [ ] Exercise the saved default through a real daemon in `test/e2e/codex.e2e.test.ts`. Run coverage, checks, build and end-to-end tests. Review the diff before opening one PR.
+- [x] In `packages/protocol/src/config.test.ts` and `packages/daemon/test/daemon.test.ts`, test independent defaults, invalid values, child overrides and resume. Run the new tests and expect missing defaults.
+- [x] In `packages/protocol/src/config.ts`, share the model name schema with `packages/daemon/src/agents/model-args.ts`. Use the optional `defaultModel` in `sessions/session-service.ts` only at creation. Run the tests again.
+- [x] In `packages/daemon/src/agents/agent-models.test.ts`, drive fake CLIs through both protocols. Test paging, invalid responses and timeouts. Expect a missing implementation.
+- [x] Use the shared schema to filter choices in `agent-models.ts`. Wire `agents.models` from `packages/protocol/src/methods.ts` to `packages/daemon/src/daemon.ts`. Accept only claude or codex and return an array of { value, label } strings. Run the tests again.
+- [x] In `apps/desktop/src/renderer/features/settings`, test both dropdowns, clearing, missing choices, retry and custom entry. Expect no Default model control.
+- [x] Allow the request in `apps/desktop/src/main/renderer-methods.ts`. Add `DefaultModel.tsx` to `Providers.tsx` and index the field in `tabs.ts`. Run the settings tests.
+- [x] Exercise the saved default through a real daemon in `test/e2e/codex.e2e.test.ts`. Run coverage, checks, build and end-to-end tests. Review the diff before opening one PR.
 
 ## Conventions
 

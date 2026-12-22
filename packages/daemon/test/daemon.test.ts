@@ -2631,9 +2631,29 @@ describe('daemon over its socket', () => {
       expect(output).toContain('Hello there."]');
     });
 
+    it.each(['sonnet', undefined])(
+      'keeps the original choice %s on reopen after the default changes',
+      async (defaultModel) => {
+        const { fake } = fakeWithModel(`${fakeAgentCommand} --resume {id}`);
+        await setConfig({ agents: { fake: { ...fake, defaultModel } } });
+        const session = await client.request('sessions.create', { cwd: repo });
+        expect(session.model).toBe(defaultModel ?? null);
+        const args = defaultModel ? ['--model', defaultModel] : [];
+        expect(await agentArgs(session.id)).toContain(`args: ${JSON.stringify(args)}`);
+        await client.request('sessions.stop', { sessionId: session.id });
+        daemon.store.updateSession(session.id, { agentSessionId: 'abc' });
+        await setConfig({ agents: { fake: { ...fake, defaultModel: 'opus' } } });
+        await client.request('sessions.reopen', { sessionId: session.id });
+        expect(await agentArgs(session.id)).toContain(
+          `args: ${JSON.stringify(['--resume', 'abc', ...args])}`,
+        );
+      },
+    );
+
     it('starts the child of spawn_session with the model that the parent chose', async () => {
-      await setConfig({ agents: fakeWithModel() });
+      await setConfig({ agents: { fake: { ...fakeWithModel().fake, defaultModel: 'opus' } } });
       const parent = await client.request('sessions.create', { cwd: repo });
+      expect(parent.model).toBe('opus');
       const { text } = await client.request('mcp.call', {
         caller: { sessionEnv: parent.id, parentPid: 0 },
         tool: 'spawn_session',

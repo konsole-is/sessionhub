@@ -17,7 +17,7 @@ export interface Session {
   title: string;
   cwd: string;
   agent: string;
-  /** The model that the session started with, or null for the default of the agent. An older daemon leaves it out. */
+  /** The model passed at launch, or null when the agent chose. An older daemon leaves it out. */
   model?: string | null;
   state: SessionState;
   /** True for a session that started in a terminal outside sessionhub. */

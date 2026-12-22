@@ -96,6 +96,8 @@ export const settingsTabs: readonly SettingsTab[] = [
           'command',
           'resume',
           'prompt arguments',
+          'default model',
+          'model arguments',
         ],
       },
       {

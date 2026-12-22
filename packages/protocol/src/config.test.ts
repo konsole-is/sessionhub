@@ -2,6 +2,27 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_CI_INSTRUCTIONS, DEFAULT_CI_RULE } from './agent-instructions.ts';
 import { configSchema } from './config.ts';
 
+describe('agent default models', () => {
+  it('keeps separate model choices and leaves the arguments alone', () => {
+    const { agents } = configSchema.parse({
+      agents: {
+        claude: { command: 'claude', defaultModel: ' sonnet ', model: '-m {model}' },
+        codex: { command: 'codex', defaultModel: 'custom/id' },
+      },
+    });
+    expect(agents.claude).toMatchObject({ defaultModel: 'sonnet', model: '-m {model}' });
+    expect(agents.codex?.defaultModel).toBe('custom/id');
+    expect(configSchema.parse({}).agents.claude?.defaultModel).toBeUndefined();
+  });
+
+  it('refuses invalid model names before saving', () => {
+    for (const defaultModel of [' ', ' --settings', 'x\ny', 'x'.repeat(201)]) {
+      const agents = { claude: { command: 'claude', defaultModel } };
+      expect(configSchema.safeParse({ agents }).success).toBe(false);
+    }
+  });
+});
+
 describe('configSchema session loading animations', () => {
   it('enables animations for existing files and preserves an explicit opt-out', () => {
     expect(configSchema.parse({}).sessionLoadingAnimations).toBe(true);

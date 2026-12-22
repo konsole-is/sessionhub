@@ -380,7 +380,8 @@ export class SessionService {
     const agent = params.agent ?? this.config().defaultAgent;
     const agentConfig = this.agentConfig(agent);
     if (!agentConfig) throw new RpcError(`no agent named ${agent} in the configuration`, 'invalid');
-    const model = params.model === undefined ? null : checkedModel(params.model);
+    const model =
+      params.model === undefined ? (agentConfig.defaultModel ?? null) : checkedModel(params.model);
     const template = modelTemplate(agent, agentConfig);
     if (model !== null) {
       if (template === undefined)

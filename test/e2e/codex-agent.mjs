@@ -32,6 +32,8 @@ function hook(event) {
 }
 
 const lines = createInterface({ input: process.stdin });
+const modelIndex = process.argv.indexOf('--model');
+if (modelIndex !== -1) console.log('Model received:', process.argv[modelIndex + 1]);
 hook('SessionStart');
 hook('UserPromptSubmit');
 lines.on('line', (line) => {
