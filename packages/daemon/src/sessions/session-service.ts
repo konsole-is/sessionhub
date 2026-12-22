@@ -1,5 +1,5 @@
 import { hookEnv } from '../worktrees/hooks.ts';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { existsSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -57,7 +57,12 @@ import { ANY_CONTROL_CHARACTER, SUBMIT, toInputText } from './terminal-input.ts'
 import { DraftTracker } from './draft-tracker.ts';
 import { takesInput } from '../review/takes-input.ts';
 import type { AgentInbox } from '../agents/agent-inbox.ts';
-import { hostedMcpArgs } from '../agents/mcp-launch.ts';
+import {
+  prepareMcpLaunch,
+  removeOldMcpLaunches,
+  type HostedLaunch,
+  type McpLaunch,
+} from '../agents/mcp-launch.ts';
 import { codexLaunchArgs } from '../agents/codex-launch.ts';
 import { labelled, messageRule, type MessageLabel } from '../agents/message-label.ts';
 import {
@@ -254,7 +259,7 @@ export class SessionService {
   private readonly shellStateDir: string;
   private readonly cliCommand: CliCommand;
   private readonly mcpUrl: (() => string | undefined) | undefined;
-  private readonly mcpCallers = new Map<string, TerminalRecord>();
+  private readonly mcpCallers = new Map<string, { record: TerminalRecord; launch: McpLaunch }>();
   private processRead: { at: number; rows: Promise<ProcessRow[]> } | null = null;
   private loggedUnreadableProcesses = false;
   private readonly queues = new Map<string, Promise<unknown>>();
@@ -1120,6 +1125,7 @@ export class SessionService {
   beginStop(): void {
     this.stopping = true;
     this.stopSignal.abort();
+    for (const { launch } of this.mcpCallers.values()) launch.remove();
     this.mcpCallers.clear();
   }
 
@@ -1251,11 +1257,12 @@ export class SessionService {
 
   /** A credential expires when its terminal or session ends, even if the session reopens. */
   async mcpSession(token: string): Promise<string | null> {
-    const record = this.mcpCallers.get(token);
-    if (!record) return null;
+    const caller = this.mcpCallers.get(token);
+    if (!caller) return null;
+    const { record, launch } = caller;
     await this.refreshAgents();
     const id = record.sessionId;
-    if (this.mcpCallers.get(token) !== record || this.stopping || this.archiving.has(id))
+    if (this.mcpCallers.get(token) !== caller || this.stopping || this.archiving.has(id))
       return null;
     const session = this.store.getSession(id);
     if (
@@ -1264,10 +1271,22 @@ export class SessionService {
       session.state === 'ended' ||
       session.state === 'archived' ||
       this.agentTerminal(id)?.id !== record.id ||
-      this.host.runsJob(record.id) !== true
-    )
+      !this.host.isAlive(record.id) ||
+      !launch.matches(this.host.foregroundGroup(record.id))
+    ) {
+      launch.remove();
+      this.mcpCallers.delete(token);
       return null;
+    }
     return id;
+  }
+
+  revokeMcp(sessionId: string): void {
+    for (const [token, { record, launch }] of this.mcpCallers)
+      if (record.sessionId === sessionId) {
+        launch.remove();
+        this.mcpCallers.delete(token);
+      }
   }
 
   /** How the agent in the terminal of the session was started, or undefined without one. */
@@ -1767,6 +1786,7 @@ export class SessionService {
    * A completed session keeps its report until the owner starts another turn.
    */
   recoverAfterStart(): Map<string, string> {
+    removeOldMcpLaunches(this.shellStateDir);
     const interrupted = new Map<string, string>();
     for (const session of this.store.listSessions()) {
       if (session.outside || session.state === 'ended' || session.state === 'archived') {
@@ -2048,7 +2068,7 @@ export class SessionService {
       : [];
     const url = isolated ? undefined : this.mcpUrl?.();
     const hosted = url
-      ? hostedMcpArgs({
+      ? {
           command,
           shell,
           env: this.env,
@@ -2058,18 +2078,18 @@ export class SessionService {
           model,
           prompt,
           instructions,
-        })
-      : [];
+        }
+      : undefined;
     const words = (args: string[]) => args.map((word) => ` ${shellQuote(word)}`).join('');
     const assembled = addAgentArguments(
       command,
-      words(hosted) + model + instructions + words(untrusted) + prompt,
+      model + instructions + words(untrusted) + prompt,
       shell,
     );
     const flags = codexLaunchArgs(assembled, shell);
     return {
       command: addAgentArguments(assembled, words(flags), shell),
-      hosted: hosted.length > 0,
+      hosted,
     };
   }
 
@@ -2177,7 +2197,7 @@ export class SessionService {
 
   private async startAgentTerminal(
     session: SessionRecord,
-    { command, hosted }: { command: string; hosted: boolean },
+    { command, hosted }: { command: string; hosted: HostedLaunch | undefined },
     extraEnv: Record<string, string> = {},
   ): Promise<void> {
     const record: TerminalRecord = {
@@ -2196,7 +2216,6 @@ export class SessionService {
     });
     const history = terminalHistoryOf(command);
     if (history) this.histories.set(record.id, history);
-    const token = hosted ? randomBytes(32).toString('base64url') : undefined;
     this.host.spawn({
       id: record.id,
       ...shell,
@@ -2204,10 +2223,8 @@ export class SessionService {
       env: {
         ...this.terminalEnv(session.id),
         ...extraEnv,
-        ...(token && { SESSIONHUB_MCP_TOKEN: token }),
       },
     });
-    if (token) this.mcpCallers.set(token, record);
     // Typing the command into the user's own shell applies the shell profile,
     // direnv and shell functions that choose the agent's configuration.
     await this.host.waitForOutput(record.id, 3000);
@@ -2218,7 +2235,12 @@ export class SessionService {
       command = basename(shell.shell) === 'fish' ? foreground : `( eval ${shellQuote(command)} )`;
     }
     // The normal stop or archive closes the shell.
-    if (this.mayLaunch(session.id)) this.host.write(record.id, command + '\r');
+    if (this.mayLaunch(session.id) && this.host.isAlive(record.id)) {
+      const launch =
+        hosted && prepareMcpLaunch(hosted, command, this.shellStateDir, record.id, shell.stateFile);
+      if (launch) this.mcpCallers.set(launch.token, { record, launch });
+      this.host.write(record.id, (launch?.command ?? command) + '\r');
+    }
     terminalsChanged(this.notifier, this.store, session.id);
     // A running agent takes replies to review threads, which changes their firstReply.
     changesChanged(this.notifier, this.store, session.id);
@@ -2234,8 +2256,11 @@ export class SessionService {
   }
 
   private onTerminalExit(terminalId: string): void {
-    for (const [token, record] of this.mcpCallers)
-      if (record.id === terminalId) this.mcpCallers.delete(token);
+    for (const [token, { record, launch }] of this.mcpCallers)
+      if (record.id === terminalId) {
+        launch.remove();
+        this.mcpCallers.delete(token);
+      }
     this.histories.delete(terminalId);
     this.launches.delete(terminalId);
     this.continuations.delete(terminalId);

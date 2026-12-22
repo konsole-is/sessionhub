@@ -1,10 +1,14 @@
+import { randomBytes } from 'node:crypto';
+import { readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { claudeCommand, codexCommand, fillTemplate } from '@sessionhub/protocol';
-import type { CliCommand } from '@sessionhub/protocol/node';
+import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
 import { literalFolder } from '../config.ts';
 import { readRegularFile } from '../fs/regular-file.ts';
 import { claudeJsonFile, sessionhubMcpServer } from '../install/claude-install.ts';
 import { hasHostedCodex } from '../install/codex-install.ts';
+import { makePrivateDir } from '../private-dir.ts';
 
 /** Use only the registered CLI. A custom MCP server belongs to the owner. */
 function hasClaude(dir: string, cli: CliCommand): boolean {
@@ -16,21 +20,7 @@ function hasClaude(dir: string, cli: CliCommand): boolean {
   return isDeepStrictEqual({ type: 'stdio', env: {}, ...server }, { env: {}, ...expected });
 }
 
-function mayProxyLoopback(env: NodeJS.ProcessEnv): boolean {
-  const hasProxy = ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY'].some(
-    (name) => env[name] || env[name.toLowerCase()],
-  );
-  if (!hasProxy) return false;
-  const exclusions = [env.no_proxy, env.NO_PROXY].filter((value) => value !== undefined);
-  return (
-    !exclusions.length ||
-    exclusions.some(
-      (value) => !value.split(',').some((item) => ['*', '127.0.0.1'].includes(item.trim())),
-    )
-  );
-}
-
-interface Launch {
+export interface HostedLaunch {
   command: string;
   shell: string;
   env: NodeJS.ProcessEnv;
@@ -42,8 +32,18 @@ interface Launch {
   instructions: string;
 }
 
-/** Empty for custom launchers, remote agents and profiles without a matching install. */
-export function hostedMcpArgs({
+interface Connection {
+  args: string[];
+  program: string;
+  profile: string;
+  profileVariable: string;
+  assignment: string;
+  argumentsAt: number;
+  config: string;
+}
+
+/** Undefined for custom launchers, remote agents and profiles without a matching install. */
+function hostedMcpLaunch({
   command,
   shell,
   env,
@@ -53,54 +53,162 @@ export function hostedMcpArgs({
   model,
   prompt,
   instructions,
-}: Launch): string[] {
-  if (mayProxyLoopback(env)) return [];
-  if (model && model !== ' --model "$SESSIONHUB_MODEL"') return [];
-  if (prompt && prompt !== ' "$SESSIONHUB_PROMPT"' && prompt !== ' -- "$SESSIONHUB_PROMPT"')
-    return [];
-  if (/[;&|<>$`!*?()\n]/.test(command)) return [];
+}: HostedLaunch): Connection | undefined {
+  if (!['sh', 'bash', 'dash', 'zsh'].includes(shell)) return;
+  if (model && model !== ' --model "$SESSIONHUB_MODEL"') return;
+  if (prompt && prompt !== ' "$SESSIONHUB_PROMPT"' && prompt !== ' -- "$SESSIONHUB_PROMPT"') return;
+  if (/[;&|<>$`!*?()\n]/.test(command)) return;
   const codex = codexCommand(command, shell);
   // Claude takes every word following --mcp-config up to the next option.
-  if (!codex.matches && !instructions) return [];
+  if (!codex.matches && !instructions) return;
   const agent = codex.matches ? codex : claudeCommand(command, shell);
-  if (!agent.matches || agent.home === null || agent.argumentsAt === undefined) return [];
+  if (!agent.matches || agent.home === null || agent.argumentsAt === undefined) return;
   if (
     !agent.program ||
     (!/^(codex|claude)(\.exe)?$/.test(agent.program) && !literalFolder(agent.program))
   )
-    return [];
+    return;
   const prefix = fillTemplate(command.slice(0, agent.argumentsAt), {});
   if (prefix[0] === 'env') prefix.shift();
-  if (prefix[0]?.startsWith(codex.matches ? 'CODEX_HOME=' : 'CLAUDE_CONFIG_DIR=')) prefix.shift();
-  if (prefix.length !== 1 || prefix[0] !== agent.program) return [];
+  const profileVariable = codex.matches ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR';
+  if (prefix[0]?.startsWith(profileVariable + '=')) prefix.shift();
+  if (prefix.length !== 1 || prefix[0] !== agent.program) return;
   const profile = codex.matches ? configDir || env.CODEX_HOME : env.CLAUDE_CONFIG_DIR;
   // Only an interactive launch or resume can use a credential for this terminal.
   const args = command.slice(agent.argumentsAt).trim();
   if (args && !(codex.matches ? /^(?:resume [\w-]+|--no-daemon)$/ : /^--resume [\w-]+$/).test(args))
-    return [];
+    return;
   const dir = literalFolder(
     agent.home ?? (profile || (codex.matches ? '~/.codex' : '~/.claude')),
     env.HOME,
   );
-  if (!dir) return [];
+  if (!dir) return;
+  const launch = {
+    program: agent.program,
+    profile: dir,
+    profileVariable,
+    assignment: agent.home ? profileVariable + '=' + shellQuote(dir) + ' ' : '',
+    argumentsAt: agent.argumentsAt,
+    config: codex.matches ? join(dir, 'config.toml') : claudeJsonFile(dir),
+  };
   try {
     if (codex.matches) {
-      if (!hasHostedCodex(dir, cli)) return [];
-      return [
-        '-c',
-        'mcp_servers.sessionhub.enabled=false',
-        '-c',
-        `mcp_servers.sessionhub_hosted={enabled=true,url="${url}",bearer_token_env_var="SESSIONHUB_MCP_TOKEN",tool_timeout_sec=120}`,
-      ];
+      if (!hasHostedCodex(dir, cli)) return;
+      return {
+        ...launch,
+        args: [
+          '-c',
+          'mcp_servers.sessionhub.enabled=false',
+          '-c',
+          `mcp_servers.sessionhub_hosted={enabled=true,url="${url}",bearer_token_env_var="SESSIONHUB_MCP_TOKEN",tool_timeout_sec=120}`,
+        ],
+      };
     }
-    if (!hasClaude(dir, cli)) return [];
+    if (!hasClaude(dir, cli)) return;
     const sessionhub = {
       type: 'http',
       url,
       headers: { Authorization: 'Bearer ${SESSIONHUB_MCP_TOKEN}' },
     };
-    return ['--mcp-config', JSON.stringify({ mcpServers: { sessionhub } })];
+    return { ...launch, args: ['--mcp-config', JSON.stringify({ mcpServers: { sessionhub } })] };
   } catch {
-    return [];
+    return;
   }
 }
+
+const inShell = (path: string) => shellQuote(path.replaceAll('\\', '/'));
+
+function launcher(launch: Connection, token: string, state: string | undefined) {
+  const { profileVariable, profile, args } = launch;
+  const defaultDir = profileVariable === 'CODEX_HOME' ? '.codex' : '.claude';
+  const directory = '"${' + profileVariable + '-$HOME/' + defaultDir + '}"';
+  const effective = state ? `"$(/usr/bin/cygpath -am ${directory})"` : directory;
+  const mark = state ? `printf mcp >| ${inShell(state)}` : 'printf %s "$$" > "$0.pid"';
+  // This child sees the exported profile and proxies after the interactive shell's startup.
+  // On Unix exec keeps its PID as the process group. Git Bash resets its marker at the prompt.
+  return `set +x +v +u +e -C
+unset SESSIONHUB_MCP_TOKEN
+program=$1
+shift
+bypasses_proxy() {
+  [ -z "$http_proxy$HTTP_PROXY$https_proxy$HTTPS_PROXY$all_proxy$ALL_PROXY" ] && return 0
+  for list in "\${no_proxy-\${NO_PROXY-}}" "\${NO_PROXY-\${no_proxy-}}"; do
+    case ",$list," in *,127.0.0.1,*|*,\\*,*) ;; *) return 1 ;; esac
+  done
+}
+{
+  if [ ${effective} = ${inShell(profile)} ] && bypasses_proxy &&
+    [ -f ${inShell(launch.config)} ] && [ ! ${inShell(launch.config)} -nt "$0" ] &&
+    /bin/rm -f -- "$0" && ${mark}; then
+    export SESSIONHUB_MCP_TOKEN=${token}
+    exec "$program" ${args.map(shellQuote).join(' ')} "$@"
+  fi
+  /bin/rm -f -- "$0"
+  exec "$program" "$@"
+}
+`;
+}
+
+function remove(file: string) {
+  try {
+    rmSync(file, { force: true });
+  } catch {
+    // A daemon restart retries files that a busy shell still has open.
+  }
+}
+
+export function removeOldMcpLaunches(dir: string): void {
+  let files;
+  try {
+    files = readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const file of files) if (/^[\da-f-]{36}\.mcp(?:\.pid)?$/.test(file)) remove(join(dir, file));
+}
+
+/** Use the original command on failure. Remove the launch file when the terminal closes. */
+export function prepareMcpLaunch(
+  options: HostedLaunch,
+  command: string,
+  dir: string,
+  terminalId: string,
+  state: string | undefined,
+) {
+  const launch = hostedMcpLaunch(options);
+  if (!launch) return;
+  const file = join(dir, terminalId + '.mcp');
+  const token = randomBytes(32).toString('base64url');
+  try {
+    makePrivateDir(dir);
+    writeFileSync(file, launcher(launch, token, state), { mode: 0o600, flag: 'wx' });
+  } catch {
+    remove(file);
+    return;
+  }
+  const path = inShell(file);
+  const program = `"$(command -v ${shellQuote(launch.program)})"`;
+  const external = `case ${program} in /*|?:/*) true ;; *) false ;; esac`;
+  const run = `${launch.assignment}/bin/sh ${path} ${program}${command.slice(launch.argumentsAt)}`;
+  const cleanup = `(code=$?; /bin/rm -f -- ${path} ${path}.pid; exit "$code")`;
+  const fallback = `/bin/rm -f -- ${path}; ${command}`;
+  const expiry = setTimeout(() => remove(file), 30_000).unref();
+  return {
+    command: `if [ -r ${path} ] && ${external}; then ${run}; ${cleanup}; else ${fallback}; fi`,
+    token,
+    remove() {
+      clearTimeout(expiry);
+      remove(file);
+      remove(file + '.pid');
+    },
+    matches(group: number | null) {
+      clearTimeout(expiry);
+      if (state) return readRegularFile(state, 4)?.bytes.toString() === 'mcp';
+      return (
+        group !== null && String(group) === readRegularFile(file + '.pid', 16)?.bytes.toString()
+      );
+    },
+  };
+}
+
+export type McpLaunch = NonNullable<ReturnType<typeof prepareMcpLaunch>>;

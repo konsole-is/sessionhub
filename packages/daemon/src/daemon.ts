@@ -691,6 +691,7 @@ export class Daemon {
         this.handledHooks.delete(this.handledHooks.values().next().value!);
     }
     const session = this.claude.handle(event, spooled, recovering);
+    if (session?.state === 'ended') this.sessions.revokeMcp(session.id);
     if (session && spooled && event.event === 'SessionStart') {
       const shell = this.sessions.agentShellPid(session.id);
       if (recovering || shell === null || !event.ancestors.includes(shell)) return session;

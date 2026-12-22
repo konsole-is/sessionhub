@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -60,7 +68,16 @@ beforeEach(async () => {
   const agents = Object.fromEntries(
     ['codex', 'claude'].map((name) => {
       const file = join(home, name);
-      writeFileSync(file, '#!/bin/sh\nexec ' + fakeAgentCommand + ' "$@"\n', { mode: 0o755 });
+      writeFileSync(
+        file,
+        [
+          '#!/bin/sh',
+          'umask 077',
+          'printf \'%s\' "$SESSIONHUB_MCP_TOKEN" > "$SESSIONHUB_SESSION.token"',
+          'exec ' + fakeAgentCommand + ' "$@"',
+        ].join('\n') + '\n',
+        { mode: 0o755 },
+      );
       const command = shellQuote(slashed(file));
       return [
         name,
@@ -68,7 +85,14 @@ beforeEach(async () => {
       ];
     }),
   );
-  writeFileSync(paths.config, JSON.stringify({ agents, hosts: { github: { enabled: false } } }));
+  writeFileSync(
+    paths.config,
+    JSON.stringify({
+      agents,
+      worktrees: { startSessionsInWorktree: false },
+      hosts: { github: { enabled: false } },
+    }),
+  );
   await start();
 });
 
@@ -86,7 +110,8 @@ async function launched(id: string) {
   await waitFor(() => envs.has(daemon.sessions.agentTerminal(id)?.id ?? ''));
   const terminal = daemon.sessions.agentTerminal(id)!;
   const args = await waitForAgentArgs(() => daemon.host.buffer(terminal.id));
-  const token = envs.get(terminal.id)!.SESSIONHUB_MCP_TOKEN;
+  const file = join(home, id + '.token');
+  const token = existsSync(file) ? readFileSync(file, 'utf8') || undefined : undefined;
   return { args, token, terminal };
 }
 
@@ -317,3 +342,160 @@ it('does not expose socket methods to a valid MCP credential', async () => {
   });
   expect(await response.json()).toMatchObject({ error: { code: -32601 } });
 });
+
+it('does not restore a credential when SessionStart brings an ended session back', async () => {
+  const { url, authorization, sessionId } = await hosted('claude');
+  const hook = (event: string, session_id: string, reason?: string) =>
+    rpc.request('hooks.event', {
+      agent: 'claude',
+      event,
+      payload: { session_id, reason },
+      sessionEnv: sessionId,
+      configDir: null,
+      ancestors: [process.pid, daemon.sessions.agentShellPid(sessionId)!],
+      ancestorNames: ['claude', 'sh'],
+      at: Date.now(),
+    });
+  await hook('SessionStart', 'first');
+  await hook('SessionEnd', 'first', 'clear');
+  expect(await post(url, { authorization })).toBe(200);
+  await hook('SessionEnd', 'first', 'prompt_input_exit');
+  expect(daemon.sessions.get(sessionId).state).toBe('ended');
+  await hook('SessionStart', 'second');
+  expect(daemon.sessions.get(sessionId)).toMatchObject({ state: 'idle', agentSessionId: 'second' });
+  expect(await post(url, { authorization })).toBe(401);
+});
+
+it('refuses the old bearer in a later job even without an intervening hook or request', async () => {
+  const { url, authorization, sessionId } = await hosted('codex');
+  const terminal = daemon.sessions.agentTerminal(sessionId)!;
+  daemon.host.write(terminal.id, 'quit\r');
+  await vi.waitFor(
+    async () => {
+      await daemon.sessions.refreshAgents();
+      expect(daemon.sessions.agentRunning(sessionId)).toBe(false);
+    },
+    { timeout: 5000 },
+  );
+  daemon.host.write(terminal.id, shellQuote(slashed(join(home, 'codex'))) + '\r');
+  await waitFor(() => daemon.host.buffer(terminal.id).split('fake agent ready').length === 3);
+  expect(await post(url, { authorization })).toBe(401);
+  expect(readFileSync(join(home, sessionId + '.token'), 'utf8')).toBe('');
+});
+
+it('keeps bearer credentials out of the parent shell', async () => {
+  const { sessionId } = await hosted('codex');
+  const terminal = daemon.sessions.agentTerminal(sessionId)!;
+  expect(envs.get(terminal.id)?.SESSIONHUB_MCP_TOKEN).toBeUndefined();
+});
+
+async function withProfile(profile: string) {
+  rpc.close();
+  await daemon.stop();
+  writeFileSync(
+    join(home, '.bashrc'),
+    profile.replace('CONFIG_FILE', shellQuote(slashed(join(codexDir(), 'config.toml')))) + '\n',
+  );
+  await start({
+    SHELL: '/bin/bash',
+    ...(process.platform !== 'win32' && { PATH: home + ':' + process.env.PATH }),
+  });
+}
+
+it.each([
+  ['codex', 'export CODEX_HOME="$HOME/without-mcp"'],
+  ['claude', 'export CLAUDE_CONFIG_DIR="$HOME/other"'],
+  ['codex', 'export http_proxy=http://sensitive.example'],
+  ['codex', 'rm -- CONFIG_FILE'],
+  ['claude', 'export HTTPS_PROXY=http://sensitive.example'],
+])('respects %s shell startup with %s', async (agent, profile) => {
+  await withProfile(profile);
+  const session = await rpc.request('sessions.create', { agent, cwd: home, prompt: 'Build this.' });
+  const { token, args, terminal } = await launched(session.id);
+  expect(token).toBeUndefined();
+  expect(args).not.toContain('--mcp-config');
+  expect(args).not.toContain('-c');
+  expect(args.join(' ')).toContain('Build this.');
+  expect(daemon.host.buffer(terminal.id)).not.toContain('sensitive.example');
+});
+
+it.runIf(process.platform !== 'win32').each([
+  ['function', 'codex() { CODEX_HOME="$HOME/other" "$HOME/codex" --custom "$@"; }'],
+  ['alias', `alias codex='CODEX_HOME="$HOME/other" "$HOME/codex" --custom'`],
+])('preserves a shell %s that chooses another Codex home', async (_name, profile) => {
+  await withProfile(profile);
+  const config = await rpc.request('config.get', {});
+  await rpc.request('config.set', {
+    config: { ...config, agents: { codex: { command: 'codex', resume: null } } },
+  });
+  const session = await rpc.request('sessions.create', { agent: 'codex', cwd: home });
+  const { token, args } = await launched(session.id);
+  expect(args).toContain('--custom');
+  expect(args).not.toContain('-c');
+  expect(token).toBeUndefined();
+});
+
+it.runIf(process.platform !== 'win32')(
+  'uses the shell PATH for plain commands without leaving credentials in the runtime folder',
+  async () => {
+    await withProfile('export PATH="$HOME:$PATH"');
+    const config = await rpc.request('config.get', {});
+    await rpc.request('config.set', {
+      config: { ...config, agents: { codex: { command: 'codex', resume: null } } },
+    });
+    await hosted('codex');
+    expect(
+      readdirSync(paths.runtimeDir, { recursive: true }).filter((file) =>
+        file.toString().endsWith('.mcp'),
+      ),
+    ).toEqual([]);
+  },
+);
+
+it('cleans abandoned launch files on restart without removing unrelated files', async () => {
+  rpc.close();
+  await daemon.stop();
+  const dir = join(paths.runtimeDir, 'shells');
+  mkdirSync(dir, { recursive: true });
+  const old = join(dir, '8433325e-2b12-4876-b840-f87df9f9e85a.mcp');
+  const unrelated = join(dir, 'custom.mcp');
+  writeFileSync(old, 'stale');
+  writeFileSync(unrelated, 'keep');
+  await start();
+  expect(existsSync(old)).toBe(false);
+  expect(readFileSync(unrelated, 'utf8')).toBe('keep');
+});
+
+it.runIf(process.platform !== 'win32')(
+  'drops a failed launch file when the agent command exits before connecting',
+  async () => {
+    writeFileSync(join(home, 'codex'), '#!/bin/sh\necho launch-failed\nexit 1\n');
+    const session = await rpc.request('sessions.create', { agent: 'codex', cwd: home });
+    const terminal = daemon.sessions.agentTerminal(session.id)!;
+    await waitFor(() => daemon.host.buffer(terminal.id).includes('launch-failed'));
+    await vi.waitFor(() =>
+      expect(existsSync(join(paths.runtimeDir, 'shells', terminal.id + '.mcp'))).toBe(false),
+    );
+  },
+);
+
+it.runIf(process.platform !== 'win32')(
+  'does not trust a reused process group after a foreground exit',
+  async () => {
+    const { url, authorization, sessionId } = await hosted('codex');
+    const terminal = daemon.sessions.agentTerminal(sessionId)!;
+    const group = daemon.host.foregroundGroup(terminal.id);
+    daemon.host.write(terminal.id, 'quit\r');
+    await vi.waitFor(
+      async () => {
+        await daemon.sessions.refreshAgents();
+        expect(daemon.sessions.agentRunning(sessionId)).toBe(false);
+      },
+      { timeout: 5000 },
+    );
+    daemon.host.write(terminal.id, 'echo foreground-$((2+2)); sleep 30\r');
+    await waitFor(() => daemon.host.buffer(terminal.id).includes('foreground-4'));
+    vi.spyOn(daemon.host, 'foregroundGroup').mockReturnValue(group);
+    expect(await post(url, { authorization })).toBe(401);
+  },
+);

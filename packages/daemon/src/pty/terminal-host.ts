@@ -191,8 +191,15 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
       const state = readShellState(stateFile);
       return state === null ? null : state === 'busy';
     }
-    const group = this.readGroups ? this.groups.get(id) : foregroundGroupFromProc(pid);
-    return group === undefined || group === null ? null : group !== pid;
+    const group = this.foregroundGroup(id);
+    return group === null ? null : group !== pid;
+  }
+
+  /** Null for unreadable groups. Await refreshForeground first on macOS. */
+  foregroundGroup(id: string): number | null {
+    const pid = this.pid(id);
+    if (!pid || this.running.get(id)?.stateFile) return null;
+    return this.readGroups ? (this.groups.get(id) ?? null) : foregroundGroupFromProc(pid);
   }
 
   /** Resolves once runsJob answers from a read that started after this call. */
