@@ -423,15 +423,7 @@ export class SessionService {
       }
     }
     const id = randomUUID();
-    if (key) this.pendingStarts.set(key, this.startingCount(key) + 1);
-    let placeHeld = key !== null;
-    const releasePlace = () => {
-      if (!placeHeld || !key) return;
-      placeHeld = false;
-      const count = this.startingCount(key) - 1;
-      if (count > 0) this.pendingStarts.set(key, count);
-      else this.pendingStarts.delete(key);
-    };
+    const releasePlace = this.reserveStart(key);
     let firstSnapshot: Promise<void> | undefined;
     const placing = (async () => {
       const repo = await this.repositoryOf(folder);
@@ -593,6 +585,18 @@ export class SessionService {
 
   private startingCount(key: string): number {
     return this.pendingStarts.get(key) ?? 0;
+  }
+
+  private reserveStart(key: string | null): () => void {
+    if (key) this.pendingStarts.set(key, this.startingCount(key) + 1);
+    let placeHeld = key !== null;
+    return () => {
+      if (!placeHeld || !key) return;
+      placeHeld = false;
+      const count = this.startingCount(key) - 1;
+      if (count > 0) this.pendingStarts.set(key, count);
+      else this.pendingStarts.delete(key);
+    };
   }
 
   hasIndependentSlot(origin: string): boolean {
@@ -1093,23 +1097,29 @@ export class SessionService {
           `the session started with the model ${model}, but the configuration of the agent ${session.agent} has no "model" arguments now, such as "--model {model}"`,
           'invalid',
         );
-      if (agentTerminal) {
-        // The shell of an agent that exited stays open.
-        this.host.kill(agentTerminal.id);
-        await this.host.waitForExit(agentTerminal.id, TERMINAL_EXIT_MS);
-      }
       const current = this.get(sessionId);
-      if (current.state === 'ended' && current.independentOrigin)
-        this.checkIndependentStart(current.independentOrigin);
-      if (agentTerminal) this.store.deleteTerminal(agentTerminal.id);
-      this.store.updateSession(sessionId, {
-        outside: false,
-        usesCodex: codex,
-        hooksSeen: false,
-        ...(!agentConfig?.resume ? { agentSessionId: null, transcriptPath: null } : {}),
-        ...(session.needsReopen ? {} : { state: 'starting' as const }),
-        endedAt: null,
-      });
+      const origin = current.state === 'ended' && current.independentOrigin;
+      const releasePlace = origin ? this.reserveStart(this.checkIndependentStart(origin)) : null;
+      try {
+        if (agentTerminal) {
+          // The shell of an agent that exited stays open.
+          this.host.kill(agentTerminal.id);
+          await this.host.waitForExit(agentTerminal.id, TERMINAL_EXIT_MS);
+        }
+        if (!origin && current.independentOrigin && this.get(sessionId).state === 'ended')
+          this.checkIndependentStart(current.independentOrigin);
+        if (agentTerminal) this.store.deleteTerminal(agentTerminal.id);
+        this.store.updateSession(sessionId, {
+          outside: false,
+          usesCodex: codex,
+          hooksSeen: false,
+          ...(!agentConfig?.resume ? { agentSessionId: null, transcriptPath: null } : {}),
+          ...(session.needsReopen ? {} : { state: 'starting' as const }),
+          endedAt: null,
+        });
+      } finally {
+        releasePlace?.();
+      }
       await this.startAgentTerminal(
         this.get(sessionId),
         this.launchCommand(

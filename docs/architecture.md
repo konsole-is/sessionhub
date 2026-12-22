@@ -87,7 +87,7 @@ For an independent topic use `spawn_sibling_session` with `placement: "root"`. T
 
 Both tools take a folder (`cwd`), a self-contained `prompt` and an optional `title` and `model`. Relative folders start at the caller's folder. For a separate branch, pass the main checkout with session worktrees enabled. Otherwise the main checkout stays shared. Only `spawn_session` allows sharing an occupied linked worktree.
 
-Sessions nest up to three levels below a top-level session. Each parent can run ten children at once, including siblings started by its children. Each original tree can also start up to ten independent sessions at once. Those sessions and their descendants share that same allowance for further independent starts. A session counts until it ends or the owner archives it. Reopening an ended independent session requires a free slot, including when another start is pending.
+Sessions nest up to three levels below a top-level session. Each parent can run ten children at once, including siblings started by its children. Each original tree can also start up to ten independent sessions at once. Those sessions and their descendants share that same allowance for further independent starts. A session counts until it ends or the owner archives it. A pending start reserves a slot. Reopening an ended independent session or restarting its agent from the terminal requires a free slot.
 
 ### The done report
 
