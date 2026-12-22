@@ -2576,6 +2576,47 @@ describe('daemon over its socket', () => {
   });
 
   describe('the model of a session', () => {
+    it('looks up models in each configured agent folder', async () => {
+      const bin = join(home, 'bin');
+      mkdirSync(bin);
+      writeProgram(
+        bin,
+        'claude',
+        `read -r init
+        case "$CLAUDE_CONFIG_DIR" in *work-claude) ;; *) exit 1 ;; esac
+        echo '{"type":"control_response","response":{"request_id":"models","response":{"models":[{"value":"opus","displayName":"Opus"}]}}}'`,
+      );
+      writeProgram(
+        bin,
+        'codex',
+        `read -r init
+        case "$CODEX_HOME" in *work-codex) model=work ;; "") model=first ;; *) exit 1 ;; esac
+        echo '{"id":1,"result":{}}'
+        read -r ready
+        read -r list
+        printf '{"id":2,"result":{"data":[{"model":"%s","displayName":"Codex"}]}}\\n' "$model"`,
+      );
+      await restartDaemon(undefined, {
+        env: { ...daemonEnv(), PATH: bin + delimiter + process.env.PATH },
+      });
+      await setConfig({
+        agents: {
+          claude: { command: 'CLAUDE_CONFIG_DIR=~/work-claude claude', resume: null },
+          codex: { command: 'CODEX_HOME=~/work-codex codex', resume: null },
+        },
+      });
+      expect(await client.request('agents.models', { agent: 'claude' })).toEqual([
+        { value: 'opus', label: 'Opus' },
+      ]);
+      expect(await client.request('agents.models', { agent: 'codex' })).toEqual([
+        { value: 'work', label: 'Codex' },
+      ]);
+      await setConfig({ agents: { codex: { command: 'codex', resume: null } } });
+      expect(await client.request('agents.models', { agent: 'codex' })).toEqual([
+        { value: 'first', label: 'Codex' },
+      ]);
+    });
+
     const fakeWithModel = (resume: string | null = null) => ({
       fake: {
         command: fakeAgentCommand,

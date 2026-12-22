@@ -64,3 +64,14 @@ it('keeps an unlisted ID through failure and retry and allows a custom model', a
   expect(saved().codex?.defaultModel).toBe('custom/id');
   expect(select).toHaveDisplayValue('custom/id');
 });
+
+it('refreshes the choices when the agent command changes profiles', async () => {
+  const { user, expand, models } = setup();
+  const claude = await expand('claude');
+  await claude.findByRole('option', { name: 'Sonnet' });
+  models.mockReturnValueOnce([{ value: 'work', label: 'Work' }]);
+  const command = claude.getByRole('textbox', { name: 'Start command' });
+  await user.clear(command);
+  await user.type(command, 'CLAUDE_CONFIG_DIR=~/work claude{Enter}');
+  expect(await claude.findByRole('option', { name: 'Work' })).toBeInTheDocument();
+});

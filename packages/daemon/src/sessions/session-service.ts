@@ -18,6 +18,7 @@ import {
   addAgentArguments,
   claudeCommand,
   codexCommand,
+  modelTemplate,
   RpcError,
   resolveWorktreeSettings,
   WAIT_MS,
@@ -28,7 +29,7 @@ import { terminalHistoryOf } from '../agents/terminal-history.ts';
 import type { AgentLaunch } from '../agents/inbox-of.ts';
 import { instructionsFor, isDirectClaude } from '../agents/launch-instructions.ts';
 import { PROJECT_LAUNCH_RULE } from '../agents/project-skill.ts';
-import { checkedModel, modelArgs, modelTemplate } from '../agents/model-args.ts';
+import { checkedModel, modelArgs } from '../agents/model-args.ts';
 import { removeAllCiLogs } from '../review/ci-logs.ts';
 import { expandHome, fillTemplate, literalFolder } from '../config.ts';
 import { gitEntryAbove, isSeparateMainCheckout, repository, unpinCommits } from '../git/git.ts';

@@ -200,6 +200,7 @@ function Provider({
         {open && (agent === 'claude' || agent === 'codex') && (
           <DefaultModel
             agent={agent}
+            command={settings.command}
             value={settings.defaultModel ?? ''}
             error={errors.defaultModel}
             onSave={(defaultModel) =>

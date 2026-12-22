@@ -59,6 +59,13 @@ export const DEFAULT_AGENTS: Readonly<Record<string, AgentConfig>> = {
   gemini: { command: 'gemini', resume: null, model: '--model {model}' },
 };
 
+/** The model arguments for a launch, or undefined if this command cannot take a model. */
+export function modelTemplate(agent: string, settings: AgentConfig): string | undefined {
+  if (settings.model?.includes('{model}')) return settings.model;
+  const builtIn = Object.hasOwn(DEFAULT_AGENTS, agent) ? DEFAULT_AGENTS[agent] : undefined;
+  return builtIn?.command === settings.command ? builtIn.model : undefined;
+}
+
 const defaultWaits = { threads: true, comments: true, conflicts: true };
 
 const defaultNotifications = {
@@ -189,6 +196,16 @@ export const configSchema = z.preprocess(
     pinned: z.array(z.string()).default([]),
     agents: z
       .record(z.string(), agentConfigSchema)
+      .superRefine((agents, context) => {
+        for (const [name, settings] of Object.entries(agents)) {
+          if (settings.defaultModel && !modelTemplate(name, settings))
+            context.addIssue({
+              code: 'custom',
+              path: [name, 'defaultModel'],
+              message: `Set Model arguments for ${name} (for example, --model {model}) or clear its default model.`,
+            });
+        }
+      })
       .default(() =>
         Object.fromEntries(
           Object.entries(DEFAULT_AGENTS).map(([name, agent]) => [name, { ...agent }]),

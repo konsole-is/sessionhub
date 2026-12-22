@@ -21,6 +21,13 @@ describe('agent default models', () => {
       expect(configSchema.safeParse({ agents }).success).toBe(false);
     }
   });
+
+  it('requires model arguments when a custom start command has a default model', () => {
+    const codex = { command: 'codex --profile work', defaultModel: 'work-model' };
+    expect(configSchema.safeParse({ agents: { codex } }).success).toBe(false);
+    const agents = { codex: { ...codex, model: '--model {model}' } };
+    expect(configSchema.safeParse({ agents }).success).toBe(true);
+  });
 });
 
 describe('configSchema session loading animations', () => {

@@ -16,6 +16,7 @@ import { availableAgents, type CliCommand, type Paths } from '@sessionhub/protoc
 import { closeOwnFolders } from './private-dir.ts';
 import {
   claudeCommand,
+  codexCommand,
   FEATURES,
   RpcError,
   VERSION,
@@ -913,7 +914,19 @@ export class Daemon {
       'restart.status': () => this.sessions.restartStatus(),
       'launcher.search': ({ query }) => this.launcher.search(query),
       'repositories.list': () => this.launcher.settingsRepositories(),
-      'agents.models': ({ agent }) => listAgentModels(agent, this.env),
+      'agents.models': ({ agent }) => {
+        if (agent !== 'claude' && agent !== 'codex')
+          throw new RpcError('Unknown model provider', 'invalid');
+        const settings = this.config.agents[agent];
+        if (!settings) throw new RpcError('Unknown agent', 'invalid');
+        const parse = agent === 'codex' ? codexCommand : claudeCommand;
+        const { home } = parse(settings.command, this.sessions.shellName());
+        if (home === undefined) return listAgentModels(agent, this.env);
+        const dir = home && literalFolder(home, this.env.HOME);
+        if (!dir) throw new RpcError('The agent chooses its folder at launch.', 'unavailable');
+        const variable = agent === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR';
+        return listAgentModels(agent, { ...this.env, [variable]: dir });
+      },
       'config.get': () => this.config,
       'config.set': ({ config }) => {
         this.config = saveConfig(this.paths.config, config);

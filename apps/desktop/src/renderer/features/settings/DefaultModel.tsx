@@ -11,18 +11,20 @@ const CUSTOM = '-custom';
 /** Keep the saved model selectable even when the CLI no longer lists it. */
 export function DefaultModel({
   agent,
+  command,
   value,
   error,
   onSave,
 }: {
   agent: 'claude' | 'codex';
+  command: string;
   value: string;
   error?: string;
   onSave: (value: string) => Promise<SaveOutcome>;
 }) {
   const [custom, setCustom] = useState(false);
   const models = useQuery({
-    queryKey: ['agent-models', agent],
+    queryKey: ['agent-models', agent, command],
     queryFn: async () => {
       const { features } = await bridge().daemonInfo();
       if (!features.includes('agent-models')) return null;
