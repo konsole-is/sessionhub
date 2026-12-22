@@ -468,7 +468,7 @@ export class SessionService {
                 'worktree_in_use',
               );
             if (siblingOf)
-              this.checkSiblingWorktree(path, processes, parentId ? null : siblingOf);
+              this.checkSiblingWorktree(path, marked, processes, parentId ? null : siblingOf);
             if (path === linked && holders.length === 0) mark = true;
           }
         } catch (error) {
@@ -2031,6 +2031,7 @@ export class SessionService {
 
   private checkSiblingWorktree(
     worktree: string,
+    marked: string | null,
     processes: string[],
     independentCaller: string | null,
   ): void {
@@ -2042,7 +2043,7 @@ export class SessionService {
     if (!independentCaller) return;
     const root = this.store.ancestorsOf(independentCaller).at(-1) ?? independentCaller;
     const tracked = [this.get(root), ...this.store.descendantsOf(root)];
-    if (tracked.some((session) => sessionUsesFolder(session, worktree)))
+    if (tracked.some((session) => session.id === marked || sessionUsesFolder(session, worktree)))
       throw new RpcError(
         `Your session tree still tracks ${worktree}. Use a fresh worktree.`,
         'worktree_in_use',

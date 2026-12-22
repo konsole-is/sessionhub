@@ -6151,6 +6151,26 @@ describe('daemon over its socket', () => {
       ).rejects.toMatchObject({ code: 'worktree_failed' });
     });
 
+    it('preserves an ended child’s marker on a root sibling launch before workspace registration', async () => {
+      await restartDaemon(() => {}, { processFolders: async () => [] });
+      const parent = await daemon.sessions.create({ cwd: repo });
+      const child = await daemon.sessions.create({ cwd: repo, parentId: parent.id });
+      await daemon.sessions.stop(child.id);
+      const path = join(home, 'manual');
+      execFileSync('git', ['worktree', 'add', '-q', path, '-b', 'manual'], { cwd: repo });
+      const marker = join(repo, '.git/worktrees/manual', MARKER_FILE);
+      writeFileSync(marker, child.id + '\n');
+      expect(daemon.sessions.get(child.id).workspaces).toEqual([]);
+      await expect(
+        daemon.mcp.call({ sessionEnv: parent.id, parentPid: 0 }, 'spawn_sibling_session', {
+          placement: 'root',
+          cwd: path,
+          prompt: 'Improve search',
+        }),
+      ).rejects.toMatchObject({ code: 'worktree_in_use' });
+      expect(readFileSync(marker, 'utf8').trim()).toBe(child.id);
+    });
+
     it('refuses a root sibling launch into an ended child’s tracked worktree', async () => {
       await restartDaemon(() => {}, { processFolders: async () => [] });
       await turnOn();
