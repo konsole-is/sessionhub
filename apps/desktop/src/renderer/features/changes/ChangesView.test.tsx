@@ -674,6 +674,42 @@ describe('ChangesView', () => {
     expect(scrollIntoView).not.toHaveBeenCalled();
   });
 
+  it('waits for the inline comment when a linked test loads just before a frame', async () => {
+    const read = Promise.withResolvers<{ content: string }>();
+    const testPath = 'retry_test.go';
+    const file = changeFile({
+      tests: [{ testPath, notes: [], check: 'unchecked', checkedAt: null }],
+    });
+    installBridge({
+      'changes.get': () =>
+        changesView({
+          workspaces: [workspace({ changes: [change([file])] })],
+          threads: [thread({ path: testPath, fromLine: 3, toLine: 3 })],
+        }),
+      'files.read': ({ path }) => (path === testPath ? read.promise : { content: fileContent }),
+    });
+    const stepped = steppedFrames();
+    try {
+      const { client } = renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+      const user = userEvent.setup();
+      await screen.findByRole('button', { name: 'Select line 5' });
+      await user.click(screen.getByRole('button', { name: '1 open comment' }));
+      await user.click(screen.getByRole('button', { name: /retry_test.go.*Line 3/ }));
+      const unsubscribe = client.getQueryCache().subscribe((event) => {
+        if (event.type === 'updated' && event.action.type === 'success') stepped.step();
+      });
+      await act(async () => read.resolve({ content: fileContent }));
+      unsubscribe();
+      await screen.findByRole('button', { name: 'Select line 3' });
+      await stepped.runUntilIdle();
+      const comment = screen.getByRole('region', { name: /Comment.*Line 3/ });
+      expect(comment).toHaveFocus();
+      expect(scrollIntoView.mock.contexts).toEqual([comment]);
+    } finally {
+      stepped.restore();
+    }
+  });
+
   it('shows the discussion when a linked test fails to load and does not scroll again on recovery', async () => {
     let failRead = true;
     const testFile = changeFile({
@@ -704,7 +740,7 @@ describe('ChangesView', () => {
       scrollIntoView.mockClear();
       failRead = false;
       await act(() => client.invalidateQueries({ queryKey: keys.allFiles }));
-      await waitFor(() => expect(document.getElementById('thread-7')).toBeInTheDocument());
+      await screen.findByRole('button', { name: 'Select line 3' });
       await stepped.runUntilIdle();
       expect(scrollIntoView).not.toHaveBeenCalled();
     } finally {

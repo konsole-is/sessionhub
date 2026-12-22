@@ -567,16 +567,15 @@ export function TestFileView({
   visible = true,
   targetLine,
 }: TestFileViewProps) {
-  const { data: content = null, error } = useFile(
-    workspace.sessionId,
-    workspace.root,
-    testPath,
-    visible,
-  );
+  const {
+    data: content = null,
+    error,
+    isFetching,
+  } = useFile(workspace.sessionId, workspace.root, testPath, visible);
   const rows = useMemo(() => (content === null ? [] : fileRows(splitLines(content))), [content]);
   const [selection, setSelection] = useState<LineRange | null>(null);
   return (
-    <article className={styles.file}>
+    <article className={styles.file} aria-busy={isFetching || undefined}>
       <div className={styles.fileHeader} data-part>
         <Button size="sm" variant="ghost" onClick={onBack}>
           <Icon name="back" size={13} /> Back to {backLabel}
