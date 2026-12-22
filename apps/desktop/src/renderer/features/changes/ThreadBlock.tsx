@@ -10,7 +10,7 @@ import { Icon } from '../../components/Icon.tsx';
 import { MessageList } from '../../components/chat/MessageList.tsx';
 import { ReplyStatus } from '../../components/chat/ReplyStatus.tsx';
 import styles from './Changes.module.css';
-import { ThreadLookContext, ViewerContext } from './threads.ts';
+import { ThreadLookContext, ViewerContext, waitingForSession } from './threads.ts';
 
 export function rangeLabel(thread: Pick<Thread, 'fromLine' | 'toLine'>): string {
   if (thread.fromLine === null || thread.toLine === null) return 'Whole file';
@@ -44,10 +44,6 @@ export function ThreadBlock({ thread, focused = false }: { thread: Thread; focus
   const firstReply =
     thread.firstReply ?? !thread.messages.some((message) => message.author === 'you');
   const waitingForFirstReply = host !== null && firstReply;
-  // The owner's message reached the session, and its reply is still to come.
-  const replyComing =
-    thread.messages.some((m) => m.privateReplyPending) ||
-    (!thread.resolved && thread.messages.at(-1)?.author === 'you');
   const resolveLabel = host
     ? thread.resolved
       ? `Unresolve on ${host.hostName}`
@@ -122,7 +118,7 @@ export function ThreadBlock({ thread, focused = false }: { thread: Thread; focus
                 }
               : {})}
           />
-          {replyComing && <ReplyStatus>Waiting for the session's reply</ReplyStatus>}
+          {waitingForSession(thread) && <ReplyStatus>Waiting for the session's reply</ReplyStatus>}
           {look?.footer(thread)}
           <Composer
             placeholder={

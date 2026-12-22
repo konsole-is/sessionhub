@@ -16,11 +16,11 @@ import { Button } from '../../components/Button.tsx';
 import { Composer } from '../../components/chat/Composer.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
-import { basename } from '../../components/format.ts';
+import { basename, plural } from '../../components/format.ts';
 import { CodeView, type LineRange } from './CodeView.tsx';
 import { DiffStat } from './DiffStat.tsx';
 import { deletedFileRows, diffRows, fileRows, gapKey, splitLines, type Row } from './rows.ts';
-import { TestsDrawer } from './TestsDrawer.tsx';
+import { TestsDrawer, uncoveredLineCount } from './TestsDrawer.tsx';
 import { rangeLabel, ThreadBlock } from './ThreadBlock.tsx';
 import { CreateThreadContext, SetReviewedContext, ViewerContext } from './threads.ts';
 import styles from './Changes.module.css';
@@ -376,6 +376,9 @@ export function FileView({
     (oversizedFile && !previousSource) ||
     (diff?.tooLarge && (mode === 'diff' || (error !== null && !previousSource)));
   const local = !deleted && source === filesSource;
+  const externalFallback = noPreview && local && (content !== null || error !== null);
+  const unavailable = externalFallback || diff?.binary || (diff?.tooLarge && mode === 'diff');
+  const uncovered = mode === 'diff' && !noPreview ? uncoveredLineCount(file) : 0;
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   // Kept here, so that the diff shows the draft's line after a switch from the whole file.
   const [selection, setSelection] = useState<LineRange | null>(null);
@@ -440,6 +443,12 @@ export function FileView({
         <code className={styles.filePath}>{file.path}</code>
         {role && <Badge {...(file.foldReason ? { title: file.foldReason } : {})}>{role}</Badge>}
         {summary && <DiffStat additions={summary.additions} deletions={summary.deletions} />}
+        {uncovered > 0 && (
+          <span className={styles.coverageKey}>
+            {plural(uncovered, 'uncovered line')}
+            {workspace.coverageStale && ' (out of date)'}
+          </span>
+        )}
         <div className={styles.segmented} role="group" aria-label="View">
           <button type="button" aria-pressed={mode === 'diff'} onClick={() => onModeChange('diff')}>
             Diff
@@ -476,7 +485,11 @@ export function FileView({
         <OpenExternally root={workspace.root} path={file.path} />
       )}
       {patch.isFetching && <p className={styles.muted}>Loading diff…</p>}
-      {noPreview && local && (content !== null || error !== null) ? (
+      {unavailable &&
+        threads.map((thread) => (
+          <ThreadBlock key={thread.id} thread={thread} focused={thread.id === focusedThread} />
+        ))}
+      {externalFallback ? (
         <FileFallback
           root={workspace.root}
           path={file.path}

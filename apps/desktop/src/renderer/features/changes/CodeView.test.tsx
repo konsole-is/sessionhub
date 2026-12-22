@@ -23,6 +23,23 @@ const view = (expanded: Set<string>) => (
 );
 
 describe('CodeView', () => {
+  it('explains missed coverage on the new number of each uncovered addition only', () => {
+    render(
+      <CodeView
+        rows={diffRows(hunks, lines)}
+        threads={[]}
+        uncovered={[[4, 5]]}
+        selection={null}
+        onSelect={vi.fn()}
+        composer={null}
+        focusedThread={null}
+      />,
+    );
+    const number = screen.getByRole('button', { name: 'Select line 5' });
+    expect(number).toHaveAccessibleDescription(/no test ran this line/i);
+    expect(screen.getAllByTitle(/no test ran this line/i)).toEqual([number]);
+  });
+
   it('keeps a reply draft under a later line when a gap above it expands', async () => {
     const { rerender } = render(view(new Set()));
     const reply = screen.getByRole('textbox', { name: 'Reply to the session' });
