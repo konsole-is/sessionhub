@@ -505,6 +505,31 @@ describe('Scrollback', () => {
     terminal.dispose();
   });
 
+  it.each([10, 100])(
+    'keeps the same draft characters as a live resize at limit %i',
+    async (limit) => {
+      const scrollback = new Scrollback(limit, { cols: 10, rows: 5, pause() {}, resume() {} });
+      scrollback.append('\x1b[?1049h\x1b[3;1H1234567890');
+      for (const cols of [8, 10, 4, 8, 6, 7, 10]) scrollback.resize(cols, 5);
+      scrollback.append('\x1b[Hworking');
+      const terminal = await replay(scrollback);
+      expect(terminal.buffer.active.getLine(2)?.translateToString(true)).toBe('1234567');
+      terminal.dispose();
+    },
+  );
+
+  it('keeps hidden draft cells through a long drag without retaining every resize', async () => {
+    const scrollback = new Scrollback(100, { cols: 10, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h\x1b[3;1H1234567890');
+    for (let i = 0; i < 50; i++) {
+      for (const cols of [8, 10, 4, 8, 6, 7, 10]) scrollback.resize(cols, 5);
+    }
+    expect((await scrollback.replay()).sizes!.length).toBeLessThan(20);
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(2)?.translateToString(true)).toBe('1234567');
+    terminal.dispose();
+  });
+
   it('gives the last lines of the screen without escape sequences', () => {
     const scrollback = new Scrollback();
     scrollback.append('\x1b[32mfirst\x1b[0m\r\nsecond\r\n\x1b[1mDo you want to proceed?\x1b[0m');

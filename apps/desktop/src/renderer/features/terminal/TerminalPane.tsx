@@ -367,6 +367,21 @@ export function TerminalPane({
     // reply and the output events, so output that the scrollback holds can come before or after it.
     let attachedEnd: number | undefined;
     let generation: number | undefined;
+    let restoringScreen = false;
+    let unparsed = 0;
+    const finishReplay = () => {
+      if (!restoringScreen || pending || unparsed) return;
+      restoringScreen = false;
+      fitPane();
+    };
+    const writeOutput = (data: string) => {
+      if (!restoringScreen) return term.write(data);
+      unparsed++;
+      term.write(data, () => {
+        unparsed--;
+        finishReplay();
+      });
+    };
     const show = (event: Output) => {
       if (event.generation !== undefined) {
         if (generation !== undefined && event.generation < generation) return;
@@ -374,16 +389,16 @@ export function TerminalPane({
         generation = event.generation;
       }
       if ('code' in event) {
-        term.write('\r\n\x1b[2m[the process ended]\x1b[0m\r\n');
+        writeOutput('\r\n\x1b[2m[the process ended]\x1b[0m\r\n');
         // A shell that reopens keeps the terminal id, and its output counts from 0 again.
         attachedEnd = undefined;
         if (generation !== undefined) generation++;
         return;
       }
       const { data, start } = event;
-      if (attachedEnd === undefined || start === undefined) return term.write(data);
+      if (attachedEnd === undefined || start === undefined) return writeOutput(data);
       if (start + data.length <= attachedEnd) return;
-      term.write(start < attachedEnd ? data.slice(attachedEnd - start) : data);
+      writeOutput(start < attachedEnd ? data.slice(attachedEnd - start) : data);
     };
     const receive = (event: Output) => {
       if (event.terminalId !== terminalId) return;
@@ -392,7 +407,6 @@ export function TerminalPane({
     };
     const offData = bridge().on('terminal.data', receive);
     const offExit = bridge().on('terminal.exit', receive);
-    let restoringScreen = false;
     let shellSize: { cols: number; rows: number } | undefined;
     const resizeShell = ({ cols, rows }: { cols: number; rows: number }) => {
       if (restoringScreen) return;
@@ -415,29 +429,24 @@ export function TerminalPane({
         const measurable = element.clientWidth > 0 && element.clientHeight > 0;
         attachedEnd = end;
         generation = attachedGeneration;
-        if (sizes?.length) {
-          // A serialized screen has line breaks at its original width. Keep this
-          // temporary size local and fit again before parsing any live output.
+        const first = sizes?.[0] ?? (!measurable && cols && rows ? { cols, rows } : undefined);
+        let start = 0;
+        if (first) {
+          // Buffered redraws still target the old PTY size. Fitting early can
+          // clamp a footer redraw onto the prompt when the pane gets shorter.
           restoringScreen = true;
-          const first = sizes[0]!;
           term.resize(first.cols, first.rows);
-          let start = 0;
-          for (const size of sizes.slice(1)) {
+          for (const size of sizes?.slice(1) ?? []) {
             term.write(buffer.slice(start, size.offset), () => {
               if (!disposed) term.resize(size.cols, size.rows);
             });
             start = size.offset;
           }
-          term.write(buffer.slice(start), () => {
-            restoringScreen = false;
-            fitPane();
-          });
-        } else {
-          if (!measurable && cols && rows) term.resize(cols, rows);
-          term.write(buffer);
         }
+        writeOutput(buffer.slice(start));
         for (const event of pending ?? []) show(event);
         pending = null;
+        finishReplay();
       })
       .catch(() => (pending = null));
 

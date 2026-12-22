@@ -548,6 +548,52 @@ describe('TerminalPane', () => {
       );
     });
 
+    it.each([true, false])(
+      'parses buffered redraws before fitting a hidden pane with size history %s',
+      async (history) => {
+        const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(0);
+        const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(0);
+        try {
+          const reply = attachWith();
+          const terminal = terminals.at(-1)!;
+          const parse: Array<() => void> = [];
+          const drawn: Array<[string, number]> = [];
+          vi.spyOn(terminal, 'write').mockImplementation((text, done) => {
+            parse.push(() => {
+              drawn.push([text, terminal.rows]);
+              done?.();
+            });
+          });
+          fit.mockImplementation(() => terminal.resize(10, 3));
+          const prompt = '\x1b[3;1H› prompt';
+          const status = '\x1b[5;1Hworking';
+          await emit(status, prompt.length);
+          await reply({
+            buffer: prompt,
+            end: prompt.length,
+            cols: 10,
+            rows: 5,
+            sizes: history ? [{ offset: 0, cols: 10, rows: 5 }] : undefined,
+          });
+          width.mockReturnValue(100);
+          height.mockReturnValue(60);
+          parse.shift()!();
+          await emit('!', prompt.length + status.length);
+          while (parse.length) parse.shift()!();
+          expect(drawn).toEqual([
+            [prompt, 5],
+            [status, 5],
+            ['!', 5],
+          ]);
+          expect(terminal.rows).toBe(3);
+        } finally {
+          fit.mockReset();
+          width.mockRestore();
+          height.mockRestore();
+        }
+      },
+    );
+
     it('writes every output when the daemon sends no positions', async () => {
       const reply = attachWith();
       await emit('late');

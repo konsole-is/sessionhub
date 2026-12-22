@@ -103,8 +103,8 @@ export class Scrollback {
     this.resizes.push({ offset: this.end, cols, rows });
     // The first resize resets margins, and the smallest dimensions clip
     // the cursor. xterm trims hidden columns when the width grows again.
-    if (this.resizes.at(-7)?.offset !== this.end) return;
-    const drag = this.resizes.splice(-7);
+    if (this.resizes.at(-12)?.offset !== this.end) return;
+    const drag = this.resizes.splice(-12);
     const keep = new Set([
       drag[0],
       drag.at(-1),
@@ -119,6 +119,17 @@ export class Scrollback {
     if (growth) {
       keep.add(drag[growth - 1]);
       keep.add(drag[growth]);
+      // Skipping a peak can turn a shrink into a growth that trims more
+      // cells than any real resize. Six retained sizes have at most five gaps.
+      let from = drag[0]!;
+      let peak = from;
+      for (const size of drag) {
+        if (size.cols > peak.cols) peak = size;
+        if (!keep.has(size)) continue;
+        if (from.cols < size.cols && size.cols < drag[growth]!.cols) keep.add(peak);
+        from = size;
+        peak = size;
+      }
     }
     this.resizes.push(...drag.filter((size) => keep.has(size)));
   }
