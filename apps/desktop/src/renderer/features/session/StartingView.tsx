@@ -54,6 +54,11 @@ export function StartingView({
   const animate = animationsEnabled && !reduced;
   const usb = animate && start.animation === 'usb';
   const finishing = animate && !!readyId;
+  const page = useRef<HTMLElement>(null);
+  // The launcher restores its previous control on close. Move focus before a fast handoff.
+  useEffect(() => {
+    page.current?.focus();
+  }, []);
   useEffect(() => {
     if (!readyId || failed || usb) return;
     if (!animate) {
@@ -63,11 +68,7 @@ export function StartingView({
     const timer = window.setTimeout(() => onOpen(readyId), finaleMs);
     return () => window.clearTimeout(timer);
   }, [readyId, failed, usb, animate, onOpen]);
-  const page = useRef<HTMLElement>(null);
   // While it starts, the view has no control, so the view itself takes the focus.
-  useEffect(() => {
-    page.current?.focus();
-  }, []);
   useFocusZone(pageZone, page, () => focusFirstInOrder(page.current) || page.current?.focus());
   return (
     <main ref={page} className={styles.view} aria-busy={!failed} tabIndex={-1}>

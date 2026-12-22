@@ -665,7 +665,16 @@ export function App() {
   const content = (
     <FocusZonesProvider value={zones}>
       <SpeechContext value={speech}>
-        <div className={styles.app}>
+        <div
+          className={styles.app}
+          onFocusCapture={
+            keepSidebarFor
+              ? (event) => {
+                  if (zones.zoneOf(event.target)?.kind !== 'sessions') setKeepSidebarFor(null);
+                }
+              : undefined
+          }
+        >
           <TitleBar />
           {missing && (
             <div role="status" className={styles.connection}>

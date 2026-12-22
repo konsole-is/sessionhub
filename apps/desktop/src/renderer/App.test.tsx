@@ -4281,7 +4281,7 @@ describe('App: starting a session', () => {
 
   it('keeps focus on a pending launch when a second session opens', async () => {
     let first = true;
-    const { refresh } = startSetup(async () => {
+    const { refresh, client } = startSetup(async () => {
       if (!first) return session({ id: 's9', title: 'widgets-api' });
       first = false;
       return new Promise<Session>(() => {});
@@ -4297,6 +4297,14 @@ describe('App: starting a session', () => {
     await screen.findByRole('tab', { name: 'Terminal' }, { timeout: 2000 });
     await agentTextarea();
     expect(pending).toHaveFocus();
+    await userEvent.setup().keyboard('{Escape}');
+    const original = await agentTextarea();
+    expect(original).toHaveFocus();
+    act(() => {
+      client.setQueryData(keys.terminals('s9'), [terminal({ sessionId: 's9', id: 'reopened' })]);
+    });
+    await waitFor(() => expect(original).not.toBeInTheDocument());
+    expect(await agentTextarea()).toHaveFocus();
   });
 
   it('focuses the terminal after closing a launcher opened during the finale', async () => {
