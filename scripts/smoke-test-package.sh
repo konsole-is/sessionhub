@@ -42,7 +42,11 @@ milliseconds() {
 
 cd "$work"
 "$launcher" daemon start || fail "the daemon did not start"
-node "$project_test" || fail "the packaged daemon could not share, repair or remove project files"
+node "$project_test" share || fail "the packaged daemon could not share or repair a project file"
+"$launcher" daemon stop || fail "the daemon did not stop before the recovery test"
+node "$project_test" interrupt || fail "could not prepare an interrupted project file repair"
+"$launcher" daemon start || fail "the daemon did not restart"
+node "$project_test" recover || fail "the packaged daemon could not recover or remove project files"
 "$linked" daemon status || fail "the launcher does not run through a symlink"
 (cd "$(dirname "$(dirname "$launcher")")" && CDPATH=/ bin/sessionhub daemon status) ||
   fail "the launcher does not run by a relative path with CDPATH set"
