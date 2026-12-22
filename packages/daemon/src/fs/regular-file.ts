@@ -72,6 +72,72 @@ export function readRegularFile(
   }
 }
 
+/**
+ * Yields lines containing a token newest first, including an unterminated last line. Discards
+ * the first fragment if the byte limit cuts into the file. Follows symlinks like
+ * the transcript reader and yields nothing for missing or nonregular files.
+ */
+export function* matchingLinesFromEnd(
+  path: string,
+  maxBytes: number,
+  token: string,
+): Generator<Buffer> {
+  if (!token || token.includes('\n') || maxBytes <= 0) return;
+  const flags = openFlags(path, { followSymlinks: true });
+  if (flags === null) return;
+  let fd: number;
+  try {
+    fd = openSync(path, flags);
+  } catch {
+    return;
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) return;
+    const start = Math.max(0, stat.size - maxBytes);
+    let end = stat.size;
+    const buffer = Buffer.allocUnsafe(Math.min(128 * 1024, end - start));
+    // Keep split lines as bytes until complete. A block can start inside a UTF-8 character.
+    const parts: Buffer[] = [];
+    while (end > start) {
+      const length = Math.min(buffer.length, end - start);
+      end -= length;
+      const block = buffer.subarray(0, length);
+      let read = 0;
+      while (read < length) {
+        const n = readSync(fd, block, read, length - read, end + read);
+        if (n === 0) return;
+        read += n;
+      }
+      const first = block.indexOf(10);
+      if (first === -1) {
+        parts.push(Buffer.from(block));
+        continue;
+      }
+      let right = block.lastIndexOf(10);
+      const tail = block.subarray(right + 1);
+      const line = parts.length ? Buffer.concat([tail, ...parts.reverse()]) : tail;
+      parts.length = 0;
+      if (line.includes(token)) yield line === tail ? Buffer.from(line) : line;
+
+      // Skip whole runs of unrelated records without allocating one buffer per line.
+      while (right > first) {
+        const match = block.lastIndexOf(token, right - 1);
+        if (match <= first) break;
+        right = block.lastIndexOf(10, match);
+        yield Buffer.from(block.subarray(right + 1, block.indexOf(10, match)));
+      }
+      if (first > 0) parts.push(Buffer.from(block.subarray(0, first)));
+    }
+    if (start === 0 && parts.length) {
+      const line = Buffer.concat(parts.reverse());
+      if (line.includes(token)) yield line;
+    }
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** `readRegularFile` without blocking the event loop while it reads. */
 export async function readRegularFileAsync(
   path: string,
