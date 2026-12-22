@@ -1,5 +1,37 @@
 import { expect, it } from 'vitest';
-import { addAgentArguments, claudeCommand, codexCommand } from './agent-command.ts';
+import { addAgentArguments, bashCommands, claudeCommand, codexCommand } from './agent-command.ts';
+
+it('keeps shell separators in arguments and skips comments between commands', () => {
+  expect(
+    bashCommands("echo 'a;b' && gh api \\\n  -f 'title=x | y' # ignore; this\ncd app"),
+  ).toEqual([
+    { words: ['echo', 'a;b'], separator: '&&', redirects: [] },
+    { words: ['gh', 'api', '-f', 'title=x | y'], separator: '\n', redirects: [] },
+    { words: ['cd', 'app'], separator: '', redirects: [] },
+  ]);
+});
+
+it('distinguishes a fallback from a quoted operator', () => {
+  expect(bashCommands("one || two 'x || y'")).toEqual([
+    { words: ['one'], separator: '||', redirects: [] },
+    { words: ['two', 'x || y'], separator: '', redirects: [] },
+  ]);
+});
+
+it('preserves pipelines and redirects separately from the command arguments', () => {
+  expect(bashCommands('one >out; two | three <in')).toEqual([
+    { words: ['one'], separator: ';', redirects: ['>'] },
+    { words: ['two'], separator: '|', redirects: [] },
+    { words: ['three'], separator: '', redirects: ['<'] },
+  ]);
+});
+
+it('keeps process substitutions in Bash arguments and preserves real redirects', () => {
+  expect(bashCommands('one --input <(cat file | jq .) >(cat) && two < <(echo ok)')).toEqual([
+    { words: ['one', '--input', '<(cat file | jq .)', '>(cat)'], separator: '&&', redirects: [] },
+    { words: ['two'], separator: '', redirects: ['<'] },
+  ]);
+});
 
 it('reads an escaped space in an assigned Codex home', () => {
   expect(codexCommand('CODEX_HOME=/tmp/work\\ profile codex')).toEqual({

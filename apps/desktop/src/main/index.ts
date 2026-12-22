@@ -19,6 +19,7 @@ import {
   RpcError,
   speechModelIds,
   type GitAlert,
+  type ParamsOf,
   type SessionAlert,
   type SpeechModelId,
 } from '@sessionhub/protocol';
@@ -280,6 +281,8 @@ function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inb
     try {
       checkRendererMethod(method);
       const result = await connection.request(method, params as never, event.sender.id);
+      if (method === 'git.resolveDiscussion')
+        inbox.markDiscussionRead(params as ParamsOf<typeof method>);
       return { ok: true, result };
     } catch (error) {
       const code = error instanceof RpcError ? error.code : 'internal';
