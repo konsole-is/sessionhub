@@ -27,6 +27,13 @@ import type {
   WorktreeRemoval,
 } from './model.ts';
 
+/** Use this size from the given UTF-16 offset in the returned terminal buffer. */
+export interface ReplaySize {
+  offset: number;
+  cols: number;
+  rows: number;
+}
+
 /** Where an agent takes messages without typed input, as its own environment names it. */
 export interface AgentInboxAddress {
   /** The path of a Unix socket or of a named pipe. */
@@ -176,7 +183,7 @@ export interface Methods {
   /** `cols` and `rows` give the size of the pseudo-terminal that the agent draws for. */
   'terminals.attach': {
     params: { terminalId: string };
-    result: { buffer: string; end?: number; cols?: number; rows?: number; screen?: boolean };
+    result: { buffer: string; end?: number; cols?: number; rows?: number; sizes?: ReplaySize[] };
   };
   'terminals.detach': { params: { terminalId: string }; result: null };
   'terminals.write': { params: { terminalId: string; data: string }; result: null };

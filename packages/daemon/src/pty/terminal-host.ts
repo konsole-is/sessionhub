@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { EventEmitter } from 'node:events';
-import { RpcError } from '@sessionhub/protocol';
+import { RpcError, type ReplaySize } from '@sessionhub/protocol';
 import {
   windowsTerminalPrograms,
   type WindowsTerminalPrograms,
@@ -160,7 +160,7 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
    */
   async snapshot(
     id: string,
-  ): Promise<{ buffer: string; end: number; cols?: number; rows?: number; screen?: boolean }> {
+  ): Promise<{ buffer: string; end: number; cols?: number; rows?: number; sizes?: ReplaySize[] }> {
     const entry = this.running.get(id);
     if (!entry) return { buffer: '', end: 0 };
     const { scrollback, process } = entry;
@@ -168,8 +168,7 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
       end: scrollback.end,
       cols: process.cols,
       rows: process.rows,
-      ...(scrollback.hasSavedScreen && { screen: true }),
-      buffer: await scrollback.replay(),
+      ...(await scrollback.replay()),
     };
   }
 

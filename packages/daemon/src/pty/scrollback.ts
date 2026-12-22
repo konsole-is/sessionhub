@@ -1,3 +1,4 @@
+import type { ReplaySize } from '@sessionhub/protocol';
 import { SerializeAddon } from '@xterm/addon-serialize';
 import xterm from '@xterm/headless';
 import type { IPty } from 'node-pty';
@@ -21,9 +22,7 @@ export class Scrollback {
   private chunks: string[] = [];
   private size = 0;
   private readonly cut = new TerminalModes();
-  private readonly saved = new TerminalModes();
-  // How much of the retained output the last resize has already drawn.
-  private savedLength = 0;
+  private readonly resizes: ReplaySize[] = [];
   private cols: number;
   private rows: number;
   private screen?: AlternateScreen;
@@ -63,14 +62,21 @@ export class Scrollback {
   }
 
   private drop(data: string): void {
-    this.cut.update(data);
-    if (this.savedLength < data.length) this.trackScreen(data.slice(this.savedLength));
-    this.savedLength = Math.max(0, this.savedLength - data.length);
+    const start = this.end - this.size;
+    let consumed = 0;
+    while (this.resizes.length && this.resizes[0]!.offset <= start + data.length) {
+      const { offset, cols, rows } = this.resizes.shift()!;
+      this.trackScreen(data.slice(consumed, offset - start));
+      this.resizeScreen(cols, rows);
+      consumed = offset - start;
+    }
+    this.trackScreen(data.slice(consumed));
   }
 
   private trackScreen(data: string): void {
-    const start = this.saved.update(data);
-    if (!this.saved.alternate) {
+    if (!data) return;
+    const start = this.cut.update(data);
+    if (!this.cut.alternate) {
       this.screen = undefined;
       return;
     }
@@ -90,28 +96,33 @@ export class Scrollback {
   }
 
   resize(cols: number, rows: number): void {
-    if (this.cols === cols && this.rows === rows) return;
-    // A later resize can wrap old text over the prompt if we replay it at the new width.
-    if (this.savedLength < this.size) {
-      this.trackScreen(this.text().slice(this.savedLength));
-      this.savedLength = this.size;
-    }
+    if (!this.size) return this.resizeScreen(cols, rows);
+    const last = this.resizes.at(-1);
+    if (last?.offset === this.end) this.resizes.pop();
+    const previous = this.resizes.at(-1);
+    if ((previous?.cols ?? this.cols) !== cols || (previous?.rows ?? this.rows) !== rows)
+      this.resizes.push({ offset: this.end, cols, rows });
+  }
+
+  private resizeScreen(cols: number, rows: number): void {
     this.cols = cols;
     this.rows = rows;
     this.screen?.resize(cols, rows);
   }
 
-  get hasSavedScreen(): boolean {
-    return !!this.screen && this.cut.alternate;
-  }
-
   /** Restores the screen and input modes for a new client without advancing the output offset. */
-  async replay(): Promise<string> {
-    if (!this.screen || !this.hasSavedScreen) return this.cut.prefix() + this.text();
-    // The prompt can outlast the retained output. Keep recent commands intact
-    // so that a client can finish parsing them as more output arrives.
-    const suffix = this.saved.prefix(true) + this.text().slice(this.savedLength);
-    return (await this.screen.serialize()) + suffix;
+  async replay(): Promise<{ buffer: string; sizes?: ReplaySize[] }> {
+    if (!this.screen) return { buffer: this.cut.prefix() + this.text() };
+    // Only the discarded prefix becomes a screen. Recent output can also
+    // contain shell history and links that a screen alone cannot reproduce.
+    const suffix = this.cut.prefix(true) + this.text();
+    const end = this.end;
+    const resizes = this.resizes.slice();
+    const sizes = [{ offset: 0, cols: this.cols, rows: this.rows }];
+    const buffer = (await this.screen.serialize()) + suffix;
+    for (const { offset, cols, rows } of resizes)
+      sizes.push({ offset: buffer.length - (end - offset), cols, rows });
+    return { buffer, sizes };
   }
 
   text(): string {
@@ -188,36 +199,6 @@ class TerminalModes {
   }
 }
 
-// xterm 6 exposes OSC 8 destinations only through its internal link service.
-type LinkSource = {
-  _core?: { _oscLinkService?: { getLinkData(id: number): { uri: string } | undefined } };
-};
-
-function linkId(cell?: xterm.IBufferCell): number | undefined {
-  const data = cell as { hasExtendedAttrs?(): number; extended?: { urlId: number } } | undefined;
-  return data?.hasExtendedAttrs?.() ? data.extended?.urlId : undefined;
-}
-
-function preserveLinks(line: xterm.IBufferLine, terminal: LinkSource): void {
-  const getCell = line.getCell.bind(line);
-  line.getCell = (col, reuse) => {
-    const cell = getCell(col, reuse);
-    const id = linkId(cell);
-    if (!cell || !id || !cell.getWidth() || !cell.getChars()) return cell;
-    const uri = terminal._core?._oscLinkService?.getLinkData(id)?.uri;
-    if (!uri) return cell;
-    const next = col + cell.getWidth();
-    const open = linkId(getCell(col - 1)) !== id ? '\x1b]8;;' + uri + '\x07' : '';
-    const close = next >= line.length || linkId(getCell(next)) !== id ? '\x1b]8;;\x07' : '';
-    if (!open && !close) return cell;
-    // The serializer reuses its cells. Decorate a separate copy for this character.
-    const linked = getCell(col)!;
-    const text = open + cell.getChars() + close;
-    linked.getChars = () => text;
-    return linked;
-  };
-}
-
 class AlternateScreen {
   private readonly terminal: xterm.Terminal;
   private readonly serializer = new SerializeAddon();
@@ -226,6 +207,9 @@ class AlternateScreen {
   constructor(cols: number, rows: number) {
     this.terminal = new xterm.Terminal({ cols, rows, scrollback: 0, allowProposedApi: true });
     this.terminal.loadAddon(new UnicodeGraphemesAddon());
+    // xterm keeps a marker for every OSC 8 link until its row scrolls away.
+    // A full-screen program can redraw the same row indefinitely.
+    this.terminal.parser.registerOscHandler(8, () => true);
     this.terminal.parser.registerCsiHandler({ final: 'r' }, (params) => {
       this.region = `\x1b[${params.join(';')}r`;
       return false;
@@ -238,7 +222,6 @@ class AlternateScreen {
       const line = getLine(row);
       if (line && line.length > this.terminal.cols)
         Object.defineProperty(line, 'length', { value: this.terminal.cols });
-      if (line) preserveLinks(line, this.terminal as LinkSource);
       return line;
     };
     this.terminal.loadAddon(this.serializer);
@@ -263,9 +246,16 @@ class AlternateScreen {
         // alternate screen starts with default colors and sets its own pen at the end.
         const screen = this.serializer.serialize().replace('\x1b[?1049h', '\x1b[0m\x1b[?1049h');
         const { cursorX, cursorY } = this.terminal.buffer.active;
-        // Moving the cursor explicitly cancels a pending wrap at the right margin.
-        const cursor = cursorX === this.terminal.cols ? '' : `\x1b[${cursorY + 1};${cursorX + 1}H`;
-        resolve(screen + this.region + cursor);
+        let column = cursorX;
+        let last = '';
+        // Only printing the final character restores a pending wrap at the right margin.
+        if (cursorX === this.terminal.cols) {
+          const line = this.terminal.buffer.active.getLine(cursorY);
+          column--;
+          if (line?.getCell(column)?.getWidth() === 0) column--;
+          last = line?.getCell(column)?.getChars() ?? '';
+        }
+        resolve(screen + this.region + `\x1b[${cursorY + 1};${column + 1}H` + last);
       });
     });
   }

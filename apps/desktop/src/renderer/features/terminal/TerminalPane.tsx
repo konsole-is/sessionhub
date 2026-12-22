@@ -383,19 +383,27 @@ export function TerminalPane({
     });
     let restoringScreen = false;
     void request('terminals.attach', { terminalId })
-      .then(({ buffer, end, cols, rows, screen }) => {
+      .then(({ buffer, end, cols, rows, sizes }) => {
         if (disposed) return;
         // A hidden pane cannot measure its box, so it would draw the output at the default
         // 80x24 while the program drew it for the size of the pseudo-terminal. Wrapped lines
         // then break the program's redraws, and the damage stays after the pane shows.
         const measurable = element.clientWidth > 0 && element.clientHeight > 0;
         attachedEnd = end;
-        if (screen && cols && rows) {
+        if (sizes?.length) {
           // A serialized screen has line breaks at its original width. Keep this
           // temporary size local and fit again before parsing any live output.
           restoringScreen = true;
-          if (cols !== term.cols || rows !== term.rows) term.resize(cols, rows);
-          term.write(buffer, () => {
+          const first = sizes[0]!;
+          term.resize(first.cols, first.rows);
+          let start = 0;
+          for (const size of sizes.slice(1)) {
+            term.write(buffer.slice(start, size.offset), () => {
+              if (!disposed) term.resize(size.cols, size.rows);
+            });
+            start = size.offset;
+          }
+          term.write(buffer.slice(start), () => {
             restoringScreen = false;
             if (!disposed && element.clientWidth && element.clientHeight) fit.fit();
           });

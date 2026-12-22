@@ -51,8 +51,8 @@ describe('TerminalHost', () => {
     child.output(updates);
     const snapshot = host.snapshot('agent');
     child.output('!');
-    const { buffer, cols, rows, end, screen: restored } = await snapshot;
-    expect(restored).toBe(true);
+    const { buffer, cols, rows, end, sizes } = await snapshot;
+    expect(sizes).toEqual([{ offset: 0, cols: 155, rows: 57 }]);
     expect(end).toBe(prompt.length + updates.length);
     const terminal = new xterm.Terminal({ cols, rows, allowProposedApi: true });
     await new Promise<void>((resolve) => terminal.write(buffer + '!', resolve));

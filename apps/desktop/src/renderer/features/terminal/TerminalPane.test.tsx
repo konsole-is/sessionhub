@@ -1,6 +1,7 @@
 import { createRef } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import type { ReplaySize } from '@sessionhub/protocol';
 import type { ILink, ILinkHandler } from '@xterm/xterm';
 import type { Bridge } from '../../../shared/bridge.ts';
 import type { TerminalHandle } from './TerminalPane.tsx';
@@ -371,7 +372,7 @@ describe('TerminalPane', () => {
         end?: number;
         cols?: number;
         rows?: number;
-        screen?: boolean;
+        sizes?: ReplaySize[];
       }) => act(async () => attach(reply));
     };
 
@@ -432,7 +433,13 @@ describe('TerminalPane', () => {
             parsed = done;
           });
           await emit('!', 3);
-          await reply({ buffer: 'abc', end: 3, cols: 120, rows: 32, screen: true });
+          await reply({
+            buffer: 'abc',
+            end: 3,
+            cols: 120,
+            rows: 32,
+            sizes: [{ offset: 0, cols: 120, rows: 32 }],
+          });
           expect(terminal.written).toEqual(['[resize 120x32]', 'abc', '!']);
           expect(window.sessionhub!.request).not.toHaveBeenCalledWith(
             'terminals.resize',
@@ -455,6 +462,30 @@ describe('TerminalPane', () => {
         }
       },
     );
+
+    it('replays a width change between edits at the recorded position', async () => {
+      const reply = attachWith();
+      await reply({
+        buffer: 'oldernew',
+        end: 90,
+        cols: 80,
+        rows: 25,
+        sizes: [
+          { offset: 0, cols: 120, rows: 32 },
+          { offset: 5, cols: 80, rows: 25 },
+        ],
+      });
+      expect(terminals.at(-1)!.written).toEqual([
+        '[resize 120x32]',
+        'older',
+        '[resize 80x25]',
+        'new',
+      ]);
+      expect(window.sessionhub!.request).not.toHaveBeenCalledWith(
+        'terminals.resize',
+        expect.anything(),
+      );
+    });
 
     it('writes every output when the daemon sends no positions', async () => {
       const reply = attachWith();

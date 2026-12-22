@@ -1,15 +1,57 @@
 import xterm from '@xterm/headless';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Scrollback, stripAnsi } from './scrollback.ts';
 
 async function replay(scrollback: Scrollback, cols = 10, extra = '') {
   const terminal = new xterm.Terminal({ cols, rows: 5, allowProposedApi: true });
-  const data = await scrollback.replay();
-  await new Promise<void>((resolve) => terminal.write(data + extra, resolve));
+  const { buffer, sizes } = await scrollback.replay();
+  let start = 0;
+  const write = (value: string) => new Promise<void>((resolve) => terminal.write(value, resolve));
+  for (const { offset, cols, rows } of sizes ?? []) {
+    await write(buffer.slice(start, offset));
+    terminal.resize(cols, rows);
+    start = offset;
+  }
+  await write(buffer.slice(start) + extra);
   return terminal;
 }
 
 describe('Scrollback', () => {
+  it('does not collect a marker for every discarded redraw of the same link', async () => {
+    const scrollback = new Scrollback(40);
+    const writes = vi.spyOn(xterm.Terminal.prototype, 'write');
+    try {
+      scrollback.append('\x1b[?1049h');
+      for (let i = 0; i < 100; i++)
+        scrollback.append('\x1b[H\x1b]8;;https://x.co\x07link\x1b]8;;\x07');
+      await scrollback.replay();
+      const screen = writes.mock.contexts[0] as xterm.Terminal;
+      expect(screen.markers.length).toBeLessThan(2);
+    } finally {
+      writes.mockRestore();
+    }
+  });
+
+  it('keeps shell history between full-screen programs when the pane resizes', async () => {
+    const scrollback = new Scrollback(100, { cols: 10, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h' + '\x1b[H'.repeat(35));
+    const shell = '\x1b[?1049l1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n\x1b[?1049h';
+    scrollback.append(shell + '› prompt');
+    scrollback.resize(11, 5);
+    const terminal = await replay(scrollback, 11, '\x1b[?1049l');
+    expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toBe('1');
+    terminal.dispose();
+  });
+
+  it('wraps above a footer after restoring the scroll region', async () => {
+    const scrollback = new Scrollback(25, { cols: 10, rows: 5, pause() {}, resume() {} });
+    scrollback.append('\x1b[?1049h\x1b[1;4r\x1b[4;1Hfooter\x1b[2;1H› 12345678');
+    scrollback.append('!\x1b[Hworking');
+    const terminal = await replay(scrollback);
+    expect(terminal.buffer.active.getLine(2)?.translateToString(true)).toBe('!');
+    terminal.dispose();
+  });
+
   it('wraps the next character when the last saved edit filled the row', async () => {
     const scrollback = new Scrollback(25, { cols: 10, rows: 5, pause() {}, resume() {} });
     scrollback.append('\x1b[?1049h\x1b[2;1H› 12345678');
@@ -26,7 +68,12 @@ describe('Scrollback', () => {
     const link = '\x1b]8;;https://x.co\x07link\x1b]8;;\x07';
     scrollback.append('\x1b[3;1H' + link + ' after');
     scrollback.resize(11, 5);
-    expect(await scrollback.replay()).toContain(link);
+    const { buffer, sizes } = await scrollback.replay();
+    expect(buffer).toContain(link);
+    expect(sizes).toEqual([
+      { offset: 0, cols: 10, rows: 5 },
+      { offset: buffer.length, cols: 11, rows: 5 },
+    ]);
     const terminal = await replay(scrollback, 11);
     expect(terminal.buffer.active.getLine(2)?.translateToString(true)).toBe('link after');
     terminal.dispose();
@@ -50,7 +97,7 @@ describe('Scrollback', () => {
       scrollback.append('\x1b[0m\x1b[0m');
       const terminal = await replay(scrollback, 10, '\r\n!');
       expect(terminal.buffer.active.getLine(1)?.translateToString(true)).toBe('› prompt');
-      expect(await scrollback.replay()).toContain('\x1b[?25l');
+      expect((await scrollback.replay()).buffer).toContain('\x1b[?25l');
       terminal.dispose();
     },
   );
@@ -60,7 +107,7 @@ describe('Scrollback', () => {
     scrollback.append('\x1b[?1049h' + ' '.repeat(64));
     const links = '\x1b]8;;https://x.co\x07link\x1b]8;;\x07\x1b]8;;https://y';
     scrollback.append(links);
-    expect(await scrollback.replay()).toContain(links);
+    expect((await scrollback.replay()).buffer).toContain(links);
   });
 
   it('applies earlier edits at the width they were drawn for', async () => {
@@ -130,7 +177,7 @@ describe('Scrollback', () => {
     const scrollback = new Scrollback(9);
     scrollback.append('old\x1b[?10');
     scrollback.append('49houtput');
-    expect(await scrollback.replay()).toBe('\x1b[?1049houtput');
+    expect((await scrollback.replay()).buffer).toBe('\x1b[?1049houtput');
     expect(scrollback.text()).toBe('49houtput');
   });
 
@@ -147,23 +194,23 @@ describe('Scrollback', () => {
     scrollback.append('back at the shell');
     const terminal = new xterm.Terminal({ cols: 120, rows: 32, allowProposedApi: true });
     const render = (data: string) => new Promise<void>((resolve) => terminal.write(data, resolve));
-    await render(await before);
+    await render((await before).buffer);
     expect(terminal.buffer.active.getLine(2)?.translateToString(true)).toBe('› new');
     terminal.reset();
     terminal.resize(155, 57);
-    await render(await after);
+    await render((await after).buffer);
     expect(terminal.buffer.active.getLine(2)?.translateToString(true)).toBe('› done');
     expect(terminal.buffer.active.getLine(53)?.translateToString(true)).toBe('› draft!');
-    expect(await scrollback.replay()).toBe('back at the shell');
+    expect((await scrollback.replay()).buffer).toBe('back at the shell');
     terminal.dispose();
   });
 
   it('restores only the last mouse protocol and clears modes on terminal reset', async () => {
     const scrollback = new Scrollback(6);
     scrollback.append('\x1b[?1000;1006h\x1b[?1003h\noutput');
-    expect(await scrollback.replay()).toBe('\x1b[?1003h\x1b[?1006houtput');
+    expect((await scrollback.replay()).buffer).toBe('\x1b[?1003h\x1b[?1006houtput');
     scrollback.append('\x1bccleared');
-    expect(await scrollback.replay()).toBe('leared');
+    expect((await scrollback.replay()).buffer).toBe('leared');
   });
 
   it('resumes the output stream once a large burst of full-screen edits drains', async () => {
