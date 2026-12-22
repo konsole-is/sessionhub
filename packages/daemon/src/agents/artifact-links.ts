@@ -128,7 +128,7 @@ function operation(words: string[]) {
 
 function shellUrls(command: string, response: unknown, stdout: unknown, failed: boolean) {
   const script = command
-    .replace(/<<-?[ \t]*['"]?(\w+)['"]?([^\n]*)\n[\s\S]*?^\t*\1[ \t]*$/gm, '$2')
+    .replace(/<<-?[ \t]*['"]?([\w-]+)(?![\w-])['"]?([^\n]*)\n[\s\S]*?^\t*\1[ \t]*$/gm, '$2')
     .replace(/^[ \t]*cat[ \t]*>[^;|&\n]+/gm, '');
   const commands = bashCommands(script).map((part) => ({ ...part, action: operation(part.words) }));
   const actions = commands.map(({ action, separator, redirects }, index) => {
@@ -173,7 +173,9 @@ function shellUrls(command: string, response: unknown, stdout: unknown, failed: 
     remaining[0] === 'post-issue' &&
     (remaining.length === 1 || (remaining.length === 2 && remaining[1] === 'html-url'))
   ) {
-    urls.push(createdUrlIn(response, 'issue'));
+    const issueResponse =
+      pr === -1 ? response : lines.filter((line) => !bareLink(line, 'pr')).join('\n');
+    urls.push(createdUrlIn(issueResponse, 'issue'));
   }
   return urls;
 }

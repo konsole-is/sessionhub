@@ -1400,6 +1400,37 @@ describe('ClaudeAdapter', () => {
       );
       expect(tracked()).toEqual([pr, pr + '3']);
     });
+
+    it('recognizes issue creation with a hyphenated heredoc delimiter', () => {
+      const { bash, tracked } = session();
+      bash(
+        `gh issue create -t Fix -F - <<'ISSUE-BODY'
+See ${issue(1)}
+gh issue view 1
+ISSUE-BODY`,
+        issue(2),
+      );
+      expect(tracked()).toEqual([issue(2)]);
+    });
+
+    it('tracks both URLs when API issue creation and PR creation share stdout', () => {
+      const { bash, tracked } = session();
+      const pr = 'https://github.com/acme/app/pull/42';
+      const command =
+        'gh api repos/acme/app/issues -f title=Fix --jq .html_url && gh pr create --fill';
+      bash(command, `${issue(1)}\n${pr}\n`);
+      expect(tracked().sort()).toEqual([issue(1), pr]);
+    });
+
+    it('skips ambiguous issue URLs in combined creation output', () => {
+      const { bash, tracked } = session();
+      const pr = 'https://github.com/acme/app/pull/42';
+      bash(
+        'gh api repos/acme/app/issues -f title=Fix --jq .html_url && gh pr create --fill',
+        `${issue(1)}\n${issue(2)}\n${pr}\n`,
+      );
+      expect(tracked()).toEqual([pr]);
+    });
   });
 
   it('does not add a pull request as an artifact of a review session', () => {
