@@ -7390,6 +7390,27 @@ describe('daemon over its socket', () => {
       }
     });
 
+    it.skipIf(process.platform === 'win32')(
+      'returns to the approved sibling folder after a shell profile changes directory',
+      async () => {
+        await restartDaemon(undefined, { env: { ...daemonEnv(), SHELL: '/bin/bash' } });
+        const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+        const cwd = join(linkedWorktree(), "owner's files");
+        mkdirSync(cwd);
+        writeFileSync(join(home, '.bashrc'), 'cd "$HOME/repo" && pwd -P > "$HOME/profile-dir"\n');
+        await setConfig({
+          agents: {
+            fake: { command: `pwd -P > "$HOME/agent-dir" && ${fakeAgentCommand}`, resume: null },
+          },
+        });
+        const sibling = await daemon.sessions.create({ cwd }, 'agent', { siblingOf: caller.id });
+        const [terminal] = daemon.sessions.terminals(sibling.id);
+        await waitFor(() => daemon.host.buffer(terminal!.id).includes('fake agent ready'));
+        expect(readFileSync(join(home, 'profile-dir'), 'utf8').trim()).toBe(repo);
+        expect(readFileSync(join(home, 'agent-dir'), 'utf8').trim()).toBe(sibling.cwd);
+      },
+    );
+
     it.runIf(process.platform === 'win32')(
       'loads the Git Bash profile and prompt hooks in the sibling checkout before launching',
       async () => {
@@ -8004,6 +8025,59 @@ PROMPT_COMMAND='if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_R
       } finally {
         spy.mockRestore();
       }
+    });
+
+    it.each(['replacement', 'enclosing checkout'])(
+      'cancels a sibling when the Git layout changes around the same folder (%s)',
+      async (change) => {
+        const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+        const outer = join(home, 'outer');
+        const root = join(outer, 'inner');
+        const cwd = join(root, 'sub');
+        mkdirSync(cwd, { recursive: true });
+        gitRepo(root);
+        const original = statSync(cwd, { bigint: true }).ino;
+        const linked = linkedWorktree();
+        const destination = change === 'replacement' ? root : outer;
+        changeDuringShellStart(() => {
+          if (change === 'replacement') renameSync(join(root, '.git'), join(home, 'previous'));
+          renameSync(join(linked, '.git'), join(destination, '.git'));
+          execFileSync('git', ['worktree', 'repair', destination], {
+            cwd: repo,
+            env: gitTestEnv,
+            stdio: 'pipe',
+          });
+        });
+        const writes = vi.spyOn(daemon.host, 'write');
+        await expect(
+          daemon.sessions.create({ cwd, inMainCheckout: true }, 'agent', { siblingOf: caller.id }),
+        ).rejects.toThrow(/cancelled/i);
+        expect(writes).not.toHaveBeenCalled();
+        expect(statSync(cwd, { bigint: true }).ino).toBe(original);
+        expect(existsSync(join(destination, '.git'))).toBe(true);
+      },
+    );
+
+    it('preserves a nested checkout added to a new sibling worktree during shell startup', async () => {
+      await turnOn();
+      const cwd = join(repo, 'sub');
+      mkdirSync(cwd);
+      writeFileSync(join(cwd, 'file'), 'tracked');
+      execFileSync('git', ['add', 'sub'], { cwd: repo, env: gitTestEnv });
+      execFileSync('git', ['commit', '-qm', 'subfolder'], { cwd: repo, env: gitTestEnv });
+      const caller = await daemon.sessions.create({ cwd: repo, inMainCheckout: true });
+      const writes = vi.spyOn(daemon.host, 'write');
+      changeDuringShellStart(() => {
+        execFileSync('git', ['init', '-q'], {
+          cwd: join(linkedCheckout(), 'sub'),
+          env: gitTestEnv,
+        });
+      });
+      await expect(
+        daemon.sessions.create({ cwd }, 'agent', { siblingOf: caller.id }),
+      ).rejects.toThrow(/cancelled/i);
+      expect(writes).not.toHaveBeenCalled();
+      expect(existsSync(join(linkedCheckout(), 'sub', '.git'))).toBe(true);
     });
 
     it.each(['spawn', 'exit', 'changed owner'])(

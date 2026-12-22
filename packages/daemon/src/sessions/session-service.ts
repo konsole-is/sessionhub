@@ -1,8 +1,9 @@
 import { hookEnv } from '../worktrees/hooks.ts';
 import { randomUUID } from 'node:crypto';
-import { existsSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import type {
   Config,
   CreatedWorktree,
@@ -245,6 +246,23 @@ interface StartingSibling {
   claim: (() => boolean) | undefined;
 }
 
+function gitLayout(folder: string) {
+  const entries = [];
+  try {
+    for (let root = folder; ; root = dirname(root)) {
+      const entry = lstatSync(join(root, '.git'), { bigint: true, throwIfNoEntry: false });
+      if (entry) {
+        const { dev, ino, birthtimeNs } = entry;
+        const changed = entry.isDirectory() ? null : entry.ctimeNs;
+        entries.push({ root, dev, ino, birthtimeNs, changed });
+      }
+      if (dirname(root) === root) return entries;
+    }
+  } catch {
+    return null;
+  }
+}
+
 /** How long sendToAgent waits after the text before it presses Enter, and after the Enter. */
 export const SUBMIT_DELAY_MS = 300;
 
@@ -471,7 +489,7 @@ export class SessionService {
     let insertStarted = false;
     const placing = (async () => {
       const originalFolder = siblingOf ? captureFolder(folder) : undefined;
-      const originalRoot = siblingOf ? gitEntryAbove(folder) : null;
+      const originalLayout = siblingOf ? gitLayout(folder) : null;
       const repo = await this.repositoryOf(folder);
       const linked = repo?.worktree ? realPath(repo.worktree) : null;
       // A sibling reserves the checkout at insertion and transfers the marker at launch.
@@ -480,21 +498,20 @@ export class SessionService {
         const placed = await this.placeSession(id, folder, repo, agent, params, internal);
         let claim: (() => boolean) | undefined;
         const checks = placed.checkout ? [placed.checkout.unchanged] : [];
-        if (originalFolder && !placed.createdWorktree) {
-          const root = repo ? (linked ?? realPathOrSame(repo.main)) : null;
-          checks.push(
-            originalFolder,
-            () => root === originalRoot && gitEntryAbove(placed.cwd) === root,
-          );
-        }
+        if (originalFolder && !placed.createdWorktree) checks.push(originalFolder);
         const unchanged = () => checks.every((check) => check());
         const worktrees = linked ? [linked] : [];
         const admitted: StartingSibling['worktrees'] = [];
         try {
-          if (siblingOf && repo) {
+          if (siblingOf) {
+            const layout = placed.createdWorktree ? gitLayout(placed.cwd) : originalLayout;
+            const root =
+              placed.createdWorktree?.path ?? linked ?? (repo && realPathOrSame(repo.main));
+            if (!layout || (layout[0]?.root ?? null) !== root)
+              throw new RpcError('The worktree changed during setup', 'worktree_in_use');
+            checks.push(() => isDeepStrictEqual(gitLayout(placed.cwd), layout));
             if (placed.createdWorktree) worktrees.push(placed.createdWorktree.path);
-            const destination = placed.createdWorktree?.path ?? linked ?? repo.main;
-            worktrees.push(...(await this.enclosingWorktrees(destination)));
+            worktrees.push(...(await this.enclosingWorktrees(layout.slice(1))));
             for (const path of worktrees) {
               if (path !== placed.createdWorktree?.path)
                 checks.push(captureLinkedCheckout(path).unchanged);
@@ -2353,12 +2370,9 @@ export class SessionService {
     );
   }
 
-  private async enclosingWorktrees(checkout: string): Promise<string[]> {
+  private async enclosingWorktrees(entries: { root: string }[]): Promise<string[]> {
     const worktrees: string[] = [];
-    let root = checkout;
-    while (dirname(root) !== root) {
-      const enclosing = gitEntryAbove(dirname(root));
-      if (!enclosing) break;
+    for (const { root: enclosing } of entries) {
       const repo = await this.repositoryOf(enclosing);
       if (!repo)
         throw new RpcError(
@@ -2366,7 +2380,6 @@ export class SessionService {
           'worktree_failed',
         );
       if (repo.worktree) worktrees.push(realPath(repo.worktree));
-      root = enclosing;
     }
     return worktrees;
   }
@@ -2715,7 +2728,14 @@ export class SessionService {
       id: record.id,
       ...shell,
       cwd: enterAfterCheck ? this.shellStateDir : record.cwd,
-      env: { ...this.terminalEnv(record.sessionId), ...extraEnv },
+      env: {
+        ...this.terminalEnv(record.sessionId),
+        ...extraEnv,
+        ...(sibling && {
+          SESSIONHUB_LAUNCH_CWD:
+            process.platform === 'win32' ? record.cwd.replaceAll('\\', '/') : record.cwd,
+        }),
+      },
     });
     // Typing the command into the user's own shell applies the shell profile,
     // direnv and shell functions that choose the agent's configuration.
@@ -2762,9 +2782,8 @@ export class SessionService {
         return false;
       }
       if (launch) this.mcpCallers.set(launch.token, { record, launch });
-      const enter = enterAfterCheck
-        ? `builtin cd -- ${shellQuote(record.cwd.replaceAll('\\', '/'))} || exit 1; `
-        : '';
+      const cd = ['bash', 'zsh', 'fish'].includes(this.shellName()) ? 'builtin cd' : 'command cd';
+      const enter = sibling ? `${cd} "$SESSIONHUB_LAUNCH_CWD" || exit 1; ` : '';
       this.host.write(record.id, enter + (launch?.command ?? command) + '\r');
       if (this.startingSiblings.delete(record.sessionId))
         this.store.setValue(siblingLaunchKey(record.sessionId), null);
