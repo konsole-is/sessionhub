@@ -282,22 +282,43 @@ describe('GithubHost.addComment', () => {
 });
 
 describe('GithubHost.checkLog', () => {
-  /** Puts a gh first on PATH that prints its arguments, or fails with `status`. */
-  async function withEchoGh<T>(status: number, body: () => Promise<T>): Promise<T> {
+  async function checkLog(script: string): Promise<string> {
     const bin = mkdtempSync(join(tmpdir(), 'sessionhub-gh-'));
-    writeProgram(bin, 'gh', `echo "gh $*"\necho "end of log"\nexit ${status}`);
-    return withFirstOnPath(bin, body);
+    writeProgram(bin, 'gh', script);
+    return withFirstOnPath(bin, () => new GithubHost().checkLog('acme/widgets', '4711'));
   }
 
-  it('gives the log of the Actions job that the log id names', async () => {
-    const log = await withEchoGh(0, () => new GithubHost().checkLog('acme/widgets', '4711'));
-    expect(log).toBe('gh api repos/acme/widgets/actions/jobs/4711/logs\nend of log\n');
+  it('reads the requested Actions job as plain text when gh blocks terminal escapes', async () => {
+    const log = await checkLog(`
+      if [ "$3" != --allow-escape-sequences ]; then
+        echo 'the response contains terminal escape sequences' >&2
+        exit 1
+      fi
+      echo "$1 $2"
+      printf '\\033[31mfailed\\033[0m\\n\\tline 2\\007\\033'
+    `);
+    expect(log).toBe('api repos/acme/widgets/actions/jobs/4711/logs\nfailed\n\tline 2');
   });
 
-  it('rejects when gh cannot download the log', async () => {
+  it('reads formatted logs with older versions of gh', async () => {
+    const log = await checkLog(`
+      if [ -n "$3" ]; then
+        echo "unknown flag: $3" >&2
+        exit 1
+      fi
+      printf '\\033[31mfailed\\033[0m\\n'
+    `);
+    expect(log).toBe('failed\n');
+  });
+
+  it('propagates a download error without retrying it as a flag error', async () => {
     await expect(
-      withEchoGh(1, () => new GithubHost().checkLog('acme/widgets', '4711')),
-    ).rejects.toThrow();
+      checkLog(`
+      if [ -z "$3" ]; then exit 0; fi
+      echo 'gh: HTTP 404' >&2
+      exit 1
+    `),
+    ).rejects.toThrow('HTTP 404');
   });
 });
 
