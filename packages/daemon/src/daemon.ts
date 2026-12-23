@@ -587,7 +587,7 @@ export class Daemon {
       const note =
         event.event === 'PostToolUse'
           ? joinNotes(
-              this.ciSender.take(session.id),
+              session.state === 'working' ? this.ciSender.take(session.id) : null,
               // A late hook of an agent that stopped must not take a note that it never reads.
               this.sessions.agentRunning(session.id)
                 ? this.projects.takeNote(session.id, Date.now())

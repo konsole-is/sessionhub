@@ -780,6 +780,18 @@ describe('daemon over its socket', () => {
       expect(output()).not.toContain('got: CI results');
     });
 
+    it('keeps a pass for the agent when a late tool hook follows an interrupt', async () => {
+      const { session, finish, output } = await reviewDuringCi('passed');
+      await finish();
+      await client.request('hooks.event', hookEvent('Interrupt', {}, { sessionEnv: session.id }));
+      expect(daemon.sessions.get(session.id).state).toBe('idle');
+      expect(await afterTool(session.id)).toBeNull();
+      expect(daemon.store.ciResult('github:acme/widgets#5')?.status).toBe('due');
+      await daemon['ciSender'].run();
+      await waitFor(() => output().includes('All 2 checks passed.'));
+      expect(output().match(/got: CI results/g)).toHaveLength(1);
+    });
+
     it('sends the final failure when the review turn renews the wait before CI finishes', async () => {
       const { endTurn, stop, finish, output } = await reviewDuringCi();
       await endTurn();
