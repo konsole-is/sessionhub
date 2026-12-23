@@ -463,14 +463,30 @@ describe('TerminalPane', () => {
       await vi.waitFor(() => expect(sent).toEqual(['\x1b[O']));
     });
 
-    it('keeps the cursor reply ahead of a subsequent focus report at startup', async () => {
+    it('sends the cursor and focus replies together in order at startup', async () => {
       const sent: string[] = [];
       const reply = attachWith(undefined, sent);
       const term = terminals.at(-1)!;
       vi.spyOn(term, 'write').mockImplementation((data, done) => term.xterm.write(data, done));
       await reply({ buffer: '\x1b[6n\x1b[?1004h', replyFrom: 0 });
-      await vi.waitFor(() => expect(sent).toHaveLength(2));
-      expect(sent).toEqual(['\x1b[1;1R', '\x1b[O']);
+      await vi.waitFor(() => expect(sent).toEqual(['\x1b[1;1R\x1b[O']));
+    });
+
+    it('does not send a pending cursor reply into a replacement shell', async () => {
+      const sent: string[] = [];
+      const reply = attachWith(undefined, sent);
+      const term = terminals.at(-1)!;
+      vi.spyOn(term, 'write').mockImplementation((data, done) => term.xterm.write(data, done));
+      await exit(1);
+      await emit('new\x1b[6n', 0, 2);
+      await reply({ buffer: '\x1b[6n', generation: 1, replayStart: 0, end: 4 });
+      await new Promise<void>((done) => term.xterm.write('', done));
+      expect(sent).toHaveLength(1);
+      expect(window.sessionhub!.request).toHaveBeenCalledWith('terminals.write', {
+        terminalId: 't1',
+        data: sent[0],
+        parsed: { generation: 2, end: 7 },
+      });
     });
 
     it.each(['tracking stops', 'the program exits'])(
@@ -534,8 +550,7 @@ describe('TerminalPane', () => {
       await emit(query);
       await reply({ buffer: first, replyFrom: first.length + last.length, replayId: 'r' });
       xterm.input('a');
-      await vi.waitFor(() => expect(sent).toContain(color));
-      expect(sent).toEqual(['a', color, '\x1b[1;1R']);
+      await vi.waitFor(() => expect(sent).toEqual(['a', color + '\x1b[1;1R']));
       expect(xterm.modes.sendFocusMode).toBe(false);
     });
 

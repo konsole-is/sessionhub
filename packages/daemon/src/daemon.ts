@@ -808,11 +808,11 @@ export class Daemon {
         connection.attached.delete(terminalId),
         null
       ),
-      'terminals.write': ({ terminalId, data, parsed }) => (
-        this.sessions.ownerTypes(terminalId, data),
-        parsed && this.host.acknowledge(terminalId, parsed),
-        null
-      ),
+      'terminals.write': ({ terminalId, data, parsed }) => {
+        if (!parsed || this.host.acknowledge(terminalId, parsed))
+          this.sessions.ownerTypes(terminalId, data);
+        return null;
+      },
       'terminals.resize': ({ terminalId, cols, rows }) => (
         this.host.resize(terminalId, cols, rows),
         null

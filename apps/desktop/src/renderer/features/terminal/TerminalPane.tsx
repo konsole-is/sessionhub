@@ -329,10 +329,29 @@ export function TerminalPane({
     });
 
     let parsed: TerminalProgress | undefined;
+    let generation: number | undefined;
     const write = (data: string) =>
-      void request('terminals.write', { terminalId, data, parsed }).catch(() => {});
-    // xterm emits replies just before its write callback records the parsed position.
-    const forward = (data: string) => queueMicrotask(() => write(data));
+      void request('terminals.write', {
+        terminalId,
+        data,
+        parsed: parsed?.generation === generation ? parsed : undefined,
+      }).catch(() => {});
+    // xterm emits replies before the write callback. Send them together so a
+    // disconnect cannot acknowledge a query whose reply is still in the pane.
+    let input = '';
+    const flushInput = () => {
+      if (input) write(input);
+      input = '';
+    };
+    const forward = (data: string) => {
+      if (!input) queueMicrotask(flushInput);
+      input += data;
+    };
+    const recordProgress = (source: number, end: number) => {
+      parsed = { generation: source, end };
+      if (source === generation) flushInput();
+      else input = '';
+    };
     const copy = () => {
       const text = term.getSelection();
       if (text) void bridge().clipboard.writeText(text);
@@ -389,7 +408,6 @@ export function TerminalPane({
     // Where the attached scrollback ends. The main process does not keep the order of the attach
     // reply and the output events, so output that the scrollback holds can come before or after it.
     let attachedEnd: number | undefined;
-    let generation: number | undefined;
     let unparsed = 0;
     // Resizing the shell while the daemon serializes a snapshot would mix
     // redraws at the new size with output drawn for the saved size.
@@ -423,7 +441,7 @@ export function TerminalPane({
       const output =
         attachedEnd !== undefined && start < attachedEnd ? data.slice(attachedEnd - start) : data;
       writeOutput(output, () => {
-        if (source !== undefined) parsed = { generation: source, end };
+        if (source !== undefined) recordProgress(source, end);
       });
     };
     const receive = (event: Output) => {
@@ -505,7 +523,7 @@ export function TerminalPane({
         let resize = 1;
         const progress = (offset: number) => {
           if (attachedGeneration !== undefined && replayStart !== undefined)
-            parsed = { generation: attachedGeneration, end: replayStart + offset };
+            recordProgress(attachedGeneration, replayStart + offset);
         };
         progress(0);
         replayGeneration = attachedGeneration;

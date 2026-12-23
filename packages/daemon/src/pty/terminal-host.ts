@@ -247,15 +247,13 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     this.running.get(id)?.process.write(data);
   }
 
-  acknowledge(id: string, { generation, end }: TerminalProgress): void {
+  /** False when the input is for a process that no longer owns this terminal. */
+  acknowledge(id: string, { generation, end }: TerminalProgress): boolean {
     const entry = this.running.get(id);
-    if (
-      entry &&
-      entry.generation === generation &&
-      Number.isSafeInteger(end) &&
-      end <= entry.scrollback.end
-    )
+    if (!entry || entry.generation !== generation) return false;
+    if (Number.isSafeInteger(end) && end <= entry.scrollback.end)
       entry.parsed = Math.max(entry.parsed, end);
+    return true;
   }
 
   resize(id: string, cols: number, rows: number): void {
