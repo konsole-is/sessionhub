@@ -20,7 +20,7 @@ import {
   useReviewState,
   useUpdateComment,
 } from './ReviewComments.tsx';
-import { commentsInOrder, overallOf, sendable, toDecide } from './review.ts';
+import { commentsInOrder, isCurrent, overallOf, sendable, toDecide } from './review.ts';
 import { holdingSubmit, useUnsavedField } from './unsaved.ts';
 import styles from './ReviewsView.module.css';
 
@@ -35,6 +35,7 @@ function OverallComment() {
   const [editing, setEditing] = useState<{
     body: string;
     head: string;
+    base: string;
     proposal: number | undefined;
   } | null>(null);
   const queryClient = useQueryClient();
@@ -73,6 +74,7 @@ function OverallComment() {
                 sessionId: view.sessionId,
                 body,
                 head: editing.head,
+                base: editing.base,
                 ...(editing.proposal !== undefined ? { proposal: editing.proposal } : {}),
               }),
             )
@@ -86,7 +88,7 @@ function OverallComment() {
           ) : (
             <p className={styles.dim}>No overall comment yet.</p>
           )}
-          {overall && overall.head !== view.head && (
+          {overall && !isCurrent(view, overall) && (
             <p className={styles.warn}>The pull request changed since this text was written.</p>
           )}
           {view.overall === undefined ? (
@@ -101,6 +103,7 @@ function OverallComment() {
                   setEditing({
                     body: overall?.body ?? '',
                     head: view.head,
+                    base: view.base,
                     proposal: view.overall ? undefined : view.proposedReview?.at,
                   })
                 }

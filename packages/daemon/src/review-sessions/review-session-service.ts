@@ -410,23 +410,24 @@ export class ReviewSessionService {
     sessionId,
     body,
     head,
+    base,
     proposal,
   }: ParamsOf<'reviews.setOverall'>): Promise<ResultOf<'reviews.setOverall'>> {
     return this.inTurn(sessionId, async () => {
       const review = this.reviewOf(sessionId);
       const text = body.trim() === '' ? null : checkedBody(body);
       const changed = proposal !== undefined && review.proposedReview?.at === proposal;
-      const writtenAt = head ?? review.head;
+      const at = { head: head ?? review.head, base: base ?? review.base };
       const before = changed ? review.proposedReview : review.overall;
-      // A verdict on other commits does not carry over to this text.
-      const event = before?.head === writtenAt ? before.event : null;
+      // A verdict on another diff does not carry over to this text.
+      const event = before?.head === at.head && before.base === at.base ? before.event : null;
       // Without a text of the owner, a proposal that waits would go out in its place.
       const waits = !changed && this.proposedNow(review) !== null;
       this.store.updateReview(sessionId, {
         overall:
           text === null && !waits
             ? null
-            : { body: text ?? '', event, by: 'you', at: Date.now(), head: writtenAt },
+            : { body: text ?? '', event, by: 'you', at: Date.now(), ...at },
         ...(changed ? { proposedReview: null } : {}),
       });
       this.notifier.changed('reviews', sessionId);
@@ -449,9 +450,9 @@ export class ReviewSessionService {
         proposed.base !== review.base
       )
         throw new RpcError('the proposed overall comment changed', 'outdated');
-      const { body, event, at, head } = proposed;
+      const { body, event, at, head, base } = proposed;
       this.store.updateReview(sessionId, {
-        overall: { body, event, by: 'agent', at, head },
+        overall: { body, event, by: 'agent', at, head, base },
         proposedReview: null,
       });
       this.notifier.changed('reviews', sessionId);

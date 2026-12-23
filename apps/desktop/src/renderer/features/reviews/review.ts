@@ -17,9 +17,13 @@ export function overallOf(view: ReviewView): ReviewOverall | null {
   if (view.overall) return view.overall.body ? view.overall : null;
   const proposed = view.proposedReview;
   if (!proposed) return null;
-  const { body, event, at, head } = proposed;
-  return { body, event, by: 'agent', at, head };
+  const { body, event, at, head, base } = proposed;
+  return { body, event, by: 'agent', at, head, base };
 }
+
+/** True when `text` was written about the diff that `view` shows. */
+export const isCurrent = (view: ReviewView, text: Pick<ReviewOverall, 'head' | 'base'>) =>
+  text.head === view.head && text.base === view.base;
 
 /** The review `now` after a Submit sent `sent`, until the next read of it. */
 export function afterSubmit(now: ReviewView, sent: ReviewView): ReviewView {

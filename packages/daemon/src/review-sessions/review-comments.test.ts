@@ -400,7 +400,7 @@ describe('drafts and comment actions', manyGitCommands, () => {
       const { head, base } = env.daemon.store.review(session.id)!;
       return { body, event: 'request_changes' as const, at, head, base };
     };
-    const set = (body: string, more: { proposal?: number; head?: string } = {}) =>
+    const set = (body: string, more: { proposal?: number; head?: string; base?: string } = {}) =>
       env.client.request('reviews.setOverall', { sessionId: session.id, body, ...more });
 
     it('keeps the text and the verdict of a proposal that the owner changed', async () => {
@@ -454,6 +454,15 @@ describe('drafts and comment actions', manyGitCommands, () => {
         proposal: 6,
       });
       expect((await view()).overall).toMatchObject({ body: 'Good.' });
+    });
+
+    it('drops the verdict of a text that the owner wrote at another base', async () => {
+      await env.daemon.reviewSessions.storeProposals(session.id, [], proposed(5, 'Good.'));
+      const { head, base } = await view();
+      env.daemon.store.updateReview(session.id, { base: head });
+      await set('Fine.', { proposal: 5, head, base: head });
+      expect((await view()).overall).toMatchObject({ event: null, head, base: head });
+      expect(base).not.toBe(head);
     });
 
     it('goes away with a blank text, and after a Submit', async () => {

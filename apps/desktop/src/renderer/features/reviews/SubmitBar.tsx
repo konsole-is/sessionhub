@@ -10,7 +10,7 @@ import { ErrorText } from '../../components/ErrorText.tsx';
 import { plural } from '../../components/format.ts';
 import { menuStep } from '../../components/menuKeys.ts';
 import { Markdown } from '../overview/Markdown.tsx';
-import { afterSubmit, overallOf, sendable, toDecide } from './review.ts';
+import { afterSubmit, isCurrent, overallOf, sendable, toDecide } from './review.ts';
 import { useHasUnsaved, useSubmitHeld } from './unsaved.ts';
 import styles from './SubmitBar.module.css';
 
@@ -64,8 +64,8 @@ export function SubmitBar({
   const pr = view.pullRequest;
   const ended = pr.state === 'merged' || pr.state === 'closed';
   const overall = overallOf(view);
-  // A verdict on older commits is not a suggestion for these ones.
-  const verdictOf = [view.proposedReview, overall].find((text) => text?.head === view.head);
+  // A verdict on another diff is not a suggestion for this one.
+  const verdictOf = [view.proposedReview, overall].find((text) => text && isCurrent(view, text));
   const suggested = verdictOf?.event ?? null;
   const unsaved = useHasUnsaved(view.sessionId);
   const held = useSubmitHeld(view.sessionId);
@@ -194,7 +194,7 @@ export function SubmitBar({
               {overall ? (
                 <>
                   <Markdown breaks text={overall.body} />
-                  {overall.head !== view.head && (
+                  {!isCurrent(view, overall) && (
                     <p className={styles.warn}>
                       The pull request changed since this text was written.
                     </p>

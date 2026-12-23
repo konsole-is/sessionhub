@@ -1103,6 +1103,8 @@ export interface ReviewOverall {
   at: number;
   /** The pinned head when the text was last written. */
   head: string;
+  /** The pinned merge base when the text was last written. */
+  base: string;
 }
 
 /** A request of the owner for comments of the review session. */

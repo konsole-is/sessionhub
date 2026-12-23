@@ -429,12 +429,12 @@ export interface Methods {
   /**
    * Keeps `body` as the overall comment of the review, or removes the overall comment when `body`
    * is blank. `proposal` is the `at` of the proposed overall comment that the owner changed: that
-   * proposal then goes away. A newer proposal stays beside the text of the owner, also beside a
-   * blank one. `head` is the `ReviewView.head` that the owner wrote the text at, and the pinned
-   * head without it.
+   * proposal then goes away. A newer proposal stays beside the text of the owner. `head` and
+   * `base` are those of the `ReviewView` that the owner wrote the text at, and the pinned ones
+   * without them.
    */
   'reviews.setOverall': {
-    params: { sessionId: string; body: string; head?: string; proposal?: number };
+    params: { sessionId: string; body: string; head?: string; base?: string; proposal?: number };
     result: null;
   };
   /**

@@ -13,6 +13,7 @@ const overall = {
   by: 'you' as const,
   at: 1,
   head: '0123456789abcdef',
+  base: 'fedcba9876543210',
 };
 const proposed = { id: 9, state: 'proposed' as const, origin: 'agent' as const };
 
@@ -104,10 +105,13 @@ describe('SubmitBar', () => {
     expect(await screen.findByText('Your review is on GitHub.')).toBeVisible();
   });
 
-  it('does not suggest a verdict on older commits', async () => {
-    const { user } = show(reviewView({ overall: { ...overall, head: 'older' } }));
-    expect(await openMenu(user)).not.toHaveTextContent('Suggested');
-  });
+  it.each([{ head: 'older' }, { base: 'older' }])(
+    'does not suggest a verdict on another diff, %o',
+    async (older) => {
+      const { user } = show(reviewView({ overall: { ...overall, ...older } }));
+      expect(await openMenu(user)).not.toHaveTextContent('Suggested');
+    },
+  );
 
   it('stays open after a click on the overall comment', async () => {
     const { user } = show(reviewView({ overall }));

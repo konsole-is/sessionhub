@@ -16,6 +16,7 @@ const full: View = reviewView({
     by: 'agent',
     at: 0,
     head,
+    base: 'fedcba9876543210',
   },
   comments: [
     reviewComment({
@@ -72,7 +73,14 @@ export const NewerText: Story = {
   parameters: {
     bridge: bridgeFor({
       ...full,
-      overall: { body: 'Please add a limit.', event: null, by: 'you', at: 0, head: 'older' },
+      overall: {
+        body: 'Please add a limit.',
+        event: null,
+        by: 'you',
+        at: 0,
+        head: 'older',
+        base: 'older',
+      },
       proposedReview: {
         body: 'The new limit is right. One question is left.',
         event: 'comment',

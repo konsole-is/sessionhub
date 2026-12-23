@@ -153,7 +153,7 @@ describe('ReviewsView submit', () => {
   it.each(['is slow', 'fails'])('offers no sent text again when the next read %s', async (how) => {
     let sent = false;
     const view = reviewView({
-      overall: { body: 'Two concerns.', event: null, by: 'you', at: 1, head },
+      overall: { body: 'Two concerns.', event: null, by: 'you', at: 1, head, base },
       comments: [
         reviewComment({ id: 1 }),
         suggestion({ id: 2 }),
@@ -229,7 +229,7 @@ describe('ReviewsView overall comment', () => {
     ['the use of a newer text', 'reviews.useProposedOverall', 'Use this text'],
   ])('keeps Submit off after %s until the review shows the text', async (_, method, button) => {
     const before = reviewView({
-      overall: { body: 'Mine.', event: null, by: 'you', at: 1, head },
+      overall: { body: 'Mine.', event: null, by: 'you', at: 1, head, base },
       proposedReview: proposal('All good.', 8),
     });
     let saved = false;
@@ -262,7 +262,7 @@ describe('ReviewsView overall comment', () => {
   it('holds the field, Cancel and Submit while an unchanged text is saved', async () => {
     let done!: () => void;
     const { user } = show(
-      reviewView({ overall: { body: 'Mine.', event: null, by: 'you', at: 1, head } }),
+      reviewView({ overall: { body: 'Mine.', event: null, by: 'you', at: 1, head, base } }),
       { 'reviews.setOverall': () => new Promise<null>((resolve) => (done = () => resolve(null))) },
     );
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
@@ -280,7 +280,9 @@ describe('ReviewsView overall comment', () => {
   });
 
   it('keeps Submit off after a save whose read failed, until a read succeeds', async () => {
-    const before = reviewView({ overall: { body: 'Mine.', event: null, by: 'you', at: 1, head } });
+    const before = reviewView({
+      overall: { body: 'Mine.', event: null, by: 'you', at: 1, head, base },
+    });
     let saved = false;
     let down = true;
     const { user } = show(before, {
@@ -306,7 +308,7 @@ describe('ReviewsView overall comment', () => {
 
   it('keeps Submit off when a decision on a comment follows a save whose read failed', async () => {
     const view = reviewView({
-      overall: { body: 'Old.', event: null, by: 'you', at: 1, head },
+      overall: { body: 'Old.', event: null, by: 'you', at: 1, head, base },
       comments: [suggestion()],
     });
     let failing = false;
@@ -370,6 +372,7 @@ describe('ReviewsView overall comment', () => {
       sessionId: 's1',
       body: 'Too slow. Cache it.',
       head,
+      base,
       proposal: 7,
     });
     await waitFor(() => expect(section).toHaveFocus());
@@ -378,7 +381,7 @@ describe('ReviewsView overall comment', () => {
   it('sends no waiting text of the agent in place of one that the owner removed', async () => {
     show(
       reviewView({
-        overall: { body: '', event: null, by: 'you', at: 1, head },
+        overall: { body: '', event: null, by: 'you', at: 1, head, base },
         proposedReview: proposal('All good.', 8),
       }),
     );
@@ -389,10 +392,22 @@ describe('ReviewsView overall comment', () => {
     expect(screen.getByText('Nothing to send yet.')).toBeVisible();
   });
 
+  it('says that the pull request changed when only its base moved since the text', async () => {
+    show(
+      reviewView({
+        overall: { body: 'Mine.', event: null, by: 'you', at: 1, head, base: 'older' },
+      }),
+    );
+    const section = await screen.findByRole('region', { name: 'Overall comment' });
+    expect(
+      within(section).getByText('The pull request changed since this text was written.'),
+    ).toBeVisible();
+  });
+
   it('shows a newer text of the agent beside the one of the owner, and takes it on request', async () => {
     const { user, request } = show(
       reviewView({
-        overall: { body: 'Mine.', event: null, by: 'you', at: 1, head: 'older' },
+        overall: { body: 'Mine.', event: null, by: 'you', at: 1, head: 'older', base },
         proposedReview: proposal('All good.', 8),
       }),
       { 'reviews.useProposedOverall': () => null },
