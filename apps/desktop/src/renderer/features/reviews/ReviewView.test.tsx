@@ -294,6 +294,7 @@ describe('ReviewView comments', () => {
       sessionId: 's1',
       id: 7,
       action: 'reject',
+      replaces: 'Use a constant.',
     });
   });
 
@@ -349,6 +350,7 @@ describe('ReviewView comments', () => {
       sessionId: 's1',
       id: 3,
       action: 'delete',
+      replaces: reviewComment({ id: 3 }).body,
     });
   });
 
@@ -856,6 +858,7 @@ describe('ReviewView comments on code that changed', () => {
       sessionId: 's1',
       id: 5,
       action: 'delete',
+      replaces: 'Keep this?',
     });
   });
 

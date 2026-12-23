@@ -444,6 +444,7 @@ export class ReviewSessionService {
   useProposedOverall({
     sessionId,
     proposal,
+    replaces,
   }: ParamsOf<'reviews.useProposedOverall'>): Promise<ResultOf<'reviews.useProposedOverall'>> {
     return this.inTurn(sessionId, async () => {
       const review = this.reviewOf(sessionId);
@@ -455,6 +456,7 @@ export class ReviewSessionService {
         proposed.base !== review.base
       )
         throw new RpcError('the proposed overall comment changed', 'outdated');
+      checkReplaces(replaces, review.overall?.body ?? '');
       const { body, event, at, head, base } = proposed;
       this.store.updateReview(sessionId, {
         overall: { body, event, by: 'agent', at, head, base },
@@ -818,6 +820,7 @@ export class ReviewSessionService {
         break;
       case 'reject':
         if (comment.state !== 'proposed' && comment.state !== 'draft') refuse();
+        checkReplaces(params.replaces, comment.body);
         patch = { state: 'rejected', rejectedFrom: comment.state };
         break;
       case 'undo':
@@ -832,6 +835,7 @@ export class ReviewSessionService {
         break;
       case 'delete':
         if (comment.state !== 'draft') refuse();
+        checkReplaces(params.replaces, comment.body);
         this.store.deleteReviewComment(comment.id);
         this.notifier.changed('reviews', params.sessionId);
         return null;

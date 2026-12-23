@@ -173,9 +173,8 @@ export function CommentContent({ comment }: { comment: ReviewComment }) {
   // An older daemon, which sends no overall comment, rejects only a suggestion.
   const rejects = proposed || (comment.origin === 'agent' && view.overall !== undefined);
   const run = (action: CommentAction) => {
-    const seen = action === 'accept' ? { replaces: comment.body } : undefined;
     void act
-      .run(() => update(comment.id, action, seen))
+      .run(() => update(comment.id, action, { replaces: comment.body }))
       .then((ok) => ok && focusBlock(root.current));
   };
   return (

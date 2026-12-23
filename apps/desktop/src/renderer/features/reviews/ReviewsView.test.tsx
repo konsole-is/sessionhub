@@ -226,6 +226,7 @@ describe('ReviewsView submit', () => {
       sessionId: 's1',
       id: 2,
       action: 'delete',
+      replaces: suggestion().body,
     });
   });
 
@@ -239,6 +240,7 @@ describe('ReviewsView submit', () => {
       sessionId: 's1',
       id: 2,
       action: 'reject',
+      replaces: suggestion().body,
     });
   });
 
@@ -515,6 +517,7 @@ describe('ReviewsView overall comment', () => {
     expect(request).toHaveBeenCalledWith('reviews.useProposedOverall', {
       sessionId: 's1',
       proposal: 8,
+      replaces: 'Mine.',
     });
   });
 

@@ -225,6 +225,43 @@ describe('a discussion about a comment of the review', manyGitCommands, () => {
     });
   });
 
+  it('keeps the agreed overall comment when a newer text was taken in place of the old one', async () => {
+    await setOverall('My concerns.');
+    const { head, base } = env.daemon.store.review(session.id)!;
+    await env.daemon.reviewSessions.storeProposals(session.id, [], {
+      body: 'Too slow.',
+      event: 'comment',
+      at: 5,
+      head,
+      base,
+    });
+    const thread = await discuss({ kind: 'overall' });
+    await agent(thread.id, 'One concern.');
+    const use = (replaces: string) =>
+      env.client.request('reviews.useProposedOverall', {
+        sessionId: session.id,
+        proposal: 5,
+        replaces,
+      });
+    await expect(use('My concerns.')).rejects.toMatchObject({ code: 'outdated' });
+    expect((await view()).overall).toMatchObject({ body: 'One concern.' });
+    await use('One concern.');
+    expect((await view()).overall).toMatchObject({ body: 'Too slow.' });
+  });
+
+  it.each(['reject', 'delete'] as const)(
+    'refuses to %s a comment with a text that the owner did not see',
+    async (action) => {
+      const { id } = comment({ state: 'draft' });
+      await update({ id, action: 'edit', body: 'Name it MAX.' });
+      await expect(update({ id, action, replaces: 'Name the constant.' })).rejects.toMatchObject({
+        code: 'outdated',
+      });
+      expect(stored(id)).toMatchObject({ state: 'draft', body: 'Name it MAX.' });
+      await update({ id, action, replaces: 'Name it MAX.' });
+    },
+  );
+
   it('sends nothing when a comment that the owner saw as ready changed', async () => {
     const { id } = comment({ state: 'draft' });
     const thread = await discuss({ kind: 'comment', id });

@@ -174,6 +174,7 @@ function OverallComment() {
                       request('reviews.useProposedOverall', {
                         sessionId: view.sessionId,
                         proposal: newer.at,
+                        replaces: view.overall?.body ?? '',
                       }),
                     ),
                   )

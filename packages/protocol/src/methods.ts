@@ -411,13 +411,13 @@ export interface Methods {
    * or edits the body or the lines of a comment. Returns null after a delete. An edit of the
    * lines needs `head`, the `ReviewView.head` that they were picked at. The daemon refuses it
    * with the code `outdated` when `head` is not the pinned head, and with the code `invalid`
-   * when `head` is missing. An accept, a restore or an edit of the body fails with the code
-   * `outdated` when `replaces` is not the body that the comment has now.
-   * `accept` takes only a proposal, `delete` only a draft, `reject` and `edit` a proposal or a
-   * draft, and an edited comment is a draft. `undo` takes a comment that was rejected since the
-   * last Submit, and gives it the state from before. `restore` takes a proposal or a draft with
-   * `previous`, and gives it that text back. Any other action, and any action on a `submitted`
-   * comment, fails with the code `invalid`.
+   * when `head` is missing. Every action but `undo` and an edit of only the lines fails with the
+   * code `outdated` when `replaces` is not the body that the comment has now. `accept` takes only a
+   * proposal, `delete` only a draft, `reject` and `edit` a proposal or a draft, and an edited
+   * comment is a draft. `undo` takes a comment that was rejected since the last Submit, and gives
+   * it the state from before. `restore` takes a proposal or a draft with `previous`, and gives it
+   * that text back. Any other action, and any action on a `submitted` comment, fails with the code
+   * `invalid`.
    */
   'reviews.updateComment': {
     params: {
@@ -458,9 +458,13 @@ export interface Methods {
   };
   /**
    * Makes the proposed overall comment the one of the owner. `proposal` is its `at`. Fails with
-   * the code `outdated` when the review session proposed another one since, or the diff changed.
+   * the code `outdated` when the review session proposed another one since, the diff changed, or
+   * `replaces` is not the overall comment now, with an empty text for none.
    */
-  'reviews.useProposedOverall': { params: { sessionId: string; proposal: number }; result: null };
+  'reviews.useProposedOverall': {
+    params: { sessionId: string; proposal: number; replaces?: string };
+    result: null;
+  };
   /**
    * Sends one GitHub review with every draft that is not outdated, and returns how many went
    * out. Fails with the code `pending_review` while the owner has a review on GitHub that is
