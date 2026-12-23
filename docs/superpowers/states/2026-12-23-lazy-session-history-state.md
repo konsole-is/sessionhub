@@ -3,7 +3,7 @@ feature: lazy-session-history
 spec: docs/superpowers/specs/2026-12-23-lazy-session-history-design.md
 plan: docs/superpowers/plans/2026-12-23-lazy-session-history-plan.md
 tracking_issue: 420
-status: local-review
+status: pr-review
 ---
 
 # Load session history on demand
@@ -24,4 +24,6 @@ Read the design and plan, inspect the worktree and compare the latest commit wit
 
 ## Local review
 
-Review base 9832621ffa5fbd0fdf7c2a8d9b17bca31654fc95. Twelve reviews found issues with resizing, terminal state, history expiry, page boundaries and keyboard focus. All findings have regression tests and fixes. No findings were declined. The branch includes the terminal query changes in #424. Continue until a fresh review is clean.
+The branch includes the terminal query changes in #424. Twelve rounds found issues with resizing, terminal state, history expiry, page boundaries and keyboard focus. Each fix has a regression test. The thirteenth review covered 9fed5fac668817d7d6db21da4b00fc09364a9ccd through 4cb7d6f14837c352d9db73209b0ad3149c8ee9db and found no high or medium issues.
+
+One low priority limitation remains. If the owner opens a session during a split single-character CSI sequence (U+009B), the rest of that sequence may appear as text. The common ESC-prefixed form survives a split.
