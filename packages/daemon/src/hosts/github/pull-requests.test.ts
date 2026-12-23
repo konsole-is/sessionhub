@@ -35,6 +35,17 @@ describe('parsePullRequestUrl', () => {
 });
 
 describe('buildQuery', () => {
+  it('requests direct links for issue comments, PR comments, reviews and code threads', () => {
+    const ref = { host: 'github', owner: 'acme', repo: 'widgets', number: 5 };
+    const issue = buildQuery([{ ...ref, kind: 'issue' }]);
+    const pr = buildQuery([{ ...ref, kind: 'pr' }]);
+    const comments = /comments\(last: 100\) \{ totalCount nodes \{ [^{}]*\burl\b/;
+    expect(issue).toMatch(comments);
+    expect(pr).toMatch(comments);
+    expect(pr).toMatch(/reviews\(last: 100\) \{ nodes \{ [^{}]*\burl\b/);
+    expect(pr).toMatch(/comments\(first: 50\) \{ pageInfo \{[^}]*\} nodes \{ [^{}]*\burl\b/);
+  });
+
   it('asks for every pull request in one query, one alias each', () => {
     const query = buildQuery([
       { host: 'github', owner: 'acme', repo: 'a', number: 1, kind: 'pr' },

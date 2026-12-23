@@ -110,6 +110,22 @@ describe('Conversation', () => {
     expect(bridge.openUrl).toHaveBeenCalledWith(data.url + anchor);
   });
 
+  it('shows a browser error in the discussion and lets the owner retry', async () => {
+    const data = item();
+    data.pullRequest!.comments[0]!.url = data.url + '#issuecomment-12';
+    const { bridge } = show(data);
+    bridge.openUrl.mockRejectedValueOnce(new Error('Cannot start the browser.'));
+    await openConversation();
+    const box = entry('erin commented');
+    await openChat(box);
+    const user = userEvent.setup();
+    const open = within(box).getByRole('button', { name: 'Open on GitHub' });
+    await user.click(open);
+    expect(await within(box).findByRole('alert')).toHaveTextContent('Cannot start the browser.');
+    await user.click(open);
+    expect(within(box).queryByRole('alert')).toBeNull();
+  });
+
   it('omits the browser button when a cached thread has no link', async () => {
     show(item());
     await openConversation();

@@ -444,7 +444,12 @@ function Row({
           (url || auto || thread || (waiting && !entry.discussion && !entry.question)) && (
             <div className={styles.decisions}>
               {url && (
-                <Button size="sm" variant="ghost" onClick={() => void bridge().openUrl(url)}>
+                <Button
+                  disabled={requestAction.busy}
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => void requestAction.run(() => bridge().openUrl(url))}
+                >
                   <Icon name="external" size={13} />
                   Open on {item.hostName}
                 </Button>
