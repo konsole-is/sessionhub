@@ -47,8 +47,14 @@ export interface Starts {
   remove: (key: string) => void;
 }
 
-export function sameReview(a: Start['review'], b: Start['review'] | null) {
-  return !!a && !!b && a.slug === b.slug && a.number === b.number;
+export function sameReview(start: Start, review: Start['review'] | null, repo?: string) {
+  // A clone can still use the old name after GitHub renames the repository.
+  return (
+    !!start.review &&
+    !!review &&
+    start.review.number === review.number &&
+    (start.review.slug === review.slug || start.cwd === repo)
+  );
 }
 
 const KEY_PREFIX = 'start:';
@@ -143,7 +149,7 @@ export function useStarts(): Starts {
     ({ cwd, name, agent, inMainCheckout, projectId, review }: StartRequest) => {
       if (review) {
         const existing = [...current.current.values()].find((start) =>
-          sameReview(start.review, review),
+          sameReview(start, review, cwd),
         );
         if (existing) {
           if (existing.error === null) return existing.key;

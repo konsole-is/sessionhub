@@ -371,7 +371,8 @@ export function Sidebar({
   const reviews = grouped.reviews.filter(
     (session) =>
       !reviewStarts.some(
-        (start) => start.error === null && sameReview(start.review, session.review),
+        (start) =>
+          start.error === null && sameReview(start, session.review, session.repository?.path),
       ),
   );
   const shown = [

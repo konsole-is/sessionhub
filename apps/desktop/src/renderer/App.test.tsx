@@ -4577,13 +4577,14 @@ describe('App: starting a session', () => {
   };
 
   const review = { slug: 'acme/api', number: 9, title: 'Fix the cache', author: 'sam' };
-  const reviewed = session({ id: 'r2', title: 'Review the cache fix', review });
+  const reviewed = session({
+    id: 'r2',
+    title: 'Review the cache fix',
+    review,
+    repository: { name: 'api', path: '/work/api', worktree: 'session/r2' },
+  });
 
-  const pickReview = async (
-    start: () => Promise<Session>,
-    animations = true,
-    listed = [session()],
-  ) => {
+  const setupReview = (start: () => Promise<Session>, animations = true, listed = [session()]) => {
     const { request } = setup(listed, {
       'config.get': () => ({ ...defaultConfig(), sessionLoadingAnimations: animations }),
       'reviews.repositories': () => [],
@@ -4602,7 +4603,12 @@ describe('App: starting a session', () => {
         incomplete: null,
       }),
       'reviews.start': start,
+      'reviews.get': ({ sessionId }) => reviewView({ sessionId }),
     });
+    return request;
+  };
+
+  const chooseReview = async (request: ReturnType<typeof setupReview>) => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Start a review' }));
     await user.click(screen.getByText('Requested from you'));
@@ -4614,6 +4620,39 @@ describe('App: starting a session', () => {
     ]);
     return { user, request };
   };
+
+  const pickReview = (...args: Parameters<typeof setupReview>) =>
+    chooseReview(setupReview(...args));
+
+  it.each(['reopening the same PR', 'a failed start'])(
+    'preserves unsent review text after %s',
+    async (outcome) => {
+      const pending = Promise.withResolvers<Session>();
+      const current =
+        outcome === 'reopening the same PR'
+          ? reviewed
+          : session({ review: { ...review, number: 7, title: 'Another change' } });
+      const request = setupReview(() => pending.promise, true, [current]);
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('tab', { name: 'Review' }));
+      await user.type(await screen.findByRole('textbox', { name: 'Review text' }), 'My draft');
+      expect(screen.getByRole('textbox', { name: 'Review text' })).toHaveValue('My draft');
+      await chooseReview(request);
+      await screen.findByText('Preparing the session');
+      if (outcome === 'reopening the same PR') {
+        await act(async () => pending.resolve(reviewed));
+        await screen.findByText('Session ready');
+      } else {
+        await act(async () => pending.reject(new Error('Could not fetch #9')));
+        await user.click(
+          within(await screen.findByRole('alert')).getByRole('button', { name: 'Close' }),
+        );
+      }
+      expect(
+        await screen.findByRole('textbox', { name: 'Review text' }, { timeout: 2500 }),
+      ).toHaveValue('My draft');
+    },
+  );
 
   it('animates a review after selection and opens it before the daemon sends a list update', async () => {
     const pending = Promise.withResolvers<Session>();
@@ -4633,16 +4672,22 @@ describe('App: starting a session', () => {
     expect(reviews.getAllByText('#9 Fix the cache')).toHaveLength(1);
   });
 
-  it('shows only one row while opening an existing review', async () => {
-    const pending = Promise.withResolvers<Session>();
-    await pickReview(() => pending.promise, true, [session(), reviewed]);
-    const reviews = within(screen.getByRole('list', { name: 'Reviews' }));
-    expect(reviews.getAllByText('#9 Fix the cache')).toHaveLength(1);
-    expect(reviews.getByRole('button')).toHaveAttribute('aria-current', 'true');
-    await act(async () => pending.resolve(reviewed));
-    expect(await screen.findByText('Session ready')).toBeVisible();
-    expect(reviews.getAllByText('#9 Fix the cache')).toHaveLength(1);
-  });
+  it.each(['acme/api', 'acme/old-api'])(
+    'shows only one row while opening an existing review from %s',
+    async (slug) => {
+      const pending = Promise.withResolvers<Session>();
+      await pickReview(() => pending.promise, true, [
+        session(),
+        { ...reviewed, review: { ...review, slug } },
+      ]);
+      const reviews = within(screen.getByRole('list', { name: 'Reviews' }));
+      expect(reviews.getAllByText('#9 Fix the cache')).toHaveLength(1);
+      expect(reviews.getByRole('button')).toHaveAttribute('aria-current', 'true');
+      await act(async () => pending.resolve(reviewed));
+      expect(await screen.findByText('Session ready')).toBeVisible();
+      expect(reviews.getAllByText('#9 Fix the cache')).toHaveLength(1);
+    },
+  );
 
   it('keeps the session selected while a review starts in the background', async () => {
     const pending = Promise.withResolvers<Session>();

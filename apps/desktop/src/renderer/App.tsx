@@ -181,7 +181,8 @@ export function App() {
     : null;
   const readyId = ready?.id ?? null;
   const selection = readyId ?? selectedId;
-  const finishing = ready && isLive(ready) && view === 'session' && tab === 'terminal';
+  const finishing =
+    ready && isLive(ready) && view === 'session' && (tab === 'terminal' || selectedStart?.review);
   const handedOver = starts.list.find(
     (start) => !shownStarts.includes(start) && (start !== selectedStart || !finishing),
   );
@@ -196,8 +197,14 @@ export function App() {
       null);
   // A bar that a switch to another session unmounted stays closed when the session shows again.
   const [shownSession, setShownSession] = useState(selected?.id ?? null);
-  if ((selected?.id ?? null) !== shownSession) {
-    setShownSession(selected?.id ?? null);
+  // A review can fail or return the current session. Keep unsent comments until the handoff.
+  const pageSession = !selectedStart
+    ? selected
+    : selectedStart.review
+      ? sessions.find((session) => session.id === shownSession)
+      : null;
+  if ((pageSession?.id ?? null) !== shownSession) {
+    setShownSession(pageSession?.id ?? null);
     setPromptsFor(null);
   }
   const childCount = selected
@@ -233,7 +240,7 @@ export function App() {
   );
   const startSession = (start: StartRequest) => {
     setLauncher(null);
-    setTab('terminal');
+    if (!start.review) setTab('terminal');
     select(starts.begin(start));
   };
   const openProject = (id: string) => {
@@ -786,78 +793,90 @@ export function App() {
                 readyId={readyId}
                 onOpen={finishStart}
                 onRetry={() => starts.retry(selectedStart.key)}
-                onDismiss={() => starts.remove(selectedStart.key)}
+                onDismiss={() => {
+                  starts.remove(selectedStart.key);
+                  if (pageSession) setSelectedId(pageSession.id);
+                }}
               />
-            ) : selected ? (
-              <SessionView
-                key={selected.id}
-                session={selected}
-                autoFocusAgent={keepSidebarFor !== selected.id}
-                childCount={childCount}
-                runningBelow={runningBelow}
-                tab={tab}
-                onTab={(next) => {
-                  if (next !== shownTabOf(tab, Boolean(selected.review))) remember();
-                  setTab(next);
-                }}
-                focus={focus?.sessionId === selected.id ? focus.focus : null}
-                onFocusHandled={clearFocus}
-                gitTarget={gitTarget?.sessionId === selected.id ? gitTarget : null}
-                onOverviewResult={
-                  openedNotice?.source.kind === 'session'
-                    ? (loaded) => {
-                        if (loaded) bridge().alerts.mark([openedNotice.noticeId], true);
-                        setOpenedNotice(null);
-                      }
-                    : undefined
-                }
-                onShowSession={select}
-                onOpenThreads={(prUrl, hostThreadId) => {
-                  remember();
-                  setTab('changes');
-                  setFocus({
-                    sessionId: selected.id,
-                    focus: {
-                      prUrl,
-                      ...(hostThreadId ? { hostThreadId } : {}),
-                      nonce: Date.now(),
-                    },
-                  });
-                }}
-                onOpenGit={(target) => {
-                  remember();
-                  setTab('git');
-                  setGitTarget({ sessionId: selected.id, ...target, nonce: Date.now() });
-                }}
-                onOpenFile={(path, line) => {
-                  remember();
-                  setTab('changes');
-                  setFocus({
-                    sessionId: selected.id,
-                    focus: { path, ...(line !== undefined ? { line } : {}), nonce: Date.now() },
-                  });
-                }}
-                connectionEpoch={connection.epoch}
-                shell={{ ...shell.get(selected.id), open: () => openShell(selected.id) }}
-                actions={sessionActions}
-                onOpenSettings={openSettings}
-                shellPlacement={placements[selected.id] ?? noPlacement}
-                onShellPlacement={placeShellsOf(selected.id)}
-                side={sides[selected.id] ?? null}
-                onSide={sideOf(selected.id)}
-                sideActions={sideActions}
-                minimized={minimized[selected.id] ?? false}
-                onMinimized={(value) =>
-                  setMinimized((all) =>
-                    !!all[selected.id] === value ? all : { ...all, [selected.id]: value },
-                  )
-                }
-                promptsOpen={promptsFor === selected.id}
-                onPrompts={onPrompts(selected.id)}
-                onOpenPromptSettings={openPromptSettings}
-              />
-            ) : (
+            ) : !selected ? (
               <EmptyView launcherKeys={launcherKeys} onOpenSettings={openSettings} />
+            ) : null}
+            {view === 'session' && pageSession && (
+              <FocusZonesProvider value={selectedStart ? null : zones}>
+                <div
+                  hidden={!!selectedStart}
+                  inert={!!selectedStart}
+                  style={{ display: selectedStart ? 'none' : 'contents' }}
+                >
+                  <SessionView
+                    key={pageSession.id}
+                    session={pageSession}
+                    autoFocusAgent={!selectedStart && keepSidebarFor !== pageSession.id}
+                    childCount={childCount}
+                    runningBelow={runningBelow}
+                    tab={tab}
+                    onTab={(next) => {
+                      if (next !== shownTabOf(tab, Boolean(pageSession.review))) remember();
+                      setTab(next);
+                    }}
+                    focus={focus?.sessionId === pageSession.id ? focus.focus : null}
+                    onFocusHandled={clearFocus}
+                    gitTarget={gitTarget?.sessionId === pageSession.id ? gitTarget : null}
+                    onOverviewResult={
+                      openedNotice?.source.kind === 'session'
+                        ? (loaded) => {
+                            if (loaded) bridge().alerts.mark([openedNotice.noticeId], true);
+                            setOpenedNotice(null);
+                          }
+                        : undefined
+                    }
+                    onShowSession={select}
+                    onOpenThreads={(prUrl, hostThreadId) => {
+                      remember();
+                      setTab('changes');
+                      setFocus({
+                        sessionId: pageSession.id,
+                        focus: {
+                          prUrl,
+                          ...(hostThreadId ? { hostThreadId } : {}),
+                          nonce: Date.now(),
+                        },
+                      });
+                    }}
+                    onOpenGit={(target) => {
+                      remember();
+                      setTab('git');
+                      setGitTarget({ sessionId: pageSession.id, ...target, nonce: Date.now() });
+                    }}
+                    onOpenFile={(path, line) => {
+                      remember();
+                      setTab('changes');
+                      setFocus({
+                        sessionId: pageSession.id,
+                        focus: { path, ...(line !== undefined ? { line } : {}), nonce: Date.now() },
+                      });
+                    }}
+                    connectionEpoch={connection.epoch}
+                    shell={{ ...shell.get(pageSession.id), open: () => openShell(pageSession.id) }}
+                    actions={selectedStart ? null : sessionActions}
+                    onOpenSettings={openSettings}
+                    shellPlacement={placements[pageSession.id] ?? noPlacement}
+                    onShellPlacement={placeShellsOf(pageSession.id)}
+                    side={sides[pageSession.id] ?? null}
+                    onSide={sideOf(pageSession.id)}
+                    sideActions={selectedStart ? null : sideActions}
+                    minimized={minimized[pageSession.id] ?? false}
+                    onMinimized={(value) =>
+                      setMinimized((all) =>
+                        !!all[pageSession.id] === value ? all : { ...all, [pageSession.id]: value },
+                      )
+                    }
+                    promptsOpen={promptsFor === pageSession.id}
+                    onPrompts={onPrompts(pageSession.id)}
+                    onOpenPromptSettings={openPromptSettings}
+                  />
+                </div>
+              </FocusZonesProvider>
             )}
           </div>
           {reader.file && selected && (
