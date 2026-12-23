@@ -21,6 +21,7 @@ import {
   type ScreenRow,
 } from './history-jump.ts';
 import { RAW_CTRL_V, terminalKeyAction } from './keymap.ts';
+import { openScrollback, type HistoryNotice } from './scrollback.ts';
 import type { FileLink, FileLinkSource } from './useFileLinks.tsx';
 import styles from './Terminal.module.css';
 
@@ -60,8 +61,8 @@ interface LinkTip {
 export interface TerminalHandle {
   focus(): void;
   /**
-   * Scrolls the agent to a message, as jumpToMessage does. A new jump, or a key press or a
-   * wheel turn of the owner in the terminal, stops it.
+   * Scrolls to a message as jumpToMessage does. A new jump, a key press,
+   * a paste, a click or a wheel turn in the terminal stops it.
    */
   jumpTo(history: TerminalHistory, text: string, newer: number): Promise<JumpResult>;
   /** Stops a jump, and scrolls the agent to the bottom of its conversation. */
@@ -87,6 +88,34 @@ function screenRow(term: Terminal, y: number): ScreenRow {
 
 /** Whether an agent draws on the second screen. Once it ends, the keys reach its shell. */
 const hasAgent = (term: Terminal) => term.buffer.active.type === 'alternate';
+
+type Scrollback = ReturnType<typeof openScrollback>;
+
+async function jumpInScrollback(
+  term: Terminal,
+  pages: Scrollback | null,
+  history: TerminalHistory,
+  text: string,
+  newer: number,
+  signal: AbortSignal,
+): Promise<JumpResult> {
+  if (!history.scrollback) return 'missing';
+  for (;;) {
+    const rows = Array.from({ length: term.buffer.active.length }, (_, y) => screenRow(term, y));
+    const line = scrollbackLine(rows, history, text, newer);
+    if (line !== undefined) {
+      if (pages) pages.show(line);
+      else term.scrollToLine(line);
+      return 'found';
+    }
+    const result = await pages?.load();
+    if (signal.aborted || hasAgent(term) || result === 'failed') return 'stopped';
+    if (result !== 'loaded') {
+      term.scrollToBottom();
+      return 'missing';
+    }
+  }
+}
 
 /** The screen of a terminal, for a search that stops when the agent ends. */
 function historyScreen(term: Terminal, terminalId: string, stop: AbortController): HistoryScreen {
@@ -179,6 +208,9 @@ export function TerminalPane({
   // xterm.js keeps its own focus state, so the zone focuses the terminal through its API.
   useFocusZone(zone ?? null, pane, () => terminal.current?.focus());
   const jump = useRef<AbortController | null>(null);
+  const pages = useRef<Scrollback | null>(null);
+  const opening = useRef<Promise<void> | null>(null);
+  const [notice, setNotice] = useState<HistoryNotice>(null);
   useImperativeHandle(
     ref,
     () => ({
@@ -187,20 +219,13 @@ export function TerminalPane({
         jump.current?.abort();
         const term = terminal.current;
         if (!term) return 'missing';
-        if (!hasAgent(term)) {
-          if (!history.scrollback) return 'missing';
-          const rows = Array.from({ length: term.buffer.active.length }, (_, y) =>
-            screenRow(term, y),
-          );
-          const line = scrollbackLine(rows, history, text, newer);
-          if (line === undefined) {
-            term.scrollToBottom();
-            return 'missing';
-          }
-          term.scrollToLine(line);
-          return 'found';
-        }
         const stop = (jump.current = new AbortController());
+        if (opening.current && !hasAgent(term)) {
+          await opening.current;
+          if (stop.signal.aborted) return 'stopped';
+        }
+        if (!hasAgent(term))
+          return jumpInScrollback(term, pages.current, history, text, newer, stop.signal);
         const screen = historyScreen(term, terminalId, stop);
         return jumpToMessage(screen, history, text, newer, stop.signal);
       },
@@ -319,7 +344,9 @@ export function TerminalPane({
       if (text) void bridge().clipboard.writeText(text);
       term.clearSelection();
     };
+    const stopJump = () => jump.current?.abort();
     const paste = async () => {
+      stopJump();
       if (await bridge().clipboard.hasOnlyImage()) write(RAW_CTRL_V);
       else {
         const text = await bridge().clipboard.readText();
@@ -350,6 +377,7 @@ export function TerminalPane({
     // A paste from the Edit menu (Command+V on macOS) with only an image on the clipboard
     // sends Ctrl+V, so the agent reads the image itself.
     const onPaste = (event: ClipboardEvent) => {
+      stopJump();
       const types = event.clipboardData?.types ?? [];
       if (types.includes('text/plain') || !types.includes('Files')) return;
       event.preventDefault();
@@ -357,9 +385,32 @@ export function TerminalPane({
       write(RAW_CTRL_V);
     };
     element.addEventListener('paste', onPaste, true);
-    const stopJump = () => jump.current?.abort();
-    element.addEventListener('keydown', stopJump, true);
-    element.addEventListener('wheel', stopJump, { capture: true, passive: true });
+    const userInput = (event: KeyboardEvent | WheelEvent) => {
+      stopJump();
+      // At the top xterm cannot move, so another attempt emits no scroll event.
+      if (!pages.current || term.buffer.active.viewportY || term.modes.mouseTrackingMode !== 'none')
+        return;
+      if ('deltaY' in event ? event.deltaY < 0 : event.shiftKey && event.key === 'PageUp')
+        void pages.current.load();
+    };
+    element.addEventListener('keydown', userInput, true);
+    element.addEventListener('wheel', userInput, { capture: true, passive: true });
+    element.addEventListener('pointerdown', stopJump, true);
+    const ready = Promise.withResolvers<void>();
+    opening.current = ready.promise;
+    const screenReady = () => {
+      if (opening.current === ready.promise) opening.current = null;
+      ready.resolve();
+    };
+    let older: string | undefined;
+    const clearHistory = () => {
+      stopJump();
+      screenReady();
+      older = undefined;
+      pages.current?.dispose();
+      pages.current = null;
+      setNotice(null);
+    };
 
     // Output that arrives before the scrollback is written waits, so it keeps its order.
     type Output = Notifications['terminal.data' | 'terminal.exit'];
@@ -380,16 +431,25 @@ export function TerminalPane({
       unparsed++;
       term.write(data, () => {
         unparsed--;
+        if (older) {
+          pages.current = openScrollback(term, terminalId, older, setNotice);
+          older = undefined;
+        }
+        screenReady();
         fitPane();
       });
     };
     const show = (event: Output) => {
       if (event.generation !== undefined) {
         if (generation !== undefined && event.generation < generation) return;
-        if (event.generation !== generation) attachedEnd = undefined;
+        if (event.generation !== generation) {
+          clearHistory();
+          attachedEnd = undefined;
+        }
         generation = event.generation;
       }
       if ('code' in event) {
+        clearHistory();
         writeOutput('\r\n\x1b[2m[the process ended]\x1b[0m\r\n');
         // A shell that reopens keeps the terminal id, and its output counts from 0 again.
         attachedEnd = undefined;
@@ -417,11 +477,37 @@ export function TerminalPane({
       shellSize = { cols, rows };
       void request('terminals.resize', { terminalId, cols, rows }).catch(() => {});
     };
-    const fitPane = () => {
-      if (disposed || restoringScreen() || !element.clientWidth || !element.clientHeight) return;
-      fit.fit();
+    let filling = false;
+    const canFit = () =>
+      !disposed && !restoringScreen() && element.clientWidth && element.clientHeight;
+    const fitNow = () => {
+      if (!canFit()) return;
+      if (pages.current) pages.current.fit(() => fit.fit());
+      else fit.fit();
       // Fitting emits no resize when xterm already fits, even if the PTY differs.
       if (shellSize?.cols !== term.cols || shellSize.rows !== term.rows) resizeShell(term);
+    };
+    const fitPane = () => {
+      if (!canFit() || filling) return;
+      const history = pages.current;
+      const size = history && fit.proposeDimensions();
+      const view = term.buffer.active;
+      // xterm pulls rows from scrollback only when the cursor is on the last row.
+      if (
+        history &&
+        size &&
+        !hasAgent(term) &&
+        view.cursorY === term.rows - 1 &&
+        size.rows > view.length
+      ) {
+        filling = true;
+        void history.load().then(() => {
+          filling = false;
+          fitNow();
+        });
+        return;
+      }
+      fitNow();
     };
     let currentReplay: string | undefined;
     const cancelReplay = () => {
@@ -438,10 +524,12 @@ export function TerminalPane({
       if (disposed) return;
       for (const event of pending ?? []) show(event);
       pending = null;
+      if (!unparsed) screenReady();
       fitPane();
     };
-    void request('terminals.attach', { terminalId, paged: true })
-      .then(({ buffer, end, generation: attachedGeneration, cols, rows, sizes, replayId }) => {
+    void request('terminals.attach', { terminalId, paged: true, latest: true })
+      .then((reply) => {
+        const { buffer, end, generation: attachedGeneration, cols, rows, sizes, replayId } = reply;
         currentReplay = replayId;
         if (disposed) return cancelReplay();
         attachedEnd = end;
@@ -475,6 +563,8 @@ export function TerminalPane({
           }
           position += data.length;
           if (!id) {
+            older = reply.older;
+            if (!data && !older) screenReady();
             writeOutput(data.slice(start));
             flush();
             return;
@@ -523,14 +613,15 @@ export function TerminalPane({
     return () => {
       cancelFocus?.();
       disposed = true;
-      stopJump();
+      clearHistory();
       setTip(null);
       linkProvider.dispose();
       observer.disconnect();
       element.removeEventListener('contextmenu', onContextMenu);
       element.removeEventListener('paste', onPaste, true);
-      element.removeEventListener('keydown', stopJump, true);
-      element.removeEventListener('wheel', stopJump, true);
+      element.removeEventListener('keydown', userInput, true);
+      element.removeEventListener('wheel', userInput, true);
+      element.removeEventListener('pointerdown', stopJump, true);
       offData();
       offExit();
       cancelReplay();
@@ -543,6 +634,13 @@ export function TerminalPane({
   return (
     <div ref={pane} className={styles.pane}>
       <div ref={host} className={styles.host} />
+      {notice && (
+        <div role="status" className={styles.linkTip} style={{ top: 0, right: 0 }}>
+          {notice === 'expired'
+            ? 'Start of available history'
+            : 'Could not load history. Scroll up to retry.'}
+        </div>
+      )}
       {tip && (
         <div className={styles.linkTip} role="tooltip" style={{ left: tip.x, top: tip.y }}>
           {tip.text}

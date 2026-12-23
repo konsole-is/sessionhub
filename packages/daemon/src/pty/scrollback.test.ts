@@ -20,6 +20,103 @@ async function replay(scrollback: Scrollback, cols = 10, extra = '') {
 }
 
 describe('Scrollback', () => {
+  it('keeps shell rows under a full-screen application after shrinking', async () => {
+    const history = new Scrollback();
+    history.resize(20, 5);
+    history.append('1234567890123456789\r\nrun now\r\n\x1b[?1049h\x1b[Happ');
+    history.resize(10, 5);
+    const { buffer, sizes } = await history.latest();
+    const term = new xterm.Terminal({ cols: 10, rows: 5, allowProposedApi: true });
+    const write = (value: string) => new Promise<void>((done) => term.write(value, done));
+    let start = 0;
+    for (const { offset, cols, rows } of sizes ?? []) {
+      await write(buffer.slice(start, offset));
+      term.resize(cols, rows);
+      start = offset;
+    }
+    await write(buffer.slice(start) + '\x1b[?1049l$ ');
+    expect(
+      Array.from({ length: 4 }, (_, n) => term.buffer.normal.getLine(n)?.translateToString(true)),
+    ).toEqual(['1234567890', '123456789', 'run now', '$ ']);
+    term.dispose();
+  });
+
+  it('fills a wider pane when many recent rows unwrap', async () => {
+    const history = new Scrollback();
+    history.resize(20, 5);
+    for (let i = 0; i < 82; i++) history.append('LINE ' + i + ' ' + '.'.repeat(70) + '\r\n');
+    history.append('$ ');
+    const snapshot = await history.latest();
+    const term = new xterm.Terminal({ cols: 20, rows: 5, allowProposedApi: true });
+    await new Promise<void>((done) => term.write(snapshot.buffer, done));
+    term.resize(140, 32);
+    expect(term.buffer.normal.cursorY).toBe(31);
+    expect(term.buffer.normal.getLine(term.buffer.normal.baseY)?.translateToString(true)).toMatch(
+      /^LINE 51 /,
+    );
+    term.dispose();
+  });
+
+  it.each([
+    ['\x1b(', '0x\x1b(B', '│'],
+    ['\x1b(0', 'x\x1b(B', '│'],
+    ['\x1bP$q', 'm\x1b\\ok', 'ok'],
+  ])('continues a control sequence after attach (case %#)', async (before, after, expected) => {
+    const history = new Scrollback();
+    history.append('prompt' + before);
+    const { buffer } = await history.latest();
+    const term = new xterm.Terminal({ cols: 120, rows: 32, allowProposedApi: true });
+    await new Promise<void>((done) => term.write(buffer + after, done));
+    expect(term.buffer.normal.getLine(0)?.translateToString(true)).toBe('prompt' + expected);
+    term.dispose();
+  });
+
+  it('keeps an open link active across the join to live output', async () => {
+    const history = new Scrollback();
+    const open = '\x1b]8;;https://example.com/\x07';
+    history.append(open);
+    const { buffer } = await history.latest();
+    expect(buffer.endsWith(open)).toBe(true);
+  });
+
+  it('keeps link targets on the latest screen and older pages', async () => {
+    const history = new Scrollback();
+    const link = '\x1b]8;;file:///repo/name.ts\x07open file\x1b]8;;\x07';
+    history.append(link + '\r\n' + 'text\r\n'.repeat(240) + link);
+    const snapshot = await history.latest();
+    expect(snapshot.buffer).toContain(link);
+    expect(history.older(snapshot.older!).buffer).toContain(link);
+  });
+
+  it('preserves a saved cursor and a pending wrap in the current screen', async () => {
+    const history = new Scrollback();
+    history.resize(10, 5);
+    history.append('text\r\n'.repeat(400) + '\x1b[2;3H\x1b7\x1b[4;1H12345678你');
+    const snapshot = await history.latest();
+    const terminal = new xterm.Terminal({ cols: 10, rows: 5, allowProposedApi: true });
+    await new Promise<void>((done) => terminal.write(snapshot.buffer + '!\x1b8*', done));
+    const normal = terminal.buffer.normal;
+    expect(normal.getLine(normal.baseY + 3)?.translateToString(true)).toBe('12345678你');
+    expect(normal.getLine(normal.baseY + 4)?.translateToString(true)).toBe('!');
+    expect(
+      normal
+        .getLine(normal.baseY + 1)
+        ?.getCell(2)
+        ?.getChars(),
+    ).toBe('*');
+    terminal.dispose();
+  });
+
+  it('expires older pages after the retained output rolls over, even on the alternate screen', async () => {
+    const history = new Scrollback(4000);
+    history.append('a\r\n'.repeat(400));
+    const { older } = await history.latest();
+    expect(older).toBeDefined();
+    history.append('\x1b[?1049h' + '\x1b[Habcd'.repeat(1000));
+    await history.latest();
+    expect(history.older(older!).expired).toBe(true);
+  });
+
   it('compresses older output losslessly and keeps the original cuts on eviction', async () => {
     const scrollback = new Scrollback(210_000);
     const first = '\x1b[?1049h' + '𐐷'.repeat(20_000);

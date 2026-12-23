@@ -1,14 +1,23 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { isFromOwner, type Activity as Entry } from '@sessionhub/protocol';
+import { useQuery } from '@tanstack/react-query';
+import {
+  isFromOwner,
+  type Activity as Entry,
+  type ActivityFilter,
+  type ActivityPage,
+} from '@sessionhub/protocol';
+import { request } from '../../api/bridge.ts';
+import { keys } from '../../api/queries.ts';
+import { useAction } from '../../api/useAction.ts';
+import { Button } from '../../components/Button.tsx';
 import { Chip, ChipRow } from '../../components/Chip.tsx';
+import { ErrorText } from '../../components/ErrorText.tsx';
 import { when } from '../../components/format.ts';
 import { useArrowList } from '../../keys/useArrowList.ts';
 import styles from './Overview.module.css';
 
 /** Remembers the chosen filter, for every session and the next start. */
 const FILTER = 'sessionhub.activityFilter';
-
-type Filter = 'all' | 'mine';
 
 const ASKED = 'You asked: ';
 
@@ -48,7 +57,8 @@ export interface MessageJump {
   entryId: number | null;
   /** True when the terminal does not have that message. */
   missing: boolean;
-  onJump: (entry: Entry) => void;
+  /** Includes every loaded page so the terminal can skip newer copies of the same text. */
+  onJump: (entry: Entry, activity: Entry[]) => void;
 }
 
 /**
@@ -60,15 +70,19 @@ export interface MessageJump {
 export function Activity({
   sessionId,
   activity,
+  paged = false,
+  visible = true,
   jump,
   request,
 }: {
   sessionId: string;
   activity: Entry[];
+  paged?: boolean;
+  visible?: boolean;
   jump?: MessageJump;
   request?: ReactNode;
 }) {
-  const [filter, setFilter] = useState<Filter>(() =>
+  const [filter, setFilter] = useState<ActivityFilter>(() =>
     localStorage.getItem(FILTER) === 'mine' ? 'mine' : 'all',
   );
   const list = useRef<HTMLDivElement>(null);
@@ -76,13 +90,11 @@ export function Activity({
     items: `${activityActions}, [data-agent-request]:focus, [data-agent-request]:not(:has(button, a[href], summary))`,
     rows: true,
   });
-  const choose = (next: Filter) => {
+  const choose = (next: ActivityFilter) => {
     setFilter(next);
     localStorage.setItem(FILTER, next);
   };
-  const isMine = (entry: Entry) => entry.kind === 'message' && entry.sessionId === sessionId;
-  const entries = activity.map(withKind);
-  const shown = filter === 'mine' ? entries.filter(isMine) : entries;
+  const listProps = { sessionId, filter, jump };
   return (
     <div className={styles.activityPane}>
       <ChipRow>
@@ -95,59 +107,153 @@ export function Activity({
       </ChipRow>
       <div ref={list} style={{ display: 'contents' }}>
         {request && <div className={styles.pinned}>{request}</div>}
-        {shown.length === 0 ? (
-          <p className={styles.empty}>
-            {filter === 'mine'
-              ? 'The messages that you send to the agent appear here.'
-              : 'What the session does appears here.'}
-          </p>
+        {paged ? (
+          <PagedActivity key={sessionId + ':' + filter} {...listProps} visible={visible} />
         ) : (
-          <ol
-            className={styles.activity}
-            data-list-scroller
-            tabIndex={jump && shown.some(isMine) ? undefined : 0}
-          >
-            {shown.map((entry) => {
-              const mine = isMine(entry);
-              const at = jump?.entryId === entry.id;
-              const content = (
-                <>
-                  <span className={styles.time}>{when(entry.at)}</span>
-                  <span className={styles.entryText}>
-                    {entry.kind === 'message' && !mine && ASKED}
-                    {entry.text}
-                  </span>
-                </>
-              );
-              return (
-                <li key={entry.id} data-tone={entry.tone} data-mine={mine || undefined}>
-                  {mine && jump ? (
-                    <button
-                      type="button"
-                      className={styles.jump}
-                      title="Scroll the terminal to this message"
-                      aria-current={(at && !jump.missing) || undefined}
-                      onClick={() => jump.onJump(entry)}
-                    >
-                      {content}
-                      <span className={styles.go} aria-hidden="true">
-                        ←
-                      </span>
-                    </button>
-                  ) : (
-                    content
-                  )}
-                  {at && jump?.missing && (
-                    <p className={styles.gone} role="status">
-                      Couldn’t find this message in the terminal.
-                    </p>
-                  )}
-                </li>
-              );
-            })}
-          </ol>
+          <ActivityList {...listProps} entries={activity.map(withKind)} />
         )}
       </div>
     </div>
+  );
+}
+
+interface ListProps {
+  sessionId: string;
+  filter: ActivityFilter;
+  jump?: MessageJump;
+}
+
+interface ExpandedActivity extends ActivityPage {
+  first: ActivityPage;
+  limit: number;
+}
+
+function refresh(first: ActivityPage, loaded: ExpandedActivity): ExpandedActivity | undefined {
+  if (!first.hasOlder) return;
+  const boundary = first.entries.at(-1)?.id;
+  const overlap = loaded.entries.findIndex(({ id }) => id === boundary);
+  // A burst can replace the whole first page. A gap would send a jump to the wrong occurrence.
+  if (overlap < 0) return;
+  const entries = [...first.entries, ...loaded.entries.slice(overlap + 1)];
+  return {
+    first,
+    limit: loaded.limit,
+    entries: entries.slice(0, loaded.limit),
+    hasOlder: loaded.hasOlder || entries.length > loaded.limit,
+  };
+}
+
+function PagedActivity({ visible, ...props }: ListProps & { visible: boolean }) {
+  const { sessionId, filter } = props;
+  const first = useQuery({
+    queryKey: [...keys.overview(sessionId), 'activity', filter],
+    queryFn: async ({ signal }) => {
+      const page = await request('activity.list', { sessionId, filter });
+      signal.throwIfAborted();
+      return page;
+    },
+    enabled: visible,
+    gcTime: 0,
+  });
+  const older = useAction();
+  const [expanded, setExpanded] = useState<ExpandedActivity>();
+  if (expanded && first.data && expanded.first !== first.data)
+    setExpanded(refresh(first.data, expanded));
+  const loaded = expanded ?? first.data;
+  const showOlder = () =>
+    void older.run(async () => {
+      const last = loaded?.entries.at(-1);
+      if (!last || !loaded || !first.data) return;
+      // Reserve one page for new arrivals so a refresh keeps the reader's place.
+      setExpanded({
+        ...loaded,
+        first: first.data,
+        limit: loaded.entries.length + first.data.entries.length,
+      });
+      const { at, id } = last;
+      const next = await request('activity.list', { sessionId, filter, before: { at, id } });
+      setExpanded((current) =>
+        current?.entries.at(-1)?.id === id
+          ? {
+              first: current.first,
+              limit: current.limit + next.entries.length,
+              entries: [...current.entries, ...next.entries],
+              hasOlder: next.hasOlder,
+            }
+          : current,
+      );
+    });
+  return (
+    <>
+      {loaded && <ActivityList {...props} entries={loaded.entries} />}
+      <ErrorText error={first.error?.message ?? older.error} />
+      {first.error && (
+        <Button size="sm" onClick={() => void first.refetch()}>
+          Retry
+        </Button>
+      )}
+      {loaded?.hasOlder && (
+        <Button size="sm" aria-disabled={older.busy} onClick={showOlder}>
+          {older.busy ? 'Loading…' : 'Show older'}
+        </Button>
+      )}
+    </>
+  );
+}
+
+function ActivityList({ sessionId, filter, entries, jump }: ListProps & { entries: Entry[] }) {
+  const isMine = (entry: Entry) => entry.kind === 'message' && entry.sessionId === sessionId;
+  const shown = filter === 'mine' ? entries.filter(isMine) : entries;
+  return shown.length === 0 ? (
+    <p className={styles.empty}>
+      {filter === 'mine'
+        ? 'The messages that you send to the agent appear here.'
+        : 'What the session does appears here.'}
+    </p>
+  ) : (
+    <ol
+      className={styles.activity}
+      data-list-scroller
+      tabIndex={jump && shown.some(isMine) ? undefined : 0}
+    >
+      {shown.map((entry) => {
+        const mine = isMine(entry);
+        const at = jump?.entryId === entry.id;
+        const content = (
+          <>
+            <span className={styles.time}>{when(entry.at)}</span>
+            <span className={styles.entryText}>
+              {entry.kind === 'message' && !mine && ASKED}
+              {entry.text}
+            </span>
+          </>
+        );
+        return (
+          <li key={entry.id} data-tone={entry.tone} data-mine={mine || undefined}>
+            {mine && jump ? (
+              <button
+                type="button"
+                className={styles.jump}
+                title="Scroll the terminal to this message"
+                aria-current={(at && !jump.missing) || undefined}
+                onClick={() => jump.onJump(entry, shown)}
+              >
+                {content}
+                <span className={styles.go} aria-hidden="true">
+                  ←
+                </span>
+              </button>
+            ) : (
+              content
+            )}
+            {at && jump?.missing && (
+              <p className={styles.gone} role="status">
+                Couldn’t find this message in the terminal.
+              </p>
+            )}
+          </li>
+        );
+      })}
+    </ol>
   );
 }

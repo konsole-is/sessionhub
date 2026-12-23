@@ -68,7 +68,7 @@ export const useProject = (projectId: string) =>
 export const useOverview = (sessionId: string) =>
   useQuery({
     queryKey: keys.overview(sessionId),
-    queryFn: () => request('overview.get', { sessionId }),
+    queryFn: () => request('overview.get', { sessionId, pagedActivity: true }),
   });
 
 const gitQuery = (sessionId: string) => ({

@@ -333,6 +333,20 @@ export interface Activity {
   kind?: ActivityKind;
 }
 
+export type ActivityFilter = 'all' | 'mine';
+
+export interface ActivityPage {
+  entries: Activity[];
+  hasOlder: boolean;
+}
+
+export type ActivitySummary = {
+  /** The time of the current prompt, even when it falls outside the first page. */
+  attentionAt: number | null;
+  /** A new message to this session ends a jump, even when Activity is hidden. */
+  latestOwnerMessageId: number | null;
+};
+
 export type ArtifactKind = 'pr' | 'issue' | 'claude' | 'file' | 'other';
 
 export interface CheckSummary {
@@ -459,6 +473,8 @@ export interface Overview {
   artifacts: Artifact[];
   /** Null without a request. An older daemon leaves this out. */
   artifactRequest?: ArtifactRequest | null;
+  /** When present, activity is empty. Read the selected filter through activity.list. */
+  activitySummary?: ActivitySummary;
   activity: Activity[];
 }
 

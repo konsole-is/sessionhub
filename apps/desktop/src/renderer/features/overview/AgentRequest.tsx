@@ -81,12 +81,13 @@ export function useAgentRequests(
     standalone &&
     session?.attentionKind !== 'review' &&
     (session?.attentionKind === 'question' || !seen?.has(standalone.id))
-      ? overview?.activity.find(
+      ? (overview?.activitySummary?.attentionAt ??
+        overview?.activity.find(
           (entry) =>
             entry.sessionId === session?.id &&
             entry.tone === 'attention' &&
             entry.text === standalone.text,
-        )?.at
+        )?.at)
       : undefined;
   const [observed, setObserved] = useState(standalone);
   if (observed?.id !== standalone?.id) setObserved(standalone);

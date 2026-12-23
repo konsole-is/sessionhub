@@ -1,6 +1,9 @@
 import type { DesignCommand, ProjectFile } from './project-design.ts';
 import type { Config } from './config.ts';
 import type {
+  Activity,
+  ActivityFilter,
+  ActivityPage,
   ChangesView,
   DiffFile,
   FileLocation,
@@ -185,7 +188,7 @@ export interface Methods {
   /** `cols` and `rows` give the size of the pseudo-terminal that the agent draws for. */
   'terminals.attach': {
     /** Older daemons ignore paged and send the full snapshot without a replayId. */
-    params: { terminalId: string; paged?: boolean };
+    params: { terminalId: string; paged?: boolean; latest?: boolean };
     result: {
       buffer: string;
       end?: number;
@@ -195,6 +198,20 @@ export interface Methods {
       rows?: number;
       sizes?: ReplaySize[];
       replayId?: string;
+      /** The preceding page of normal scrollback when the client asked for the latest screen. */
+      older?: string;
+    };
+  };
+  'terminals.older': {
+    params: { terminalId: string; before: string };
+    result: {
+      buffer: string;
+      cols: number;
+      rows: number;
+      /** The first row already on screen wraps from the final row of this page. */
+      continues?: boolean;
+      older?: string;
+      expired?: boolean;
     };
   };
   /** Read the next page after draining the previous one, or release an unfinished replay. */
@@ -216,7 +233,16 @@ export interface Methods {
    * when its pull request merged. Refuses any other worktree.
    */
   'worktrees.remove': { params: { sessionId: string; path: string }; result: WorktreeRemoval };
-  'overview.get': { params: { sessionId: string }; result: Overview };
+  /** Older daemons ignore pagedActivity and return entries without an activitySummary. */
+  'overview.get': { params: { sessionId: string; pagedActivity?: boolean }; result: Overview };
+  /**
+   * Read up to 50 entries, newest first. For the next page, pass the time and id
+   * of the last entry as `before`. Only call this after receiving an activitySummary.
+   */
+  'activity.list': {
+    params: { sessionId: string; filter: ActivityFilter; before?: Pick<Activity, 'at' | 'id'> };
+    result: ActivityPage;
+  };
   /** Omit mode for all patches. Request details if any summary has detailsPending. */
   'changes.get': {
     params: { sessionId: string; mode?: 'summary' | 'details' };

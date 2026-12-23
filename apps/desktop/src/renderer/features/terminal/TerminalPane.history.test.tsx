@@ -1,0 +1,391 @@
+import type { Notifications, ResultOf } from '@sessionhub/protocol';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { Terminal } from '@xterm/xterm';
+import { createRef } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Bridge } from '../../../shared/bridge.ts';
+import { installBridge } from '../../test/bridge.ts';
+import { TerminalPane, type TerminalHandle } from './TerminalPane.tsx';
+
+type Page = ResultOf<'terminals.older'>;
+const history = {
+  toEnd: 'END',
+  pageUp: 'PAGE',
+  up: 'UP',
+  down: 'DOWN',
+  messageMark: '› ',
+  scrollback: true,
+};
+const props = {
+  terminalId: 't1',
+  fontSize: 13,
+  scrollback: 100,
+  rightClick: 'paste',
+  connectionEpoch: 1,
+} as const;
+
+const text = (term: Terminal, y: number) => term.buffer.normal.getLine(y)?.translateToString(true);
+const write = (term: Terminal, data: string) =>
+  new Promise<void>((resolve) => term.write(data, resolve));
+
+async function open(
+  older: (params: { before: string }) => Page | Promise<Page>,
+  buffer = '› Repeat\r\n\r\nlive\r\nprompt',
+  scrollback = 100,
+) {
+  const { request } = installBridge({
+    'terminals.attach': () => ({
+      buffer,
+      cols: 12,
+      rows: 2,
+      generation: 1,
+      end: buffer.length,
+      older: 'first',
+    }),
+    'terminals.older': older,
+    'terminals.write': () => null,
+    'terminals.resize': () => null,
+    'terminals.detach': () => null,
+  });
+  let emit = (_: Notifications['terminal.data']) => {};
+  window.sessionhub!.on = ((name: string, listener: never) => {
+    if (name === 'terminal.data') emit = listener;
+    return () => {};
+  }) as Bridge['on'];
+  const opened = vi.spyOn(Terminal.prototype, 'open');
+  const ref = createRef<TerminalHandle>();
+  const { rerender } = render(<TerminalPane {...props} ref={ref} scrollback={scrollback} />);
+  const term = opened.mock.instances[0] as Terminal;
+  await waitFor(() => expect(term.buffer.normal.baseY).toBe(2));
+  const live = async (data: string, generation = 1) => {
+    emit({ terminalId: 't1', data, generation });
+    await write(term, '');
+  };
+  const reads = () => request.mock.calls.filter(([name]) => name === 'terminals.older');
+  return { rerender, request, reads, term, pane: ref.current!, live };
+}
+
+describe('terminal history on demand', () => {
+  let fit: () => void;
+  function fitTo(term: Terminal, width: number, height: number) {
+    const host = term.element!.parentElement!;
+    Object.defineProperties(host, {
+      clientHeight: { value: height },
+      clientWidth: { value: width },
+    });
+    host.style.width = width + 'px';
+    host.style.height = height + 'px';
+    term.element!.style.padding = '0px';
+    act(() => fit());
+  }
+
+  beforeEach(() => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          fit = callback;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    vi.stubGlobal('matchMedia', () => ({ addListener() {}, removeListener() {} }));
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(256);
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(16);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('asks for the latest screen without fetching older rows on open or live output', async () => {
+    const { request, term, live } = await open(() => ({ cols: 12, rows: 1, buffer: 'old' }));
+    await live('!\r\nnext');
+    expect(text(term, 4)).toBe('next');
+    expect(request.mock.calls).toEqual([
+      ['terminals.attach', { terminalId: 't1', paged: true, latest: true }],
+    ]);
+  });
+
+  it('holds the viewport, selection and markers during a single read and concurrent output', async () => {
+    const page = Promise.withResolvers<Page>();
+    const { reads, term, live } = await open(() => page.promise);
+    const marker = term.registerMarker()!;
+    term.scrollToTop();
+    expect(term.buffer.normal.viewportY).toBe(0);
+    term.select(2, 0, 6);
+    fireEvent.wheel(term.element!, { deltaY: -10 });
+    await live('!\r\nnext');
+    expect(reads()).toEqual([['terminals.older', { terminalId: 't1', before: 'first' }]]);
+    page.resolve({
+      cols: 12,
+      rows: 2,
+      buffer: '\x1b[31mred\x1b[0m\r\nsrc/a.ts:4',
+      older: 'second',
+    });
+    await waitFor(() => expect(text(term, 0)).toBe('red'));
+    expect(term.buffer.normal.getLine(0)!.getCell(0)!.getFgColor()).toBe(1);
+    expect(text(term, 1)).toBe('src/a.ts:4');
+    expect(text(term, term.buffer.normal.viewportY)).toBe('› Repeat');
+    expect(term.getSelection()).toBe('Repeat');
+    expect(text(term, marker.line)).toBe('prompt!');
+    await live('!');
+    expect(text(term, 6)).toBe('next!');
+    expect(reads()).toHaveLength(1);
+  });
+
+  it('reflows older rows at the current width and keeps a wrap across the page boundary', async () => {
+    const { term } = await open(() => ({
+      cols: 6,
+      rows: 4,
+      buffer: '⚠️12345678\r\n\r\nabcdef',
+      continues: true,
+    }));
+    term.scrollToTop();
+    await waitFor(() => expect(text(term, 0)).toBe('⚠️12345678'));
+    expect(text(term, 1)).toBe('');
+    expect(term.buffer.normal.getLine(3)!.isWrapped).toBe(true);
+    term.selectLines(2, 3);
+    expect(term.getSelection()).toBe('abcdef› Repeat');
+  });
+
+  it('retains the nearest rows that fit, even when narrowing expands the last line', async () => {
+    const { term, reads } = await open(
+      () => ({
+        cols: 20,
+        rows: 2,
+        buffer: 'first\r\nabcdefghijklmnop',
+        older: 'more',
+      }),
+      undefined,
+      4,
+    );
+    term.scrollToTop();
+    await waitFor(() => expect(text(term, 0)).toBe('abcdefghijkl'));
+    expect(text(term, 1)).toBe('mnop');
+    expect(term.buffer.normal.getLine(1)!.isWrapped).toBe(true);
+    expect(term.buffer.normal.baseY).toBe(4);
+    term.scrollToTop();
+    expect(reads()).toHaveLength(1);
+  });
+
+  it('uses the saved cursor for live output and never sends replies to old escape sequences', async () => {
+    const { term, request, live } = await open(
+      () => ({ cols: 12, rows: 1, buffer: 'old\x1b[6n\x1b[?2004h' }),
+      '1\r\n2\r\nlive\r\nsaved\x1b7\x1b[1;1H',
+    );
+    term.scrollToTop();
+    await waitFor(() => expect(text(term, 0)).toBe('old'));
+    await live('\x1b8!');
+    expect(text(term, 4)).toBe('saved!');
+    expect(term.modes.bracketedPasteMode).toBe(false);
+    expect(request.mock.calls.some(([name]) => name === 'terminals.write')).toBe(false);
+  });
+
+  it('stops at the requested duplicate without paging again when the jump reaches the top', async () => {
+    const { term, pane, reads } = await open(({ before }) =>
+      before === 'first'
+        ? { cols: 12, rows: 2, buffer: 'older\r\n', older: 'second' }
+        : { cols: 12, rows: 2, buffer: '› Repeat\r\n', older: 'third' },
+    );
+    expect(await pane.jumpTo(history, 'Repeat', 1)).toBe('found');
+    expect(term.buffer.normal.viewportY).toBe(0);
+    expect(text(term, 0)).toBe('› Repeat');
+    expect(reads()).toEqual([
+      ['terminals.older', { terminalId: 't1', before: 'first' }],
+      ['terminals.older', { terminalId: 't1', before: 'second' }],
+    ]);
+  });
+
+  it.each(['key', 'scrollbar', 'paste', 'right-click'])(
+    'stops a pending jump on %s input',
+    async (input) => {
+      const page = Promise.withResolvers<Page>();
+      const { term, pane, reads } = await open(() => page.promise);
+      const jump = pane.jumpTo(history, 'Repeat', 1);
+      if (input === 'key') fireEvent.keyDown(term.element!, { key: 'a' });
+      if (input === 'scrollbar')
+        fireEvent.pointerDown(term.element!.querySelector('.scrollbar.vertical')!);
+      if (input === 'paste') fireEvent.paste(term.element!);
+      if (input === 'right-click') fireEvent.contextMenu(term.element!);
+      const { normal } = term.buffer;
+      const fromBottom = normal.baseY - normal.viewportY;
+      page.resolve({ cols: 12, rows: 2, buffer: '› Repeat\r\n', older: 'second' });
+      expect(await jump).toBe('stopped');
+      expect(normal.baseY - normal.viewportY).toBe(fromBottom);
+      expect(reads()).toHaveLength(1);
+    },
+  );
+
+  it('lets the user retry from the top after a failed request and keeps input live', async () => {
+    let count = 0;
+    const { term, request } = await open(() => {
+      if (!count++) throw new Error('offline');
+      return { cols: 12, rows: 1, buffer: 'found' };
+    });
+    term.scrollToTop();
+    await screen.findByRole('status');
+    term.input('a');
+    expect(request).toHaveBeenCalledWith('terminals.write', { terminalId: 't1', data: 'a' });
+    term.scrollToTop();
+    fireEvent.wheel(term.element!, { deltaY: -10 });
+    await waitFor(() => expect(text(term, 0)).toBe('found'));
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('reports the end of expired history without asking again', async () => {
+    const { term, reads } = await open(() => ({ cols: 12, rows: 0, buffer: '', expired: true }));
+    term.scrollToTop();
+    expect(await screen.findByRole('status')).toHaveTextContent(/available history/i);
+    fireEvent.wheel(term.element!, { deltaY: -10 });
+    expect(reads()).toHaveLength(1);
+    act(() => term.scrollToBottom());
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('leaves scrolling to a full-screen application until it exits', async () => {
+    const { term, live, reads } = await open(() => ({ cols: 12, rows: 1, buffer: 'found' }));
+    await live('\x1b[?1049h');
+    fireEvent.wheel(term.element!, { deltaY: -10 });
+    expect(reads()).toHaveLength(0);
+    await live('\x1b[?1049l');
+    term.scrollToTop();
+    await waitFor(() => expect(text(term, 0)).toBe('found'));
+  });
+
+  it.each(['restart', 'reconnect', 'clear'])('discards a late reply after %s', async (event) => {
+    const page = Promise.withResolvers<Page>();
+    const { term, live, request, rerender, pane } = await open(() => page.promise);
+    const pending = pane.jumpTo(history, 'stale', 0);
+    expect(request).toHaveBeenCalledWith('terminals.older', expect.anything());
+    if (event === 'restart') await live('!', 2);
+    if (event === 'clear') await live('\x1b[3J');
+    if (event === 'reconnect') rerender(<TerminalPane {...props} connectionEpoch={2} />);
+    page.resolve({ cols: 12, rows: 1, buffer: 'stale' });
+    await pending;
+    expect(text(term, 0)).not.toBe('stale');
+  });
+
+  it('keeps OSC 8 destinations distinct when both pages use the same local link ID', async () => {
+    const link = (url: string) => '\x1b]8;;' + url + '\x07link\x1b]8;;\x07';
+    const { term } = await open(
+      () => ({ cols: 12, rows: 1, buffer: link('https://old.test/') }),
+      link('https://new.test/') + '\r\n2\r\n3\r\n4',
+    );
+    term.scrollToTop();
+    await waitFor(() => expect(term.buffer.normal.baseY).toBe(3));
+    term.scrollToTop();
+    const area = term.element!.querySelector<HTMLElement>('.xterm-screen')!;
+    area.style.padding = '0px';
+    fireEvent.mouseMove(area, { clientX: 4, clientY: 4 });
+    expect(screen.getByRole('tooltip')).toHaveTextContent('https://old.test/');
+    fireEvent.mouseMove(area, { clientX: 4, clientY: 20 });
+    expect(screen.getByRole('tooltip')).toHaveTextContent('https://new.test/');
+  });
+
+  it('loads one page if a taller pane would expose rows before the first loaded row', async () => {
+    const { term, reads } = await open(() => ({
+      cols: 12,
+      rows: 2,
+      buffer: 'before\r\nprior',
+      older: 'second',
+    }));
+    fitTo(term, 110, 80);
+    await waitFor(() => expect(term.rows).toBe(5));
+    expect(text(term, term.buffer.normal.viewportY)).toBe('prior');
+    expect(text(term, term.buffer.normal.baseY + term.buffer.normal.cursorY)).toBe('prompt');
+    expect(reads()).toHaveLength(1);
+  });
+
+  it('keeps the original selection when all loaded text was selected', async () => {
+    const { term } = await open(() => ({ cols: 12, rows: 1, buffer: 'older' }));
+    term.selectAll();
+    const selection = term.getSelection();
+    term.scrollToTop();
+    await waitFor(() => expect(text(term, 0)).toBe('older'));
+    expect(term.getSelection()).toBe(selection);
+  });
+
+  it('keeps the same logical row on screen when the width changes above it', async () => {
+    const { term, reads } = await open(() => ({
+      cols: 12,
+      rows: 2,
+      buffer: 'abcdefghijkl\r\nstart',
+      older: 'second',
+    }));
+    term.scrollToTop();
+    await waitFor(() => expect(text(term, 0)).toBe('abcdefghijkl'));
+    expect(text(term, term.buffer.normal.viewportY)).toBe('› Repeat');
+    fitTo(term, 78, 32);
+    await waitFor(() => expect(term.cols).toBe(8));
+    expect(text(term, term.buffer.normal.viewportY)).toBe('› Repeat');
+    expect(reads()).toHaveLength(1);
+  });
+
+  it('lets a newer jump reuse the pending page and own the final position', async () => {
+    const page = Promise.withResolvers<Page>();
+    const { term, pane, reads } = await open(() => page.promise);
+    const first = pane.jumpTo(history, 'first', 0);
+    const second = pane.jumpTo(history, 'second', 0);
+    page.resolve({ cols: 12, rows: 6, buffer: '› first\r\n\r\nold\r\nrows\r\n› second\r\n' });
+    expect(await first).toBe('stopped');
+    expect(await second).toBe('found');
+    expect(term.buffer.normal.viewportY).toBe(1);
+    expect(reads()).toHaveLength(1);
+  });
+
+  it('only loads earlier rows on upward movement near the top', async () => {
+    const { term, reads, live } = await open(() => ({ cols: 12, rows: 1, buffer: 'oldest' }));
+    await live('\r\nmore'.repeat(10));
+    term.scrollLines(-1);
+    term.scrollToBottom();
+    expect(reads()).toHaveLength(0);
+    term.scrollToLine(1);
+    await waitFor(() => expect(text(term, 0)).toBe('oldest'));
+    expect(term.buffer.normal.viewportY).toBe(2);
+  });
+
+  it('lets a failed message jump retry the same page', async () => {
+    let count = 0;
+    const { pane, term } = await open(() => {
+      if (!count++) throw new Error('offline');
+      return { cols: 12, rows: 2, buffer: '› Older\r\n' };
+    });
+    expect(await act(() => pane.jumpTo(history, 'Older', 0))).toBe('stopped');
+    expect(screen.getByRole('status')).toHaveTextContent(/retry/i);
+    expect(await act(() => pane.jumpTo(history, 'Older', 0))).toBe('found');
+    expect(text(term, term.buffer.normal.viewportY)).toBe('› Older');
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('keeps link targets when the original link row unwraps into the preceding row', async () => {
+    const { term } = await open(() => ({
+      cols: 6,
+      rows: 2,
+      buffer: 'abcdefg\x1b]8;;https://old.test/\x07link\x1b]8;;\x07',
+    }));
+    term.scrollToTop();
+    await waitFor(() => expect(text(term, 0)).toBe('abcdefglink'));
+    term.scrollToTop();
+    const area = term.element!.querySelector<HTMLElement>('.xterm-screen')!;
+    area.style.padding = '0px';
+    fireEvent.mouseMove(area, { clientX: 60, clientY: 4 });
+    expect(screen.getByRole('tooltip')).toHaveTextContent('https://old.test/');
+  });
+
+  it('waits for the initial screen when a message is selected while opening', async () => {
+    const reply = Promise.withResolvers<ResultOf<'terminals.attach'>>();
+    installBridge({
+      'terminals.attach': () => reply.promise,
+      'terminals.older': () => ({ cols: 12, rows: 2, buffer: '› Older\r\n' }),
+      'terminals.detach': () => null,
+    });
+    const ref = createRef<TerminalHandle>();
+    render(<TerminalPane {...props} ref={ref} />);
+    const moving = ref.current!.jumpTo(history, 'Older', 0);
+    reply.resolve({ buffer: 'live\r\nprompt', cols: 12, rows: 2, older: 'first' });
+    expect(await moving).toBe('found');
+  });
+});

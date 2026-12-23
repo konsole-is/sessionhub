@@ -513,6 +513,19 @@ describe('daemon over its socket', () => {
     });
     await waitFor(() => daemon.host.buffer(terminalId).includes('done'));
     const legacy = await client.request('terminals.attach', { terminalId });
+    const latest = await client.request('terminals.attach', {
+      terminalId,
+      latest: true,
+      paged: true,
+    });
+    expect(latest.buffer).toContain('done');
+    expect(latest.end).toBe(legacy.end);
+    expect(latest.buffer.length).toBeLessThan(legacy.buffer.length / 2);
+    expect(latest.replayId).toBeUndefined();
+    expect(latest.older).toBeDefined();
+    const earlier = await client.request('terminals.older', { terminalId, before: latest.older! });
+    expect(earlier.buffer).toContain('abc12345');
+    expect(earlier.older).toBeDefined();
     const first = await client.request('terminals.attach', { terminalId, paged: true });
     expect(first.replayId).toBeDefined();
     expect(first.end).toBe(legacy.end);
@@ -592,6 +605,45 @@ describe('daemon over its socket', () => {
     expect(overview.session).toMatchObject(shown);
     // The restart check still sees the wait that a restart would cut off.
     expect((await client.request('restart.status', {})).midTurn).toMatchObject([wait]);
+  });
+
+  it('keeps the current question and latest message in the overview without sending activity', async () => {
+    const sessionId = 'parent';
+    const attention = 'Continue?';
+    daemon.store.insertSession(
+      sessionRecord({ id: sessionId, state: 'needs_you', attentionKind: 'question', attention }),
+    );
+    daemon.store.insertSession(sessionRecord({ id: 'child', parentId: sessionId }));
+    daemon.store.addActivity(sessionId, attention, 'attention', 3);
+    daemon.store.addActivity(sessionId, attention, 'attention', 4);
+    daemon.store.addOwnerMessage(sessionId, 'older message', 5);
+    const [message] = daemon.store.activityOf([sessionId]);
+    for (let i = 0; i < 50; i++) daemon.store.addActivity(sessionId, 'event', 'info', 6);
+    daemon.store.addOwnerMessage('child', 'to the child', 7);
+    daemon.store.addActivity('child', attention, 'attention', 8);
+
+    const overview = await client.request('overview.get', { sessionId, pagedActivity: true });
+    expect(overview).toMatchObject({
+      activity: [],
+      activitySummary: { attentionAt: 4, latestOwnerMessageId: message!.id },
+    });
+    const all = await client.request('activity.list', { sessionId, filter: 'all' });
+    expect(all.entries).toHaveLength(50);
+    expect(all.entries[0]!.sessionId).toBe('child');
+    const { at, id } = all.entries.at(-1)!;
+    const older = await client.request('activity.list', {
+      sessionId,
+      filter: 'all',
+      before: { at, id },
+    });
+    expect(older.entries).toContainEqual(message);
+    expect(await client.request('activity.list', { sessionId, filter: 'mine' })).toEqual({
+      entries: [message],
+      hasOlder: false,
+    });
+    const legacy = await client.request('overview.get', { sessionId });
+    expect(legacy.activity).toContainEqual(message);
+    expect(legacy.activitySummary).toBeUndefined();
   });
 
   it('locates files of the session from the folder of a terminal', async () => {

@@ -531,11 +531,12 @@ export function TerminalView({
     if (total > 0) setHeights(moveHandle(start, handle, delta, total, MIN_ROW_HEIGHT));
   };
 
-  const activity = overview.data?.activity ?? [];
   // A message to a session below this one does not move this terminal.
-  const lastMessage = activity.find(
-    (entry) => entry.kind === 'message' && entry.sessionId === session.id,
-  )?.id;
+  const lastMessage =
+    overview.data?.activitySummary?.latestOwnerMessageId ??
+    overview.data?.activity.find(
+      (entry) => entry.kind === 'message' && entry.sessionId === session.id,
+    )?.id;
   // A new message of the owner moves the agent to its latest text, which ends the jump.
   const jumped =
     lastJump?.terminalId === agent?.id && lastJump?.lastMessage === lastMessage ? lastJump : null;
@@ -553,7 +554,7 @@ export function TerminalView({
   const jump: MessageJump | undefined = history && {
     entryId: jumped && jumped.state !== 'stopped' ? jumped.entryId : null,
     missing: jumped?.state === 'missing',
-    onJump: (entry) => {
+    onJump: (entry, activity) => {
       const pane = agentPane.current;
       if (!pane) return;
       overviewPanel?.onShowTerminal();

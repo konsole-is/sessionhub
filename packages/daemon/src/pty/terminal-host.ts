@@ -263,14 +263,30 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
    * The buffer, the position of its end, and the size that the output was drawn for, for a
    * client that attaches. The size is absent when the terminal does not run.
    */
-  async snapshot(id: string, replays?: TerminalReplays): Promise<ResultOf<'terminals.attach'>> {
+  async snapshot(
+    id: string,
+    replays?: TerminalReplays,
+    latest = false,
+  ): Promise<ResultOf<'terminals.attach'>> {
     const entry = this.running.get(id);
     if (!entry) return { buffer: '', end: 0 };
     const { scrollback } = entry;
     const { cols, rows } = scrollback.currentSize;
     const snapshot = { end: scrollback.end, generation: entry.generation, cols, rows };
+    if (latest) return { ...snapshot, ...(await scrollback.latest()) };
     if (!replays) return { ...snapshot, ...(await scrollback.replay()) };
     return { ...snapshot, ...(await replays.start(id, scrollback.pagedReplay())) };
+  }
+
+  older(id: string, before: string): ResultOf<'terminals.older'> {
+    return (
+      this.running.get(id)?.scrollback.older(before) ?? {
+        buffer: '',
+        rows: 0,
+        cols: 0,
+        expired: true,
+      }
+    );
   }
 
   screenTail(id: string, lines = 30): string {

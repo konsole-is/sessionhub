@@ -89,7 +89,9 @@ export function SideColumn({
   gitArtifacts?: Artifact[];
   onShowSession?: ((id: string) => void) | undefined;
   /** Undefined while it loads. */
-  overview: Pick<Overview, 'status' | 'artifacts' | 'artifactRequest' | 'activity'> | undefined;
+  overview:
+    | Pick<Overview, 'status' | 'artifacts' | 'artifactRequest' | 'activity' | 'activitySummary'>
+    | undefined;
   links: PhaseLinkContext;
   sides: readonly Side[];
   side: Side;
@@ -222,6 +224,8 @@ export function SideColumn({
           <Activity
             sessionId={session.id}
             activity={overview?.activity ?? []}
+            paged={!!overview?.activitySummary}
+            visible={visible}
             jump={jump}
             request={agentRequest}
           />
