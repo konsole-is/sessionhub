@@ -488,7 +488,7 @@ export interface HostComment {
   pending?: boolean;
 }
 
-/** A review of a pull request that has a summary text. */
+/** A review of a pull request. `body` can be empty only in the reviews of the owner. */
 export interface HostReview {
   id: string;
   /** Direct link to the review. Older snapshots omit it. */
@@ -509,6 +509,9 @@ export interface HostReviewThread {
   /** Lines in the new version of the file. Null when the host has no current position. */
   startLine: number | null;
   line: number | null;
+  /** The lines at the commit that the thread was started at. Missing in older stored data. */
+  originalStartLine?: number | null;
+  originalLine?: number | null;
   resolved: boolean;
   outdated: boolean;
   comments: HostComment[];
@@ -585,8 +588,13 @@ export interface PullRequestDetail {
   /** Reviews that have a summary text, oldest first. */
   reviews: HostReview[];
   /**
-   * The commit of the owner's newest submitted review, with a summary text or without, or null
-   * before the first. Missing in older stored data.
+   * The submitted reviews of the owner, with a summary text or without, oldest first. A review
+   * that the host made for replies alone is not in it. Missing in older stored data.
+   */
+  viewerReviews?: HostReview[];
+  /**
+   * The commit of the newest one of `viewerReviews`, or null before the first. Missing in older
+   * stored data.
    */
   viewerReviewCommit?: string | null;
   /** True when the owner has a review that is not submitted. Missing in older stored data. */
@@ -921,8 +929,8 @@ export type ThreadAbout =
   | { kind: 'comment'; id: number }
   /** The overall comment of the review in progress. */
   | { kind: 'overall' }
-  /** The review `id` on the code host. */
-  | { kind: 'hostReview'; id: string };
+  /** The review, the thread or the comment `id` on the code host. */
+  | { kind: 'hostReview' | 'hostThread' | 'hostComment'; id: string };
 
 export interface Thread {
   id: number;
@@ -1113,6 +1121,26 @@ export interface ReviewView {
   discussions?: true;
   /** The newest request for comments of the review session, or null when none is open or answered. */
   suggestions: SuggestionRequest | null;
+  /** The pull request on the code host, outside its files. An older daemon leaves it out. */
+  host?: ReviewHostData;
+}
+
+/** Where a public reply of a review session goes. */
+export type ReviewReplyTarget =
+  | { kind: 'thread'; threadId: string }
+  | { kind: 'comment'; commentId: string }
+  | { kind: 'pullRequest' };
+
+/** What the code host holds of a pull request under review, beside its threads. */
+export interface ReviewHostData {
+  /** The login of the owner, or null before a read gave it. */
+  viewer: string | null;
+  /** The comments on the whole pull request, oldest first. */
+  comments: HostComment[];
+  /** The reviews of other people that have a text, oldest first. */
+  reviews: HostReview[];
+  /** The submitted reviews of the owner, oldest first, as `PullRequestDetail.viewerReviews`. */
+  sentReviews: HostReview[];
 }
 
 /** The overall comment of a review in progress, as the owner keeps it. */

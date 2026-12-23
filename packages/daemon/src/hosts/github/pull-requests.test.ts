@@ -306,12 +306,12 @@ describe('toSnapshot detail', () => {
     ]);
   });
 
-  it('asks for the newest submitted review and the pending review of the owner by a variable', () => {
+  it('asks for the submitted reviews and the pending review of the owner by a variable', () => {
     const refs = [{ host: 'github', owner: 'a', repo: 'b', number: 1, kind: 'pr' as const }];
     const query = buildQuery(refs, true);
     expect(query).toMatch(/^query\(\$viewer: String!\) \{/);
     expect(query).toContain(
-      'ownReviews: reviews(last: 1, author: $viewer, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED])',
+      'ownReviews: reviews(last: 50, author: $viewer, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED])',
     );
     expect(query).toContain('ownPending: reviews(first: 1, author: $viewer, states: [PENDING])');
     expect(buildQuery(refs)).not.toContain('$viewer');
@@ -402,7 +402,7 @@ describe('toSnapshot detail', () => {
         {
           ...prNode(),
           reviews: { nodes: [review('R_3', 'APPROVED', 'c3', '2026-12-13T12:00:00Z', false)] },
-          ownReviews: { nodes: [{ commit: { oid: 'c0' } }] },
+          ownReviews: { nodes: [review('R_0', 'APPROVED', 'c0', '2026-12-12T12:00:00Z', true)] },
           ownPending: { totalCount: 1 },
         } as PullRequestNode,
         1,

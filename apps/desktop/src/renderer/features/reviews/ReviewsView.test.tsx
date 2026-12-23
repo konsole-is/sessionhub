@@ -178,7 +178,7 @@ describe('ReviewsView submit', () => {
       },
       'reviews.submit': () => {
         sent = true;
-        return { submitted: 1 };
+        return { submitted: 1, reviewId: 'PRR_1' };
       },
     });
     await user.click(await screen.findByRole('button', { name: 'Submit review…' }));

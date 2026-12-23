@@ -46,8 +46,10 @@ export function formatComment(
   const entry = thread.host?.entry;
   const where = entry
     ? `${thread.host!.prUrl} ${entryLabels[entry]}`
-    : thread.about?.kind === 'overall'
-      ? 'overall comment of the review'
+    : thread.about && thread.path === ''
+      ? thread.about.kind === 'hostComment'
+        ? 'comment on the pull request'
+        : 'overall comment of the review'
       : `${thread.path} ${describeRange(thread)}`;
   const reference = `[sessionhub comment ${thread.id} · ${where}]`;
   const quoted = !quote

@@ -1,5 +1,5 @@
 import { reviewNewHeadMessage } from '@sessionhub/protocol';
-import type { Config, HostReviewThread } from '@sessionhub/protocol';
+import type { Config, HostReviewThread, ReviewHostData } from '@sessionhub/protocol';
 import { fetchCommits, isCommitId, mergeBase, tryGit } from '../git/git.ts';
 import {
   itemKey,
@@ -28,13 +28,15 @@ export interface ReviewPollerDeps {
   reviews: ReviewSessionService;
   config: () => Config;
   fetchTimeoutMs?: number;
+  /** How long `read` waits for the host at most. */
+  readWaitMs?: number;
   /** Where a failure of the poll goes. */
   log?: (line: string) => void;
 }
 
 /**
  * Follows the pull request of each review session that is not archived: its state, title,
- * host threads, the owner's pending review and newest review, and new commits.
+ * host threads, comments and reviews, the owner's pending review, and new commits.
  */
 export class ReviewPoller {
   private readonly store: Store;
@@ -44,9 +46,11 @@ export class ReviewPoller {
   private readonly reviews: ReviewSessionService;
   private readonly config: () => Config;
   private readonly fetchTimeoutMs: number;
+  private readonly readWaitMs: number;
   private readonly log: (line: string) => void;
   private timer: NodeJS.Timeout | null = null;
   private running: Promise<void> | null = null;
+  private readonly reading = new Set<Promise<void>>();
   private stopped = false;
   private lastPoll = 0;
   /** When each host takes requests again after its rate limit, by host id. */
@@ -64,6 +68,7 @@ export class ReviewPoller {
     this.reviews = options.reviews;
     this.config = options.config;
     this.fetchTimeoutMs = options.fetchTimeoutMs ?? REVIEW_FETCH_TIMEOUT_MS;
+    this.readWaitMs = options.readWaitMs ?? READ_WAIT_MS;
     this.log = options.log ?? ((line) => process.stderr.write(`${line}\n`));
   }
 
@@ -77,12 +82,12 @@ export class ReviewPoller {
     this.timer.unref();
   }
 
-  /** Stops the polls, and resolves when the poll that runs ends. A later poll does nothing. */
+  /** Stops the polls, and resolves when each poll and read that runs ends. A later one does nothing. */
   async stop(): Promise<void> {
     this.stopped = true;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
-    await this.running;
+    await Promise.all([this.running, ...this.reading]);
   }
 
   /**
@@ -103,13 +108,33 @@ export class ReviewPoller {
 
   private async pollNow(): Promise<void> {
     this.lastPoll = Date.now();
-    const live = this.store
+    await this.readAll(this.live());
+  }
+
+  /**
+   * Reads the pull request of the review session `sessionId` now, also a merged one. It never
+   * rejects, and it can resolve before the review is up to date: the read failed, or the host
+   * is slow and the read goes on.
+   */
+  async read(sessionId: string): Promise<void> {
+    const review = this.store.review(sessionId);
+    if (this.stopped || !review) return;
+    const reading = this.readAll([review]).finally(() => this.reading.delete(reading));
+    this.reading.add(reading);
+    await atMost(reading, this.readWaitMs);
+  }
+
+  private live(): ReviewRecord[] {
+    return this.store
       .reviews()
       .filter(
         (review) =>
           !this.readMerged.has(review.sessionId) &&
           this.store.getSession(review.sessionId)?.state !== 'archived',
       );
+  }
+
+  private async readAll(live: ReviewRecord[]): Promise<void> {
     const byHost = new Map<string, Array<{ review: ReviewRecord; ref: ItemRef }>>();
     for (const review of live) {
       const parsed = this.hosts.parseUrl(review.url);
@@ -121,8 +146,8 @@ export class ReviewPoller {
     for (const [hostId, entries] of byHost) {
       const host = this.hosts.get(hostId);
       if (!host || (this.limitedUntil.get(hostId) ?? 0) > Date.now()) continue;
-      const submits = new Map(
-        entries.map(({ review }) => [review.sessionId, this.reviews.submits(review.sessionId)]),
+      const writes = new Map(
+        entries.map(({ review }) => [review.sessionId, this.reviews.writes(review.sessionId)]),
       );
       let reads;
       try {
@@ -138,7 +163,7 @@ export class ReviewPoller {
           if (read instanceof RateLimitError) this.limitedUntil.set(hostId, read.until);
           if (read instanceof Error) throw read;
           if (read && read !== 'missing' && read.kind === 'pr') {
-            await this.follow(review, read, submits.get(review.sessionId) ?? 0);
+            await this.follow(review, read, writes.get(review.sessionId) ?? 0, host.viewer());
             if (read.detail.state === 'merged') this.readMerged.add(review.sessionId);
           }
           await this.reviews.moveToHead(review.sessionId);
@@ -156,12 +181,13 @@ export class ReviewPoller {
 
   /**
    * Brings the review `review` up to date with the read `read` of its pull request, taken when
-   * `submits` Submits of the review had ended.
+   * `writes` writes of the review had ended. `viewer` is the login of the owner.
    */
   private async follow(
     review: ReviewRecord,
     read: PullRequestSnapshot,
-    submits: number,
+    writes: number,
+    viewer: string | null,
   ): Promise<void> {
     const { detail } = read;
     // Commit ids of the host go into git command lines.
@@ -183,12 +209,26 @@ export class ReviewPoller {
       const patch: Partial<ReviewRecord> = {};
       if (read.title !== current.title) patch.title = read.title;
       if (detail.state !== current.state) patch.state = detail.state;
+      // A write after the read stored something that the read does not have.
+      const readIsNewer = this.reviews.writes(review.sessionId) === writes;
+      const hostData: ReviewHostData = {
+        viewer: viewer ?? current.hostData.viewer,
+        comments: detail.comments,
+        reviews: detail.reviews.filter(
+          ({ author, state }) => author.login !== viewer && state !== 'pending',
+        ),
+        sentReviews: detail.viewerReviews ?? [],
+      };
+      if (readIsNewer && JSON.stringify(hostData) !== JSON.stringify(current.hostData))
+        patch.hostData = hostData;
       // The lines of the host threads are at the head of the read; the repin stores them.
       const sameHead = head === current.head;
-      if (sameHead && JSON.stringify(detail.threads) !== JSON.stringify(current.hostThreads))
+      if (
+        readIsNewer &&
+        sameHead &&
+        JSON.stringify(detail.threads) !== JSON.stringify(current.hostThreads)
+      )
         patch.hostThreads = detail.threads;
-      // A Submit after the read stored a newer pending review and review commit.
-      const readIsNewer = this.reviews.submits(review.sessionId) === submits;
       const pending = detail.viewerHasPendingReview ?? current.pendingReview;
       if (readIsNewer && pending !== current.pendingReview) patch.pendingReview = pending;
       if (readIsNewer && newReview && current.reviewedHead === review.reviewedHead) {
@@ -198,8 +238,9 @@ export class ReviewPoller {
             .pinNow(current, reviewRefs(current.sessionId).reviewed, reviewed)
             .catch(() => {});
       }
-      if (Object.keys(patch).length === 0) return;
-      this.store.updateReview(review.sessionId, patch);
+      if (Object.keys(patch).length > 0) this.store.updateReview(review.sessionId, patch);
+      const tied = this.reviews.tieDiscussionsNow(review.sessionId);
+      if (Object.keys(patch).length === 0 && !tied) return;
       this.notifier.changed('reviews', review.sessionId);
       if (patch.title !== undefined) this.notifier.changed('sessions');
     });
@@ -292,6 +333,7 @@ export class ReviewPoller {
         hostThreads,
         ...(baseTip ? { baseRefName } : {}),
       });
+      this.reviews.tieDiscussionsNow(sessionId);
       this.clearReviewed(sessionId, changed);
       return true;
     });
@@ -309,8 +351,8 @@ export class ReviewPoller {
     if (!review || review.notifiedHead === review.head) return;
     if (review.state === 'merged' || review.state === 'closed') return;
     if (this.store.getSession(sessionId)?.state === 'archived') return;
-    if (this.telling.has(sessionId)) return;
     await this.sessions.refreshAgents();
+    if (this.telling.has(sessionId)) return;
     if (!this.sessions.takesMessage(sessionId, NEW_HEAD_PURPOSE)) return;
     const { head } = review;
     const message = reviewNewHeadMessage(pullRequestOf(review), review.notifiedHead, head);
@@ -330,12 +372,7 @@ export class ReviewPoller {
       })
       .finally(() => this.telling.delete(sessionId));
     // A delivery that takes long must not hold the poll of the other reviews.
-    let timer: NodeJS.Timeout | undefined;
-    const late = new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, NEW_HEAD_WAIT_MS);
-    });
-    await Promise.race([told, late]);
-    clearTimeout(timer);
+    await atMost(told, NEW_HEAD_WAIT_MS);
   }
 }
 
@@ -343,6 +380,17 @@ const NEW_HEAD_PURPOSE = 'a new commit on the pull request';
 
 /** How long the poller waits for the delivery of a new-head message. */
 const NEW_HEAD_WAIT_MS = 2000;
+
+const READ_WAIT_MS = 5000;
+
+/** Resolves when `work` ends, or after `ms` milliseconds while `work` goes on. */
+async function atMost(work: Promise<void>, ms: number): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, ms);
+  });
+  await Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
 
 /** True when the commit `ancestor` is an ancestor of the commit `of`, or the same commit. */
 async function isAncestor(root: string, ancestor: string, of: string): Promise<boolean> {

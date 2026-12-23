@@ -25,6 +25,7 @@ import type {
   SessionAlert,
   Terminal,
   Thread,
+  ReviewReplyTarget,
   ThreadAbout,
   Worktree,
   WorktreeRemoval,
@@ -125,7 +126,7 @@ export interface CreateThreadParams {
    * comment. The daemon then takes the path and the lines of the comment. It refuses a comment
    * that is no longer in the review with the code `invalid`.
    */
-  about?: Extract<ThreadAbout, { kind: 'comment' | 'overall' }>;
+  about?: ThreadAbout;
 }
 
 export interface ReadFileParams {
@@ -386,6 +387,25 @@ export interface Methods {
     result: { content: string | null };
   };
   /**
+   * The file at `path` in the commit `commit` of a review that the owner sent. `content` is null
+   * when that commit has no such file, and `gone` is true when the commit is not on the host any
+   * more. Fails with the code `invalid` for another commit.
+   */
+  'reviews.readCommitFile': {
+    params: { sessionId: string; path: string; commit: string };
+    result: { content: string | null; gone: boolean };
+  };
+  /**
+   * Posts `body` on the code host at once, outside the review in progress: in the host thread
+   * `threadId`, as an answer that quotes the comment or the review `commentId`, or as a new
+   * comment on the pull request. Fails with the code `invalid` for a target that the review does
+   * not have.
+   */
+  'reviews.reply': {
+    params: { sessionId: string; target: ReviewReplyTarget; body: string };
+    result: null;
+  };
+  /**
    * Adds a draft: a line comment, or with `replyTo` a reply to that host thread, whose path and
    * lines the daemon copies. `head` is the `ReviewView.head` that the lines were picked at. The
    * daemon refuses a line comment with the code `outdated` when `head` is not the pinned head.
@@ -492,7 +512,11 @@ export interface Methods {
       proposal?: string | null;
       comments?: Array<Pick<ReviewComment, 'id' | 'body'>>;
     };
-    result: { submitted: number };
+    /**
+     * `reviewId` is the id of the review on the host, or null when only replies went out: the
+     * host then holds no review that `ReviewHostData.sentReviews` has.
+     */
+    result: { submitted: number; reviewId: string | null };
   };
   'projects.review': {
     params: {

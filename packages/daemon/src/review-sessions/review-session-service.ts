@@ -1,6 +1,7 @@
 import { basename } from 'node:path';
 import type {
   DiffFile,
+  HostComment,
   ParamsOf,
   ProposedReview,
   RepositoryRow,
@@ -26,6 +27,7 @@ import {
   fetchCommits,
   fetchPullRequest,
   hasCommit,
+  isCommitId,
   isSeparateMainCheckout,
   filesAt,
   generatedByAttributes,
@@ -43,9 +45,15 @@ import {
 } from '../hosts/code-host.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
 import { overviewChanged, type Notifier } from '../notifier.ts';
+import { quoteStart } from '../review/review-service.ts';
 import { publicSession, type SessionService } from '../sessions/session-service.ts';
 import { textId } from '../sessions/text-id.ts';
-import type { ReviewCommentRecord, ReviewRecord, Store } from '../store/store.ts';
+import {
+  NO_HOST_DATA,
+  type ReviewCommentRecord,
+  type ReviewRecord,
+  type Store,
+} from '../store/store.ts';
 import { localClones, withClones, type Clone } from './candidates.ts';
 import { mapPlace, oldSideFile } from './line-map.ts';
 import type { ProposalRow } from './proposals.ts';
@@ -106,7 +114,7 @@ export class ReviewSessionService {
   private readonly starting = new Map<string, Promise<Session>>();
   /** When a fetch of a commit of a review last failed, by "session id commit". */
   private readonly missing = new Map<string, number>();
-  private readonly finishedSubmits = new Map<string, number>();
+  private readonly finishedWrites = new Map<string, number>();
   /** How many suggestions the apps last heard of, by session id. */
   private readonly shownWaiting = new Map<string, number>();
 
@@ -283,6 +291,7 @@ export class ReviewSessionService {
               overall: null,
               suggestions: null,
               hostThreads: [],
+              hostData: NO_HOST_DATA,
               createdAt: Date.now(),
             });
           } catch (error) {
@@ -396,6 +405,7 @@ export class ReviewSessionService {
       suggestions: this.sessions.agentRunning(sessionId)
         ? review.suggestions
         : stoppedRequest(review.suggestions),
+      host: review.hostData,
     };
   }
 
@@ -738,6 +748,108 @@ export class ReviewSessionService {
     return { content: await fileAt(review.mainCheckout, commit, path) };
   }
 
+  /** The file at `path` in the commit of a sent review, as `reviews.readCommitFile` says. */
+  async readCommitFile(
+    sessionId: string,
+    path: string,
+    commit: string,
+  ): Promise<ResultOf<'reviews.readCommitFile'>> {
+    const review = this.reviewOf(sessionId);
+    if (!review.hostData.sentReviews.some((sent) => sent.commitOid === commit))
+      throw new RpcError(`${commit} is not the commit of a sent review`, 'invalid');
+    // A commit id of the host goes into a git command line.
+    if (!isCommitId(commit) || !(await this.ensureCommit(review, commit)))
+      return { content: null, gone: true };
+    return { content: await fileAt(review.mainCheckout, commit, path), gone: false };
+  }
+
+  /** Posts a public reply at once, as `reviews.reply` says, and shows it before the next read. */
+  reply({
+    sessionId,
+    target,
+    body,
+  }: ParamsOf<'reviews.reply'>): Promise<ResultOf<'reviews.reply'>> {
+    return this.inTurn(sessionId, async () => {
+      const review = this.reviewOf(sessionId);
+      const text = checkedBody(body);
+      const ref = this.hosts.parseUrl(review.url);
+      const host = ref ? this.hosts.get(ref) : null;
+      if (!ref || !host)
+        throw new RpcError(`sessionhub cannot reach the host of ${review.url}`, 'unavailable');
+      const { hostData, hostThreads } = review;
+      const posted = (id: string, sent: string): HostComment => ({
+        id,
+        author: { login: hostData.viewer ?? host.viewer() ?? '', bot: false },
+        body: sent,
+        createdAt: Date.now(),
+        editedAt: null,
+      });
+      try {
+        if (target.kind === 'thread') {
+          const thread = hostThreads.find((each) => each.id === target.threadId);
+          if (!thread)
+            throw new RpcError(`the review has no host thread ${target.threadId}`, 'invalid');
+          const comment = posted(await host.reply(thread.id, text), text);
+          this.store.updateReview(sessionId, {
+            hostThreads: hostThreads.map((each) =>
+              each === thread ? { ...each, comments: [...each.comments, comment] } : each,
+            ),
+          });
+        } else {
+          const answered =
+            target.kind === 'comment'
+              ? [...hostData.comments, ...hostData.reviews, ...hostData.sentReviews].find(
+                  (each) => each.id === target.commentId,
+                )
+              : null;
+          if (answered === undefined)
+            throw new RpcError('the review does not have this comment', 'invalid');
+          const sent = answered ? quoteStart(answered.author.login, answered.body, text) : text;
+          const comment = posted(await host.addComment({ ...ref, kind: 'pr' }, sent), sent);
+          this.store.updateReview(sessionId, {
+            hostData: { ...hostData, comments: [...hostData.comments, comment] },
+          });
+        }
+      } finally {
+        this.countWrite(sessionId);
+      }
+      this.notifier.changed('reviews', sessionId);
+      return null;
+    });
+  }
+
+  /**
+   * Ties each discussion about a comment that went out to its thread on the host. Call it in a
+   * turn of the review, after a read of the host threads.
+   */
+  tieDiscussionsNow(sessionId: string): boolean {
+    const review = this.reviewOf(sessionId);
+    const own = new Set(review.hostData.sentReviews.map((sent) => sent.id));
+    const plain = (text: string) => text.replace(/\r\n?/g, '\n').trim();
+    const taken = new Set<string>();
+    let tied = false;
+    for (const { id, about } of this.store.threadsOf(sessionId)) {
+      if (about?.kind !== 'comment') continue;
+      const comment = this.store.reviewComment(about.id);
+      if (comment?.state !== 'submitted') continue;
+      // The newest one, because an earlier review can have the same words on the same line.
+      const thread = review.hostThreads.findLast(
+        (each) =>
+          !taken.has(each.id) &&
+          each.path === comment.path &&
+          (each.originalLine ?? each.line) === comment.toLine &&
+          !!each.reviewId &&
+          own.has(each.reviewId) &&
+          plain(each.comments[0]?.body ?? '') === plain(comment.body),
+      );
+      if (!thread) continue;
+      taken.add(thread.id);
+      this.store.updateThread(id, { about: { kind: 'hostThread', id: thread.id } });
+      tied = true;
+    }
+    return tied;
+  }
+
   /**
    * Adds a draft of the owner. A line comment refuses with `outdated` a `head` that is not the
    * pinned head, and with `invalid` lines that are not all on the new side of one hunk of the
@@ -917,12 +1029,16 @@ export class ReviewSessionService {
         try {
           return await this.submitNow(params);
         } finally {
-          this.finishedSubmits.set(params.sessionId, this.submits(params.sessionId) + 1);
+          this.countWrite(params.sessionId);
         }
       });
     } finally {
       this.submitting.delete(params.sessionId);
     }
+  }
+
+  private countWrite(sessionId: string): void {
+    this.finishedWrites.set(sessionId, this.writes(sessionId) + 1);
   }
 
   private async submitNow({
@@ -1009,7 +1125,10 @@ export class ReviewSessionService {
       suggestions: suggestions?.state === 'asked' ? suggestions : null,
     });
     this.notifier.changed('reviews', sessionId);
-    return { submitted: drafts.length };
+    const text = typeof body === 'string' && body.trim() !== '';
+    const repliesOnly =
+      event === 'comment' && !text && drafts.every((draft) => draft.replyTo !== null);
+    return { submitted: drafts.length, reviewId: repliesOnly ? null : reviewId };
   }
 
   /**
@@ -1027,12 +1146,11 @@ export class ReviewSessionService {
   }
 
   /**
-   * How many Submits of the review session `sessionId` ended since the daemon started. A read
-   * of the host from before this count changed can be older than the pending review and the
-   * review commit that a Submit stored.
+   * How many Submits and public replies of the review session `sessionId` ended since the daemon
+   * started. A read of the host from before this count changed can be older than what they stored.
    */
-  submits(sessionId: string): number {
-    return this.finishedSubmits.get(sessionId) ?? 0;
+  writes(sessionId: string): number {
+    return this.finishedWrites.get(sessionId) ?? 0;
   }
 
   /**

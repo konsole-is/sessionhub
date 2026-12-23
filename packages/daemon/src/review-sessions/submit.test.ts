@@ -48,7 +48,7 @@ describe('reviews.submit', manyGitCommands, () => {
     comment({ state: 'proposed', body: 'Proposed.' });
     comment({ state: 'rejected', body: 'Rejected.' });
     env.daemon.store.updateReview(session.id, { pendingReview: true });
-    expect(await submit({ event: 'request_changes' })).toEqual({ submitted: 3 });
+    expect(await submit({ event: 'request_changes' })).toMatchObject({ submitted: 3 });
     expect(env.host.submitted).toEqual([
       {
         slug: 'acme/widgets',
@@ -174,7 +174,7 @@ describe('reviews.submit', manyGitCommands, () => {
     for (const event of ['approve', 'request_changes'] as const)
       await expect(submit({ event })).rejects.toMatchObject({ code: 'invalid' });
     expect(env.host.submitted).toEqual([]);
-    expect(await submit({ event: 'comment' })).toEqual({ submitted: 0 });
+    expect(await submit({ event: 'comment' })).toMatchObject({ submitted: 0 });
   });
 
   it('refuses a merged or a closed pull request', async () => {
@@ -204,7 +204,7 @@ describe('reviews.submit', manyGitCommands, () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     await expect(submit()).rejects.toMatchObject({ code: 'invalid' });
     open();
-    expect(await first).toEqual({ submitted: 1 });
+    expect(await first).toMatchObject({ submitted: 1 });
     expect(env.host.submitted).toHaveLength(1);
   });
 
@@ -219,6 +219,11 @@ describe('reviews.submit', manyGitCommands, () => {
       env.client.request('reviews.updateComment', { sessionId: session.id, ...params });
     const edit = update({ id: sent.id, action: 'edit', body: 'Changed while it went out.' });
     const remove = update({ id: other.id, action: 'delete' });
+    // They can be refused before the Submit answers, because it reads the host again first.
+    const refused = Promise.all([
+      expect(edit).rejects.toMatchObject({ code: 'invalid' }),
+      expect(remove).rejects.toMatchObject({ code: 'invalid' }),
+    ]);
     const added = env.client.request('reviews.addDraft', {
       sessionId: session.id,
       path: 'changed.txt',
@@ -230,9 +235,8 @@ describe('reviews.submit', manyGitCommands, () => {
     });
     await new Promise((resolve) => setTimeout(resolve, 50));
     open();
-    expect(await first).toEqual({ submitted: 2 });
-    await expect(edit).rejects.toMatchObject({ code: 'invalid' });
-    await expect(remove).rejects.toMatchObject({ code: 'invalid' });
+    expect(await first).toMatchObject({ submitted: 2 });
+    await refused;
     expect(await added).toMatchObject({ state: 'draft' });
     expect(env.host.submitted[0]!.threads.map((thread) => thread.body)).toEqual([
       'Sent as written.',

@@ -4,6 +4,7 @@ import {
   type AutoFixItem,
   type CreateThreadParams,
   type HostItem,
+  type ReviewCommentOrigin,
   type Thread,
   type ThreadAbout,
   RpcError,
@@ -88,8 +89,14 @@ export const AUTO_FIX_PURPOSE = 'new review feedback to handle';
 const PRIVATE_DISCUSSION =
   'Private discussion only. Use reply_to_comment with the exact negative comment id above. Do not change code, push, post or resolve anything.';
 
+const OLD_LINES =
+  'The code changed since this comment, so its lines are those of an earlier commit. ';
+
+const hostDiscussionRule = (outdated: boolean) =>
+  `${outdated ? OLD_LINES : ''}Private discussion about this comment on the pull request. Answer with reply_to_comment: only the owner sees your answer. Do not post anything on the pull request.`;
+
 const discussionRule = (threadId: number, text: string, outdated: boolean) =>
-  `${outdated ? 'The code changed since this comment, so its lines are those of an earlier commit. ' : ''}Private discussion about this comment of the review, which is not sent yet. Answer with reply_to_comment. Only when the owner agrees on a new text, replace the comment with update_review_comment, comment_id ${threadId} and text_id ${textId(text)}.`;
+  `${outdated ? OLD_LINES : ''}Private discussion about this comment of the review, which is not sent yet. Answer with reply_to_comment. Only when the owner agrees on a new text, replace the comment with update_review_comment, comment_id ${threadId} and text_id ${textId(text)}.`;
 
 const NO_TRACKING_SESSION =
   'no running session tracks this pull request; reopen one to answer here';
@@ -205,15 +212,24 @@ export class ThreadService {
           about,
         });
       this.store.updateThread(threadId, place);
-      return this.addAndSend(threadId, body, discussionRule(threadId, text, outdated), 'local', {
-        author: by === 'agent' ? 'you' : 'the owner',
-        text,
-      });
+      const rule =
+        about.kind === 'comment' || about.kind === 'overall'
+          ? discussionRule(threadId, text, outdated)
+          : hostDiscussionRule(outdated);
+      const author = typeof by === 'object' ? by.login : by === 'agent' ? 'you' : 'the owner';
+      return this.addAndSend(threadId, body, rule, 'local', { author, text });
     });
   }
 
   /** The comment that a discussion is about. Rejects with `invalid` when it left the review. */
-  private discussed(sessionId: string, about: ThreadAbout) {
+  private discussed(
+    sessionId: string,
+    about: ThreadAbout,
+  ): Pick<Thread, 'path' | 'fromLine' | 'toLine'> & {
+    text: string;
+    by: ReviewCommentOrigin | { login: string };
+    outdated?: boolean;
+  } {
     const review = this.store.review(sessionId);
     if (!review) throw new RpcError(`session ${sessionId} is no review session`, 'invalid');
     if (about.kind === 'comment') {
@@ -241,6 +257,28 @@ export class ThreadService {
         });
         return { ...place, text: body, by: 'agent' as const };
       }
+    }
+    if (about.kind === 'hostThread') {
+      const thread = review.hostThreads.find((each) => each.id === about.id);
+      if (thread) {
+        const { path, comments } = thread;
+        const outdated = thread.line === null;
+        const toLine = thread.line ?? thread.originalLine ?? null;
+        const start = outdated ? thread.originalStartLine : thread.startLine;
+        const [first, ...answers] = comments;
+        const text = [
+          first?.body ?? '',
+          ...answers.map(({ author, body }) => `${author.login} answered: ${body}`),
+        ].join('\n\n');
+        const by = { login: first?.author.login ?? '' };
+        return { path, fromLine: start ?? toLine, toLine, text, by, outdated };
+      }
+    }
+    if (about.kind === 'hostComment' || about.kind === 'hostReview') {
+      const { comments, reviews, sentReviews } = review.hostData;
+      const from = about.kind === 'hostComment' ? comments : [...reviews, ...sentReviews];
+      const entry = from.find((each) => each.id === about.id);
+      if (entry) return { ...place, text: entry.body, by: entry.author };
     }
     throw new RpcError('this comment is no longer in the review', 'invalid');
   }
