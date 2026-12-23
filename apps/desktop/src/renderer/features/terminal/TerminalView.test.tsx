@@ -1297,6 +1297,7 @@ describe('TerminalView side column', () => {
         });
       });
       await waitFor(() => expect(screen.queryByRole('button', back)).toBeNull());
+      expect(screen.getAllByRole('button', message)[1]).toBeDisabled();
     });
 
     it('marks the message that the terminal shows, until the owner goes back to the latest', async () => {

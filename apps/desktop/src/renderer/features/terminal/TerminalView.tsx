@@ -552,6 +552,7 @@ export function TerminalView({
       agentPane.current?.toLatest(history, 'scrollbackOnly');
   }, [overtaken, history]);
   const jump: MessageJump | undefined = history && {
+    latestOwnerMessageId: overview.data?.activitySummary?.latestOwnerMessageId,
     entryId: jumped && jumped.state !== 'stopped' ? jumped.entryId : null,
     missing: jumped?.state === 'missing',
     onJump: (entry, activity) => {

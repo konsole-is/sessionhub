@@ -219,6 +219,39 @@ describe('Scrollback', () => {
     },
   );
 
+  it.each([
+    ['\x1b[?1049h\x1b(0x\x1b[?1049l', 'x'],
+    ['\x1b(0\x1b7\x1b(B\x1b8', '│'],
+  ])('uses the charset restored before attach (case %#)', async (output, expected) => {
+    const history = new Scrollback();
+    history.append(output);
+    const { buffer } = await history.latest();
+    const term = new xterm.Terminal({ cols: 120, rows: 32, allowProposedApi: true });
+    await new Promise<void>((done) => term.write(buffer + 'x', done));
+    expect(term.buffer.normal.getLine(0)?.translateToString(true)).toBe(expected);
+    term.dispose();
+  });
+
+  it('starts the next live line at column zero in automatic newline mode', async () => {
+    const history = new Scrollback();
+    history.append('\x1b[20habc');
+    const { buffer } = await history.latest();
+    const term = new xterm.Terminal({ cols: 120, rows: 32, allowProposedApi: true });
+    await new Promise<void>((done) => term.write(buffer + '\ndef', done));
+    expect(term.buffer.normal.getLine(1)?.translateToString(true)).toBe('def');
+    term.dispose();
+  });
+
+  it('keeps a link in the final column when restoring a pending wrap', async () => {
+    const history = new Scrollback();
+    const restored = new Scrollback();
+    const link = '\x1b]8;;https://example.com/\x07x\x1b]8;;\x07';
+    history.append(' '.repeat(119) + link);
+    restored.append((await history.latest()).buffer);
+    restored.append('!');
+    expect((await restored.latest()).buffer).toContain(link);
+  });
+
   it('compresses older output losslessly and keeps the original cuts on eviction', async () => {
     const scrollback = new Scrollback(210_000);
     const first = '\x1b[?1049h' + '𐐷'.repeat(20_000);

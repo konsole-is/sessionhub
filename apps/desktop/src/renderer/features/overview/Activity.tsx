@@ -53,6 +53,8 @@ export function newerAlike(
 
 /** Moves the agent terminal to a message of the owner. */
 export interface MessageJump {
+  /** The newest owner message known to the overview, if the daemon supplied a summary. */
+  latestOwnerMessageId?: number | null;
   /** The entry that the terminal moves to or shows, or null. */
   entryId: number | null;
   /** True when the terminal does not have that message. */
@@ -208,6 +210,10 @@ function PagedActivity({ visible, ...props }: ListProps & { visible: boolean }) 
 function ActivityList({ sessionId, filter, entries, jump }: ListProps & { entries: Entry[] }) {
   const isMine = (entry: Entry) => entry.kind === 'message' && entry.sessionId === sessionId;
   const shown = filter === 'mine' ? entries.filter(isMine) : entries;
+  // The overview can refresh first. A stale list would count too few copies.
+  const newest = shown.find(isMine);
+  const current =
+    jump?.latestOwnerMessageId === undefined || newest?.id === jump.latestOwnerMessageId;
   return shown.length === 0 ? (
     <p className={styles.empty}>
       {filter === 'mine'
@@ -218,7 +224,7 @@ function ActivityList({ sessionId, filter, entries, jump }: ListProps & { entrie
     <ol
       className={styles.activity}
       data-list-scroller
-      tabIndex={jump && shown.some(isMine) ? undefined : 0}
+      tabIndex={jump && newest && current ? undefined : 0}
     >
       {shown.map((entry) => {
         const mine = isMine(entry);
@@ -238,6 +244,7 @@ function ActivityList({ sessionId, filter, entries, jump }: ListProps & { entrie
               <button
                 type="button"
                 className={styles.jump}
+                disabled={!current}
                 title="Scroll the terminal to this message"
                 aria-current={(at && !jump.missing) || undefined}
                 onClick={() => jump.onJump(entry, shown)}

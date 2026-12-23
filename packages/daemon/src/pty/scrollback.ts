@@ -336,7 +336,7 @@ const modeGroup = new Map([
   [2004, 'paste'],
 ]);
 // eslint-disable-next-line no-control-regex
-const modeSequence = /\x1bc|\x1b\(0|\x1b\(B|\x1b\[!p|\x1b\[\?([0-9;]+)([hl])/g;
+const modeSequence = /\x1bc|\x1b\[!p|\x1b\[\?([0-9;]+)([hl])/g;
 const partialSequence =
   // eslint-disable-next-line no-control-regex
   /\x1b(?:\[[0-?]*[ -/]*|[ -/]+|\][^\x07\x18\x1a\x1b\x9c]*\x1b?|[P^_X][^\x18\x1a\x1b\x9c]*\x1b?)?$/;
@@ -344,22 +344,15 @@ const partialSequence =
 class TerminalModes {
   private readonly modes = new Map<string, number>();
   private partial = '';
-  private charset = '';
 
   update(chunk: string): string {
     const data = this.partial + chunk;
     for (const match of data.matchAll(modeSequence)) {
-      if (match[0].startsWith('\x1b(')) {
-        this.charset = match[0] === '\x1b(0' ? match[0] : '';
-        continue;
-      }
       if (match[0] === '\x1b[!p') {
-        this.charset = '';
         for (const group of ['cursor', 'wrap', 'paste', 'focus']) this.modes.delete(group);
         continue;
       }
       if (!match[1]) {
-        this.charset = '';
         this.modes.clear();
         continue;
       }
@@ -389,9 +382,7 @@ class TerminalModes {
         this.modes.has('screen') && (group === 'screen' || group === 'wrap')
           ? ''
           : `\x1b[?${mode}${group === 'cursor' || group === 'wrap' ? 'l' : 'h'}`,
-      ).join('') +
-      this.charset +
-      this.partial
+      ).join('') + this.partial
     );
   }
 }
@@ -505,7 +496,7 @@ class TerminalScreen {
             if (!line) return this.terminal.buffer.active.getNullCell();
             const value = line.getCell(column, cell);
             if (value && !value.getChars()) value.getChars = () => ' ';
-            return value;
+            return this.pages && value ? linkCell(this.terminal, value, () => undefined, 0) : value;
           },
         }),
       },
@@ -532,6 +523,13 @@ class TerminalScreen {
     if (!this.pages || !_buffer) return '\x1b[0m';
     const charset = _buffer.savedCharset?.x === '│' ? '\x1b(0' : '';
     return this.serializeCell(undefined, 0, _buffer.savedCurAttrData) + charset;
+  }
+
+  private currentCharset() {
+    const { _core } = this.terminal as unknown as {
+      _core: { _charsetService: { charset?: Record<string, string> } };
+    };
+    return _core._charsetService.charset?.x === '│' ? '\x1b(0' : '';
   }
 
   write(data: string, done: () => void): void {
@@ -634,7 +632,8 @@ class TerminalScreen {
             region +
             `\x1b[${row + 1};${column + 1}H` +
             last +
-            (this.pages ? activeLink(this.terminal) : ''),
+            (this.terminal.options.convertEol ? '\x1b[20h' : '') +
+            (this.pages ? this.currentCharset() + activeLink(this.terminal) : ''),
           older: this.pages?.newest,
         });
       });
