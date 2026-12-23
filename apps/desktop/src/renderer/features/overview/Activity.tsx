@@ -1,4 +1,11 @@
-import { useRef, useState, type ReactNode } from 'react';
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+  type Ref,
+} from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   isFromOwner,
@@ -178,7 +185,22 @@ function PagedActivity({ visible, ...props }: ListProps & { visible: boolean }) 
   if (expanded && first.data && expanded.first !== first.data)
     setExpanded(refresh(first.data, expanded));
   const loaded = expanded ?? first.data;
-  const showOlder = () =>
+  const list = useRef<HTMLOListElement>(null);
+  const focusAfter = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const id = focusAfter.current;
+    focusAfter.current = null;
+    if (id === null || !visible || !list.current || document.activeElement !== document.body)
+      return;
+    const boundary = loaded?.entries.findIndex((entry) => entry.id === id) ?? -1;
+    if (boundary < 0) return;
+    const next = list.current.querySelector<HTMLButtonElement>(
+      `li:nth-child(n + ${boundary + 2}) button:enabled`,
+    );
+    if (next) next.focus();
+    else list.current.focus({ preventScroll: true });
+  }, [loaded, visible]);
+  const showOlder = ({ currentTarget, detail }: MouseEvent<HTMLButtonElement>) =>
     void older.run(async () => {
       const last = loaded?.entries.at(-1);
       if (!last || !loaded || !first.data) return;
@@ -190,6 +212,8 @@ function PagedActivity({ visible, ...props }: ListProps & { visible: boolean }) 
       });
       const { at, id } = last;
       const next = await request('activity.list', { sessionId, filter, before: { at, id } });
+      if (!next.hasOlder && detail === 0 && document.activeElement === currentTarget)
+        focusAfter.current = id;
       setExpanded((current) =>
         current?.entries.at(-1)?.id === id
           ? {
@@ -203,7 +227,7 @@ function PagedActivity({ visible, ...props }: ListProps & { visible: boolean }) 
     });
   return (
     <>
-      {loaded && <ActivityList {...props} entries={loaded.entries} />}
+      {loaded && <ActivityList {...props} ref={list} entries={loaded.entries} />}
       <ErrorText error={first.error?.message ?? older.error} />
       {first.error && (
         <Button size="sm" onClick={() => void first.refetch()}>
@@ -219,7 +243,13 @@ function PagedActivity({ visible, ...props }: ListProps & { visible: boolean }) 
   );
 }
 
-function ActivityList({ sessionId, filter, entries, jump }: ListProps & { entries: Entry[] }) {
+function ActivityList({
+  sessionId,
+  filter,
+  entries,
+  jump,
+  ref,
+}: ListProps & { entries: Entry[]; ref?: Ref<HTMLOListElement> }) {
   const isMine = (entry: Entry) => entry.kind === 'message' && entry.sessionId === sessionId;
   const shown = filter === 'mine' ? entries.filter(isMine) : entries;
   // The overview can refresh first. A stale list would count too few copies.
@@ -234,9 +264,10 @@ function ActivityList({ sessionId, filter, entries, jump }: ListProps & { entrie
     </p>
   ) : (
     <ol
+      ref={ref}
       className={styles.activity}
       data-list-scroller
-      tabIndex={jump && newest && current ? undefined : 0}
+      tabIndex={jump && newest && current ? -1 : 0}
     >
       {shown.map((entry) => {
         const mine = isMine(entry);

@@ -144,6 +144,7 @@ describe('Activity', () => {
     ]);
     expect(screen.getByRole('list').scrollTop).toBe(42);
     expect(screen.queryByRole('button', { name: 'Show older' })).toBeNull();
+    expect(list).toHaveFocus();
     head = [entry({ id: 5, text: 'Another' }), head[0]!];
     await act(() => client.invalidateQueries({ queryKey: keys.overview('s1') }));
     await screen.findByText('Another');
@@ -151,6 +152,35 @@ describe('Activity', () => {
     expect(screen.getByText('Fix the restore')).toBeVisible();
     expect(request).toHaveBeenCalledTimes(4);
   });
+
+  it.each([true, false])(
+    'keeps keyboard navigation on the last page when Show older still has focus (%s)',
+    async (stay) => {
+      const user = userEvent.setup();
+      const older = Promise.withResolvers<ActivityPage>();
+      const message = (id: number) => entry({ id, text: 'Message ' + id, kind: 'message' });
+      installBridge({
+        'activity.list': ({ before }) =>
+          before ? older.promise : { entries: [message(3)], hasOlder: true },
+      });
+      renderWithQueries(
+        <Activity
+          sessionId="s1"
+          activity={[]}
+          paged
+          jump={{ entryId: null, missing: false, onJump: () => {} }}
+        />,
+      );
+      const more = await screen.findByRole('button', { name: 'Show older' });
+      act(() => more.focus());
+      await user.keyboard('{Enter}');
+      if (!stay) await user.keyboard('{ArrowUp}');
+      await act(async () => older.resolve({ entries: [message(2), message(1)], hasOlder: false }));
+      expect(screen.getByRole('button', { name: stay ? /Message 2/ : /Message 3/ })).toHaveFocus();
+      await user.keyboard('{ArrowDown}');
+      expect(screen.getByRole('button', { name: stay ? /Message 1/ : /Message 2/ })).toHaveFocus();
+    },
+  );
 
   it('keeps one page of new arrivals and lets the owner reload entries that leave the list', async () => {
     const event = (id: number) => entry({ id, text: `Event ${id}` });
