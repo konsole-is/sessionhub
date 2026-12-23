@@ -43,13 +43,32 @@ export class HistoryPages {
     for (const prefix of ['', '?']) {
       term.parser.registerCsiHandler({ prefix, final: 'J' }, ([mode]) => {
         if (mode === 3 && term.buffer.active.type === 'normal') this.clear();
+        // At the last cell, erase-to-start covers the screen. xterm 6 tries to
+        // unwrap a nonexistent next row and stops draining the write queue.
+        const { cursorX, cursorY } = term.buffer.active;
+        if (mode === 1 && cursorY === term.rows - 1 && cursorX >= term.cols - 1) {
+          const core = (
+            term as unknown as {
+              _core: {
+                _inputHandler: {
+                  eraseInDisplay(args: { params: number[] }, selective: boolean): boolean;
+                };
+              };
+            }
+          )._core;
+          return core._inputHandler.eraseInDisplay({ params: [2] }, prefix === '?');
+        }
         return false;
       });
     }
     const archive = () => {
       const normal = term.buffer.normal;
       // Wrapped rows can collapse to just a handful of lines when a narrow pane widens.
-      const recent = Math.max(RECENT_ROWS, Math.ceil((120 * RECENT_ROWS) / term.cols));
+      const recent = Math.max(
+        RECENT_ROWS,
+        PAGE_ROWS - term.rows,
+        Math.ceil((120 * RECENT_ROWS) / term.cols),
+      );
       while (normal.baseY >= PAGE_ROWS + recent) {
         let rows = PAGE_ROWS;
         while (rows > PAGE_ROWS / 2 && normal.getLine(rows)?.isWrapped) rows--;

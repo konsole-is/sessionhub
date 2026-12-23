@@ -477,39 +477,12 @@ export function TerminalPane({
       shellSize = { cols, rows };
       void request('terminals.resize', { terminalId, cols, rows }).catch(() => {});
     };
-    let filling = false;
-    let fitted = false;
-    const canFit = () =>
-      !disposed && !restoringScreen() && element.clientWidth && element.clientHeight;
-    const fitNow = () => {
-      if (!canFit()) return;
-      fitted = true;
+    const fitPane = () => {
+      if (disposed || restoringScreen() || !element.clientWidth || !element.clientHeight) return;
       if (pages.current) pages.current.fit(() => fit.fit());
       else fit.fit();
       // Fitting emits no resize when xterm already fits, even if the PTY differs.
       if (shellSize?.cols !== term.cols || shellSize.rows !== term.rows) resizeShell(term);
-    };
-    const fitPane = () => {
-      if (!canFit() || filling) return;
-      const history = pages.current;
-      const size = fitted && history && fit.proposeDimensions();
-      const view = term.buffer.active;
-      // xterm pulls rows from scrollback only when the cursor is on the last row.
-      if (
-        history &&
-        size &&
-        !hasAgent(term) &&
-        view.cursorY === term.rows - 1 &&
-        size.rows > view.length
-      ) {
-        filling = true;
-        void history.load().then(() => {
-          filling = false;
-          fitNow();
-        });
-        return;
-      }
-      fitNow();
     };
     let currentReplay: string | undefined;
     const cancelReplay = () => {

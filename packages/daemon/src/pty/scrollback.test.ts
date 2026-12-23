@@ -1,6 +1,7 @@
 import xterm from '@xterm/headless';
 import { describe, expect, it, vi } from 'vitest';
 import { Scrollback, stripAnsi } from './scrollback.ts';
+import { boundLinkMarkers } from './screen-links.ts';
 
 const { UnicodeGraphemesAddon } = await import('@xterm/addon-unicode-graphemes');
 
@@ -20,6 +21,66 @@ async function replay(scrollback: Scrollback, cols = 10, extra = '') {
 }
 
 describe('Scrollback', () => {
+  it('keeps every line when a resize expands the recent rows past the buffer limit', async () => {
+    const history = new Scrollback();
+    history.resize(240, 32);
+    const labels = Array.from({ length: 349 }, (_, i) => 'row' + i.toString().padStart(3, '0'));
+    history.append(labels.map((label) => label.padEnd(230, '.') + '\r\n').join('') + 'prompt');
+    history.resize(10, 32);
+    let { buffer, older } = await history.latest();
+    while (older) {
+      const page = history.older(older);
+      buffer = page.buffer + buffer;
+      older = page.older;
+    }
+    expect(buffer.match(/row\d{3}/g)).toEqual(labels);
+  });
+
+  it('disposes hyperlink markers before a terminal reset replaces their buffer', async () => {
+    const term = new xterm.Terminal({ allowProposedApi: true });
+    boundLinkMarkers(term);
+    const write = (value: string) => new Promise<void>((done) => term.write(value, done));
+    await write('\x1b]8;;https://example.com/\x07link\x1b]8;;\x07');
+    const marker = term.markers[0]!;
+    expect(marker.isDisposed).toBe(false);
+    await write('\x1bc');
+    expect(marker.isDisposed).toBe(true);
+    term.dispose();
+  });
+
+  it.each(['\x9c', '\x18', '\x1a'])('keeps output after a title ends (case %#)', async (end) => {
+    const history = new Scrollback();
+    history.append('\x1b]0;title' + end + 'line\r\n'.repeat(1600) + 'prompt');
+    expect((await history.latest()).buffer).toContain('prompt');
+  });
+
+  it('keeps the prompt on the bottom row when a short pane grows to 90 rows', async () => {
+    const history = new Scrollback();
+    history.resize(120, 10);
+    history.append('line\r\n'.repeat(329) + 'prompt');
+    const initial = await history.latest();
+    expect(initial.older).toBeDefined();
+    history.resize(120, 90);
+    const { buffer } = await history.latest();
+    const term = new xterm.Terminal({ cols: 120, rows: 90, allowProposedApi: true });
+    await new Promise<void>((done) => term.write(buffer, done));
+    expect(term.buffer.normal.cursorY).toBe(89);
+    expect(term.buffer.normal.getLine(term.buffer.normal.baseY + 89)?.translateToString(true)).toBe(
+      'prompt',
+    );
+    term.dispose();
+  });
+
+  it.each(['', '?'])('continues after an erase at the bottom right (case %#)', async (prefix) => {
+    const history = new Scrollback();
+    history.resize(12, 5);
+    history.append('first\x1b[5;12H!\x1b[' + prefix + '1J');
+    history.append('\x1b[Hnext');
+    const { buffer } = await history.latest();
+    expect(buffer).toContain('next');
+    expect(buffer).not.toContain('first');
+  });
+
   it('keeps the normal scroll region when leaving a full-screen application', async () => {
     const history = new Scrollback();
     history.resize(12, 5);
@@ -105,7 +166,7 @@ describe('Scrollback', () => {
   it('keeps link targets on the latest screen and older pages', async () => {
     const history = new Scrollback();
     const link = '\x1b]8;;file:///repo/name.ts\x07open file\x1b]8;;\x07';
-    history.append(link + '\r\n' + 'text\r\n'.repeat(240) + link);
+    history.append(link + '\r\n' + 'text\r\n'.repeat(310) + link);
     const snapshot = await history.latest();
     expect(snapshot.buffer).toContain(link);
     expect(history.older(snapshot.older!).buffer).toContain(link);

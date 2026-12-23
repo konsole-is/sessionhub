@@ -59,12 +59,20 @@ export function boundLinkMarkers(term: xterm.Terminal) {
   )._core._oscLinkService;
   const register = links.registerLink.bind(links);
   links.registerLink = (data) => register({ ...data, id: data.id ?? 'sessionhub' });
-  term.parser.registerOscHandler(8, (data) => {
-    const { markers } = (
-      term.buffer.active as unknown as {
-        _buffer: { markers: xterm.IMarker[] };
+  const raw = (buffer: xterm.IBuffer) =>
+    (
+      buffer as unknown as {
+        _buffer: { markers: xterm.IMarker[]; clearAllMarkers(): void };
       }
     )._buffer;
+  term.parser.registerEscHandler({ final: 'c' }, () => {
+    // Reset replaces both buffers but leaves the link service holding their markers.
+    raw(term.buffer.normal).clearAllMarkers();
+    raw(term.buffer.alternate).clearAllMarkers();
+    return false;
+  });
+  term.parser.registerOscHandler(8, (data) => {
+    const { markers } = raw(term.buffer.active);
     // A full-screen program can redraw links forever without scrolling their markers away.
     if (markers.length >= 2048) {
       for (const marker of markers.slice(0, 512)) marker.dispose();

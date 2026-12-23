@@ -294,7 +294,7 @@ describe('terminal history on demand', () => {
     expect(term.rows).toBe(5);
   });
 
-  it('loads one page if a taller pane would expose rows before the first loaded row', async () => {
+  it('uses the same rows as the daemon when a pane grows past the snapshot', async () => {
     const { term, reads } = await open(() => ({
       cols: 12,
       rows: 2,
@@ -304,9 +304,9 @@ describe('terminal history on demand', () => {
     fitTo(term, 110, 32);
     fitTo(term, 110, 80);
     await waitFor(() => expect(term.rows).toBe(5));
-    expect(text(term, term.buffer.normal.viewportY)).toBe('prior');
+    expect(text(term, term.buffer.normal.viewportY)).toBe('› Repeat');
     expect(text(term, term.buffer.normal.baseY + term.buffer.normal.cursorY)).toBe('prompt');
-    expect(reads()).toHaveLength(1);
+    expect(reads()).toHaveLength(0);
   });
 
   it('keeps the original selection when all loaded text was selected', async () => {

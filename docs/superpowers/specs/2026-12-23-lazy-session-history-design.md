@@ -24,7 +24,7 @@ Keep historical rows separate from live terminal commands. Inserting history mus
 
 I propose keeping the current shared terminal size when two windows show one session. Store wrap boundaries so each pane can fit ordinary scrollback to its width. Anchor the reader to a logical line and the position within it. Keep the existing layout for full-screen programs.
 
-Keep enough recent rows for a narrow pane to widen. If a taller pane needs more rows to fill the screen, read one earlier page before fitting it. This keeps the cursor and live output in place. A resize alone must never start paging through the remaining history.
+Keep enough recent rows for a narrow pane to widen or a short pane to grow taller. Fit the terminal using the same rows as the daemon so the live cursor stays in place. A resize alone must never start paging through the remaining history.
 
 Allow one request at a time per pane. Ignore stale replies after a switch, restart or reconnect. Release each pane's history reference when it closes. Stop at the configured scrollback limit or the oldest available row. If a page fails, keep the live terminal usable and allow a retry. If older rows expire, indicate that the reader reached the available history.
 

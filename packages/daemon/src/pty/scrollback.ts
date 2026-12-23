@@ -48,6 +48,7 @@ function* replayPages(prefix: string, blocks: (string | Buffer)[], cut: number) 
 
 type Output = Pick<IPty, 'cols' | 'rows' | 'pause' | 'resume'>;
 const MAX_PENDING_CHARS = 1_000_000;
+const SCREEN_SCROLLBACK = 4096;
 
 /**
  * Keeps the newest output of a terminal up to a size limit, so that a client
@@ -336,8 +337,9 @@ const modeGroup = new Map([
 ]);
 // eslint-disable-next-line no-control-regex
 const modeSequence = /\x1bc|\x1b\(0|\x1b\(B|\x1b\[!p|\x1b\[\?([0-9;]+)([hl])/g;
-// eslint-disable-next-line no-control-regex
-const partialSequence = /\x1b(?:\[[0-?]*[ -/]*|[ -/]+|[P\]^_X][^\x07\x1b]*\x1b?)?$/;
+const partialSequence =
+  // eslint-disable-next-line no-control-regex
+  /\x1b(?:\[[0-?]*[ -/]*|[ -/]+|\][^\x07\x18\x1a\x1b\x9c]*\x1b?|[P^_X][^\x18\x1a\x1b\x9c]*\x1b?)?$/;
 
 class TerminalModes {
   private readonly modes = new Map<string, number>();
@@ -414,7 +416,7 @@ class TerminalScreen {
     this.terminal = new xterm.Terminal({
       cols,
       rows,
-      scrollback: pages ? 4096 : 0,
+      scrollback: pages ? SCREEN_SCROLLBACK : 0,
       allowProposedApi: true,
     });
     this.terminal.loadAddon(new UnicodeGraphemesAddon());
@@ -519,7 +521,16 @@ class TerminalScreen {
 
   // Queue both operations with writes so that later output cannot change an earlier snapshot.
   resize(cols: number, rows: number): void {
-    this.terminal.write('', () => this.terminal.resize(cols, rows));
+    const term = this.terminal;
+    term.write('', () => {
+      // Reflow can evict rows before the resize event archives them. Allow
+      // one unused column per row when a wide character wraps.
+      const reserve = term.buffer.normal.length * Math.ceil(term.cols / Math.max(1, cols - 1));
+      const grow = this.pages && reserve > SCREEN_SCROLLBACK;
+      if (grow) term.options.scrollback = reserve;
+      term.resize(cols, rows);
+      if (grow) term.options.scrollback = SCREEN_SCROLLBACK;
+    });
   }
 
   serialize(): Promise<{
