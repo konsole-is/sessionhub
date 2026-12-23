@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { RpcError, type ReviewEvent, type ReviewView } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
-import { keys } from '../../api/queries.ts';
+import { keys, useReview } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
 import { Button } from '../../components/Button.tsx';
@@ -10,7 +10,7 @@ import { ErrorText } from '../../components/ErrorText.tsx';
 import { plural } from '../../components/format.ts';
 import { menuStep } from '../../components/menuKeys.ts';
 import { Markdown } from '../overview/Markdown.tsx';
-import { overallOf, sendable, toDecide } from './review.ts';
+import { afterSubmit, overallOf, sendable, toDecide } from './review.ts';
 import { useHasUnsaved } from './unsaved.ts';
 import styles from './SubmitBar.module.css';
 
@@ -68,7 +68,10 @@ export function SubmitBar({
   const verdictOf = [view.proposedReview, overall].find((text) => text?.head === view.head);
   const suggested = verdictOf?.event ?? null;
   const unsaved = useHasUnsaved(view.sessionId);
-  const blocked = submit.busy || unsaved;
+  // After a failed read, the view can hold a text that the owner replaced or sent.
+  const stale = useReview(view.sessionId, false).isError;
+  const reread = useAction();
+  const blocked = submit.busy || unsaved || stale;
   const comments = sendable(view);
   const replies = comments.filter((comment) => comment.replyTo !== null).length;
   const waiting = toDecide(view).length;
@@ -95,6 +98,7 @@ export function SubmitBar({
     event.preventDefault();
     next.focus();
   };
+  const queryKey = keys.review(view.sessionId);
   const send = (event: ReviewEvent) => {
     close();
     setSent(false);
@@ -110,9 +114,13 @@ export function SubmitBar({
           });
         } catch (failure) {
           if (!(failure instanceof RpcError) || failure.code !== 'outdated') throw failure;
-          void queryClient.invalidateQueries({ queryKey: keys.review(view.sessionId) });
+          void queryClient.invalidateQueries({ queryKey });
           throw new Error(outdatedMessage, { cause: failure });
         }
+        // A slow or failed read must not offer the sent texts again, in this tab or the other.
+        await queryClient.cancelQueries({ queryKey });
+        queryClient.setQueryData<ReviewView>(queryKey, (now) => now && afterSubmit(now, view));
+        void queryClient.invalidateQueries({ queryKey });
       })
       .then(setSent);
   };
@@ -141,6 +149,18 @@ export function SubmitBar({
         {unsaved && (
           <p className={styles.warn}>
             You have a text that is not saved. Save it or cancel it, then submit.
+          </p>
+        )}
+        {stale && (
+          <p className={styles.warn}>
+            The app could not read the review again, so it can show old texts.{' '}
+            <Button
+              size="sm"
+              aria-disabled={reread.busy}
+              onClick={() => void reread.run(() => queryClient.refetchQueries({ queryKey }))}
+            >
+              Read it again
+            </Button>
           </p>
         )}
         <ErrorText error={submit.error} />

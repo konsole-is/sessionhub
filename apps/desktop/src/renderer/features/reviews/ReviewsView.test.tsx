@@ -126,6 +126,35 @@ describe('ReviewsView comments', () => {
 });
 
 describe('ReviewsView submit', () => {
+  it.each(['is slow', 'fails'])('offers no sent text again when the next read %s', async (how) => {
+    let sent = false;
+    const view = reviewView({
+      overall: { body: 'Two concerns.', event: null, by: 'you', at: 1, head },
+      comments: [
+        reviewComment({ id: 1 }),
+        suggestion({ id: 2 }),
+        suggestion({ id: 3, state: 'rejected' }),
+      ],
+    });
+    const { user, request } = show(view, {
+      'reviews.get': () => {
+        if (!sent) return view;
+        if (how === 'fails') throw new Error('The daemon is busy.');
+        return new Promise<View>(() => {});
+      },
+      'reviews.submit': () => {
+        sent = true;
+        return { submitted: 1 };
+      },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Submit review…' }));
+    await user.click(screen.getByRole('menuitem', { name: /^Comment/ }));
+    expect(await screen.findByText(/Your review is on GitHub/)).toBeVisible();
+    expect(screen.queryByText('Two concerns.')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('article')).toHaveLength(1);
+    expect(request.mock.calls.filter(([method]) => method === 'reviews.submit')).toHaveLength(1);
+  });
+
   it('waits while a changed text is not saved', async () => {
     const { user } = show(reviewView({ comments: [reviewComment({ body: 'Rename it.' })] }));
     const submit = await screen.findByRole('button', { name: 'Submit review…' });
@@ -176,6 +205,63 @@ describe('ReviewsView overall comment', () => {
     read();
     await waitFor(() => expect(submit).toHaveAttribute('aria-disabled', 'false'));
     expect(screen.getByText('New.')).toBeVisible();
+  });
+
+  it('holds the field, Cancel and Submit while an unchanged text is saved', async () => {
+    let done!: () => void;
+    const { user } = show(
+      reviewView({ overall: { body: 'Mine.', event: null, by: 'you', at: 1, head } }),
+      { 'reviews.setOverall': () => new Promise<null>((resolve) => (done = () => resolve(null))) },
+    );
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    const field = screen.getByRole('textbox', { name: 'Overall comment' });
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    const submit = screen.getByRole('button', { name: 'Submit review…' });
+    expect(submit).toHaveAttribute('aria-disabled', 'true');
+    await user.type(field, ' Lost words.');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(field).toHaveValue('Mine.');
+    expect(field).toBeInTheDocument();
+    done();
+    await waitFor(() => expect(field).not.toBeInTheDocument());
+    expect(submit).toHaveAttribute('aria-disabled', 'false');
+  });
+
+  it('keeps Submit off after a save whose read failed, until a read succeeds', async () => {
+    const before = reviewView({ overall: { body: 'Mine.', event: null, by: 'you', at: 1, head } });
+    let saved = false;
+    let down = true;
+    const { user } = show(before, {
+      'reviews.get': () => {
+        if (saved && down) throw new Error('The daemon is busy.');
+        return before;
+      },
+      'reviews.setOverall': () => {
+        saved = true;
+        return null;
+      },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    const again = await screen.findByRole('button', { name: 'Read it again' });
+    const submit = screen.getByRole('button', { name: 'Submit review…' });
+    expect(submit).toHaveAttribute('aria-disabled', 'true');
+    down = false;
+    await user.click(again);
+    await waitFor(() => expect(submit).toHaveAttribute('aria-disabled', 'false'));
+    expect(again).not.toBeInTheDocument();
+  });
+
+  it('says to restart a daemon that cannot keep an overall comment', async () => {
+    const older = reviewView({ proposedReview: proposal('Too slow.', 7) });
+    delete older.overall;
+    show(older);
+    const section = await screen.findByRole('region', { name: 'Overall comment' });
+    expect(section).toHaveTextContent('Too slow.');
+    expect(section).toHaveTextContent(
+      /cannot keep an overall comment\. Run sessionhub daemon stop/,
+    );
+    expect(within(section).queryByRole('button')).toBeNull();
   });
 
   it('edits the text of the agent, and names the proposal that it started from', async () => {

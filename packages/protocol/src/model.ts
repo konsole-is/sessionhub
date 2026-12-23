@@ -1083,9 +1083,10 @@ export interface ReviewView {
   /**
    * The overall comment that the owner wrote or changed. A push does not remove it. A
    * `proposedReview` beside it is a newer proposal, which does not replace it. Null when the owner
-   * wrote none: the `proposedReview` is then the overall comment.
+   * wrote none: the `proposedReview` is then the overall comment. An older daemon leaves it out,
+   * and cannot store one.
    */
-  overall: ReviewOverall | null;
+  overall?: ReviewOverall | null;
   /** The newest request for comments of the review session, or null when none is open or answered. */
   suggestions: SuggestionRequest | null;
 }

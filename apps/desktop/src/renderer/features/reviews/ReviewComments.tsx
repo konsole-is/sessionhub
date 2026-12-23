@@ -69,7 +69,7 @@ export function EditField({
   const field = useRef<HTMLTextAreaElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const { view } = useReviewState();
-  useUnsavedField(view.sessionId, dictating || body !== value);
+  useUnsavedField(view.sessionId, save.busy || dictating || body !== value);
   const blocked = save.busy || dictating || (!allowEmpty && body.trim() === '');
   const close = () => {
     focusBlock(root.current);
@@ -83,6 +83,7 @@ export function EditField({
         autoFocus
         rows={3}
         value={body}
+        readOnly={save.busy}
         onChange={(event) => setBody(event.target.value)}
       />
       <div className={styles.actions}>
@@ -97,7 +98,12 @@ export function EditField({
         >
           {saveLabel}
         </Button>
-        <Button size="sm" variant="ghost" onClick={close}>
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-disabled={save.busy}
+          onClick={() => !save.busy && close()}
+        >
           Cancel
         </Button>
         <span className={styles.end} />
@@ -298,9 +304,8 @@ export function HostThreadBlock({ thread }: { thread: HostReviewThread }) {
                   body,
                   origin: 'you',
                 });
-                setReply('');
-                setReplying(false);
               }}
+              onSent={() => setReplying(false)}
             />
           ) : (
             <div className={styles.actions}>

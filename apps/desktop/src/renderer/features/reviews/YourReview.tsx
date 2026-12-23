@@ -10,6 +10,7 @@ import { ErrorText } from '../../components/ErrorText.tsx';
 import { when } from '../../components/format.ts';
 import { LoadingDots } from '../../components/LoadingDots.tsx';
 import { Markdown } from '../overview/Markdown.tsx';
+import { useRestartHint } from '../restart/hint.ts';
 import { Excerpt } from './Excerpt.tsx';
 import {
   CommentContent,
@@ -47,6 +48,7 @@ function OverallComment() {
       { throwOnError: true },
     );
   };
+  const restartHint = useRestartHint();
   const root = useRef<HTMLElement>(null);
   const overall = overallOf(view);
   const newer = view.overall ? (view.proposedReview ?? null) : null;
@@ -87,20 +89,26 @@ function OverallComment() {
           {overall && overall.head !== view.head && (
             <p className={styles.warn}>The pull request changed since this text was written.</p>
           )}
-          <div className={styles.actions}>
-            <Button
-              size="sm"
-              onClick={() =>
-                setEditing({
-                  body: overall?.body ?? '',
-                  head: view.head,
-                  proposal: view.overall ? undefined : view.proposedReview?.at,
-                })
-              }
-            >
-              {overall ? 'Edit' : 'Write one'}
-            </Button>
-          </div>
+          {view.overall === undefined ? (
+            <p className={styles.dim}>
+              This version of the daemon cannot keep an overall comment. {restartHint}
+            </p>
+          ) : (
+            <div className={styles.actions}>
+              <Button
+                size="sm"
+                onClick={() =>
+                  setEditing({
+                    body: overall?.body ?? '',
+                    head: view.head,
+                    proposal: view.overall ? undefined : view.proposedReview?.at,
+                  })
+                }
+              >
+                {overall ? 'Edit' : 'Write one'}
+              </Button>
+            </div>
+          )}
         </>
       )}
       {newer && (

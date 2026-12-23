@@ -277,8 +277,8 @@ export const useReview = (sessionId: string, active = true) =>
     gcTime: 0,
     queryFn: async () => {
       const view = await request('reviews.get', { sessionId });
-      // An older daemon leaves these out.
-      return { ...view, overall: view.overall ?? null, suggestions: view.suggestions ?? null };
+      // An older daemon leaves this out.
+      return { ...view, suggestions: view.suggestions ?? null };
     },
     enabled: active,
   });

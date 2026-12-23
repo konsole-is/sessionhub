@@ -17,6 +17,21 @@ export function overallOf(view: ReviewView): ReviewOverall | null {
   return { body, event, by: 'agent', at, head };
 }
 
+/** The review `now` after a Submit sent `sent`, until the next read of it. */
+export function afterSubmit(now: ReviewView, sent: ReviewView): ReviewView {
+  const gone = new Set(sendable(sent).map((comment) => comment.id));
+  return {
+    ...now,
+    reviewedHead: sent.head,
+    proposedReview: null,
+    // An older daemon has no overall comment.
+    ...(now.overall !== undefined ? { overall: null } : {}),
+    comments: now.comments.filter(
+      (comment) => !gone.has(comment.id) && comment.state !== 'rejected',
+    ),
+  };
+}
+
 /** The comments of the review in progress, in the order of the files in Changes and their lines. */
 export function commentsInOrder(view: ReviewView): ReviewComment[] {
   const paths = [

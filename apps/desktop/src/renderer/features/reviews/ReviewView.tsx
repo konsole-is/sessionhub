@@ -223,6 +223,7 @@ function LineForm({
         autoFocus
         rows={2}
         value={body}
+        readOnly={action.busy}
         onChange={(change) => setBody(change.target.value)}
         onKeyDown={(key) => {
           if (key.key === 'Escape' && empty) close();
@@ -256,7 +257,12 @@ function LineForm({
         >
           Ask the review session
         </Button>
-        <Button size="sm" variant="ghost" onClick={close}>
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-disabled={action.busy}
+          onClick={() => !action.busy && close()}
+        >
           Cancel
         </Button>
       </div>
