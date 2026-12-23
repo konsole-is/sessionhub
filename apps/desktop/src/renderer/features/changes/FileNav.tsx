@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { Change, ChangeFile, DiffFile, Thread, Workspace } from '@sessionhub/protocol';
 import { bridge } from '../../api/bridge.ts';
-import { Badge } from '../../components/Badge.tsx';
+import { Badge, type Tone } from '../../components/Badge.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { basename, plural } from '../../components/format.ts';
 import { useArrowList } from '../../keys/useArrowList.ts';
@@ -23,12 +23,24 @@ export interface FileRef {
   path: string;
 }
 
+interface ThreadBadge {
+  tone: Tone;
+  title: (count: number) => string;
+}
+
+const openComments: ThreadBadge = {
+  tone: 'attention',
+  title: (count) => plural(count, 'open comment'),
+};
+
 interface FileNavProps {
   workspaces: Workspace[];
   threads: Thread[];
   selected: FileRef | null;
   onSelect: (file: FileRef) => void;
   onOpenThread?: (thread: Thread) => void;
+  /** The color of the thread count of a file, and the text that its tooltip gives for a count. */
+  threadBadge?: ThreadBadge;
   /** More marks on the row of a file, after its thread count. */
   fileBadge?: (file: FileRef) => ReactNode;
   /** True when the list is a column of its own among the parts of the view. */
@@ -55,6 +67,7 @@ function FileRow({
   file,
   diff,
   open,
+  threadBadge,
   selected,
   onSelect,
   test = false,
@@ -68,6 +81,7 @@ function FileRow({
   diff: DiffFile | undefined;
   /** How many unresolved threads the file has. */
   open: number;
+  threadBadge: ThreadBadge;
   selected: boolean;
   onSelect: () => void;
   /** The row is a test under its code file. */
@@ -104,7 +118,7 @@ function FileRow({
           </span>
         )}
         {open > 0 && (
-          <Badge tone="attention" title={plural(open, 'open comment')}>
+          <Badge tone={threadBadge.tone} label={threadBadge.title(open)}>
             <Icon name="comment" size={12} />
             {open}
           </Badge>
@@ -244,6 +258,7 @@ interface GroupProps {
   showName: boolean;
   diffs: Map<string, DiffFile>;
   openThreads: Map<string, number>;
+  threadBadge: ThreadBadge;
   selected: FileRef | null;
   onSelect: (file: FileRef) => void;
   /** Opens a file and moves the focus to its row. */
@@ -276,7 +291,7 @@ function testsUnder(files: ChangeFile[]): Map<string, ChangeFile[]> {
  * the code file or one of those tests is open.
  */
 function rowsOf(
-  { workspace, diffs, openThreads, selected, onSelect, fileBadge }: GroupProps,
+  { workspace, diffs, openThreads, threadBadge, selected, onSelect, fileBadge }: GroupProps,
   files: ChangeFile[],
 ) {
   const under = testsUnder(files);
@@ -292,6 +307,7 @@ function rowsOf(
         file={file}
         diff={diffs.get(file.path)}
         open={openThreads.get(fileKey(workspace.root, file.path)) ?? 0}
+        threadBadge={threadBadge}
         selected={isSelected(file)}
         onSelect={() => onSelect({ root: workspace.root, path: file.path })}
         test={test}
@@ -473,6 +489,7 @@ export function FileNav({
   selected,
   onSelect,
   onOpenThread,
+  threadBadge = openComments,
   fileBadge,
   column = false,
 }: FileNavProps) {
@@ -574,6 +591,7 @@ export function FileNav({
             showName,
             diffs: diffsByRoot.get(workspace.root)!,
             openThreads,
+            threadBadge,
             selected,
             onSelect,
             onEnter,

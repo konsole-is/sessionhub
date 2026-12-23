@@ -21,10 +21,14 @@ export const fileKey = (root: string, path: string) => `${root}\0${path}`;
  */
 export const ViewerContext = createContext<string | null>(null);
 
+/** What a comment on a line is, which gives the bar of its lines and its block their color. */
+export type CommentKind = 'suggestion' | 'review' | 'private' | 'host';
+
 /** How a view that is not the Changes tab shows a thread of its own session, one that no code host mirrors. */
 export interface ThreadLook {
   /** The name of the thread in its header, in place of "Comment". */
   label: string;
+  kind: CommentKind;
   /** Blocks under the messages of an open thread. */
   footer: (thread: Thread) => ReactNode;
 }

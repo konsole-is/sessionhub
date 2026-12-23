@@ -217,18 +217,22 @@ describe('focusKey', () => {
     expect(focusKey(key({ code: 'ArrowDown', ctrlKey: true }))).toBeNull();
   });
 
-  it('reads the single letters by physical key, but not in a terminal', () => {
-    expect(focusKey(key({ code: 'KeyT', key: 'т' }))).toEqual({ letter: 'letterTerminal' });
-    expect(focusKey(key({ code: 'KeyA' }))).toEqual({ letter: 'letterArchive' });
-    expect(focusKey(key({ code: 'KeyA', inTerminal: true }))).toBeNull();
-    expect(focusKey(key({ code: 'KeyA', shiftKey: true }))).toBeNull();
+  it('reads configured letters by physical key, but not in a terminal', () => {
+    const overrides = { letterTerminal: 'T', letterArchive: 'A' };
+    expect(focusKey(key({ code: 'KeyT', key: 'т' }), overrides)).toEqual({
+      letter: 'letterTerminal',
+    });
+    expect(focusKey(key({ code: 'KeyA' }), overrides)).toEqual({ letter: 'letterArchive' });
+    expect(focusKey(key({ code: 'KeyA', inTerminal: true }), overrides)).toBeNull();
+    expect(focusKey(key({ code: 'KeyA', shiftKey: true }), overrides)).toBeNull();
   });
 
   it('leaves every key to a text field and to an input method', () => {
-    expect(focusKey(key({ code: 'KeyR', inTextField: true }))).toBeNull();
+    const overrides = { letterRename: 'R' };
+    expect(focusKey(key({ code: 'KeyR', inTextField: true }), overrides)).toBeNull();
     expect(focusKey(key({ code: 'ArrowLeft', shiftKey: true, inTextField: true }))).toBeNull();
     expect(focusKey(key({ code: 'ArrowLeft', inTextField: true }))).toBeNull();
-    expect(focusKey(key({ code: 'KeyR', isComposing: true }))).toBeNull();
+    expect(focusKey(key({ code: 'KeyR', isComposing: true }), overrides)).toBeNull();
   });
 
   it('uses the moves and the letters that the configuration gives', () => {

@@ -279,7 +279,7 @@ The poller also reads the title, the state, the review threads of the pull reque
 
 ### The review view
 
-The app shows a review session with a Review tab in place of Changes, and without the Git tab. The review view (`apps/desktop/src/renderer/features/reviews/`) reuses the file list and the file view of the Changes tab. A `FileSourceContext` makes the file view read files with `reviews.readFile`. Under each line, the view shows the private threads, the drafts, the proposals with Accept, Edit and Reject, and the threads on GitHub with a Reply that makes a draft. A question about the whole pull request is a thread without lines on the first path of the diff in path order, so a new grouping does not move it.
+The Changes tab of a review session shows the review of the pull request, and the session has no Git tab. The review view (`apps/desktop/src/renderer/features/reviews/`) reuses the file list and the file view of the Changes tab. A `FileSourceContext` makes the file view read files with `reviews.readFile`. Under each line, the view shows the private threads, the drafts, the proposals with Accept, Edit and Reject, and the threads on GitHub with a Reply that makes a draft. The lines of each comment have a bar in the color of its kind: a suggestion of the agent, a comment in the owner's review, a private conversation, or a thread on GitHub. The file list counts the first three apart. A question about the whole pull request is a thread without lines on the first path of the diff in path order, so a new grouping does not move it.
 
 ## The desktop app
 

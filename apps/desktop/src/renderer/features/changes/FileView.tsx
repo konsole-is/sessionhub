@@ -22,7 +22,12 @@ import { DiffStat } from './DiffStat.tsx';
 import { deletedFileRows, diffRows, fileRows, gapKey, splitLines, type Row } from './rows.ts';
 import { TestsDrawer, uncoveredLineCount } from './TestsDrawer.tsx';
 import { rangeLabel, ThreadBlock } from './ThreadBlock.tsx';
-import { CreateThreadContext, SetReviewedContext, ViewerContext } from './threads.ts';
+import {
+  CreateThreadContext,
+  SetReviewedContext,
+  ViewerContext,
+  type CommentKind,
+} from './threads.ts';
 import styles from './Changes.module.css';
 
 export type ViewMode = 'diff' | 'file';
@@ -61,6 +66,7 @@ interface CommentableCodeProps {
   selection: LineRange | null;
   onSelectionChange: (range: LineRange | null) => void;
   renderLineExtras?: FileViewProps['renderLineExtras'];
+  lineMarks?: FileViewProps['lineMarks'];
   renderLineForm?: FileViewProps['renderLineForm'];
 }
 
@@ -82,6 +88,7 @@ function CommentableCode({
   selection,
   onSelectionChange: setSelection,
   renderLineExtras,
+  lineMarks,
   renderLineForm,
 }: CommentableCodeProps) {
   const [commentOnFile, setCommentOnFile] = useState(false);
@@ -175,6 +182,7 @@ function CommentableCode({
         {...(renderLineExtras
           ? { lineExtras: (line: number) => renderLineExtras(path, line) }
           : {})}
+        {...(lineMarks ? { marks: lineMarks } : {})}
         composer={
           selection &&
           (renderLineForm ? (
@@ -287,6 +295,8 @@ interface FileViewProps {
    * without any, so that the line keeps its render.
    */
   renderLineExtras?: (path: string, line: number) => ReactNode;
+  /** The kind of comment that each commented line has, for the bar beside it. */
+  lineMarks?: ReadonlyMap<number, CommentKind>;
   /** The form under selected lines, in place of the comment field. `close` clears the selection. */
   renderLineForm?: (path: string, range: LineRange, close: () => void) => ReactNode;
 }
@@ -340,6 +350,7 @@ export function FileView({
   targetLine,
   testOf,
   renderLineExtras,
+  lineMarks,
   renderLineForm,
 }: FileViewProps) {
   const summary = workspace.diff.find((candidate) => candidate.path === file.path);
@@ -521,6 +532,7 @@ export function FileView({
           onSelectionChange={setSelection}
           uncovered={file.uncovered}
           {...(renderLineExtras ? { renderLineExtras } : {})}
+          {...(lineMarks ? { lineMarks } : {})}
           {...(renderLineForm ? { renderLineForm } : {})}
           {...(testOf ? { notes: testOf.notes } : {})}
           onExpandGap={(from, to) => setExpanded(new Set([...expanded, gapKey(from, to)]))}
@@ -553,6 +565,7 @@ interface TestFileViewProps {
   focusedThread: number | null;
   visible?: boolean;
   targetLine?: number;
+  lineMarks?: FileViewProps['lineMarks'];
 }
 
 /** A test file in full, with the agent's line for each test, open to comments. */
@@ -566,6 +579,7 @@ export function TestFileView({
   focusedThread,
   visible = true,
   targetLine,
+  lineMarks,
 }: TestFileViewProps) {
   const {
     data: content = null,
@@ -601,6 +615,7 @@ export function TestFileView({
           notes={notes}
           selection={selection}
           onSelectionChange={setSelection}
+          {...(lineMarks ? { lineMarks } : {})}
         />
       )}
     </article>

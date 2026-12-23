@@ -506,6 +506,8 @@ export class Daemon {
     const status = this.store.getStatus(sessionId);
     const artifacts = this.store.artifactsOf([sessionId, ...below]);
     const artifactRequest = this.store.artifactRequest(sessionId);
+    if (artifactRequest)
+      artifactRequest.canPairWithQuestion = this.mcp.canPairWithQuestion(sessionId);
     resolveOverviewLinks(
       session.cwd,
       status?.phases ?? [],
@@ -624,6 +626,7 @@ export class Daemon {
         this.projects.takeNote(session.id, Date.now()),
       );
       if (!note) return null;
+      this.mcp.interruptArtifactFollowUp(session.id);
       // The form that Claude Code reads from the output of a PostToolUse hook.
       return {
         stdout: JSON.stringify({
@@ -656,6 +659,7 @@ export class Daemon {
         return null;
       // Taking a result marks it sent, so a stale Stop must leave it for the next turn.
       const ci = this.ciSender.take(session.id);
+      if (ci || warning) this.mcp.interruptArtifactFollowUp(session.id);
       if (!reminder && !warning && !ci) {
         this.projects.discussionEnded(session.id);
         this.checkoutWatch.turnEnded(session.id);
@@ -759,6 +763,8 @@ export class Daemon {
         this.toolTurns.set(session.id, turn);
       }
     }
+    if (spooled && session && ['UserPromptSubmit', 'Interrupt', 'SessionEnd'].includes(event.event))
+      this.mcp.clearArtifactFollowUp(session.id);
     if (session?.state === 'ended') this.sessions.revokeMcp(session.id);
     if (session && (event.event === 'Interrupt' || (spooled && event.event === 'Stop')))
       this.projects.discussionEnded(session.id);
@@ -1078,6 +1084,7 @@ export class Daemon {
     if (!session) return { text };
     this.turns.noteCall(session.id, tool, args);
     const warning = await this.checkoutWatch.check(session, this.reminderTimeoutMs);
+    if (warning) this.mcp.interruptArtifactFollowUp(session.id);
     return { text: warning ? `${text}\n\n${warning}` : text };
   }
 

@@ -132,7 +132,7 @@ export function Composer({
             aria-disabled={!canSend}
             onClick={() => void send()}
           >
-            <Icon name="send" size={13} />
+            <Icon name="send" size={14} />
           </button>
           {onCancel && (
             <button

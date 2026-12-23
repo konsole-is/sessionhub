@@ -1,3 +1,8 @@
+.markdown {
+  /* A chat bubble keeps line breaks, which would show each break of the text twice. */
+  white-space: normal;
+}
+
 .markdown > :first-child {
   margin-top: 0;
 }

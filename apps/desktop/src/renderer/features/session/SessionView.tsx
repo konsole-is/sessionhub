@@ -33,7 +33,7 @@ export const tabs: Array<{ id: Tab; label: string; shortcut: ShortcutId }> = [
 export const reviewTabs: Array<{ id: Tab; label: string; shortcut: ShortcutId }> = [
   { id: 'terminal', label: 'Terminal', shortcut: 'tab1' },
   { id: 'overview', label: 'Overview', shortcut: 'tab2' },
-  { id: 'review', label: 'Review', shortcut: 'tab3' },
+  { id: 'review', label: 'Changes', shortcut: 'tab3' },
 ];
 
 /**

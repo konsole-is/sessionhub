@@ -52,12 +52,12 @@ describe('defaultShortcuts', () => {
       pushToTalk: 'Alt+V',
       prompts: 'Alt+P',
       resizePane: 'Mod+Shift+R',
-      letterTerminal: 'T',
-      letterRename: 'R',
-      letterStop: 'S',
-      letterArchive: 'A',
-      letterEditor: 'E',
-      letterExternal: 'X',
+      letterTerminal: null,
+      letterRename: null,
+      letterStop: null,
+      letterArchive: null,
+      letterEditor: null,
+      letterExternal: null,
     });
   });
 
@@ -149,7 +149,6 @@ describe('buildShortcutMap and matchShortcut', () => {
     );
     expect(matchShortcut(linux, key({ code: 'KeyR', altKey: true }))).toBe('rename');
     expect(matchShortcut(linux, key({ code: 'KeyS', altKey: true }))).toBe('stop');
-    expect(matchShortcut(linux, key({ code: 'KeyS' }))).toBe('letterStop');
     expect(matchShortcut(linux, key({ code: 'KeyA', altKey: true }))).toBe('archive');
     expect(matchShortcut(linux, key({ code: 'KeyW', ctrlKey: true, shiftKey: true }))).toBe(
       'closeShell',
@@ -158,7 +157,14 @@ describe('buildShortcutMap and matchShortcut', () => {
     expect(matchShortcut(linux, key({ code: 'KeyR', ctrlKey: true, shiftKey: true }))).toBe(
       'resizePane',
     );
-    expect(matchShortcut(linux, key({ code: 'KeyT' }))).toBe('letterTerminal');
+  });
+
+  it('leaves single letters unassigned by default on every platform', () => {
+    for (const map of [linux, mac]) {
+      for (const letter of 'TRSAEX') {
+        expect(matchShortcut(map, key({ code: `Key${letter}` }))).toBeNull();
+      }
+    }
   });
 
   it('needs the exact modifiers, so Ctrl+Shift+E is not Ctrl+E and Ctrl+Alt+R is not Alt+R', () => {
@@ -248,7 +254,7 @@ describe('buildShortcutMap and matchShortcut', () => {
       'other',
     );
     expect(map.get('settings')?.text).toBe('Mod+,');
-    expect(map.get('letterTerminal')?.text).toBe('T');
+    expect(map.has('letterTerminal')).toBe(false);
     expect(map.get('moveLeft')?.text).toBe('Shift+ArrowLeft');
   });
 
@@ -320,7 +326,10 @@ describe('checkShortcut', () => {
     expect(checkShortcut({ archive: 'Alt+Q' }, 'rename', 'Alt+Q', 'other')).toEqual({
       taken: 'archive',
     });
-    expect(checkShortcut({}, 'letterRename', 'E', 'other')).toEqual({ taken: 'letterEditor' });
+    expect(checkShortcut({}, 'letterRename', 'E', 'other')).toBeNull();
+    expect(checkShortcut({ letterEditor: 'E' }, 'letterRename', 'E', 'other')).toEqual({
+      taken: 'letterEditor',
+    });
   });
 
   it('accepts the key that the action has already', () => {
@@ -346,9 +355,7 @@ describe('checkShortcut', () => {
     expect(checkShortcut({}, 'letterRename', 'Shift+ArrowDown', 'other')).toEqual({
       taken: 'moveDown',
     });
-    expect(buildShortcutMap({ letterRename: 'Enter' }, 'other').get('letterRename')?.text).toBe(
-      'R',
-    );
+    expect(buildShortcutMap({ letterRename: 'Enter' }, 'other').has('letterRename')).toBe(false);
   });
 
   it('lets a single key be a key without modifiers, and a move be Shift and a key', () => {
