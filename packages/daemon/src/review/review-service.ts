@@ -624,13 +624,16 @@ export class ReviewService {
       if (!detail) continue;
       const result = ciResultOf(detail, detail);
       if (result?.commit !== record.commit || result.outcome !== record.outcome) continue;
+      const checks = detail.checks
+        .map(({ name, state, url, logId }) => JSON.stringify([name, state, url, logId]))
+        .sort();
       due.push({
         sessionId: member.ownerSessionId,
         key: record.key,
         ref: member.ref,
         record,
         result,
-        version: JSON.stringify([result, detail.checks.map((check) => check.url).sort()]),
+        version: JSON.stringify([result.commit, checks]),
       });
     }
     return due;

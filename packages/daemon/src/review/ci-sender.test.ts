@@ -527,6 +527,24 @@ describe('CiSender', () => {
     await vi.waitFor(() => expect(typed().match(/All 2 checks passed/g)).toHaveLength(2), 3000);
   });
 
+  it('records one delivery when failed checks change order before the inbox replies', async () => {
+    const { sessions, sender, settle, store } = await setup();
+    const ack = Promise.withResolvers<boolean>();
+    const send = vi.fn((_text: string) => ack.promise);
+    sessions.setInbox('A', { open: async () => ({ send, close: () => {} }) });
+    const checks = [run('test', 'FAILURE', 'windows'), run('test', 'FAILURE', 'ubuntu')];
+    await settle({ 5: ciRead(checks) });
+    await sender.run();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    await settle({ 5: ciRead(checks.toReversed()) });
+    ack.resolve(true);
+    await vi.waitFor(() => expect(store.ciResult(key(5))?.status).toBe('sent'));
+    await sender.run();
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(/job\/windows.*job\/ubuntu/s),
+    );
+  });
+
   it.each([true, false])(
     'settles a pending inbox send before shutdown when the inbox returns %s',
     async (accepted) => {
