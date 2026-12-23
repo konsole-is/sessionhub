@@ -797,6 +797,33 @@ describe('daemon over its socket', () => {
       await expectOnePass(output);
     });
 
+    it.each(['idle', 'working'])(
+      'keeps a pass when a tool is interrupted during the snapshot and the agent is %s',
+      async (state) => {
+        const { session, finish, output } = await reviewDuringCi('passed');
+        await finish();
+        const env = { sessionEnv: session.id };
+        vi.spyOn(daemon['checkoutWatch'], 'see').mockImplementationOnce(async () => {
+          await client.request('hooks.event', hookEvent('Interrupt', {}, env));
+          if (state === 'working')
+            await client.request(
+              'hooks.event',
+              hookEvent('UserPromptSubmit', { prompt: 'Go' }, env),
+            );
+        });
+        expect(await afterTool(session.id)).toBeNull();
+        expect(daemon.sessions.get(session.id).state).toBe(state);
+        expect(daemon.store.ciResult('github:acme/widgets#5')?.status).toBe('due');
+        if (state === 'idle') {
+          await daemon['ciSender'].run();
+          await expectOnePass(output);
+        } else {
+          expect((await afterTool(session.id))?.stdout).toContain('All 2 checks passed.');
+          expect(await afterTool(session.id)).toBeNull();
+        }
+      },
+    );
+
     it('sends the final failure when the review turn renews the wait before CI finishes', async () => {
       const { endTurn, stop, finish, output } = await reviewDuringCi();
       await endTurn();

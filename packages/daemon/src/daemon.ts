@@ -154,6 +154,7 @@ export class Daemon {
   /** Looks once a minute for waits on outside work that ran out. */
   private waitTimer: NodeJS.Timeout | null = null;
   private readonly pendingStops = new Map<string, HookEventParams>();
+  private readonly pendingToolReplies = new Map<string, HookEventParams>();
   /** Ids of recent hook events, oldest first. */
   private readonly handledHooks = new Set<string>();
   private markStopped: () => void = () => {};
@@ -584,17 +585,10 @@ export class Daemon {
     }
     // A session outside sessionhub, such as a scripted `claude -p` run, gets no reminder.
     if (!session || session.outside) return null;
+    const agentRun = () => this.sessions.agentTerminal(session.id)?.id;
     if (event.event !== 'Stop') {
-      const note =
-        event.event === 'PostToolUse'
-          ? joinNotes(
-              session.state === 'working' ? this.ciSender.take(session.id) : null,
-              // A late hook of an agent that stopped must not take a note that it never reads.
-              this.sessions.agentRunning(session.id)
-                ? this.projects.takeNote(session.id, Date.now())
-                : null,
-            )
-          : null;
+      const run = event.event === 'PostToolUse' ? agentRun() : undefined;
+      if (run) this.pendingToolReplies.set(session.id, event);
       // An edit that the agent makes before the first snapshot would not warn.
       await Promise.race([
         this.checkoutWatch.see(session),
@@ -613,6 +607,17 @@ export class Daemon {
             }
           : null;
       }
+      // An interrupted tool never reads its reply, even if a new turn is already working.
+      if (!run || this.pendingToolReplies.get(session.id) !== event) return null;
+      this.pendingToolReplies.delete(session.id);
+      if (this.stopping || agentRun() !== run || !this.sessions.agentRunning(session.id))
+        return null;
+      const note = joinNotes(
+        session.state === 'working' && this.store.getSession(session.id)?.state === 'working'
+          ? this.ciSender.take(session.id)
+          : null,
+        this.projects.takeNote(session.id, Date.now()),
+      );
       if (!note) return null;
       // The form that Claude Code reads from the output of a PostToolUse hook.
       return {
@@ -625,8 +630,6 @@ export class Daemon {
     // with the turn, and the sender must not type into it meanwhile.
     this.ciSender.hold(session.id);
     this.changeNotes.hold(session.id);
-    const agentRun = () =>
-      this.store.terminalsOf(session.id).find((terminal) => terminal.kind === 'agent')?.id ?? null;
     const run = agentRun();
     this.pendingStops.set(session.id, event);
     try {
@@ -726,6 +729,11 @@ export class Daemon {
         this.handledHooks.delete(this.handledHooks.values().next().value!);
     }
     const session = this.claude.handle(event, spooled, recovering);
+    if (
+      session &&
+      ['SessionStart', 'UserPromptSubmit', 'Interrupt', 'Stop', 'SessionEnd'].includes(event.event)
+    )
+      this.pendingToolReplies.delete(session.id);
     if (session?.state === 'ended') this.sessions.revokeMcp(session.id);
     if (session && (event.event === 'Interrupt' || (spooled && event.event === 'Stop')))
       this.projects.discussionEnded(session.id);
