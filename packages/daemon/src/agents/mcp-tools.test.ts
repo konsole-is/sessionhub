@@ -2310,6 +2310,8 @@ describe('propose_review_comments', () => {
       pendingReview: false,
       hostThreads: [],
       proposedReview: null,
+      overall: null,
+      suggestions: null,
       createdAt: 1,
     });
     const propose = (comments: unknown[]) =>

@@ -1072,7 +1072,10 @@ export interface ReviewView {
   /** The private threads of the review session. */
   threads: Thread[];
   hostThreads: HostReviewThread[];
-  /** Every comment of the review but a rejected one. */
+  /**
+   * Every comment of the review. A rejected one stays until the next Submit, so that `undo` can
+   * restore it.
+   */
   comments: ReviewComment[];
   /** True once the owner asked the review session to propose comments. */
   proposedOnce: boolean;
@@ -1083,6 +1086,40 @@ export interface ReviewView {
    * the pinned diff is not the diff that the proposal reviewed.
    */
   proposedReview?: ProposedReview | null;
+  /**
+   * The overall comment that the owner wrote or changed. A push does not remove it. A
+   * `proposedReview` beside it is a newer proposal, which does not replace it. Null when the owner
+   * wrote none: the `proposedReview` is then the overall comment. An empty body means that the
+   * owner removed the text: the `proposedReview` does not take its place. An older daemon leaves
+   * it out, and cannot store one.
+   */
+  overall?: ReviewOverall | null;
+  /** The newest request for comments of the review session, or null when none is open or answered. */
+  suggestions: SuggestionRequest | null;
+}
+
+/** The overall comment of a review in progress, as the owner keeps it. */
+export interface ReviewOverall {
+  /** Markdown. */
+  body: string;
+  /** The verdict that the review session proposed with the text, or null. */
+  event: ReviewEvent | null;
+  /** Who wrote the text as it is now. */
+  by: 'you' | 'agent';
+  at: number;
+  /** The pinned head when the text was last written. */
+  head: string;
+  /** The pinned merge base when the text was last written. */
+  base: string;
+}
+
+/** A request of the owner for comments of the review session. */
+export interface SuggestionRequest {
+  /** `asked` until the turn of the agent that reads the pull request ends. */
+  state: 'asked' | 'done';
+  at: number;
+  /** The comments that the review session proposed since the request, with the overall one. */
+  found: number;
 }
 
 /** The overall text and verdict of a review, as the review session proposes them. */

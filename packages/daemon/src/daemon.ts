@@ -11,6 +11,7 @@ import type {
   HookEventParams,
   McpCallParams,
   Overview,
+  Session,
 } from '@sessionhub/protocol';
 import { availableAgents, type CliCommand, type Paths } from '@sessionhub/protocol/node';
 import { closeOwnFolders } from './private-dir.ts';
@@ -377,7 +378,10 @@ export class Daemon {
 
     this.notifier.on('changed', (event) => {
       this.server.broadcast('changed', event);
-      if (event.topic === 'sessions' && this.prompts && !this.stopping) this.alertPrompts();
+      if (this.stopping) return;
+      if (event.topic === 'sessions' && this.prompts) this.alertPrompts();
+      if (event.topic === 'reviews' && event.sessionId)
+        this.reviewSessions.reviewChanged(event.sessionId);
     });
     this.host.on('data', (terminalId, data, start, generation) =>
       this.server.sendToAttached(terminalId, 'terminal.data', {
@@ -515,7 +519,7 @@ export class Daemon {
       artifactRequest?.artifactIds ?? [],
     );
     return {
-      session: this.reviews.asShown([publicSession(session)])[0]!,
+      session: this.shown([publicSession(session)])[0]!,
       canAnswerPermission: !session.outside && !this.sessions.isCodexSession(session),
       status,
       lastMessage:
@@ -525,7 +529,7 @@ export class Daemon {
               this.sessions.isCodexSession(session) ? 'codex' : 'claude',
             )?.text ?? null)
           : null,
-      children: this.reviews.asShown(children.map(publicSession)),
+      children: this.shown(children.map(publicSession)),
       artifacts,
       artifactRequest,
       activity: this.store.activityShown(sessionId, below),
@@ -658,6 +662,7 @@ export class Daemon {
       if (!reminder && !warning && !ci) {
         this.projects.discussionEnded(session.id);
         this.checkoutWatch.turnEnded(session.id);
+        this.reviewSessions.turnEnded(session.id, false);
         return null;
       }
       if (reminder) this.store.addActivity(session.id, 'Reminded the agent to report its work');
@@ -687,6 +692,11 @@ export class Daemon {
         this.changeNotes.release(session.id);
       }
     }
+  }
+
+  /** The sessions as the apps show them, whatever their stored state says. */
+  private shown<T extends Session>(sessions: T[]): T[] {
+    return this.reviewSessions.asShown(this.reviews.asShown(sessions));
   }
 
   private missingShell(event: HookEventParams): number | null {
@@ -734,6 +744,17 @@ export class Daemon {
         this.handledHooks.delete(this.handledHooks.values().next().value!);
     }
     const session = this.claude.handle(event, spooled, recovering);
+    if (session && event.event === 'UserPromptSubmit')
+      this.reviewSessions.promptStarted(session.id, event.payload.prompt);
+    if (
+      session &&
+      (event.event === 'Interrupt' ||
+        event.event === 'SessionEnd' ||
+        (event.event === 'SessionStart' && event.payload.source !== 'compact'))
+    )
+      this.reviewSessions.turnEnded(session.id, true);
+    if (session && spooled && event.event === 'Stop')
+      this.reviewSessions.turnEnded(session.id, false);
     if (spooled && session && ['UserPromptSubmit', 'Interrupt', 'SessionEnd'].includes(event.event))
       this.mcp.clearArtifactFollowUp(session.id);
     if (session?.state === 'ended') this.sessions.revokeMcp(session.id);
@@ -767,7 +788,7 @@ export class Daemon {
   private handlers(): Handlers {
     return {
       hello: () => ({ version: VERSION, pid: process.pid, features: [...FEATURES] }),
-      'sessions.list': () => this.reviews.asShown(this.sessions.list()),
+      'sessions.list': () => this.shown(this.sessions.list()),
       'sessions.create': (params) => this.sessions.create(params),
       'sessions.rename': ({ sessionId, title }) => (this.sessions.rename(sessionId, title), null),
       'sessions.archive': async ({ sessionId, running }) => (
@@ -927,6 +948,8 @@ export class Daemon {
       'reviews.addDraft': (params) => this.reviewSessions.addDraft(params),
       'reviews.updateComment': (params) => this.reviewSessions.updateComment(params),
       'reviews.propose': ({ sessionId }) => this.reviewSessions.propose(sessionId),
+      'reviews.setOverall': (params) => this.reviewSessions.setOverall(params),
+      'reviews.useProposedOverall': (params) => this.reviewSessions.useProposedOverall(params),
       'reviews.submit': (params) => this.reviewSessions.submit(params),
       'projects.review': ({ projectId, command }) => {
         this.projects.review(projectId, reviewRequest.parse(command));

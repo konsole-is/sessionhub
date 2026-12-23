@@ -1,0 +1,247 @@
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { RpcError, type ReviewEvent, type ReviewView } from '@sessionhub/protocol';
+import { request } from '../../api/bridge.ts';
+import { keys, useReview } from '../../api/queries.ts';
+import { useAction } from '../../api/useAction.ts';
+import { Badge } from '../../components/Badge.tsx';
+import { Button } from '../../components/Button.tsx';
+import { ErrorText } from '../../components/ErrorText.tsx';
+import { plural } from '../../components/format.ts';
+import { menuStep } from '../../components/menuKeys.ts';
+import { Markdown } from '../overview/Markdown.tsx';
+import { afterSubmit, isCurrent, overallOf, sendable, toDecide } from './review.ts';
+import { useHasUnsaved, useSubmitHeld } from './unsaved.ts';
+import styles from './SubmitBar.module.css';
+
+const verdicts: Array<{ event: ReviewEvent; label: string; hint: string }> = [
+  { event: 'comment', label: 'Comment', hint: 'Feedback without a decision.' },
+  { event: 'approve', label: 'Approve', hint: 'The pull request can merge.' },
+  {
+    event: 'request_changes',
+    label: 'Request changes',
+    hint: 'The author must change something before the merge.',
+  },
+];
+
+const outdatedMessage = 'New commits arrived on the pull request. Look at them, then submit again.';
+const pendingMessage =
+  'You have a pending review on this pull request on GitHub. Submit or discard it there first.';
+const emptyHint = 'Write an overall comment or a line comment first.';
+
+/** What the next Submit sends, in words, and Submit, which asks for the verdict. */
+export function SubmitBar({
+  view,
+  onReview,
+}: {
+  view: ReviewView;
+  /** Opens the review in progress. Absent where it shows already. */
+  onReview?: (() => void) | undefined;
+}) {
+  const queryClient = useQueryClient();
+  const submit = useAction();
+  const [open, setOpen] = useState(false);
+  const [sent, setSent] = useState(false);
+  const menuId = useId();
+  const root = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  // A disabled entry takes the focus too. Else the menu could open with the focus on Approve.
+  const entries = () => [
+    ...(menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []),
+  ];
+
+  useEffect(() => {
+    if (!open) return;
+    entries()[0]?.focus();
+    const onPointerDown = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [open]);
+
+  const pr = view.pullRequest;
+  const ended = pr.state === 'merged' || pr.state === 'closed';
+  const overall = overallOf(view);
+  // A verdict on another diff is not a suggestion for this one.
+  const verdictOf = [view.proposedReview, overall].find((text) => text && isCurrent(view, text));
+  const suggested = verdictOf?.event ?? null;
+  const unsaved = useHasUnsaved(view.sessionId);
+  const held = useSubmitHeld(view.sessionId);
+  // After a failed read, the view can hold a text that the owner replaced or sent.
+  const stale = useReview(view.sessionId, false).isError;
+  const reread = useAction();
+  const blocked = submit.busy || unsaved || held || stale;
+  const comments = sendable(view);
+  const replies = comments.filter((comment) => comment.replyTo !== null).length;
+  const waiting = toDecide(view).length;
+  const parts = [
+    ...(overall ? ['the overall comment'] : []),
+    ...(comments.length > replies ? [plural(comments.length - replies, 'line comment')] : []),
+    ...(replies > 0 ? [plural(replies, 'reply', 'replies')] : []),
+  ];
+
+  const close = () => {
+    setOpen(false);
+    button.current?.focus();
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+      return;
+    }
+    if (!menu.current?.contains(document.activeElement)) return;
+    const next = menuStep(event.key, entries(), document.activeElement as HTMLElement);
+    if (!next) return;
+    event.preventDefault();
+    next.focus();
+  };
+  const queryKey = keys.review(view.sessionId);
+  const send = (event: ReviewEvent) => {
+    close();
+    setSent(false);
+    void submit
+      .run(async () => {
+        try {
+          await request('reviews.submit', {
+            sessionId: view.sessionId,
+            event,
+            body: overall?.body ?? '',
+            head: view.head,
+            base: view.base,
+          });
+        } catch (failure) {
+          if (!(failure instanceof RpcError) || failure.code !== 'outdated') throw failure;
+          void queryClient.invalidateQueries({ queryKey });
+          throw new Error(outdatedMessage, { cause: failure });
+        }
+        // A slow or failed read must not offer the sent texts again, in this tab or the other.
+        await queryClient.cancelQueries({ queryKey });
+        queryClient.setQueryData<ReviewView>(queryKey, (now) => now && afterSubmit(now, view));
+        void queryClient.invalidateQueries({ queryKey });
+      })
+      .then(setSent);
+  };
+
+  return (
+    <footer className={styles.bar} aria-label="Submit the review" role="group" data-part>
+      <div className={styles.words}>
+        <p role="status">
+          {submit.busy
+            ? 'Sending your review to GitHub…'
+            : parts.length > 0
+              ? `Ready to send: ${sentence(parts)}.`
+              : sent
+                ? 'Your review is on GitHub.'
+                : 'Nothing to send yet.'}
+          {waiting > 0 && !submit.busy && (
+            <span className={styles.warn}>
+              {' '}
+              {plural(waiting, 'suggestion')} to decide. Submit leaves{' '}
+              {waiting === 1 ? 'it' : 'them'} out.
+            </span>
+          )}
+        </p>
+        {ended && <p>This pull request is {pr.state}. You cannot submit a review.</p>}
+        {view.pendingReview && !submit.error && <p className={styles.warn}>{pendingMessage}</p>}
+        {held && <p className={styles.warn}>Submit waits until every suggestion is accepted.</p>}
+        {unsaved && (
+          <p className={styles.warn}>
+            You have a text that is not saved. Save it or cancel it, then submit.
+          </p>
+        )}
+        {stale && (
+          <p className={styles.warn}>
+            The app could not read the review again, so it can show old texts.{' '}
+            <Button
+              size="sm"
+              aria-disabled={reread.busy}
+              onClick={() => void reread.run(() => queryClient.refetchQueries({ queryKey }))}
+            >
+              Read it again
+            </Button>
+          </p>
+        )}
+        <ErrorText error={submit.error} />
+      </div>
+      {waiting > 0 && onReview && <Button onClick={onReview}>Go through {waiting}</Button>}
+      <div
+        ref={root}
+        className={styles.submit}
+        onBlur={(event) => {
+          // Without a target, the focus went to no other control, as after a click on the text.
+          if (event.relatedTarget && !root.current?.contains(event.relatedTarget)) setOpen(false);
+        }}
+      >
+        <Button
+          ref={button}
+          variant="primary"
+          disabled={ended}
+          aria-disabled={blocked}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          aria-controls={open ? menuId : undefined}
+          onClick={() => !blocked && setOpen(!open)}
+        >
+          Submit review…
+        </Button>
+        {open && (
+          <div className={styles.popup} onKeyDown={onKeyDown}>
+            <section className={styles.overall} aria-label="Overall comment to send" tabIndex={0}>
+              {overall ? (
+                <>
+                  <Markdown breaks text={overall.body} />
+                  {!isCurrent(view, overall) && (
+                    <p className={styles.warn}>
+                      The pull request changed since this text was written.
+                    </p>
+                  )}
+                </>
+              ) : (
+                <p>No overall comment.</p>
+              )}
+            </section>
+            <div
+              ref={menu}
+              id={menuId}
+              role="menu"
+              aria-label="Submit as"
+              className={styles.verdicts}
+            >
+              {verdicts
+                .filter(({ event }) => event === 'comment' || !pr.isOwn)
+                .map(({ event, label, hint }) => {
+                  // GitHub takes an approval without text, but no other empty review.
+                  const empty = event !== 'approve' && parts.length === 0;
+                  // The review can change while the menu is open.
+                  const off = blocked || ended || empty;
+                  return (
+                    <button
+                      key={event}
+                      type="button"
+                      role="menuitem"
+                      tabIndex={-1}
+                      aria-disabled={off || undefined}
+                      onClick={() => !off && send(event)}
+                    >
+                      <span className={styles.verdict}>
+                        {label}
+                        {suggested === event && <Badge tone="accent">Suggested</Badge>}
+                      </span>
+                      <span className={styles.hint}>{empty ? emptyHint : hint}</span>
+                    </button>
+                  );
+                })}
+            </div>
+          </div>
+        )}
+      </div>
+    </footer>
+  );
+}
+
+const sentence = (parts: string[]) =>
+  parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;

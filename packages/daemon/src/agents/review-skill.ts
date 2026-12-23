@@ -165,8 +165,9 @@ When the owner asks you to write up a discussion:
    request, such as a missing test, use the overall comment instead.
 3. Propose the overall comment and a verdict in the same call, in \`review\`: a \`body\` with
    what the review found, in two to four sentences, and a \`verdict\` of \`approve\`,
-   \`request_changes\` or \`comment\`. The owner finds both in the Submit box, and a new
-   proposal replaces them until the owner edits the box.
+   \`request_changes\` or \`comment\`. The owner finds the text in the Reviews tab, and the
+   verdict as the suggested choice of Submit. A new proposal replaces your earlier one, but
+   not a text that the owner wrote or changed.
 
 When the owner asks for changes to a proposal, propose a new one. The owner rejects the
 old one.

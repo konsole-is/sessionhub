@@ -46,6 +46,8 @@ import {
   type ReviewState,
 } from './ReviewComments.tsx';
 import { ReviewHeader } from './ReviewHeader.tsx';
+import { SubmitBar } from './SubmitBar.tsx';
+import { useUnsavedField } from './unsaved.ts';
 import styles from './ReviewView.module.css';
 
 const lineKey = (path: string, line: number) => `${path}:${line}`;
@@ -103,7 +105,7 @@ function FileCounts({ suggestions, review }: { suggestions: number; review: numb
  * The kind of the comment on each line, by file. On a line with several comments, the one that
  * waits for the owner comes first: a suggestion, then the review, a conversation, and GitHub.
  */
-function marksByFile(view: View, hidden: ReadonlySet<number>) {
+function marksByFile(view: View) {
   const files = new Map<string, Map<number, CommentKind>>();
   const mark = (path: string, from: number | null, to: number | null, kind: CommentKind) => {
     if (to === null) return;
@@ -119,10 +121,10 @@ function marksByFile(view: View, hidden: ReadonlySet<number>) {
   const hosts = new Map(view.hostThreads.map((thread) => [thread.id, thread]));
   for (const comment of view.comments) {
     const thread = comment.replyTo === null ? undefined : hosts.get(comment.replyTo);
-    if (thread && comment.state === 'draft' && !hidden.has(comment.id))
+    if (thread && comment.state === 'draft')
       mark(thread.path, thread.startLine, thread.line, 'review');
   }
-  const comments = lineComments(view, hidden).filter((comment) => !comment.outdated);
+  const comments = lineComments(view).filter((comment) => !comment.outdated);
   for (const state of ['draft', 'proposed'] as const)
     for (const comment of comments)
       if (comment.state === state)
@@ -206,6 +208,7 @@ function LineForm({
   const addDraft = useAddDraft(view);
   const createThread = use(CreateThreadContext);
   const empty = body.trim() === '';
+  useUnsavedField(view.sessionId, !empty);
   const run = (perform: () => Promise<unknown>) => {
     if (empty) return;
     void action.run(perform).then((ok) => ok && close());
@@ -220,6 +223,7 @@ function LineForm({
         autoFocus
         rows={2}
         value={body}
+        readOnly={action.busy}
         onChange={(change) => setBody(change.target.value)}
         onKeyDown={(key) => {
           if (key.key === 'Escape' && empty) close();
@@ -253,7 +257,12 @@ function LineForm({
         >
           Ask the review session
         </Button>
-        <Button size="sm" variant="ghost" onClick={close}>
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-disabled={action.busy}
+          onClick={() => !action.busy && close()}
+        >
           Cancel
         </Button>
       </div>
@@ -303,22 +312,27 @@ function TurnIntoComment({
 
 /**
  * The review of a pull request in a review session: the files of the pull request as the
- * session grouped them, with drafts, proposals, host threads and private threads under their
- * lines, and Submit of one GitHub review.
+ * session grouped them, with each kind of comment under its lines, and Submit of the review.
  */
 export function ReviewView({
   sessionId,
+  agent,
   visible = true,
   focus = null,
   onFocusHandled,
+  onOpenReviews,
 }: {
   sessionId: string;
-  /** False while the tab is hidden: the view then keeps its state and stops refetching. */
+  /** The name of the agent of the session, as the texts show it. */
+  agent: string;
+  /** False while the tab is hidden: the view then keeps its state. */
   visible?: boolean;
   /** A file or a private thread to show, as in the Changes tab. */
   focus?: ThreadFocus | null;
   /** Called once the view has moved to `focus`, so the owner can drop the request. */
   onFocusHandled?: () => void;
+  /** Opens the review in progress in the Reviews tab. */
+  onOpenReviews?: () => void;
 }) {
   const { data: view, error, isStale, isFetching } = useReview(sessionId, visible);
   const queryClient = useQueryClient();
@@ -328,7 +342,6 @@ export function ReviewView({
   const [testPath, setTestPath] = useState<string | null>(null);
   const [mode, setMode] = useState<ViewMode>('diff');
   const [editing, setEditing] = useState<number | null>(null);
-  const [hidden, setHidden] = useState<ReadonlySet<number>>(new Set());
   const [changedOnly, setChangedOnly] = useState(false);
   const [handledFocus, setHandledFocus] = useState<number | null>(null);
   const [focusedThread, setFocusedThread] = useState<number | null>(null);
@@ -402,7 +415,7 @@ export function ReviewView({
     const comments = new Map<string, ReviewComment[]>();
     const hosts = new Map<string, HostReviewThread[]>();
     if (!view) return { comments, hosts };
-    for (const comment of lineComments(view, hidden)) {
+    for (const comment of lineComments(view)) {
       if (comment.toLine === null) continue;
       const key = lineKey(comment.path, comment.toLine);
       comments.set(key, [...(comments.get(key) ?? []), comment]);
@@ -413,12 +426,11 @@ export function ReviewView({
       hosts.set(key, [...(hosts.get(key) ?? []), thread]);
     }
     return { comments, hosts };
-  }, [view, hidden]);
+  }, [view]);
 
   const counts = useMemo(() => {
     const files = new Map<string, { suggestions: number; review: number }>();
     for (const comment of view?.comments ?? []) {
-      if (hidden.has(comment.id)) continue;
       if (comment.state !== 'proposed' && comment.state !== 'draft') continue;
       const count = files.get(comment.path) ?? { suggestions: 0, review: 0 };
       if (comment.state === 'draft') count.review += 1;
@@ -426,10 +438,10 @@ export function ReviewView({
       files.set(comment.path, count);
     }
     return files;
-  }, [view, hidden]);
+  }, [view]);
   const lineMarks = useMemo(
-    () => (view ? marksByFile(view, hidden) : new Map<string, Map<number, CommentKind>>()),
-    [view, hidden],
+    () => (view ? marksByFile(view) : new Map<string, Map<number, CommentKind>>()),
+    [view],
   );
 
   const state: ReviewState | null = useMemo(
@@ -439,11 +451,10 @@ export function ReviewView({
             view,
             editing,
             setEditing,
-            hidden,
-            hide: (id) => setHidden((current) => new Set([...current, id])),
+            agent,
           }
         : null,
-    [view, editing, hidden],
+    [view, editing, agent],
   );
 
   const look: ThreadLook | null = useMemo(
@@ -752,6 +763,7 @@ export function ReviewView({
                       )}
                     </div>
                   </div>
+                  <SubmitBar view={view} onReview={onOpenReviews} />
                 </div>
               </SetReviewedContext>
             </CreateThreadContext>
