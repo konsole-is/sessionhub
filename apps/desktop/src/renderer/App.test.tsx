@@ -5002,6 +5002,24 @@ describe('App: starting a session', () => {
     await waitFor(() => expect(summary.closest('[data-main-scroller]')).toHaveFocus());
   });
 
+  it('opens a notification after a launcher closes over a newly ready ordinary session', async () => {
+    const start = Promise.withResolvers<Session>();
+    const { refresh, alerts } = startSetup(() => start.promise);
+    await screen.findByRole('heading', { name: 'Add retries' });
+    await launch();
+    fireEvent.keyDown(window, { key: ' ', code: 'Space', ctrlKey: true });
+    const launcher = await screen.findByRole('dialog', { name: 'Open a repo' });
+    act(() => alerts.open({ kind: 'session', sessionId: 's1' }, 'question'));
+    await act(async () => start.resolve(session({ id: 's9', title: 'widgets-api' })));
+    await refresh();
+    await screen.findByRole('tab', { name: 'Terminal', selected: true }, { timeout: 2000 });
+    expect(screen.getByRole('heading', { name: 'widgets-api' })).toBeVisible();
+    expect(launcher).toContainElement(document.activeElement as HTMLElement);
+    await userEvent.setup().keyboard('{Escape}');
+    expect(await screen.findByRole('heading', { name: 'Add retries' })).toBeVisible();
+    expect(screen.getByRole('tab', { name: 'Overview', selected: true })).toBeVisible();
+  });
+
   it('opens a notification after a launcher closes over a newly ready review', async () => {
     const start = Promise.withResolvers<Session>();
     const { user, alerts } = await pickReview(() => start.promise, false, [session({ id: 's1' })]);

@@ -326,12 +326,16 @@ export function App() {
   }, [pendingNotice, captureOrigin]);
   if (
     pendingNotice &&
-    selectedStart?.review &&
+    selectedStart &&
     readyId &&
     pendingNotice.fromSession === selectedStart.key
   ) {
-    // Opening Overview automatically is part of startup. A later manual move cancels the click.
-    setPendingNotice({ ...pendingNotice, fromSession: readyId, fromTab: defaultTab });
+    // The session ID changes during startup. Only a review also switches tabs automatically.
+    setPendingNotice({
+      ...pendingNotice,
+      fromSession: readyId,
+      fromTab: selectedStart.review ? defaultTab : pendingNotice.fromTab,
+    });
   } else if (
     pendingNotice &&
     ((pendingNotice.fromSession !== selectedId && pendingNotice.fromSession !== selection) ||
