@@ -419,6 +419,11 @@ type ScreenBuffer = xterm.IBuffer & {
   };
 };
 
+function saveCursor({ _buffer, baseY }: ScreenBuffer) {
+  if (!_buffer) return '';
+  return `\x1b[${Math.max(0, _buffer.savedY - baseY) + 1};${_buffer.savedX + 1}H\x1b7`;
+}
+
 function tabStops({ _buffer }: ScreenBuffer, cols: number) {
   if (!_buffer) return '';
   const stops = Object.keys(_buffer.tabs)
@@ -621,7 +626,7 @@ class TerminalScreen {
             _buffer.savedCurAttrData.bg ||
             _buffer.savedCharset)
         ) {
-          saved = `\x1b[${Math.max(0, _buffer.savedY - baseY) + 1};${_buffer.savedX + 1}H\x1b7`;
+          saved = saveCursor(this.terminal.buffer.active);
           if (this.pages)
             saved =
               this.savedStyle(this.terminal.buffer.active) +
@@ -647,12 +652,13 @@ class TerminalScreen {
         let expandAt;
         if (!normal) {
           const shell = this.terminal.buffer.normal;
-          const setup =
-            tabStops(shell, this.terminal.cols) + scrollRegion(shell, this.terminal.rows);
-          if (this.pages && setup)
-            content += setup + `\x1b[${shell.cursorY + 1};${shell.cursorX + 1}H`;
-          content += this.savedStyle(shell) + '\x1b[?1049h';
-          if (this.pages) content += '\x1b(B\x1b[0m';
+          if (this.pages) {
+            // Mode 1049 would overwrite a cursor saved before a mode 47 switch.
+            content += this.savedStyle(shell) + saveCursor(shell) + '\x1b(B\x1b[0m';
+            content +=
+              tabStops(shell, this.terminal.cols) + scrollRegion(shell, this.terminal.rows);
+            content += `\x1b[${shell.cursorY + 1};${shell.cursorX + 1}H\x1b[?47h`;
+          } else content += this.savedStyle(shell) + '\x1b[?1049h';
           if (separate) expandAt = content.length;
           content += saved + '\x1b[H' + this.serializeRows(width, undefined, true);
         }

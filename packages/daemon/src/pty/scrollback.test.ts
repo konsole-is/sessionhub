@@ -371,6 +371,21 @@ describe('Scrollback', () => {
     term.dispose();
   });
 
+  it.each([47, 1047, 1049])(
+    'preserves the shell cursor saved before switching screens with mode %i',
+    async (mode) => {
+      const history = new Scrollback();
+      history.append('abc\x1b7\r\ncmd\x1b[?' + mode + 'h\x1b[Happ');
+      const term = new xterm.Terminal({ cols: 120, rows: 32, allowProposedApi: true });
+      const { buffer } = await history.latest();
+      await new Promise<void>((done) => term.write(buffer + '\x1b[?' + mode + 'l\x1b8!', done));
+      const normal = term.buffer.normal;
+      expect(normal.getLine(0)?.translateToString(true)).toBe(mode === 1049 ? 'abc' : 'abc!');
+      expect(normal.getLine(1)?.translateToString(true)).toBe(mode === 1049 ? 'cmd!' : 'cmd');
+      term.dispose();
+    },
+  );
+
   it('compresses older output losslessly and keeps the original cuts on eviction', async () => {
     const scrollback = new Scrollback(210_000);
     const first = '\x1b[?1049h' + '𐐷'.repeat(20_000);

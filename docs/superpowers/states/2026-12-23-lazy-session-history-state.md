@@ -24,4 +24,4 @@ Read the design and plan, inspect the worktree and compare the latest commit wit
 
 ## Local review
 
-Review base 9832621ffa5fbd0fdf7c2a8d9b17bca31654fc95. Eight reviews found issues with resizing, terminal state, history expiry and page boundaries. All findings have regression tests and fixes. No findings were declined. The branch includes the terminal query changes in #424. Continue until a fresh review is clean.
+Review base 9832621ffa5fbd0fdf7c2a8d9b17bca31654fc95. Nine reviews found issues with resizing, terminal state, history expiry and page boundaries. All findings have regression tests and fixes. No findings were declined. The branch includes the terminal query changes in #424. Continue until a fresh review is clean.
