@@ -592,6 +592,7 @@ describe('App session actions', () => {
     expect(
       await screen.findByRole('heading', { name: 'Review the lease fix' }),
     ).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Overview', selected: true })).toBeVisible();
   });
 
   it('keeps Settings open when Escape closes a dialog over it', async () => {
@@ -4603,6 +4604,8 @@ describe('App: starting a session', () => {
         ],
         incomplete: null,
       }),
+      'overview.get': ({ sessionId }) =>
+        overviewOf({ session: listed.find((item) => item.id === sessionId) ?? reviewed }),
       'reviews.start': start,
       'reviews.get': ({ sessionId }) => reviewView({ sessionId }),
     });
@@ -4643,6 +4646,8 @@ describe('App: starting a session', () => {
       if (outcome === 'reopening the same PR') {
         await act(async () => pending.resolve(reviewed));
         await screen.findByText('Session ready');
+        await screen.findByRole('tab', { name: 'Overview', selected: true }, { timeout: 2500 });
+        await user.click(screen.getByRole('tab', { name: 'Review' }));
       } else {
         await act(async () => pending.reject(new Error('Could not fetch #9')));
         await user.click(
@@ -4667,7 +4672,6 @@ describe('App: starting a session', () => {
         kind === 'an existing' ? reviewed : session(),
       ]);
       const user = userEvent.setup();
-      await agentTextarea();
       await user.click(await screen.findByRole('tab', { name: 'Overview' }));
       await chooseReview(request);
       await act(async () => pending.resolve(reviewed));
@@ -4678,29 +4682,28 @@ describe('App: starting a session', () => {
     },
   );
 
-  it('focuses the terminal again after reopening the current review', async () => {
-    const pending = Promise.withResolvers<Session>();
-    const request = setupReview(() => pending.promise, true, [reviewed]);
-    const original = await agentTextarea();
+  it('opens Overview again when picking the current review from Terminal', async () => {
+    const request = setupReview(async () => reviewed, false, [reviewed]);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Terminal' }));
+    await agentTextarea();
     await chooseReview(request);
-    await act(async () => pending.resolve(reviewed));
-    await screen.findByText('Session ready');
-    await waitFor(() => expect(original).toHaveFocus(), { timeout: 2000 });
+    expect(await screen.findByRole('tab', { name: 'Overview', selected: true })).toBeVisible();
   });
 
-  it('returns focus to the reopened review after a second launcher closes', async () => {
+  it('focuses Overview for the reopened review after a second launcher closes', async () => {
     const pending = Promise.withResolvers<Session>();
     const request = setupReview(() => pending.promise, true, [reviewed]);
-    const original = await agentTextarea();
     const { user } = await chooseReview(request);
     fireEvent.keyDown(window, { key: ' ', code: 'Space', ctrlKey: true });
     const launcher = await screen.findByRole('dialog', { name: 'Open a repo' });
     await act(async () => pending.resolve(reviewed));
     await screen.findByText('Session ready');
-    await screen.findByRole('tab', { name: 'Terminal', selected: true }, { timeout: 2000 });
+    await screen.findByRole('tab', { name: 'Overview', selected: true }, { timeout: 2000 });
     expect(launcher).toContainElement(document.activeElement as HTMLElement);
     await user.keyboard('{Escape}');
-    await waitFor(() => expect(original).toHaveFocus());
+    const summary = await screen.findByRole('region', { name: 'Summary' });
+    await waitFor(() => expect(summary.closest('[data-main-scroller]')).toHaveFocus());
   });
 
   it('restores terminal focus after closing a failed review start', async () => {
@@ -4744,6 +4747,9 @@ describe('App: starting a session', () => {
     await act(async () => pending.resolve(reviewed));
     expect(await screen.findByText('Session ready')).toBeVisible();
     expect(await screen.findByRole('tab', { name: 'Review' }, { timeout: 2500 })).toBeVisible();
+    expect(screen.getByRole('tab', { name: 'Overview', selected: true })).toBeVisible();
+    const summary = await screen.findByRole('region', { name: 'Summary' });
+    await waitFor(() => expect(summary.closest('[data-main-scroller]')).toHaveFocus());
     expect(reviews.getAllByText('#9 Fix the cache')).toHaveLength(1);
   });
 
@@ -4769,8 +4775,11 @@ describe('App: starting a session', () => {
     const { user } = await pickReview(() => pending.promise);
     await user.click(screen.getByRole('button', { name: /Add retries/ }));
     await act(async () => pending.resolve(reviewed));
-    await screen.findByRole('button', { name: /#9 Fix the cache.*Idle/i });
+    const row = await screen.findByRole('button', { name: /#9 Fix the cache.*Idle/i });
     expect(screen.getByRole('heading', { name: 'Add retries' })).toBeVisible();
+    expect(screen.getByRole('tab', { name: 'Terminal', selected: true })).toBeVisible();
+    await user.click(row);
+    expect(screen.getByRole('tab', { name: 'Overview', selected: true })).toBeVisible();
   });
 
   it('retries the same review and skips the finale when animations are off', async () => {
@@ -4782,6 +4791,7 @@ describe('App: starting a session', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not fetch #9');
     await user.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByRole('tab', { name: 'Review' }, { timeout: 700 })).toBeVisible();
+    expect(screen.getByRole('tab', { name: 'Overview', selected: true })).toBeVisible();
     expect(callsOf(request, 'reviews.start')).toEqual([
       ['reviews.start', { repo: '/work/api', number: 9 }],
       ['reviews.start', { repo: '/work/api', number: 9 }],

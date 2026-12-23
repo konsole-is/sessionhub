@@ -108,7 +108,7 @@ export function App() {
   const [selectedId, setSelectedId] = useState<string | null>(() =>
     localStorage.getItem(LAST_SESSION),
   );
-  const [tab, setTab] = useState<Tab>('terminal');
+  const [requestedTab, setTab] = useState<Tab | null>(null);
   const [view, setView] = useState<'session' | 'settings' | 'project'>('session');
   // The project that the project view shows.
   const [projectId, setProjectId] = useState<string | null>(null);
@@ -156,7 +156,7 @@ export function App() {
   const openShell = useCallback(
     (sessionId: string) =>
       void runShell(sessionId, () => {
-        setTab((current) => (current === 'overview' ? current : 'terminal'));
+        setTab((current) => (current === null || current === 'overview' ? current : 'terminal'));
         setMinimized((all) => (all[sessionId] ? { ...all, [sessionId]: false } : all));
         return request('terminals.openShell', { sessionId });
       }),
@@ -181,15 +181,6 @@ export function App() {
     : null;
   const readyId = ready?.id ?? null;
   const selection = readyId ?? selectedId;
-  const finishing =
-    ready && isLive(ready) && view === 'session' && (tab === 'terminal' || selectedStart?.review);
-  const handedOver = starts.list.find(
-    (start) => !shownStarts.includes(start) && (start !== selectedStart || !finishing),
-  );
-  if (handedOver) {
-    starts.remove(handedOver.key);
-    if (selectedStart === handedOver) setSelectedId(handedOver.sessionId);
-  }
   const selected = selectedStart
     ? (ready ?? null)
     : (sessions.find((session) => session.id === selectedId) ??
@@ -203,6 +194,18 @@ export function App() {
     : selectedStart.review
       ? sessions.find((session) => session.id === shownSession)
       : null;
+  // A failed review start returns to the previous tab. Only a ready review resets it.
+  if (ready && selectedStart?.review && requestedTab !== null) setTab(null);
+  const tab = requestedTab ?? ((selected ?? pageSession)?.review ? 'overview' : 'terminal');
+  const finishing =
+    ready && isLive(ready) && view === 'session' && (tab === 'terminal' || selectedStart?.review);
+  const handedOver = starts.list.find(
+    (start) => !shownStarts.includes(start) && (start !== selectedStart || !finishing),
+  );
+  if (handedOver) {
+    starts.remove(handedOver.key);
+    if (selectedStart === handedOver) setSelectedId(handedOver.sessionId);
+  }
   if ((pageSession?.id ?? null) !== shownSession) {
     setShownSession(pageSession?.id ?? null);
     setPromptsFor(null);
@@ -233,14 +236,16 @@ export function App() {
   const select = useCallback(
     (sessionId: string) => {
       remember(sessionId);
+      if (sessionId !== currentId && !isStartKey(sessionId) && requestedTab === 'terminal')
+        setTab(null);
       setView('session');
       setSelectedId(sessionId);
     },
-    [remember],
+    [remember, currentId, requestedTab],
   );
   const startSession = (start: StartRequest) => {
     setLauncher(null);
-    if (!start.review) setTab('terminal');
+    if (!start.review) setTab(null);
     select(starts.begin(start));
   };
   const openProject = (id: string) => {
@@ -359,6 +364,7 @@ export function App() {
   const finishStart = useCallback(
     (sessionId: string) => {
       if (zones.zoneOf(document.activeElement)?.kind === 'sessions') setKeepSidebarFor(sessionId);
+      else if (tab === 'overview') pendingZone.current = panelZone;
       else if (pageSession?.id === sessionId && tab === 'terminal') pendingZone.current = agentZone;
       setSelectedId(sessionId);
     },
@@ -369,13 +375,16 @@ export function App() {
     const zone = pendingZone.current;
     if (!zone) return;
     pendingZone.current = null;
-    if (zone.kind === 'agent' && dialogOrInboxOpen()) {
+    const focusZone = () => {
+      if (zone.kind === 'panel') focusMainScrollerWhenReady(zones.elementOf(zone));
+      else zones.focusZone(zone);
+    };
+    if (dialogOrInboxOpen()) {
       return afterDialogs(() => {
-        if (document.activeElement === document.body) zones.focusZone(zone);
+        if (document.activeElement === document.body) focusZone();
       });
     }
-    if (zone.kind === 'panel') focusMainScrollerWhenReady(zones.elementOf(zone));
-    else zones.focusZone(zone);
+    focusZone();
   }, [tab, zones, shownId]);
   // Whether the focus went to the zone, or will once the Terminal tab shows.
   const goToZone = useCallback(
@@ -822,7 +831,9 @@ export function App() {
                   <SessionView
                     key={pageSession.id}
                     session={pageSession}
-                    autoFocusAgent={!selectedStart && keepSidebarFor !== pageSession.id}
+                    autoFocusAgent={
+                      !selectedStart && tab === 'terminal' && keepSidebarFor !== pageSession.id
+                    }
                     childCount={childCount}
                     runningBelow={runningBelow}
                     tab={tab}
