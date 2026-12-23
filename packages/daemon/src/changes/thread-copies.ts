@@ -47,6 +47,12 @@ export function mergeHostCopies(
     (thread) => thread.host!.threadId,
   );
   const hostIds = store.hostIdsOf([...copiesOf.values()].flat().map((thread) => thread.id));
+  const askedAt = new Map<string, number>();
+  if (copiesOf.size) {
+    for (const questions of store.hostQuestions().values()) {
+      for (const [ref, question] of questions) askedAt.set(ref, question.at);
+    }
+  }
   const merged = new Map<string, Thread>();
   for (const [key, copies] of copiesOf) {
     const oldest = copies.reduce((a, b) => (b.id < a.id ? b : a));
@@ -67,7 +73,13 @@ export function mergeHostCopies(
     });
     const messages = [...written, ...mirrored].sort((a, b) => a.at - b.at || a.id - b.id);
     const firstReply = !target.messages.some((message) => message.author === 'you');
-    merged.set(key, { ...oldest, messages, firstReply });
+    const at = askedAt.get(key);
+    merged.set(key, {
+      ...oldest,
+      messages,
+      firstReply,
+      ...(at === undefined ? {} : { askedAt: at }),
+    });
   }
   return threads.flatMap((thread) => {
     if (!thread.host) return [thread];

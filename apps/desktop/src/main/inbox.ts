@@ -173,7 +173,7 @@ export class Inbox {
         source,
         (entry) =>
           (entry.threadId ?? entry.id) !== ref ||
-          (askedAt !== undefined && (entry.askedAt ?? null) !== askedAt),
+          (askedAt !== undefined && entry.askedAt !== undefined && entry.askedAt !== askedAt),
       );
     });
     if (updated.some((n, i) => n !== this.items[i])) this.save(updated);

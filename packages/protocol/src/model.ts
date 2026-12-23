@@ -933,6 +933,7 @@ export interface Thread {
    * and can be empty.
    */
   firstReply?: boolean;
+  askedAt?: number;
   /**
    * True for a private thread of a review session whose lines no longer match the code at the
    * pinned head. Its lines are those of an earlier head.

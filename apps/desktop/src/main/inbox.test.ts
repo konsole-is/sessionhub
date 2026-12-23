@@ -175,6 +175,22 @@ it('keeps ordinary feedback unread until the host can identify what waits', asyn
   expect(inbox.list()[0]?.read).toBe(false);
 });
 
+it('clears a saved unversioned notice offline without clearing a newer question', async ({
+  onTestFinished,
+}) => {
+  const folder = mkdtempSync(join(tmpdir(), 'inbox-'));
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  const file = join(folder, 'notifications.json');
+  new Inbox(file, vi.fn()).receive(alert);
+  const inbox = new Inbox(file, vi.fn());
+  inbox.markDiscussionRead({ key: alert.key, ref: 'thread', askedAt: 10 });
+  await inbox.syncGit(async () => [{ key: alert.key, waiting: [], offline: true }]);
+  expect(inbox.list()[0]?.read).toBe(true);
+  inbox.receive({ ...alert, entry: { ...alert.entry, askedAt: 20 } });
+  inbox.markDiscussionRead({ key: alert.key, ref: 'thread', askedAt: 10 });
+  expect(inbox.list()[0]?.read).toBe(false);
+});
+
 it('matches a discussion without a thread by its entry id', ({ onTestFinished }) => {
   const folder = mkdtempSync(join(tmpdir(), 'inbox-'));
   onTestFinished(() => rmSync(folder, { recursive: true, force: true }));

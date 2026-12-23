@@ -311,8 +311,19 @@ describe('ReviewService items', () => {
     const key = 'github:acme/widgets#5';
     store.openDiscussion(key, 'T1', 10);
     store.setHostQuestion(key, 'T1', 'Keep both?', 10);
-    await reviews.resolve(key, 'T1', true);
+    await reviews.resolve(key, 'T1', true, 10);
     expect(reviews.gitView('child').items[0]!.waiting.some((e) => e.threadId === 'T1')).toBe(false);
+  });
+
+  it('keeps a replacement question when resolving the host thread from an older Git view', async () => {
+    const { store, reviews } = setup();
+    store.addArtifact('child', { kind: 'pr', title: '#5', url: PR });
+    await reviews.poll(false);
+    const key = 'github:acme/widgets#5';
+    store.openDiscussion(key, 'T1', 20);
+    store.setHostQuestion(key, 'T1', 'Keep both?', 20);
+    await reviews.resolve(key, 'T1', true, 10);
+    expect(store.openHostQuestion(key, 'T1')?.askedAt).toBe(20);
   });
 
   it('resolves and unresolves a review thread on the host', async () => {

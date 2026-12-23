@@ -1154,9 +1154,9 @@ export class ReviewService {
   }
 
   /** Resolves or unresolves the review thread `threadId` of the item `key` on its code host. */
-  async resolve(key: string, threadId: string, resolved: boolean): Promise<void> {
+  async resolve(key: string, threadId: string, resolved: boolean, askedAt?: number): Promise<void> {
     const { member, host } = this.listed(key);
-    await this.resolveForOwner(key, threadId, resolved, host);
+    await this.resolveForOwner(key, threadId, resolved, host, askedAt);
     await this.reread(member, host);
   }
 
@@ -1431,8 +1431,8 @@ export class ReviewService {
     threadId: string,
     resolved: boolean,
     host: CodeHost,
+    askedAt?: number,
   ): Promise<void> {
-    const askedAt = this.store.openHostQuestion(key, threadId)?.askedAt;
     await host.setResolved(threadId, resolved);
     if (
       resolved &&
@@ -1443,12 +1443,12 @@ export class ReviewService {
   }
 
   /** Resolves a review thread on its code host. An entry that is not on code has nothing to resolve. */
-  async setResolved(threadId: number, resolved: boolean, byOwner = false): Promise<void> {
+  async setResolved(threadId: number, resolved: boolean, askedAt?: number): Promise<void> {
     const thread = this.store.getThread(threadId);
     const host = this.hostOf(thread);
     if (!thread?.host || thread.host.entry || !host) return;
-    const key = byOwner && this.keyOf(thread.host.prUrl);
-    if (key) await this.resolveForOwner(key, thread.host.threadId, resolved, host);
+    const key = askedAt !== undefined && this.keyOf(thread.host.prUrl);
+    if (key) await this.resolveForOwner(key, thread.host.threadId, resolved, host, askedAt);
     else await host.setResolved(thread.host.threadId, resolved);
   }
 }

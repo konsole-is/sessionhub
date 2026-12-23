@@ -826,8 +826,8 @@ export class Daemon {
         await this.reviews.reply(key, target, body);
         return null;
       },
-      'git.resolve': async ({ key, threadId, resolved }) => {
-        await this.reviews.resolve(key, threadId, resolved);
+      'git.resolve': async ({ key, threadId, resolved, askedAt }) => {
+        await this.reviews.resolve(key, threadId, resolved, askedAt);
         return null;
       },
       'git.reviewFix': async ({ key, id, reopen }) => {
@@ -878,7 +878,8 @@ export class Daemon {
       'threads.create': (params) => this.threads.create(params),
       'threads.reply': ({ threadId, body, sessionId }) =>
         this.threads.reply(threadId, body, sessionId),
-      'threads.resolve': ({ threadId, resolved }) => this.threads.resolve(threadId, resolved),
+      'threads.resolve': ({ threadId, resolved, askedAt }) =>
+        this.threads.resolve(threadId, resolved, askedAt),
       'threads.postToHost': ({ messageId }) => this.threads.postToHost(messageId),
       // The name before the rename, for an app of the older release.
       'threads.postToGithub': ({ messageId }) => this.threads.postToHost(messageId),

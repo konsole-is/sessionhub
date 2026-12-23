@@ -757,9 +757,9 @@ export class ThreadService {
   }
 
   /** On a code host thread it resolves the thread on the host and marks every copy of it. */
-  async resolve(threadId: number, resolved: boolean): Promise<Thread> {
+  async resolve(threadId: number, resolved: boolean, askedAt?: number): Promise<Thread> {
     const thread = this.get(threadId);
-    if (thread.host) await this.reviews.setResolved(threadId, resolved, true);
+    if (thread.host) await this.reviews.setResolved(threadId, resolved, askedAt);
     this.markResolved(thread, resolved);
     return this.get(threadId);
   }
