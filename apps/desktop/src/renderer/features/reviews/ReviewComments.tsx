@@ -159,6 +159,8 @@ export function CommentContent({ comment }: { comment: ReviewComment }) {
   const update = useUpdateComment(view.sessionId);
   const root = useRef<HTMLDivElement>(null);
   const proposed = comment.state === 'proposed';
+  // An older daemon, which sends no overall comment, rejects only a suggestion.
+  const rejects = comment.origin === 'agent' && (proposed || view.overall !== undefined);
   const run = (action: CommentAction) => {
     void act.run(() => update(comment.id, action)).then((ok) => ok && focusBlock(root.current));
   };
@@ -189,9 +191,9 @@ export function CommentContent({ comment }: { comment: ReviewComment }) {
           size="sm"
           variant="ghost"
           aria-disabled={act.busy}
-          onClick={() => run(comment.origin === 'agent' ? 'reject' : 'delete')}
+          onClick={() => run(rejects ? 'reject' : 'delete')}
         >
-          {comment.origin === 'agent' ? 'Reject' : 'Delete'}
+          {rejects ? 'Reject' : 'Delete'}
         </Button>
       </div>
       <ErrorText error={act.error} />

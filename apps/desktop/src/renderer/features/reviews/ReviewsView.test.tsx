@@ -180,8 +180,11 @@ describe('ReviewsView submit', () => {
     expect(request.mock.calls.filter(([method]) => method === 'reviews.submit')).toHaveLength(1);
   });
 
-  it('keeps a text of the agent that arrived while the review went out', async () => {
-    const view = reviewView({ proposedReview: proposal('Two concerns.', 1) });
+  it('keeps a text of the agent and a rejection that arrived while the review went out', async () => {
+    const view = reviewView({
+      proposedReview: proposal('Two concerns.', 1),
+      comments: [suggestion()],
+    });
     let sent = false;
     const { user, client } = show(view, {
       'reviews.get': () => (sent ? new Promise<View>(() => {}) : view),
@@ -190,6 +193,7 @@ describe('ReviewsView submit', () => {
         client.setQueryData<View>(keys.review('s1'), {
           ...view,
           proposedReview: proposal('One more concern.', 2),
+          comments: [suggestion({ state: 'rejected' })],
         });
         return { submitted: 0 };
       },
@@ -199,6 +203,21 @@ describe('ReviewsView submit', () => {
     expect(await screen.findByText('One more concern.')).toBeVisible();
     expect(screen.getByText(/Ready to send: the overall comment/)).toBeVisible();
     expect(screen.queryByText('Two concerns.')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeVisible();
+  });
+
+  it('deletes an accepted suggestion on an older daemon, which cannot reject it', async () => {
+    const { overall: _none, ...older } = reviewView({
+      comments: [suggestion({ state: 'draft' }), suggestion({ id: 3 })],
+    });
+    const { user, request } = show(older, { 'reviews.updateComment': () => null });
+    expect(await screen.findAllByRole('button', { name: 'Reject' })).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
+    expect(request).toHaveBeenCalledWith('reviews.updateComment', {
+      sessionId: 's1',
+      id: 2,
+      action: 'delete',
+    });
   });
 
   it.each(['fails', 'finds a merge'])(
