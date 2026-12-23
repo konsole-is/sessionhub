@@ -1,5 +1,12 @@
 import { isReviewSession } from '../review-sessions/is-review-session.ts';
-import { ciBlock, ciMessages, type AutoFixItem, type Config } from '@sessionhub/protocol';
+import {
+  AUTO_FIX_MESSAGE_LIMIT,
+  ciBlock,
+  ciMessages,
+  splitBlocks,
+  type AutoFixItem,
+  type Config,
+} from '@sessionhub/protocol';
 import { slugOf, type PullRequestRef } from '../hosts/code-host.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
 import { overviewChanged, type Notifier } from '../notifier.ts';
@@ -63,6 +70,7 @@ export class CiSender {
   private again = false;
   private readonly ready = new Map<string, ReadyResult>();
   private readonly held = new Set<string>();
+  private readonly pending = new WeakSet<Promise<unknown>>();
   /** The merged and closed pull requests that their sessions were not told about yet. */
   private ended: EndedPullRequest[] = [];
   /** Those of `ended` whose message is on its way. */
@@ -314,7 +322,7 @@ export class CiSender {
     )
       return;
     const current = new Map(this.options.reviews.ciDue().map((entry) => [entry.key, entry]));
-    const sent = results.filter((entry) => {
+    const due = results.filter((entry) => {
       const still = current.get(entry.key);
       return (
         still?.sessionId === session.id &&
@@ -323,24 +331,35 @@ export class CiSender {
         JSON.stringify(still.result) === JSON.stringify(entry.result)
       );
     });
-    if (sent.length === 0) return;
-    // A turn that started during the downloads takes the results through its hooks.
-    if (this.viaHook(now)) {
-      for (const entry of sent) this.keepReady(entry, blocks.get(entry.key)!);
+    if (due.length === 0) return;
+    for (const entry of due) this.keepReady(entry, blocks.get(entry.key)!);
+    if (this.viaHook(now) || !sessions.takesMessage(session.id, CI_PURPOSE)) return;
+    // Review feedback ahead of us can start a turn and lead to another push.
+    const pending = sessions.pendingInput(session.id);
+    if (pending) {
+      if (!this.pending.has(pending)) {
+        this.pending.add(pending);
+        void pending.then(
+          () => this.schedule(),
+          () => this.schedule(),
+        );
+      }
       return;
     }
-    if (!sessions.takesMessage(session.id, CI_PURPOSE)) return;
-    const items: AutoFixItem[] = sent.map(({ key, ref }) => ({
+    const items: AutoFixItem[] = due.map(({ key, ref }) => ({
       label: labelOf(ref),
       blocks: [blocks.get(key)!],
     }));
+    const first = splitBlocks(items, AUTO_FIX_MESSAGE_LIMIT)[0]!;
+    const sent = due.slice(0, first.length);
     // Recorded before the typing, so that a crash in between sends nothing twice.
     for (const { key, record } of sent) store.setCiResultStatus(key, 'sent', record);
     for (const { key } of sent) this.ready.delete(key);
-    for (const text of ciMessages(items, withOpenQuestion(settings.ciInstructions, now)))
-      sessions.sendToAgent(session.id, text, {
-        label: { from: 'sessionhub', purpose: CI_PURPOSE },
-      });
+    const [text] = ciMessages(first, withOpenQuestion(settings.ciInstructions, now));
+    sessions.sendToAgent(session.id, text!, {
+      label: { from: 'sessionhub', purpose: CI_PURPOSE },
+    });
+    if (sent.length < due.length) this.schedule();
     this.noteSent(session.id, sent);
     overviewChanged(notifier, store, session.id);
   }

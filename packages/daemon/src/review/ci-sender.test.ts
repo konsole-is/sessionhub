@@ -419,6 +419,46 @@ describe('CiSender', () => {
     expect(deliver).toHaveBeenCalledTimes(2);
   });
 
+  it('rechecks the head before sending a pass behind review feedback', async () => {
+    const { sessions, sender, settle, typed, store } = await setup();
+    await settle({ 5: ciRead(passing) });
+    sessions.sendToAgent('A', 'Review feedback.', {
+      label: { from: 'sessionhub', purpose: 'test' },
+    });
+    await sender.run();
+    expect(store.ciResult(key(5))?.status).toBe('due');
+    await settle({ 5: ciRead(passing, 'aaaaaaa000') });
+    await sender.run();
+    await vi.waitFor(() => expect(typed()).toContain('aaaaaaa'), 3000);
+    expect(typed()).not.toContain('3f2a9c1');
+    expect(typed().match(/All 2 checks passed/g)).toHaveLength(1);
+  });
+
+  it('lets a new turn take a pass that was waiting behind review feedback', async () => {
+    const { sessions, sender, settle, typed, store } = await setup();
+    await settle({ 5: ciRead(passing) });
+    const feedback = sessions.deliverToAgent('A', 'Review feedback.', {
+      label: { from: 'sessionhub', purpose: 'test' },
+    });
+    await sender.run();
+    store.updateSession('A', { state: 'working' });
+    await sender.run();
+    expect(sender.take('A')).toContain('All 2 checks passed.');
+    await feedback;
+    await sender.run();
+    expect(typed()).not.toContain('CI results');
+  });
+
+  it('delivers each part of a large CI update once', async () => {
+    const { sender, settle, typed } = await setup([5, 6]);
+    const large = [run('lint', 'FAILURE', 'x'.repeat(8000))];
+    await settle({ 5: ciRead(large), 6: ciRead(passing, 'aaaaaaa000') });
+    await sender.run();
+    await vi.waitFor(() => expect(typed().match(/CI results:/g)).toHaveLength(2), 3000);
+    expect(typed().match(/sessionhub checks · acme\/widgets #5/g)).toHaveLength(1);
+    expect(typed().match(/sessionhub checks · acme\/widgets #6/g)).toHaveLength(1);
+  });
+
   it('keeps a failure while the owner writes a draft, and sends the result of that time', async () => {
     const { sessions, sender, settle, typed, activity } = await setup();
     sessions.ownerTypes('term-A', 'half a thought');

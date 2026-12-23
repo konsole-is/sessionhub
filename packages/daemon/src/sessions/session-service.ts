@@ -2079,6 +2079,12 @@ export class SessionService {
     if (this.waitsForDraft.delete(terminalId)) this.notifier.changed('sessions', sessionId);
   }
 
+  /** The current input queue of the agent, or undefined when a message can go first. */
+  pendingInput(sessionId: string): Promise<unknown> | undefined {
+    const id = this.agentTerminal(sessionId)?.id;
+    return id ? (this.messages.get(id) ?? this.typing.get(id)) : undefined;
+  }
+
   /**
    * True when a message does not have to wait for a draft of the owner. Otherwise the activity
    * log names `purpose` as what waits, and the sessions count as changed once the draft is gone.
