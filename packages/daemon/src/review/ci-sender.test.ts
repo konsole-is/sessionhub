@@ -368,6 +368,29 @@ describe('CiSender', () => {
     expect(typed()).toContain('acme/widgets #5 was merged.');
   });
 
+  it.each(['working', 'idle'] as const)(
+    'keeps a question asked while a merge waits in a %s session',
+    async (state) => {
+      const { store, sessions, sender, settle, typed, settings } = await setup([5], { state });
+      settings.reviews.sendWhen = 'now';
+      await settle({ 5: ciRead(passing) });
+      await settle({ 5: ciRead(passing, '3f2a9c1d0e', 'MERGED') });
+      sessions.sendToAgent('A', 'Review feedback.', {
+        label: { from: 'sessionhub', purpose: 'test' },
+      });
+      await sender.run();
+      store.updateSession('A', {
+        state: 'needs_you',
+        attention: 'Ship it?',
+        attentionKind: 'question',
+      });
+      await sender.run();
+      await vi.waitFor(() => expect(typed()).toContain('was merged.'), 3000);
+      expect(typed()).toContain('still waits for an answer: "Ship it?"');
+      expect(typed().match(/was merged/g)).toHaveLength(1);
+    },
+  );
+
   it('tells a waiting session about a merge once its process groups can be read again', async () => {
     const { store, terminals, sender, settle, typed } = await setup();
     await settle({ 5: ciRead(passing) });
@@ -459,6 +482,18 @@ describe('CiSender', () => {
     await vi.waitFor(() => expect(typed().match(/CI results:/g)).toHaveLength(2), 3000);
     expect(typed().match(/sessionhub checks · acme\/widgets #5/g)).toHaveLength(1);
     expect(typed().match(/sessionhub checks · acme\/widgets #6/g)).toHaveLength(1);
+  });
+
+  it('finishes a multiline message when a turn starts after typing begins', async () => {
+    const { store, sender, settle, typed } = await setup();
+    await settle({ 5: ciRead(passing) });
+    await sender.run();
+    expect(typed()).toContain('All 2 checks passed.');
+    store.updateSession('A', { state: 'working' });
+    expect(sender.take('A')).toBeNull();
+    await vi.waitFor(() => expect(typed()).toMatch(/\r$/), 3000);
+    expect(typed()).not.toContain('\x15');
+    expect(sender.take('A')).toBeNull();
   });
 
   it('records an inbox delivery once and leaves a rejected delivery due', async () => {

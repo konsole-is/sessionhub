@@ -195,7 +195,7 @@ export class CiSender {
 
   /** Tells the owning agent when its pull request merges or closes. */
   private async sendEnded(): Promise<void> {
-    const { store, sessions, notifier, config } = this.options;
+    const { store, sessions, notifier } = this.options;
     await sessions.refreshAgents();
     const deliveryOf = (sessionId: string) => {
       if (this.stopped) return 'drop';
@@ -204,7 +204,7 @@ export class CiSender {
       if (!expectsTurnHooks(sessions, session)) return 'drop';
       // The state of a held session is not final yet.
       if (this.held.has(sessionId)) return 'keep';
-      return ciDelivery(session, config().reviews.sendWhen);
+      return ciDelivery(session, 'idle');
     };
     for (const [sessionId, all] of Map.groupBy(
       this.ended.filter((entry) => !this.telling.has(entry)),
@@ -215,11 +215,15 @@ export class CiSender {
       if (delivery !== 'send' || !sessions.takesMessage(sessionId, ENDED_PURPOSE)) continue;
       const lines = all.map(({ ref, state }) => `[sessionhub] ${labelOf(ref)} was ${state}.`);
       const next = 'If you waited for this, go on with the work. It needs no answer.';
-      const text = withOpenQuestion([...lines, next].join('\n'), store.getSession(sessionId)!);
+      const message = () =>
+        withOpenQuestion([...lines, next].join('\n'), store.getSession(sessionId)!);
+      const text = message();
       // The message can wait behind other typed text, during which a turn can start or a prompt
       // can open. One that does not reach the agent stays due.
       const ready = () =>
-        all.every((entry) => this.ended.includes(entry)) && deliveryOf(sessionId) === 'send';
+        all.every((entry) => this.ended.includes(entry)) &&
+        deliveryOf(sessionId) === 'send' &&
+        message() === text;
       for (const entry of all) this.telling.add(entry);
       sessions
         .deliverToAgent(sessionId, text, {
@@ -228,7 +232,11 @@ export class CiSender {
         })
         .then((sent) => {
           for (const entry of all) this.telling.delete(entry);
-          if (!sent || this.stopped) return;
+          if (this.stopped) return;
+          if (!sent) {
+            if (!ready()) this.schedule();
+            return;
+          }
           this.ended = this.ended.filter((entry) => !all.includes(entry));
           for (const { ref, state } of all)
             store.addActivity(sessionId, `Told the agent: #${ref.number} was ${state}`);
@@ -360,7 +368,6 @@ export class CiSender {
       );
     };
     this.queued.add(session.id);
-    let submitted = false;
     void sessions
       .deliverToAgent(session.id, text!, {
         label: { from: 'sessionhub', purpose: CI_PURPOSE },
@@ -369,18 +376,12 @@ export class CiSender {
           for (const entry of batch) this.sending.add(entry.key);
           return true;
         },
-        canSubmit: () => {
-          if (!currentBatch()) return false;
-          this.markSent(session.id, batch);
-          submitted = true;
-          return true;
-        },
       })
       .then((delivered) => {
         for (const entry of batch) this.sending.delete(entry.key);
         this.queued.delete(session.id);
         if (this.stopped) return;
-        if (delivered && !submitted) this.markSent(session.id, this.stillDue(batch));
+        if (delivered) this.markSent(session.id, this.stillDue(batch));
         if (delivered || !currentBatch()) this.schedule();
       })
       .catch((error: Error) => {
