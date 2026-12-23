@@ -7,7 +7,7 @@ import {
   type Thread,
 } from '@sessionhub/protocol';
 import { AutoFixNote, SessionChat, askedThread, chatAttention } from './SessionChat.tsx';
-import { request } from '../../api/bridge.ts';
+import { bridge, request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { Composer } from '../../components/chat/Composer.tsx';
@@ -352,6 +352,7 @@ function Row({
   const path = thread?.path ?? '';
   const review = entry.kind === 'review' ? entry.review : null;
   const first = review ?? messages[0];
+  const url = first?.url;
   const body = review?.body ?? (messages[0] ? commentBody(messages[0]) : '');
   const preview = previewText(body) || entryHeading(entry);
   const waiting = !!entry.waitingId;
@@ -440,8 +441,14 @@ function Row({
         </button>
         {expanded &&
           !reopen &&
-          (auto || thread || (waiting && !entry.discussion && !entry.question)) && (
+          (url || auto || thread || (waiting && !entry.discussion && !entry.question)) && (
             <div className={styles.decisions}>
+              {url && (
+                <Button size="sm" variant="ghost" onClick={() => void bridge().openUrl(url)}>
+                  <Icon name="external" size={13} />
+                  Open on {item.hostName}
+                </Button>
+              )}
               {auto && (
                 <>
                   <Button

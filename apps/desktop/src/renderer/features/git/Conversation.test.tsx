@@ -91,6 +91,34 @@ describe('conversation', () => {
 });
 
 describe('Conversation', () => {
+  it.each([
+    ['erin commented', '#issuecomment-12'],
+    ['carol requested changes', '#pullrequestreview-34'],
+    ['src/export.ts lines 10-12', '#discussion_r56'],
+  ])('opens the GitHub discussion for "%s" in the browser', async (heading, anchor) => {
+    const data = structuredClone(item());
+    const pr = data.pullRequest!;
+    pr.comments[0]!.url = data.url + '#issuecomment-12';
+    pr.reviews[0]!.url = data.url + '#pullrequestreview-34';
+    pr.threads[0]!.comments[0]!.url = data.url + '#discussion_r56';
+    pr.threads[0]!.comments[1]!.url = data.url + '#discussion_r78';
+    const { bridge } = show(data);
+    await openConversation();
+    const box = entry(heading);
+    await openChat(box);
+    await userEvent.setup().click(within(box).getByRole('button', { name: 'Open on GitHub' }));
+    expect(bridge.openUrl).toHaveBeenCalledWith(data.url + anchor);
+  });
+
+  it('omits the browser button when a cached thread has no link', async () => {
+    show(item());
+    await openConversation();
+    const box = entry('src/export.ts lines 10-12');
+    await openChat(box);
+    expect(within(box).queryByRole('button', { name: 'Open on GitHub' })).toBeNull();
+    expect(within(box).getByRole('button', { name: 'Resolve on GitHub' })).toBeVisible();
+  });
+
   it('uses the first visible line after hidden review markers as the title', async () => {
     const body =
       '  <!-- ccr-overview-v2 -->\r\n<!-- extra\nmetadata -->\n\n## Queue safety\nDetails.';

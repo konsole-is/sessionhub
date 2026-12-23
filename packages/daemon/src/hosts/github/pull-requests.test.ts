@@ -172,6 +172,19 @@ describe('toSnapshot detail', () => {
   const detail = () =>
     toSnapshot(prNode() as PullRequestNode, 1, { owner: 'acme', repo: 'widgets' }).detail;
 
+  it('keeps the GitHub links to comments, reviews and code discussions', () => {
+    const node = prNode() as PullRequestNode;
+    const pr = 'https://github.com/acme/widgets/pull/5';
+    node.comments!.nodes[0]!.url = pr + '#issuecomment-12';
+    node.reviews!.nodes[1]!.url = pr + '#pullrequestreview-34';
+    node.reviewThreads.nodes[0]!.comments.nodes[0]!.url = pr + '#discussion_r56';
+
+    const { comments, reviews, threads } = toSnapshot(node, 1).detail;
+    expect(comments[0]?.url).toBe(pr + '#issuecomment-12');
+    expect(reviews[0]?.url).toBe(pr + '#pullrequestreview-34');
+    expect(threads[0]?.comments[0]?.url).toBe(pr + '#discussion_r56');
+  });
+
   it('reads the author, the description, the branches and the time of the last change', () => {
     expect(detail()).toMatchObject({
       state: 'open',

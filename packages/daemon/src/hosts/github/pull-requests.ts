@@ -95,7 +95,7 @@ const fields = `
     oid messageHeadline committedDate author { name user { login } }
   } } }
   ${conversationFields}
-  reviews(last: 100) { nodes { id state body submittedAt createdAt commit { oid } viewerDidAuthor ${userFields} } }
+  reviews(last: 100) { nodes { id url state body submittedAt createdAt commit { oid } viewerDidAuthor ${userFields} } }
   closingIssuesReferences(first: 25) { nodes { ${linkFields} } }
   reviewThreads(first: 100) { ${page} nodes { ${threadFields} } }
 `;
@@ -206,6 +206,7 @@ export interface PullRequestNode {
   reviews?: {
     nodes: Array<{
       id: string;
+      url?: string;
       state: string;
       body: string;
       submittedAt: string | null;
@@ -451,6 +452,7 @@ export function toSnapshot(
         .filter((review) => review.body.trim() !== '')
         .map((review) => ({
           id: review.id,
+          url: review.url,
           author: toUser(review.author),
           state: reviewStates[review.state] ?? 'commented',
           body: review.body,
