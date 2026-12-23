@@ -34,3 +34,9 @@
   border-color: rgba(255, 155, 155, 0.28);
   background: var(--danger-tint);
 }
+
+.private {
+  color: var(--private);
+  border-color: var(--private-line);
+  background: var(--private-tint);
+}

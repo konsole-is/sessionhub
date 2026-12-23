@@ -149,14 +149,14 @@ describe('SessionView', () => {
         within(screen.getByRole('tablist', { name: 'Session views' }))
           .getAllByRole('tab')
           .map((tab) => tab.textContent),
-      ).toEqual(['Terminal', 'Overview', 'Review']);
+      ).toEqual(['Terminal', 'Overview', 'Changes']);
     });
 
     it('opens the review view on a click on Review', async () => {
       reviewBridge();
       const onTab = vi.fn();
       const { rerender } = renderWithQueries(view('terminal', onTab, reviewSession));
-      await userEvent.setup().click(screen.getByRole('tab', { name: 'Review' }));
+      await userEvent.setup().click(screen.getByRole('tab', { name: 'Changes' }));
       expect(onTab).toHaveBeenLastCalledWith('review');
       rerender(view('review', onTab, reviewSession));
       expect(await screen.findByRole('region', { name: 'Review' })).toBeInTheDocument();
@@ -194,7 +194,7 @@ describe('SessionView', () => {
     it('shows the review view for the Changes and Git tabs, as their shortcuts ask', async () => {
       reviewBridge();
       renderWithQueries(view('changes', vi.fn(), reviewSession));
-      expect(screen.getByRole('tab', { name: 'Review' })).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByRole('tab', { name: 'Changes' })).toHaveAttribute('aria-selected', 'true');
       expect(await screen.findByRole('region', { name: 'Review' })).toBeInTheDocument();
     });
   });

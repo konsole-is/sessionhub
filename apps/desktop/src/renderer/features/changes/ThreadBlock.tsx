@@ -121,6 +121,7 @@ export function ThreadBlock({
       aria-label={`${kind} · ${range}`}
       className={`${styles.thread} ${focused ? styles.focused : ''}`}
       data-collapsed={collapsed}
+      data-comment-kind={look?.kind}
       data-part
       data-part-self
       tabIndex={-1}

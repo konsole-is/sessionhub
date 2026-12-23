@@ -556,6 +556,26 @@ section > .navBranch {
   background: var(--diff-selected);
 }
 
+[data-comment-kind] {
+  --kind: var(--text-dim);
+}
+
+[data-comment-kind='suggestion'] {
+  --kind: var(--attention);
+}
+
+[data-comment-kind='review'] {
+  --kind: var(--accent);
+}
+
+[data-comment-kind='private'] {
+  --kind: var(--private);
+}
+
+.line[data-comment-kind] > :first-child {
+  box-shadow: inset 3px 0 0 var(--kind);
+}
+
 .coverageKey {
   padding-left: 6px;
   font-size: var(--text-xs);
@@ -618,6 +638,10 @@ section > .navBranch {
   border-bottom: 1px solid var(--border-strong);
   background: var(--surface);
   box-shadow: inset 2px 0 var(--tone);
+}
+
+.thread[data-comment-kind]:not(.focused) {
+  --tone: var(--kind);
 }
 
 .focused {

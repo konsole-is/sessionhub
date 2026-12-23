@@ -288,18 +288,85 @@ describe('ReviewView files', () => {
     expect(request).not.toHaveBeenCalledWith('files.read', expect.anything());
   });
 
-  it('shows how many proposals wait in a file of the file list', async () => {
+  it('counts suggestions, comments of the owner and open conversations apart', async () => {
     bridge(
       reviewView({
         comments: [
           reviewComment({ id: 1, state: 'proposed', origin: 'agent' }),
           reviewComment({ id: 2, state: 'proposed', origin: 'agent', toLine: 5 }),
           reviewComment({ id: 3 }),
+          reviewComment({ id: 4, replyTo: 'PRRT_1' }),
+          reviewComment({ id: 5, toLine: 6 }),
+        ],
+        threads: [thread({ id: 1 }), thread({ id: 2, resolved: true })],
+      }),
+    );
+    show();
+    const nav = await screen.findByRole('navigation', { name: 'Changed files' });
+    expect(within(nav).getByTitle('2 suggestions to decide')).toHaveTextContent('2');
+    expect(within(nav).getByTitle('3 comments in your review')).toHaveTextContent('3');
+    expect(within(nav).getByTitle('1 open conversation with the agent')).toHaveTextContent('1');
+  });
+
+  it('keeps the width of the file list for the next time', async () => {
+    bridge(reviewView());
+    const { unmount } = show();
+    const user = userEvent.setup();
+    const handle = await screen.findByRole('separator', { name: 'File list width' });
+    const before = Number(handle.getAttribute('aria-valuenow'));
+    handle.focus();
+    await user.keyboard('{ArrowRight}');
+    expect(handle).toHaveAttribute('aria-valuenow', String(before + 16));
+    unmount();
+    show();
+    expect(await screen.findByRole('separator', { name: 'File list width' })).toHaveAttribute(
+      'aria-valuenow',
+      String(before + 16),
+    );
+  });
+
+  it('marks every line of a comment with its kind, a suggestion before the rest', async () => {
+    bridge(
+      reviewView({
+        comments: [
+          reviewComment({ id: 1, fromLine: 5, toLine: 6 }),
+          reviewComment({ id: 2, toLine: 6, state: 'proposed', origin: 'agent' }),
+          reviewComment({ id: 3, toLine: 20, outdated: true }),
+        ],
+        hostThreads: [
+          hostThread({ line: 21 }),
+          hostThread({ id: 'PRRT_2', line: 4, resolved: true }),
         ],
       }),
     );
     show();
-    expect(await screen.findByText('2 proposed')).toBeInTheDocument();
+    const kind = (line: number) =>
+      screen
+        .getByRole('button', { name: `Select line ${line}` })
+        .closest('tr')!
+        .getAttribute('data-comment-kind');
+    await screen.findByRole('button', { name: 'Select line 5' });
+    expect([4, 5, 6, 20, 21].map(kind)).toEqual([null, 'review', 'suggestion', null, 'host']);
+  });
+
+  it('folds a resolved thread on GitHub to one line that opens', async () => {
+    bridge(
+      reviewView({
+        hostThreads: [hostThread({ resolved: true })],
+      }),
+    );
+    show();
+    const thread = await screen.findByRole('group', { name: 'Thread on GitHub' });
+    expect(within(thread).queryByRole('button', { name: 'Reply' })).not.toBeInTheDocument();
+    const line = within(thread).getByRole('button', { name: /lee.*Why twenty retries.*1 comment/ });
+    await userEvent.setup().click(line);
+    expect(within(thread).getByRole('button', { name: 'Reply' })).toBeVisible();
+  });
+
+  it('shows the text of a comment as Markdown', async () => {
+    bridge(reviewView({ comments: [reviewComment({ body: 'Use `maxRetries` here.' })] }));
+    show();
+    expect(await screen.findByText('maxRetries', { selector: 'code' })).toBeVisible();
   });
 
   it('filters the file list to the files that changed since the owner’s review', async () => {

@@ -14,13 +14,15 @@ import { FileSourceContext, keys, reviewFileSource, useReview } from '../../api/
 import { useAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
 import { Button } from '../../components/Button.tsx';
+import { Icon } from '../../components/Icon.tsx';
+import { useStoredWidth, WidthResizer, type WidthBounds } from '../../components/WidthResizer.tsx';
 import { Composer } from '../../components/chat/Composer.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import type { LineRange } from '../changes/CodeView.tsx';
 import { FileNav, type FileRef } from '../changes/FileNav.tsx';
 import { findFocusedThread, type ThreadFocus } from '../changes/focus.ts';
 import { FileView, TestFileView, type ViewMode } from '../changes/FileView.tsx';
-import { basename } from '../../components/format.ts';
+import { basename, plural } from '../../components/format.ts';
 import { useParts } from '../../keys/useParts.ts';
 import { rangeLabel, ThreadBlock } from '../changes/ThreadBlock.tsx';
 import {
@@ -29,6 +31,7 @@ import {
   noThreads,
   ThreadLookContext,
   ViewerContext,
+  type CommentKind,
   type CreateThread,
   type SetReviewed,
   type ThreadLook,
@@ -66,6 +69,64 @@ function inOneHunk(view: View, path: string, range: LineRange): boolean {
       (hunk) => hunk.newStart <= range.from && range.to < hunk.newStart + hunk.newLines,
     )
   );
+}
+
+const FILE_LIST_WIDTH: WidthBounds = { min: 200, max: 640, default: 300 };
+const FILE_LIST_WIDTH_KEY = 'sessionhub.reviewFileListWidth';
+
+const conversations = {
+  tone: 'private' as const,
+  title: (count: number) => `${plural(count, 'open conversation')} with the agent`,
+};
+
+/** What waits in a file: the suggestions to decide, and the comments that Submit sends. */
+function FileCounts({ suggestions, review }: { suggestions: number; review: number }) {
+  return (
+    <>
+      {suggestions > 0 && (
+        <Badge tone="attention" title={`${plural(suggestions, 'suggestion')} to decide`}>
+          <Icon name="list" size={12} />
+          {suggestions}
+        </Badge>
+      )}
+      {review > 0 && (
+        <Badge tone="accent" title={`${plural(review, 'comment')} in your review`}>
+          <Icon name="pullRequest" size={12} />
+          {review}
+        </Badge>
+      )}
+    </>
+  );
+}
+
+/**
+ * The kind of the comment on each line, by file. On a line with several comments, the one that
+ * waits for the owner comes first: a suggestion, then the review, a conversation, and GitHub.
+ */
+function marksByFile(view: View, hidden: ReadonlySet<number>) {
+  const files = new Map<string, Map<number, CommentKind>>();
+  const mark = (path: string, from: number | null, to: number | null, kind: CommentKind) => {
+    if (to === null) return;
+    const lines = files.get(path) ?? new Map<number, CommentKind>();
+    for (let line = from ?? to; line <= to; line++) lines.set(line, kind);
+    files.set(path, lines);
+  };
+  for (const thread of view.hostThreads)
+    if (!thread.resolved) mark(thread.path, thread.startLine, thread.line, 'host');
+  for (const thread of view.threads)
+    if (!thread.resolved && !thread.outdated)
+      mark(thread.path, thread.fromLine, thread.toLine, 'private');
+  const comments = lineComments(view, hidden).filter((comment) => !comment.outdated);
+  for (const state of ['draft', 'proposed'] as const)
+    for (const comment of comments)
+      if (comment.state === state)
+        mark(
+          comment.path,
+          comment.fromLine,
+          comment.toLine,
+          state === 'draft' ? 'review' : 'suggestion',
+        );
+  return files;
 }
 
 const outdatedMessage = 'New commits arrived on the pull request. Pick the lines again.';
@@ -255,6 +316,7 @@ export function ReviewView({
 }) {
   const { data: view, error, isStale, isFetching } = useReview(sessionId, visible);
   const queryClient = useQueryClient();
+  const [fileListWidth, setFileListWidth] = useStoredWidth(FILE_LIST_WIDTH_KEY, FILE_LIST_WIDTH);
   const [selected, setSelected] = useState<string | null>(null);
   // A linked test that the pull request does not change, open in full over its code file.
   const [testPath, setTestPath] = useState<string | null>(null);
@@ -342,13 +404,22 @@ export function ReviewView({
     return { comments, hosts };
   }, [view, hidden]);
 
-  const proposals = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const comment of view ? lineComments(view, hidden) : [])
-      if (comment.state === 'proposed')
-        counts.set(comment.path, (counts.get(comment.path) ?? 0) + 1);
-    return counts;
+  const counts = useMemo(() => {
+    const files = new Map<string, { suggestions: number; review: number }>();
+    for (const comment of view?.comments ?? []) {
+      if (hidden.has(comment.id)) continue;
+      if (comment.state !== 'proposed' && comment.state !== 'draft') continue;
+      const count = files.get(comment.path) ?? { suggestions: 0, review: 0 };
+      if (comment.state === 'proposed') count.suggestions += 1;
+      else count.review += 1;
+      files.set(comment.path, count);
+    }
+    return files;
   }, [view, hidden]);
+  const lineMarks = useMemo(
+    () => (view ? marksByFile(view, hidden) : new Map<string, Map<number, CommentKind>>()),
+    [view, hidden],
+  );
 
   const state: ReviewState | null = useMemo(
     () =>
@@ -369,6 +440,7 @@ export function ReviewView({
       view
         ? {
             label: 'Private to you',
+            kind: 'private',
             footer: (thread) => (
               <TurnIntoComment view={view} thread={thread} onDraft={setEditing} />
             ),
@@ -464,6 +536,7 @@ export function ReviewView({
   // The filter, a new grouping or a new head can move the open file away from the open test.
   const testLink = located?.file.tests.find((test) => test.testPath === testPath) ?? null;
   if (testPath !== null && !testLink) setTestPath(null);
+  const marks = located ? lineMarks.get(located.file.path) : undefined;
   const threadsOf = (filePath: string) => {
     const list = view.threads.filter((thread) => thread.path === filePath && !isAboutAll(thread));
     return list.length > 0 ? list : noThreads;
@@ -500,7 +573,11 @@ export function ReviewView({
               <SetReviewedContext value={setReviewed}>
                 <div className={styles.review}>
                   <ReviewHeader view={view} />
-                  <div ref={body} className={styles.body}>
+                  <div
+                    ref={body}
+                    className={styles.body}
+                    style={{ gridTemplateColumns: `${fileListWidth}px auto minmax(0, 1fr)` }}
+                  >
                     <div className={styles.side} data-part-column>
                       {changed !== null && (
                         <Button
@@ -530,11 +607,18 @@ export function ReviewView({
                           setFocusedThread(null);
                         }}
                         fileBadge={(file) => {
-                          const count = proposals.get(file.path);
-                          return count ? <Badge tone="attention">{count} proposed</Badge> : null;
+                          const count = counts.get(file.path);
+                          return count ? <FileCounts {...count} /> : null;
                         }}
+                        threadBadge={conversations}
                       />
                     </div>
+                    <WidthResizer
+                      label="File list width"
+                      width={fileListWidth}
+                      bounds={FILE_LIST_WIDTH}
+                      onWidth={setFileListWidth}
+                    />
                     <div
                       ref={mainScroller}
                       className={changesStyles.main}
@@ -594,6 +678,7 @@ export function ReviewView({
                             scrollTarget && 'line' in scrollTarget ? scrollTarget.line : undefined
                           }
                           renderLineExtras={renderLineExtras}
+                          {...(marks ? { lineMarks: marks } : {})}
                           renderLineForm={(filePath, range, close) => (
                             <LineForm view={view} path={filePath} range={range} close={close} />
                           )}
