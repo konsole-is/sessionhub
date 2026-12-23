@@ -4692,7 +4692,7 @@ describe('App: starting a session', () => {
           : session({ review: { ...review, number: 7, title: 'Another change' } });
       const bridge = setupReview(() => pending.promise, true, [current]);
       const user = userEvent.setup();
-      await user.click(await screen.findByRole('tab', { name: 'Review' }));
+      await user.click(await screen.findByRole('tab', { name: 'Changes' }));
       await user.type(await screen.findByRole('textbox', { name: 'Review text' }), 'My draft');
       expect(screen.getByRole('textbox', { name: 'Review text' })).toHaveValue('My draft');
       await chooseReview(bridge);
@@ -4701,7 +4701,7 @@ describe('App: starting a session', () => {
         await act(async () => pending.resolve(reviewed));
         await screen.findByText('Session ready');
         await screen.findByRole('tab', { name: 'Overview', selected: true }, { timeout: 2500 });
-        await user.click(screen.getByRole('tab', { name: 'Review' }));
+        await user.click(screen.getByRole('tab', { name: 'Changes' }));
       } else {
         await act(async () => pending.reject(new Error('Could not fetch #9')));
         await user.click(
@@ -4785,7 +4785,7 @@ describe('App: starting a session', () => {
     await screen.findByText('Session ready');
     await user.click(screen.getByRole('button', { name: /Add retries/ }));
     press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
-    expect(await screen.findByRole('tab', { name: 'Review' })).toBeVisible();
+    expect(await screen.findByRole('tab', { name: 'Changes' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Minimize session panel' })).toBeVisible();
   });
 
@@ -4803,7 +4803,7 @@ describe('App: starting a session', () => {
     );
     await act(async () => pending.resolve(reviewed));
     expect(await screen.findByText('Session ready')).toBeVisible();
-    expect(await screen.findByRole('tab', { name: 'Review' }, { timeout: 2500 })).toBeVisible();
+    expect(await screen.findByRole('tab', { name: 'Changes' }, { timeout: 2500 })).toBeVisible();
     expect(screen.getByRole('tab', { name: 'Overview', selected: true })).toBeVisible();
     const summary = await screen.findByRole('region', { name: 'Summary' });
     await waitFor(() => expect(summary.closest('[data-main-scroller]')).toHaveFocus());
@@ -4856,7 +4856,7 @@ describe('App: starting a session', () => {
     const { user, request } = await pickReview(start, false);
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not fetch #9');
     await user.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(await screen.findByRole('tab', { name: 'Review' }, { timeout: 700 })).toBeVisible();
+    expect(await screen.findByRole('tab', { name: 'Changes' }, { timeout: 700 })).toBeVisible();
     expect(screen.getByRole('tab', { name: 'Overview', selected: true })).toBeVisible();
     expect(callsOf(request, 'reviews.start')).toEqual([
       ['reviews.start', { repo: '/work/api', number: 9 }],
@@ -5858,7 +5858,7 @@ describe('App Back', () => {
       },
     );
     const user = userEvent.setup();
-    await user.click(await screen.findByRole('tab', { name: 'Review' }));
+    await user.click(await screen.findByRole('tab', { name: 'Changes' }));
     await user.click(await screen.findByRole('button', { name: /second.go/ }));
     await user.click(screen.getByRole('button', { name: /Other session/ }));
     press(back);
@@ -6160,11 +6160,11 @@ describe('Back from a phase or review', () => {
       await user.click(await screen.findByRole('tab', { name: 'Git' }));
       const list = within(screen.getByRole('navigation', { name: 'Sessions' }));
       await user.click(list.getByRole('button', { name: /Renew/ }));
-      await screen.findByRole('tab', { name: 'Review', selected: true });
+      await screen.findByRole('tab', { name: 'Changes', selected: true });
       if (requested === 'Changes') press({ code: 'Digit3', key: '3', ctrlKey: true });
       await user.click(screen.getByRole('tab', { name: 'Overview' }));
       press(back);
-      expect(screen.getByRole('tab', { name: 'Review', selected: true })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: 'Changes', selected: true })).toBeInTheDocument();
       await user.click(list.getByRole('button', { name: /Add retries/ }));
       expect(screen.getByRole('tab', { name: requested, selected: true })).toBeInTheDocument();
     },

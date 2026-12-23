@@ -22,7 +22,7 @@ interface OverviewProps {
   onShowSession: (sessionId: string) => void;
   onShowArtifact?: (id: number) => void;
   onOpenGit?: OpenGit;
-  /** Opens a file in the Changes tab, or in the Review tab of a review session, at a line. */
+  /** Opens a file in the Changes tab at a line. */
   onOpenFile?: (path: string, line?: number) => void;
 }
 

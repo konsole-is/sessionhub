@@ -556,6 +556,36 @@ section > .navBranch {
   background: var(--diff-selected);
 }
 
+[data-comment-kind] {
+  --kind: var(--text-dim);
+}
+
+[data-comment-kind='suggestion'] {
+  --kind: var(--attention);
+}
+
+[data-comment-kind='review'] {
+  --kind: var(--accent);
+}
+
+[data-comment-kind='private'] {
+  --kind: var(--private);
+}
+
+.line[data-comment-kind] > :nth-child(2),
+.line[data-comment-kind] > :nth-child(3) {
+  background: color-mix(in srgb, var(--kind) 12%, transparent);
+}
+
+.line[data-comment-kind] > :nth-child(2) {
+  color: var(--kind);
+}
+
+/* The rail meets the block of the comment, which starts at the code column. */
+.line[data-comment-kind] > :nth-child(3) {
+  box-shadow: inset -3px 0 var(--kind);
+}
+
 .coverageKey {
   padding-left: 6px;
   font-size: var(--text-xs);
@@ -623,6 +653,14 @@ section > .navBranch {
 .focused {
   --tone: var(--attention);
   border-color: var(--attention-line);
+}
+
+.thread[data-comment-kind] {
+  --tone: var(--kind);
+}
+
+.focused[data-comment-kind] {
+  border-color: var(--kind);
 }
 
 .threadHeader,

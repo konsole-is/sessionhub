@@ -18,7 +18,7 @@ import type { Row } from './rows.ts';
 import { useTokens } from './highlight.ts';
 import { BLOCK, useCodeWindow } from './useCodeWindow.ts';
 import { ThreadBlock } from './ThreadBlock.tsx';
-import { noThreads } from './threads.ts';
+import { noThreads, type CommentKind } from './threads.ts';
 import styles from './Changes.module.css';
 
 export interface LineRange {
@@ -48,6 +48,8 @@ interface CodeViewProps {
    * any, so that the line keeps its render.
    */
   lineExtras?: (line: number) => ReactNode;
+  /** The kind of comment that each commented line of the new file has, for its bar. */
+  marks?: ReadonlyMap<number, CommentKind>;
 }
 
 const noNotes: LineNote[] = [];
@@ -89,6 +91,7 @@ interface CodeLineProps {
   tokens: ThemedToken[] | undefined;
   selected: boolean;
   uncovered: boolean;
+  mark: CommentKind | undefined;
   note: string | undefined;
   threads: Thread[];
   focusedThread: number | null;
@@ -120,6 +123,7 @@ const CodeLine = memo(function CodeLine({
   tokens,
   selected,
   uncovered,
+  mark,
   note,
   threads,
   focusedThread,
@@ -141,6 +145,7 @@ const CodeLine = memo(function CodeLine({
           data-row={index}
           className={classes}
           data-line={line ?? undefined}
+          data-comment-kind={mark}
           onPointerEnter={line !== null ? () => onEnterLine(line) : undefined}
         >
           <td className={styles.number}>{oldNo ?? ''}</td>
@@ -265,6 +270,7 @@ export function CodeView({
   composer,
   focusedThread,
   lineExtras,
+  marks,
 }: CodeViewProps) {
   const threadsAt = useMemo(() => {
     const byLine = new Map<number, Thread[]>();
@@ -562,6 +568,7 @@ export function CodeView({
               uncovered={
                 line !== null && !!uncovered && row.type === 'add' && inRanges(line, uncovered)
               }
+              mark={line !== null ? marks?.get(line) : undefined}
               note={row.newNo !== null ? notesAt.get(row.newNo) : undefined}
               threads={lineThreads}
               focusedThread={lineThreads.length > 0 ? focusedThread : null}

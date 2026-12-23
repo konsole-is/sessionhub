@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { Message } from '@sessionhub/protocol';
 import { useAction } from '../../api/useAction.ts';
 import { ErrorText } from '../ErrorText.tsx';
@@ -18,6 +18,8 @@ interface MessageListProps {
   canPost?: (message: Message) => boolean;
   /** The id of the message that asks the owner a question that still waits. */
   waitingId?: number;
+  /** How the text of a message shows. Without it, the text shows as it was written. */
+  renderBody?: (body: string) => ReactNode;
 }
 
 function PostButton({
@@ -63,6 +65,7 @@ export function MessageList({
   hostName = 'the code host',
   canPost = (message) => message.author !== 'host',
   waitingId,
+  renderBody,
 }: MessageListProps) {
   return (
     <ol className={styles.messages}>
@@ -81,7 +84,11 @@ export function MessageList({
             )}
             {message.author !== 'host' && message.postedToHost && <span>posted to {hostName}</span>}
           </div>
-          <div className={styles.body}>{message.body}</div>
+          {renderBody ? (
+            renderBody(message.body)
+          ) : (
+            <div className={styles.body}>{message.body}</div>
+          )}
           {onPostToHost && canPost(message) && !message.postedToHost && (
             <PostButton
               message={message}

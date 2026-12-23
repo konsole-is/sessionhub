@@ -142,21 +142,21 @@ describe('SessionView', () => {
         'reviews.readFile': () => ({ content: fileContent }),
       });
 
-    it('shows a Review tab in place of Changes, and no Git tab', () => {
+    it('shows the Changes tab and no Git tab', () => {
       reviewBridge();
       renderWithQueries(view('terminal', vi.fn(), reviewSession));
       expect(
         within(screen.getByRole('tablist', { name: 'Session views' }))
           .getAllByRole('tab')
           .map((tab) => tab.textContent),
-      ).toEqual(['Terminal', 'Overview', 'Review']);
+      ).toEqual(['Terminal', 'Overview', 'Changes']);
     });
 
-    it('opens the review view on a click on Review', async () => {
+    it('opens the review view on a click on Changes', async () => {
       reviewBridge();
       const onTab = vi.fn();
       const { rerender } = renderWithQueries(view('terminal', onTab, reviewSession));
-      await userEvent.setup().click(screen.getByRole('tab', { name: 'Review' }));
+      await userEvent.setup().click(screen.getByRole('tab', { name: 'Changes' }));
       expect(onTab).toHaveBeenLastCalledWith('review');
       rerender(view('review', onTab, reviewSession));
       expect(await screen.findByRole('region', { name: 'Review' })).toBeInTheDocument();
@@ -194,7 +194,7 @@ describe('SessionView', () => {
     it('shows the review view for the Changes and Git tabs, as their shortcuts ask', async () => {
       reviewBridge();
       renderWithQueries(view('changes', vi.fn(), reviewSession));
-      expect(screen.getByRole('tab', { name: 'Review' })).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByRole('tab', { name: 'Changes' })).toHaveAttribute('aria-selected', 'true');
       expect(await screen.findByRole('region', { name: 'Review' })).toBeInTheDocument();
     });
   });

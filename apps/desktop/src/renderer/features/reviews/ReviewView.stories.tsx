@@ -54,7 +54,7 @@ const full: View = reviewView({
     ],
   }),
   threads: [question],
-  hostThreads: [hostThread()],
+  hostThreads: [hostThread(), hostThread({ id: 'PRRT_2', line: 6, resolved: true })],
   comments: [
     reviewComment({ id: 1, toLine: 20, body: 'Name the constant: maxRetries.' }),
     reviewComment({
