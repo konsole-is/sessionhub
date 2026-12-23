@@ -60,7 +60,6 @@ import { launchEditor } from './sessions/editor.ts';
 import { publicSession, SessionService } from './sessions/session-service.ts';
 import { Alerts } from './review/alerts.ts';
 import { AutoFix, takesAutoFix } from './review/auto-fix.ts';
-import { endedWithWait } from './review/takes-input.ts';
 import { CiSender } from './review/ci-sender.ts';
 import { ThreadService } from './sessions/thread-service.ts';
 import { hookEventSchema } from './hook-event.ts';
@@ -588,7 +587,7 @@ export class Daemon {
       const note =
         event.event === 'PostToolUse'
           ? joinNotes(
-              this.ciSender.take(session.id, 'tool', false),
+              this.ciSender.take(session.id),
               // A late hook of an agent that stopped must not take a note that it never reads.
               this.sessions.agentRunning(session.id)
                 ? this.projects.takeNote(session.id, Date.now())
@@ -646,11 +645,7 @@ export class Daemon {
       )
         return null;
       // Taking a result marks it sent, so a stale Stop must leave it for the next turn.
-      const ci = this.ciSender.take(
-        session.id,
-        'stop',
-        endedWithWait(this.store.getSession(session.id)),
-      );
+      const ci = this.ciSender.take(session.id);
       if (!reminder && !warning && !ci) {
         this.projects.discussionEnded(session.id);
         this.checkoutWatch.turnEnded(session.id);

@@ -692,8 +692,8 @@ describe('daemon over its socket', () => {
   });
 
   describe('CI results in hook answers', () => {
-    /** A review starts a turn while one check has failed and the other still runs. */
-    const reviewDuringCi = async () => {
+    /** A review starts a turn while one check still runs. */
+    const reviewDuringCi = async (windows: 'passed' | 'failed' = 'failed') => {
       const host = new FakeCodeHost();
       await restartDaemon(undefined, { hosts: new HostRegistry([host]) });
       const config = await client.request('config.get', {});
@@ -706,11 +706,13 @@ describe('daemon over its socket', () => {
       const env = { sessionEnv: session.id };
       const prompt = (prompt: string) =>
         client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt }, env));
-      const endTurn = () =>
+      const endTurn = (wait = true) =>
         client.request('mcp.call', {
           caller: { ...env, parentPid: 0 },
           tool: 'end_turn',
-          args: { waiting_for: 'external', waiting_on: 'CI on #5' },
+          args: wait
+            ? { waiting_for: 'external', waiting_on: 'CI on #5' }
+            : { waiting_for: 'nothing' },
         });
       const stop = () =>
         client.request('hooks.event', hookEvent('Stop', { stop_hook_active: true }, env));
@@ -719,7 +721,7 @@ describe('daemon over its socket', () => {
       daemon.store.addArtifact(session.id, { kind: 'pr', title: '#5', url });
       const read = prRead({ body: '' });
       read.detail.checks = [
-        { name: 'Windows', state: 'failed', url: null },
+        { name: 'Windows', state: windows, url: null },
         { name: 'concurrent-exits', state: 'running', url: null },
       ];
       host.answer = () => read;
@@ -756,6 +758,27 @@ describe('daemon over its socket', () => {
       };
       return { session, review, endTurn, stop, output, finish };
     };
+
+    it('delivers passing checks once after a review ends the wait and leaves the agent idle', async () => {
+      const { session, endTurn, stop, finish, output } = await reviewDuringCi('passed');
+      await endTurn(false);
+      await stop();
+      expect(daemon.sessions.get(session.id).state).toBe('idle');
+      await finish();
+      await waitFor(() => output().includes('All 2 checks passed.'));
+      await daemon['ciSender'].run();
+      expect(output().match(/got: CI results/g)).toHaveLength(1);
+      expect(daemon.store.ciResult('github:acme/widgets#5')?.status).toBe('sent');
+    });
+
+    it('delivers a pass during the review turn even if the agent never renews the wait', async () => {
+      const { session, finish, endTurn, stop, output } = await reviewDuringCi('passed');
+      await finish();
+      expect((await afterTool(session.id))?.stdout).toContain('All 2 checks passed.');
+      await endTurn(false);
+      expect(await stop()).toBeNull();
+      expect(output()).not.toContain('got: CI results');
+    });
 
     it('sends the final failure when the review turn renews the wait before CI finishes', async () => {
       const { endTurn, stop, finish, output } = await reviewDuringCi();
@@ -806,23 +829,13 @@ describe('daemon over its socket', () => {
       expect((await current)?.stdout).toContain('[sessionhub checks · acme/widgets #5 · c3]');
     });
 
-    /** Makes the CI sender give `text` to each hook, and records what each hook asked for. */
-    const ciNotes = (text: string | null) => {
-      const asked: Array<[string, boolean]> = [];
-      const inner = daemon as unknown as {
-        ciSender: { take: (id: string, at: string, waits: boolean) => string | null };
-        turns: { noteCall: (id: string, tool: string, args: unknown) => void };
-      };
-      inner.ciSender.take = (_id, at, waits) => (asked.push([at, waits]), text);
-      return { asked, noteCall: inner.turns.noteCall.bind(inner.turns) };
-    };
+    const ciNotes = (text: string | null) =>
+      vi.spyOn(daemon['ciSender'], 'take').mockReturnValue(text);
 
     it('adds a ready CI result to the answer after a tool', async () => {
       const session = await client.request('sessions.create', { cwd: repo });
       const env = { sessionEnv: session.id };
-      const { asked } = ciNotes(
-        '[sessionhub checks · acme/app #5 · 3f2a9c1] 1 of 2 checks failed:',
-      );
+      ciNotes('[sessionhub checks · acme/app #5 · 3f2a9c1] 1 of 2 checks failed:');
       const answer = await client.request(
         'hooks.event',
         hookEvent('PostToolUse', { tool_name: 'Bash', tool_input: {} }, env),
@@ -833,7 +846,6 @@ describe('daemon over its socket', () => {
           additionalContext: '[sessionhub checks · acme/app #5 · 3f2a9c1] 1 of 2 checks failed:',
         },
       });
-      expect(asked).toEqual([['tool', false]]);
     });
 
     it('answers nothing after a tool when no CI result is ready', async () => {
@@ -912,7 +924,7 @@ describe('daemon over its socket', () => {
     it('blocks the Stop with the reminder and the CI result together', async () => {
       const session = await client.request('sessions.create', { cwd: repo });
       const env = { sessionEnv: session.id };
-      const { asked } = ciNotes('CI failed.');
+      ciNotes('CI failed.');
       await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
       await snapshotTime();
       writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
@@ -921,7 +933,6 @@ describe('daemon over its socket', () => {
       expect(output.decision).toBe('block');
       expect(output.reason).toContain('backup.sh');
       expect(output.reason).toMatch(/\n\nCI failed\.$/);
-      expect(asked).toEqual([['stop', false]]);
     });
 
     it('announces the working state of a blocked Stop to the list of sessions', async () => {
@@ -944,44 +955,26 @@ describe('daemon over its socket', () => {
     it('does not set a session that stopped during the Stop answer back to working', async () => {
       const session = await client.request('sessions.create', { cwd: repo });
       const env = { sessionEnv: session.id };
-      const inner = daemon as unknown as {
-        ciSender: { take: (id: string, at: string, waits: boolean) => string | null };
-      };
-      inner.ciSender.take = (id) => (
-        daemon.store.updateSession(id, { state: 'ended' }),
-        'CI failed.'
-      );
+      vi.spyOn(daemon['ciSender'], 'take').mockImplementationOnce((id) => {
+        daemon.store.updateSession(id, { state: 'ended' });
+        return 'CI failed.';
+      });
       await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
       await client.request('hooks.event', hookEvent('Stop', {}, env));
       expect(daemon.sessions.get(session.id).state).toBe('ended');
     });
 
-    it('tells the CI sender that the turn ends with a wait on outside work', async () => {
-      const session = await client.request('sessions.create', { cwd: repo });
-      const env = { sessionEnv: session.id };
-      const { asked, noteCall } = ciNotes('CI passed.');
-      await waitFor(() => daemon.sessions.agentRunning(session.id));
-      await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Push' }, env));
-      noteCall(session.id, 'end_turn', { waiting_for: 'external', waiting_on: 'CI on #5' });
-      const answer = await client.request(
-        'hooks.event',
-        hookEvent('Stop', { stop_hook_active: true }, env),
-      );
-      expect(JSON.parse(answer!.stdout)).toEqual({ decision: 'block', reason: 'CI passed.' });
-      expect(asked).toEqual([['stop', true]]);
-      // The turn goes on, so no other result may be typed into it.
+    it('blocks an idle Stop with passing checks even without a new wait', async () => {
+      const { session, endTurn, stop, finish } = await reviewDuringCi('passed');
+      await finish();
+      await endTurn(false);
+      const answer = await stop();
+      expect(JSON.parse(answer!.stdout)).toMatchObject({
+        decision: 'block',
+        reason: expect.stringContaining('All 2 checks passed.'),
+      });
       expect(daemon.sessions.get(session.id).state).toBe('working');
-    });
-
-    it('tells the CI sender that the turn ends with a question to the owner', async () => {
-      const session = await client.request('sessions.create', { cwd: repo });
-      const env = { sessionEnv: session.id };
-      const { asked, noteCall } = ciNotes(null);
-      await waitFor(() => daemon.sessions.agentRunning(session.id));
-      await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Push' }, env));
-      noteCall(session.id, 'end_turn', { waiting_for: 'answer', question: 'Merge it?' });
-      await client.request('hooks.event', hookEvent('Stop', { stop_hook_active: true }, env));
-      expect(asked).toEqual([['stop', true]]);
+      expect(await afterTool(session.id)).toBeNull();
     });
   });
 
@@ -3856,7 +3849,7 @@ describe('daemon over its socket', () => {
         await waitFor(() => !existsSync(paths.spool) && !existsSync(paths.spool + '.reading'));
         const resumed = daemon.sessions.get(session.id);
         expect(resumed.hooksSeen).toBe(current);
-        expect(ciDelivery(resumed, 'failed', 'idle')).toBe(current ? 'send' : 'keep');
+        expect(ciDelivery(resumed, 'idle')).toBe(current ? 'send' : 'keep');
       },
     );
 
@@ -5497,8 +5490,8 @@ describe('daemon over its socket', () => {
         ),
       );
       const signingIn = daemon.sessions.get(session.id);
-      expect(ciDelivery(signingIn, 'failed', 'now')).toBe('keep');
-      expect(ciDelivery(signingIn, 'passed', 'idle')).toBe('keep');
+      expect(ciDelivery(signingIn, 'now')).toBe('keep');
+      expect(ciDelivery(signingIn, 'idle')).toBe('keep');
       await client.request(
         'hooks.event',
         hookEvent('SessionStart', { session_id: 'original' }, { sessionEnv: session.id }),
@@ -5514,7 +5507,7 @@ describe('daemon over its socket', () => {
       );
       const current = daemon.sessions.get(session.id);
       expect(current).toMatchObject({ state, ...wait });
-      expect(ciDelivery(current, 'passed', 'idle')).toBe(state === 'idle' ? 'drop' : 'send');
+      expect(ciDelivery(current, 'idle')).toBe('send');
     },
   );
 

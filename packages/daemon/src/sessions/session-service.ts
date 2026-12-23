@@ -2473,7 +2473,7 @@ export class SessionService {
       }
       if (session.state === 'working' && session.agentSessionId)
         interrupted.set(session.id, session.agentSessionId);
-      // A passing CI result only wakes a session that still waits for it.
+      // Keep the wait or overdue reminder when the same conversation can resume.
       if (
         (session.state === 'waiting' ||
           (session.state === 'needs_you' && session.attentionKind === 'overdue')) &&

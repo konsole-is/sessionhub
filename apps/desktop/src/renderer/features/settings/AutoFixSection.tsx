@@ -83,7 +83,7 @@ export function AutoFixSection({ config, save, errors }: SectionProps) {
       <SettingsGroup id="ci-results">
         <CheckSetting
           label="Tell the session about CI results"
-          hint="When all checks on the latest commit of a pull request finish, the session that owns it gets the result: a failure with the log files of the failed checks, and a pass when the session waits for it. Sessions then do not watch CI themselves."
+          hint="The agent gets the result when all checks on the latest commit finish, even if it’s idle. Failed checks include paths to their logs when available. The agent also hears when the pull request merges or closes."
           checked={reviews.ciResults}
           error={errors['reviews.ciResults']}
           onSave={(value) => set('ciResults', value)}

@@ -9,27 +9,14 @@ import { removeOldCiLogs, saveCiLogs } from './ci-logs.ts';
 import type { DueCiResult, EndedPullRequest, ReviewService } from './review-service.ts';
 import { awaitingAgent, expectsTurnHooks, takesInput, withOpenQuestion } from './takes-input.ts';
 
-/**
- * What to do now with a CI result `outcome` for `session`: send it, keep it due, or drop it.
- * A failure goes to each session that takes typed input. A pass goes only to a session that
- * waits on outside work or for the owner's answer, and it stays due while a turn runs, which
- * can end with such a wait.
- */
+/** Whether the agent can take a PR update now, later, or no longer at all. */
 export function ciDelivery(
   session: SessionRecord,
-  outcome: 'passed' | 'failed',
   sendWhen: 'idle' | 'now',
 ): 'send' | 'keep' | 'drop' {
-  const { state, attentionKind } = session;
-  if (state === 'ended' || state === 'archived') return 'drop';
+  if (session.state === 'ended' || session.state === 'archived') return 'drop';
   if (awaitingAgent(session)) return 'keep';
-  if (outcome === 'failed') return takesInput(session, sendWhen) ? 'send' : 'keep';
-  if (state === 'waiting') return 'send';
-  if (state === 'idle') return 'drop';
-  if (state !== 'needs_you') return 'keep';
-  if (attentionKind === 'overdue' || attentionKind === 'question') return 'send';
-  // A permission prompt, a dialog or a checkout warning can show in the middle of a turn.
-  return attentionKind === 'review' ? 'drop' : 'keep';
+  return takesInput(session, sendWhen) ? 'send' : 'keep';
 }
 
 const CI_PURPOSE = 'CI results';
@@ -161,6 +148,10 @@ export class CiSender {
       // The state of a held session is not final yet, so its results stay as they are.
       if (this.held.has(sessionId)) continue;
       const session = store.getSession(sessionId);
+      const action =
+        session && expectsTurnHooks(sessions, session) && !isReviewSession(store, sessionId)
+          ? ciDelivery(session, settings.sendWhen)
+          : 'drop';
       const send: DueCiResult[] = [];
       const prepare: DueCiResult[] = [];
       // While the turn runs, the hooks hand the result over, and nothing is typed.
@@ -168,10 +159,6 @@ export class CiSender {
       for (const entry of results) {
         // A newer result makes the logs of older commits useless, whether it is sent or not.
         this.removeLogs(sessionId, entry.ref, entry.result.commit);
-        const action =
-          session && expectsTurnHooks(sessions, session) && !isReviewSession(store, sessionId)
-            ? ciDelivery(session, entry.result.outcome, settings.sendWhen)
-            : 'drop';
         if (action === 'drop') store.setCiResultStatus(entry.key, 'dropped', entry.record);
         else if (viaHook) prepare.push(entry);
         else if (action === 'send' && !session!.outside && sessions.agentRunning(sessionId))
@@ -188,22 +175,17 @@ export class CiSender {
     }
   }
 
-  /**
-   * Tells each session that waits that its pull request merged or closed, which can be what
-   * it waits for. It follows the rules of a pass: a working session is told when its turn
-   * ends with a wait, and an idle one is not told.
-   */
+  /** Tells the owning agent when its pull request merges or closes. */
   private async sendEnded(): Promise<void> {
     const { store, sessions, notifier, config } = this.options;
     await sessions.refreshAgents();
     const deliveryOf = (sessionId: string) => {
       const session = store.getSession(sessionId);
       if (!session || session.outside || isReviewSession(store, sessionId)) return 'drop';
-      if (session.state === 'ended' || session.state === 'archived') return 'drop';
       if (!expectsTurnHooks(sessions, session)) return 'drop';
       // The state of a held session is not final yet.
       if (this.held.has(sessionId)) return 'keep';
-      return ciDelivery(session, 'passed', config().reviews.sendWhen);
+      return ciDelivery(session, config().reviews.sendWhen);
     };
     for (const [sessionId, all] of Map.groupBy(
       this.ended.filter((entry) => !this.telling.has(entry)),
@@ -239,25 +221,15 @@ export class CiSender {
     }
   }
 
-  /**
-   * Takes the results that are ready for a hook of the working agent of `sessionId`, marks
-   * them sent, and gives their message, or null when none is ready. A failure goes at any hook.
-   * A pass goes only at the end of a turn that waits on outside work or for an answer
-   * (`endedWithWait`), because the agent can still push again in the same turn.
-   */
-  take(sessionId: string, at: 'tool' | 'stop', endedWithWait: boolean): string | null {
+  /** Gives the next tool or stop hook the ready results and marks them sent. */
+  take(sessionId: string): string | null {
     const { store, reviews, notifier, config } = this.options;
     const settings = config().reviews;
     // A late hook of an agent that stopped must not take what it never reads.
     if (!settings.ciResults || !this.options.sessions.agentRunning(sessionId)) return null;
     const taken = reviews.ciDue().filter((entry) => {
       const ready = this.ready.get(entry.key);
-      return (
-        entry.sessionId === sessionId &&
-        !!ready &&
-        this.matches(ready, entry) &&
-        (entry.result.outcome === 'failed' || (at === 'stop' && endedWithWait))
-      );
+      return entry.sessionId === sessionId && !!ready && this.matches(ready, entry);
     });
     if (taken.length === 0) return null;
     const items: AutoFixItem[] = taken.map(({ key, ref }) => ({
@@ -334,7 +306,13 @@ export class CiSender {
       for (const { ref } of results) this.removeLogs(session.id, ref, null);
       return;
     }
-    if (!this.options.config().reviews.ciResults || !sessions.agentRunning(session.id)) return;
+    if (
+      !this.options.config().reviews.ciResults ||
+      !sessions.agentRunning(session.id) ||
+      this.held.has(session.id) ||
+      ciDelivery(now, settings.sendWhen) !== 'send'
+    )
+      return;
     const current = new Map(this.options.reviews.ciDue().map((entry) => [entry.key, entry]));
     const sent = results.filter((entry) => {
       const still = current.get(entry.key);
@@ -342,11 +320,10 @@ export class CiSender {
         still?.sessionId === session.id &&
         still.record.commit === entry.record.commit &&
         still.record.outcome === entry.record.outcome &&
-        JSON.stringify(still.result) === JSON.stringify(entry.result) &&
-        ciDelivery(now, entry.result.outcome, settings.sendWhen) === 'send'
+        JSON.stringify(still.result) === JSON.stringify(entry.result)
       );
     });
-    if (sent.length === 0 || this.held.has(session.id)) return;
+    if (sent.length === 0) return;
     // A turn that started during the downloads takes the results through its hooks.
     if (this.viaHook(now)) {
       for (const entry of sent) this.keepReady(entry, blocks.get(entry.key)!);
