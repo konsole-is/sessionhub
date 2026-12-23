@@ -99,6 +99,9 @@ export function ShortcutsSection({
   const without = (id: ShortcutId) =>
     Object.fromEntries(Object.entries(shortcuts).filter(([name]) => name !== id));
 
+  const save = (id: ShortcutId, text: string | null) =>
+    onSave(text === defaults[id] ? without(id) : { ...shortcuts, [id]: text });
+
   const record = (id: ShortcutId, event: KeyboardEvent<HTMLButtonElement>) => {
     // The app and the page must not act on the key that the owner records.
     event.preventDefault();
@@ -126,7 +129,7 @@ export function ShortcutsSection({
       return;
     }
     setProblem(null);
-    void onSave(text === defaults[id] ? without(id) : { ...without(id), [id]: text });
+    void save(id, text);
   };
 
   const row = (id: ShortcutId) => {
@@ -176,11 +179,7 @@ export function ShortcutsSection({
             Change
           </Button>
           {current && (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => void onSave({ ...without(id), [id]: null })}
-            >
+            <Button size="sm" variant="ghost" onClick={() => void save(id, null)}>
               Turn off
             </Button>
           )}

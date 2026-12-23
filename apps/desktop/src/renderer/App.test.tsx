@@ -540,6 +540,17 @@ describe('App session actions', () => {
     expect(item(/Settings/)).toHaveTextContent('Ctrl ,');
   });
 
+  it('keeps the More menu open and the session running on plain S by default', async () => {
+    const { request } = setup([session({ state: 'idle' })]);
+    await screen.findByRole('heading', { name: 'Add retries' });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'More' }));
+    expect(screen.getByRole('menuitem', { name: /Stop/ })).toHaveTextContent(/^Stop\s*Alt S$/);
+    await user.keyboard('s');
+    expect(screen.getByRole('menu')).toBeVisible();
+    expect(callsOf(request, 'sessions.stop')).toHaveLength(0);
+  });
+
   it('uses the keys that the configuration gives, and none for a shortcut set to null', async () => {
     setup([session({ state: 'idle' })], {
       'config.get': () => ({ ...defaultConfig(), shortcuts: { rename: 'Alt+N', archive: null } }),
@@ -674,6 +685,18 @@ const pr: Artifact = {
     headRefName: 'feat/retries',
   },
 };
+
+const configWithSingleKeys = () => ({
+  ...defaultConfig(),
+  shortcuts: {
+    letterTerminal: 'T',
+    letterRename: 'R',
+    letterStop: 'S',
+    letterArchive: 'A',
+    letterEditor: 'E',
+    letterExternal: 'X',
+  },
+});
 
 const liveTerminals = (shells = 0): Parameters<typeof installBridge>[0] => ({
   'terminals.list': () => [
@@ -1219,6 +1242,7 @@ describe('App focus zones', () => {
 
   it('moves the focus with the tab shortcuts to the main scroller of the tab, so a letter acts there', async () => {
     setup([session({ state: 'idle' })], {
+      'config.get': configWithSingleKeys,
       ...liveTerminals(),
       'overview.get': () => overviewOf(),
       'changes.get': () => changesView({ workspaces: [] }),
@@ -1355,7 +1379,7 @@ describe('App focus zones', () => {
 
   it('leaves the single letters alone when no session is open', async () => {
     localStorage.removeItem('sessionhub.lastSession');
-    setup([]);
+    setup([], { 'config.get': configWithSingleKeys });
     await screen.findByText('No session is open.');
     for (const [key, code] of [
       ['r', 'KeyR'],
@@ -1399,6 +1423,7 @@ describe('App focus zones', () => {
 
   it('leaves the reply field of a thread on Escape and keeps the draft, so the letters act again', async () => {
     setup([session({ id: 's1', state: 'idle' })], {
+      'config.get': configWithSingleKeys,
       ...liveTerminals(),
       'changes.get': () => changesView({ threads: [thread({ fromLine: 5, toLine: 5 })] }),
       'files.read': () => ({ content: fileContent }),
@@ -1475,8 +1500,22 @@ describe('App focus zones', () => {
     expect(shellTextarea).toHaveFocus();
   });
 
+  it('leaves single letters alone by default even when a session tab has focus', async () => {
+    const { request } = setup([session({ state: 'idle' })], liveTerminals());
+    await agentTextarea();
+    const tab = screen.getByRole('tab', { name: 'Terminal' });
+    act(() => tab.focus());
+    for (const key of 'sarext') {
+      expect(press({ key, code: `Key${key.toUpperCase()}` })).toBe(true);
+    }
+    expect(tab).toHaveFocus();
+    expect(callsOf(request, 'sessions.stop')).toHaveLength(0);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
   it('runs the single letters outside the terminal and outside a text field', async () => {
     const { request } = setup([session({ state: 'idle' })], {
+      'config.get': configWithSingleKeys,
       ...liveTerminals(),
       'sessions.openInEditor': () => null,
       'terminals.openExternal': () => null,
@@ -1495,7 +1534,10 @@ describe('App focus zones', () => {
   });
 
   it('asks before it archives on the letter A', async () => {
-    const { request } = setup([session({ state: 'ended' })], { 'sessions.archive': () => null });
+    const { request } = setup([session({ state: 'ended' })], {
+      'config.get': configWithSingleKeys,
+      'sessions.archive': () => null,
+    });
     await screen.findByRole('heading', { name: 'Add retries' });
     act(() => screen.getByRole('tab', { name: 'Terminal' }).focus());
     await userEvent.setup().keyboard('a');
@@ -1505,6 +1547,7 @@ describe('App focus zones', () => {
 
   it('leaves the single letters to the program in the terminal', async () => {
     const { request } = setup([session({ state: 'idle' })], {
+      'config.get': configWithSingleKeys,
       ...liveTerminals(),
       'sessions.openInEditor': () => null,
     });
@@ -1523,7 +1566,7 @@ describe('App focus zones', () => {
   });
 
   it('types the letters and the arrows into the rename field', async () => {
-    setup([session({ state: 'idle' })], liveTerminals());
+    setup([session({ state: 'idle' })], { ...liveTerminals(), 'config.get': configWithSingleKeys });
     await agentTextarea();
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Rename Add retries' }));
@@ -1537,6 +1580,7 @@ describe('App focus zones', () => {
 
   it('runs no single letter and no move while a dialog is open', async () => {
     const { request } = setup([session({ state: 'idle' })], {
+      'config.get': configWithSingleKeys,
       ...liveTerminals(),
       'sessions.openInEditor': () => null,
     });
@@ -1551,6 +1595,7 @@ describe('App focus zones', () => {
 
   it('runs a More menu item on its letter, and shows each letter in the menu', async () => {
     const { request } = setup([session({ state: 'idle' })], {
+      'config.get': configWithSingleKeys,
       ...liveTerminals(),
       'sessions.openInEditor': () => null,
     });
@@ -1589,7 +1634,10 @@ describe('App focus zones', () => {
   });
 
   it('asks before it archives on the letter A in the open More menu, also for an ended session', async () => {
-    const { request } = setup([session({ state: 'ended' })], { 'sessions.archive': () => null });
+    const { request } = setup([session({ state: 'ended' })], {
+      'config.get': configWithSingleKeys,
+      'sessions.archive': () => null,
+    });
     await screen.findByRole('heading', { name: 'Add retries' });
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'More' }));
@@ -1600,6 +1648,7 @@ describe('App focus zones', () => {
 
   it('runs only T from a row of the sessions list that is not the open session', async () => {
     const { request } = setup(twoSessions, {
+      'config.get': configWithSingleKeys,
       ...liveTerminals(),
       'sessions.openInEditor': () => null,
       'terminals.openExternal': () => null,
@@ -1623,6 +1672,7 @@ describe('App focus zones', () => {
 
   it('runs the single letters from the row of the open session', async () => {
     const { request } = setup(twoSessions, {
+      'config.get': configWithSingleKeys,
       ...liveTerminals(),
       'sessions.openInEditor': () => null,
     });
@@ -1672,7 +1722,7 @@ describe('App focus zones', () => {
   });
 
   it('goes to Reopen when the session has no agent terminal, on Escape, T and the moves', async () => {
-    setup([session({ state: 'ended' })]);
+    setup([session({ state: 'ended' })], { 'config.get': configWithSingleKeys });
     const reopen = await screen.findByRole('button', { name: 'Reopen' });
     const terminalTab = screen.getByRole('tab', { name: 'Terminal' });
     const user = userEvent.setup();
@@ -4585,10 +4635,15 @@ describe('App: starting a session', () => {
     repository: { name: 'api', path: '/work/api', worktree: 'session/r2' },
   });
 
-  const setupReview = (start: () => Promise<Session>, animations = true, listed = [session()]) => {
+  const setupReview = (
+    start: () => Promise<Session>,
+    animations = true,
+    listed = [session()],
+    config = defaultConfig(),
+  ) => {
     return setup(listed, {
       ...liveTerminals(),
-      'config.get': () => ({ ...defaultConfig(), sessionLoadingAnimations: animations }),
+      'config.get': () => ({ ...config, sessionLoadingAnimations: animations }),
       'reviews.repositories': () => [],
       'reviews.requested': () => ({
         pullRequests: [
@@ -4667,9 +4722,12 @@ describe('App: starting a session', () => {
     'opens the terminal with %s during the finale of %s review from Overview',
     async (key, kind) => {
       const pending = Promise.withResolvers<Session>();
-      const bridge = setupReview(() => pending.promise, true, [
-        kind === 'an existing' ? reviewed : session(),
-      ]);
+      const bridge = setupReview(
+        () => pending.promise,
+        true,
+        [kind === 'an existing' ? reviewed : session()],
+        configWithSingleKeys(),
+      );
       const user = userEvent.setup();
       await user.click(await screen.findByRole('tab', { name: 'Overview' }));
       await chooseReview(bridge);
@@ -4878,7 +4936,10 @@ describe('App: starting a session', () => {
   });
 
   it('renames the ready session from its focused sidebar row during the finale', async () => {
-    const { refresh } = startSetup(async () => session({ id: 's9', title: 'widgets-api' }));
+    const { refresh } = startSetup(
+      async () => session({ id: 's9', title: 'widgets-api' }),
+      configWithSingleKeys(),
+    );
     await screen.findByRole('heading', { name: 'Add retries' });
     await launch();
     await refresh();
@@ -4957,8 +5018,9 @@ describe('App: starting a session', () => {
     'returns from another sidebar row to the ready terminal with %s',
     async (key) => {
       vi.mocked(Math.random).mockReturnValue(0);
-      const { refresh, request } = startSetup(async () =>
-        session({ id: 's9', title: 'widgets-api' }),
+      const { refresh, request } = startSetup(
+        async () => session({ id: 's9', title: 'widgets-api' }),
+        configWithSingleKeys(),
       );
       await screen.findByRole('heading', { name: 'Add retries' });
       await launch();

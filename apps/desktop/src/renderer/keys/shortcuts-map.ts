@@ -66,8 +66,10 @@ export interface KeyInput {
 /** The shortcuts that are on, each with the text form that it came from. */
 export type ShortcutMap = ReadonlyMap<ShortcutId, { text: string; key: ParsedKey }>;
 
-/** The default key of each action. The launcher is `Mod+K` on macOS, which keeps Ctrl+Space. */
-export function defaultShortcuts(platform: Platform): Record<ShortcutId, string> {
+/**
+ * Single keys are off by default (null). The launcher is `Mod+K` on macOS, which keeps Ctrl+Space.
+ */
+export function defaultShortcuts(platform: Platform): Record<ShortcutId, string | null> {
   return {
     launcher: platform === 'mac' ? 'Mod+K' : 'Ctrl+Space',
     tab1: 'Mod+1',
@@ -99,17 +101,17 @@ export function defaultShortcuts(platform: Platform): Record<ShortcutId, string>
     pushToTalk: platform === 'mac' ? 'Ctrl+Alt+V' : 'Alt+V',
     prompts: platform === 'mac' ? 'Ctrl+Alt+P' : 'Alt+P',
     resizePane: 'Mod+Shift+R',
-    letterTerminal: 'T',
-    letterRename: 'R',
-    letterStop: 'S',
-    letterArchive: 'A',
-    letterEditor: 'E',
-    letterExternal: 'X',
+    letterTerminal: null,
+    letterRename: null,
+    letterStop: null,
+    letterArchive: null,
+    letterEditor: null,
+    letterExternal: null,
   };
 }
 
 /** The defaults on Linux and Windows. */
-export const DEFAULT_SHORTCUTS: Record<ShortcutId, string> = defaultShortcuts('other');
+export const DEFAULT_SHORTCUTS = defaultShortcuts('other');
 
 const symbolCodes: Record<string, string> = {
   ',': 'Comma',
@@ -222,7 +224,7 @@ export function buildShortcutMap(
   overrides: Record<string, unknown>,
   platform: Platform,
 ): ShortcutMap {
-  const texts: Record<ShortcutId, string | null> = defaultShortcuts(platform);
+  const texts = defaultShortcuts(platform);
   for (const [name, text] of Object.entries(overrides)) {
     if (!isShortcutId(name)) continue;
     if (text === null) texts[name] = null;
