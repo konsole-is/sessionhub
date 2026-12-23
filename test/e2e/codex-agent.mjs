@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { codexHookTimeout } from '../timeouts.ts';
 
 // Like Codex, one native process starts a fresh shell for each hook and writes JSON to stdin.
 const { hooks } = JSON.parse(readFileSync(join(process.cwd(), '.codex', 'hooks.json'), 'utf8'));
@@ -19,11 +20,10 @@ function hook(event) {
     : '/bin/sh';
   const args = windows ? ['-NoProfile', '-NonInteractive', '-Command', command] : ['-c', command];
   try {
-    // The Windows runner can spend over five seconds starting PowerShell and Node.
     execFileSync(shell, args, {
       input,
       stdio: ['pipe', 'inherit', 'inherit'],
-      timeout: Math.max(10_000, timeout * 1000),
+      timeout: Math.max(codexHookTimeout, timeout * 1000),
     });
   } catch (cause) {
     throw new Error(`Codex hook ${event} failed`, { cause });
