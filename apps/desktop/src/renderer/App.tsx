@@ -290,7 +290,8 @@ export function App() {
   useEffect(() => bridge().alerts.onPlaySound(playAlertSound), []);
   const [missing, setMissing] = useState(false);
   const [pendingNotice, setPendingNotice] = useState<{
-    recordOrigin: () => void;
+    // Back returns to the page behind the dialog, so capture its position once the dialog closes.
+    recordOrigin: (() => void) | null;
     source: NoticeSource;
     noticeId: string;
     fromSession: string | null;
@@ -299,34 +300,30 @@ export function App() {
     nonce: number;
   } | null>(null);
   const [openedNotice, setOpenedNotice] = useState<typeof pendingNotice>(null);
-  const cancelOpen = useRef<(() => void) | undefined>(undefined);
   const openNotice = useCallback(
     (source: NoticeSource, noticeId: string) => {
-      cancelOpen.current?.();
       setGitTarget(null);
-      setPendingNotice(null);
       setOpenedNotice(null);
-      cancelOpen.current = afterDialogs(() => {
-        setPendingNotice({
-          recordOrigin: captureOrigin(),
-          source,
-          noticeId,
-          nonce: Date.now(),
-          fromSession: selection,
-          fromView: view,
-          fromTab: tab,
-        });
+      setPendingNotice({
+        recordOrigin: dialogOrInboxOpen() ? null : captureOrigin(),
+        source,
+        noticeId,
+        nonce: Date.now(),
+        fromSession: selection,
+        fromView: view,
+        fromTab: tab,
       });
     },
     [selection, view, tab, captureOrigin],
   );
+  useEffect(() => bridge().alerts.onOpen(openNotice), [openNotice]);
   useEffect(() => {
-    const off = bridge().alerts.onOpen(openNotice);
-    return () => {
-      off();
-      cancelOpen.current?.();
-    };
-  }, [openNotice]);
+    if (!pendingNotice || pendingNotice.recordOrigin) return;
+    return afterDialogs(() => {
+      const recordOrigin = captureOrigin();
+      setPendingNotice((current) => current && { ...current, recordOrigin });
+    });
+  }, [pendingNotice, captureOrigin]);
   if (
     pendingNotice &&
     selectedStart?.review &&
@@ -342,7 +339,7 @@ export function App() {
       pendingNotice.fromTab !== tab)
   ) {
     setPendingNotice(null);
-  } else if (pendingNotice && !loadingSessions) {
+  } else if (pendingNotice?.recordOrigin && !loadingSessions) {
     const { source, noticeId } = pendingNotice;
     setPendingNotice(null);
     const available = sessions.some((s) => s.id === source.sessionId && s.state !== 'archived');
@@ -371,7 +368,7 @@ export function App() {
   }
 
   useLayoutEffect(() => {
-    openedNotice?.recordOrigin();
+    openedNotice?.recordOrigin?.();
   }, [openedNotice]);
   if (
     openedNotice?.source.kind === 'session' &&
@@ -789,8 +786,10 @@ export function App() {
             hidden={!!reader.file}
             inert={!!reader.file}
             className={styles.body}
-            onClickCapture={pendingNotice ? () => setPendingNotice(null) : undefined}
-            onKeyDownCapture={pendingNotice ? () => setPendingNotice(null) : undefined}
+            onClickCapture={pendingNotice?.recordOrigin ? () => setPendingNotice(null) : undefined}
+            onKeyDownCapture={
+              pendingNotice?.recordOrigin ? () => setPendingNotice(null) : undefined
+            }
           >
             <Sidebar
               grouped={grouped}

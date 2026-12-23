@@ -5002,6 +5002,21 @@ describe('App: starting a session', () => {
     await waitFor(() => expect(summary.closest('[data-main-scroller]')).toHaveFocus());
   });
 
+  it('opens a notification after a launcher closes over a newly ready review', async () => {
+    const start = Promise.withResolvers<Session>();
+    const { user, alerts } = await pickReview(() => start.promise, false, [session({ id: 's1' })]);
+    fireEvent.keyDown(window, { key: ' ', code: 'Space', ctrlKey: true });
+    const launcher = await screen.findByRole('dialog', { name: 'Open a repo' });
+    act(() => alerts.open({ kind: 'session', sessionId: 's1' }, 'question'));
+    await act(async () => start.resolve(reviewed));
+    await screen.findByRole('tab', { name: 'Overview', selected: true });
+    expect(screen.getByRole('heading', { name: reviewed.title })).toBeVisible();
+    expect(launcher).toContainElement(document.activeElement as HTMLElement);
+    await user.keyboard('{Escape}');
+    expect(await screen.findByRole('heading', { name: 'Add retries' })).toBeVisible();
+    expect(screen.getByRole('tab', { name: 'Overview', selected: true })).toBeVisible();
+  });
+
   it('keeps a notification clicked before a review opens on Overview', async () => {
     const start = Promise.withResolvers<Session>();
     const { client, alerts } = await pickReview(() => start.promise, false);
