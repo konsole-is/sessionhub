@@ -1067,6 +1067,48 @@ describe('AutoFix', () => {
       expect(waiting()).toContainEqual(expect.objectContaining({ id: 'C_2' }));
     });
 
+    it.each(['Git', 'terminal'])(
+      'preserves a later reply in the same second when answering in %s',
+      async (from) => {
+        const { addReviews, threads, store, reviews, waiting } = await setup();
+        const thread = reviewThread('T_a', null, 'erin', 'Add a metric?');
+        const second = Math.floor(Date.now() / 1000) * 1000;
+        const original = { ...thread.comments[0]!, createdAt: second };
+        await addReviews({ threads: [{ ...thread, comments: [original] }] });
+        const id = store.findHostThread('A', thread.id)!;
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(second + 500);
+        try {
+          threads.askOwner('A', id, 'A metric, or log only?');
+        } finally {
+          clock.mockRestore();
+        }
+        const { askedAt } = store.pendingQuestions('A')[0]!;
+        const later = { ...comment('C_2', 'erin', 'Also check errors.'), createdAt: second };
+        await addReviews({ threads: [{ ...thread, comments: [original, later] }] });
+        if (from === 'Git') reviews.resolveDiscussion(KEY, thread.id, askedAt);
+        else threads.resolveOwnerQuestion('A', id, askedAt);
+        expect(waiting().filter((entry) => entry.threadId === thread.id)).toEqual([
+          expect.objectContaining({ id: later.id, at: second }),
+        ]);
+        const marks = store.hostItemMarks().get(KEY)!;
+        expect(marks.has(later.id)).toBe(false);
+        expect(marks.get(original.id)).toBe(askedAt);
+      },
+    );
+
+    it('leaves a same-second reply unread if the original reply id is unknown', async () => {
+      const { addReviews, store, reviews, waiting } = await setup();
+      const thread = reviewThread('T_a', null, 'erin', 'Add a metric?');
+      const second = Math.floor(Date.now() / 1000) * 1000;
+      const at = second + 500;
+      store.openDiscussion(KEY, thread.id, at);
+      store.setHostQuestion(KEY, thread.id, 'Log only?', at);
+      const later = { ...comment('C_2', 'erin', 'Also check errors.'), createdAt: second };
+      await addReviews({ threads: [{ ...thread, comments: [later] }] });
+      reviews.resolveDiscussion(KEY, thread.id, at);
+      expect(waiting()).toContainEqual(expect.objectContaining({ id: later.id }));
+    });
+
     it('reaches the session once as the answer, and the thread stops waiting', async () => {
       const { reply, got, waits, reviews, store, threadId } = await asked();
       expect(waits()).toBe(true);

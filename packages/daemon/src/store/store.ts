@@ -1087,10 +1087,14 @@ export class Store {
   ): void {
     this.db
       .prepare(
-        `INSERT INTO host_questions (key, ref, question, asked_at, answers_from, session_id, comment_id)
-         VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6)
+        `INSERT INTO host_questions (key, ref, question, asked_at, answers_from, session_id, comment_id, reply_id)
+         VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6, (
+           SELECT json_extract(t.value, '$.comments[#-1].id')
+           FROM host_items i, json_each(i.detail, '$.threads') t
+           WHERE i.key = ?1 AND json_extract(t.value, '$.id') = ?2
+         ))
          ON CONFLICT (key, ref) DO UPDATE SET question = ?3, asked_at = ?4, session_id = ?5,
-           comment_id = ?6,
+           comment_id = ?6, reply_id = excluded.reply_id,
            answers_from = CASE WHEN closed_at IS NULL THEN COALESCE(answers_from, asked_at) ELSE ?4 END,
            closed_at = NULL`,
       )
@@ -1117,6 +1121,7 @@ export class Store {
     return {
       question: row.question as string,
       askedAt: row.asked_at as number,
+      replyId: str(row.reply_id),
       sessionId: row.session_id as string | null,
       commentId: row.comment_id as number | null,
     };

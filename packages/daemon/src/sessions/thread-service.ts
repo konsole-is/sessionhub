@@ -543,9 +543,9 @@ export class ThreadService {
   }
 
   private answerQuestion(key: string, ref: string, thread: Thread, askedAt: number): void {
-    this.store.clearHostQuestion(key, ref);
     if (!this.copiesOf(thread).some((copy) => copy.messages.some((m) => m.privateReplyPending)))
       this.reviews.finishDiscussion(key, ref, askedAt);
+    this.store.clearHostQuestion(key, ref);
   }
 
   /**

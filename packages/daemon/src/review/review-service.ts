@@ -1049,11 +1049,18 @@ export class ReviewService {
     const detail = this.store.hostItems().get(key)?.detail;
     const now = Date.now();
     const entry = detail && discussionEntry(detail, ref, now);
+    const question = entry?.threadId ? this.store.openHostQuestion(key, ref) : null;
     this.store.closeDiscussion(key, ref);
     this.store.closeHostQuestion(key, ref, now);
     if (detail && 'threads' in detail && entry?.threadId) {
+      if (question?.replyId) {
+        this.store.markHostItemRead(key, [question.replyId], readAt);
+        return;
+      }
       const last = detail.threads.find((t) => t.id === entry.threadId)?.comments.at(-1);
-      if (last && last.createdAt > readAt) return;
+      // Older questions lack a reply id. GitHub rounds reply times down to the second.
+      const cutoff = question ? Math.floor(question.askedAt / 1000) * 1000 : readAt + 1;
+      if (last && last.createdAt >= cutoff) return;
     }
     if (
       entry &&
