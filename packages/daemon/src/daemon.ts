@@ -154,7 +154,7 @@ export class Daemon {
   /** Looks once a minute for waits on outside work that ran out. */
   private waitTimer: NodeJS.Timeout | null = null;
   private readonly pendingStops = new Map<string, HookEventParams>();
-  private readonly pendingToolReplies = new Map<string, HookEventParams>();
+  private readonly toolTurns = new Map<string, { id?: string; tools: Set<string> }>();
   /** Ids of recent hook events, oldest first. */
   private readonly handledHooks = new Set<string>();
   private markStopped: () => void = () => {};
@@ -586,11 +586,15 @@ export class Daemon {
     // A session outside sessionhub, such as a scripted `claude -p` run, gets no reminder.
     if (!session || session.outside) return null;
     const agentRun = () => this.sessions.agentTerminal(session.id)?.id;
+    const turn = this.toolTurns.get(session.id);
     if (event.event !== 'Stop') {
-      if (event.event === 'PostToolUse' && this.turns.startedAfter(session.id, event.at))
-        return null;
+      if (event.event === 'PostToolUse') {
+        const { turn_id, tool_use_id } = event.payload;
+        const started = typeof tool_use_id === 'string' && turn?.tools.delete(tool_use_id);
+        const current = turn?.id && turn_id ? turn.id === turn_id : started;
+        if (!current) return null;
+      }
       const run = event.event === 'PostToolUse' ? agentRun() : undefined;
-      if (run) this.pendingToolReplies.set(session.id, event);
       // An edit that the agent makes before the first snapshot would not warn.
       await Promise.race([
         this.checkoutWatch.see(session),
@@ -610,8 +614,7 @@ export class Daemon {
           : null;
       }
       // An interrupted tool never reads its reply, even if a new turn is already working.
-      if (!run || this.pendingToolReplies.get(session.id) !== event) return null;
-      this.pendingToolReplies.delete(session.id);
+      if (!run || this.toolTurns.get(session.id) !== turn) return null;
       if (this.stopping || agentRun() !== run || !this.sessions.agentRunning(session.id))
         return null;
       const note = joinNotes(
@@ -632,6 +635,7 @@ export class Daemon {
     // with the turn, and the sender must not type into it meanwhile.
     this.ciSender.hold(session.id);
     this.changeNotes.hold(session.id);
+    this.toolTurns.delete(session.id);
     const run = agentRun();
     this.pendingStops.set(session.id, event);
     try {
@@ -667,6 +671,7 @@ export class Daemon {
         if (this.turns.dropDone(session.id))
           redo = `sessionhub: When you are done, call end_turn again: ${END_TURN_CHOICES}`;
         this.claude.recordBlockedStop(session.id, event.at);
+        if (turn?.id) this.toolTurns.set(session.id, { id: turn.id, tools: new Set() });
         this.store.updateSession(session.id, { state: 'working', attention: null, done: null });
         this.notifier.changed('sessions');
         overviewChanged(this.notifier, this.store, session.id);
@@ -731,11 +736,29 @@ export class Daemon {
         this.handledHooks.delete(this.handledHooks.values().next().value!);
     }
     const session = this.claude.handle(event, spooled, recovering);
-    if (
-      session &&
-      ['SessionStart', 'UserPromptSubmit', 'Interrupt', 'Stop', 'SessionEnd'].includes(event.event)
-    )
-      this.pendingToolReplies.delete(session.id);
+    if (session && !session.outside) {
+      const { turn_id, tool_use_id } = event.payload;
+      if (event.event === 'UserPromptSubmit') {
+        this.toolTurns.set(session.id, {
+          id: typeof turn_id === 'string' ? turn_id : undefined,
+          tools: new Set(),
+        });
+      } else if (
+        ['SessionStart', 'Interrupt', 'SessionEnd'].includes(event.event) ||
+        (spooled && event.event === 'Stop')
+      ) {
+        this.toolTurns.delete(session.id);
+      } else if (
+        !spooled &&
+        event.event === 'PreToolUse' &&
+        typeof tool_use_id === 'string' &&
+        tool_use_id
+      ) {
+        const turn = this.toolTurns.get(session.id) ?? { tools: new Set<string>() };
+        turn.tools.add(tool_use_id);
+        this.toolTurns.set(session.id, turn);
+      }
+    }
     if (session?.state === 'ended') this.sessions.revokeMcp(session.id);
     if (session && (event.event === 'Interrupt' || (spooled && event.event === 'Stop')))
       this.projects.discussionEnded(session.id);

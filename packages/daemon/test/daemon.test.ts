@@ -788,10 +788,11 @@ describe('daemon over its socket', () => {
 
     it('keeps a pass for the agent when a late tool hook follows an interrupt', async () => {
       const { session, finish, output } = await reviewDuringCi('passed');
+      const complete = await startTool(session.id);
       await finish();
       await client.request('hooks.event', hookEvent('Interrupt', {}, { sessionEnv: session.id }));
       expect(daemon.sessions.get(session.id).state).toBe('idle');
-      expect(await afterTool(session.id)).toBeNull();
+      expect(await complete()).toBeNull();
       expect(daemon.store.ciResult('github:acme/widgets#5')?.status).toBe('due');
       await daemon['ciSender'].run();
       await expectOnePass(output);
@@ -803,6 +804,7 @@ describe('daemon over its socket', () => {
         const { session, finish, output } = await reviewDuringCi('passed');
         await finish();
         const env = { sessionEnv: session.id };
+        const complete = await startTool(session.id);
         vi.spyOn(daemon['checkoutWatch'], 'see').mockImplementationOnce(async () => {
           await client.request('hooks.event', hookEvent('Interrupt', {}, env));
           if (state === 'working')
@@ -811,7 +813,7 @@ describe('daemon over its socket', () => {
               hookEvent('UserPromptSubmit', { prompt: 'Go' }, env),
             );
         });
-        expect(await afterTool(session.id)).toBeNull();
+        expect(await complete()).toBeNull();
         expect(daemon.sessions.get(session.id).state).toBe(state);
         expect(daemon.store.ciResult('github:acme/widgets#5')?.status).toBe('due');
         if (state === 'idle') {
@@ -836,11 +838,12 @@ describe('daemon over its socket', () => {
         });
         const at = Date.now();
         const env = { agent: 'codex', sessionEnv: session.id };
-        const send = (event: string, offset: number) =>
+        const send = (event: string, offset: number, tool_use_id?: string) =>
           client.request(
             'hooks.event',
-            hookEvent(event, { session_id: 'native' }, { ...env, at: at + offset }),
+            hookEvent(event, { session_id: 'native', tool_use_id }, { ...env, at: at + offset }),
           );
+        await send('PreToolUse', 0, 'old');
         await send('Interrupt', 1);
         expect(daemon.sessions.get(session.id).state).toBe('idle');
         await send('UserPromptSubmit', 2);
@@ -851,10 +854,14 @@ describe('daemon over its socket', () => {
           expect(daemon.sessions.get(session.id).state).toBe('working');
           await finish();
         }
-        expect(await send('PostToolUse', 0)).toBeNull();
+        await send('PreToolUse', 4, 'current');
+        expect(await send('PostToolUse', 5, 'old')).toBeNull();
+        expect(await send('PostToolUse', 6)).toBeNull();
         expect(daemon.store.ciResult('github:acme/widgets#5')?.status).toBe('due');
-        expect((await send('PostToolUse', 4))?.stdout).toContain('All 2 checks passed.');
-        expect(await send('PostToolUse', 5)).toBeNull();
+        expect((await send('PostToolUse', -1, 'current'))?.stdout).toContain(
+          'All 2 checks passed.',
+        );
+        expect(await send('PostToolUse', 7, 'current')).toBeNull();
       },
     );
 
@@ -948,11 +955,31 @@ describe('daemon over its socket', () => {
       await waitFor(() => daemon.sessions.agentRunning(b.id));
       return { a, b };
     };
-    const afterTool = (sessionId: string) =>
-      client.request(
-        'hooks.event',
-        hookEvent('PostToolUse', { tool_name: 'Bash', tool_input: {} }, { sessionEnv: sessionId }),
+    const startTool = async (sessionId: string) => {
+      const payload = { tool_name: 'Bash', tool_input: {}, tool_use_id: 'call' };
+      const send = (event: string) =>
+        client.request('hooks.event', hookEvent(event, payload, { sessionEnv: sessionId }));
+      await send('PreToolUse');
+      return () => send('PostToolUse');
+    };
+    const afterTool = async (sessionId: string) => (await startTool(sessionId))();
+
+    it('delivers CI and project notes to the current turn even when the clock moves back', async () => {
+      const { b } = await projectChangeByA();
+      ciNotes('CI failed.');
+      const at = Date.now();
+      const send = (event: string, turn_id: string, offset: number) =>
+        client.request(
+          'hooks.event',
+          hookEvent(event, { turn_id }, { sessionEnv: b.id, at: at + offset }),
+        );
+      await send('UserPromptSubmit', 'current', 0);
+      expect(await send('PostToolUse', 'previous', -2000)).toBeNull();
+      const answer = await send('PostToolUse', 'current', -1000);
+      expect(JSON.parse(answer!.stdout).hookSpecificOutput.additionalContext).toBe(
+        `CI failed.\n\n${PROJECT_CHANGED_NOTE}`,
       );
+    });
 
     it('adds the project change note to the next answer after a tool, once', async () => {
       ciNotes(null);
@@ -971,10 +998,11 @@ describe('daemon over its socket', () => {
     it('keeps the change note from the late hook of an agent that stopped', async () => {
       ciNotes(null);
       const { b } = await projectChangeByA();
+      const complete = await startTool(b.id);
       const [terminal] = await client.request('terminals.list', { sessionId: b.id });
       daemon.host.kill(terminal!.id);
       await waitFor(() => !daemon.sessions.agentRunning(b.id));
-      expect(await afterTool(b.id)).toBeNull();
+      expect(await complete()).toBeNull();
       expect(daemon.projects.changedSince(b.id)).toBe(true);
     });
 
