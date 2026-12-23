@@ -15,12 +15,10 @@ import { Discussion, DiscussButton, UpdatedNote } from './Discussion.tsx';
 import { Excerpt } from './Excerpt.tsx';
 import { CommentContent, EditField, lineLabel, useUpdateComment } from './ReviewComments.tsx';
 import { focusBlock, useReviewState } from './reviewState.ts';
+import { Place, type Lines, type OpenFile } from './Place.tsx';
 import { commentsInOrder, isCurrent, overallOf, sendable, toDecide } from './review.ts';
 import { holdingSubmit, useUnsavedField } from './unsaved.ts';
 import styles from './ReviewsView.module.css';
-
-/** Opens a file in Changes, at a line when it has one. */
-export type OpenFile = (path: string, line?: number) => void;
 
 /** The overall comment as it goes out, and a newer proposal of the agent that waits beside it. */
 function OverallComment() {
@@ -193,22 +191,6 @@ function OverallComment() {
         </div>
       )}
     </section>
-  );
-}
-
-type Lines = Pick<ReviewComment, 'path' | 'fromLine' | 'toLine'>;
-
-/** The file and the lines of a comment. */
-function Place({ at }: { at: Lines }) {
-  const slash = at.path.lastIndexOf('/') + 1;
-  return (
-    <>
-      <code className={styles.path} title={at.path}>
-        <span>{at.path.slice(0, slash)}</span>
-        {at.path.slice(slash)}
-      </code>
-      {at.toLine !== null && <span className={styles.dim}>{lineLabel(at)}</span>}
-    </>
   );
 }
 

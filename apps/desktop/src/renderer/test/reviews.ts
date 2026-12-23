@@ -1,4 +1,6 @@
 import type {
+  HostComment,
+  HostReview,
   HostReviewThread,
   ReviewComment,
   ReviewPullRequest,
@@ -54,6 +56,26 @@ export const hostThread = (patch: Partial<HostReviewThread> = {}): HostReviewThr
   ...patch,
 });
 
+export const hostComment = (patch: Partial<HostComment> = {}): HostComment => ({
+  id: 'IC_1',
+  author: { login: 'dana', bot: false },
+  body: 'I will split this up.',
+  createdAt: 0,
+  editedAt: null,
+  ...patch,
+});
+
+/** A review that the owner sent. */
+export const sentReview = (patch: Partial<HostReview> = {}): HostReview => ({
+  id: 'PRR_1',
+  author: { login: 'owner', bot: false },
+  state: 'changes_requested',
+  body: 'The loop has no limit.',
+  submittedAt: 0,
+  commitOid: 'c'.repeat(40),
+  ...patch,
+});
+
 /** The review of session s1, at the pinned head 0123456789abcdef, over the workspace of changes.ts. */
 export const reviewView = (patch: Partial<ReviewView> = {}): ReviewView => ({
   sessionId: 's1',
@@ -71,5 +93,6 @@ export const reviewView = (patch: Partial<ReviewView> = {}): ReviewView => ({
   overall: null,
   discussions: true,
   suggestions: null,
+  host: { viewer: 'owner', comments: [], reviews: [], sentReviews: [] },
   ...patch,
 });

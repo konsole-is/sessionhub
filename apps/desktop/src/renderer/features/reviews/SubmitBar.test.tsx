@@ -18,7 +18,10 @@ const overall = {
 const proposed = { id: 9, state: 'proposed' as const, origin: 'agent' as const };
 
 type Handlers = Parameters<typeof installBridge>[0];
-const show = (view: View, handlers: Handlers = { 'reviews.submit': () => ({ submitted: 0 }) }) => {
+const show = (
+  view: View,
+  handlers: Handlers = { 'reviews.submit': () => ({ submitted: 0, reviewId: 'PRR_1' }) },
+) => {
   const { request } = installBridge(handlers);
   renderWithQueries(<SubmitBar view={view} />);
   return { request, user: userEvent.setup() };

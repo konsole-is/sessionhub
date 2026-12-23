@@ -15,6 +15,7 @@ import {
   commentFields,
   conversationFields,
   linkFields,
+  pageBefore,
   toComment,
   toConversation,
   toLink,
@@ -24,6 +25,7 @@ import {
   type CommentNode,
   type ConversationNode,
   type LinkNode,
+  type PageInfoBefore,
   type UserNode,
 } from './comments.ts';
 import { issueFields, type IssueNode } from './issues.ts';
@@ -75,8 +77,9 @@ export function stateOf(node: StateNode): PullRequestState {
   return node.isDraft ? 'draft' : 'open';
 }
 
+const reviewFields = `id url state body submittedAt createdAt commit { oid } viewerDidAuthor ${userFields}`;
 const page = 'pageInfo { hasNextPage endCursor }';
-const threadFields = `id isResolved isOutdated path line startLine
+const threadFields = `id isResolved isOutdated path line startLine originalLine originalStartLine diffSide
   comments(first: 50) { ${page} nodes { ${commentFields} state } }
   reviewOf: comments(first: 1) { nodes { pullRequestReview { id } } }`;
 
@@ -95,14 +98,14 @@ const fields = `
     oid messageHeadline committedDate author { name user { login } }
   } } }
   ${conversationFields}
-  reviews(last: 100) { nodes { id url state body submittedAt createdAt commit { oid } viewerDidAuthor ${userFields} } }
+  reviews(last: 100) { nodes { ${reviewFields} } ${pageBefore} }
   closingIssuesReferences(first: 25) { nodes { ${linkFields} } }
   reviewThreads(first: 100) { ${page} nodes { ${threadFields} } }
 `;
 
 // The last 100 reviews of a busy pull request can leave out those of the owner.
 const ownReviewFields = `
-  ownReviews: reviews(last: 1, author: $viewer, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) { nodes { commit { oid } } }
+  ownReviews: reviews(last: 100, author: $viewer, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) { nodes { ${reviewFields} } }
   ownPending: reviews(first: 1, author: $viewer, states: [PENDING]) { totalCount }
 `;
 
@@ -117,7 +120,7 @@ function itemField(ref: ItemRef, own: boolean): string {
 
 /**
  * One GraphQL query for several pull requests and issues, one alias each. When `own` is true
- * and an item can be a pull request, it also reads the newest submitted review of the owner and
+ * and an item can be a pull request, it also reads the submitted reviews of the owner and
  * whether the owner has a pending review, and it takes the owner's login in the variable `viewer`.
  */
 export function buildQuery(refs: ItemRef[], own = false): string {
@@ -173,9 +176,24 @@ export interface ThreadNode {
   path: string;
   line: number | null;
   startLine: number | null;
+  originalLine?: number | null;
+  originalStartLine?: number | null;
+  diffSide?: 'LEFT' | 'RIGHT';
   comments: { pageInfo?: PageInfo; nodes: CommentNode[] };
   /** The first comment of the thread, for the review that it belongs to. */
   reviewOf?: { nodes: Array<{ pullRequestReview: { id: string } | null }> };
+}
+
+export interface ReviewNode {
+  id: string;
+  url?: string;
+  state: string;
+  body: string;
+  submittedAt: string | null;
+  createdAt: string;
+  author: UserNode | null;
+  commit?: { oid: string } | null;
+  viewerDidAuthor?: boolean;
 }
 
 export interface PullRequestNode {
@@ -203,22 +221,10 @@ export interface PullRequestNode {
     }>;
   };
   comments?: ConversationNode;
-  reviews?: {
-    nodes: Array<{
-      id: string;
-      url?: string;
-      state: string;
-      body: string;
-      submittedAt: string | null;
-      createdAt: string;
-      author: UserNode | null;
-      commit?: { oid: string } | null;
-      viewerDidAuthor?: boolean;
-    }>;
-  };
+  reviews?: { pageInfo?: PageInfoBefore; nodes: ReviewNode[] };
   closingIssuesReferences?: { nodes: LinkNode[] };
-  /** The newest submitted review of the owner, when the query asked for it. */
-  ownReviews?: { nodes: Array<{ commit: { oid: string } | null }> };
+  /** The newest submitted reviews of the owner, when the query asked for them. */
+  ownReviews?: { nodes: ReviewNode[] };
   /** The pending reviews of the owner, when the query asked for them. */
   ownPending?: { totalCount: number };
   state: 'OPEN' | 'CLOSED' | 'MERGED';
@@ -254,6 +260,32 @@ export type QueryResult = { viewer?: { login: string } | null } & Record<
     item?: PullRequestNode | IssueNode | null;
   } | null
 >;
+
+/** Adds the comments and the reviews of `node` before those that it has. */
+export async function fetchOlderPages(
+  node: PullRequestNode,
+  graphql: GraphqlRunner,
+): Promise<void> {
+  const addOlder = async <T>(
+    field: string,
+    selection: string,
+    known: { pageInfo?: PageInfoBefore; nodes: T[] } | undefined,
+  ) => {
+    let at = known?.pageInfo;
+    while (known && node.id && at?.hasPreviousPage && at.startCursor) {
+      const data = (await graphql(
+        `query($id: ID!, $before: String!) { node(id: $id) { ... on PullRequest {
+          older: ${field}(last: 100, before: $before) { nodes { ${selection} } ${pageBefore} } } } }`,
+        { id: node.id, before: at.startCursor },
+      )) as { node: { older: { pageInfo?: PageInfoBefore; nodes: T[] } } | null };
+      if (!data.node) break;
+      known.nodes.unshift(...data.node.older.nodes);
+      at = data.node.older.pageInfo;
+    }
+  };
+  await addOlder('comments', commentFields, node.comments);
+  await addOlder('reviews', reviewFields, node.reviews);
+}
 
 /**
  * Adds the review threads and comments past the first page of `node`, so a pull request
@@ -335,6 +367,16 @@ const reviewStates: Record<string, HostReview['state']> = {
   PENDING: 'pending',
 };
 
+const toReview = (review: ReviewNode): HostReview => ({
+  id: review.id,
+  url: review.url,
+  author: toUser(review.author),
+  state: reviewStates[review.state] ?? 'commented',
+  body: review.body,
+  submittedAt: Date.parse(review.submittedAt ?? review.createdAt),
+  commitOid: review.commit?.oid ?? null,
+});
+
 function toCheck(node: CheckNode): HostCheck {
   if (node.__typename === 'CheckRun') {
     const state =
@@ -387,6 +429,9 @@ export function toSnapshot(
     path: thread.path,
     startLine: thread.startLine,
     line: thread.line,
+    originalStartLine: thread.originalStartLine ?? null,
+    originalLine: thread.originalLine ?? null,
+    ...(thread.diffSide === 'LEFT' ? { oldSide: true } : {}),
     resolved: thread.isResolved,
     outdated: thread.isOutdated,
     comments: thread.comments.nodes.map(toComment),
@@ -397,9 +442,21 @@ export function toSnapshot(
   const closing = (node.closingIssuesReferences?.nodes ?? []).map((issue) => toLink(issue, true));
   const allReviews = node.reviews?.nodes ?? [];
   const ownReviews = allReviews.filter((review) => review.viewerDidAuthor === true);
-  const ownSubmitted = ownReviews
-    .filter((review) => review.state !== 'PENDING' && review.submittedAt)
-    .sort((a, b) => Date.parse(a.submittedAt!) - Date.parse(b.submittedAt!));
+  // GitHub makes a review of each direct reply. It has no text and starts no thread.
+  const startsThread = new Set(threads.map((thread) => thread.reviewId));
+  // Many direct replies can push an older review out of `ownReviews`.
+  const everyOwn = new Map(
+    [...ownReviews, ...(node.ownReviews?.nodes ?? [])].map((review) => [review.id, review]),
+  );
+  const viewerReviews = [...everyOwn.values()]
+    .filter(
+      (review) =>
+        review.state !== 'PENDING' &&
+        review.submittedAt &&
+        (review.state !== 'COMMENTED' || review.body.trim() !== '' || startsThread.has(review.id)),
+    )
+    .map(toReview)
+    .sort((a, b) => a.submittedAt - b.submittedAt);
   return {
     kind: 'pr',
     title: node.title,
@@ -448,20 +505,9 @@ export function toSnapshot(
       checksTruncated: checksCommit?.statusCheckRollup?.contexts.pageInfo?.hasNextPage === true,
       checks: contexts.map(toCheck),
       ...toConversation(node.comments),
-      reviews: allReviews
-        .filter((review) => review.body.trim() !== '')
-        .map((review) => ({
-          id: review.id,
-          url: review.url,
-          author: toUser(review.author),
-          state: reviewStates[review.state] ?? 'commented',
-          body: review.body,
-          submittedAt: Date.parse(review.submittedAt ?? review.createdAt),
-          commitOid: review.commit?.oid ?? null,
-        })),
-      viewerReviewCommit: node.ownReviews
-        ? (node.ownReviews.nodes[0]?.commit?.oid ?? null)
-        : (ownSubmitted.at(-1)?.commit?.oid ?? null),
+      reviews: allReviews.filter((review) => review.body.trim() !== '').map(toReview),
+      viewerReviews,
+      viewerReviewCommit: viewerReviews.at(-1)?.commitOid ?? null,
       viewerHasPendingReview: node.ownPending
         ? node.ownPending.totalCount > 0
         : ownReviews.some((review) => review.state === 'PENDING'),

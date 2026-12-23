@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import type { ReviewView, Thread, ThreadAbout } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
@@ -9,10 +10,36 @@ import { ErrorText } from '../../components/ErrorText.tsx';
 import { waitingForSession } from '../changes/threads.ts';
 import { Markdown } from '../overview/Markdown.tsx';
 import { focusBlock, useReviewState } from './reviewState.ts';
-import { discussionOf, type Discussed } from './review.ts';
+import { discussionOf } from './review.ts';
 import styles from './Discussion.module.css';
 
 const formatted = (body: string) => <Markdown breaks text={body} />;
+
+/** Sends a private message about `about`, which starts or continues its discussion. */
+export const discuss = (view: ReviewView, about: ThreadAbout, body: string) =>
+  request('threads.create', {
+    sessionId: view.sessionId,
+    root: view.workspace.root,
+    path: '',
+    fromLine: null,
+    toLine: null,
+    body,
+    about,
+  });
+
+/** The messages of a discussion, and whether an answer is on its way. */
+export function DiscussionMessages({ thread }: { thread: Thread | undefined }) {
+  const { agent } = useReviewState();
+  if (!thread) return null;
+  return (
+    <>
+      <MessageList messages={thread.messages} renderBody={formatted} />
+      {waitingForSession(thread) && (
+        <ReplyStatus>{`Waiting for the answer of ${agent}`}</ReplyStatus>
+      )}
+    </>
+  );
+}
 
 const UPDATE_REQUEST = 'Update the comment with what we agreed.';
 
@@ -22,7 +49,7 @@ export function DiscussButton({
   open,
   onOpen,
 }: {
-  about: Discussed;
+  about: ThreadAbout;
   open: boolean;
   onOpen: (open: boolean) => void;
 }) {
@@ -46,7 +73,7 @@ export function Discussion({
   updated,
   onClose,
 }: {
-  about: Discussed;
+  about: ThreadAbout;
   open: boolean;
   /** True while the comment has the text of an update that the agent made. */
   updated: boolean;
@@ -61,16 +88,7 @@ export function Discussion({
   const waiting = thread !== undefined && waitingForSession(thread);
   const lastQuestion = thread?.messages.findLast((message) => message.author === 'you');
   const settled = updated && (thread?.appliedAt ?? 0) >= (lastQuestion?.at ?? 0);
-  const send = (body: string) =>
-    request('threads.create', {
-      sessionId: view.sessionId,
-      root: view.workspace.root,
-      path: '',
-      fromLine: null,
-      toLine: null,
-      body,
-      about,
-    });
+  const send = (body: string) => discuss(view, about, body);
   if (!used) return null;
   return (
     <section
@@ -80,8 +98,7 @@ export function Discussion({
       hidden={!open}
     >
       <p className={styles.dim}>Private: only you and {agent} see this.</p>
-      {thread && <MessageList messages={thread.messages} renderBody={formatted} />}
-      {waiting && <ReplyStatus>{`Waiting for the answer of ${agent}`}</ReplyStatus>}
+      <DiscussionMessages thread={thread} />
       {thread && !waiting && !settled && (
         <Button
           size="sm"

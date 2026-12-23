@@ -2312,6 +2312,7 @@ describe('propose_review_comments', () => {
       proposedReview: null,
       overall: null,
       suggestions: null,
+      hostData: { viewer: null, comments: [], reviews: [], sentReviews: [] },
       createdAt: 1,
     });
     const propose = (comments: unknown[]) =>

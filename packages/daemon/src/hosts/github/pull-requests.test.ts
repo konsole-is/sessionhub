@@ -306,12 +306,12 @@ describe('toSnapshot detail', () => {
     ]);
   });
 
-  it('asks for the newest submitted review and the pending review of the owner by a variable', () => {
+  it('asks for the submitted reviews and the pending review of the owner by a variable', () => {
     const refs = [{ host: 'github', owner: 'a', repo: 'b', number: 1, kind: 'pr' as const }];
     const query = buildQuery(refs, true);
     expect(query).toMatch(/^query\(\$viewer: String!\) \{/);
     expect(query).toContain(
-      'ownReviews: reviews(last: 1, author: $viewer, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED])',
+      'ownReviews: reviews(last: 100, author: $viewer, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED])',
     );
     expect(query).toContain('ownPending: reviews(first: 1, author: $viewer, states: [PENDING])');
     expect(buildQuery(refs)).not.toContain('$viewer');
@@ -397,12 +397,31 @@ describe('toSnapshot detail', () => {
       ).toBe(false);
     });
 
+    it('keeps a review of the owner that many direct replies pushed out of the list apart', () => {
+      const own = (id: string, commit: string, at: string) =>
+        review(id, 'APPROVED', commit, at, true);
+      const { viewerReviews } = toSnapshot(
+        {
+          ...prNode(),
+          reviews: {
+            nodes: [
+              own('R_1', 'c1', '2026-12-11T10:00:00Z'),
+              own('R_2', 'c2', '2026-12-13T10:00:00Z'),
+            ],
+          },
+          ownReviews: { nodes: [own('R_2', 'c2', '2026-12-13T10:00:00Z')] },
+        } as PullRequestNode,
+        1,
+      ).detail;
+      expect(viewerReviews?.map(({ id }) => id)).toEqual(['R_1', 'R_2']);
+    });
+
     it('takes the review of the owner that GitHub gives apart, also when the last 100 lack it', () => {
       const detail = toSnapshot(
         {
           ...prNode(),
           reviews: { nodes: [review('R_3', 'APPROVED', 'c3', '2026-12-13T12:00:00Z', false)] },
-          ownReviews: { nodes: [{ commit: { oid: 'c0' } }] },
+          ownReviews: { nodes: [review('R_0', 'APPROVED', 'c0', '2026-12-12T12:00:00Z', true)] },
           ownPending: { totalCount: 1 },
         } as PullRequestNode,
         1,
@@ -412,7 +431,7 @@ describe('toSnapshot detail', () => {
       const none = toSnapshot(
         {
           ...prNode(),
-          reviews: { nodes: [review('R_1', 'APPROVED', 'c1', '2026-12-13T10:00:00Z', true)] },
+          reviews: { nodes: [review('R_1', 'APPROVED', 'c1', '2026-12-13T10:00:00Z', false)] },
           ownReviews: { nodes: [] },
           ownPending: { totalCount: 0 },
         } as PullRequestNode,

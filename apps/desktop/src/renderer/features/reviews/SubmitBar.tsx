@@ -10,7 +10,14 @@ import { ErrorText } from '../../components/ErrorText.tsx';
 import { plural } from '../../components/format.ts';
 import { menuStep } from '../../components/menuKeys.ts';
 import { Markdown } from '../overview/Markdown.tsx';
-import { afterSubmit, isCurrent, overallOf, sendable, toDecide } from './review.ts';
+import {
+  afterSubmit,
+  isCurrent,
+  overallOf,
+  sendable,
+  toDecide,
+  type ReviewEntry,
+} from './review.ts';
 import { useHasUnsaved, useSubmitHeld } from './unsaved.ts';
 import styles from './SubmitBar.module.css';
 
@@ -34,10 +41,13 @@ const emptyHint = 'Write an overall comment or a line comment first.';
 export function SubmitBar({
   view,
   onReview,
+  onSent,
 }: {
   view: ReviewView;
   /** Opens the review in progress. Absent where it shows already. */
   onReview?: (() => void) | undefined;
+  /** Called after a Submit with the entry that shows what went out. */
+  onSent?: ((entry: ReviewEntry) => void) | undefined;
 }) {
   const queryClient = useQueryClient();
   const submit = useAction();
@@ -104,10 +114,11 @@ export function SubmitBar({
   const send = (event: ReviewEvent) => {
     close();
     setSent(false);
+    let result: { reviewId?: string | null } = {};
     void submit
       .run(async () => {
         try {
-          await request('reviews.submit', {
+          result = await request('reviews.submit', {
             sessionId: view.sessionId,
             event,
             body: overall?.body ?? '',
@@ -127,7 +138,13 @@ export function SubmitBar({
         queryClient.setQueryData<ReviewView>(queryKey, (now) => now && afterSubmit(now, view));
         void queryClient.invalidateQueries({ queryKey });
       })
-      .then(setSent);
+      .then((ok) => {
+        setSent(ok);
+        const { reviewId } = result;
+        // An older daemon gives no id. Without the bar, the owner went to another entry.
+        if (!ok || reviewId === undefined || !root.current) return;
+        onSent?.(reviewId === null ? { kind: 'others' } : { kind: 'sent', id: reviewId });
+      });
   };
 
   return (

@@ -11,12 +11,13 @@ import { keys, useFile } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
 import { Button } from '../../components/Button.tsx';
-import { Composer } from '../../components/chat/Composer.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { plural } from '../../components/format.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { DraftSpeech } from '../speech/DraftSpeech.tsx';
+import { Answer } from './Answer.tsx';
 import { Discussion, DiscussButton, UpdatedNote } from './Discussion.tsx';
+import { OpenThread, type OpenFile } from './Place.tsx';
 import { focusBlock, useReviewState } from './reviewState.ts';
 import { useUnsavedField } from './unsaved.ts';
 import { Markdown } from '../overview/Markdown.tsx';
@@ -262,30 +263,40 @@ export function CommentBlock({ comment }: { comment: ReviewComment }) {
 }
 
 /**
- * A review thread that exists on GitHub. It is read-only: a reply is a draft that goes out with
- * the next Submit. A resolved thread without a draft reply shows as one line until it is opened.
+ * A review thread that exists on GitHub, with the draft replies that go out with the next Submit.
+ * A resolved thread without a draft reply shows as one line until it is opened. With
+ * `onOpenFile`, the thread is away from its code: it names its lines and always starts as one line.
  */
-export function HostThreadBlock({ thread }: { thread: HostReviewThread }) {
+export function HostThreadBlock({
+  thread,
+  onOpenFile,
+}: {
+  thread: HostReviewThread;
+  onOpenFile?: OpenFile;
+}) {
   const { view } = useReviewState();
-  const [replying, setReplying] = useState(false);
-  const [reply, setReply] = useState('');
-  const [dictating, setDictating] = useState(false);
-  useUnsavedField(view.sessionId, replying && (dictating || reply.trim() !== ''));
   const replies = view.comments.filter(
     (comment) => comment.replyTo === thread.id && comment.state === 'draft',
   );
-  const last = thread.comments.at(-1);
   const first = thread.comments[0];
+  const away = onOpenFile !== undefined;
+  const line = thread.line ?? thread.originalLine ?? null;
+  const start = thread.line === null ? thread.originalStartLine : thread.startLine;
+  const range = line === null ? '' : `, ${lineLabel({ fromLine: start ?? null, toLine: line })}`;
+  const place = `on ${thread.path}${range.toLowerCase()}`;
   const [opened, setOpened] = useState(false);
-  const folds = thread.resolved && replies.length === 0 && !replying;
+  const folds = (thread.resolved || away) && replies.length === 0;
   const folded = folds && !opened;
+  // Folded after it was open, the thread keeps the texts in its fields.
+  const [shown, setShown] = useState(!folded);
+  if (!folded && !shown) setShown(true);
   return (
     <div
       className={styles.hostThread}
       data-host-thread
       data-resolved={thread.resolved}
       role="group"
-      aria-label="Thread on GitHub"
+      aria-label={away ? `Thread ${place}` : 'Thread on GitHub'}
       data-part
       data-part-self
       tabIndex={-1}
@@ -297,60 +308,41 @@ export function HostThreadBlock({ thread }: { thread: HostReviewThread }) {
           aria-expanded={!folded}
           onClick={() => setOpened(!opened)}
         >
-          <Badge tone="done">resolved</Badge>
+          {thread.resolved && <Badge tone="done">resolved</Badge>}
           {thread.outdated && <Badge>outdated</Badge>}
           <span className={styles.author}>{first?.author.login}</span>
+          {away && <span className={styles.place}>{place}</span>}
           <span className={styles.excerpt}>{folded && first?.body}</span>
           <span>{plural(thread.comments.length, 'comment')}</span>
           <Icon name={folded ? 'chevron' : 'up'} size={14} />
         </button>
       ) : (
         <div className={styles.blockHeader}>
-          <span>On GitHub</span>
+          <span>{away ? place : 'On GitHub'}</span>
           {thread.outdated && <Badge>outdated</Badge>}
           {thread.resolved && <Badge tone="done">resolved</Badge>}
         </div>
       )}
-      {!folded && (
-        <>
+      {shown && (
+        <div hidden={folded}>
           {thread.comments.map((comment) => (
             <div key={comment.id} className={styles.hostComment}>
               <span className={styles.author}>{comment.author.login}</span>
+              {comment.pending && <Badge>Not submitted</Badge>}
               <Markdown breaks className={styles.text!} text={comment.body} />
             </div>
           ))}
           {replies.map((reply) => (
             <CommentBlock key={reply.id} comment={reply} />
           ))}
-          {replying ? (
-            <Composer
-              autoFocus
-              placeholder={`Reply to ${last?.author.login ?? 'the thread'}`}
-              value={reply}
-              onChange={setReply}
-              onDictating={setDictating}
-              onCancel={() => {
-                setReply('');
-                setReplying(false);
-              }}
-              onSend={async (body) => {
-                await request('reviews.addDraft', {
-                  sessionId: view.sessionId,
-                  replyTo: thread.id,
-                  body,
-                  origin: 'you',
-                });
-              }}
-              onSent={() => setReplying(false)}
-            />
-          ) : (
-            <div className={styles.actions}>
-              <Button size="sm" variant="ghost" onClick={() => setReplying(true)}>
-                Reply
-              </Button>
-            </div>
-          )}
-        </>
+          {onOpenFile && <OpenThread thread={thread} onOpenFile={onOpenFile} />}
+          <Answer
+            about={{ kind: 'hostThread', id: thread.id }}
+            target={{ kind: 'thread', threadId: thread.id }}
+            // A thread that someone resolves while the owner writes stays open.
+            onOpen={() => setOpened(true)}
+          />
+        </div>
       )}
     </div>
   );

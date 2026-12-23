@@ -204,12 +204,12 @@ export interface HostLinks {
  */
 export interface CodeHost extends HostLinks {
   /**
-   * Reads the full state of the pull requests and issues `refs`, by `itemKey`, in as few
-   * requests as the host allows. A ref of unknown kind reads as what the host holds.
-   * Rejects with `HostUnavailableError` or `RateLimitError` when the host cannot be read
-   * now, and with another error only when no item could be read at all.
+   * Reads the full state of the pull requests and issues `refs`, by `itemKey`, in as few requests as
+   * the host allows, with the older comments and reviews only when `older` is true. A ref of unknown
+   * kind reads as what the host holds. Rejects with `HostUnavailableError` or `RateLimitError` when
+   * the host cannot be read now, and with another error only when no item could be read at all.
    */
-  fetchItems(refs: ItemRef[]): Promise<Map<string, ItemRead>>;
+  fetchItems(refs: ItemRef[], older?: boolean): Promise<Map<string, ItemRead>>;
   /**
    * The state and head commit of each pull request `refs`, by `itemKey`, without its reviews, comments and
    * checks. A pull request that the host does not find gives no entry. Rejects when the host
@@ -248,6 +248,17 @@ export interface CodeHost extends HostLinks {
   updateDescription(ref: ItemRef, body: string, expectedBody: string): Promise<void>;
   /** Posts `body` as a new comment on the pull request or issue `ref`, and resolves with its id. */
   addComment(ref: ItemRef, body: string): Promise<string>;
+  /** As `findOwnReply`, for the comments on the pull request `ref` itself. */
+  findOwnComment(
+    ref: ItemRef,
+    body: string,
+    since: number,
+    held: Set<string>,
+  ): Promise<string | null>;
+  /** True when the repository of `ref` has the commit `commit`. Rejects when it cannot be read. */
+  hasCommit(ref: ItemRef, commit: string): Promise<boolean>;
+  /** True while the owner has a review on the pull request `ref` that is not submitted. */
+  hasPendingReview(ref: ItemRef): Promise<boolean>;
   /**
    * Deletes `branch` of the repository `slug`, only when its tip is `expectedOid`: `moved`
    * when the tip is another commit, `missing` when the branch does not exist.

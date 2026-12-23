@@ -159,7 +159,7 @@ describe('large code views', () => {
     const reply = await screen.findByRole('textbox', { name: 'Reply to the session' });
     fireEvent.change(reply, { target: { value: 'Reply in progress' } });
     fireEvent.click(line(6)!);
-    fireEvent.change(screen.getByRole('textbox', { name: 'Comment on line 6' }), {
+    fireEvent.change(screen.getByRole('textbox', { name: 'Ask Claude about line 6' }), {
       target: { value: 'Check this' },
     });
     const scroller = document.querySelector<HTMLElement>('[data-main-scroller]')!;
@@ -172,7 +172,9 @@ describe('large code views', () => {
     rerender(review(true));
     expect(scroller.scrollTop).toBe(340);
     expect(line(6)).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('textbox', { name: 'Comment on line 6' })).toHaveValue('Check this');
+    expect(screen.getByRole('textbox', { name: 'Ask Claude about line 6' })).toHaveValue(
+      'Check this',
+    );
     expect(screen.getByRole('textbox', { name: 'Reply to the session' })).toHaveValue(
       'Reply in progress',
     );

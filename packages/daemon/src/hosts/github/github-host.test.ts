@@ -9,6 +9,7 @@ import {
   RateLimitError,
   MAY_HAVE_PUBLISHED_TEXT,
   PENDING_LEFT_TEXT,
+  type PullRequestSnapshot,
   type ItemRef,
   type SubmitReviewInput,
 } from '../code-host.ts';
@@ -71,6 +72,62 @@ describe('GithubHost.fetchItems', () => {
     expect(calls[1]!.variables).toEqual({ viewer: 'mona' });
     expect(calls[1]!.query).toContain('query($viewer: String!)');
     expect(calls[1]!.query).not.toContain('mona');
+  });
+
+  it('reads the older comments and reviews only when asked', async () => {
+    const at = '2026-12-13T10:00:00Z';
+    const author = { login: 'mona', __typename: 'User' };
+    const said = (id: string) => ({ id, body: id, createdAt: at, author });
+    const reviewed = (id: string) => ({
+      ...said(id),
+      state: 'COMMENTED',
+      submittedAt: at,
+      viewerDidAuthor: true,
+    });
+    const more = (startCursor: string) => ({ hasPreviousPage: true, startCursor });
+    const calls: string[] = [];
+    const host = new GithubHost(async (query, variables) => {
+      const before = variables?.before;
+      if (!before)
+        return {
+          viewer: { login: 'mona' },
+          pr0: {
+            pullRequest: {
+              ...prNode(),
+              id: 'PR_5',
+              comments: { totalCount: 3, nodes: [said('C_3')], pageInfo: more('c3') },
+              reviews: { nodes: [reviewed('R_2')], pageInfo: more('r2') },
+            },
+          },
+        };
+      calls.push(before);
+      const ofComments = query.includes('older: comments(last: 100');
+      const pageInfo = before === 'c3' ? more('c2') : { hasPreviousPage: false, startCursor: 'x' };
+      const nodes = ofComments ? [said(before === 'c3' ? 'C_2' : 'C_1')] : [reviewed('R_1')];
+      return { node: { older: { nodes, pageInfo } } };
+    });
+    const read = async (older?: boolean) => {
+      const reads = await host.fetchItems([ref(5, 'pr')], older);
+      const { detail } = reads.get('github:acme/widgets#5') as PullRequestSnapshot;
+      const ids = (items: Array<{ id: string }> = []) => items.map(({ id }) => id);
+      return [ids(detail.comments), ids(detail.reviews), ids(detail.viewerReviews)];
+    };
+    expect(await read()).toEqual([['C_3'], ['R_2'], ['R_2']]);
+    expect(calls).toEqual([]);
+    const reviews = ['R_1', 'R_2'];
+    expect(await read(true)).toEqual([['C_1', 'C_2', 'C_3'], reviews, reviews]);
+    expect(calls).toEqual(['c3', 'c2', 'r2']);
+  });
+
+  it('tells whether GitHub has a commit, and rejects when it cannot tell', async () => {
+    let repository: unknown = { object: { oid: 'a'.repeat(40) } };
+    const host = new GithubHost(async () => ({ repository }));
+    const has = () => host.hasCommit(ref(5, 'pr'), 'a'.repeat(40));
+    expect(await has()).toBe(true);
+    repository = { object: null };
+    expect(await has()).toBe(false);
+    repository = null;
+    await expect(has()).rejects.toThrow('acme/widgets');
   });
 
   it('passes no login with a batch of issues alone, also after a read gave it', async () => {
@@ -278,6 +335,48 @@ describe('GithubHost.addComment', () => {
     });
     expect(await host.addComment(ref(7, 'issue'), 'Thanks.')).toBe('IC_42');
     expect(calls[1]!.variables).toEqual({ subject: 'I_7', body: 'Thanks.' });
+  });
+});
+
+describe('GithubHost.findOwnComment', () => {
+  it('finds the newest comment of the owner with the text, since the time and not yet held', async () => {
+    const node = (id: string, login: string, body: string, createdAt: string) => ({
+      id,
+      body,
+      createdAt,
+      author: { login },
+    });
+    const host = new GithubHost(async () => ({
+      viewer: { login: 'owner' },
+      repository: {
+        pullRequest: {
+          comments: {
+            nodes: [
+              node('IC_1', 'owner', 'Done.', '2026-12-01T10:00:00Z'),
+              node('IC_2', 'owner', 'Done.', '2026-12-17T10:00:00Z'),
+              node('IC_3', 'owner', 'Done.', '2026-12-17T10:01:00Z'),
+              node('IC_4', 'mona', 'Done.', '2026-12-17T10:02:00Z'),
+              node('IC_5', 'owner', 'Other.', '2026-12-17T10:03:00Z'),
+            ],
+          },
+        },
+      },
+    }));
+    const since = Date.parse('2026-12-17T09:59:00Z');
+    const find = (held: string[]) =>
+      host.findOwnComment(ref(5, 'pr'), 'Done.', since, new Set(held));
+    expect(await find([])).toBe('IC_3');
+    expect(await find(['IC_3'])).toBe('IC_2');
+    expect(await find(['IC_2', 'IC_3'])).toBeNull();
+  });
+});
+
+describe('GithubHost.hasPendingReview', () => {
+  it.each([0, 1])('reads %i pending reviews', async (totalCount) => {
+    const host = new GithubHost(async () => ({
+      repository: { pullRequest: { reviews: { totalCount } } },
+    }));
+    expect(await host.hasPendingReview(ref(5, 'pr'))).toBe(totalCount > 0);
   });
 });
 

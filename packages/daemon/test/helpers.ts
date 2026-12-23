@@ -9,7 +9,7 @@ import { slashed } from '../../../test/platform.ts';
 import { Notifier } from '../src/notifier.ts';
 import { stripAnsi } from '../src/pty/scrollback.ts';
 import { openDatabase } from '../src/store/db.ts';
-import { Store, type ReviewRecord, type SessionRecord } from '../src/store/store.ts';
+import { NO_HOST_DATA, Store, type ReviewRecord, type SessionRecord } from '../src/store/store.ts';
 
 /** Whether a process with this id runs. */
 export function isAlive(pid: number): boolean {
@@ -118,6 +118,7 @@ export function reviewRecord(patch: Partial<ReviewRecord> = {}): ReviewRecord {
     proposedReview: null,
     overall: null,
     suggestions: null,
+    hostData: NO_HOST_DATA,
     createdAt: 5,
     ...patch,
   };

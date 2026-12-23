@@ -11,6 +11,7 @@ import { bridge, request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { Composer } from '../../components/chat/Composer.tsx';
+import { ReplySides } from '../../components/chat/ReplySides.tsx';
 import { conversationEntryId, type GitTarget } from './target.ts';
 import styles from './Conversation.module.css';
 import { Button } from '../../components/Button.tsx';
@@ -329,7 +330,6 @@ function Row({
   }
   if (!expanded && channel === 'reply') setChannel('chat');
   const privateChat = channel === 'chat';
-  const prefix = useId();
   const name = agentName || history?.messages.findLast((m) => m.author === 'agent')?.authorName;
   const agent = name ? name.charAt(0).toUpperCase() + name.slice(1) : 'the session';
   const decide = async (choice: 'accept' | 'reopen' | 'resolve' | 'read') => {
@@ -581,47 +581,14 @@ function Row({
               </section>
             ))}
           {thread && !sentComment && autoFixNote}
-          <div className={styles.tabs} role="tablist" aria-label="Reply destination">
-            {(['chat', 'reply'] as const).map((id) => (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                id={prefix + id}
-                aria-selected={channel === id}
-                aria-controls={prefix + '-composer'}
-                tabIndex={channel === id ? 0 : -1}
-                onClick={() => setChannel(id)}
-                onKeyDown={(event) => {
-                  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-                  event.preventDefault();
-                  const next =
-                    event.key === 'Home'
-                      ? 'chat'
-                      : event.key === 'End'
-                        ? 'reply'
-                        : privateChat
-                          ? 'reply'
-                          : 'chat';
-                  setChannel(next);
-                  document.getElementById(prefix + next)?.focus();
-                }}
-              >
-                <Icon name={id === 'chat' ? 'comment' : 'github'} size={14} />
-                {id === 'chat' ? `${agent} · Private` : `${item.hostName} · Public`}
-                {id === 'chat' && (
-                  <span className={styles.notice} role="status">
-                    {notice}
-                  </span>
-                )}
-              </button>
-            ))}
-          </div>
-          <div
-            role="tabpanel"
-            id={prefix + '-composer'}
-            aria-labelledby={prefix + channel}
-            className={styles.composer}
+          <ReplySides
+            agent={agent}
+            hostName={item.hostName}
+            side={privateChat ? 'private' : 'public'}
+            onSide={(side) => setChannel(side === 'private' ? 'chat' : 'reply')}
+            notice={notice ?? ''}
+            className={styles.sides}
+            panelClassName={styles.composer}
           >
             <div hidden={!privateChat}>
               <SessionChat
@@ -655,7 +622,7 @@ function Row({
                 }
               />
             </div>
-          </div>
+          </ReplySides>
         </div>
       )}
     </article>

@@ -976,12 +976,20 @@ export class Daemon {
       'reviews.get': ({ sessionId }) => this.reviewSessions.get(sessionId),
       'reviews.readFile': ({ sessionId, path, side, at }) =>
         this.reviewSessions.readFile(sessionId, path, side, at),
+      'reviews.readCommitFile': ({ sessionId, path, commit }) =>
+        this.reviewSessions.readCommitFile(sessionId, path, commit),
+      'reviews.reply': (params) => this.reviewSessions.reply(params),
       'reviews.addDraft': (params) => this.reviewSessions.addDraft(params),
       'reviews.updateComment': (params) => this.reviewSessions.updateComment(params),
       'reviews.propose': ({ sessionId }) => this.reviewSessions.propose(sessionId),
       'reviews.setOverall': (params) => this.reviewSessions.setOverall(params),
       'reviews.useProposedOverall': (params) => this.reviewSessions.useProposedOverall(params),
-      'reviews.submit': (params) => this.reviewSessions.submit(params),
+      'reviews.submit': async (params) => {
+        const sent = await this.reviewSessions.submit(params);
+        // The app opens the sent review, with the threads that the host made of its comments.
+        await this.reviewPoller.read(params.sessionId);
+        return sent;
+      },
       'projects.review': ({ projectId, command }) => {
         this.projects.review(projectId, reviewRequest.parse(command));
         return null;

@@ -32,6 +32,7 @@ import type {
   HostReviewThread,
   ProposedReview,
   ReviewComment,
+  ReviewHostData,
   ReviewOverall,
   SessionReview,
   SuggestionRequest,
@@ -188,6 +189,7 @@ export interface ReviewRecord {
   proposedReview: ProposedReview | null;
   overall: ReviewOverall | null;
   suggestions: SuggestionRequest | null;
+  hostData: ReviewHostData;
   createdAt: number;
 }
 
@@ -197,7 +199,17 @@ export interface ReviewCommentRecord extends ReviewComment {
   writtenAt: string;
   /** The state before the rejection, until a Submit makes the rejection final. */
   rejectedFrom: ReviewComment['state'] | null;
+  /** The id of the review on the host that the comment went out with. */
+  hostReviewId: string | null;
 }
+
+/** The host data of a review before the first read of it. */
+export const NO_HOST_DATA: ReviewHostData = {
+  viewer: null,
+  comments: [],
+  reviews: [],
+  sentReviews: [],
+};
 
 const reviewColumns: Record<keyof Omit<ReviewRecord, 'sessionId'>, string> = {
   slug: 'slug',
@@ -217,6 +229,7 @@ const reviewColumns: Record<keyof Omit<ReviewRecord, 'sessionId'>, string> = {
   proposedOnce: 'proposed_once',
   pendingReview: 'pending_review',
   hostThreads: 'host_threads',
+  hostData: 'host_data',
   proposedReview: 'proposed_review',
   overall: 'overall',
   suggestions: 'suggestions',
@@ -237,6 +250,7 @@ const reviewCommentColumns: Record<
   outdated: 'outdated',
   writtenAt: 'written_at',
   rejectedFrom: 'rejected_from',
+  hostReviewId: 'host_review_id',
   previous: 'previous',
   updatedAt: 'updated_at',
 };
@@ -261,6 +275,7 @@ function toReview(row: Row): ReviewRecord {
     proposedOnce: row.proposed_once === 1,
     pendingReview: row.pending_review === 1,
     hostThreads: json<HostReviewThread[]>(row.host_threads, []),
+    hostData: json<ReviewHostData>(row.host_data, NO_HOST_DATA),
     proposedReview: json<ProposedReview | null>(row.proposed_review, null),
     overall: json<ReviewOverall | null>(row.overall, null),
     suggestions: json<SuggestionRequest | null>(row.suggestions, null),
@@ -283,6 +298,7 @@ function toReviewComment(row: Row): ReviewCommentRecord {
     outdated: row.outdated === 1,
     writtenAt: row.written_at as string,
     rejectedFrom: (row.rejected_from as ReviewCommentRecord['rejectedFrom']) ?? null,
+    hostReviewId: (row.host_review_id as string | null) ?? null,
     createdAt: row.created_at as number,
     updatedAt: row.updated_at as number,
   };
@@ -1866,7 +1882,10 @@ export class Store {
 
   insertReviewComment(
     sessionId: string,
-    comment: Omit<ReviewCommentRecord, 'id' | 'createdAt' | 'updatedAt' | 'rejectedFrom'>,
+    comment: Omit<
+      ReviewCommentRecord,
+      'id' | 'createdAt' | 'updatedAt' | 'rejectedFrom' | 'hostReviewId'
+    >,
   ): ReviewCommentRecord {
     const now = Date.now();
     const result = this.db

@@ -12,6 +12,7 @@ import type { GitTarget, OpenGit } from '../git/target.ts';
 import { waitingCount } from '../git/git.ts';
 import type { ThreadFocus } from '../changes/focus.ts';
 import { toDecide } from '../reviews/review.ts';
+import type { ReviewEntry } from '../reviews/review.ts';
 import { ReviewsView } from '../reviews/ReviewsView.tsx';
 import { ReviewView } from '../reviews/ReviewView.tsx';
 import { plural } from '../../components/format.ts';
@@ -138,6 +139,7 @@ export function SessionView({
   const [reviewOpened, setReviewOpened] = useState(tab === 'review');
   if (tab === 'review' && !reviewOpened) setReviewOpened(true);
   const [reviewsOpened, setReviewsOpened] = useState(tab === 'reviews');
+  const [askedReview, setAskedReview] = useState<ReviewEntry | null>(null);
   if (tab === 'reviews' && !reviewsOpened) setReviewsOpened(true);
 
   // The tab that Tab reaches in the tab row: the one that has the focus, else the open tab.
@@ -279,7 +281,10 @@ export function SessionView({
                 <ReviewView
                   sessionId={session.id}
                   agent={titleCase(session.agent)}
-                  onOpenReviews={() => onTab('reviews')}
+                  onOpenReviews={(entry) => {
+                    setAskedReview(entry);
+                    onTab('reviews');
+                  }}
                   visible={tab === 'review'}
                   focus={focus}
                   onFocusHandled={onFocusHandled}
@@ -292,6 +297,7 @@ export function SessionView({
                   sessionId={session.id}
                   agent={titleCase(session.agent)}
                   visible={tab === 'reviews'}
+                  asked={askedReview}
                   onOpenFile={(path, line) => onOpenFile?.(path, line)}
                 />
               )}

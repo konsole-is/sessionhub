@@ -17,6 +17,7 @@ import { Button } from '../../components/Button.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { useStoredWidth, WidthResizer, type WidthBounds } from '../../components/WidthResizer.tsx';
 import { Composer } from '../../components/chat/Composer.tsx';
+import { ReplySides, type ReplySide } from '../../components/chat/ReplySides.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import type { LineRange } from '../changes/CodeView.tsx';
 import { FileNav, type FileRef } from '../changes/FileNav.tsx';
@@ -43,9 +44,9 @@ import {
   HostThreadBlock,
   lineComments,
 } from './ReviewComments.tsx';
-import { ReviewContext, type ReviewState } from './reviewState.ts';
+import { ReviewContext, useReviewState, type ReviewState } from './reviewState.ts';
 import { ReviewHeader } from './ReviewHeader.tsx';
-import { codeThreads } from './review.ts';
+import { codeThreads, type ReviewEntry } from './review.ts';
 import { SubmitBar } from './SubmitBar.tsx';
 import { useUnsavedField } from './unsaved.ts';
 import styles from './ReviewView.module.css';
@@ -191,7 +192,10 @@ function useAddDraft(view: View) {
     );
 }
 
-/** The form under selected lines: a draft comment, or a private question to the review session. */
+/**
+ * The form under selected lines: a private question to the agent, or a comment for the review in
+ * progress. Both sides share one text, so the owner can write first and then choose.
+ */
 function LineForm({
   view,
   path,
@@ -203,73 +207,50 @@ function LineForm({
   range: LineRange;
   close: () => void;
 }) {
+  const { agent } = useReviewState();
   const [body, setBody] = useState('');
-  const action = useAction();
+  const [dictating, setDictating] = useState(false);
+  const [side, setSide] = useState<ReplySide>('private');
   const addDraft = useAddDraft(view);
   const createThread = use(CreateThreadContext);
-  const empty = body.trim() === '';
-  useUnsavedField(view.sessionId, !empty);
-  const run = (perform: () => Promise<unknown>) => {
-    if (empty) return;
-    void action.run(perform).then((ok) => ok && close());
-  };
+  const isPublic = side === 'public';
+  useUnsavedField(view.sessionId, isPublic && (dictating || body.trim() !== ''));
   const label = rangeLabel({ fromLine: range.from, toLine: range.to }).toLowerCase();
   const draftable = inOneHunk(view, path, range);
   return (
     <div className={styles.lineForm}>
-      <textarea
-        aria-label={`Comment on ${label}`}
-        placeholder={`Comment on ${label}`}
-        autoFocus
-        rows={2}
-        value={body}
-        readOnly={action.busy}
-        onChange={(change) => setBody(change.target.value)}
-        onKeyDown={(key) => {
-          if (key.key === 'Escape' && empty) close();
-        }}
-      />
-      <div className={styles.actions}>
-        <Button
-          size="sm"
-          variant="primary"
-          aria-disabled={action.busy || empty || !draftable}
-          disabled={!draftable}
-          onClick={() => run(() => addDraft(path, range, body.trim(), 'you'))}
-        >
-          Add draft comment
-        </Button>
-        <Button
-          size="sm"
-          aria-disabled={action.busy || empty}
-          onClick={() =>
-            run(() =>
-              createThread({
-                sessionId: view.sessionId,
-                root: view.workspace.root,
-                path,
-                fromLine: range.from,
-                toLine: range.to,
-                body: body.trim(),
-              }),
-            )
+      <ReplySides agent={agent} hostName="GitHub" side={side} onSide={setSide}>
+        <Composer
+          autoFocus
+          value={body}
+          onChange={setBody}
+          onDictating={setDictating}
+          sendable={!isPublic || draftable}
+          placeholder={isPublic ? `Comment on ${label}` : `Ask ${agent} about ${label}`}
+          sendLabel={isPublic ? 'Add to your review' : 'Ask'}
+          hint={
+            !isPublic
+              ? `Only you and ${agent} can see this.`
+              : draftable
+                ? 'It goes out when you submit your review.'
+                : 'GitHub takes review comments only on lines of the diff.'
           }
-        >
-          Ask the review session
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          aria-disabled={action.busy}
-          onClick={() => !action.busy && close()}
-        >
-          Cancel
-        </Button>
-      </div>
-      {!draftable && (
-        <p className={styles.muted}>GitHub takes review comments only on lines of the diff.</p>
-      )}
-      <ErrorText error={action.error} />
+          onCancel={close}
+          onSent={close}
+          onSend={(text) =>
+            isPublic
+              ? addDraft(path, range, text, 'you')
+              : createThread({
+                  sessionId: view.sessionId,
+                  root: view.workspace.root,
+                  path,
+                  fromLine: range.from,
+                  toLine: range.to,
+                  body: text,
+                })
+          }
+        />
+      </ReplySides>
     </div>
   );
 }
@@ -331,8 +312,8 @@ export function ReviewView({
   focus?: ThreadFocus | null;
   /** Called once the view has moved to `focus`, so the owner can drop the request. */
   onFocusHandled?: () => void;
-  /** Opens the review in progress in the Reviews tab. */
-  onOpenReviews?: () => void;
+  /** Opens an entry of the Reviews tab. */
+  onOpenReviews?: (entry: ReviewEntry) => void;
 }) {
   const { data: view, error, isStale, isFetching } = useReview(sessionId, visible);
   const queryClient = useQueryClient();
@@ -767,7 +748,11 @@ export function ReviewView({
                       )}
                     </div>
                   </div>
-                  <SubmitBar view={view} onReview={onOpenReviews} />
+                  <SubmitBar
+                    view={view}
+                    onReview={onOpenReviews && (() => onOpenReviews({ kind: 'yours' }))}
+                    onSent={onOpenReviews}
+                  />
                 </div>
               </SetReviewedContext>
             </CreateThreadContext>
