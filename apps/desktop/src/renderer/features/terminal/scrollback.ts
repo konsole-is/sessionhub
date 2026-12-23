@@ -4,7 +4,7 @@ import { request } from '../../api/bridge.ts';
 import { countCellsAsAgents } from './cell-widths.ts';
 
 type Page = ResultOf<'terminals.older'>;
-type PageResult = 'loaded' | 'end' | 'failed';
+type PageResult = number | 'end' | 'failed';
 export type HistoryNotice = 'expired' | 'failed' | null;
 
 // xterm 6 has no public API to insert parsed lines before the screen. Its
@@ -160,6 +160,7 @@ export function openScrollback(
         return 'end';
       }
       if (!page.rows || !(await prepend(term, page, current)) || !before) return 'end';
+      const added = first.line;
       if (
         page.continues &&
         first.line > 0 &&
@@ -173,7 +174,7 @@ export function openScrollback(
       // When only a page's tail fits, a later reflow must not skip the rest.
       before = normal.lines.length === normal.lines.maxLength ? undefined : page.older;
       notice(null);
-      return 'loaded';
+      return added;
     } catch {
       if (current()) notice('failed');
       return 'failed';

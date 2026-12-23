@@ -182,8 +182,30 @@ export function scrollbackLine(
   text: string,
   newer: number,
 ): number | undefined {
-  const row = matches(conversation(rows, history), history, wantedOf(text), true).at(-1 - newer);
-  return row === undefined ? undefined : Math.max(0, row - NEAR_TOP);
+  return scrollbackSearch(history, text, newer)(rows);
+}
+
+/** Search from newest to oldest. A message can run past the end of a page. */
+export function scrollbackSearch(history: TerminalHistory, text: string, newer: number) {
+  const wanted = wantedOf(text);
+  let latest = true;
+  const continuation: ScreenRow[][] = [];
+  return (page: ScreenRow[]) => {
+    const rows = latest ? conversation(page, history) : page;
+    latest = false;
+    const first = rows.findIndex((row) => row.text.startsWith(history.messageMark));
+    if (first < 0) {
+      continuation.push(rows);
+      return;
+    }
+    const complete = continuation.length ? rows.concat(...continuation.reverse()) : rows;
+    continuation.length = 0;
+    if (first > 0) continuation.push(rows.slice(0, first));
+    const found = matches(complete, history, wanted, true);
+    const row = found.at(-1 - newer);
+    newer -= found.length;
+    return row === undefined ? undefined : Math.max(0, row - NEAR_TOP);
+  };
 }
 
 /** How many rows the text moved down from one screen to the next. */

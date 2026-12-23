@@ -481,4 +481,31 @@ describe('terminal history on demand', () => {
     expect(await moving).toBe('found');
     expect(term.buffer.normal.viewportY).toBeGreaterThan(0);
   });
+
+  it('searches each loaded row once when a message is missing', async () => {
+    let remaining = 20;
+    const { term, pane } = await open(() => ({
+      cols: 12,
+      rows: 4,
+      buffer: 'log\r\nlog\r\nlog\r\nlog',
+      older: --remaining ? String(remaining) : undefined,
+    }));
+    const read = vi.spyOn(term.buffer.normal, 'getLine');
+    expect(await pane.jumpTo(history, 'Absent', 0)).toBe('missing');
+    expect(remaining).toBe(0);
+    expect(read.mock.calls.length).toBeGreaterThanOrEqual(84);
+    expect(read.mock.calls.length).toBeLessThan(150);
+  });
+
+  it('counts copies with part of a message on the next page', async () => {
+    const { pane, reads } = await open(
+      ({ before }) =>
+        before === 'first'
+          ? { cols: 12, rows: 3, buffer: 'together\r\n\r\n› All', older: 'second' }
+          : { cols: 12, rows: 2, buffer: '\r\n› All' },
+      'together\r\n\r\nlive\r\nprompt',
+    );
+    expect(await pane.jumpTo(history, 'All together', 1)).toBe('found');
+    expect(reads()).toHaveLength(2);
+  });
 });

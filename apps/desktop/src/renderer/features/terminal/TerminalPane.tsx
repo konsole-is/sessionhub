@@ -15,7 +15,7 @@ import { claudeGap } from './claude-gap.ts';
 import { cellText } from './file-links.ts';
 import {
   jumpToMessage,
-  scrollbackLine,
+  scrollbackSearch,
   type HistoryScreen,
   type JumpResult,
   type ScreenRow,
@@ -100,9 +100,11 @@ async function jumpInScrollback(
   signal: AbortSignal,
 ): Promise<JumpResult> {
   if (!history.scrollback) return 'missing';
+  let search = scrollbackSearch(history, text, newer);
+  let length = term.buffer.active.length;
   for (;;) {
-    const rows = Array.from({ length: term.buffer.active.length }, (_, y) => screenRow(term, y));
-    const line = scrollbackLine(rows, history, text, newer);
+    const { cols, rows } = term;
+    const line = search(Array.from({ length }, (_, y) => screenRow(term, y)));
     if (line !== undefined) {
       if (pages) pages.show(line);
       else term.scrollToLine(line);
@@ -110,9 +112,14 @@ async function jumpInScrollback(
     }
     const result = await pages?.load();
     if (signal.aborted || hasAgent(term) || result === 'failed') return 'stopped';
-    if (result !== 'loaded') {
+    if (typeof result !== 'number') {
       term.scrollToBottom();
       return 'missing';
+    }
+    length = result;
+    if (term.cols !== cols || term.rows !== rows) {
+      search = scrollbackSearch(history, text, newer);
+      length = term.buffer.active.length;
     }
   }
 }

@@ -493,6 +493,9 @@ class TerminalScreen {
     serializer.activate(
       Object.create(this.terminal, {
         cols: { value: width },
+        // The scratch terminal fits the whole page. Its blank rows never
+        // inherit the background color from scrolling.
+        ...(count && { rows: { value: count + 1 } }),
         buffer: {
           value: {
             normal: padded(alternate ? buffers.alternate : buffers.normal),
@@ -665,11 +668,20 @@ class TerminalScreen {
                 cursorBlink?: boolean;
               };
             };
-            _charsetService: { charset?: Record<string, string> };
+            _charsetService: {
+              charset?: Record<string, string>;
+              glevel: number;
+              _charsets: (Record<string, string> | undefined)[];
+            };
             _inputHandler: { _parser: { precedingJoinState: number } };
           };
         };
-        const charset = _core._charsetService.charset?.x === '│' ? '\x1b(0' : '';
+        const sets = _core._charsetService;
+        const charset =
+          Array.from('()*+', (prefix, i) => {
+            const set = i === sets.glevel ? sets.charset : sets._charsets[i];
+            return set?.x === '│' ? '\x1b' + prefix + '0' : '';
+          }).join('') + ['', '\x0e', '\x1bn', '\x1bo'][sets.glevel];
         const { cursorStyle, cursorBlink } = _core.coreService.decPrivateModes;
         let appearance = this.terminal.options.cursorBlink ? '' : '\x1b[?12l';
         if (cursorStyle) {

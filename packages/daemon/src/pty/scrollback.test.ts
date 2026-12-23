@@ -345,6 +345,32 @@ describe('Scrollback', () => {
     expect(snapshot.pendingReplies).toEqual(['\x1b]11;rgb:1111/2222/3333\x1b\\']);
   });
 
+  it('switches back from drawing box characters after opening a session', async () => {
+    const history = new Scrollback();
+    history.append('\x1b)0\x0ex');
+    const term = new xterm.Terminal({ cols: 120, rows: 32, allowProposedApi: true });
+    const { buffer } = await history.latest();
+    await new Promise<void>((done) => term.write(buffer + '\x0fx\x0ex', done));
+    expect(term.buffer.normal.getLine(0)?.translateToString(true)).toBe('│x│');
+    term.dispose();
+  });
+
+  it('keeps the background of erased cells throughout an older page', async () => {
+    const history = new Scrollback();
+    history.append('\x1b[41m' + 'a\x1b[K\r\n'.repeat(320));
+    const { older } = await history.latest();
+    const page = history.older(older!);
+    const term = new xterm.Terminal({
+      cols: page.cols,
+      rows: page.rows + 1,
+      allowProposedApi: true,
+    });
+    await new Promise<void>((done) => term.write(page.buffer, done));
+    for (let i = 0; i < page.rows; i++)
+      expect(term.buffer.normal.getLine(i)?.getCell(1)?.getBgColor()).toBe(1);
+    term.dispose();
+  });
+
   it('compresses older output losslessly and keeps the original cuts on eviction', async () => {
     const scrollback = new Scrollback(210_000);
     const first = '\x1b[?1049h' + '𐐷'.repeat(20_000);
