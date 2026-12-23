@@ -256,6 +256,7 @@ export function HostThreadBlock({ thread }: { thread: HostReviewThread }) {
           onClick={() => setOpened(!opened)}
         >
           <Badge tone="done">resolved</Badge>
+          {thread.outdated && <Badge>outdated</Badge>}
           <span className={styles.author}>{first?.author.login}</span>
           <span className={styles.excerpt}>{folded && first?.body}</span>
           <span>{plural(thread.comments.length, 'comment')}</span>

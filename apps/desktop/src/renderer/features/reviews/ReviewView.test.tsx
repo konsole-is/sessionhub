@@ -356,6 +356,28 @@ describe('ReviewView files', () => {
     expect([4, 5, 6, 20, 21].map(kind)).toEqual([null, 'review', 'suggestion', null, 'host']);
   });
 
+  it('marks the lines of a thread with a draft reply as a comment in the review', async () => {
+    bridge(
+      reviewView({
+        hostThreads: [hostThread({ line: 5, resolved: true }), hostThread({ id: 'T2', line: 6 })],
+        comments: [reviewComment({ replyTo: 'PRRT_1', toLine: null })],
+      }),
+    );
+    show();
+    const row = async (line: number) =>
+      (await screen.findByRole('button', { name: `Select line ${line}` })).closest('tr');
+    expect(await row(5)).toHaveAttribute('data-comment-kind', 'review');
+    expect(await row(6)).toHaveAttribute('data-comment-kind', 'host');
+  });
+
+  it('says that a resolved thread is outdated too', async () => {
+    bridge(reviewView({ hostThreads: [hostThread({ resolved: true, outdated: true })] }));
+    show();
+    const toggle = await screen.findByRole('button', { name: /resolved.*outdated/ });
+    await userEvent.setup().click(toggle);
+    expect(toggle).toHaveTextContent('outdated');
+  });
+
   it('folds a resolved thread on GitHub to one line that opens', async () => {
     bridge(
       reviewView({

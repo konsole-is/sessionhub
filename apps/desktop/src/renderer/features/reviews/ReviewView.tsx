@@ -116,6 +116,12 @@ function marksByFile(view: View, hidden: ReadonlySet<number>) {
   for (const thread of view.threads)
     if (!thread.resolved && !thread.outdated)
       mark(thread.path, thread.fromLine, thread.toLine, 'private');
+  const hosts = new Map(view.hostThreads.map((thread) => [thread.id, thread]));
+  for (const comment of view.comments) {
+    const thread = comment.replyTo === null ? undefined : hosts.get(comment.replyTo);
+    if (thread && comment.state === 'draft' && !hidden.has(comment.id))
+      mark(thread.path, thread.startLine, thread.line, 'review');
+  }
   const comments = lineComments(view, hidden).filter((comment) => !comment.outdated);
   for (const state of ['draft', 'proposed'] as const)
     for (const comment of comments)
