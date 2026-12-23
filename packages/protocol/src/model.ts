@@ -338,6 +338,8 @@ export type ActivityFilter = 'all' | 'mine';
 export interface ActivityPage {
   entries: Activity[];
   hasOlder: boolean;
+  /** Matches the overview's insertion order on the first page, for either filter. */
+  ownerMessageMaxId?: number | null;
   /** Maximum entries per session and kind, supplied with the first page. */
   retention?: Record<ActivityKind, number>;
   /** Highest insertion ID below the first page, to detect late messages. */
@@ -347,8 +349,10 @@ export interface ActivityPage {
 export type ActivitySummary = {
   /** The time of the current prompt, even when it falls outside the first page. */
   attentionAt: number | null;
-  /** A new message to this session ends a jump, even when Activity is hidden. */
+  /** Newest by timestamp in this session. */
   latestOwnerMessageId: number | null;
+  /** Last inserted owner message in this session, even if its timestamp is older. */
+  ownerMessageMaxId?: number | null;
 };
 
 export type ArtifactKind = 'pr' | 'issue' | 'claude' | 'file' | 'other';

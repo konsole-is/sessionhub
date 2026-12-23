@@ -62,6 +62,7 @@ export function newerAlike(
 export interface MessageJump {
   /** The newest owner message known to the overview, if the daemon supplied a summary. */
   latestOwnerMessageId?: number | null;
+  ownerMessageMaxId?: number | null;
   /** The entry that the terminal moves to or shows, or null. */
   entryId: number | null;
   /** True when the terminal does not have that message. */
@@ -227,7 +228,14 @@ function PagedActivity({ visible, ...props }: ListProps & { visible: boolean }) 
     });
   return (
     <>
-      {loaded && <ActivityList {...props} ref={list} entries={loaded.entries} />}
+      {loaded && (
+        <ActivityList
+          {...props}
+          ref={list}
+          entries={loaded.entries}
+          ownerMessageMaxId={first.data?.ownerMessageMaxId}
+        />
+      )}
       <ErrorText error={first.error?.message ?? older.error} />
       {first.error && (
         <Button size="sm" onClick={() => void first.refetch()}>
@@ -248,14 +256,20 @@ function ActivityList({
   filter,
   entries,
   jump,
+  ownerMessageMaxId,
   ref,
-}: ListProps & { entries: Entry[]; ref?: Ref<HTMLOListElement> }) {
+}: ListProps & {
+  entries: Entry[];
+  ownerMessageMaxId?: number | null;
+  ref?: Ref<HTMLOListElement>;
+}) {
   const isMine = (entry: Entry) => entry.kind === 'message' && entry.sessionId === sessionId;
   const shown = filter === 'mine' ? entries.filter(isMine) : entries;
   // The overview can refresh first. A stale list would count too few copies.
   const newest = shown.find(isMine);
   const current =
-    jump?.latestOwnerMessageId === undefined || newest?.id === jump.latestOwnerMessageId;
+    (jump?.latestOwnerMessageId === undefined || newest?.id === jump.latestOwnerMessageId) &&
+    (jump?.ownerMessageMaxId === undefined || ownerMessageMaxId === jump.ownerMessageMaxId);
   return shown.length === 0 ? (
     <p className={styles.empty}>
       {filter === 'mine'

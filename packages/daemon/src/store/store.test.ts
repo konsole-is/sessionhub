@@ -348,10 +348,33 @@ describe('Store', () => {
     expect(updated.olderMaxId).toBeGreaterThan(initial.olderMaxId!);
   });
 
+  it('identifies a delayed owner message independently of the newest timestamp', () => {
+    const store = memoryStore();
+    for (const id of ['a', 'child']) store.insertSession(sessionRecord({ id }));
+    store.addOwnerMessage('a', 'repeat', 1);
+    store.addOwnerMessage('a', 'newest', 3);
+    const [newest] = store.activityOf(['a']);
+    store.addOwnerMessage('a', 'repeat', 2);
+    const delayed = store.activityOf(['a'])[1]!;
+    store.addActivity('a', 'new event', 'info', 4);
+    store.addOwnerMessage('child', 'repeat', 5);
+    expect(store.activitySummary('a', null)).toMatchObject({
+      latestOwnerMessageId: newest!.id,
+      ownerMessageMaxId: delayed.id,
+    });
+    for (const filter of ['all', 'mine'] as const) {
+      expect(store.activityPage('a', ['child'], filter).ownerMessageMaxId).toBe(delayed.id);
+    }
+  });
+
   it('filters for my messages before picking a page and stops on an exact page boundary', () => {
     const store = memoryStore();
     for (const id of ['a', 'child']) store.insertSession(sessionRecord({ id }));
-    expect(store.activityPage('a', [], 'mine')).toEqual({ entries: [], hasOlder: false });
+    expect(store.activityPage('a', [], 'mine')).toEqual({
+      entries: [],
+      hasOlder: false,
+      ownerMessageMaxId: null,
+    });
     for (let i = 1; i <= 50; i++) store.addOwnerMessage('a', `message ${i}`, i);
     for (let i = 1; i <= 50; i++) store.addActivity('a', 'event', 'info', 100);
     store.addOwnerMessage('child', 'child message', 101);

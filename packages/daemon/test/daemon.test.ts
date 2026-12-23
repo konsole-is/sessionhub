@@ -653,7 +653,11 @@ describe('daemon over its socket', () => {
     const overview = await client.request('overview.get', { sessionId, pagedActivity: true });
     expect(overview).toMatchObject({
       activity: [],
-      activitySummary: { attentionAt: 4, latestOwnerMessageId: message!.id },
+      activitySummary: {
+        attentionAt: 4,
+        latestOwnerMessageId: message!.id,
+        ownerMessageMaxId: message!.id,
+      },
     });
     const all = await client.request('activity.list', { sessionId, filter: 'all' });
     expect(all.entries).toHaveLength(50);
@@ -668,6 +672,7 @@ describe('daemon over its socket', () => {
     expect(await client.request('activity.list', { sessionId, filter: 'mine' })).toEqual({
       entries: [message],
       hasOlder: false,
+      ownerMessageMaxId: message!.id,
     });
     const legacy = await client.request('overview.get', { sessionId });
     expect(legacy.activity).toContainEqual(message);

@@ -1301,6 +1301,55 @@ describe('TerminalView side column', () => {
       expect(screen.getAllByRole('button', message)[1]).toBeDisabled();
     });
 
+    it('stops a jump when a delayed copy arrives between two messages', async () => {
+      agentScreen.rows = ['Welcome', 'Nothing here'];
+      const data = withPhases(twoPhases);
+      const original = data['overview.get']();
+      const first = original.activity[0]!;
+      const newest = { ...first, id: 2, at: 3000, text: 'Another question' };
+      const delayed = { ...first, id: 3, at: 2000 };
+      const overview = (ownerMessageMaxId: number) => ({
+        ...original,
+        activity: [],
+        activitySummary: { attentionAt: null, latestOwnerMessageId: newest.id, ownerMessageMaxId },
+      });
+      const sent: string[] = [];
+      installBridge({
+        ...data,
+        'overview.get': () => overview(newest.id),
+        'activity.list': () => ({
+          entries: [newest, first],
+          hasOlder: false,
+          ownerMessageMaxId: newest.id,
+        }),
+        'config.get': () => defaultConfig(),
+        'terminals.list': () => [terminal({ history })],
+        'terminals.attach': () => ({ buffer: '', end: 0 }),
+        'terminals.detach': () => null,
+        'terminals.write': ({ data }) => {
+          sent.push(data);
+          return null;
+        },
+      });
+      const { client } = renderWithQueries(<Harness />);
+      await userEvent.click(await sideTab(/^Activity$/));
+      await userEvent.click(await screen.findByRole('button', message));
+      expect(sent).toEqual(['END']);
+      act(() => client.setQueryData(keys.overview('s1'), overview(delayed.id)));
+      await waitFor(() => expect(sent).toEqual(['END', 'END']));
+      expect(screen.getByRole('button', message)).toBeDisabled();
+      act(() =>
+        client.setQueryData([...keys.overview('s1'), 'activity', 'all'], {
+          entries: [newest, delayed, first],
+          hasOlder: false,
+          ownerMessageMaxId: delayed.id,
+        }),
+      );
+      await waitFor(() => expect(screen.getAllByRole('button', message)).toHaveLength(2));
+      expect(screen.getAllByRole('button', message)[1]).toBeEnabled();
+      expect(screen.queryByRole('button', back)).toBeNull();
+    });
+
     it('marks the message that the terminal shows, until the owner goes back to the latest', async () => {
       agentScreen.rows = ['Welcome', '❯ Fix the restore', '', 'Done.'];
       const { sent } = await openActivity({ history });

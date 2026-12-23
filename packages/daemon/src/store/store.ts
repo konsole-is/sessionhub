@@ -723,8 +723,15 @@ export class Store {
     ).map(toActivity);
   }
 
+  private ownerMessageMaxId(sessionId: string): number | null {
+    const row = this.db
+      .prepare("SELECT MAX(id) AS id FROM activity WHERE session_id = ? AND kind = 'message'")
+      .get(sessionId) as { id: number | null };
+    return row.id;
+  }
+
   activitySummary(sessionId: string, attention: string | null): ActivitySummary {
-    return this.db
+    const summary = this.db
       .prepare(
         `SELECT
            (SELECT id FROM activity WHERE session_id = ? AND kind = 'message'
@@ -734,6 +741,7 @@ export class Store {
             ORDER BY at DESC, id DESC LIMIT 1) AS attentionAt`,
       )
       .get(sessionId, attention, sessionId, attention) as ActivitySummary;
+    return { ...summary, ownerMessageMaxId: this.ownerMessageMaxId(sessionId) };
   }
 
   /**
@@ -760,7 +768,9 @@ export class Store {
       entries: rows.slice(0, ACTIVITY_PAGE_SIZE).map(toActivity),
       hasOlder: rows.length > ACTIVITY_PAGE_SIZE,
     };
-    if (!before && page.hasOlder) {
+    if (before) return page;
+    page.ownerMessageMaxId = this.ownerMessageMaxId(sessionId);
+    if (page.hasOlder) {
       page.retention = ACTIVITY_KEPT;
       const last = page.entries.at(-1)!;
       const row = this.db
