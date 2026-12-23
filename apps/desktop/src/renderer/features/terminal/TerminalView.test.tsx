@@ -1345,6 +1345,7 @@ describe('TerminalView side column', () => {
       artifactIds: [7],
       note: 'Read option 2.',
       at: 1000,
+      currentTurn: true,
     });
     const arrives = (client: QueryClient, request: ArtifactRequest | null, current = session()) =>
       act(() =>
@@ -1395,30 +1396,55 @@ describe('TerminalView side column', () => {
       expect(await screen.findByText('Retry?')).toBeVisible();
     });
 
+    const mixed = [
+      plan,
+      artifact({
+        id: 8,
+        kind: 'issue',
+        title: 'Fix import',
+        url: 'https://github.com/acme/widgets/issues/8',
+      }),
+    ];
+
+    it('keeps the requested file in view when the review lists an issue first', async () => {
+      const { client } = setupArtifacts(twoPhases, [], mixed);
+      await phasesRegion();
+      const overview = {
+        ...withPhases(twoPhases, mixed)['overview.get'](),
+        artifactRequest: { ...asks(1), artifactIds: [8, 7] },
+      };
+      act(() => client.setQueryData(keys.overview('s1'), overview));
+      await userEvent.click(await screen.findByRole('button', { name: '1 in Artifacts' }));
+      act(() => visibleTextarea(agentRegion()).focus());
+      act(() => client.setQueryData(keys.overview('s1'), { ...overview, session: reviewQuestion }));
+      expect(await within(await sideTab(/Activity/)).findByRole('img', agentAsks)).toBeVisible();
+      expect(await sideTab(/Artifacts/)).toHaveAttribute('aria-selected', 'true');
+    });
+
     it.each([
       {
         kind: 'permission',
-        reviewAt: 1100,
+        currentTurn: true,
         attention: 'Allow running tests?',
         when: 'during review',
       },
       {
         kind: 'question',
-        reviewAt: 900,
-        attention: 'Retry the build?',
-        when: 'after the owner replies',
+        currentTurn: false,
+        attention: 'Retry the failed check?',
+        when: 'in a later turn',
       },
     ] as const)(
       'opens Activity for a $kind prompt $when',
-      async ({ kind, reviewAt, attention }) => {
+      async ({ kind, currentTurn, attention }) => {
         const { client } = setupArtifacts(twoPhases);
         await phasesRegion();
-        const request = { ...asks(1), at: reviewAt };
+        const request = asks(1);
         arrives(client, request);
         await screen.findByText('Read option 2.');
         arrives(
           client,
-          request,
+          { ...request, currentTurn },
           session({ state: 'needs_you', attentionKind: kind, attention, updatedAt: 1200 }),
         );
         expect(await screen.findByText(attention)).toBeVisible();
@@ -1428,20 +1454,11 @@ describe('TerminalView side column', () => {
 
     it('keeps mixed review requests reachable when only one tab fits', async () => {
       fitSideTabs(1);
-      const artifacts = [
-        plan,
-        artifact({
-          id: 8,
-          kind: 'issue',
-          title: 'Fix import',
-          url: 'https://github.com/acme/widgets/issues/8',
-        }),
-      ];
-      const { client } = setupArtifacts(twoPhases, [], artifacts);
+      const { client } = setupArtifacts(twoPhases, [], mixed);
       await userEvent.click(await sideTab(/^Phases$/));
       act(() =>
         client.setQueryData(keys.overview('s1'), {
-          ...withPhases(twoPhases, artifacts)['overview.get'](),
+          ...withPhases(twoPhases, mixed)['overview.get'](),
           artifactRequest: { ...asks(1), artifactIds: [7, 8] },
         }),
       );

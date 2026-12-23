@@ -230,7 +230,7 @@ export interface SideActions {
  * Terminal and Overview share one column to their right. The parent keeps the placement
  * of the shells and the side that the owner chose, so they stay when the session view
  * closes. onPlacement and onSide get each new one. A new prompt can select Activity in Terminal.
- * If Artifacts shows a review, a lone question at the end of that turn leaves the files in view.
+ * A lone end-of-turn question cannot select Activity while Artifacts shows a review marked as current.
  */
 export function TerminalView({
   session,
@@ -367,18 +367,12 @@ export function TerminalView({
   const sideShown = shownSide(choice?.side ?? null, sides);
   const reading = !!useContext(SharedFileContext)?.file;
   const asked = artifactRequest?.id;
-  const activity = overview.data?.activity ?? [];
-  const latestMessage = activity.find(
-    (entry) => entry.kind === 'message' && entry.sessionId === session.id,
-  );
-  // The review can outlive the turn. Only pair it with the question until the owner replies.
   const reviewQuestion =
     sideShown === 'artifacts' &&
-    requestedSide === 'artifacts' &&
     current?.attentionKind === 'question' &&
     requests.length === 1 &&
-    !!artifactRequest &&
-    (!latestMessage || latestMessage.at <= artifactRequest.at);
+    artifactRequest?.currentTurn &&
+    artifacts.some(({ id }) => artifactRequest.artifactIds.includes(id));
   // Until the overview loads, the request that was open before the view closed stays known.
   const opened = asked ?? choice?.request ?? null;
   const choose = useCallback(
@@ -546,7 +540,11 @@ export function TerminalView({
     if (total > 0) setHeights(moveHandle(start, handle, delta, total, MIN_ROW_HEIGHT));
   };
 
-  const lastMessage = latestMessage?.id;
+  const activity = overview.data?.activity ?? [];
+  // A message to a session below this one does not move this terminal.
+  const lastMessage = activity.find(
+    (entry) => entry.kind === 'message' && entry.sessionId === session.id,
+  )?.id;
   // A new message of the owner moves the agent to its latest text, which ends the jump.
   const jumped =
     lastJump?.terminalId === agent?.id && lastJump?.lastMessage === lastMessage ? lastJump : null;

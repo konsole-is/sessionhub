@@ -1563,6 +1563,36 @@ describe('daemon over its socket', () => {
     expect(daemon.store.listSessions()).toHaveLength(0);
   });
 
+  it.each(['Check the build', '[sessionhub checks 1] Failed'])(
+    'keeps an unread artifact request separate from the next prompt "%s"',
+    async (next) => {
+      const { session } = await startSession();
+      const sessionId = session.id;
+      const env = { sessionEnv: sessionId };
+      const call = (tool: string, args: Record<string, unknown>) =>
+        client.request('mcp.call', { caller: { ...env, parentPid: 0 }, tool, args });
+      const prompt = (prompt: string) =>
+        client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt }, env));
+      const ask = async (question: string) => {
+        await call('end_turn', { waiting_for: 'answer', question });
+        await client.request('hooks.event', hookEvent('Stop', { stop_hook_active: true }, env));
+        return client.request('overview.get', { sessionId });
+      };
+      await prompt('Prepare a preview');
+      const url = 'https://example.com/page';
+      await call('add_artifact', { kind: 'other', title: 'Page', url });
+      await call('show_artifacts', { artifacts: [url] });
+      const review = await ask('Approve the preview?');
+      expect(review.artifactRequest?.currentTurn).toBe(true);
+      await prompt(next);
+      const later = await ask('Retry the failed check?');
+      expect(later.artifactRequest).toMatchObject({
+        id: review.artifactRequest!.id,
+        currentTurn: false,
+      });
+    },
+  );
+
   it('marks artifacts for the owner through MCP until the owner dismisses the request', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const sessionId = session.id;

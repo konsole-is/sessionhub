@@ -155,6 +155,7 @@ export class Daemon {
   /** Looks once a minute for waits on outside work that ran out. */
   private waitTimer: NodeJS.Timeout | null = null;
   private readonly pendingStops = new Map<string, HookEventParams>();
+  private readonly sessionsShowingArtifacts = new Set<string>();
   /** Ids of recent hook events, oldest first. */
   private readonly handledHooks = new Set<string>();
   private markStopped: () => void = () => {};
@@ -505,6 +506,7 @@ export class Daemon {
     const status = this.store.getStatus(sessionId);
     const artifacts = this.store.artifactsOf([sessionId, ...below]);
     const artifactRequest = this.store.artifactRequest(sessionId);
+    if (artifactRequest) artifactRequest.currentTurn = this.sessionsShowingArtifacts.has(sessionId);
     resolveOverviewLinks(
       session.cwd,
       status?.phases ?? [],
@@ -730,6 +732,8 @@ export class Daemon {
         this.handledHooks.delete(this.handledHooks.values().next().value!);
     }
     const session = this.claude.handle(event, spooled, recovering);
+    if (session && ['UserPromptSubmit', 'Interrupt', 'SessionEnd'].includes(event.event))
+      this.sessionsShowingArtifacts.delete(session.id);
     if (session?.state === 'ended') this.sessions.revokeMcp(session.id);
     if (session && (event.event === 'Interrupt' || (spooled && event.event === 'Stop')))
       this.projects.discussionEnded(session.id);
@@ -1047,6 +1051,7 @@ export class Daemon {
     }
     const text = await this.mcp.call(caller, tool, args);
     if (!session) return { text };
+    if (tool === 'show_artifacts') this.sessionsShowingArtifacts.add(session.id);
     this.turns.noteCall(session.id, tool, args);
     const warning = await this.checkoutWatch.check(session, this.reminderTimeoutMs);
     return { text: warning ? `${text}\n\n${warning}` : text };
