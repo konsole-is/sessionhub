@@ -1383,6 +1383,8 @@ describe('TerminalView side column', () => {
       ['pending', 'Activity'],
       ['pending after reconnect', 'Activity'],
       ['cleared', 'Artifacts'],
+      ['cleared during refresh', 'Artifacts'],
+      ['pending during refresh', 'Activity'],
     ] as const)(
       'waits for Git to confirm a remembered question is %s before choosing %s',
       async (status, side) => {
@@ -1401,8 +1403,14 @@ describe('TerminalView side column', () => {
         await screen.findByText('Read option 2.');
         const reload = Promise.withResolvers<typeof git>();
         installBridge({ 'git.get': () => reload.promise });
-        const loading = client.resetQueries({ queryKey: keys.git('s1') });
-        await waitFor(() => expect(screen.queryByRole('tab', { name: /Repositories/ })).toBeNull());
+        const refresh = status.endsWith('during refresh');
+        const query = { queryKey: keys.git('s1') };
+        const loading = refresh ? client.invalidateQueries(query) : client.resetQueries(query);
+        if (refresh) await waitFor(() => expect(client.isFetching(query)).toBe(1));
+        else
+          await waitFor(() =>
+            expect(screen.queryByRole('tab', { name: /Repositories/ })).toBeNull(),
+          );
         arrives(client, asks(1), reviewQuestion);
         await screen.findByRole('tab', { name: /Activity/ });
         expect(await sideTab(/Artifacts/)).toHaveAttribute('aria-selected', 'true');
@@ -1415,7 +1423,7 @@ describe('TerminalView side column', () => {
             client.setQueryData(keys.git('s1'), git);
           });
         } else {
-          reload.resolve(status === 'pending' ? git : { ...git, items: [] });
+          reload.resolve(status.startsWith('pending') ? git : { ...git, items: [] });
           await act(() => loading);
         }
         await waitFor(() =>

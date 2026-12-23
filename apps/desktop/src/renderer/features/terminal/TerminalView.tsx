@@ -323,6 +323,7 @@ export function TerminalView({
   const overview = useOverview(session.id);
   const git = useGit(session.id);
   const gitItems = git.data?.items;
+  const gitReady = git.isSuccess && git.fetchStatus === 'idle';
   const current = overview.data?.session;
   const seen = choice?.prompts;
   const requests = useAgentRequests(overview.data, gitItems, seen);
@@ -370,7 +371,7 @@ export function TerminalView({
   const reviewQuestion =
     sideShown === 'artifacts' &&
     current?.attentionKind === 'question' &&
-    requests.length === 1 &&
+    requests.some((request) => !request.review) &&
     artifactRequest?.canPairWithQuestion &&
     artifacts.some(({ id }) => artifactRequest.artifactIds.includes(id));
   // Until the overview loads, the request that was open before the view closed stays known.
@@ -494,8 +495,8 @@ export function TerminalView({
     if (!busy && artifact) choose(requestedSide);
     else if (!busy && added && visible && !overviewPanel) {
       // Git can still clear a remembered question. Wait before counting the new one as seen.
-      if (reviewQuestion && !gitItems && prompts.size > 1) return;
-      choose(reviewQuestion ? sideShown : 'activity');
+      if (reviewQuestion && !gitReady && prompts.size > 1) return;
+      choose(reviewQuestion && prompts.size === 1 ? sideShown : 'activity');
     } else choose(sideShown);
   }, [
     sideShown,
@@ -508,7 +509,7 @@ export function TerminalView({
     marked,
     requestedSide,
     reviewQuestion,
-    gitItems,
+    gitReady,
     prompts,
     overviewPanel,
   ]);
