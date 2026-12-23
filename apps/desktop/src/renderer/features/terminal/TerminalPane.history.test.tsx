@@ -149,6 +149,10 @@ describe('terminal history on demand', () => {
     expect(term.buffer.normal.getLine(3)!.isWrapped).toBe(true);
     term.selectLines(2, 3);
     expect(term.getSelection()).toBe('abcdef› Repeat');
+    fitTo(term, 206, 32);
+    expect(term.cols).toBe(24);
+    term.selectLines(2, term.buffer.normal.getLine(3)?.isWrapped ? 3 : 2);
+    expect(term.getSelection()).toBe('abcdef› Repeat');
   });
 
   it('retains the nearest rows that fit, even when narrowing expands the last line', async () => {

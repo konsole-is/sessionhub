@@ -201,6 +201,24 @@ describe('Scrollback', () => {
     expect(history.older(older!).expired).toBe(true);
   });
 
+  it.each(['', '\x1b[?1049h'])(
+    'restores a saved cursor color and charset (case %#)',
+    async (screen) => {
+      const history = new Scrollback();
+      history.append(screen + '\x1b[2;1H\x1b[31m\x1b(0\x1b7\x1b(B\x1b[32m\x1b[H');
+      const { buffer } = await history.latest();
+      const term = new xterm.Terminal({ cols: 120, rows: 32, allowProposedApi: true });
+      await new Promise<void>((done) => term.write(buffer + 'x\x1b8x', done));
+      const current = term.buffer.active.getLine(0)?.getCell(0);
+      const saved = term.buffer.active.getLine(1)?.getCell(0);
+      expect(current?.getChars()).toBe('x');
+      expect(current?.getFgColor()).toBe(2);
+      expect(saved?.getChars()).toBe('│');
+      expect(saved?.getFgColor()).toBe(1);
+      term.dispose();
+    },
+  );
+
   it('compresses older output losslessly and keeps the original cuts on eviction', async () => {
     const scrollback = new Scrollback(210_000);
     const first = '\x1b[?1049h' + '𐐷'.repeat(20_000);

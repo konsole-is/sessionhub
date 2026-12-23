@@ -11,6 +11,7 @@ export type HistoryNotice = 'expired' | 'failed' | null;
 // circular list moves markers on insertion, but selection tracks only trims.
 interface Line {
   isWrapped: boolean;
+  getTrimmedLength(): number;
   _extendedAttrs: Record<number, { urlId: number } | undefined>;
 }
 interface NormalBuffer {
@@ -127,6 +128,7 @@ export function openScrollback(
 ) {
   const normal = normalBuffer(term);
   let first = normal.addMarker(0);
+  const joins = new Set<IMarker>();
   let before: string | undefined = older;
   let reading: Promise<PageResult> | undefined;
   let previous = term.buffer.normal.viewportY;
@@ -153,7 +155,15 @@ export function openScrollback(
         return 'end';
       }
       if (!page.rows || !(await prepend(term, page, current)) || !before) return 'end';
-      first.dispose();
+      if (
+        page.continues &&
+        first.line > 0 &&
+        normal.lines.get(first.line - 1).getTrimmedLength() < term.cols
+      ) {
+        const join = first;
+        joins.add(join);
+        join.onDispose(() => joins.delete(join));
+      } else first.dispose();
       first = normal.addMarker(0);
       // When only a page's tail fits, a later reflow must not skip the rest.
       before = normal.lines.length === normal.lines.maxLength ? undefined : page.older;
@@ -187,7 +197,17 @@ export function openScrollback(
       term.scrollToLine(line);
       moving = false;
     },
-    fit(resize: () => void) {
+    fit(fit: () => void) {
+      // Copy joins these rows, but reflow would turn unused cells at the end
+      // of the older page into spaces in the middle of the line.
+      const resize = () => {
+        for (const join of joins) normal.lines.get(join.line).isWrapped = false;
+        try {
+          fit();
+        } finally {
+          for (const join of joins) normal.lines.get(join.line).isWrapped = true;
+        }
+      };
       const view = term.buffer.active;
       if (view.type === 'alternate' || view.viewportY === view.baseY) return resize();
       // Only a marker on the first row of a logical line survives unwrapping.
@@ -210,6 +230,7 @@ export function openScrollback(
     },
     dispose() {
       before = undefined;
+      for (const join of joins) join.dispose();
       scroll.dispose();
       resize.dispose();
       first.dispose();

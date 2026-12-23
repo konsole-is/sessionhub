@@ -3,7 +3,7 @@ feature: lazy-session-history
 spec: docs/superpowers/specs/2026-12-23-lazy-session-history-design.md
 plan: docs/superpowers/plans/2026-12-23-lazy-session-history-plan.md
 tracking_issue: 420
-status: verifying
+status: local-review
 ---
 
 # Load session history on demand
@@ -21,3 +21,7 @@ One change covers the current screen, older rows and Activity jumps for #420.
 ## Resume checklist
 
 Read the design and plan, inspect the worktree and compare the latest commit with the PR. The owner delegated routine decisions and requires local review, clean Copilot review and green checks before merge.
+
+## Local review
+
+Review base 9832621ffa5fbd0fdf7c2a8d9b17bca31654fc95. Three reviews found issues with resizing, terminal state and page boundaries. All findings have regression tests and fixes. No findings were declined. Continue until a fresh review is clean.

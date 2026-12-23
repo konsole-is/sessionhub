@@ -398,7 +398,14 @@ class TerminalModes {
 
 // xterm 6 exposes the margins and saved cursor only on the underlying buffer.
 type ScreenBuffer = xterm.IBuffer & {
-  _buffer?: { scrollTop: number; scrollBottom: number; savedX: number; savedY: number };
+  _buffer?: {
+    scrollTop: number;
+    scrollBottom: number;
+    savedX: number;
+    savedY: number;
+    savedCurAttrData: { fg: number; bg: number };
+    savedCharset?: Record<string, string>;
+  };
 };
 
 function scrollRegion({ _buffer }: ScreenBuffer, rows: number) {
@@ -484,13 +491,18 @@ class TerminalScreen {
     );
   }
 
-  // The pen can change after the rightmost cell was printed. Serialize that
-  // cell by itself so the replay restores both its style and the current pen.
-  private serializeCell(line: xterm.IBufferLine, column: number): string {
+  // The serializer ends each range with the current pen. An empty cell gives
+  // us just the style, including colors that appear nowhere on screen.
+  private serializeCell(
+    line?: xterm.IBufferLine,
+    column = 0,
+    pen?: { fg: number; bg: number },
+  ): string {
     const normal = Object.create(this.terminal.buffer.active, {
       getLine: {
         value: () => ({
           getCell: (_: number, cell?: xterm.IBufferCell) => {
+            if (!line) return this.terminal.buffer.active.getNullCell();
             const value = line.getCell(column, cell);
             if (value && !value.getChars()) value.getChars = () => ' ';
             return value;
@@ -503,6 +515,7 @@ class TerminalScreen {
       Object.create(this.terminal, {
         cols: { value: 1 },
         buffer: { value: { normal } },
+        ...(pen && { _core: { value: { _inputHandler: { _curAttrData: pen } } } }),
       }),
     );
     return (
@@ -513,6 +526,12 @@ class TerminalScreen {
         excludeModes: true,
       })
     );
+  }
+
+  private savedStyle({ _buffer }: ScreenBuffer) {
+    if (!this.pages || !_buffer) return '\x1b[0m';
+    const charset = _buffer.savedCharset?.x === '│' ? '\x1b(0' : '';
+    return this.serializeCell(undefined, 0, _buffer.savedCurAttrData) + charset;
   }
 
   write(data: string, done: () => void): void {
@@ -561,10 +580,23 @@ class TerminalScreen {
           resolve({ width: this.terminal.cols, content: '', cursor });
           return;
         }
-        const saved =
-          _buffer && (_buffer.savedX || _buffer.savedY)
-            ? `\x1b[${Math.max(0, _buffer.savedY - baseY) + 1};${_buffer.savedX + 1}H\x1b7`
-            : '';
+        let saved = '';
+        if (
+          _buffer &&
+          (_buffer.savedX ||
+            _buffer.savedY ||
+            _buffer.savedCurAttrData.fg ||
+            _buffer.savedCurAttrData.bg ||
+            _buffer.savedCharset)
+        ) {
+          saved = `\x1b[${Math.max(0, _buffer.savedY - baseY) + 1};${_buffer.savedX + 1}H\x1b7`;
+          if (this.pages)
+            saved =
+              this.savedStyle(this.terminal.buffer.active) +
+              saved +
+              '\x1b(B' +
+              (normal ? this.serializeCell() : '\x1b[0m');
+        }
         let width = this.terminal.cols;
         for (let y = 0; y < this.terminal.rows; y++) {
           const line = this.terminal.buffer.active.getLine(baseY + y);
@@ -584,7 +616,8 @@ class TerminalScreen {
           const margins = scrollRegion(shell, this.terminal.rows);
           if (this.pages && margins)
             content += margins + `\x1b[${shell.cursorY + 1};${shell.cursorX + 1}H`;
-          content += '\x1b[0m\x1b[?1049h';
+          content += this.savedStyle(shell) + '\x1b[?1049h';
+          if (this.pages) content += '\x1b(B\x1b[0m';
           if (separate) expandAt = content.length;
           content += saved + '\x1b[H' + this.serializeRows(width, undefined, true);
         }
