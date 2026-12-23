@@ -1,4 +1,4 @@
-import type { Notifications, TerminalHistory } from '@sessionhub/protocol';
+import type { Notifications, TerminalHistory, TerminalProgress } from '@sessionhub/protocol';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal, type ILink, type ILinkHandler } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
@@ -160,6 +160,22 @@ function alignConversation(term: Terminal, host: HTMLElement, agent: 'claude' | 
   });
 }
 
+// xterm sends replies through the same channel as keystrokes. During replay the
+// program that asked can be long gone, so its replies would reach the shell.
+function ignoreSavedQueries({ parser }: Terminal) {
+  const ignore = () => true;
+  const handlers = [
+    parser.registerCsiHandler({ final: 'n' }, ignore),
+    parser.registerCsiHandler({ prefix: '?', final: 'n' }, ignore),
+    parser.registerCsiHandler({ final: 'c' }, ignore),
+    parser.registerCsiHandler({ prefix: '>', final: 'c' }, ignore),
+    parser.registerCsiHandler({ intermediates: '$', final: 'p' }, ignore),
+    parser.registerCsiHandler({ prefix: '?', intermediates: '$', final: 'p' }, ignore),
+    parser.registerDcsHandler({ intermediates: '$', final: 'q' }, ignore),
+  ];
+  return () => handlers.forEach((handler) => handler.dispose());
+}
+
 /** One terminal of the daemon, shown with xterm.js. */
 export function TerminalPane({
   terminalId,
@@ -312,8 +328,30 @@ export function TerminalPane({
       },
     });
 
+    let parsed: TerminalProgress | undefined;
+    let generation: number | undefined;
     const write = (data: string) =>
-      void request('terminals.write', { terminalId, data }).catch(() => {});
+      void request('terminals.write', {
+        terminalId,
+        data,
+        parsed: parsed?.generation === generation ? parsed : undefined,
+      }).catch(() => {});
+    // xterm emits replies before the write callback. Send them together so a
+    // disconnect cannot acknowledge a query whose reply is still in the pane.
+    let input = '';
+    const flushInput = () => {
+      if (input) write(input);
+      input = '';
+    };
+    const forward = (data: string) => {
+      if (!input) queueMicrotask(flushInput);
+      input += data;
+    };
+    const recordProgress = (source: number, end: number) => {
+      parsed = { generation: source, end };
+      if (source === generation) flushInput();
+      else input = '';
+    };
     const copy = () => {
       const text = term.getSelection();
       if (text) void bridge().clipboard.writeText(text);
@@ -370,17 +408,17 @@ export function TerminalPane({
     // Where the attached scrollback ends. The main process does not keep the order of the attach
     // reply and the output events, so output that the scrollback holds can come before or after it.
     let attachedEnd: number | undefined;
-    let generation: number | undefined;
     let unparsed = 0;
     // Resizing the shell while the daemon serializes a snapshot would mix
     // redraws at the new size with output drawn for the saved size.
     const restoringScreen = () => pending !== null || unparsed > 0;
-    const writeOutput = (data: string) => {
-      if (!restoringScreen()) return term.write(data);
+    const writeOutput = (data: string, parsed?: () => void) => {
+      if (!restoringScreen()) return term.write(data, parsed);
       unparsed++;
       term.write(data, () => {
+        parsed?.();
         unparsed--;
-        fitPane();
+        finishRestore();
       });
     };
     const show = (event: Output) => {
@@ -396,10 +434,15 @@ export function TerminalPane({
         if (generation !== undefined) generation++;
         return;
       }
-      const { data, start } = event;
-      if (attachedEnd === undefined || start === undefined) return writeOutput(data);
-      if (start + data.length <= attachedEnd) return;
-      writeOutput(start < attachedEnd ? data.slice(attachedEnd - start) : data);
+      const { data, start, generation: source } = event;
+      if (start === undefined) return writeOutput(data);
+      const end = start + data.length;
+      if (attachedEnd !== undefined && end <= attachedEnd) return;
+      const output =
+        attachedEnd !== undefined && start < attachedEnd ? data.slice(attachedEnd - start) : data;
+      writeOutput(output, () => {
+        if (source !== undefined) recordProgress(source, end);
+      });
     };
     const receive = (event: Output) => {
       if (event.terminalId !== terminalId) return;
@@ -424,6 +467,16 @@ export function TerminalPane({
       if (shellSize?.cols !== term.cols || shellSize.rows !== term.rows) resizeShell(term);
     };
     let currentReplay: string | undefined;
+    let resumeReplies: (() => void) | undefined;
+    let replayGeneration: number | undefined;
+    let focusReport: string | undefined;
+    const finishRestore = () => {
+      if (disposed || restoringScreen()) return;
+      if (focusReport && generation === replayGeneration && term.modes.sendFocusMode)
+        forward(focusReport);
+      focusReport = undefined;
+      fitPane();
+    };
     const cancelReplay = () => {
       if (currentReplay) {
         void request('terminals.replay', {
@@ -438,10 +491,21 @@ export function TerminalPane({
       if (disposed) return;
       for (const event of pending ?? []) show(event);
       pending = null;
-      fitPane();
+      finishRestore();
     };
     void request('terminals.attach', { terminalId, paged: true })
-      .then(({ buffer, end, generation: attachedGeneration, cols, rows, sizes, replayId }) => {
+      .then((snapshot) => {
+        const {
+          buffer,
+          end,
+          generation: attachedGeneration,
+          cols,
+          rows,
+          sizes,
+          replayId,
+          replyFrom = 0,
+          replayStart,
+        } = snapshot;
         currentReplay = replayId;
         if (disposed) return cancelReplay();
         attachedEnd = end;
@@ -457,28 +521,46 @@ export function TerminalPane({
         } else if (element.clientWidth && element.clientHeight) fit.fit();
         let position = 0;
         let resize = 1;
+        const progress = (offset: number) => {
+          if (attachedGeneration !== undefined && replayStart !== undefined)
+            recordProgress(attachedGeneration, replayStart + offset);
+        };
+        progress(0);
+        replayGeneration = attachedGeneration;
+        if (replyFrom > 0) resumeReplies = ignoreSavedQueries(term);
+        const answerQueries = () => {
+          resumeReplies?.();
+          resumeReplies = undefined;
+        };
+        const finishReplay = (last: string) => {
+          if (disposed) return;
+          // xterm parses writes in order, even when live output is already queued.
+          writeOutput(last, () => {
+            progress(position);
+            answerQueries();
+          });
+          flush();
+        };
         const page = (data: string, id?: string) => {
           currentReplay = id;
           if (disposed) return cancelReplay();
           let start = 0;
-          while (
-            sizes &&
-            resize < sizes.length &&
-            sizes[resize]!.offset <= position + data.length
-          ) {
-            const size = sizes[resize++]!;
-            const offset = size.offset - position;
+          while (true) {
+            const size = sizes?.[resize];
+            const boundary = replyFrom > position + start ? replyFrom : Infinity;
+            const next = Math.min(size?.offset ?? Infinity, boundary);
+            if (next > position + data.length) break;
+            const offset = next - position;
+            if (size && size.offset === next) resize++;
             term.write(data.slice(start, offset), () => {
-              if (!disposed) term.resize(size.cols, size.rows);
+              progress(next);
+              if (next === boundary) answerQueries();
+              if (!disposed && size?.offset === next) term.resize(size.cols, size.rows);
             });
             start = offset;
           }
           position += data.length;
-          if (!id) {
-            writeOutput(data.slice(start));
-            flush();
-            return;
-          }
+          if (!id) return finishReplay(data.slice(start));
           const readNext = () => {
             if (disposed || resume !== readNext) return;
             resume = undefined;
@@ -486,11 +568,15 @@ export function TerminalPane({
               .then((next) => page(next.buffer, next.replayId))
               .catch(() => {
                 cancelReplay();
-                flush();
+                finishReplay('');
               });
           };
           resume = readNext;
-          term.write(data.slice(start), readNext);
+          const pageEnd = position;
+          term.write(data.slice(start), () => {
+            progress(pageEnd);
+            readNext();
+          });
           if (urgent()) readNext();
         };
         page(buffer, replayId);
@@ -504,7 +590,22 @@ export function TerminalPane({
       element.toggleAttribute('data-full-screen', term.buffer.active.type === 'alternate');
     term.buffer.onBufferChange(markScreen);
     markScreen();
-    term.onData(write);
+    term.onData((data) => {
+      // Restoring focus tracking also makes xterm report its current focus.
+      if (data === '\x1b[I' || data === '\x1b[O') {
+        focusReport = resumeReplies ? data : undefined;
+        if (focusReport) return;
+      }
+      // One OSC command can both change a color and ask for another.
+      if (
+        resumeReplies &&
+        data.startsWith('\x1b]') &&
+        data.includes(';rgb:') &&
+        data.endsWith('\x1b\\')
+      )
+        return;
+      forward(data);
+    });
     term.onResize(resizeShell);
     const observer = new ResizeObserver(fitPane);
     observer.observe(element);

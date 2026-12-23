@@ -215,19 +215,30 @@ export class Scrollback {
   }
 
   /** Restores the screen and input modes for a new client without advancing the output offset. */
-  async replay(): Promise<{ buffer: string; sizes?: ReplaySize[] }> {
-    const { pages, sizes } = await this.pagedReplay();
+  async replay(snapshot = this.pagedReplay()): Promise<{ buffer: string; sizes?: ReplaySize[] }> {
+    const { pages, sizes } = await snapshot;
     return { buffer: Array.from(pages).join(''), ...(sizes && { sizes }) };
   }
 
   /** Pages and resize offsets share one snapshot, even if the PTY writes during serialization. */
-  async pagedReplay(): Promise<{ pages: IterableIterator<string>; sizes?: ReplaySize[] }> {
+  async pagedReplay(): Promise<{
+    pages: IterableIterator<string>;
+    length: number;
+    prefixLength: number;
+    sizes?: ReplaySize[];
+  }> {
     // Only the discarded prefix becomes a screen. Recent output can also
     // contain shell history and links that a screen alone cannot reproduce.
     const blocks = this.blocks.map((block) => block.data);
     const skip = this.skip;
     const modes = this.cut.prefix();
-    if (!this.screen && !this.resizes.length) return { pages: replayPages(modes, blocks, skip) };
+    const size = this.size;
+    const snapshot = (prefix: string) => ({
+      pages: replayPages(prefix, blocks, skip),
+      length: prefix.length + size,
+      prefixLength: prefix.length,
+    });
+    if (!this.screen && !this.resizes.length) return snapshot(modes);
     const start = this.end - this.size;
     const resizes = this.resizes.slice();
     const { cols, rows } = this;
@@ -237,7 +248,7 @@ export class Scrollback {
     const prefix = screen ? screen.content + screen.cursor + modes : modes;
     for (const { offset, cols, rows } of resizes)
       sizes.push({ offset: prefix.length + offset - start, cols, rows });
-    return { pages: replayPages(prefix, blocks, skip), sizes };
+    return { ...snapshot(prefix), sizes };
   }
 
   text(): string {

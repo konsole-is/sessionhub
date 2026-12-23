@@ -533,6 +533,34 @@ describe('daemon over its socket', () => {
     });
   });
 
+  it('delivers only current input after a shell restarts under the same ID', async () => {
+    const terminalId = 'restart';
+    const start = () => {
+      daemon.host.spawn({
+        id: terminalId,
+        shell: process.execPath,
+        args: ['-e', 'process.stdin.resume()'],
+        env: { PATH: process.env.PATH ?? '' },
+        cwd: repo,
+      });
+      return client.request('terminals.attach', { terminalId });
+    };
+    const previous = await start();
+    const current = await start();
+    const write = vi.spyOn(daemon.host, 'write');
+    await client.request('terminals.write', {
+      terminalId,
+      data: '\x1b[5;1R',
+      parsed: { generation: previous.generation!, end: previous.end! },
+    });
+    await client.request('terminals.write', {
+      terminalId,
+      data: 'current',
+      parsed: { generation: current.generation!, end: current.end! },
+    });
+    expect(write.mock.calls).toEqual([[terminalId, 'current']]);
+  });
+
   it('starts an agent in a terminal and streams its output to an attached client', async () => {
     const session = await client.request('sessions.create', { cwd: repo, title: 'Restore loop' });
     expect(session).toMatchObject({

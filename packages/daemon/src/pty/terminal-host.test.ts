@@ -241,6 +241,56 @@ describe('TerminalHost', () => {
     expect(await host.snapshot('shell-2')).toMatchObject({ buffer: 'abcde', end: 5 });
   });
 
+  it('distinguishes unanswered startup queries from history for each shell process', async () => {
+    const host = new TerminalHost();
+    const shell = { id: 'shell', shell: '/bin/sh', args: [], cwd: '/', env: {} };
+    host.spawn(shell);
+    host.write('shell', 'start\r');
+    ptys.at(-1)!.output('\x1b[6n');
+    const first = await host.snapshot('shell');
+    expect(first.replyFrom).toBe(0);
+    ptys.at(-1)!.output('new\x1b[6n');
+    expect(host.acknowledge('shell', { generation: first.generation!, end: 4 })).toBe(true);
+    host.acknowledge('shell', { generation: first.generation!, end: 1 });
+    expect((await host.snapshot('shell', new TerminalReplays())).replyFrom).toBe(4);
+    ptys.at(-1)!.exit(0);
+    host.spawn(shell);
+    ptys.at(-1)!.output('\x1b[6n');
+    expect(host.acknowledge('shell', { generation: first.generation!, end: 4 })).toBe(false);
+    expect((await host.snapshot('shell')).replyFrom).toBe(0);
+  });
+
+  it('keeps only the unanswered query after trimming old redraws', async () => {
+    const host = new TerminalHost();
+    host.spawn({ id: 'shell', shell: '/bin/sh', args: [], cwd: '/', env: {} });
+    const child = ptys.at(-1)!;
+    child.output('redraw\r'.repeat(100));
+    child.output('x'.repeat(1_999_950) + 'old\x1b[6n');
+    const first = await host.snapshot('shell');
+    host.acknowledge('shell', { generation: first.generation!, end: first.end! });
+    const pending = 'new\x1b]11;?\x07';
+    child.output(pending);
+    const next = await host.snapshot('shell');
+    expect(next.replayStart).toBeGreaterThan(0);
+    expect(next.buffer.slice(next.replyFrom)).toBe(pending);
+    expect(next.replayStart! + next.replyFrom!).toBe(first.end);
+  });
+
+  it('skips restored focus tracking even when the last reply predates retained output', async () => {
+    const host = new TerminalHost();
+    host.spawn({ id: 'shell', shell: '/bin/sh', args: [], cwd: '/', env: {} });
+    const child = ptys.at(-1)!;
+    child.output('\x1b[?1004h');
+    const first = await host.snapshot('shell');
+    host.acknowledge('shell', { generation: first.generation!, end: first.end! });
+    child.output('redraw\r'.repeat(100));
+    const retained = '\x1b[6n' + 'x'.repeat(1_999_950) + '\x1b[?1004l';
+    child.output(retained);
+    const next = await host.snapshot('shell');
+    expect(next.buffer.slice(0, next.replyFrom)).toContain('\x1b[?1004h');
+    expect(next.buffer.slice(next.replyFrom)).toBe(retained);
+  });
+
   it('gives the current size of the terminal with its snapshot', async () => {
     const host = new TerminalHost();
     host.spawn({ id: 'shell-3', shell: '/bin/sh', args: [], cwd: '/', env: {} });
