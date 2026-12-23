@@ -96,6 +96,30 @@ describe('ReviewsView comments', () => {
     expect(accepted).toEqual([1, 2].map((id) => ({ sessionId: 's1', id, action: 'accept' })));
   });
 
+  it('holds Submit until all suggestions are accepted, also after the owner left the session', async () => {
+    const settle: Array<() => void> = [];
+    const view = reviewView({
+      comments: [reviewComment({ id: 3 }), suggestion({ id: 1 }), suggestion({ id: 2 })],
+    });
+    const answers: Parameters<typeof show>[1] = {
+      'reviews.updateComment': ({ id }) =>
+        new Promise((resolve) => settle.push(() => resolve(suggestion({ id, state: 'draft' })))),
+    };
+    const first = show(view, answers);
+    await first.user.click(await screen.findByRole('button', { name: 'Accept all 2' }));
+    const submit = () => screen.getByRole('button', { name: 'Submit review…' });
+    expect(submit()).toHaveAttribute('aria-disabled', 'true');
+    settle[0]!();
+    await waitFor(() => expect(settle).toHaveLength(2));
+    first.unmount();
+    show(view, answers);
+    await screen.findByRole('button', { name: 'Submit review…' });
+    expect(submit()).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText('Submit waits until every suggestion is accepted.')).toBeVisible();
+    settle[1]!();
+    await waitFor(() => expect(submit()).not.toHaveAttribute('aria-disabled', 'true'));
+  });
+
   it('shows a draft reply with the lines of its thread', async () => {
     show(
       reviewView({

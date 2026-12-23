@@ -11,7 +11,7 @@ import { plural } from '../../components/format.ts';
 import { menuStep } from '../../components/menuKeys.ts';
 import { Markdown } from '../overview/Markdown.tsx';
 import { afterSubmit, overallOf, sendable, toDecide } from './review.ts';
-import { useHasUnsaved } from './unsaved.ts';
+import { useHasUnsaved, useSubmitHeld } from './unsaved.ts';
 import styles from './SubmitBar.module.css';
 
 const verdicts: Array<{ event: ReviewEvent; label: string; hint: string }> = [
@@ -68,10 +68,11 @@ export function SubmitBar({
   const verdictOf = [view.proposedReview, overall].find((text) => text?.head === view.head);
   const suggested = verdictOf?.event ?? null;
   const unsaved = useHasUnsaved(view.sessionId);
+  const held = useSubmitHeld(view.sessionId);
   // After a failed read, the view can hold a text that the owner replaced or sent.
   const stale = useReview(view.sessionId, false).isError;
   const reread = useAction();
-  const blocked = submit.busy || unsaved || stale;
+  const blocked = submit.busy || unsaved || held || stale;
   const comments = sendable(view);
   const replies = comments.filter((comment) => comment.replyTo !== null).length;
   const waiting = toDecide(view).length;
@@ -146,6 +147,7 @@ export function SubmitBar({
         </p>
         {ended && <p>This pull request is {pr.state}. You cannot submit a review.</p>}
         {view.pendingReview && !submit.error && <p className={styles.warn}>{pendingMessage}</p>}
+        {held && <p className={styles.warn}>Submit waits until every suggestion is accepted.</p>}
         {unsaved && (
           <p className={styles.warn}>
             You have a text that is not saved. Save it or cancel it, then submit.

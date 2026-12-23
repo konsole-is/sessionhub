@@ -21,7 +21,7 @@ import {
   useUpdateComment,
 } from './ReviewComments.tsx';
 import { commentsInOrder, overallOf, sendable, toDecide } from './review.ts';
-import { useUnsavedField } from './unsaved.ts';
+import { holdingSubmit, useUnsavedField } from './unsaved.ts';
 import styles from './ReviewsView.module.css';
 
 /** Opens a file in Changes, at a line when it has one. */
@@ -332,9 +332,11 @@ function AcceptAll({ comments }: { comments: ReviewComment[] }) {
           onClick={(event) => {
             const button = event.currentTarget;
             focusBlock(button);
-            void act.run(async () => {
-              for (const { id } of comments) await update(id, 'accept');
-            });
+            void act.run(() =>
+              holdingSubmit(view.sessionId, async () => {
+                for (const { id } of comments) await update(id, 'accept');
+              }),
+            );
           }}
         >
           Accept all {comments.length}
