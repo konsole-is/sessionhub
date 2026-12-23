@@ -355,22 +355,24 @@ export function App() {
   // Finishing a launch must not interrupt someone already navigating the sidebar.
   const [keepSidebarFor, setKeepSidebarFor] = useState<string | null>(null);
   if (keepSidebarFor && (shownId !== keepSidebarFor || tab !== 'terminal')) setKeepSidebarFor(null);
+  const pendingZone = useRef<Zone | null>(null);
   const finishStart = useCallback(
     (sessionId: string) => {
       if (zones.zoneOf(document.activeElement)?.kind === 'sessions') setKeepSidebarFor(sessionId);
+      else if (pageSession?.id === sessionId && tab === 'terminal' && !dialogOrInboxOpen())
+        pendingZone.current = agentZone;
       setSelectedId(sessionId);
     },
-    [zones],
+    [zones, pageSession?.id, tab],
   );
   // A terminal zone in a hidden tab gets the focus once its tab shows.
-  const pendingZone = useRef<Zone | null>(null);
   useEffect(() => {
     const zone = pendingZone.current;
     if (!zone) return;
     if (zone.kind === 'panel') focusMainScrollerWhenReady(zones.elementOf(zone));
     else zones.focusZone(zone);
     pendingZone.current = null;
-  }, [tab, zones]);
+  }, [tab, zones, shownId]);
   // Whether the focus went to the zone, or will once the Terminal tab shows.
   const goToZone = useCallback(
     (zone: Zone): boolean => {
@@ -427,6 +429,11 @@ export function App() {
   );
 
   useEffect(() => {
+    const openReadyTerminal = (id: string) => {
+      pendingZone.current = agentZone;
+      setTab('terminal');
+      setSelectedId(id);
+    };
     const onKeyDown = (event: KeyboardEvent) => {
       // A dialog takes the keyboard while it is open, and so does a shortcut being recorded.
       if (dialogOrInboxOpen()) return;
@@ -524,7 +531,7 @@ export function App() {
       if (readyId && (action === 'tab1' || letter === 'letterTerminal')) {
         event.preventDefault();
         event.stopPropagation();
-        setSelectedId(readyId);
+        openReadyTerminal(readyId);
         return;
       }
       const rowAction = letter && target?.getAttribute('aria-current') === 'true';
@@ -626,7 +633,7 @@ export function App() {
         return;
       }
       if (readyId) {
-        setSelectedId(readyId);
+        openReadyTerminal(readyId);
         event.preventDefault();
       } else if (view === 'session' && goToZone(agentZone)) event.preventDefault();
     };

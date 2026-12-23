@@ -20,7 +20,7 @@ export interface Retry {
   params: Params;
 }
 
-/** A session that the owner started and that the daemon did not store yet. */
+/** A pending or failed request, or a session that awaits the end of its animation. */
 export interface Start {
   /** Not a session id, so it never matches a session. */
   key: string;
@@ -31,7 +31,7 @@ export interface Start {
   /** The project that the session joins, if any. */
   projectId?: string | undefined;
   review?: StartRequest['review'];
-  /** The id of the session once the daemon stored it and launched its agent. */
+  /** The session the daemon returned, which can be an existing review. */
   sessionId: string | null;
   error: string | null;
   retry: Retry | null;

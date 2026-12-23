@@ -4586,6 +4586,7 @@ describe('App: starting a session', () => {
 
   const setupReview = (start: () => Promise<Session>, animations = true, listed = [session()]) => {
     const { request } = setup(listed, {
+      ...liveTerminals(),
       'config.get': () => ({ ...defaultConfig(), sessionLoadingAnimations: animations }),
       'reviews.repositories': () => [],
       'reviews.requested': () => ({
@@ -4653,6 +4654,39 @@ describe('App: starting a session', () => {
       ).toHaveValue('My draft');
     },
   );
+
+  it.each([
+    ['t', 'a new'],
+    ['{Escape}', 'an existing'],
+    ['{Control>}1{/Control}', 'an existing'],
+  ])(
+    'opens the terminal with %s during the finale of %s review from Overview',
+    async (key, kind) => {
+      const pending = Promise.withResolvers<Session>();
+      const request = setupReview(() => pending.promise, true, [
+        kind === 'an existing' ? reviewed : session(),
+      ]);
+      const user = userEvent.setup();
+      await agentTextarea();
+      await user.click(await screen.findByRole('tab', { name: 'Overview' }));
+      await chooseReview(request);
+      await act(async () => pending.resolve(reviewed));
+      await screen.findByText('Session ready');
+      await user.keyboard(key);
+      expect(screen.getByRole('tab', { name: 'Terminal', selected: true })).toBeVisible();
+      expect(await agentTextarea()).toHaveFocus();
+    },
+  );
+
+  it('focuses the terminal again after reopening the current review', async () => {
+    const pending = Promise.withResolvers<Session>();
+    const request = setupReview(() => pending.promise, true, [reviewed]);
+    const original = await agentTextarea();
+    await chooseReview(request);
+    await act(async () => pending.resolve(reviewed));
+    await screen.findByText('Session ready');
+    await waitFor(() => expect(original).toHaveFocus(), { timeout: 2000 });
+  });
 
   it('animates a review after selection and opens it before the daemon sends a list update', async () => {
     const pending = Promise.withResolvers<Session>();

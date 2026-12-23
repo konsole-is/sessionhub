@@ -25,7 +25,7 @@ import styles from './Sidebar.module.css';
 
 interface SidebarProps {
   grouped: GroupedSessions;
-  /** The sessions that start and that the daemon did not store yet, shown first. */
+  /** Pending and failed starts come first in their section. */
   starts?: Start[];
   /** The selected session, or the key of the selected start. */
   selectedId: string | null;
