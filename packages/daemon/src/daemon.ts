@@ -654,7 +654,7 @@ export class Daemon {
         'stop',
         endedWithWait(this.store.getSession(session.id)),
       );
-      if (ci) this.mcp.clearArtifactFollowUp(session.id);
+      if (ci || warning) this.mcp.clearArtifactFollowUp(session.id);
       if (!reminder && !warning && !ci) {
         this.projects.discussionEnded(session.id);
         this.checkoutWatch.turnEnded(session.id);
@@ -1055,6 +1055,7 @@ export class Daemon {
     if (!session) return { text };
     this.turns.noteCall(session.id, tool, args);
     const warning = await this.checkoutWatch.check(session, this.reminderTimeoutMs);
+    if (warning) this.mcp.clearArtifactFollowUp(session.id);
     return { text: warning ? `${text}\n\n${warning}` : text };
   }
 

@@ -1872,6 +1872,30 @@ describe('daemon over its socket', () => {
     return realpathSync(worktree);
   };
 
+  it.each(['MCP', 'Stop'])(
+    'separates a review from a main checkout warning delivered through %s',
+    async (delivery) => {
+      const { id: sessionId } = await client.request('sessions.create', { cwd: linkedWorktree() });
+      const env = { sessionEnv: sessionId };
+      const caller = { ...env, parentPid: 0 };
+      const url = 'https://example.com/preview';
+      daemon.store.addArtifact(sessionId, { kind: 'other', title: 'Preview', url });
+      await client.request('mcp.call', {
+        caller,
+        tool: 'show_artifacts',
+        args: { artifacts: [url] },
+      });
+      writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
+      const warning =
+        delivery === 'MCP'
+          ? (await client.request('mcp.call', { caller, tool: 'read_status', args: {} })).text
+          : (await client.request('hooks.event', hookEvent('Stop', {}, env)))?.stdout;
+      expect(warning).toContain('backup.sh');
+      const { artifactRequest } = await client.request('overview.get', { sessionId });
+      expect(artifactRequest?.canPairWithQuestion).toBe(false);
+    },
+  );
+
   it('warns once in the MCP reply of a worktree session that changed the main checkout', async () => {
     const session = await client.request('sessions.create', { cwd: linkedWorktree() });
     const caller = { sessionEnv: session.id, parentPid: 0 };
