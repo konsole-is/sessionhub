@@ -289,6 +289,41 @@ describe('Scrollback', () => {
     term.dispose();
   });
 
+  it('expires the same logical lines after unwrapping hidden rows', async () => {
+    const history = new Scrollback(4000);
+    history.resize(20, 5);
+    history.append(('A'.repeat(39) + '\r\n').repeat(30));
+    history.append(('B'.repeat(39) + '\r\n').repeat(20));
+    history.append('\x1b[?1049h');
+    history.resize(40, 5);
+    history.append('\x1b[Habc'.repeat(360));
+    const { buffer } = await history.latest();
+    expect(buffer.match(/A{39}/g)).toHaveLength(2);
+    expect(buffer.match(/B{39}/g)).toHaveLength(20);
+  });
+
+  it('does not renew the age of a line when the shell gets narrower', async () => {
+    const history = new Scrollback(6000);
+    history.resize(40, 5);
+    history.append(('A'.repeat(39) + '\r\n').repeat(100));
+    history.append('\x1b[?1049h' + '\x1b[Habc'.repeat(270));
+    history.resize(20, 5);
+    history.append('\x1b[Habc'.repeat(100));
+    const { buffer } = await history.latest();
+    expect(buffer.match(/A{39}/g)?.length ?? 0).toBeLessThanOrEqual(4);
+  });
+
+  it('counts ignored clipboard data toward the history limit', async () => {
+    const history = new Scrollback(4000);
+    history.append('text\r\n'.repeat(260) + 'shell');
+    const { older } = await history.latest();
+    expect(older).toBeDefined();
+    history.append('\x1b]52;c;' + 'A'.repeat(10000));
+    history.append('\x07');
+    expect((await history.latest()).older).toBeUndefined();
+    expect(history.older(older!).expired).toBe(true);
+  });
+
   it('compresses older output losslessly and keeps the original cuts on eviction', async () => {
     const scrollback = new Scrollback(210_000);
     const first = '\x1b[?1049h' + '𐐷'.repeat(20_000);

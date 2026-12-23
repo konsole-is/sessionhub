@@ -34,6 +34,7 @@ import { pullRequestStates } from './pull-request-states.ts';
 import { submitReview } from './submit-review.ts';
 import {
   itemsQuery,
+  fetchOlderPages,
   fetchRemainingPages,
   GraphqlError,
   stateOf,
@@ -146,7 +147,7 @@ export class GithubHost implements CodeHost {
     this.graphql = graphql;
   }
 
-  async fetchItems(refs: ItemRef[]): Promise<Map<string, ItemRead>> {
+  async fetchItems(refs: ItemRef[], older = false): Promise<Map<string, ItemRead>> {
     const reads = new Map<string, ItemRead>();
     for (let start = 0; start < refs.length; start += BATCH) {
       const batch = refs.slice(start, start + BATCH);
@@ -185,6 +186,7 @@ export class GithubHost implements CodeHost {
           } else {
             const pr = node as PullRequestNode;
             await fetchRemainingPages(pr, this.graphql);
+            if (older) await fetchOlderPages(pr, this.graphql);
             reads.set(itemKey(ref), toSnapshot(pr, Date.now(), ref));
           }
         } catch (error) {
@@ -227,27 +229,40 @@ export class GithubHost implements CodeHost {
     const data = (await this.graphql(
       `query($thread: ID!) { viewer { login } node(id: $thread) { ... on PullRequestReviewThread { comments(last: 100) { nodes { id body createdAt author { login } } } } } }`,
       { thread: threadId },
+    )) as { viewer: { login: string }; node: { comments: { nodes: OwnComment[] } } | null };
+    return newestOwn(data.node?.comments.nodes ?? [], data.viewer.login, body, since, held);
+  }
+
+  async findOwnComment(
+    ref: ItemRef,
+    body: string,
+    since: number,
+    held: Set<string>,
+  ): Promise<string | null> {
+    const data = (await this.graphql(
+      `query { viewer { login } repository(owner: ${JSON.stringify(ref.owner)}, name: ${JSON.stringify(ref.repo)}) { pullRequest(number: ${ref.number}) { comments(last: 100) { nodes { id body createdAt author { login } } } } } }`,
     )) as {
       viewer: { login: string };
-      node: {
-        comments: {
-          nodes: Array<{
-            id: string;
-            body: string;
-            createdAt: string;
-            author: { login: string } | null;
-          }>;
-        };
-      } | null;
+      repository: { pullRequest: { comments: { nodes: OwnComment[] } } | null } | null;
     };
-    const match = data.node?.comments.nodes.findLast(
-      (comment) =>
-        !held.has(comment.id) &&
-        comment.body === body &&
-        comment.author?.login === data.viewer.login &&
-        Date.parse(comment.createdAt) >= since - CLOCK_SKEW,
-    );
-    return match?.id ?? null;
+    const comments = data.repository?.pullRequest?.comments.nodes ?? [];
+    return newestOwn(comments, data.viewer.login, body, since, held);
+  }
+
+  async hasPendingReview(ref: ItemRef): Promise<boolean> {
+    // GitHub shows a pending review only to its author.
+    const data = (await this.graphql(
+      `query { repository(owner: ${JSON.stringify(ref.owner)}, name: ${JSON.stringify(ref.repo)}) { pullRequest(number: ${ref.number}) { reviews(first: 1, states: [PENDING]) { totalCount } } } }`,
+    )) as { repository: { pullRequest: { reviews: { totalCount: number } } | null } | null };
+    return (data.repository?.pullRequest?.reviews.totalCount ?? 0) > 0;
+  }
+
+  async hasCommit(ref: ItemRef, commit: string): Promise<boolean> {
+    const data = (await this.graphql(
+      `query { repository(owner: ${JSON.stringify(ref.owner)}, name: ${JSON.stringify(ref.repo)}) { object(oid: ${JSON.stringify(commit)}) { oid } } }`,
+    )) as { repository: { object: { oid: string } | null } | null };
+    if (!data.repository) throw new Error(`GitHub does not show ${ref.owner}/${ref.repo}`);
+    return data.repository.object !== null;
   }
 
   async setResolved(threadId: string, resolved: boolean): Promise<void> {
@@ -390,7 +405,31 @@ export class GithubHost implements CodeHost {
     return reviewRequested(this.graphql);
   }
 
-  submitReview(input: SubmitReviewInput): Promise<void> {
+  submitReview(input: SubmitReviewInput): Promise<string> {
     return submitReview(this.graphql, input);
   }
+}
+
+interface OwnComment {
+  id: string;
+  body: string;
+  createdAt: string;
+  author: { login: string } | null;
+}
+
+function newestOwn(
+  comments: OwnComment[],
+  login: string,
+  body: string,
+  since: number,
+  held: Set<string>,
+): string | null {
+  const match = comments.findLast(
+    (comment) =>
+      !held.has(comment.id) &&
+      comment.body === body &&
+      comment.author?.login === login &&
+      Date.parse(comment.createdAt) >= since - CLOCK_SKEW,
+  );
+  return match?.id ?? null;
 }

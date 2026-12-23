@@ -58,11 +58,3 @@ export function withOpenQuestion(
     `Note from sessionhub: your question to the owner still waits for an answer: "${session.attention ?? ''}" ${relation} If you still need one after this work, ask again with end_turn, waiting_for "answer", and the same options.`,
   ].join('\n\n');
 }
-
-/** True when `session` waits on outside work or for an answer that its agent asked for with end_turn. */
-export function endedWithWait(session: SessionRecord | null): boolean {
-  return (
-    session?.state === 'waiting' ||
-    (session?.state === 'needs_you' && session.attentionKind === 'question')
-  );
-}

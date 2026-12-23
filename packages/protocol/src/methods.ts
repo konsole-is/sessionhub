@@ -28,6 +28,8 @@ import type {
   SessionAlert,
   Terminal,
   Thread,
+  ReviewReplyTarget,
+  ThreadAbout,
   Worktree,
   WorktreeRemoval,
 } from './model.ts';
@@ -37,6 +39,12 @@ export interface ReplaySize {
   offset: number;
   cols: number;
   rows: number;
+}
+
+/** Output already parsed by xterm, in the same units as the end of a terminal snapshot. */
+export interface TerminalProgress {
+  generation: number;
+  end: number;
 }
 
 /** Where an agent takes messages without typed input, as its own environment names it. */
@@ -122,6 +130,12 @@ export interface CreateThreadParams {
    * ignored.
    */
   head?: string;
+  /**
+   * Only in a review session: makes the message part of the private discussion about this
+   * comment. The daemon then takes the path and the lines of the comment. It refuses a comment
+   * that is no longer in the review with the code `invalid`.
+   */
+  about?: ThreadAbout;
 }
 
 export interface ReadFileParams {
@@ -192,6 +206,10 @@ export interface Methods {
     result: {
       buffer: string;
       end?: number;
+      /** Answer queries after this many UTF-16 code units across all pages of the snapshot. */
+      replyFrom?: number;
+      /** Add this to a replay offset to get its position in the original PTY output. */
+      replayStart?: number;
       /** Increases when a new process takes over the same terminal id. */
       generation?: number;
       cols?: number;
@@ -202,6 +220,8 @@ export interface Methods {
       older?: string;
       /** xterm 6 uses this to join a combining mark or repeat the character before attach. */
       precedingJoinState?: number;
+      /** Replies to unanswered queries in order. Each null takes the next desktop color reply. */
+      pendingReplies?: (string | null)[];
     };
   };
   'terminals.older': {
@@ -222,7 +242,10 @@ export interface Methods {
     result: { buffer: string; replayId?: string };
   };
   'terminals.detach': { params: { terminalId: string }; result: null };
-  'terminals.write': { params: { terminalId: string; data: string }; result: null };
+  'terminals.write': {
+    params: { terminalId: string; data: string; parsed?: TerminalProgress };
+    result: null;
+  };
   'terminals.resize': { params: { terminalId: string; cols: number; rows: number }; result: null };
   'terminals.openExternal': { params: { sessionId: string }; result: null };
   /** Runs the editor command with the session folder as `{file}` and `{dir}`, and 1 as `{line}`. */
@@ -407,6 +430,26 @@ export interface Methods {
     result: { content: string | null };
   };
   /**
+   * The file at `path` in the commit `commit` of a review that the owner sent. `content` is null when
+   * that commit has no such file, and `gone` is true when the commit is not on the host any more.
+   * Fails with `invalid` for another commit, and with `unavailable` when no fetch of it works now.
+   */
+  'reviews.readCommitFile': {
+    params: { sessionId: string; path: string; commit: string };
+    result: { content: string | null; gone: boolean };
+  };
+  /**
+   * Posts `body` on the code host at once, outside the review in progress: in the host thread
+   * `threadId`, as an answer that quotes the comment or the review `commentId`, or as a new
+   * comment on the pull request. Fails with the code `invalid` for a target that the review does
+   * not have, and in a thread with `pending_review` while the owner has a review on GitHub that is
+   * not submitted.
+   */
+  'reviews.reply': {
+    params: { sessionId: string; target: ReviewReplyTarget; body: string };
+    result: null;
+  };
+  /**
    * Adds a draft: a line comment, or with `replyTo` a reply to that host thread, whose path and
    * lines the daemon copies. `head` is the `ReviewView.head` that the lines were picked at. The
    * daemon refuses a line comment with the code `outdated` when `head` is not the pinned head.
@@ -428,20 +471,25 @@ export interface Methods {
     result: ReviewComment;
   };
   /**
-   * Accepts a proposal as a draft, rejects it, deletes a draft, or edits the body or the lines
-   * of a comment. Returns null after a delete. An edit of the lines needs `head`, the
-   * `ReviewView.head` that they were picked at. The daemon refuses it with the code `outdated`
-   * when `head` is not the pinned head, and with the code `invalid` when `head` is missing.
-   * `accept` and `reject` take only a proposal, `delete` only a draft, and `edit` a proposal or
-   * a draft, which stays a draft. Any other action, and any action on a `submitted` comment,
-   * fails with the code `invalid`.
+   * Accepts a proposal as a draft, rejects a comment, takes the rejection back, deletes a draft, or
+   * edits the body or the lines of a comment. Returns null after a delete. An edit of the lines
+   * needs `head`, the `ReviewView.head` that they were picked at. The daemon refuses it with the
+   * code `outdated` when `head` is not the pinned head, and with the code `invalid` when `head` is
+   * missing. When `replaces` is given, every action but `undo` and an edit without `body` fails
+   * with the code `outdated` if it is not the body that the comment has now. `accept` takes only a
+   * proposal, `delete` only a draft, `reject` and `edit` a proposal or a draft, and an edited
+   * comment is a draft. `undo` takes a comment that was rejected since the last Submit, and gives
+   * it the state from before. `restore` takes a proposal or a draft with `previous`, and gives it
+   * that text back. Any other action, and any action on a `submitted` comment, fails with the code
+   * `invalid`.
    */
   'reviews.updateComment': {
     params: {
       sessionId: string;
       id: number;
-      action: 'accept' | 'reject' | 'delete' | 'edit';
+      action: 'accept' | 'reject' | 'undo' | 'restore' | 'delete' | 'edit';
       body?: string;
+      replaces?: string;
       fromLine?: number | null;
       toLine?: number;
       head?: string;
@@ -454,6 +502,35 @@ export interface Methods {
    */
   'reviews.propose': { params: { sessionId: string }; result: boolean };
   /**
+   * Keeps `body` as the overall comment of the review, or removes the overall comment when `body`
+   * is blank. `proposal` is the `at` of the proposed overall comment that the owner changed: that
+   * proposal then goes away. A newer proposal stays beside the text of the owner. `head` and `base`
+   * are those of the `ReviewView` that the owner wrote the text at, and the pinned ones without
+   * them. When `replaces` is given, fails with the code `outdated` if it is not the overall comment
+   * now, empty for none. With `proposal`, it has no effect while a proposal waits and
+   * `ReviewView.overall` is null.
+   */
+  'reviews.setOverall': {
+    params: {
+      sessionId: string;
+      body: string;
+      head?: string;
+      base?: string;
+      proposal?: number;
+      replaces?: string;
+    };
+    result: null;
+  };
+  /**
+   * Makes the proposed overall comment the one of the owner. `proposal` is its `at`. Fails with
+   * the code `outdated` when the review session proposed another one since, the diff changed, or
+   * `replaces` is given and is not the overall comment now, empty for none.
+   */
+  'reviews.useProposedOverall': {
+    params: { sessionId: string; proposal: number; replaces?: string };
+    result: null;
+  };
+  /**
    * Sends one GitHub review with every draft that is not outdated, and returns how many went
    * out. Fails with the code `pending_review` while the owner has a review on GitHub that is
    * not submitted. `head` is the `ReviewView.head` that the owner reviewed. The daemon refuses
@@ -463,9 +540,27 @@ export interface Methods {
    * Submit of the review runs. A failure leaves every draft a draft.
    */
   'reviews.submit': {
-    /** `head` and `base` are the pins of the diff that the owner reviewed. */
-    params: { sessionId: string; event: ReviewEvent; body: string; head: string; base?: string };
-    result: { submitted: number };
+    /**
+     * `head` and `base` are the pins of the diff that the owner reviewed. `overall` and `proposal`
+     * are the texts of the overall comment and of the proposed one that the owner saw, or null for
+     * none. `comments` are the comments that the owner saw as ready to send. When the review has
+     * others now, or another text, the daemon sends nothing and fails with the code `outdated`.
+     */
+    params: {
+      sessionId: string;
+      event: ReviewEvent;
+      body: string;
+      head: string;
+      base?: string;
+      overall?: string | null;
+      proposal?: string | null;
+      comments?: Array<Pick<ReviewComment, 'id' | 'body'>>;
+    };
+    /**
+     * `reviewId` is the id of the review on the host, or null when only replies went out: the
+     * host then holds no review that `ReviewHostData.sentReviews` has.
+     */
+    result: { submitted: number; reviewId: string | null };
   };
   'projects.review': {
     params: {

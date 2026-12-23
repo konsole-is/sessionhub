@@ -1,9 +1,10 @@
 import type { HostComment, HostItemLink, HostUser } from '@sessionhub/protocol';
 
 export const userFields = 'author { login __typename }';
-export const commentFields = `id body createdAt lastEditedAt ${userFields}`;
+export const commentFields = `id url body createdAt lastEditedAt ${userFields}`;
+export const pageBefore = 'pageInfo { hasPreviousPage startCursor }';
 /** The last comments of an issue or a pull request, and how many it has. */
-export const conversationFields = `comments(last: 100) { totalCount nodes { ${commentFields} } }`;
+export const conversationFields = `comments(last: 100) { totalCount nodes { ${commentFields} } ${pageBefore} }`;
 /** A pull request or an issue that another item names. */
 export const linkFields = 'number url title repository { nameWithOwner }';
 
@@ -14,6 +15,7 @@ export interface UserNode {
 
 export interface CommentNode {
   id: string;
+  url?: string;
   body: string;
   createdAt: string;
   lastEditedAt?: string | null;
@@ -22,8 +24,14 @@ export interface CommentNode {
   author: UserNode | null;
 }
 
+export interface PageInfoBefore {
+  hasPreviousPage: boolean;
+  startCursor: string | null;
+}
+
 export interface ConversationNode {
   totalCount?: number;
+  pageInfo?: PageInfoBefore;
   nodes: CommentNode[];
 }
 
@@ -42,6 +50,7 @@ export function toUser(node: UserNode | null | undefined): HostUser {
 export function toComment(node: CommentNode): HostComment {
   return {
     id: node.id,
+    url: node.url,
     author: toUser(node.author),
     body: node.body,
     createdAt: Date.parse(node.createdAt),

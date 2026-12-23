@@ -456,6 +456,8 @@ export interface Artifact {
 
 /** Artifacts that the agent asks the owner to look at now. A session has at most one request. */
 export interface ArtifactRequest {
+  /** True when a lone question at the end of the turn can stay with this review. Older daemons omit it. */
+  canPairWithQuestion?: boolean;
   /** A new request has a new id, also when it names the same artifacts. */
   id: number;
   sessionId: string;
@@ -490,6 +492,8 @@ export interface HostUser {
 export interface HostComment {
   /** The host's id of the comment. */
   id: string;
+  /** Direct link to the comment. Older snapshots omit it. */
+  url?: string;
   author: HostUser;
   /** The agent that posted this comment through Sessionhub. The host author and body stay intact. */
   agentLabel?: string;
@@ -502,9 +506,11 @@ export interface HostComment {
   pending?: boolean;
 }
 
-/** A review of a pull request that has a summary text. */
+/** A review of a pull request. `body` can be empty only in the reviews of the owner. */
 export interface HostReview {
   id: string;
+  /** Direct link to the review. Older snapshots omit it. */
+  url?: string;
   author: HostUser;
   state: 'approved' | 'changes_requested' | 'commented' | 'dismissed' | 'pending';
   /** Markdown source. */
@@ -521,6 +527,11 @@ export interface HostReviewThread {
   /** Lines in the new version of the file. Null when the host has no current position. */
   startLine: number | null;
   line: number | null;
+  /** The lines at the commit that the thread was started at. Missing in older stored data. */
+  originalStartLine?: number | null;
+  originalLine?: number | null;
+  /** True when the lines are on the old side of the diff, so the new file does not have them. */
+  oldSide?: boolean;
   resolved: boolean;
   outdated: boolean;
   comments: HostComment[];
@@ -597,8 +608,13 @@ export interface PullRequestDetail {
   /** Reviews that have a summary text, oldest first. */
   reviews: HostReview[];
   /**
-   * The commit of the owner's newest submitted review, with a summary text or without, or null
-   * before the first. Missing in older stored data.
+   * The submitted reviews of the owner, with a summary text or without, oldest first. A review
+   * that the host made for replies alone is not in it. Missing in older stored data.
+   */
+  viewerReviews?: HostReview[];
+  /**
+   * The commit of the newest one of `viewerReviews`, or null before the first. Missing in older
+   * stored data.
    */
   viewerReviewCommit?: string | null;
   /** True when the owner has a review that is not submitted. Missing in older stored data. */
@@ -927,6 +943,15 @@ export interface HostThreadRef {
   entry?: 'comment' | 'review' | 'conflict';
 }
 
+/** What a private discussion of a review session is about. */
+export type ThreadAbout =
+  /** The review comment `id` of the session. */
+  | { kind: 'comment'; id: number }
+  /** The overall comment of the review in progress. */
+  | { kind: 'overall' }
+  /** The review, the thread or the comment `id` on the code host. */
+  | { kind: 'hostReview' | 'hostThread' | 'hostComment'; id: string };
+
 export interface Thread {
   id: number;
   sessionId: string;
@@ -957,6 +982,10 @@ export interface Thread {
    * pinned head. Its lines are those of an earlier head.
    */
   outdated?: boolean;
+  /** Set on a discussion of a review session about a comment. The comment then has the lines. */
+  about?: ThreadAbout;
+  /** When the agent last updated the comment that the discussion is about. */
+  appliedAt?: number;
 }
 
 export interface LauncherEntry {
@@ -1041,6 +1070,8 @@ export interface ReviewComment {
   replyTo: string | null;
   /** Markdown source. */
   body: string;
+  /** The text from before the agent updated the comment after a discussion. */
+  previous?: string | null;
   origin: ReviewCommentOrigin;
   state: ReviewCommentState;
   /** True when a push changed or removed its lines. Submit does not send it. */
@@ -1084,7 +1115,10 @@ export interface ReviewView {
   /** The private threads of the review session. */
   threads: Thread[];
   hostThreads: HostReviewThread[];
-  /** Every comment of the review but a rejected one. */
+  /**
+   * Every comment of the review. A rejected one stays until the next Submit, so that `undo` can
+   * restore it.
+   */
   comments: ReviewComment[];
   /** True once the owner asked the review session to propose comments. */
   proposedOnce: boolean;
@@ -1095,6 +1129,64 @@ export interface ReviewView {
    * the pinned diff is not the diff that the proposal reviewed.
    */
   proposedReview?: ProposedReview | null;
+  /**
+   * The overall comment that the owner wrote or changed. A push does not remove it. A
+   * `proposedReview` beside it is a newer proposal, which does not replace it. Null when the owner
+   * wrote none: the `proposedReview` is then the overall comment. An empty body means that the
+   * owner removed the text: the `proposedReview` does not take its place. An older daemon leaves
+   * it out, and cannot store one.
+   */
+  overall?: ReviewOverall | null;
+  /** True when the daemon keeps discussions about comments. An older daemon leaves it out. */
+  discussions?: true;
+  /** The newest request for comments of the review session, or null when none is open or answered. */
+  suggestions: SuggestionRequest | null;
+  /** The pull request on the code host, outside its files. An older daemon leaves it out. */
+  host?: ReviewHostData;
+}
+
+/** Where a public reply of a review session goes. */
+export type ReviewReplyTarget =
+  | { kind: 'thread'; threadId: string }
+  | { kind: 'comment'; commentId: string }
+  | { kind: 'pullRequest' };
+
+/** What the code host holds of a pull request under review, beside its threads. */
+export interface ReviewHostData {
+  /** The login of the owner, or null before a read gave it. */
+  viewer: string | null;
+  /** The comments on the whole pull request, oldest first. */
+  comments: HostComment[];
+  /** The reviews of other people that have a text, oldest first. */
+  reviews: HostReview[];
+  /** The submitted reviews of the owner, oldest first, as `PullRequestDetail.viewerReviews`. */
+  sentReviews: HostReview[];
+}
+
+/** The overall comment of a review in progress, as the owner keeps it. */
+export interface ReviewOverall {
+  /** Markdown. */
+  body: string;
+  /** The text from before the agent updated it after a discussion, with its author. */
+  previous?: { body: string; by: 'you' | 'agent' };
+  /** The verdict that the review session proposed with the text, or null. */
+  event: ReviewEvent | null;
+  /** Who wrote the text as it is now. */
+  by: 'you' | 'agent';
+  at: number;
+  /** The pinned head when the text was last written. */
+  head: string;
+  /** The pinned merge base when the text was last written. */
+  base: string;
+}
+
+/** A request of the owner for comments of the review session. */
+export interface SuggestionRequest {
+  /** `asked` until the turn of the agent that reads the pull request ends. */
+  state: 'asked' | 'done';
+  at: number;
+  /** The comments that the review session proposed since the request, with the overall one. */
+  found: number;
 }
 
 /** The overall text and verdict of a review, as the review session proposes them. */

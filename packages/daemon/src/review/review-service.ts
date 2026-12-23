@@ -98,6 +98,7 @@ export interface DueCiResult {
   ref: PullRequestRef;
   record: CiResultRecord;
   result: CiResult;
+  version: string;
 }
 
 /**
@@ -582,11 +583,7 @@ export class ReviewService {
     if (known?.status === 'due' && known.commit !== detail.headRefOid)
       this.store.setCiResultStatus(member.key, 'dropped');
     // A rerun on the same commit is news also when it ends the same way.
-    const reran =
-      !!known &&
-      known.status !== 'due' &&
-      known.commit === detail.headRefOid &&
-      checksReran(before, detail);
+    const reran = !!known && known.commit === detail.headRefOid && checksReran(before, detail);
     if (reran) this.store.removeCiResult(member.key);
     // The next read confirms the result of the rerun.
     const result = reran ? null : ciResultOf(before, detail);
@@ -627,12 +624,16 @@ export class ReviewService {
       if (!detail) continue;
       const result = ciResultOf(detail, detail);
       if (result?.commit !== record.commit || result.outcome !== record.outcome) continue;
+      const checks = detail.checks
+        .map(({ name, state, url, logId }) => JSON.stringify([name, state, url, logId]))
+        .sort();
       due.push({
         sessionId: member.ownerSessionId,
         key: record.key,
         ref: member.ref,
         record,
         result,
+        version: JSON.stringify([result.commit, checks]),
       });
     }
     return due;

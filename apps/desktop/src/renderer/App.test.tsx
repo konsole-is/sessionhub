@@ -4693,16 +4693,17 @@ describe('App: starting a session', () => {
           : session({ review: { ...review, number: 7, title: 'Another change' } });
       const bridge = setupReview(() => pending.promise, true, [current]);
       const user = userEvent.setup();
-      await user.click(await screen.findByRole('tab', { name: 'Changes' }));
-      await user.type(await screen.findByRole('textbox', { name: 'Review text' }), 'My draft');
-      expect(screen.getByRole('textbox', { name: 'Review text' })).toHaveValue('My draft');
+      await user.click(await screen.findByRole('tab', { name: 'Reviews' }));
+      await user.click(await screen.findByRole('button', { name: 'Write one' }));
+      await user.type(screen.getByRole('textbox', { name: 'Overall comment' }), 'My draft');
+      expect(screen.getByRole('textbox', { name: 'Overall comment' })).toHaveValue('My draft');
       await chooseReview(bridge);
       await screen.findByText('Preparing the session');
       if (outcome === 'reopening the same PR') {
         await act(async () => pending.resolve(reviewed));
         await screen.findByText('Session ready');
         await screen.findByRole('tab', { name: 'Overview', selected: true }, { timeout: 2500 });
-        await user.click(screen.getByRole('tab', { name: 'Changes' }));
+        await user.click(screen.getByRole('tab', { name: 'Reviews' }));
       } else {
         await act(async () => pending.reject(new Error('Could not fetch #9')));
         await user.click(
@@ -4710,7 +4711,7 @@ describe('App: starting a session', () => {
         );
       }
       expect(
-        await screen.findByRole('textbox', { name: 'Review text' }, { timeout: 2500 }),
+        await screen.findByRole('textbox', { name: 'Overall comment' }, { timeout: 2500 }),
       ).toHaveValue('My draft');
     },
   );
@@ -6161,11 +6162,12 @@ describe('Back from a phase or review', () => {
       await user.click(await screen.findByRole('tab', { name: 'Git' }));
       const list = within(screen.getByRole('navigation', { name: 'Sessions' }));
       await user.click(list.getByRole('button', { name: /Renew/ }));
-      await screen.findByRole('tab', { name: 'Changes', selected: true });
+      await screen.findByRole('tab', { name: 'Reviews', selected: true });
       if (requested === 'Changes') press({ code: 'Digit3', key: '3', ctrlKey: true });
       await user.click(screen.getByRole('tab', { name: 'Overview' }));
       press(back);
-      expect(screen.getByRole('tab', { name: 'Changes', selected: true })).toBeInTheDocument();
+      const shown = requested === 'Git' ? 'Reviews' : 'Changes';
+      expect(screen.getByRole('tab', { name: shown, selected: true })).toBeInTheDocument();
       await user.click(list.getByRole('button', { name: /Add retries/ }));
       expect(screen.getByRole('tab', { name: requested, selected: true })).toBeInTheDocument();
     },

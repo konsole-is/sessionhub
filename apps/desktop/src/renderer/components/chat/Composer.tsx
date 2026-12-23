@@ -19,6 +19,8 @@ interface ComposerProps {
   onSend: (text: string) => Promise<unknown> | void;
   /** Lets an empty message be sent, for a review comment of a code host that speaks for itself. */
   allowEmpty?: boolean;
+  /** False while the text cannot go out, for a parent that says why. */
+  sendable?: boolean;
   preserveWhitespace?: boolean;
   autoFocus?: boolean;
   /**
@@ -45,6 +47,7 @@ export function Composer({
   onDictating,
   onSend,
   allowEmpty = false,
+  sendable = true,
   preserveWhitespace = false,
   autoFocus = false,
   onCancel,
@@ -72,7 +75,7 @@ export function Composer({
     },
     [onDictating],
   );
-  const canSend = !dictating && !sending && (allowEmpty || text.trim().length > 0);
+  const canSend = sendable && !dictating && !sending && (allowEmpty || text.trim().length > 0);
 
   const send = async () => {
     if (!canSend) return;

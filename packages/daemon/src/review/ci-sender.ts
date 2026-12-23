@@ -1,5 +1,12 @@
 import { isReviewSession } from '../review-sessions/is-review-session.ts';
-import { ciBlock, ciMessages, type AutoFixItem, type Config } from '@sessionhub/protocol';
+import {
+  AUTO_FIX_MESSAGE_LIMIT,
+  ciBlock,
+  ciMessages,
+  splitBlocks,
+  type AutoFixItem,
+  type Config,
+} from '@sessionhub/protocol';
 import { slugOf, type PullRequestRef } from '../hosts/code-host.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
 import { overviewChanged, type Notifier } from '../notifier.ts';
@@ -9,27 +16,14 @@ import { removeOldCiLogs, saveCiLogs } from './ci-logs.ts';
 import type { DueCiResult, EndedPullRequest, ReviewService } from './review-service.ts';
 import { awaitingAgent, expectsTurnHooks, takesInput, withOpenQuestion } from './takes-input.ts';
 
-/**
- * What to do now with a CI result `outcome` for `session`: send it, keep it due, or drop it.
- * A failure goes to each session that takes typed input. A pass goes only to a session that
- * waits on outside work or for the owner's answer, and it stays due while a turn runs, which
- * can end with such a wait.
- */
+/** Whether the agent can take a PR update now, later, or no longer at all. */
 export function ciDelivery(
   session: SessionRecord,
-  outcome: 'passed' | 'failed',
   sendWhen: 'idle' | 'now',
 ): 'send' | 'keep' | 'drop' {
-  const { state, attentionKind } = session;
-  if (state === 'ended' || state === 'archived') return 'drop';
+  if (session.state === 'ended' || session.state === 'archived') return 'drop';
   if (awaitingAgent(session)) return 'keep';
-  if (outcome === 'failed') return takesInput(session, sendWhen) ? 'send' : 'keep';
-  if (state === 'waiting') return 'send';
-  if (state === 'idle') return 'drop';
-  if (state !== 'needs_you') return 'keep';
-  if (attentionKind === 'overdue' || attentionKind === 'question') return 'send';
-  // A permission prompt, a dialog or a checkout warning can show in the middle of a turn.
-  return attentionKind === 'review' ? 'drop' : 'keep';
+  return takesInput(session, sendWhen) ? 'send' : 'keep';
 }
 
 const CI_PURPOSE = 'CI results';
@@ -72,10 +66,13 @@ export interface CiSenderOptions {
 export class CiSender {
   private readonly options: CiSenderOptions;
   private scheduled = false;
+  private stopped = false;
   private running = false;
   private again = false;
   private readonly ready = new Map<string, ReadyResult>();
   private readonly held = new Set<string>();
+  private readonly sending = new Set<string>();
+  private readonly queued = new Set<string>();
   /** The merged and closed pull requests that their sessions were not told about yet. */
   private ended: EndedPullRequest[] = [];
   /** Those of `ended` whose message is on its way. */
@@ -93,8 +90,12 @@ export class CiSender {
     this.schedule();
   }
 
+  stop(): void {
+    this.stopped = true;
+  }
+
   private schedule(): void {
-    if (this.scheduled) return;
+    if (this.stopped || this.scheduled) return;
     this.scheduled = true;
     setImmediate(() => {
       this.scheduled = false;
@@ -119,6 +120,7 @@ export class CiSender {
 
   /** Sends what is due now. A call while a run is busy makes that run look once more. */
   async run(): Promise<void> {
+    if (this.stopped) return;
     if (this.running) {
       this.again = true;
       return;
@@ -128,7 +130,7 @@ export class CiSender {
       do {
         this.again = false;
         await this.sendDue();
-      } while (this.again);
+      } while (this.again && !this.stopped);
     } finally {
       this.running = false;
     }
@@ -151,6 +153,7 @@ export class CiSender {
       return;
     }
     if (this.ended.length > 0) await this.sendEnded();
+    if (this.stopped) return;
     const due = reviews.ciDue();
     for (const [key, ready] of this.ready)
       if (!due.some((entry) => entry.key === key && this.matches(ready, entry)))
@@ -158,9 +161,14 @@ export class CiSender {
     if (due.length === 0) return;
     await sessions.refreshAgents();
     for (const [sessionId, results] of Map.groupBy(due, (entry) => entry.sessionId)) {
+      if (this.stopped) return;
       // The state of a held session is not final yet, so its results stay as they are.
       if (this.held.has(sessionId)) continue;
       const session = store.getSession(sessionId);
+      const action =
+        session && expectsTurnHooks(sessions, session) && !isReviewSession(store, sessionId)
+          ? ciDelivery(session, settings.sendWhen)
+          : 'drop';
       const send: DueCiResult[] = [];
       const prepare: DueCiResult[] = [];
       // While the turn runs, the hooks hand the result over, and nothing is typed.
@@ -168,16 +176,13 @@ export class CiSender {
       for (const entry of results) {
         // A newer result makes the logs of older commits useless, whether it is sent or not.
         this.removeLogs(sessionId, entry.ref, entry.result.commit);
-        const action =
-          session && expectsTurnHooks(sessions, session) && !isReviewSession(store, sessionId)
-            ? ciDelivery(session, entry.result.outcome, settings.sendWhen)
-            : 'drop';
         if (action === 'drop') store.setCiResultStatus(entry.key, 'dropped', entry.record);
         else if (viaHook) prepare.push(entry);
         else if (action === 'send' && !session!.outside && sessions.agentRunning(sessionId))
           send.push(entry);
       }
       for (const entry of prepare) this.keepReady(entry, await this.blockOf(session!, entry));
+      if (this.stopped) return;
       const now = prepare.length > 0 ? store.getSession(sessionId) : session;
       if (!now || now.state === 'archived')
         for (const { key, ref } of prepare) {
@@ -188,22 +193,18 @@ export class CiSender {
     }
   }
 
-  /**
-   * Tells each session that waits that its pull request merged or closed, which can be what
-   * it waits for. It follows the rules of a pass: a working session is told when its turn
-   * ends with a wait, and an idle one is not told.
-   */
+  /** Tells the owning agent when its pull request merges or closes. */
   private async sendEnded(): Promise<void> {
-    const { store, sessions, notifier, config } = this.options;
+    const { store, sessions, notifier } = this.options;
     await sessions.refreshAgents();
     const deliveryOf = (sessionId: string) => {
+      if (this.stopped) return 'drop';
       const session = store.getSession(sessionId);
       if (!session || session.outside || isReviewSession(store, sessionId)) return 'drop';
-      if (session.state === 'ended' || session.state === 'archived') return 'drop';
       if (!expectsTurnHooks(sessions, session)) return 'drop';
       // The state of a held session is not final yet.
       if (this.held.has(sessionId)) return 'keep';
-      return ciDelivery(session, 'passed', config().reviews.sendWhen);
+      return ciDelivery(session, 'idle');
     };
     for (const [sessionId, all] of Map.groupBy(
       this.ended.filter((entry) => !this.telling.has(entry)),
@@ -214,11 +215,15 @@ export class CiSender {
       if (delivery !== 'send' || !sessions.takesMessage(sessionId, ENDED_PURPOSE)) continue;
       const lines = all.map(({ ref, state }) => `[sessionhub] ${labelOf(ref)} was ${state}.`);
       const next = 'If you waited for this, go on with the work. It needs no answer.';
-      const text = withOpenQuestion([...lines, next].join('\n'), store.getSession(sessionId)!);
+      const message = () =>
+        withOpenQuestion([...lines, next].join('\n'), store.getSession(sessionId)!);
+      const text = message();
       // The message can wait behind other typed text, during which a turn can start or a prompt
       // can open. One that does not reach the agent stays due.
       const ready = () =>
-        all.every((entry) => this.ended.includes(entry)) && deliveryOf(sessionId) === 'send';
+        all.every((entry) => this.ended.includes(entry)) &&
+        deliveryOf(sessionId) === 'send' &&
+        message() === text;
       for (const entry of all) this.telling.add(entry);
       sessions
         .deliverToAgent(sessionId, text, {
@@ -227,7 +232,11 @@ export class CiSender {
         })
         .then((sent) => {
           for (const entry of all) this.telling.delete(entry);
-          if (!sent) return;
+          if (this.stopped) return;
+          if (!sent) {
+            if (!ready()) this.schedule();
+            return;
+          }
           this.ended = this.ended.filter((entry) => !all.includes(entry));
           for (const { ref, state } of all)
             store.addActivity(sessionId, `Told the agent: #${ref.number} was ${state}`);
@@ -239,14 +248,9 @@ export class CiSender {
     }
   }
 
-  /**
-   * Takes the results that are ready for a hook of the working agent of `sessionId`, marks
-   * them sent, and gives their message, or null when none is ready. A failure goes at any hook.
-   * A pass goes only at the end of a turn that waits on outside work or for an answer
-   * (`endedWithWait`), because the agent can still push again in the same turn.
-   */
-  take(sessionId: string, at: 'tool' | 'stop', endedWithWait: boolean): string | null {
-    const { store, reviews, notifier, config } = this.options;
+  /** Gives the next tool or stop hook the ready results and marks them sent. */
+  take(sessionId: string): string | null {
+    const { store, reviews, config } = this.options;
     const settings = config().reviews;
     // A late hook of an agent that stopped must not take what it never reads.
     if (!settings.ciResults || !this.options.sessions.agentRunning(sessionId)) return null;
@@ -254,9 +258,9 @@ export class CiSender {
       const ready = this.ready.get(entry.key);
       return (
         entry.sessionId === sessionId &&
+        !this.sending.has(entry.key) &&
         !!ready &&
-        this.matches(ready, entry) &&
-        (entry.result.outcome === 'failed' || (at === 'stop' && endedWithWait))
+        this.matches(ready, entry)
       );
     });
     if (taken.length === 0) return null;
@@ -264,24 +268,19 @@ export class CiSender {
       label: labelOf(ref),
       blocks: [this.ready.get(key)!.block],
     }));
-    for (const { key, record } of taken) {
-      store.setCiResultStatus(key, 'sent', record);
-      this.ready.delete(key);
-    }
-    this.noteSent(sessionId, taken);
-    overviewChanged(notifier, store, sessionId);
+    this.markSent(sessionId, taken);
     const session = store.getSession(sessionId)!;
     return ciMessages(items, withOpenQuestion(settings.ciInstructions, session)).join('\n\n');
   }
 
   private matches(ready: ReadyResult, entry: DueCiResult): boolean {
-    return ready.sessionId === entry.sessionId && ready.result === JSON.stringify(entry.result);
+    return ready.sessionId === entry.sessionId && ready.result === entry.version;
   }
 
   private keepReady(entry: DueCiResult, block: string): void {
     this.ready.set(entry.key, {
       sessionId: entry.sessionId,
-      result: JSON.stringify(entry.result),
+      result: entry.version,
       block,
     });
   }
@@ -323,62 +322,104 @@ export class CiSender {
     results: DueCiResult[],
     settings: Config['reviews'],
   ): Promise<void> {
-    const { store, sessions, notifier } = this.options;
-    if (!sessions.takesMessage(session.id, CI_PURPOSE)) return;
+    const { store, sessions } = this.options;
+    if (this.queued.has(session.id) || !sessions.takesMessage(session.id, CI_PURPOSE)) return;
     const blocks = new Map<string, string>();
     for (const entry of results) blocks.set(entry.key, await this.blockOf(session, entry));
-    // During a slow download, the session, the due results and the setting can all change.
     await sessions.refreshAgents();
+    if (this.stopped) return;
     const now = store.getSession(session.id);
     if (!now || now.state === 'archived') {
       for (const { ref } of results) this.removeLogs(session.id, ref, null);
       return;
     }
-    if (!this.options.config().reviews.ciResults || !sessions.agentRunning(session.id)) return;
-    const current = new Map(this.options.reviews.ciDue().map((entry) => [entry.key, entry]));
-    const sent = results.filter((entry) => {
-      const still = current.get(entry.key);
-      return (
-        still?.sessionId === session.id &&
-        still.record.commit === entry.record.commit &&
-        still.record.outcome === entry.record.outcome &&
-        JSON.stringify(still.result) === JSON.stringify(entry.result) &&
-        ciDelivery(now, entry.result.outcome, settings.sendWhen) === 'send'
-      );
-    });
-    if (sent.length === 0 || this.held.has(session.id)) return;
-    // A turn that started during the downloads takes the results through its hooks.
-    if (this.viaHook(now)) {
-      for (const entry of sent) this.keepReady(entry, blocks.get(entry.key)!);
+    const due = this.stillDue(results);
+    if (due.length === 0 || !this.options.config().reviews.ciResults) return;
+    for (const entry of due) this.keepReady(entry, blocks.get(entry.key)!);
+    if (
+      this.held.has(session.id) ||
+      ciDelivery(now, settings.sendWhen) !== 'send' ||
+      !sessions.agentRunning(session.id) ||
+      this.viaHook(now) ||
+      !sessions.takesMessage(session.id, CI_PURPOSE)
+    )
       return;
-    }
-    if (!sessions.takesMessage(session.id, CI_PURPOSE)) return;
-    const items: AutoFixItem[] = sent.map(({ key, ref }) => ({
+    const items: AutoFixItem[] = due.map(({ key, ref }) => ({
       label: labelOf(ref),
       blocks: [blocks.get(key)!],
     }));
-    // Recorded before the typing, so that a crash in between sends nothing twice.
-    for (const { key, record } of sent) store.setCiResultStatus(key, 'sent', record);
-    for (const { key } of sent) this.ready.delete(key);
-    for (const text of ciMessages(items, withOpenQuestion(settings.ciInstructions, now)))
-      sessions.sendToAgent(session.id, text, {
+    const first = splitBlocks(items, AUTO_FIX_MESSAGE_LIMIT)[0]!;
+    const batch = due.slice(0, first.length);
+    const instructions = withOpenQuestion(settings.ciInstructions, now);
+    const [text] = ciMessages(first, instructions);
+    // A draft or a failed inbox can delay typing until after a new turn or push.
+    const currentBatch = () => {
+      if (this.stopped) return false;
+      const latest = store.getSession(session.id);
+      const config = this.options.config().reviews;
+      return (
+        !!latest &&
+        config.ciResults &&
+        !this.held.has(session.id) &&
+        ciDelivery(latest, config.sendWhen) === 'send' &&
+        !this.viaHook(latest) &&
+        withOpenQuestion(config.ciInstructions, latest) === instructions &&
+        this.stillDue(batch).length === batch.length
+      );
+    };
+    const release = () => {
+      for (const entry of batch) this.sending.delete(entry.key);
+    };
+    this.queued.add(session.id);
+    void sessions
+      .deliverToAgent(session.id, text!, {
         label: { from: 'sessionhub', purpose: CI_PURPOSE },
+        ready: () => {
+          if (!currentBatch()) return false;
+          for (const entry of batch) this.sending.add(entry.key);
+          return true;
+        },
+        onInboxRejected: release,
+        canSubmit: () => !this.stopped,
+        onSubmitted: () => this.markSent(session.id, this.stillDue(batch)),
+      })
+      .then((delivered) => {
+        release();
+        this.queued.delete(session.id);
+        if (this.stopped) return;
+        if (delivered || !currentBatch()) this.schedule();
+      })
+      .catch((error: Error) => {
+        process.stderr.write(`cannot record CI results: ${error.message}\n`);
       });
-    this.noteSent(session.id, sent);
-    overviewChanged(notifier, store, session.id);
   }
 
-  /** Writes one line for each result told to the agent to the activity log of the session. */
-  private noteSent(sessionId: string, sent: DueCiResult[]): void {
-    for (const { ref, result } of sent) {
+  private stillDue(results: DueCiResult[]): DueCiResult[] {
+    const current = new Map(this.options.reviews.ciDue().map((entry) => [entry.key, entry]));
+    return results.filter((entry) => {
+      const latest = current.get(entry.key);
+      return (
+        latest?.sessionId === entry.sessionId &&
+        latest.record.foundAt === entry.record.foundAt &&
+        latest.version === entry.version
+      );
+    });
+  }
+
+  private markSent(sessionId: string, sent: DueCiResult[]): void {
+    const { store, notifier } = this.options;
+    for (const { key, record, ref, result } of sent) {
+      store.setCiResultStatus(key, 'sent', record);
+      this.ready.delete(key);
       const count = result.failed.length;
-      this.options.store.addActivity(
+      store.addActivity(
         sessionId,
         result.outcome === 'failed'
           ? `Told the agent: ${count} ${count === 1 ? 'check' : 'checks'} failed on #${ref.number}`
           : `Told the agent: checks passed on #${ref.number}`,
       );
     }
+    overviewChanged(notifier, store, sessionId);
   }
 
   /** Removes the saved logs of the pull request `ref` in the folder of the session, but those of `keep`. */

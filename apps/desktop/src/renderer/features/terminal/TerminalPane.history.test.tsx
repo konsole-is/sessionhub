@@ -236,7 +236,9 @@ describe('terminal history on demand', () => {
     term.scrollToTop();
     await screen.findByRole('status');
     term.input('a');
-    expect(request).toHaveBeenCalledWith('terminals.write', { terminalId: 't1', data: 'a' });
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith('terminals.write', { terminalId: 't1', data: 'a' }),
+    );
     term.scrollToTop();
     fireEvent.wheel(term.element!, { deltaY: -10 });
     await waitFor(() => expect(text(term, 0)).toBe('found'));
@@ -421,5 +423,62 @@ describe('terminal history on demand', () => {
     );
     await live('b!');
     expect(text(term, 3)).toBe('abcccc!');
+  });
+
+  it('reports the original output offset with the pending replies in order', async () => {
+    const { request } = installBridge({
+      'terminals.attach': () => ({
+        buffer: '\x1b]11;?\x07prompt',
+        pendingReplies: ['\x1b[1;4R', null, '\x1b[0n'],
+        generation: 1,
+        end: 100000,
+      }),
+      'terminals.write': () => null,
+      'terminals.detach': () => null,
+    });
+    render(<TerminalPane {...props} />);
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith('terminals.write', {
+        terminalId: 't1',
+        data: expect.stringContaining('\x1b[1;4R\x1b]11;rgb:'),
+        parsed: { generation: 1, end: 100000 },
+      }),
+    );
+    const writes = request.mock.calls.filter(([name]) => name === 'terminals.write');
+    expect(writes).toHaveLength(1);
+    expect(writes[0]![1]).toMatchObject({ data: expect.stringContaining('\x1b\\\x1b[0n') });
+  });
+
+  it('waits for queued live output before jumping to the newest copy of a message', async () => {
+    const reply = Promise.withResolvers<ResultOf<'terminals.attach'>>();
+    installBridge({
+      'terminals.attach': () => reply.promise,
+      'terminals.detach': () => null,
+    });
+    let emit = (_: Notifications['terminal.data']) => {};
+    window.sessionhub!.on = ((name: string, listener: never) => {
+      if (name === 'terminal.data') emit = listener;
+      return () => {};
+    }) as Bridge['on'];
+    const opened = vi.spyOn(Terminal.prototype, 'open');
+    const ref = createRef<TerminalHandle>();
+    render(<TerminalPane {...props} ref={ref} />);
+    const term = opened.mock.instances[0] as Terminal;
+    const draw = term.write.bind(term);
+    const live = '\r\n› Repeat\r\n\r\nprompt';
+    const resume = Promise.withResolvers<void>();
+    vi.spyOn(term, 'write').mockImplementation((data, done) => {
+      if (data === live) void resume.promise.then(() => draw(data, done));
+      else draw(data, done);
+    });
+    const jump = vi.spyOn(term, 'scrollToLine');
+    const moving = ref.current!.jumpTo(history, 'Repeat', 0);
+    emit({ terminalId: 't1', data: live });
+    reply.resolve({ buffer: '› Repeat\r\n\r\nold\r\nmore', cols: 12, rows: 2 });
+    await waitFor(() => expect(text(term, 0)).toBe('› Repeat'));
+    expect(jump).not.toHaveBeenCalled();
+    resume.resolve();
+    expect(await moving).toBe('found');
+    expect(term.buffer.normal.viewportY).toBeGreaterThan(0);
   });
 });

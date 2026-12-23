@@ -9,7 +9,7 @@ import {
   thread,
   workspace,
 } from '../../test/changes.ts';
-import { hostThread, reviewComment, reviewPullRequest, reviewView } from '../../test/reviews.ts';
+import { hostThread, reviewComment, reviewView } from '../../test/reviews.ts';
 import { ReviewView } from './ReviewView.tsx';
 
 const question: Thread = thread({
@@ -81,7 +81,7 @@ const bridgeFor = (view: View): StoryBridgeOptions => ({
 const meta = {
   title: 'Reviews/ReviewView',
   component: ReviewView,
-  args: { sessionId: 's1' },
+  args: { sessionId: 's1', agent: 'Claude' },
   parameters: { bridge: bridgeFor(full) },
   decorators: [
     (Story) => (
@@ -100,19 +100,3 @@ export const WithComments: Story = {};
 
 /** The first look: no comments yet, and no earlier review. */
 export const Fresh: Story = { parameters: { bridge: bridgeFor(reviewView()) } };
-
-/** The owner wrote the pull request, so GitHub takes only a Comment review. */
-export const OwnPullRequest: Story = {
-  parameters: {
-    bridge: bridgeFor(reviewView({ pullRequest: reviewPullRequest({ isOwn: true }) })),
-  },
-};
-
-/** The pull request merged: Submit is off. */
-export const Merged: Story = {
-  parameters: {
-    bridge: bridgeFor(
-      reviewView({ pullRequest: reviewPullRequest({ state: 'merged' }), proposedOnce: true }),
-    ),
-  },
-};

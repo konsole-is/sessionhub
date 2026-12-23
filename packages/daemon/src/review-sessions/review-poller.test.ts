@@ -195,7 +195,7 @@ describe('the review poller', manyGitCommands, () => {
           body: '',
           head,
         }),
-      ).toEqual({ submitted: 1 });
+      ).toMatchObject({ submitted: 1 });
       expect(env.host.submitted[0]!.threads).toEqual([
         { path: 'fresh.txt', line: 1, startLine: null, body: 'Sent.' },
       ]);
@@ -207,6 +207,9 @@ describe('the review poller', manyGitCommands, () => {
 
     it('pins nothing for a new commit on the base branch that keeps the merge base', async () => {
       const { git } = env.repo;
+      // The first read stores the comments and reviews of the pull request.
+      answer(env.repo.head);
+      await env.daemon.reviewPoller.poll();
       const other = join(env.repo.home, 'other');
       writeFileSync(join(other, 'later.txt'), 'even later\n');
       git(other, 'commit', '-q', '-am', 'even later on main');
@@ -277,6 +280,7 @@ describe('the review poller', manyGitCommands, () => {
     };
     const polling = env.daemon.reviewPoller.poll();
     await waitFor(() => held === 1);
+    answer(env.repo.head);
     await env.client.request('reviews.submit', {
       sessionId: session.id,
       event: 'comment',
@@ -286,6 +290,7 @@ describe('the review poller', manyGitCommands, () => {
     open();
     await polling;
     expect(env.daemon.store.review(session.id)?.pendingReview).toBe(false);
+    answer(env.repo.head, ownReview(env.repo.head, 'PENDING'));
     await env.daemon.reviewPoller.poll();
     expect(env.daemon.store.review(session.id)?.pendingReview).toBe(true);
   });
@@ -564,6 +569,16 @@ describe('the review poller', manyGitCommands, () => {
   });
 
   describe('comments on a new head', () => {
+    it('moves a rejected comment with its code when the owner undoes the rejection', async () => {
+      const { id } = draft({ path: 'added.txt', toLine: 1 });
+      const act = (action: 'reject' | 'undo') =>
+        env.client.request('reviews.updateComment', { sessionId: session.id, id, action });
+      await act('reject');
+      answer(push({ 'added.txt': 'top\nnew\n' }));
+      await env.daemon.reviewPoller.poll();
+      expect(await act('undo')).toMatchObject({ state: 'draft', toLine: 2, outdated: false });
+    });
+
     it('moves a draft with its code, and makes a draft on changed lines outdated', async () => {
       const kept = draft({ path: 'added.txt', toLine: 1 });
       const changed = draft({ path: 'changed.txt', toLine: 2, body: 'On the changed line.' });
@@ -580,7 +595,7 @@ describe('the review poller', manyGitCommands, () => {
           body: '',
           head,
         }),
-      ).toEqual({ submitted: 1 });
+      ).toMatchObject({ submitted: 1 });
       expect(env.host.submitted[0]!.threads).toEqual([
         { path: 'added.txt', line: 2, startLine: null, body: 'Keep it lower case.' },
       ]);

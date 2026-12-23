@@ -11,6 +11,7 @@ import type {
   HookEventParams,
   McpCallParams,
   Overview,
+  Session,
 } from '@sessionhub/protocol';
 import { availableAgents, type CliCommand, type Paths } from '@sessionhub/protocol/node';
 import { closeOwnFolders } from './private-dir.ts';
@@ -60,7 +61,6 @@ import { launchEditor } from './sessions/editor.ts';
 import { publicSession, SessionService } from './sessions/session-service.ts';
 import { Alerts } from './review/alerts.ts';
 import { AutoFix, takesAutoFix } from './review/auto-fix.ts';
-import { endedWithWait } from './review/takes-input.ts';
 import { CiSender } from './review/ci-sender.ts';
 import { ThreadService } from './sessions/thread-service.ts';
 import { hookEventSchema } from './hook-event.ts';
@@ -155,6 +155,7 @@ export class Daemon {
   /** Looks once a minute for waits on outside work that ran out. */
   private waitTimer: NodeJS.Timeout | null = null;
   private readonly pendingStops = new Map<string, HookEventParams>();
+  private readonly toolTurns = new Map<string, { id?: string; tools: Set<string> }>();
   /** Ids of recent hook events, oldest first. */
   private readonly handledHooks = new Set<string>();
   private markStopped: () => void = () => {};
@@ -275,6 +276,8 @@ export class Daemon {
     this.mcp = new McpTools({
       storeProposals: (sessionId, rows, overall) =>
         this.reviewSessions.storeProposals(sessionId, rows, overall),
+      updateDiscussed: (sessionId, threadId, readId, body) =>
+        this.reviewSessions.updateDiscussed(sessionId, threadId, readId, body),
       store: this.store,
       sessions: this.sessions,
       threads: this.threads,
@@ -377,7 +380,10 @@ export class Daemon {
 
     this.notifier.on('changed', (event) => {
       this.server.broadcast('changed', event);
-      if (event.topic === 'sessions' && this.prompts && !this.stopping) this.alertPrompts();
+      if (this.stopping) return;
+      if (event.topic === 'sessions' && this.prompts) this.alertPrompts();
+      if (event.topic === 'reviews' && event.sessionId)
+        this.reviewSessions.reviewChanged(event.sessionId);
     });
     this.host.on('data', (terminalId, data, start, generation) =>
       this.server.sendToAttached(terminalId, 'terminal.data', {
@@ -479,6 +485,7 @@ export class Daemon {
         if (this.spoolTimer) clearInterval(this.spoolTimer);
         if (this.waitTimer) clearInterval(this.waitTimer);
         this.changeNotes.stop();
+        this.ciSender.stop();
         this.reviews.stop();
         const polling = this.reviewPoller.stop();
         this.sessions.beginStop();
@@ -505,6 +512,8 @@ export class Daemon {
     const status = this.store.getStatus(sessionId);
     const artifacts = this.store.artifactsOf([sessionId, ...below]);
     const artifactRequest = this.store.artifactRequest(sessionId);
+    if (artifactRequest)
+      artifactRequest.canPairWithQuestion = this.mcp.canPairWithQuestion(sessionId);
     resolveOverviewLinks(
       session.cwd,
       status?.phases ?? [],
@@ -512,7 +521,7 @@ export class Daemon {
       artifacts,
       artifactRequest?.artifactIds ?? [],
     );
-    const shown = this.reviews.asShown([publicSession(session)])[0]!;
+    const shown = this.shown([publicSession(session)])[0]!;
     return {
       session: shown,
       canAnswerPermission: !session.outside && !this.sessions.isCodexSession(session),
@@ -524,7 +533,7 @@ export class Daemon {
               this.sessions.isCodexSession(session) ? 'codex' : 'claude',
             )?.text ?? null)
           : null,
-      children: this.reviews.asShown(children.map(publicSession)),
+      children: this.shown(children.map(publicSession)),
       artifacts,
       artifactRequest,
       ...(pagedActivity
@@ -587,17 +596,16 @@ export class Daemon {
     }
     // A session outside sessionhub, such as a scripted `claude -p` run, gets no reminder.
     if (!session || session.outside) return null;
+    const agentRun = () => this.sessions.agentTerminal(session.id)?.id;
+    const turn = this.toolTurns.get(session.id);
     if (event.event !== 'Stop') {
-      const note =
-        event.event === 'PostToolUse'
-          ? joinNotes(
-              this.ciSender.take(session.id, 'tool', false),
-              // A late hook of an agent that stopped must not take a note that it never reads.
-              this.sessions.agentRunning(session.id)
-                ? this.projects.takeNote(session.id, Date.now())
-                : null,
-            )
-          : null;
+      if (event.event === 'PostToolUse') {
+        const { turn_id, tool_use_id } = event.payload;
+        const started = typeof tool_use_id === 'string' && turn?.tools.delete(tool_use_id);
+        const current = turn?.id && turn_id ? turn.id === turn_id : started;
+        if (!current) return null;
+      }
+      const run = event.event === 'PostToolUse' ? agentRun() : undefined;
       // An edit that the agent makes before the first snapshot would not warn.
       await Promise.race([
         this.checkoutWatch.see(session),
@@ -616,7 +624,18 @@ export class Daemon {
             }
           : null;
       }
+      // An interrupted tool never reads its reply, even if a new turn is already working.
+      if (!run || this.toolTurns.get(session.id) !== turn) return null;
+      if (this.stopping || agentRun() !== run || !this.sessions.agentRunning(session.id))
+        return null;
+      const note = joinNotes(
+        session.state === 'working' && this.store.getSession(session.id)?.state === 'working'
+          ? this.ciSender.take(session.id)
+          : null,
+        this.projects.takeNote(session.id, Date.now()),
+      );
       if (!note) return null;
+      this.mcp.interruptArtifactFollowUp(session.id);
       // The form that Claude Code reads from the output of a PostToolUse hook.
       return {
         stdout: JSON.stringify({
@@ -628,8 +647,7 @@ export class Daemon {
     // with the turn, and the sender must not type into it meanwhile.
     this.ciSender.hold(session.id);
     this.changeNotes.hold(session.id);
-    const agentRun = () =>
-      this.store.terminalsOf(session.id).find((terminal) => terminal.kind === 'agent')?.id ?? null;
+    this.toolTurns.delete(session.id);
     const run = agentRun();
     this.pendingStops.set(session.id, event);
     try {
@@ -649,14 +667,12 @@ export class Daemon {
       )
         return null;
       // Taking a result marks it sent, so a stale Stop must leave it for the next turn.
-      const ci = this.ciSender.take(
-        session.id,
-        'stop',
-        endedWithWait(this.store.getSession(session.id)),
-      );
+      const ci = this.ciSender.take(session.id);
+      if (ci || warning) this.mcp.interruptArtifactFollowUp(session.id);
       if (!reminder && !warning && !ci) {
         this.projects.discussionEnded(session.id);
         this.checkoutWatch.turnEnded(session.id);
+        this.reviewSessions.turnEnded(session.id, false);
         return null;
       }
       if (reminder) this.store.addActivity(session.id, 'Reminded the agent to report its work');
@@ -669,6 +685,7 @@ export class Daemon {
         if (this.turns.dropDone(session.id))
           redo = `sessionhub: When you are done, call end_turn again: ${END_TURN_CHOICES}`;
         this.claude.recordBlockedStop(session.id, event.at);
+        if (turn?.id) this.toolTurns.set(session.id, { id: turn.id, tools: new Set() });
         this.store.updateSession(session.id, { state: 'working', attention: null, done: null });
         this.notifier.changed('sessions');
         overviewChanged(this.notifier, this.store, session.id);
@@ -686,6 +703,11 @@ export class Daemon {
         this.changeNotes.release(session.id);
       }
     }
+  }
+
+  /** The sessions as the apps show them, whatever their stored state says. */
+  private shown<T extends Session>(sessions: T[]): T[] {
+    return this.reviewSessions.asShown(this.reviews.asShown(sessions));
   }
 
   private missingShell(event: HookEventParams): number | null {
@@ -733,6 +755,42 @@ export class Daemon {
         this.handledHooks.delete(this.handledHooks.values().next().value!);
     }
     const session = this.claude.handle(event, spooled, recovering);
+    if (session && !session.outside) {
+      const { turn_id, tool_use_id } = event.payload;
+      if (event.event === 'UserPromptSubmit') {
+        this.toolTurns.set(session.id, {
+          id: typeof turn_id === 'string' ? turn_id : undefined,
+          tools: new Set(),
+        });
+      } else if (
+        ['SessionStart', 'Interrupt', 'SessionEnd'].includes(event.event) ||
+        (spooled && event.event === 'Stop')
+      ) {
+        this.toolTurns.delete(session.id);
+      } else if (
+        !spooled &&
+        event.event === 'PreToolUse' &&
+        typeof tool_use_id === 'string' &&
+        tool_use_id
+      ) {
+        const turn = this.toolTurns.get(session.id) ?? { tools: new Set<string>() };
+        turn.tools.add(tool_use_id);
+        this.toolTurns.set(session.id, turn);
+      }
+    }
+    if (session && event.event === 'UserPromptSubmit')
+      this.reviewSessions.promptStarted(session.id, event.payload.prompt);
+    if (
+      session &&
+      (event.event === 'Interrupt' ||
+        event.event === 'SessionEnd' ||
+        (event.event === 'SessionStart' && event.payload.source !== 'compact'))
+    )
+      this.reviewSessions.turnEnded(session.id, true);
+    if (session && spooled && event.event === 'Stop')
+      this.reviewSessions.turnEnded(session.id, false);
+    if (spooled && session && ['UserPromptSubmit', 'Interrupt', 'SessionEnd'].includes(event.event))
+      this.mcp.clearArtifactFollowUp(session.id);
     if (session?.state === 'ended') this.sessions.revokeMcp(session.id);
     if (session && (event.event === 'Interrupt' || (spooled && event.event === 'Stop')))
       this.projects.discussionEnded(session.id);
@@ -764,7 +822,7 @@ export class Daemon {
   private handlers(): Handlers {
     return {
       hello: () => ({ version: VERSION, pid: process.pid, features: [...FEATURES] }),
-      'sessions.list': () => this.reviews.asShown(this.sessions.list()),
+      'sessions.list': () => this.shown(this.sessions.list()),
       'sessions.create': (params) => this.sessions.create(params),
       'sessions.rename': ({ sessionId, title }) => (this.sessions.rename(sessionId, title), null),
       'sessions.archive': async ({ sessionId, running }) => (
@@ -816,10 +874,11 @@ export class Daemon {
         connection.attached.delete(terminalId),
         null
       ),
-      'terminals.write': ({ terminalId, data }) => (
-        this.sessions.ownerTypes(terminalId, data),
-        null
-      ),
+      'terminals.write': ({ terminalId, data, parsed }) => {
+        if (!parsed || this.host.acknowledge(terminalId, parsed))
+          this.sessions.ownerTypes(terminalId, data);
+        return null;
+      },
       'terminals.resize': ({ terminalId, cols, rows }) => (
         this.host.resize(terminalId, cols, rows),
         null
@@ -932,10 +991,20 @@ export class Daemon {
       'reviews.get': ({ sessionId }) => this.reviewSessions.get(sessionId),
       'reviews.readFile': ({ sessionId, path, side, at }) =>
         this.reviewSessions.readFile(sessionId, path, side, at),
+      'reviews.readCommitFile': ({ sessionId, path, commit }) =>
+        this.reviewSessions.readCommitFile(sessionId, path, commit),
+      'reviews.reply': (params) => this.reviewSessions.reply(params),
       'reviews.addDraft': (params) => this.reviewSessions.addDraft(params),
       'reviews.updateComment': (params) => this.reviewSessions.updateComment(params),
       'reviews.propose': ({ sessionId }) => this.reviewSessions.propose(sessionId),
-      'reviews.submit': (params) => this.reviewSessions.submit(params),
+      'reviews.setOverall': (params) => this.reviewSessions.setOverall(params),
+      'reviews.useProposedOverall': (params) => this.reviewSessions.useProposedOverall(params),
+      'reviews.submit': async (params) => {
+        const sent = await this.reviewSessions.submit(params);
+        // The app opens the sent review, with the threads that the host made of its comments.
+        await this.reviewPoller.read(params.sessionId);
+        return sent;
+      },
       'projects.review': ({ projectId, command }) => {
         this.projects.review(projectId, reviewRequest.parse(command));
         return null;
@@ -1063,6 +1132,7 @@ export class Daemon {
     if (!session) return { text };
     this.turns.noteCall(session.id, tool, args);
     const warning = await this.checkoutWatch.check(session, this.reminderTimeoutMs);
+    if (warning) this.mcp.interruptArtifactFollowUp(session.id);
     return { text: warning ? `${text}\n\n${warning}` : text };
   }
 

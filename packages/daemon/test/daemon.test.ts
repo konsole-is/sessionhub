@@ -546,6 +546,34 @@ describe('daemon over its socket', () => {
     });
   });
 
+  it('delivers only current input after a shell restarts under the same ID', async () => {
+    const terminalId = 'restart';
+    const start = () => {
+      daemon.host.spawn({
+        id: terminalId,
+        shell: process.execPath,
+        args: ['-e', 'process.stdin.resume()'],
+        env: { PATH: process.env.PATH ?? '' },
+        cwd: repo,
+      });
+      return client.request('terminals.attach', { terminalId });
+    };
+    const previous = await start();
+    const current = await start();
+    const write = vi.spyOn(daemon.host, 'write');
+    await client.request('terminals.write', {
+      terminalId,
+      data: '\x1b[5;1R',
+      parsed: { generation: previous.generation!, end: previous.end! },
+    });
+    await client.request('terminals.write', {
+      terminalId,
+      data: 'current',
+      parsed: { generation: current.generation!, end: current.end! },
+    });
+    expect(write.mock.calls).toEqual([[terminalId, 'current']]);
+  });
+
   it('starts an agent in a terminal and streams its output to an attached client', async () => {
     const session = await client.request('sessions.create', { cwd: repo, title: 'Restore loop' });
     expect(session).toMatchObject({
@@ -744,8 +772,8 @@ describe('daemon over its socket', () => {
   });
 
   describe('CI results in hook answers', () => {
-    /** A review starts a turn while one check has failed and the other still runs. */
-    const reviewDuringCi = async () => {
+    /** A review starts a turn while one check still runs. */
+    const reviewDuringCi = async (windows: 'passed' | 'failed' = 'failed') => {
       const host = new FakeCodeHost();
       await restartDaemon(undefined, { hosts: new HostRegistry([host]) });
       const config = await client.request('config.get', {});
@@ -758,11 +786,13 @@ describe('daemon over its socket', () => {
       const env = { sessionEnv: session.id };
       const prompt = (prompt: string) =>
         client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt }, env));
-      const endTurn = () =>
+      const endTurn = (wait = true) =>
         client.request('mcp.call', {
           caller: { ...env, parentPid: 0 },
           tool: 'end_turn',
-          args: { waiting_for: 'external', waiting_on: 'CI on #5' },
+          args: wait
+            ? { waiting_for: 'external', waiting_on: 'CI on #5' }
+            : { waiting_for: 'nothing' },
         });
       const stop = () =>
         client.request('hooks.event', hookEvent('Stop', { stop_hook_active: true }, env));
@@ -771,7 +801,7 @@ describe('daemon over its socket', () => {
       daemon.store.addArtifact(session.id, { kind: 'pr', title: '#5', url });
       const read = prRead({ body: '' });
       read.detail.checks = [
-        { name: 'Windows', state: 'failed', url: null },
+        { name: 'Windows', state: windows, url: null },
         { name: 'concurrent-exits', state: 'running', url: null },
       ];
       host.answer = () => read;
@@ -808,6 +838,112 @@ describe('daemon over its socket', () => {
       };
       return { session, review, endTurn, stop, output, finish };
     };
+
+    const expectOnePass = async (output: () => string) => {
+      await waitFor(
+        () => output().split('got: CI results')[1]?.includes('All 2 checks passed.') === true,
+      );
+      await waitFor(() => daemon.store.ciResult('github:acme/widgets#5')?.status === 'sent');
+      await daemon['ciSender'].run();
+      expect(output().match(/got: CI results/g)).toHaveLength(1);
+    };
+
+    it('delivers passing checks once after a review ends the wait and leaves the agent idle', async () => {
+      const { session, endTurn, stop, finish, output } = await reviewDuringCi('passed');
+      await endTurn(false);
+      await stop();
+      expect(daemon.sessions.get(session.id).state).toBe('idle');
+      await finish();
+      await expectOnePass(output);
+    });
+
+    it('delivers a pass during the review turn even if the agent never renews the wait', async () => {
+      const { session, finish, endTurn, stop, output } = await reviewDuringCi('passed');
+      await finish();
+      expect((await afterTool(session.id))?.stdout).toContain('All 2 checks passed.');
+      await endTurn(false);
+      expect(await stop()).toBeNull();
+      expect(output()).not.toContain('got: CI results');
+    });
+
+    it('keeps a pass for the agent when a late tool hook follows an interrupt', async () => {
+      const { session, finish, output } = await reviewDuringCi('passed');
+      const complete = await startTool(session.id);
+      await finish();
+      await client.request('hooks.event', hookEvent('Interrupt', {}, { sessionEnv: session.id }));
+      expect(daemon.sessions.get(session.id).state).toBe('idle');
+      expect(await complete()).toBeNull();
+      expect(daemon.store.ciResult('github:acme/widgets#5')?.status).toBe('due');
+      await daemon['ciSender'].run();
+      await expectOnePass(output);
+    });
+
+    it.each(['idle', 'working'])(
+      'keeps a pass when a tool is interrupted during the snapshot and the agent is %s',
+      async (state) => {
+        const { session, finish, output } = await reviewDuringCi('passed');
+        await finish();
+        const env = { sessionEnv: session.id };
+        const complete = await startTool(session.id);
+        vi.spyOn(daemon['checkoutWatch'], 'see').mockImplementationOnce(async () => {
+          await client.request('hooks.event', hookEvent('Interrupt', {}, env));
+          if (state === 'working')
+            await client.request(
+              'hooks.event',
+              hookEvent('UserPromptSubmit', { prompt: 'Go' }, env),
+            );
+        });
+        expect(await complete()).toBeNull();
+        expect(daemon.sessions.get(session.id).state).toBe(state);
+        expect(daemon.store.ciResult('github:acme/widgets#5')?.status).toBe('due');
+        if (state === 'idle') {
+          await daemon['ciSender'].run();
+          await expectOnePass(output);
+        } else {
+          expect((await afterTool(session.id))?.stdout).toContain('All 2 checks passed.');
+          expect(await afterTool(session.id)).toBeNull();
+        }
+      },
+    );
+
+    it.each([false, true])(
+      'keeps a pass for the next prompt despite a late callback without a turn ID (blocked Stop: %s)',
+      async (blocked) => {
+        const { session, finish } = await reviewDuringCi('passed');
+        if (!blocked) await finish();
+        daemon.store.updateSession(session.id, {
+          agent: 'codex',
+          usesCodex: true,
+          agentSessionId: 'native',
+        });
+        const at = Date.now();
+        const env = { agent: 'codex', sessionEnv: session.id };
+        const send = (event: string, offset: number, tool_use_id?: string) =>
+          client.request(
+            'hooks.event',
+            hookEvent(event, { session_id: 'native', tool_use_id }, { ...env, at: at + offset }),
+          );
+        await send('PreToolUse', 0, 'old');
+        await send('Interrupt', 1);
+        expect(daemon.sessions.get(session.id).state).toBe('idle');
+        await send('UserPromptSubmit', 2);
+        expect(daemon.sessions.get(session.id).state).toBe('working');
+        if (blocked) {
+          vi.spyOn(daemon['checkoutWatch'], 'check').mockResolvedValueOnce('Check the checkout.');
+          expect(JSON.parse((await send('Stop', 3))!.stdout).decision).toBe('block');
+          expect(daemon.sessions.get(session.id).state).toBe('working');
+          await finish();
+        }
+        await send('PreToolUse', 4, 'current');
+        expect(await send('PostToolUse', 5, 'old')).toBeNull();
+        expect(await send('PostToolUse', 6)).toBeNull();
+        expect(daemon.store.ciResult('github:acme/widgets#5')?.status).toBe('due');
+        expect((await send('PostToolUse', -1, 'current'))?.stdout).toContain(
+          'All 2 checks passed.',
+        );
+        expect(await send('PostToolUse', 7, 'current')).toBeNull();
+      },
+    );
 
     it('sends the final failure when the review turn renews the wait before CI finishes', async () => {
       const { endTurn, stop, finish, output } = await reviewDuringCi();
@@ -858,49 +994,113 @@ describe('daemon over its socket', () => {
       expect((await current)?.stdout).toContain('[sessionhub checks · acme/widgets #5 · c3]');
     });
 
-    /** Makes the CI sender give `text` to each hook, and records what each hook asked for. */
-    const ciNotes = (text: string | null) => {
-      const asked: Array<[string, boolean]> = [];
-      const inner = daemon as unknown as {
-        ciSender: { take: (id: string, at: string, waits: boolean) => string | null };
-        turns: { noteCall: (id: string, tool: string, args: unknown) => void };
-      };
-      inner.ciSender.take = (_id, at, waits) => (asked.push([at, waits]), text);
-      return { asked, noteCall: inner.turns.noteCall.bind(inner.turns) };
-    };
+    const ciNotes = (text: string | null) =>
+      vi.spyOn(daemon['ciSender'], 'take').mockReturnValue(text);
+
+    it.each(['PostToolUse', 'Stop'] as const)(
+      'separates the next question from an unread review when %s delivers CI results',
+      async (event) => {
+        const { session } = await startSession();
+        const sessionId = session.id;
+        const env = { sessionEnv: sessionId };
+        const url = 'https://example.com/preview';
+        daemon.store.addArtifact(sessionId, { kind: 'other', title: 'Preview', url });
+        await client.request('mcp.call', {
+          caller: { ...env, parentPid: 0 },
+          tool: 'show_artifacts',
+          args: { artifacts: [url] },
+        });
+        ciNotes('CI failed.');
+        const answer =
+          event === 'PostToolUse'
+            ? await afterTool(sessionId)
+            : await client.request('hooks.event', hookEvent(event, {}, env));
+        expect(answer?.stdout).toContain('CI failed.');
+        await client.request('mcp.call', {
+          caller: { ...env, parentPid: 0 },
+          tool: 'end_turn',
+          args: { waiting_for: 'answer', question: 'Retry the checks?' },
+        });
+        const { artifactRequest } = await client.request('overview.get', { sessionId });
+        expect(artifactRequest?.canPairWithQuestion).toBe(false);
+      },
+    );
+
+    it('does not pair a question from a blocked Stop with a later review', async () => {
+      const { session } = await startSession();
+      const sessionId = session.id;
+      const env = { sessionEnv: sessionId };
+      const caller = { ...env, parentPid: 0 };
+      await client.request('mcp.call', {
+        caller,
+        tool: 'end_turn',
+        args: { waiting_for: 'answer', question: 'Merge the PR?' },
+      });
+      ciNotes('CI passed.');
+      const blocked = await client.request('hooks.event', hookEvent('Stop', {}, env));
+      expect(JSON.parse(blocked!.stdout)).toMatchObject({ decision: 'block' });
+      ciNotes(null);
+      const url = 'https://example.com/preview';
+      daemon.store.addArtifact(sessionId, { kind: 'other', title: 'Preview', url });
+      await client.request('mcp.call', {
+        caller,
+        tool: 'show_artifacts',
+        args: { artifacts: [url] },
+      });
+      await client.request('hooks.event', hookEvent('Stop', { stop_hook_active: true }, env));
+      const overview = await client.request('overview.get', { sessionId });
+      expect(overview.session.attention).toBe('Merge the PR?');
+      expect(overview.artifactRequest?.canPairWithQuestion).toBe(false);
+    });
+
+    it.each([
+      ['Review the preview?', ['Yes', 'No'], true],
+      ['Retry the checks?', ['Yes', 'No'], false],
+      ['Review the preview?', ['Retry', 'Skip'], false],
+    ] as const)(
+      'pairs only a repeated review question after CI blocks Stop (%s, %j)',
+      async (question, options, paired) => {
+        const { session } = await startSession();
+        const sessionId = session.id;
+        const env = { sessionEnv: sessionId };
+        const call = (tool: string, args: object) =>
+          client.request('mcp.call', { caller: { ...env, parentPid: 0 }, tool, args });
+        const url = 'https://example.com/preview';
+        daemon.store.addArtifact(sessionId, { kind: 'other', title: 'Preview', url });
+        await call('show_artifacts', { artifacts: [url] });
+        await call('end_turn', {
+          waiting_for: 'answer',
+          question: 'Review the preview?',
+          options: ['Yes', 'No'],
+        });
+        ciNotes('CI failed.');
+        const blocked = await client.request('hooks.event', hookEvent('Stop', {}, env));
+        expect(JSON.parse(blocked!.stdout)).toMatchObject({ decision: 'block' });
+        ciNotes(null);
+        await call('end_turn', { waiting_for: 'answer', question, options });
+        await client.request('hooks.event', hookEvent('Stop', { stop_hook_active: true }, env));
+        const { artifactRequest } = await client.request('overview.get', { sessionId });
+        expect(artifactRequest?.canPairWithQuestion).toBe(paired);
+      },
+    );
 
     it('adds a ready CI result to the answer after a tool', async () => {
-      const session = await client.request('sessions.create', { cwd: repo });
-      const env = { sessionEnv: session.id };
-      const { asked } = ciNotes(
-        '[sessionhub checks · acme/app #5 · 3f2a9c1] 1 of 2 checks failed:',
-      );
-      const answer = await client.request(
-        'hooks.event',
-        hookEvent('PostToolUse', { tool_name: 'Bash', tool_input: {} }, env),
-      );
+      const { session } = await startSession();
+      ciNotes('[sessionhub checks · acme/app #5 · 3f2a9c1] 1 of 2 checks failed:');
+      const answer = await afterTool(session.id);
       expect(JSON.parse(answer!.stdout)).toEqual({
         hookSpecificOutput: {
           hookEventName: 'PostToolUse',
           additionalContext: '[sessionhub checks · acme/app #5 · 3f2a9c1] 1 of 2 checks failed:',
         },
       });
-      expect(asked).toEqual([['tool', false]]);
     });
 
     it('answers nothing after a tool when no CI result is ready', async () => {
-      const session = await client.request('sessions.create', { cwd: repo });
-      ciNotes(null);
-      expect(
-        await client.request(
-          'hooks.event',
-          hookEvent(
-            'PostToolUse',
-            { tool_name: 'Bash', tool_input: {} },
-            { sessionEnv: session.id },
-          ),
-        ),
-      ).toBeNull();
+      const { session } = await startSession();
+      const take = ciNotes(null);
+      expect(await afterTool(session.id)).toBeNull();
+      expect(take).toHaveBeenCalledWith(session.id);
     });
 
     /** Sessions a and b in one project, and a plan change that session a made. */
@@ -920,13 +1120,67 @@ describe('daemon over its socket', () => {
         sessionId: a.id,
       });
       await waitFor(() => daemon.sessions.agentRunning(b.id));
-      return { a, b };
+      return { a, b, projectId };
     };
-    const afterTool = (sessionId: string) =>
-      client.request(
-        'hooks.event',
-        hookEvent('PostToolUse', { tool_name: 'Bash', tool_input: {} }, { sessionEnv: sessionId }),
+    const startTool = async (sessionId: string) => {
+      const payload = { tool_name: 'Bash', tool_input: {}, tool_use_id: 'call' };
+      const send = (event: string) =>
+        client.request('hooks.event', hookEvent(event, payload, { sessionEnv: sessionId }));
+      await send('PreToolUse');
+      return () => send('PostToolUse');
+    };
+    const afterTool = async (sessionId: string) => (await startTool(sessionId))();
+
+    it('delivers CI and project notes to the current turn even when the clock moves back', async () => {
+      const { b } = await projectChangeByA();
+      ciNotes('CI failed.');
+      const at = Date.now();
+      const send = (event: string, turn_id: string, offset: number) =>
+        client.request(
+          'hooks.event',
+          hookEvent(event, { turn_id }, { sessionEnv: b.id, at: at + offset }),
+        );
+      await send('UserPromptSubmit', 'current', 0);
+      expect(await send('PostToolUse', 'previous', -2000)).toBeNull();
+      const answer = await send('PostToolUse', 'current', -1000);
+      expect(JSON.parse(answer!.stdout).hookSpecificOutput.additionalContext).toBe(
+        `CI failed.\n\n${PROJECT_CHANGED_NOTE}`,
       );
+    });
+
+    it.each(['show_artifacts', 'read_status', 'PostToolUse'])(
+      'separates a review from a project update delivered through %s',
+      async (delivery) => {
+        const { a, b, projectId } = await projectChangeByA();
+        const sessionId = b.id;
+        const call = (tool: string, args = {}) =>
+          client.request('mcp.call', {
+            caller: { sessionEnv: sessionId, parentPid: 0 },
+            tool,
+            args,
+          });
+        const url = 'https://example.com/preview';
+        daemon.store.addArtifact(sessionId, { kind: 'other', title: 'Preview', url });
+        if (delivery !== 'show_artifacts') await call('read_project');
+        const shown = await call('show_artifacts', { artifacts: [url] });
+        if (delivery === 'show_artifacts') expect(shown.text).toContain(PROJECT_CHANGED_NOTE);
+        else {
+          await client.request('projects.changePlan', {
+            projectId,
+            changes: [{ kind: 'summary', text: 'Export CSV' }],
+            sessionId: a.id,
+          });
+          const note =
+            delivery === 'read_status'
+              ? (await call('read_status')).text
+              : (await afterTool(sessionId))?.stdout;
+          expect(note).toContain(PROJECT_CHANGED_NOTE);
+        }
+        await call('end_turn', { waiting_for: 'answer', question: 'Accept the project changes?' });
+        const { artifactRequest } = await client.request('overview.get', { sessionId });
+        expect(artifactRequest?.canPairWithQuestion).toBe(false);
+      },
+    );
 
     it('adds the project change note to the next answer after a tool, once', async () => {
       ciNotes(null);
@@ -945,10 +1199,11 @@ describe('daemon over its socket', () => {
     it('keeps the change note from the late hook of an agent that stopped', async () => {
       ciNotes(null);
       const { b } = await projectChangeByA();
+      const complete = await startTool(b.id);
       const [terminal] = await client.request('terminals.list', { sessionId: b.id });
       daemon.host.kill(terminal!.id);
       await waitFor(() => !daemon.sessions.agentRunning(b.id));
-      expect(await afterTool(b.id)).toBeNull();
+      expect(await complete()).toBeNull();
       expect(daemon.projects.changedSince(b.id)).toBe(true);
     });
 
@@ -964,7 +1219,7 @@ describe('daemon over its socket', () => {
     it('blocks the Stop with the reminder and the CI result together', async () => {
       const session = await client.request('sessions.create', { cwd: repo });
       const env = { sessionEnv: session.id };
-      const { asked } = ciNotes('CI failed.');
+      ciNotes('CI failed.');
       await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
       await snapshotTime();
       writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
@@ -973,7 +1228,6 @@ describe('daemon over its socket', () => {
       expect(output.decision).toBe('block');
       expect(output.reason).toContain('backup.sh');
       expect(output.reason).toMatch(/\n\nCI failed\.$/);
-      expect(asked).toEqual([['stop', false]]);
     });
 
     it('announces the working state of a blocked Stop to the list of sessions', async () => {
@@ -996,44 +1250,26 @@ describe('daemon over its socket', () => {
     it('does not set a session that stopped during the Stop answer back to working', async () => {
       const session = await client.request('sessions.create', { cwd: repo });
       const env = { sessionEnv: session.id };
-      const inner = daemon as unknown as {
-        ciSender: { take: (id: string, at: string, waits: boolean) => string | null };
-      };
-      inner.ciSender.take = (id) => (
-        daemon.store.updateSession(id, { state: 'ended' }),
-        'CI failed.'
-      );
+      vi.spyOn(daemon['ciSender'], 'take').mockImplementationOnce((id) => {
+        daemon.store.updateSession(id, { state: 'ended' });
+        return 'CI failed.';
+      });
       await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, env));
       await client.request('hooks.event', hookEvent('Stop', {}, env));
       expect(daemon.sessions.get(session.id).state).toBe('ended');
     });
 
-    it('tells the CI sender that the turn ends with a wait on outside work', async () => {
-      const session = await client.request('sessions.create', { cwd: repo });
-      const env = { sessionEnv: session.id };
-      const { asked, noteCall } = ciNotes('CI passed.');
-      await waitFor(() => daemon.sessions.agentRunning(session.id));
-      await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Push' }, env));
-      noteCall(session.id, 'end_turn', { waiting_for: 'external', waiting_on: 'CI on #5' });
-      const answer = await client.request(
-        'hooks.event',
-        hookEvent('Stop', { stop_hook_active: true }, env),
-      );
-      expect(JSON.parse(answer!.stdout)).toEqual({ decision: 'block', reason: 'CI passed.' });
-      expect(asked).toEqual([['stop', true]]);
-      // The turn goes on, so no other result may be typed into it.
+    it('blocks an idle Stop with passing checks even without a new wait', async () => {
+      const { session, endTurn, stop, finish } = await reviewDuringCi('passed');
+      await finish();
+      await endTurn(false);
+      const answer = await stop();
+      expect(JSON.parse(answer!.stdout)).toMatchObject({
+        decision: 'block',
+        reason: expect.stringContaining('All 2 checks passed.'),
+      });
       expect(daemon.sessions.get(session.id).state).toBe('working');
-    });
-
-    it('tells the CI sender that the turn ends with a question to the owner', async () => {
-      const session = await client.request('sessions.create', { cwd: repo });
-      const env = { sessionEnv: session.id };
-      const { asked, noteCall } = ciNotes(null);
-      await waitFor(() => daemon.sessions.agentRunning(session.id));
-      await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Push' }, env));
-      noteCall(session.id, 'end_turn', { waiting_for: 'answer', question: 'Merge it?' });
-      await client.request('hooks.event', hookEvent('Stop', { stop_hook_active: true }, env));
-      expect(asked).toEqual([['stop', true]]);
+      expect(await afterTool(session.id)).toBeNull();
     });
   });
 
@@ -1615,6 +1851,36 @@ describe('daemon over its socket', () => {
     expect(daemon.store.listSessions()).toHaveLength(0);
   });
 
+  it.each(['Check the build', '[sessionhub checks 1] Failed'])(
+    'keeps an unread artifact request separate from the next prompt "%s"',
+    async (next) => {
+      const { session } = await startSession();
+      const sessionId = session.id;
+      const env = { sessionEnv: sessionId };
+      const call = (tool: string, args: Record<string, unknown>) =>
+        client.request('mcp.call', { caller: { ...env, parentPid: 0 }, tool, args });
+      const prompt = (prompt: string) =>
+        client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt }, env));
+      const ask = async () => {
+        await call('end_turn', { waiting_for: 'answer', question: 'Approve the preview?' });
+        await client.request('hooks.event', hookEvent('Stop', { stop_hook_active: true }, env));
+        return client.request('overview.get', { sessionId });
+      };
+      await prompt('Prepare a preview');
+      const url = 'https://example.com/page';
+      await call('add_artifact', { kind: 'other', title: 'Page', url });
+      await call('show_artifacts', { artifacts: [url] });
+      const review = await ask();
+      expect(review.artifactRequest?.canPairWithQuestion).toBe(true);
+      await prompt(next);
+      const later = await ask();
+      expect(later.artifactRequest).toMatchObject({
+        id: review.artifactRequest!.id,
+        canPairWithQuestion: false,
+      });
+    },
+  );
+
   it('marks artifacts for the owner through MCP until the owner dismisses the request', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const sessionId = session.id;
@@ -1839,6 +2105,35 @@ describe('daemon over its socket', () => {
     });
     return realpathSync(worktree);
   };
+
+  it.each(['MCP', 'Stop'])(
+    'separates a review from a main checkout warning delivered through %s',
+    async (delivery) => {
+      const { id: sessionId } = await client.request('sessions.create', { cwd: linkedWorktree() });
+      const env = { sessionEnv: sessionId };
+      const caller = { ...env, parentPid: 0 };
+      const url = 'https://example.com/preview';
+      daemon.store.addArtifact(sessionId, { kind: 'other', title: 'Preview', url });
+      await client.request('mcp.call', {
+        caller,
+        tool: 'show_artifacts',
+        args: { artifacts: [url] },
+      });
+      writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
+      const warning =
+        delivery === 'MCP'
+          ? (await client.request('mcp.call', { caller, tool: 'read_status', args: {} })).text
+          : (await client.request('hooks.event', hookEvent('Stop', {}, env)))?.stdout;
+      expect(warning).toContain('backup.sh');
+      await client.request('mcp.call', {
+        caller,
+        tool: 'end_turn',
+        args: { waiting_for: 'answer', question: 'Move the changes?' },
+      });
+      const { artifactRequest } = await client.request('overview.get', { sessionId });
+      expect(artifactRequest?.canPairWithQuestion).toBe(false);
+    },
+  );
 
   it('warns once in the MCP reply of a worktree session that changed the main checkout', async () => {
     const session = await client.request('sessions.create', { cwd: linkedWorktree() });
@@ -3908,7 +4203,7 @@ describe('daemon over its socket', () => {
         await waitFor(() => !existsSync(paths.spool) && !existsSync(paths.spool + '.reading'));
         const resumed = daemon.sessions.get(session.id);
         expect(resumed.hooksSeen).toBe(current);
-        expect(ciDelivery(resumed, 'failed', 'idle')).toBe(current ? 'send' : 'keep');
+        expect(ciDelivery(resumed, 'idle')).toBe(current ? 'send' : 'keep');
       },
     );
 
@@ -5549,8 +5844,8 @@ describe('daemon over its socket', () => {
         ),
       );
       const signingIn = daemon.sessions.get(session.id);
-      expect(ciDelivery(signingIn, 'failed', 'now')).toBe('keep');
-      expect(ciDelivery(signingIn, 'passed', 'idle')).toBe('keep');
+      expect(ciDelivery(signingIn, 'now')).toBe('keep');
+      expect(ciDelivery(signingIn, 'idle')).toBe('keep');
       await client.request(
         'hooks.event',
         hookEvent('SessionStart', { session_id: 'original' }, { sessionEnv: session.id }),
@@ -5566,7 +5861,7 @@ describe('daemon over its socket', () => {
       );
       const current = daemon.sessions.get(session.id);
       expect(current).toMatchObject({ state, ...wait });
-      expect(ciDelivery(current, 'passed', 'idle')).toBe(state === 'idle' ? 'drop' : 'send');
+      expect(ciDelivery(current, 'idle')).toBe('send');
     },
   );
 

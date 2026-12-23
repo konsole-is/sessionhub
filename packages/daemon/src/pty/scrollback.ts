@@ -7,6 +7,7 @@ import xterm from '@xterm/headless';
 import type { IPty } from 'node-pty';
 import { activeLink, boundLinkMarkers, linkCell } from './screen-links.ts';
 import { HistoryPages } from './history-pages.ts';
+import { ScreenReplies } from './screen-replies.ts';
 
 // The add-on reads its Unicode table at byte zero, even when Node put the
 // decoded bytes in the middle of a shared Buffer.
@@ -86,14 +87,20 @@ export class Scrollback {
     if (!data) return;
     this.end += data.length;
     const input = this.modes.update(data);
-    for (let offset = 0; offset < input.length; offset += blockSize) {
+    // Even a discarded or unfinished escape counts towards the history limit.
+    for (let offset = 0; offset === 0 || offset < input.length; offset += blockSize) {
       const chunk = input.slice(offset, offset + blockSize);
       const length = chunk.length;
+      const end = this.end - Math.min(data.length, input.length - offset - length);
       this.changePending(length);
-      this.current.write(chunk, () => {
-        this.pages.advance(length, this.limit);
-        this.changePending(-length);
-      });
+      this.current.write(
+        chunk,
+        () => {
+          this.pages.advance(end, this.limit);
+          this.changePending(-length);
+        },
+        end,
+      );
     }
     this.size += data.length;
     const tail = this.blocks.at(-1);
@@ -233,16 +240,16 @@ export class Scrollback {
   }
 
   /** Restores the screen and input modes for a new client without advancing the output offset. */
-  async replay(): Promise<{ buffer: string; sizes?: ReplaySize[] }> {
-    const { pages, sizes } = await this.pagedReplay();
+  async replay(snapshot = this.pagedReplay()): Promise<{ buffer: string; sizes?: ReplaySize[] }> {
+    const { pages, sizes } = await snapshot;
     return { buffer: Array.from(pages).join(''), ...(sizes && { sizes }) };
   }
 
-  async latest() {
+  async latest(parsed = 0) {
     const { cols, rows } = this.currentSize;
     const modes = this.modes.prefix();
-    const { width, content, cursor, older, expandAt, precedingJoinState } =
-      await this.current.serialize();
+    const { width, content, cursor, older, expandAt, precedingJoinState, pendingReplies } =
+      await this.current.serialize(Math.max(parsed, this.end - this.size));
     const sizes =
       width === cols
         ? undefined
@@ -251,7 +258,7 @@ export class Scrollback {
             ...(expandAt ? [{ offset: expandAt, cols: width, rows }] : []),
             { offset: content.length, cols, rows },
           ];
-    return { buffer: content + cursor + modes, sizes, older, precedingJoinState };
+    return { buffer: content + cursor + modes, sizes, older, precedingJoinState, pendingReplies };
   }
 
   older(before: string) {
@@ -259,13 +266,24 @@ export class Scrollback {
   }
 
   /** Pages and resize offsets share one snapshot, even if the PTY writes during serialization. */
-  async pagedReplay(): Promise<{ pages: IterableIterator<string>; sizes?: ReplaySize[] }> {
+  async pagedReplay(): Promise<{
+    pages: IterableIterator<string>;
+    length: number;
+    prefixLength: number;
+    sizes?: ReplaySize[];
+  }> {
     // Only the discarded prefix becomes a screen. Recent output can also
     // contain shell history and links that a screen alone cannot reproduce.
     const blocks = this.blocks.map((block) => block.data);
     const skip = this.skip;
     const modes = this.cut.prefix();
-    if (!this.screen && !this.resizes.length) return { pages: replayPages(modes, blocks, skip) };
+    const size = this.size;
+    const snapshot = (prefix: string) => ({
+      pages: replayPages(prefix, blocks, skip),
+      length: prefix.length + size,
+      prefixLength: prefix.length,
+    });
+    if (!this.screen && !this.resizes.length) return snapshot(modes);
     const start = this.end - this.size;
     const resizes = this.resizes.slice();
     const { cols, rows } = this;
@@ -275,7 +293,7 @@ export class Scrollback {
     const prefix = screen ? screen.content + screen.cursor + modes : modes;
     for (const { offset, cols, rows } of resizes)
       sizes.push({ offset: prefix.length + offset - start, cols, rows });
-    return { pages: replayPages(prefix, blocks, skip), sizes };
+    return { ...snapshot(prefix), sizes };
   }
 
   text(): string {
@@ -419,6 +437,7 @@ function scrollRegion({ _buffer }: ScreenBuffer, rows: number) {
 class TerminalScreen {
   private readonly terminal: xterm.Terminal;
   private readonly pages?: HistoryPages;
+  private readonly replies?: ScreenReplies;
 
   constructor(cols: number, rows: number, pages?: HistoryPages, limit = 0) {
     this.pages = pages;
@@ -430,8 +449,10 @@ class TerminalScreen {
     });
     this.terminal.loadAddon(new UnicodeGraphemesAddon());
     pages?.follow(this.terminal, limit, (count) => this.serializeRows(this.terminal.cols, count));
-    if (pages) boundLinkMarkers(this.terminal);
-    else this.terminal.parser.registerOscHandler(8, () => true);
+    if (pages) {
+      boundLinkMarkers(this.terminal);
+      this.replies = new ScreenReplies(this.terminal);
+    } else this.terminal.parser.registerOscHandler(8, () => true);
   }
 
   private serializeRows(width: number, count?: number, alternate = false): string {
@@ -536,8 +557,11 @@ class TerminalScreen {
     return this.serializeCell(undefined, 0, _buffer.savedCurAttrData) + charset;
   }
 
-  write(data: string, done: () => void): void {
-    this.terminal.write(data, done);
+  write(data: string, done: () => void, end?: number): void {
+    this.terminal.write(data, () => {
+      if (end !== undefined) this.replies?.finishWrite(end);
+      done();
+    });
   }
 
   // Queue both operations with writes so that later output cannot change an earlier snapshot.
@@ -554,13 +578,14 @@ class TerminalScreen {
     });
   }
 
-  serialize(): Promise<{
+  serialize(parsed = 0): Promise<{
     width: number;
     content: string;
     cursor: string;
     older?: string;
     expandAt?: number;
     precedingJoinState?: number;
+    pendingReplies?: (string | null)[];
   }> {
     return new Promise((resolve) => {
       this.terminal.write('', () => {
@@ -612,7 +637,9 @@ class TerminalScreen {
         // The shell has already reflowed at the new width. Padding its rows to
         // the hidden width of the alternate screen would wrap them twice.
         const separate = this.pages && !normal && width > this.terminal.cols;
-        let content = this.serializeRows(separate ? this.terminal.cols : width);
+        const replies = this.replies?.snapshot(parsed);
+        let content =
+          (replies?.colors ?? '') + this.serializeRows(separate ? this.terminal.cols : width);
         let expandAt;
         if (!normal) {
           const shell = this.terminal.buffer.normal;
@@ -650,6 +677,7 @@ class TerminalScreen {
             (this.pages ? charset + activeLink(this.terminal) : ''),
           older: this.pages?.newest,
           precedingJoinState: _core._inputHandler._parser.precedingJoinState,
+          pendingReplies: replies?.pendingReplies,
         });
       });
     });

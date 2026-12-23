@@ -1,0 +1,39 @@
+.tabs,
+.tabs button {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.tabs {
+  gap: 2px;
+}
+
+.tabs button {
+  padding: 4px 8px;
+  border: none;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.tabs button:hover {
+  background: var(--surface-hover);
+}
+
+.tabs button[aria-selected='true'] {
+  background: var(--border-strong);
+  color: var(--text);
+}
+
+.notice {
+  color: var(--attention);
+}
+
+.notice:empty {
+  display: none;
+}

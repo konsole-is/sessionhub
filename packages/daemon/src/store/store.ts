@@ -28,13 +28,17 @@ import type {
   StatusReport,
   TestLinkCheck,
   Thread,
+  ThreadAbout,
   HostThreadRef,
   IssueDetail,
   PullRequestDetail,
   HostReviewThread,
   ProposedReview,
   ReviewComment,
+  ReviewHostData,
+  ReviewOverall,
   SessionReview,
+  SuggestionRequest,
 } from '@sessionhub/protocol';
 import type { ProjectEvent, ProjectEventBody, ProjectState } from '../projects/project-events.ts';
 import { json, type Database } from './db.ts';
@@ -186,6 +190,9 @@ export interface ReviewRecord {
   hostThreads: HostReviewThread[];
   /** The overall text and verdict that the review session proposes, until a Submit sends one. */
   proposedReview: ProposedReview | null;
+  overall: ReviewOverall | null;
+  suggestions: SuggestionRequest | null;
+  hostData: ReviewHostData;
   createdAt: number;
 }
 
@@ -193,7 +200,19 @@ export interface ReviewRecord {
 export interface ReviewCommentRecord extends ReviewComment {
   sessionId: string;
   writtenAt: string;
+  /** The state before the rejection, until a Submit makes the rejection final. */
+  rejectedFrom: ReviewComment['state'] | null;
+  /** The id of the review on the host that the comment went out with. */
+  hostReviewId: string | null;
 }
+
+/** The host data of a review before the first read of it. */
+export const NO_HOST_DATA: ReviewHostData = {
+  viewer: null,
+  comments: [],
+  reviews: [],
+  sentReviews: [],
+};
 
 const reviewColumns: Record<keyof Omit<ReviewRecord, 'sessionId'>, string> = {
   slug: 'slug',
@@ -213,7 +232,10 @@ const reviewColumns: Record<keyof Omit<ReviewRecord, 'sessionId'>, string> = {
   proposedOnce: 'proposed_once',
   pendingReview: 'pending_review',
   hostThreads: 'host_threads',
+  hostData: 'host_data',
   proposedReview: 'proposed_review',
+  overall: 'overall',
+  suggestions: 'suggestions',
   createdAt: 'created_at',
 };
 
@@ -230,6 +252,9 @@ const reviewCommentColumns: Record<
   state: 'state',
   outdated: 'outdated',
   writtenAt: 'written_at',
+  rejectedFrom: 'rejected_from',
+  hostReviewId: 'host_review_id',
+  previous: 'previous',
   updatedAt: 'updated_at',
 };
 
@@ -253,7 +278,10 @@ function toReview(row: Row): ReviewRecord {
     proposedOnce: row.proposed_once === 1,
     pendingReview: row.pending_review === 1,
     hostThreads: json<HostReviewThread[]>(row.host_threads, []),
+    hostData: json<ReviewHostData>(row.host_data, NO_HOST_DATA),
     proposedReview: json<ProposedReview | null>(row.proposed_review, null),
+    overall: json<ReviewOverall | null>(row.overall, null),
+    suggestions: json<SuggestionRequest | null>(row.suggestions, null),
     createdAt: row.created_at as number,
   };
 }
@@ -267,10 +295,13 @@ function toReviewComment(row: Row): ReviewCommentRecord {
     toLine: (row.to_line as number | null) ?? null,
     replyTo: (row.reply_to as string | null) ?? null,
     body: row.body as string,
+    previous: (row.previous as string | null) ?? null,
     origin: row.origin as ReviewCommentRecord['origin'],
     state: row.state as ReviewCommentRecord['state'],
     outdated: row.outdated === 1,
     writtenAt: row.written_at as string,
+    rejectedFrom: (row.rejected_from as ReviewCommentRecord['rejectedFrom']) ?? null,
+    hostReviewId: (row.host_review_id as string | null) ?? null,
     createdAt: row.created_at as number,
     updatedAt: row.updated_at as number,
   };
@@ -1566,12 +1597,17 @@ export class Store {
     resolved?: boolean;
     /** The pinned head that the lines belong to, for a private thread of a review session. */
     writtenAt?: string | null;
+    about?: ThreadAbout;
   }): number {
-    const result = this.db
+    const { last: id } = this.db
+      .prepare('UPDATE thread_ids SET last = last + 1 RETURNING last')
+      .get() as { last: number };
+    this.db
       .prepare(
-        'INSERT INTO threads (session_id, root, path, from_line, to_line, resolved, host_ref, written_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO threads (id, session_id, root, path, from_line, to_line, resolved, host_ref, written_at, about, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       )
       .run(
+        id,
         input.sessionId,
         input.root,
         input.path,
@@ -1580,9 +1616,10 @@ export class Store {
         input.resolved ? 1 : 0,
         input.host ? JSON.stringify(input.host) : null,
         input.writtenAt ?? null,
+        input.about ? JSON.stringify(input.about) : null,
         Date.now(),
       );
-    return Number(result.lastInsertRowid);
+    return id;
   }
 
   findHostThread(sessionId: string, threadId: string): number | null {
@@ -1605,6 +1642,8 @@ export class Store {
       fix?: boolean;
       /** Null when the lines follow no head any more. */
       writtenAt?: string | null;
+      about?: ThreadAbout;
+      appliedAt?: number;
     },
   ): void {
     const columns: Array<[string, string | number | null]> = [];
@@ -1615,6 +1654,8 @@ export class Store {
     if (patch.fromLine !== undefined) columns.push(['from_line', patch.fromLine]);
     if (patch.toLine !== undefined) columns.push(['to_line', patch.toLine]);
     if (patch.writtenAt !== undefined) columns.push(['written_at', patch.writtenAt]);
+    if (patch.about !== undefined) columns.push(['about', JSON.stringify(patch.about)]);
+    if (patch.appliedAt !== undefined) columns.push(['applied_at', patch.appliedAt]);
     if (columns.length === 0) return;
     const sets = columns.map(([column]) => `${column} = ?`).join(', ');
     this.db
@@ -1785,6 +1826,17 @@ export class Store {
     return new Map(rows.map((row) => [row.id as number, row.written_at as string]));
   }
 
+  /** The discussion of the review session about `about`, or null when there is none. */
+  discussionAbout(sessionId: string, about: ThreadAbout): Thread | null {
+    const id = 'id' in about ? about.id : undefined;
+    return (
+      this.threadsOf(sessionId).find(
+        ({ about: other }) =>
+          other?.kind === about.kind && ('id' in other ? other.id : undefined) === id,
+      ) ?? null
+    );
+  }
+
   requestsAwaitingAgent(sessionId: string): Message[] {
     return this.threadsOf(sessionId).flatMap(({ messages, resolved }) => {
       const publicMessage = messages.findLast(
@@ -1814,6 +1866,8 @@ export class Store {
       fix: row.fix === 1,
       createdAt: row.created_at as number,
       messages,
+      ...(row.about ? { about: json<ThreadAbout>(row.about, { kind: 'overall' }) } : {}),
+      ...(row.applied_at ? { appliedAt: row.applied_at as number } : {}),
     };
   }
 
@@ -1879,7 +1933,10 @@ export class Store {
 
   insertReviewComment(
     sessionId: string,
-    comment: Omit<ReviewCommentRecord, 'id' | 'createdAt' | 'updatedAt'>,
+    comment: Omit<
+      ReviewCommentRecord,
+      'id' | 'createdAt' | 'updatedAt' | 'rejectedFrom' | 'hostReviewId'
+    >,
   ): ReviewCommentRecord {
     const now = Date.now();
     const result = this.db
@@ -1929,11 +1986,20 @@ export class Store {
     return this.reviewComment(id);
   }
 
+  /** Deletes the comment and its discussion. */
   deleteReviewComment(id: number): void {
-    this.db.prepare('DELETE FROM review_comments WHERE id = ?').run(id);
+    this.transaction(() => {
+      this.db
+        .prepare(
+          `DELETE FROM threads WHERE json_extract(about, '$.kind') = 'comment'
+           AND json_extract(about, '$.id') = ?`,
+        )
+        .run(id);
+      this.db.prepare('DELETE FROM review_comments WHERE id = ?').run(id);
+    });
   }
 
-  private reviewComment(id: number): ReviewCommentRecord | null {
+  reviewComment(id: number): ReviewCommentRecord | null {
     const row = this.db.prepare('SELECT * FROM review_comments WHERE id = ?').get(id) as
       Row | undefined;
     return row ? toReviewComment(row) : null;

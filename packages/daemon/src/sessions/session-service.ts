@@ -249,6 +249,9 @@ export interface SendOptions {
   /** Tells, just before each try to send the message, if it still has to go out. */
   ready?: () => boolean;
   canSubmit?: () => boolean;
+  onInboxRejected?: () => void;
+  /** Runs when the inbox accepts the message or the terminal writes Enter, before the next message can start. */
+  onSubmitted?: () => void;
 }
 
 interface StartingSibling {
@@ -314,6 +317,7 @@ export class SessionService {
   private readonly messages = new Map<string, Promise<boolean>>();
   /** Where the agent in each agent terminal takes messages, by terminal id. */
   private readonly inboxes = new Map<string, AgentInbox>();
+  private readonly inboxSubmissions = new Set<Promise<boolean>>();
   private readonly drafts = new DraftTracker();
   /** The keys of the owner that wait until a message is submitted, by terminal id. */
   private readonly heldKeys = new Map<string, string[]>();
@@ -1013,6 +1017,7 @@ export class SessionService {
   /** After beginStop, clean up once and leave live sessions eligible to resume even on failure. */
   async shutdownTerminals(): Promise<void> {
     await this.settleStops();
+    await Promise.allSettled(this.inboxSubmissions);
     // Closing a terminal can discard the shell identity needed if the first scan fails.
     const remaining = Array.from(this.remainingPrograms, ([id, family]) => {
       const shells = this.shellIdentities(this.store.terminalsOf(id));
@@ -2152,7 +2157,14 @@ export class SessionService {
       before || this.typing.has(id) || this.drafts.has(id) || this.dialogOpen(sessionId);
     const atOnce =
       !mustWait && !this.inboxes.has(id)
-        ? this.queueTyping(sessionId, text, true, options.ready ?? (() => true), options.canSubmit)
+        ? this.queueTyping(
+            sessionId,
+            text,
+            true,
+            options.ready ?? (() => true),
+            options.canSubmit,
+            options.onSubmitted,
+          )
         : null;
     const sent = (
       atOnce ?? (before ?? Promise.resolve()).then(() => this.deliver(sessionId, id, text, options))
@@ -2171,7 +2183,7 @@ export class SessionService {
     sessionId: string,
     terminalId: string,
     text: string,
-    { label, ready, canSubmit }: SendOptions,
+    { label, ready, canSubmit, onInboxRejected, onSubmitted }: SendOptions,
   ): Promise<boolean> {
     const due = ready ?? (() => true);
     let failed: AgentInbox | undefined;
@@ -2188,12 +2200,23 @@ export class SessionService {
         continue;
       }
       if (open) {
-        if (!due()) {
+        if (this.stopping || !due()) {
           open.close();
           return false;
         }
-        if (await open.send(labelled(text, label, this.messageCodes.get(sessionId) ?? null)))
-          return true;
+        const message = labelled(text, label, this.messageCodes.get(sessionId) ?? null);
+        const submission = open.send(message).then((accepted) => {
+          if (accepted) onSubmitted?.();
+          return accepted;
+        });
+        if (onSubmitted) this.inboxSubmissions.add(submission);
+        try {
+          if (await submission) return true;
+        } finally {
+          this.inboxSubmissions.delete(submission);
+        }
+        onInboxRejected?.();
+        if (this.stopping) return false;
       }
       failed = inbox;
       const waits = () => this.drafts.has(terminalId) || this.dialogOpen(sessionId);
@@ -2212,6 +2235,7 @@ export class SessionService {
           return !held && due();
         },
         canSubmit,
+        onSubmitted,
       );
       if (!held) return typed === true;
     }
@@ -2233,6 +2257,7 @@ export class SessionService {
     submit: boolean,
     ready?: () => boolean,
     canSubmit?: () => boolean,
+    onSubmitted?: () => void,
   ): Promise<boolean> | null {
     if (!this.agentRunning(sessionId)) {
       this.noteUnreadableGroups(sessionId);
@@ -2268,6 +2293,7 @@ export class SessionService {
       this.host.write(id, SUBMIT);
       this.drafts.typed(id, SUBMIT);
       this.draftGone(sessionId, id);
+      onSubmitted?.();
       await pause(SUBMIT_DELAY_MS);
       return true;
     };
@@ -2473,7 +2499,7 @@ export class SessionService {
       }
       if (session.state === 'working' && session.agentSessionId)
         interrupted.set(session.id, session.agentSessionId);
-      // A passing CI result only wakes a session that still waits for it.
+      // Keep the wait or overdue reminder when the same conversation can resume.
       if (
         (session.state === 'waiting' ||
           (session.state === 'needs_you' && session.attentionKind === 'overdue')) &&

@@ -30,7 +30,7 @@ const PUBLISHED_STATES: Record<ReviewEvent, string> = {
 export async function submitReview(
   graphql: GraphqlRunner,
   input: SubmitReviewInput,
-): Promise<void> {
+): Promise<string> {
   const event = EVENTS[input.event];
   if (!event) throw new RpcError(`unknown review event ${String(input.event)}`, 'invalid');
   const state = PUBLISHED_STATES[input.event];
@@ -44,33 +44,36 @@ export async function submitReview(
   };
   // A call that publishes the review can fail after GitHub published it, such as on a
   // timeout. A retry of the owner would then publish the drafts again.
-  const publish = async (send: () => Promise<unknown>, published: () => Promise<boolean>) => {
+  const publish = async (
+    send: () => Promise<string>,
+    published: () => Promise<string | undefined>,
+  ): Promise<string> => {
     try {
-      await send();
+      return await send();
     } catch (error) {
       if (refused(error)) throw error;
       const found = await published().catch(() => {
         throw new RpcError(MAY_HAVE_PUBLISHED_TEXT, 'unavailable');
       });
       if (!found) throw error;
+      return found;
     }
   };
   // Only a review that is not here yet can be one that this Submit made.
   const before = new Set((await ownReviews(graphql, input)).map((review) => review.id));
   if (!pending) {
-    await publish(
+    return publish(
       () => addReview(graphql, pullRequestId, input, event),
       async () =>
-        (await ownReviews(graphql, input)).some(
+        (await ownReviews(graphql, input)).find(
           (review) =>
             !before.has(review.id) &&
             review.state === state &&
             review.commit?.oid === input.commit &&
             review.body === input.body &&
             review.comments.totalCount === input.threads.length,
-        ),
+        )?.id,
     ).catch(pendingReview);
-    return;
   }
   const reviewId = await addReview(graphql, pullRequestId, input, null).catch(
     async (error: unknown) => {
@@ -100,12 +103,14 @@ export async function submitReview(
         `,
         { review: reviewId, thread: reply.threadId, body: reply.body },
       );
-    await publish(
-      () =>
-        graphql(
+    return await publish(
+      async () => {
+        await graphql(
           `mutation($review: ID!, $body: String!) { submitPullRequestReview(input: { pullRequestReviewId: $review, event: ${event}, body: $body }) { pullRequestReview { id } } }`,
           { review: reviewId, body: input.body },
-        ),
+        );
+        return reviewId;
+      },
       async () => {
         const data = (await graphql(
           `
@@ -119,7 +124,7 @@ export async function submitReview(
           `,
           { review: reviewId },
         )) as { node: { state: string } | null };
-        return data.node?.state === state;
+        return data.node?.state === state ? reviewId : undefined;
       },
     );
   } catch (error) {

@@ -1,84 +1,124 @@
-import { createContext, use, useMemo, useState } from 'react';
-import type { HostReviewThread, ReviewComment, ReviewView } from '@sessionhub/protocol';
+import { useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import {
+  RpcError,
+  type HostReviewThread,
+  type ReviewComment,
+  type ReviewView,
+} from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
-import { useFile } from '../../api/queries.ts';
+import { keys, useFile } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
 import { Button } from '../../components/Button.tsx';
-import { Composer } from '../../components/chat/Composer.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { plural } from '../../components/format.ts';
 import { Icon } from '../../components/Icon.tsx';
+import { DraftSpeech } from '../speech/DraftSpeech.tsx';
+import { Answer } from './Answer.tsx';
+import { Discussion, DiscussButton, UpdatedNote } from './Discussion.tsx';
+import { OpenThread, type OpenFile } from './Place.tsx';
+import { focusBlock, useReviewState } from './reviewState.ts';
+import { useUnsavedField } from './unsaved.ts';
 import { Markdown } from '../overview/Markdown.tsx';
 import { splitLines } from '../changes/rows.ts';
 import { rangeLabel } from '../changes/ThreadBlock.tsx';
 import styles from './ReviewView.module.css';
 
-/** What the blocks of a review share: the view, and the comment that is open for editing. */
-export interface ReviewState {
-  view: ReviewView;
-  /** The id of the comment whose text field is open, or null. */
-  editing: number | null;
-  setEditing: (id: number | null) => void;
-  /** Hides a proposal that the daemon rejected, before the view reads the review again. */
-  hide: (id: number) => void;
-  hidden: ReadonlySet<number>;
-}
-
-export const ReviewContext = createContext<ReviewState | null>(null);
-
-function useReviewState(): ReviewState {
-  const state = use(ReviewContext);
-  if (!state) throw new Error('A review block needs a ReviewContext.');
-  return state;
-}
-
 /** The comments of the review that show under their lines: no rejected, sent or reply ones. */
-export const lineComments = (view: ReviewView, hidden: ReadonlySet<number>) =>
+export const lineComments = (view: ReviewView) =>
   view.comments.filter(
     (comment) =>
-      comment.replyTo === null &&
-      (comment.state === 'draft' || comment.state === 'proposed') &&
-      !hidden.has(comment.id),
+      comment.replyTo === null && (comment.state === 'draft' || comment.state === 'proposed'),
   );
 
-/** The field that edits the text of a comment. */
-function EditField({
-  comment,
-  saveLabel,
+/**
+ * The field that edits the text of a comment, with the microphone. `value` is the text as the
+ * review has it now. When it changes under a text that the owner typed, both show.
+ */
+export function EditField({
+  label,
+  value,
+  saveLabel = 'Save',
+  allowEmpty = false,
   onSave,
+  onClose,
 }: {
-  comment: ReviewComment;
-  saveLabel: string;
-  onSave: (body: string) => Promise<unknown>;
+  label: string;
+  value: string;
+  saveLabel?: string;
+  allowEmpty?: boolean;
+  /** `replaces` is the newest text that the owner saw. */
+  onSave: (body: string, replaces: string) => Promise<unknown>;
+  /** Called after a save, and on Cancel. */
+  onClose: () => void;
 }) {
-  const { setEditing } = useReviewState();
-  const [body, setBody] = useState(comment.body);
+  const [start, setStart] = useState(value);
+  const [body, setBody] = useState(value);
+  const [dictating, setDictating] = useState(false);
   const save = useAction();
+  const changed = value !== start && value !== body.trim();
+  if (changed && body === start && !dictating && !save.busy) {
+    setStart(value);
+    setBody(value);
+  }
+  const field = useRef<HTMLTextAreaElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const { view } = useReviewState();
+  useUnsavedField(view.sessionId, save.busy || dictating || body !== start);
+  const blocked = save.busy || dictating || (!allowEmpty && body.trim() === '');
+  const close = () => {
+    focusBlock(root.current);
+    onClose();
+  };
   return (
-    <div className={styles.editField}>
+    <div ref={root} className={styles.editField} data-composer>
+      {changed && !save.busy && (
+        <div role="status" className={styles.changedText}>
+          <p>
+            {value
+              ? `The text changed while you edited it. ${saveLabel} replaces this version:`
+              : `The text was removed while you edited it. ${saveLabel} writes it again.`}
+          </p>
+          <Markdown breaks text={value} />
+        </div>
+      )}
       <textarea
-        aria-label="Comment text"
+        ref={field}
+        aria-label={label}
         autoFocus
         rows={3}
         value={body}
+        readOnly={save.busy}
         onChange={(event) => setBody(event.target.value)}
       />
       <div className={styles.actions}>
         <Button
           size="sm"
           variant="primary"
-          aria-disabled={save.busy || body.trim() === ''}
+          aria-disabled={blocked}
           onClick={() => {
-            if (body.trim() === '') return;
-            void save.run(() => onSave(body.trim())).then((ok) => ok && setEditing(null));
+            if (blocked) return;
+            void save.run(() => onSave(body.trim(), value)).then((ok) => ok && close());
           }}
         >
           {saveLabel}
         </Button>
-        <Button size="sm" variant="ghost" onClick={() => setEditing(null)}>
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-disabled={save.busy}
+          onClick={() => !save.busy && close()}
+        >
           Cancel
         </Button>
+        <span className={styles.end} />
+        <DraftSpeech
+          field={field}
+          disabled={save.busy}
+          cancelClassName={styles.cancelSpeech!}
+          onBusy={setDictating}
+        />
       </div>
       <ErrorText error={save.error} />
     </div>
@@ -86,109 +126,84 @@ function EditField({
 }
 
 /** A review comment on one line has no first line, where a thread repeats the line. */
-const lineLabel = (comment: ReviewComment) =>
+export const lineLabel = (comment: Pick<ReviewComment, 'fromLine' | 'toLine'>) =>
   rangeLabel({ fromLine: comment.fromLine ?? comment.toLine, toLine: comment.toLine });
 
-const update = (
-  sessionId: string,
-  id: number,
-  action: 'accept' | 'reject' | 'delete' | 'edit',
-  body?: string,
-) =>
-  request('reviews.updateComment', {
-    sessionId,
-    id,
-    action,
-    ...(body !== undefined ? { body } : {}),
-  });
+type CommentAction = 'accept' | 'reject' | 'undo' | 'restore' | 'delete' | 'edit';
 
-/** A draft of the owner: it goes out with the next Submit, unless a push made it outdated. */
-function DraftBlock({ comment }: { comment: ReviewComment }) {
-  const { view, editing, setEditing } = useReviewState();
-  const remove = useAction();
-  return (
-    <div
-      className={styles.draft}
-      data-outdated={comment.outdated}
-      role="group"
-      aria-label={`${comment.replyTo ? 'Draft reply' : 'Draft comment'}${comment.toLine !== null && !comment.replyTo ? `, ${lineLabel(comment)}` : ''}`}
-      data-part
-      data-part-self
-      tabIndex={-1}
-    >
-      <div className={styles.blockHeader}>
-        <span>{comment.replyTo ? 'Draft reply' : 'Draft comment'}</span>
-        {comment.toLine !== null && !comment.replyTo && (
-          <span className={styles.muted}>· {lineLabel(comment)}</span>
-        )}
-        {comment.outdated && <Badge tone="attention">Outdated: the code changed</Badge>}
-      </div>
-      {editing === comment.id ? (
-        <EditField
-          comment={comment}
-          saveLabel="Save"
-          onSave={(body) => update(view.sessionId, comment.id, 'edit', body)}
-        />
-      ) : (
-        <>
-          <Markdown breaks className={styles.text!} text={comment.body} />
-          <div className={styles.actions}>
-            <Button size="sm" variant="ghost" onClick={() => setEditing(comment.id)}>
-              Edit
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-disabled={remove.busy}
-              onClick={() => void remove.run(() => update(view.sessionId, comment.id, 'delete'))}
-            >
-              Delete
-            </Button>
-          </div>
-          <ErrorText error={remove.error} />
-        </>
-      )}
-    </div>
-  );
+/** Acts on a comment of the review, and shows the result before the next read of the review. */
+export function useUpdateComment(sessionId: string) {
+  const queryClient = useQueryClient();
+  return async (id: number, action: CommentAction, edit?: { body?: string; replaces: string }) => {
+    const queryKey = keys.review(sessionId);
+    const updated = await request('reviews.updateComment', {
+      sessionId,
+      id,
+      action,
+      ...edit,
+    }).catch((failure: unknown) => {
+      if (failure instanceof RpcError && failure.code === 'outdated')
+        void queryClient.invalidateQueries({ queryKey });
+      throw failure;
+    });
+    // A write to the cache clears the error of a failed read, and Submit then sends old texts.
+    if (queryClient.getQueryState(queryKey)?.error)
+      return queryClient.invalidateQueries({ queryKey });
+    queryClient.setQueryData<ReviewView>(
+      queryKey,
+      (view) =>
+        view && {
+          ...view,
+          comments: updated
+            ? view.comments.map((comment) => (comment.id === id ? updated : comment))
+            : view.comments.filter((comment) => comment.id !== id),
+        },
+    );
+  };
 }
 
-/** A comment that the review session proposes. Nothing goes out until the owner accepts it. */
-function ProposalBlock({ comment }: { comment: ReviewComment }) {
-  const { view, editing, setEditing, hide } = useReviewState();
+/** The text of a suggestion or of a comment in the review, with the actions of its state. */
+export function CommentContent({ comment }: { comment: ReviewComment }) {
+  const { view, editing, setEditing } = useReviewState();
   const act = useAction();
+  const update = useUpdateComment(view.sessionId);
+  const root = useRef<HTMLDivElement>(null);
+  const [discussing, setDiscussing] = useState(false);
+  const about = { kind: 'comment', id: comment.id } as const;
+  const proposed = comment.state === 'proposed';
+  // An older daemon, which sends no overall comment, rejects only a suggestion.
+  const rejects = proposed || (comment.origin === 'agent' && view.overall !== undefined);
+  const run = (action: CommentAction) => {
+    void act
+      .run(() => update(comment.id, action, { replaces: comment.body }))
+      .then((ok) => ok && focusBlock(root.current));
+  };
   return (
-    <div
-      className={styles.proposal}
-      data-outdated={comment.outdated}
-      role="group"
-      aria-label={`Proposed comment, ${lineLabel(comment)}`}
-      data-part
-      data-part-self
-      tabIndex={-1}
-    >
-      <div className={styles.blockHeader}>
-        <span>Proposed by the review session</span>
-        <span className={styles.muted}>· {lineLabel(comment)}</span>
-        {comment.outdated && <Badge tone="attention">Outdated: the code changed</Badge>}
-      </div>
+    <div ref={root}>
       {editing === comment.id ? (
         <EditField
-          comment={comment}
-          saveLabel="Save and accept"
-          // An edit also turns the proposal into a draft.
-          onSave={(body) => update(view.sessionId, comment.id, 'edit', body)}
+          label="Comment text"
+          value={comment.body}
+          // An edit also accepts a suggestion.
+          saveLabel={proposed ? 'Save and accept' : 'Save'}
+          onSave={(body, replaces) => update(comment.id, 'edit', { body, replaces })}
+          onClose={() => setEditing(null)}
         />
       ) : (
         <>
           <Markdown breaks className={styles.text!} text={comment.body} />
+          {comment.previous && (
+            <UpdatedNote
+              previous={comment.previous}
+              onRestore={() => update(comment.id, 'restore', { replaces: comment.body })}
+            />
+          )}
           <div className={styles.actions}>
-            <Button
-              size="sm"
-              aria-disabled={act.busy}
-              onClick={() => void act.run(() => update(view.sessionId, comment.id, 'accept'))}
-            >
-              Accept
-            </Button>
+            {proposed && (
+              <Button size="sm" aria-disabled={act.busy} onClick={() => run('accept')}>
+                Accept
+              </Button>
+            )}
             <Button size="sm" variant="ghost" onClick={() => setEditing(comment.id)}>
               Edit
             </Button>
@@ -196,54 +211,92 @@ function ProposalBlock({ comment }: { comment: ReviewComment }) {
               size="sm"
               variant="ghost"
               aria-disabled={act.busy}
-              onClick={() =>
-                void act
-                  .run(() => update(view.sessionId, comment.id, 'reject'))
-                  .then((ok) => ok && hide(comment.id))
-              }
+              onClick={() => run(rejects ? 'reject' : 'delete')}
             >
-              Reject
+              {rejects ? 'Reject' : 'Delete'}
             </Button>
+            {comment.replyTo === null && (
+              <DiscussButton about={about} open={discussing} onOpen={setDiscussing} />
+            )}
           </div>
           <ErrorText error={act.error} />
         </>
       )}
+      <Discussion
+        about={about}
+        open={discussing}
+        updated={!!comment.previous}
+        onClose={() => setDiscussing(false)}
+      />
     </div>
   );
 }
 
-/** A draft or a proposal, by its state. */
+/** A suggestion of the agent, or a comment that goes out with the next Submit, under its line. */
 export function CommentBlock({ comment }: { comment: ReviewComment }) {
-  return comment.state === 'proposed' ? (
-    <ProposalBlock comment={comment} />
-  ) : (
-    <DraftBlock comment={comment} />
+  const { agent } = useReviewState();
+  const proposed = comment.state === 'proposed';
+  const name = proposed
+    ? 'Suggested comment'
+    : comment.replyTo
+      ? 'Draft reply'
+      : 'Comment in your review';
+  const place = comment.toLine !== null && !comment.replyTo ? lineLabel(comment) : null;
+  return (
+    <div
+      className={proposed ? styles.proposal : styles.draft}
+      data-outdated={comment.outdated}
+      role="group"
+      aria-label={place ? `${name}, ${place}` : name}
+      data-part
+      data-part-self
+      tabIndex={-1}
+    >
+      <div className={styles.blockHeader}>
+        <span>{proposed ? `Suggested by ${agent}` : name}</span>
+        {place && <span className={styles.muted}>· {place}</span>}
+        {comment.outdated && <Badge tone="attention">Outdated: the code changed</Badge>}
+      </div>
+      <CommentContent comment={comment} />
+    </div>
   );
 }
 
 /**
- * A review thread that exists on GitHub. It is read-only: a reply is a draft that goes out with
- * the next Submit. A resolved thread without a draft reply shows as one line until it is opened.
+ * A review thread that exists on GitHub, with the draft replies that go out with the next Submit.
+ * A resolved thread without a draft reply shows as one line until it is opened. With
+ * `onOpenFile`, the thread is away from its code: it names its lines and always starts as one line.
  */
-export function HostThreadBlock({ thread }: { thread: HostReviewThread }) {
-  const { view, hidden } = useReviewState();
-  const [replying, setReplying] = useState(false);
+export function HostThreadBlock({
+  thread,
+  onOpenFile,
+}: {
+  thread: HostReviewThread;
+  onOpenFile?: OpenFile;
+}) {
+  const { view } = useReviewState();
   const replies = view.comments.filter(
-    (comment) =>
-      comment.replyTo === thread.id && comment.state === 'draft' && !hidden.has(comment.id),
+    (comment) => comment.replyTo === thread.id && comment.state === 'draft',
   );
-  const last = thread.comments.at(-1);
   const first = thread.comments[0];
+  const away = onOpenFile !== undefined;
+  const line = thread.line ?? thread.originalLine ?? null;
+  const start = thread.line === null ? thread.originalStartLine : thread.startLine;
+  const range = line === null ? '' : `, ${lineLabel({ fromLine: start ?? null, toLine: line })}`;
+  const place = `on ${thread.path}${range.toLowerCase()}`;
   const [opened, setOpened] = useState(false);
-  const folds = thread.resolved && replies.length === 0 && !replying;
+  const folds = (thread.resolved || away) && replies.length === 0;
   const folded = folds && !opened;
+  // Folded after it was open, the thread keeps the texts in its fields.
+  const [shown, setShown] = useState(!folded);
+  if (!folded && !shown) setShown(true);
   return (
     <div
       className={styles.hostThread}
       data-host-thread
       data-resolved={thread.resolved}
       role="group"
-      aria-label="Thread on GitHub"
+      aria-label={away ? `Thread ${place}` : 'Thread on GitHub'}
       data-part
       data-part-self
       tabIndex={-1}
@@ -255,54 +308,41 @@ export function HostThreadBlock({ thread }: { thread: HostReviewThread }) {
           aria-expanded={!folded}
           onClick={() => setOpened(!opened)}
         >
-          <Badge tone="done">resolved</Badge>
+          {thread.resolved && <Badge tone="done">resolved</Badge>}
           {thread.outdated && <Badge>outdated</Badge>}
           <span className={styles.author}>{first?.author.login}</span>
+          {away && <span className={styles.place}>{place}</span>}
           <span className={styles.excerpt}>{folded && first?.body}</span>
           <span>{plural(thread.comments.length, 'comment')}</span>
           <Icon name={folded ? 'chevron' : 'up'} size={14} />
         </button>
       ) : (
         <div className={styles.blockHeader}>
-          <span>On GitHub</span>
+          <span>{away ? place : 'On GitHub'}</span>
           {thread.outdated && <Badge>outdated</Badge>}
           {thread.resolved && <Badge tone="done">resolved</Badge>}
         </div>
       )}
-      {!folded && (
-        <>
+      {shown && (
+        <div hidden={folded}>
           {thread.comments.map((comment) => (
             <div key={comment.id} className={styles.hostComment}>
               <span className={styles.author}>{comment.author.login}</span>
+              {comment.pending && <Badge>Not submitted</Badge>}
               <Markdown breaks className={styles.text!} text={comment.body} />
             </div>
           ))}
           {replies.map((reply) => (
-            <DraftBlock key={reply.id} comment={reply} />
+            <CommentBlock key={reply.id} comment={reply} />
           ))}
-          {replying ? (
-            <Composer
-              autoFocus
-              placeholder={`Reply to ${last?.author.login ?? 'the thread'}`}
-              onCancel={() => setReplying(false)}
-              onSend={async (body) => {
-                await request('reviews.addDraft', {
-                  sessionId: view.sessionId,
-                  replyTo: thread.id,
-                  body,
-                  origin: 'you',
-                });
-                setReplying(false);
-              }}
-            />
-          ) : (
-            <div className={styles.actions}>
-              <Button size="sm" variant="ghost" onClick={() => setReplying(true)}>
-                Reply
-              </Button>
-            </div>
-          )}
-        </>
+          {onOpenFile && <OpenThread thread={thread} onOpenFile={onOpenFile} />}
+          <Answer
+            about={{ kind: 'hostThread', id: thread.id }}
+            target={{ kind: 'thread', threadId: thread.id }}
+            // A thread that someone resolves while the owner writes stays open.
+            onOpen={() => setOpened(true)}
+          />
+        </div>
       )}
     </div>
   );
@@ -322,7 +362,7 @@ export function ChangedCodeComments({
   openPath: string | null;
   visible?: boolean;
 }) {
-  const { view, hidden } = useReviewState();
+  const { view } = useReviewState();
   const diffs = useMemo(
     () => new Map(view.workspace.diff.map((diff) => [diff.path, diff])),
     [view.workspace.diff],
@@ -348,7 +388,6 @@ export function ChangedCodeComments({
   const hostIds = new Set(view.hostThreads.map((thread) => thread.id));
   const lost = view.comments.filter((comment) => {
     if (comment.state !== 'draft' && comment.state !== 'proposed') return false;
-    if (hidden.has(comment.id)) return false;
     if (comment.replyTo !== null) return !hostIds.has(comment.replyTo);
     if (!showsLines(comment.path) || comment.toLine === null) return true;
     if (diffs.get(comment.path)?.status === 'deleted') return true;

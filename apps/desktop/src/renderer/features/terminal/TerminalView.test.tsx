@@ -88,7 +88,7 @@ vi.mock('@xterm/xterm', () => ({
     onData() {}
     onResize() {}
     focus() {
-      this.textarea?.focus();
+      if (!this.textarea?.closest('[hidden]')) this.textarea?.focus();
     }
     hasSelection() {
       return false;
@@ -612,7 +612,7 @@ describe('TerminalView side column', () => {
     expect(screen.queryByRole('region', { name: 'Phases' })).toBeNull();
   });
 
-  it('shows the shells when a shell opens while the phases show', async () => {
+  it('focuses the new shell in the second row when it opens over the phases', async () => {
     const { client } = setupClosable([1], twoPhases);
     await rows();
     await userEvent.click(await sideTab(/^Phases$/));
@@ -628,6 +628,7 @@ describe('TerminalView side column', () => {
     await act(() => client.invalidateQueries({ queryKey: ['terminals'] }));
     expect(await sideTab(/^Shells 2$/)).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByRole('region', { name: 'Phases' })).toBeNull();
+    expect(visibleTextarea((await rows())[1]!)).toHaveFocus();
   });
 
   it('shows the phases again when the last shell closes', async () => {
@@ -1411,32 +1412,176 @@ describe('TerminalView side column', () => {
       artifactIds: [7],
       note: 'Read option 2.',
       at: 1000,
+      canPairWithQuestion: true,
     });
-    const arrives = (client: QueryClient, request: ArtifactRequest | null) =>
+    const arrives = (client: QueryClient, request: ArtifactRequest | null, current = session()) =>
       act(() =>
         client.setQueryData(keys.overview('s1'), {
           ...withPhases(twoPhases, [plan])['overview.get'](),
           artifactRequest: request,
+          session: current,
         }),
       );
     const agentAsks = { name: 'The agent asks you to look' };
 
+    const reviewQuestion = session({
+      state: 'needs_you',
+      attentionKind: 'question',
+      attention: 'Do you approve the plan?',
+      attentionOptions: ['Approve', 'Revise'],
+      updatedAt: 1200,
+    });
+
+    it('keeps Artifacts open when the turn ends with a review question', async () => {
+      const { client } = setupArtifacts(twoPhases);
+      await phasesRegion();
+      const request = { ...asks(1), at: 1100 };
+      arrives(client, request);
+      await screen.findByText('Read option 2.');
+      arrives(client, request, reviewQuestion);
+      const activity = await sideTab(/Activity/);
+      expect(await within(activity).findByRole('img', agentAsks)).toBeVisible();
+      expect(await sideTab(/Artifacts/)).toHaveAttribute('aria-selected', 'true');
+      await userEvent.click(activity);
+      expect(screen.getByRole('button', { name: 'Approve' })).toBeVisible();
+    });
+
+    it.each([
+      ['pending', 'Activity'],
+      ['pending after reconnect', 'Activity'],
+      ['cleared', 'Artifacts'],
+      ['cleared during refresh', 'Artifacts'],
+      ['pending during refresh', 'Activity'],
+    ] as const)(
+      'waits for Git to confirm a remembered question is %s before choosing %s',
+      async (status, side) => {
+        const { client } = setupArtifacts(twoPhases);
+        await phasesRegion();
+        const git = {
+          items: [prItem(7, { waiting: [{ ...waitingComment(), question: 'Retry?' }] })],
+          hosts: [],
+          threads: [],
+        };
+        act(() => {
+          client.setQueryData(keys.git('s1'), git);
+        });
+        await screen.findByText('Retry?');
+        arrives(client, asks(1));
+        await screen.findByText('Read option 2.');
+        const reload = Promise.withResolvers<typeof git>();
+        installBridge({ 'git.get': () => reload.promise });
+        const refresh = status.endsWith('during refresh');
+        const query = { queryKey: keys.git('s1') };
+        const loading = refresh ? client.invalidateQueries(query) : client.resetQueries(query);
+        if (refresh) await waitFor(() => expect(client.isFetching(query)).toBe(1));
+        else
+          await waitFor(() =>
+            expect(screen.queryByRole('tab', { name: /Repositories/ })).toBeNull(),
+          );
+        arrives(client, asks(1), reviewQuestion);
+        await screen.findByRole('tab', { name: /Activity/ });
+        expect(await sideTab(/Artifacts/)).toHaveAttribute('aria-selected', 'true');
+        if (status === 'pending after reconnect') {
+          reload.reject(new Error('Offline'));
+          await act(() => loading);
+          await waitFor(() => expect(client.getQueryState(keys.git('s1'))?.status).toBe('error'));
+          expect(await sideTab(/Artifacts/)).toHaveAttribute('aria-selected', 'true');
+          act(() => {
+            client.setQueryData(keys.git('s1'), git);
+          });
+        } else {
+          reload.resolve(status.startsWith('pending') ? git : { ...git, items: [] });
+          await act(() => loading);
+        }
+        await waitFor(() =>
+          expect(screen.getByRole('tab', { name: new RegExp(side) })).toHaveAttribute(
+            'aria-selected',
+            'true',
+          ),
+        );
+      },
+    );
+
+    it('opens Activity for a Git question alongside the review question', async () => {
+      const { client } = setupArtifacts(twoPhases);
+      await phasesRegion();
+      arrives(client, asks(1), reviewQuestion);
+      await screen.findByText('Read option 2.');
+      act(() => {
+        client.setQueryData(keys.git('s1'), {
+          items: [
+            prItem(7, { waiting: [{ ...waitingComment(), question: 'Retry?', askedAt: 1300 }] }),
+          ],
+          hosts: [],
+          threads: [],
+        });
+      });
+      expect(await screen.findByText('Retry?')).toBeVisible();
+    });
+
+    const mixed = [
+      plan,
+      artifact({
+        id: 8,
+        kind: 'issue',
+        title: 'Fix import',
+        url: 'https://github.com/acme/widgets/issues/8',
+      }),
+    ];
+
+    it('keeps the requested file in view when the review lists an issue first', async () => {
+      const { client } = setupArtifacts(twoPhases, [], mixed);
+      await phasesRegion();
+      const overview = {
+        ...withPhases(twoPhases, mixed)['overview.get'](),
+        artifactRequest: { ...asks(1), artifactIds: [8, 7] },
+      };
+      act(() => client.setQueryData(keys.overview('s1'), overview));
+      await userEvent.click(await screen.findByRole('button', { name: '1 in Artifacts' }));
+      act(() => visibleTextarea(agentRegion()).focus());
+      act(() => client.setQueryData(keys.overview('s1'), { ...overview, session: reviewQuestion }));
+      expect(await within(await sideTab(/Activity/)).findByRole('img', agentAsks)).toBeVisible();
+      expect(await sideTab(/Artifacts/)).toHaveAttribute('aria-selected', 'true');
+    });
+
+    it.each([
+      {
+        kind: 'permission',
+        canPairWithQuestion: true,
+        attention: 'Allow running tests?',
+        when: 'during review',
+      },
+      {
+        kind: 'question',
+        canPairWithQuestion: false,
+        attention: 'Retry the failed check?',
+        when: 'in a later turn',
+      },
+    ] as const)(
+      'opens Activity for a $kind prompt $when',
+      async ({ kind, canPairWithQuestion, attention }) => {
+        const { client } = setupArtifacts(twoPhases);
+        await phasesRegion();
+        const request = asks(1);
+        arrives(client, request);
+        await screen.findByText('Read option 2.');
+        arrives(
+          client,
+          { ...request, canPairWithQuestion },
+          session({ state: 'needs_you', attentionKind: kind, attention, updatedAt: 1200 }),
+        );
+        expect(await screen.findByText(attention)).toBeVisible();
+        expect(await sideTab(/Activity/)).toHaveAttribute('aria-selected', 'true');
+      },
+    );
+
     it('keeps mixed review requests reachable when only one tab fits', async () => {
       fitSideTabs(1);
-      const artifacts = [
-        plan,
-        artifact({
-          id: 8,
-          kind: 'issue',
-          title: 'Fix import',
-          url: 'https://github.com/acme/widgets/issues/8',
-        }),
-      ];
-      const { client } = setupArtifacts(twoPhases, [], artifacts);
+      const { client } = setupArtifacts(twoPhases, [], mixed);
       await userEvent.click(await sideTab(/^Phases$/));
       act(() =>
         client.setQueryData(keys.overview('s1'), {
-          ...withPhases(twoPhases, artifacts)['overview.get'](),
+          ...withPhases(twoPhases, mixed)['overview.get'](),
           artifactRequest: { ...asks(1), artifactIds: [7, 8] },
         }),
       );
@@ -1545,11 +1690,46 @@ describe('TerminalView side column', () => {
     });
   });
 
-  it('shows the shells when one opens over the activity', async () => {
+  it('focuses the first shell when it opens over the activity', async () => {
     const { openShells } = setupArtifacts();
     await userEvent.click(await sideTab(/^Activity$/));
     await openShells([1]);
     expect(await sideTab(/^Shells 1$/)).toHaveAttribute('aria-selected', 'true');
+    expect(visibleTextarea((await rows())[0]!)).toHaveFocus();
+  });
+
+  it('focuses a restarted shell even when it comes first in creation order', async () => {
+    const { openShells } = setupArtifacts([], [2]);
+    await rows();
+    await userEvent.click(await sideTab(/^Activity$/));
+    await openShells([1, 2]);
+    expect(visibleTextarea((await rows())[1]!)).toHaveFocus();
+  });
+
+  it('focuses the new shell when a dialog closes with no control to return to', async () => {
+    const { openShells } = setupArtifacts();
+    await userEvent.click(await sideTab(/^Activity$/));
+    (document.activeElement as HTMLElement).blur();
+    const dialog = render(
+      <Dialog label="Open the file" onClose={vi.fn()}>
+        <input aria-label="File" />
+      </Dialog>,
+    );
+    await openShells([1]);
+    const shell = visibleTextarea((await rows())[0]!);
+    expect(screen.getByLabelText('File')).toHaveFocus();
+    dialog.unmount();
+    await waitFor(() => expect(shell).toHaveFocus());
+  });
+
+  it('focuses the newly opened tab even when the last focused shell was in another row', async () => {
+    const { openShells } = setupArtifacts([], [1, 2]);
+    const [top, bottom] = await rows();
+    act(() => visibleTextarea(bottom!).focus());
+    await userEvent.click(await sideTab(/^Activity$/));
+    await openShells([1, 2, 3]);
+    await waitFor(() => expect(selectedTab(top!)).toBe('Shell 3'));
+    expect(visibleTextarea(top!)).toHaveFocus();
   });
 
   describe('for a session in a project', () => {

@@ -2,7 +2,7 @@ import { createRef } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import type { Notifications, ResultOf } from '@sessionhub/protocol';
-import type { ILink, ILinkHandler } from '@xterm/xterm';
+import type { ILink, ILinkHandler, Terminal } from '@xterm/xterm';
 import type { Bridge } from '../../../shared/bridge.ts';
 import type { TerminalHandle } from './TerminalPane.tsx';
 import type { FileLink, FileLinkSource } from './useFileLinks.tsx';
@@ -10,6 +10,7 @@ import { installBridge } from '../../test/bridge.ts';
 
 const terminals: FakeTerminal[] = [];
 const fit = vi.fn();
+const { Terminal: Xterm } = await vi.importActual<{ Terminal: typeof Terminal }>('@xterm/xterm');
 
 interface FakeLinkProvider {
   provideLinks(y: number, callback: (links: ILink[] | undefined) => void): void;
@@ -28,7 +29,10 @@ class FakeTerminal {
   written: string[] = [];
   pasted: string[] = [];
   writesAfterDispose = 0;
-  modes = { mouseTrackingMode: 'none' as 'none' | 'any' };
+  mouseTrackingMode: 'none' | 'any' = 'none';
+  get modes() {
+    return { ...this.xterm.modes, mouseTrackingMode: this.mouseTrackingMode };
+  }
   private screenChanged = () => {};
   buffer = {
     active: {
@@ -92,7 +96,9 @@ class FakeTerminal {
     this.pasted.push(text);
   }
   attachCustomKeyEventHandler() {}
-  onData() {}
+  readonly xterm = new Xterm();
+  readonly parser = this.xterm.parser;
+  readonly onData = this.xterm.onData;
   private resized = (_: { cols: number; rows: number }) => {};
   onResize(listener: typeof this.resized) {
     this.resized = listener;
@@ -117,6 +123,7 @@ class FakeTerminal {
   }
   dispose() {
     this.disposed = true;
+    this.xterm.dispose();
   }
 }
 
@@ -355,11 +362,15 @@ describe('TerminalPane', () => {
       act(() =>
         exitListeners.forEach((listener) => listener({ terminalId: 't1', code: 0, generation })),
       );
-    const attachWith = (read?: () => { buffer: string }) => {
+    const attachWith = (read?: () => { buffer: string }, sent: string[] = []) => {
       let attach = (_: ResultOf<'terminals.attach'>) => {};
       installBridge({
         'terminals.attach': () => new Promise((resolve) => (attach = resolve)),
         'terminals.replay': read ?? (() => ({ buffer: '' })),
+        'terminals.write': ({ data }) => {
+          sent.push(data);
+          return null;
+        },
         'terminals.detach': () => null,
       });
       listeners = [];
@@ -381,6 +392,179 @@ describe('TerminalPane', () => {
       terminals.at(-1)!.hold = !!read;
       return (reply: ResultOf<'terminals.attach'>) => act(async () => attach(reply));
     };
+
+    it('answers a shell startup query that arrived before the first client input', async () => {
+      const sent: string[] = [];
+      const reply = attachWith(undefined, sent);
+      const term = terminals.at(-1)!;
+      vi.spyOn(term, 'write').mockImplementation((data, done) => term.xterm.write(data, done));
+      await reply({ buffer: 'start\x1b[6n', replyFrom: 0, end: 9, replayStart: 0, generation: 1 });
+      await vi.waitFor(() => expect(sent).toEqual(['\x1b[1;6R']));
+      expect(window.sessionhub!.request).toHaveBeenCalledWith('terminals.write', {
+        terminalId: 't1',
+        data: '\x1b[1;6R',
+        parsed: { generation: 1, end: 9 },
+      });
+      await emit('\x1b[6n', 9, 1);
+      await vi.waitFor(() => expect(sent).toHaveLength(2));
+      expect(window.sessionhub!.request).toHaveBeenCalledWith('terminals.write', {
+        terminalId: 't1',
+        data: '\x1b[1;6R',
+        parsed: { generation: 1, end: 13 },
+      });
+    });
+
+    it('reports only parsed output when typing while a live query waits behind replay', async () => {
+      const reply = attachWith(() => ({ buffer: 'more' }));
+      const term = terminals.at(-1)!;
+      await reply({ buffer: 'old', replayId: 'r', generation: 1, end: 27, replayStart: 20 });
+      await emit('\x1b[6n', 27, 1);
+      term.xterm.input('a');
+      await Promise.resolve();
+      expect(window.sessionhub!.request).toHaveBeenCalledWith('terminals.write', {
+        terminalId: 't1',
+        data: 'a',
+        parsed: { generation: 1, end: 20 },
+      });
+      await act(async () => term.drained?.());
+      term.xterm.input('b');
+      await Promise.resolve();
+      expect(window.sessionhub!.request).toHaveBeenCalledWith('terminals.write', {
+        terminalId: 't1',
+        data: 'b',
+        parsed: { generation: 1, end: 23 },
+      });
+    });
+
+    it('answers the query sent while detached across pages and a saved resize', async () => {
+      const sent: string[] = [];
+      const reply = attachWith(() => ({ buffer: '6nold\x1b[6nnew\x1b[6n' }), sent);
+      const term = terminals.at(-1)!;
+      vi.spyOn(term, 'write').mockImplementation((data, done) => term.xterm.write(data, done));
+      await reply({
+        buffer: '\x1b[',
+        replayId: 'r',
+        replyFrom: 11,
+        sizes: [
+          { offset: 0, cols: 80, rows: 24 },
+          { offset: 7, cols: 90, rows: 24 },
+        ],
+      });
+      await vi.waitFor(() => expect(sent).toEqual(['\x1b[1;7R']));
+    });
+
+    it('reports the current focus once when the restored program still tracks it', async () => {
+      const sent: string[] = [];
+      const reply = attachWith(undefined, sent);
+      const term = terminals.at(-1)!;
+      vi.spyOn(term, 'write').mockImplementation((data, done) => term.xterm.write(data, done));
+      const buffer = '\x1b[?1004h\x1b[?1004l\x1b[?1004h';
+      await reply({ buffer, replyFrom: buffer.length });
+      await vi.waitFor(() => expect(sent).toEqual(['\x1b[O']));
+    });
+
+    it('sends the cursor and focus replies together in order at startup', async () => {
+      const sent: string[] = [];
+      const reply = attachWith(undefined, sent);
+      const term = terminals.at(-1)!;
+      vi.spyOn(term, 'write').mockImplementation((data, done) => term.xterm.write(data, done));
+      await reply({ buffer: '\x1b[6n\x1b[?1004h', replyFrom: 0 });
+      await vi.waitFor(() => expect(sent).toEqual(['\x1b[1;1R\x1b[O']));
+    });
+
+    it('does not send a pending cursor reply into a replacement shell', async () => {
+      const sent: string[] = [];
+      const reply = attachWith(undefined, sent);
+      const term = terminals.at(-1)!;
+      vi.spyOn(term, 'write').mockImplementation((data, done) => term.xterm.write(data, done));
+      await exit(1);
+      await emit('new\x1b[6n', 0, 2);
+      await reply({ buffer: '\x1b[6n', generation: 1, replayStart: 0, end: 4 });
+      await new Promise<void>((done) => term.xterm.write('', done));
+      expect(sent).toHaveLength(1);
+      expect(window.sessionhub!.request).toHaveBeenCalledWith('terminals.write', {
+        terminalId: 't1',
+        data: sent[0],
+        parsed: { generation: 2, end: 7 },
+      });
+    });
+
+    it.each(['tracking stops', 'the program exits'])(
+      'drops the saved focus report when %s during replay',
+      async (reason) => {
+        const sent: string[] = [];
+        const reply = attachWith(() => ({ buffer: 'done' }), sent);
+        const term = terminals.at(-1)!;
+        vi.spyOn(term, 'write').mockImplementation((data, done) => term.xterm.write(data, done));
+        const buffer = '\x1b[?1004h';
+        if (reason === 'the program exits') {
+          await exit(1);
+          await emit('new', 0, 2);
+        } else await emit('\x1b[?1004l', buffer.length + 4, 1);
+        await reply({ buffer, replayId: 'r', replyFrom: buffer.length + 4, generation: 1 });
+        await vi.waitFor(() =>
+          expect(term.write).toHaveBeenCalledWith(
+            reason === 'the program exits' ? 'new' : '\x1b[?1004l',
+            expect.any(Function),
+          ),
+        );
+        await new Promise<void>((done) => term.xterm.write('', done));
+        expect(sent).toEqual([]);
+      },
+    );
+
+    it('restores a color set in the same command as a saved color query', async () => {
+      const sent: string[] = [];
+      const reply = attachWith(undefined, sent);
+      const term = terminals.at(-1)!;
+      const { xterm } = term;
+      let foreground = '';
+      xterm.parser.registerOscHandler(10, (data) => {
+        foreground = data.split(';')[0]!;
+        xterm.input('\x1b]11;rgb:0e0e/0e0e/1010\x1b\\', false);
+        return true;
+      });
+      vi.spyOn(term, 'write').mockImplementation((data, done) => xterm.write(data, done));
+      const buffer = '\x1b]10;#ff0000;?\x07';
+      await reply({ buffer, replyFrom: buffer.length });
+      await new Promise<void>((done) => xterm.write('', done));
+      expect(foreground).toBe('#ff0000');
+      expect(sent).toEqual([]);
+    });
+
+    it('answers only live queries and accepts typing while it replays saved output', async () => {
+      const query = '\x1b]11;?\x07\x1b[6n';
+      const sent: string[] = [];
+      const first = '\x1b[?1004h' + query + '\x1b[6';
+      const last = 'n' + query + '\x1b[?1004l';
+      const reply = attachWith(() => ({ buffer: last }), sent);
+      const term = terminals.at(-1)!;
+      const { xterm } = term;
+      // Without a browser screen xterm has no theme to answer a color query.
+      const color = '\x1b]11;rgb:0e0e/0e0e/1010\x1b\\';
+      xterm.parser.registerOscHandler(11, () => {
+        xterm.input(color, false);
+        return true;
+      });
+      vi.spyOn(term, 'write').mockImplementation((data, done) => xterm.write(data, done));
+      await emit(query);
+      await reply({ buffer: first, replyFrom: first.length + last.length, replayId: 'r' });
+      xterm.input('a');
+      await vi.waitFor(() => expect(sent).toEqual(['a', color + '\x1b[1;1R']));
+      expect(xterm.modes.sendFocusMode).toBe(false);
+    });
+
+    it('answers live queries after a failed replay page', async () => {
+      const sent: string[] = [];
+      const reply = attachWith(() => {
+        throw new Error('Replay expired');
+      }, sent);
+      const term = terminals.at(-1)!;
+      vi.spyOn(term, 'write').mockImplementation((data, done) => term.xterm.write(data, done));
+      await emit('live\x1b[6n');
+      await reply({ buffer: '\x1b[6n', replayId: 'r', replyFrom: 8 });
+      await vi.waitFor(() => expect(sent).toEqual(['\x1b[1;5R']));
+    });
 
     it('waits for xterm to drain each page and appends only new output after replay', async () => {
       const read = vi.fn(() => ({ buffer: 'cd' }));
@@ -759,7 +943,7 @@ describe('TerminalPane', () => {
         />,
       );
       const term = terminals.at(-1)!;
-      term.modes.mouseTrackingMode = mouseTrackingMode;
+      term.mouseTrackingMode = mouseTrackingMode;
       // The pane holds the host element that xterm.js opens in.
       const host = container.firstElementChild!.firstElementChild!;
       await act(async () => {

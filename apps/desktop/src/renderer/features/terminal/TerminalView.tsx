@@ -230,6 +230,7 @@ export interface SideActions {
  * Terminal and Overview share one column to their right. The parent keeps the placement
  * of the shells and the side that the owner chose, so they stay when the session view
  * closes. onPlacement and onSide get each new one. A new prompt can select Activity in Terminal.
+ * A lone end-of-turn question cannot select Activity while Artifacts shows a review marked as current.
  */
 export function TerminalView({
   session,
@@ -297,7 +298,10 @@ export function TerminalView({
   const config = useConfig().data;
   const action = useAction();
   const agent = terminals.find((terminal) => terminal.kind === 'agent' && terminal.alive);
-  const shells = terminals.filter((terminal) => terminal.kind === 'shell' && terminal.alive);
+  const shells = useMemo(
+    () => listed?.filter((terminal) => terminal.kind === 'shell' && terminal.alive) ?? [],
+    [listed],
+  );
   // Without an agent terminal, the agent zone is the notice, so the keys reach Reopen or Take over.
   const notice = useRef<HTMLDivElement>(null);
   useFocusZone(agent && !session.outside ? null : { kind: 'agent' }, notice);
@@ -322,6 +326,7 @@ export function TerminalView({
   const overview = useOverview(session.id);
   const git = useGit(session.id);
   const gitItems = git.data?.items;
+  const gitReady = git.isSuccess && git.fetchStatus === 'idle';
   const current = overview.data?.session;
   const seen = choice?.prompts;
   const requests = useAgentRequests(overview.data, gitItems, seen);
@@ -353,7 +358,8 @@ export function TerminalView({
     : allArtifacts.filter((a) => a.kind === 'pr' || a.kind === 'issue');
   const gitIds = new Set(gitArtifacts.map((a) => a.id));
   const artifacts = allArtifacts.filter((a) => !gitIds.has(a.id));
-  const firstRequested = overview.data?.artifactRequest?.artifactIds[0];
+  const artifactRequest = overview.data?.artifactRequest;
+  const firstRequested = artifactRequest?.artifactIds[0];
   const requestedSide =
     firstRequested !== undefined && gitIds.has(firstRequested) ? 'repositories' : 'artifacts';
   const sides = sidesOf({
@@ -364,7 +370,13 @@ export function TerminalView({
   });
   const sideShown = shownSide(choice?.side ?? null, sides);
   const reading = !!useContext(SharedFileContext)?.file;
-  const asked = overview.data?.artifactRequest?.id;
+  const asked = artifactRequest?.id;
+  const reviewQuestion =
+    sideShown === 'artifacts' &&
+    current?.attentionKind === 'question' &&
+    requests.some((request) => !request.review) &&
+    artifactRequest?.canPairWithQuestion &&
+    artifacts.some(({ id }) => artifactRequest.artifactIds.includes(id));
   // Until the overview loads, the request that was open before the view closed stays known.
   const opened = asked ?? choice?.request ?? null;
   const choose = useCallback(
@@ -444,17 +456,32 @@ export function TerminalView({
       switchSide(marked);
     },
   }));
-  // Counted from the first list, so the shells that are open when the view opens do not count.
-  const shellCount = useRef<number | null>(null);
+  // Restarted shells keep their original place in the list.
+  const previousShells = useRef<Set<string> | null>(null);
+  const pendingShell = useRef<string | undefined>(undefined);
+  const zones = useZones();
   useEffect(() => {
     if (!listed) return;
-    const before = shellCount.current;
-    shellCount.current = shells.length;
-    if (!reading && !minimized && before !== null && shells.length > before) choose('shells');
-  }, [listed, shells.length, choose, minimized, reading]);
+    const before = previousShells.current;
+    previousShells.current = new Set(shells.map(({ id }) => id));
+    if (reading || minimized || !visible) {
+      pendingShell.current = undefined;
+      return;
+    }
+    const opened = before && shells.findLast(({ id }) => !before.has(id));
+    if (opened) {
+      // The pane mounts before the side changes. A hidden terminal cannot take focus.
+      if (sideShown !== 'shells') pendingShell.current = opened.id;
+      choose('shells');
+    }
+    if (!pendingShell.current || sideShown !== 'shells') return;
+    const row = shown.findIndex(({ active }) => active === pendingShell.current);
+    pendingShell.current = undefined;
+    if (row >= 0 && !dialogOrInboxOpen() && !isTextField(document.activeElement))
+      zones?.focusZone({ kind: 'shell', row });
+  }, [listed, shells, choose, minimized, reading, visible, sideShown, shown, zones]);
 
   const layout = useRef<HTMLDivElement>(null);
-  const zones = useZones();
   useEffect(() => {
     const target = pendingFocus.current;
     pendingFocus.current = null;
@@ -484,8 +511,11 @@ export function TerminalView({
       ?.contains(document.activeElement);
     const busy = reading || minimized || marked || inColumn || (visible && dialogOrInboxOpen());
     if (!busy && artifact) choose(requestedSide);
-    else if (!busy && added && visible && !overviewPanel) choose('activity');
-    else choose(sideShown);
+    else if (!busy && added && visible && !overviewPanel) {
+      // Git can still clear a remembered question. Wait before counting the new one as seen.
+      if (reviewQuestion && !gitReady && prompts.size > 1) return;
+      choose(reviewQuestion && prompts.size === 1 ? sideShown : 'activity');
+    } else choose(sideShown);
   }, [
     sideShown,
     asked,
@@ -496,6 +526,8 @@ export function TerminalView({
     reading,
     marked,
     requestedSide,
+    reviewQuestion,
+    gitReady,
     prompts,
     overviewPanel,
   ]);
@@ -718,9 +750,7 @@ export function TerminalView({
             key="panel"
             hasQuestions={requests.length > 0}
             agentRequest={
-              !overviewPanel &&
-              overview.data &&
-              (requests.length > 0 || overview.data.artifactRequest) ? (
+              !overviewPanel && overview.data && (requests.length > 0 || artifactRequest) ? (
                 <AgentRequest
                   overview={overview.data}
                   requests={requests}
@@ -741,7 +771,7 @@ export function TerminalView({
             onShowSession={onShowSession}
             links={phaseLinkContext(overview.data?.artifacts ?? [], gitItems ?? [], {
               cwd: session.cwd,
-              asked: overview.data?.artifactRequest,
+              asked: artifactRequest,
               onOpenGitItem: onOpenGit && ((url) => onOpenGit({ url })),
               onOpenFile,
               onShowArtifact: showArtifact,

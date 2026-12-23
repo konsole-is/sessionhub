@@ -7,7 +7,7 @@ import { claimMove } from '../../keys/FocusZones.tsx';
 import { installBridge } from '../../test/bridge.ts';
 import { diffFile, fileContent, thread, workspace } from '../../test/changes.ts';
 import { renderWithQueries } from '../../test/render.tsx';
-import { hostThread, reviewComment, reviewPullRequest, reviewView } from '../../test/reviews.ts';
+import { hostThread, reviewComment, reviewView } from '../../test/reviews.ts';
 import { ReviewView } from './ReviewView.tsx';
 
 type Handlers = Parameters<typeof installBridge>[0];
@@ -20,7 +20,7 @@ const bridge = (view: View, more: Handlers = {}) =>
     ...more,
   });
 
-const show = () => renderWithQueries(<ReviewView sessionId="s1" />);
+const show = () => renderWithQueries(<ReviewView sessionId="s1" agent="Claude" />);
 
 describe('ReviewView header', () => {
   it('names the pull request, its author, the short head and the size of the change', async () => {
@@ -33,244 +33,27 @@ describe('ReviewView header', () => {
     expect(header).toHaveTextContent('1 change · 1 file');
   });
 
-  it('counts the drafts that are not outdated on the Submit button', async () => {
-    bridge(
-      reviewView({
-        comments: [
-          reviewComment({ id: 1 }),
-          reviewComment({ id: 2, outdated: true }),
-          reviewComment({ id: 3, state: 'proposed', origin: 'agent' }),
-          reviewComment({ id: 4, toLine: 5 }),
-        ],
-      }),
-    );
-    show();
-    expect(
-      await screen.findByRole('button', { name: 'Submit review · 2 comments' }),
-    ).toBeInTheDocument();
+  it('opens the review in progress from the bar', async () => {
+    bridge(reviewView({ comments: [reviewComment({ state: 'proposed', origin: 'agent' })] }));
+    const onOpenReviews = vi.fn();
+    renderWithQueries(<ReviewView sessionId="s1" agent="Claude" onOpenReviews={onOpenReviews} />);
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Go through 1' }));
+    expect(onOpenReviews).toHaveBeenCalledWith({ kind: 'yours' });
   });
 
-  it('sends the chosen verdict, the review text and the head that the owner reviewed', async () => {
-    const { request } = bridge(reviewView(), { 'reviews.submit': () => ({ submitted: 0 }) });
-    show();
+  it.each([
+    ['the review that went out', 'PRR_1', { kind: 'sent', id: 'PRR_1' }],
+    ['Other comments when only replies went out', null, { kind: 'others' }],
+  ])('opens %s after a Submit', async (_, reviewId, entry) => {
+    bridge(reviewView({ comments: [reviewComment()] }), {
+      'reviews.submit': () => ({ submitted: 1, reviewId }),
+    });
+    const onOpenReviews = vi.fn();
+    renderWithQueries(<ReviewView sessionId="s1" agent="Claude" onOpenReviews={onOpenReviews} />);
     const user = userEvent.setup();
-    await user.selectOptions(await screen.findByRole('combobox', { name: 'Verdict' }), 'approve');
-    await user.type(screen.getByRole('textbox', { name: 'Review text' }), 'Looks good');
-    await user.click(screen.getByRole('button', { name: /^Submit review/ }));
-    expect(request).toHaveBeenCalledWith('reviews.submit', {
-      sessionId: 's1',
-      event: 'approve',
-      body: 'Looks good',
-      head: '0123456789abcdef',
-      base: 'fedcba9876543210',
-    });
-  });
-
-  it('says that new commits arrived and reads the review again when Submit is outdated', async () => {
-    let gets = 0;
-    installBridge({
-      'reviews.get': () => {
-        gets += 1;
-        return reviewView();
-      },
-      'reviews.readFile': () => ({ content: fileContent }),
-      'reviews.submit': () => {
-        throw new RpcError('The pull request has a new head.', 'outdated');
-      },
-    });
-    show();
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole('button', { name: /^Submit review/ }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'New commits arrived on the pull request. Look at them, then submit again.',
-    );
-    await waitFor(() => expect(gets).toBe(2));
-  });
-
-  it('shows the message of a pending review on GitHub', async () => {
-    const message =
-      'You have a pending review on this pull request on GitHub. Submit or discard it there first.';
-    bridge(reviewView(), {
-      'reviews.submit': () => {
-        throw new RpcError(message, 'pending_review');
-      },
-    });
-    show();
-    await userEvent.setup().click(await screen.findByRole('button', { name: /^Submit review/ }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(message);
-  });
-
-  it('offers only Comment for the owner’s own pull request', async () => {
-    bridge(reviewView({ pullRequest: reviewPullRequest({ isOwn: true }) }));
-    show();
-    const verdict = await screen.findByRole('combobox', { name: 'Verdict' });
-    expect(
-      within(verdict)
-        .getAllByRole('option')
-        .map((option) => option.textContent),
-    ).toEqual(['Comment']);
-  });
-
-  it('turns Submit off for a merged pull request and says why', async () => {
-    bridge(reviewView({ pullRequest: reviewPullRequest({ state: 'merged' }) }));
-    show();
-    expect(await screen.findByRole('button', { name: /^Submit review/ })).toBeDisabled();
-    expect(
-      screen.getByText('This pull request is merged. You cannot submit a review.'),
-    ).toBeVisible();
-  });
-
-  it('asks the review session to propose comments, and to propose again after the first time', async () => {
-    const { request } = bridge(reviewView(), { 'reviews.propose': () => true });
-    const { client } = show();
-    const user = userEvent.setup();
-    await user.click(
-      await screen.findByRole('button', { name: 'Propose comments for the whole PR' }),
-    );
-    expect(request).toHaveBeenCalledWith('reviews.propose', { sessionId: 's1' });
-    bridge(reviewView({ proposedOnce: true }));
-    await client.invalidateQueries();
-    expect(await screen.findByRole('button', { name: 'Propose again' })).toBeInTheDocument();
-  });
-
-  const proposal = (body: string, at: number) => ({
-    proposedReview: {
-      body,
-      event: 'request_changes' as const,
-      at,
-      head: '0123456789abcdef',
-      base: 'fedcba9876543210',
-    },
-  });
-
-  it('fills the review text and the verdict from the proposal of the review session, and sends them', async () => {
-    const { request } = bridge(reviewView(proposal('Two concerns.', 1)), {
-      'reviews.submit': () => ({ submitted: 0 }),
-    });
-    show();
-    expect(await screen.findByRole('textbox', { name: 'Review text' })).toHaveValue(
-      'Two concerns.',
-    );
-    expect(screen.getByRole('combobox', { name: 'Verdict' })).toHaveValue('request_changes');
-    expect(
-      screen.getByText(
-        'The review session proposed this text and verdict. Edit them before you submit.',
-      ),
-    ).toBeVisible();
-    await userEvent.setup().click(screen.getByRole('button', { name: /^Submit review/ }));
-    expect(request).toHaveBeenCalledWith('reviews.submit', {
-      sessionId: 's1',
-      event: 'request_changes',
-      body: 'Two concerns.',
-      head: '0123456789abcdef',
-      base: 'fedcba9876543210',
-    });
-  });
-
-  it('fills the box with a proposal that arrived while a Submit went out', async () => {
-    let finish!: (value: { submitted: number }) => void;
-    bridge(reviewView(proposal('Two concerns.', 1)), {
-      'reviews.submit': () => new Promise((resolve) => (finish = resolve)),
-    });
-    const { client } = show();
-    const text = await screen.findByRole('textbox', { name: 'Review text' });
-    await waitFor(() => expect(text).toHaveValue('Two concerns.'));
-    await userEvent.setup().click(screen.getByRole('button', { name: /^Submit review/ }));
-    bridge(reviewView(proposal('One concern left.', 2)), {
-      'reviews.submit': () => ({ submitted: 0 }),
-    });
-    await client.invalidateQueries();
-    await waitFor(() => expect(text).toHaveValue('One concern left.'));
-    finish({ submitted: 0 });
-    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Verdict' })).toBeEnabled());
-    expect(text).toHaveValue('One concern left.');
-    expect(screen.getByRole('combobox', { name: 'Verdict' })).toHaveValue('request_changes');
-  });
-
-  it('empties the box after a Submit of the proposal that it holds', async () => {
-    bridge(reviewView(proposal('Two concerns.', 1)), {
-      'reviews.submit': () => ({ submitted: 0 }),
-    });
-    show();
-    const text = await screen.findByRole('textbox', { name: 'Review text' });
-    await waitFor(() => expect(text).toHaveValue('Two concerns.'));
-    await userEvent.setup().click(screen.getByRole('button', { name: /^Submit review/ }));
-    await waitFor(() => expect(text).toHaveValue(''));
-    expect(screen.getByRole('combobox', { name: 'Verdict' })).toHaveValue('comment');
-  });
-
-  it('replaces an untouched proposal with a newer one', async () => {
-    bridge(reviewView(proposal('Two concerns.', 1)));
-    const { client } = show();
-    const text = await screen.findByRole('textbox', { name: 'Review text' });
-    bridge(reviewView(proposal('One concern left.', 2)));
-    await client.invalidateQueries();
-    await waitFor(() => expect(text).toHaveValue('One concern left.'));
-  });
-
-  it('keeps the text that the owner wrote when a proposal arrives', async () => {
-    bridge(reviewView());
-    const { client } = show();
-    const user = userEvent.setup();
-    const text = await screen.findByRole('textbox', { name: 'Review text' });
-    await user.type(text, 'My own words');
-    bridge(reviewView(proposal('Two concerns.', 1)));
-    await client.invalidateQueries();
-    await waitFor(() => expect(client.isFetching()).toBe(0));
-    expect(text).toHaveValue('My own words');
-    expect(screen.getByRole('combobox', { name: 'Verdict' })).toHaveValue('comment');
-  });
-
-  it('empties an untouched proposal once new commits retract it', async () => {
-    bridge(reviewView(proposal('Approve.', 1)));
-    const { client } = show();
-    const text = await screen.findByRole('textbox', { name: 'Review text' });
-    await waitFor(() => expect(text).toHaveValue('Approve.'));
-    bridge(reviewView({ proposedReview: null }));
-    await client.invalidateQueries();
-    await waitFor(() => expect(text).toHaveValue(''));
-    expect(screen.getByRole('combobox', { name: 'Verdict' })).toHaveValue('comment');
-  });
-
-  it('locks the verdict and the text while a Submit goes out', async () => {
-    let finish!: (value: { submitted: number }) => void;
-    bridge(reviewView(), {
-      'reviews.submit': () => new Promise((resolve) => (finish = resolve)),
-    });
-    show();
-    const user = userEvent.setup();
-    const text = await screen.findByRole('textbox', { name: 'Review text' });
-    await user.type(text, 'Looks good.');
-    await user.click(screen.getByRole('button', { name: /^Submit review/ }));
-    expect(screen.getByRole('combobox', { name: 'Verdict' })).toBeDisabled();
-    expect(text).toHaveAttribute('readonly');
-    finish({ submitted: 0 });
-    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Verdict' })).toBeEnabled());
-    expect(text).not.toHaveAttribute('readonly');
-  });
-
-  it('keeps a verdict that the owner chose without text when a proposal arrives', async () => {
-    bridge(reviewView());
-    const { client } = show();
-    const verdict = await screen.findByRole('combobox', { name: 'Verdict' });
-    await userEvent.setup().selectOptions(verdict, 'approve');
-    bridge(reviewView(proposal('Two concerns.', 1)));
-    await client.invalidateQueries();
-    await waitFor(() => expect(client.isFetching()).toBe(0));
-    expect(verdict).toHaveValue('approve');
-    expect(screen.getByRole('textbox', { name: 'Review text' })).toHaveValue('');
-  });
-
-  it('keeps a proposal that the owner cleared when a newer one arrives', async () => {
-    bridge(reviewView(proposal('Two concerns.', 1)));
-    const { client } = show();
-    const text = await screen.findByRole('textbox', { name: 'Review text' });
-    await waitFor(() => expect(text).toHaveValue('Two concerns.'));
-    await userEvent.setup().clear(text);
-    bridge(reviewView(proposal('One concern left.', 2)));
-    await client.invalidateQueries();
-    await waitFor(() => expect(client.isFetching()).toBe(0));
-    expect(text).toHaveValue('');
+    await user.click(await screen.findByRole('button', { name: 'Submit review…' }));
+    await user.click(screen.getByRole('menuitem', { name: /^Comment/ }));
+    await waitFor(() => expect(onOpenReviews).toHaveBeenCalledWith(entry));
   });
 });
 
@@ -313,6 +96,23 @@ describe('ReviewView files', () => {
         name: /1 open conversation with the agent.*2 suggestions to decide.*3 comments in your review/,
       }),
     ).toBeVisible();
+  });
+
+  it('shows a discussion with its comment, and not as a thread on the lines', async () => {
+    bridge(
+      reviewView({
+        comments: [reviewComment({ id: 4, toLine: 5 })],
+        threads: [
+          thread({ id: 9, fromLine: 5, toLine: 5, about: { kind: 'comment', id: 4 } }),
+          thread({ id: 10, path: '', fromLine: null, toLine: null, about: { kind: 'overall' } }),
+        ],
+      }),
+    );
+    show();
+    const comment = await screen.findByRole('group', { name: 'Comment in your review, Line 5' });
+    expect(within(comment).getByRole('button', { name: 'Discuss' })).toBeVisible();
+    expect(screen.queryByRole('region', { name: /^Private to you/ })).toBeNull();
+    expect(screen.queryByText('Private to you')).toBeNull();
   });
 
   it('keeps the width of the file list for the next time', async () => {
@@ -386,10 +186,12 @@ describe('ReviewView files', () => {
     );
     show();
     const thread = await screen.findByRole('group', { name: 'Thread on GitHub' });
-    expect(within(thread).queryByRole('button', { name: 'Reply' })).not.toBeInTheDocument();
+    expect(
+      within(thread).queryByRole('button', { name: /Reply or discuss/ }),
+    ).not.toBeInTheDocument();
     const line = within(thread).getByRole('button', { name: /lee.*Why twenty retries.*1 comment/ });
     await userEvent.setup().click(line);
-    expect(within(thread).getByRole('button', { name: 'Reply' })).toBeVisible();
+    expect(within(thread).getByRole('button', { name: /Reply or discuss/ })).toBeVisible();
   });
 
   it('shows the text of a comment as Markdown', async () => {
@@ -489,6 +291,7 @@ describe('ReviewView comments', () => {
       sessionId: 's1',
       id: 7,
       action: 'accept',
+      replaces: reviewComment().body,
     });
   });
 
@@ -508,6 +311,7 @@ describe('ReviewView comments', () => {
       sessionId: 's1',
       id: 7,
       action: 'reject',
+      replaces: 'Use a constant.',
     });
   });
 
@@ -546,7 +350,10 @@ describe('ReviewView comments', () => {
     await user.click(screen.getByRole('button', { name: 'Save and accept' }));
     const updates = request.mock.calls.filter(([method]) => method === 'reviews.updateComment');
     expect(updates).toEqual([
-      ['reviews.updateComment', { sessionId: 's1', id: 7, action: 'edit', body: 'New' }],
+      [
+        'reviews.updateComment',
+        { sessionId: 's1', id: 7, action: 'edit', body: 'New', replaces: 'Old' },
+      ],
     ]);
   });
 
@@ -560,6 +367,7 @@ describe('ReviewView comments', () => {
       sessionId: 's1',
       id: 3,
       action: 'delete',
+      replaces: reviewComment({ id: 3 }).body,
     });
   });
 
@@ -582,8 +390,8 @@ describe('ReviewView comments', () => {
     show();
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Select line 5' }));
-    await user.type(screen.getByRole('textbox', { name: 'Comment on line 5' }), 'Too short');
-    await user.click(screen.getByRole('button', { name: 'Add draft comment' }));
+    await user.click(screen.getByRole('tab', { name: 'GitHub · Public' }));
+    await user.type(screen.getByRole('textbox', { name: 'Comment on line 5' }), 'Too short{Enter}');
     expect(request).toHaveBeenCalledWith('reviews.addDraft', {
       sessionId: 's1',
       path: 'retry.go',
@@ -595,13 +403,36 @@ describe('ReviewView comments', () => {
     });
   });
 
+  it('keeps Submit off for a comment that is not added, but not for a question or a reply', async () => {
+    bridge(reviewView({ hostThreads: [hostThread()] }));
+    show();
+    const user = userEvent.setup();
+    const submit = await screen.findByRole('button', { name: 'Submit review…' });
+    await user.click(await screen.findByRole('button', { name: 'Select line 5' }));
+    await user.type(screen.getByRole('textbox', { name: 'Ask Claude about line 5' }), 'Too short');
+    expect(submit).toHaveAttribute('aria-disabled', 'false');
+    await user.click(screen.getByRole('tab', { name: 'GitHub · Public' }));
+    expect(screen.getByRole('textbox', { name: 'Comment on line 5' })).toHaveValue('Too short');
+    expect(submit).toHaveAttribute('aria-disabled', 'true');
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    expect(submit).toHaveAttribute('aria-disabled', 'false');
+    await user.click(screen.getByRole('button', { name: 'Reply or discuss' }));
+    await user.click(screen.getByRole('tab', { name: 'GitHub · Public' }));
+    await user.type(screen.getByRole('textbox', { name: 'Reply on GitHub' }), 'It is the default.');
+    expect(submit).toHaveAttribute('aria-disabled', 'false');
+  });
+
   it('offers a draft comment on context lines of a hunk, and no note', async () => {
     bridge(reviewView());
     show();
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Select line 4' }));
+    await user.click(screen.getByRole('tab', { name: 'GitHub · Public' }));
     await user.type(screen.getByRole('textbox', { name: 'Comment on line 4' }), 'Context');
-    expect(screen.getByRole('button', { name: 'Add draft comment' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Add to your review' })).toHaveAttribute(
+      'aria-disabled',
+      'false',
+    );
     expect(
       screen.queryByText('GitHub takes review comments only on lines of the diff.'),
     ).not.toBeInTheDocument();
@@ -613,12 +444,17 @@ describe('ReviewView comments', () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Whole file' }));
     await user.click(await screen.findByRole('button', { name: 'Select line 10' }));
-    await user.type(screen.getByRole('textbox', { name: 'Comment on line 10' }), 'Why?');
-    expect(screen.getByRole('button', { name: 'Add draft comment' })).toBeDisabled();
+    await user.click(screen.getByRole('tab', { name: 'GitHub · Public' }));
+    await user.type(screen.getByRole('textbox', { name: 'Comment on line 10' }), 'Why?{Enter}');
+    expect(screen.getByRole('button', { name: 'Add to your review' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
     expect(
       screen.getByText('GitHub takes review comments only on lines of the diff.'),
     ).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Ask the review session' }));
+    await user.click(screen.getByRole('tab', { name: 'Claude · Private' }));
+    await user.click(screen.getByRole('button', { name: 'Ask' }));
     expect(request).toHaveBeenCalledWith(
       'threads.create',
       expect.objectContaining({ path: 'retry.go', fromLine: 10, toLine: 10 }),
@@ -631,8 +467,10 @@ describe('ReviewView comments', () => {
     show();
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Select line 5' }));
-    await user.type(screen.getByRole('textbox', { name: 'Comment on line 5' }), 'Why?');
-    await user.click(screen.getByRole('button', { name: 'Ask the review session' }));
+    await user.type(
+      screen.getByRole('textbox', { name: 'Ask Claude about line 5' }),
+      'Why?{Enter}',
+    );
     expect(request).toHaveBeenCalledWith('threads.create', {
       sessionId: 's1',
       root: '/work/widgets-api',
@@ -700,8 +538,10 @@ describe('ReviewView comments', () => {
     show();
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Select line 5' }));
-    await user.type(screen.getByRole('textbox', { name: 'Comment on line 5' }), 'Why?');
-    await user.click(screen.getByRole('button', { name: 'Ask the review session' }));
+    await user.type(
+      screen.getByRole('textbox', { name: 'Ask Claude about line 5' }),
+      'Why?{Enter}',
+    );
     expect(
       await screen.findByText('New commits arrived on the pull request. Pick the lines again.'),
     ).toBeVisible();
@@ -785,23 +625,23 @@ describe('ReviewView comments', () => {
     expect(screen.queryByRole('button', { name: 'Turn into a comment' })).not.toBeInTheDocument();
   });
 
-  it('shows a host thread under its line and replies to it with a draft', async () => {
+  it('shows a host thread under its line and replies to it at once', async () => {
     const { request } = bridge(reviewView({ hostThreads: [hostThread()] }), {
-      'reviews.addDraft': () => reviewComment({ replyTo: 'PRRT_1' }),
+      'reviews.reply': () => null,
     });
     show();
     expect(await screen.findByText('Why twenty retries?')).toBeInTheDocument();
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Reply' }));
+    await user.click(screen.getByRole('button', { name: 'Reply or discuss' }));
+    await user.click(screen.getByRole('tab', { name: 'GitHub · Public' }));
     await user.type(
-      screen.getByRole('textbox', { name: 'Reply to lee' }),
+      screen.getByRole('textbox', { name: 'Reply on GitHub' }),
       'It is the default.{Enter}',
     );
-    expect(request).toHaveBeenCalledWith('reviews.addDraft', {
+    expect(request).toHaveBeenCalledWith('reviews.reply', {
       sessionId: 's1',
-      replyTo: 'PRRT_1',
+      target: { kind: 'thread', threadId: 'PRRT_1' },
       body: 'It is the default.',
-      origin: 'you',
     });
   });
 
@@ -874,11 +714,13 @@ describe('ReviewView after a new head', () => {
     const { client } = show();
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Select line 5' }));
-    await user.type(screen.getByRole('textbox', { name: 'Comment on line 5' }), 'Too short');
+    await user.type(screen.getByRole('textbox', { name: 'Ask Claude about line 5' }), 'Too short');
     view = reviewView({ head: 'bbbb' });
     await client.invalidateQueries({ queryKey: ['reviews', 's1'] });
     await waitFor(() =>
-      expect(screen.queryByRole('textbox', { name: 'Comment on line 5' })).not.toBeInTheDocument(),
+      expect(
+        screen.queryByRole('textbox', { name: 'Ask Claude about line 5' }),
+      ).not.toBeInTheDocument(),
     );
   });
 });
@@ -1049,6 +891,7 @@ describe('ReviewView comments on code that changed', () => {
       sessionId: 's1',
       id: 5,
       action: 'delete',
+      replaces: 'Keep this?',
     });
   });
 
@@ -1078,7 +921,7 @@ describe('ReviewView comments on code that changed', () => {
         hostThreads: [hostThread({ id: 'PRRT_2', path: 'gone.go' })],
         comments: [reviewComment({ replyTo: 'PRRT_2', path: 'gone.go', body: 'Still true.' })],
       }),
-      { 'reviews.addDraft': () => reviewComment({ replyTo: 'PRRT_2' }) },
+      { 'reviews.reply': () => null },
     );
     show();
     const list = await region();
@@ -1087,13 +930,15 @@ describe('ReviewView comments on code that changed', () => {
     expect(within(list).getByText(/no longer in the pull request/)).toBeInTheDocument();
     expect(within(block as HTMLElement).getByText('Still true.')).toBeInTheDocument();
     const user = userEvent.setup();
-    await user.click(within(block as HTMLElement).getByRole('button', { name: 'Reply' }));
-    await user.type(screen.getByRole('textbox', { name: 'Reply to lee' }), 'More.{Enter}');
-    expect(request).toHaveBeenCalledWith('reviews.addDraft', {
+    await user.click(
+      within(block as HTMLElement).getByRole('button', { name: /Reply or discuss/ }),
+    );
+    await user.click(screen.getByRole('tab', { name: 'GitHub · Public' }));
+    await user.type(screen.getByRole('textbox', { name: 'Reply on GitHub' }), 'More.{Enter}');
+    expect(request).toHaveBeenCalledWith('reviews.reply', {
       sessionId: 's1',
-      replyTo: 'PRRT_2',
+      target: { kind: 'thread', threadId: 'PRRT_2' },
       body: 'More.',
-      origin: 'you',
     });
   });
 
@@ -1326,6 +1171,7 @@ describe('ReviewView focus', () => {
     renderWithQueries(
       <ReviewView
         sessionId="s1"
+        agent="Claude"
         focus={{ path: '/work/widgets-api/clock.go', line: 20, nonce: 1 }}
         onFocusHandled={onFocusHandled}
       />,
@@ -1344,7 +1190,7 @@ describe('ReviewView focus', () => {
     });
     const onFocusHandled = vi.fn();
     const { client, rerender } = renderWithQueries(
-      <ReviewView sessionId="s1" focus={null} onFocusHandled={onFocusHandled} />,
+      <ReviewView sessionId="s1" agent="Claude" focus={null} onFocusHandled={onFocusHandled} />,
     );
     await screen.findByText('retry.go', { selector: 'code' });
     let finish: (view: View) => void = () => {};
@@ -1353,6 +1199,7 @@ describe('ReviewView focus', () => {
     rerender(
       <ReviewView
         sessionId="s1"
+        agent="Claude"
         focus={{ path: 'clock.go', nonce: 1 }}
         onFocusHandled={onFocusHandled}
       />,
@@ -1373,6 +1220,7 @@ describe('ReviewView focus', () => {
     renderWithQueries(
       <ReviewView
         sessionId="s1"
+        agent="Claude"
         focus={{ path: 'retry.go', line: 12, nonce: 1 }}
         onFocusHandled={onFocusHandled}
       />,
@@ -1413,7 +1261,9 @@ describe('ReviewView focus', () => {
       ],
     });
     bridge({ ...view, threads: [resolved] });
-    renderWithQueries(<ReviewView sessionId="s1" focus={{ threadId: 7, nonce: 1 }} />);
+    renderWithQueries(
+      <ReviewView sessionId="s1" agent="Claude" focus={{ threadId: 7, nonce: 1 }} />,
+    );
     expect(await screen.findByText('Five is the default of the client.')).toBeInTheDocument();
   });
 
@@ -1448,7 +1298,9 @@ describe('ReviewView focus', () => {
       ],
     });
     bridge(reviewView({ threads: [resolved] }));
-    renderWithQueries(<ReviewView sessionId="s1" focus={{ threadId: 9, nonce: 1 }} />);
+    renderWithQueries(
+      <ReviewView sessionId="s1" agent="Claude" focus={{ threadId: 9, nonce: 1 }} />,
+    );
     expect(await screen.findByText('Yes, behind a flag.')).toBeInTheDocument();
   });
 
@@ -1459,6 +1311,7 @@ describe('ReviewView focus', () => {
     renderWithQueries(
       <ReviewView
         sessionId="s1"
+        agent="Claude"
         focus={{ threadId: 7, nonce: 1 }}
         onFocusHandled={onFocusHandled}
       />,
@@ -1489,8 +1342,8 @@ describe('ReviewView with the keyboard', () => {
       }),
     );
     show();
-    const draft = await screen.findByRole('group', { name: /^Draft comment/ });
-    const proposal = screen.getByRole('group', { name: /^Proposed comment/ });
+    const draft = await screen.findByRole('group', { name: /^Comment in your review/ });
+    const proposal = screen.getByRole('group', { name: /^Suggested comment/ });
     act(() => draft.focus());
     expect(move('down')).toBe(true);
     expect(proposal).toHaveFocus();
@@ -1501,7 +1354,7 @@ describe('ReviewView with the keyboard', () => {
   it('reaches the question about the whole pull request with Shift Down, not its text box', async () => {
     bridge(reviewView({ comments: [reviewComment({ id: 1, toLine: 20 })] }));
     show();
-    const draft = await screen.findByRole('group', { name: /^Draft comment/ });
+    const draft = await screen.findByRole('group', { name: /^Comment in your review/ });
     act(() => draft.focus());
     expect(move('down')).toBe(true);
     expect(screen.getByRole('group', { name: 'Ask about the whole pull request' })).toHaveFocus();

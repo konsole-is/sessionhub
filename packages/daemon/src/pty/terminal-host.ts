@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { setImmediate as nextTurn, setTimeout as sleep } from 'node:timers/promises';
 import { EventEmitter } from 'node:events';
-import { RpcError, type ResultOf } from '@sessionhub/protocol';
+import { RpcError, type ResultOf, type TerminalProgress } from '@sessionhub/protocol';
 import {
   windowsTerminalPrograms,
   windowsSessionJob,
@@ -39,6 +39,7 @@ export interface SpawnOptions {
 
 interface Running {
   generation: number;
+  parsed: number;
   process: pty.IPty;
   supervised: boolean;
   started: string | undefined;
@@ -156,6 +157,7 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     const exited = new Promise<void>((resolve) => (markExited = resolve));
     const entry: Running = {
       generation: ++this.generation,
+      parsed: 0,
       process: child,
       supervised,
       started,
@@ -245,6 +247,15 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     this.running.get(id)?.process.write(data);
   }
 
+  /** False when the input is for a process that no longer owns this terminal. */
+  acknowledge(id: string, { generation, end }: TerminalProgress): boolean {
+    const entry = this.running.get(id);
+    if (!entry || entry.generation !== generation) return false;
+    if (Number.isSafeInteger(end) && end <= entry.scrollback.end)
+      entry.parsed = Math.max(entry.parsed, end);
+    return true;
+  }
+
   resize(id: string, cols: number, rows: number): void {
     const entry = this.running.get(id);
     if (!entry || !(cols >= 1 && rows >= 1)) return;
@@ -270,12 +281,17 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
   ): Promise<ResultOf<'terminals.attach'>> {
     const entry = this.running.get(id);
     if (!entry) return { buffer: '', end: 0 };
-    const { scrollback } = entry;
+    const { scrollback, generation, parsed } = entry;
     const { cols, rows } = scrollback.currentSize;
-    const snapshot = { end: scrollback.end, generation: entry.generation, cols, rows };
-    if (latest) return { ...snapshot, ...(await scrollback.latest()) };
-    if (!replays) return { ...snapshot, ...(await scrollback.replay()) };
-    return { ...snapshot, ...(await replays.start(id, scrollback.pagedReplay())) };
+    const end = scrollback.end;
+    if (latest) return { end, generation, cols, rows, ...(await scrollback.latest(parsed)) };
+    const pages = scrollback.pagedReplay();
+    const page = replays ? await replays.start(id, pages) : await scrollback.replay(pages);
+    // The snapshot can start with a shorter version of the discarded screen.
+    const { length, prefixLength } = await pages;
+    const replayStart = end - length;
+    const replyFrom = Math.max(prefixLength, parsed - replayStart);
+    return { ...page, end, generation, replayStart, replyFrom, cols, rows };
   }
 
   older(id: string, before: string): ResultOf<'terminals.older'> {

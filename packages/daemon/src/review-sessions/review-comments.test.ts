@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { HostReviewThread, Notifications, ParamsOf, Session } from '@sessionhub/protocol';
+import {
+  reviewProposeMessage,
+  type HostReviewThread,
+  type Notifications,
+  type ParamsOf,
+  type Session,
+} from '@sessionhub/protocol';
 import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { reviewDaemon, waitFor } from '../../test/review-daemon.ts';
 
@@ -145,7 +151,7 @@ describe('drafts and comment actions', manyGitCommands, () => {
     ).rejects.toMatchObject({ code: 'invalid' });
   });
 
-  it('accepts a proposal as a draft, and hides a rejected one', async () => {
+  it('accepts a proposal as a draft, and shows a rejected one until the next Submit', async () => {
     const accepted = proposal();
     const rejected = proposal();
     expect(await update({ id: accepted.id, action: 'accept' })).toMatchObject({
@@ -155,8 +161,40 @@ describe('drafts and comment actions', manyGitCommands, () => {
     expect(await update({ id: rejected.id, action: 'reject' })).toMatchObject({
       state: 'rejected',
     });
-    expect((await view()).comments.map((comment) => comment.id)).toEqual([accepted.id]);
+    expect((await view()).comments.map(({ id, state }) => [id, state])).toEqual([
+      [accepted.id, 'draft'],
+      [rejected.id, 'rejected'],
+    ]);
     await reviewsChanged();
+    await env.client.request('reviews.submit', {
+      sessionId: session.id,
+      event: 'comment',
+      body: '',
+      head: env.repo.head,
+    });
+    expect((await view()).comments.map((comment) => comment.id)).toEqual([accepted.id]);
+    await expect(update({ id: rejected.id, action: 'undo' })).rejects.toMatchObject({
+      code: 'invalid',
+    });
+  });
+
+  it('gives a rejected comment its earlier state back on undo', async () => {
+    const own = await draft();
+    const proposed = proposal();
+    for (const { id } of [own, proposed]) await update({ id, action: 'reject' });
+    expect(await update({ id: own.id, action: 'undo' })).toMatchObject({ state: 'draft' });
+    expect(await update({ id: proposed.id, action: 'undo' })).toMatchObject({ state: 'proposed' });
+    await expect(update({ id: own.id, action: 'undo' })).rejects.toMatchObject({ code: 'invalid' });
+  });
+
+  it('marks a comment outdated on undo when its lines left the diff meanwhile', async () => {
+    const { id } = proposal();
+    await update({ id, action: 'reject' });
+    env.daemon.store.updateReviewComment(id, { path: 'nowhere.txt' });
+    expect(await update({ id, action: 'undo' })).toMatchObject({
+      state: 'proposed',
+      outdated: true,
+    });
   });
 
   it('turns an edited proposal into a draft with the new body', async () => {
@@ -188,12 +226,12 @@ describe('drafts and comment actions', manyGitCommands, () => {
     expect(env.daemon.store.reviewComments(session.id)).toEqual([]);
   });
 
-  it('takes accept and reject only for a proposal, and delete only for a draft', async () => {
+  it('takes accept only for a proposal, delete only for a draft, and undo only for a rejection', async () => {
     const own = await draft();
     const proposed = proposal();
     for (const params of [
       { id: own.id, action: 'accept' as const },
-      { id: own.id, action: 'reject' as const },
+      { id: own.id, action: 'undo' as const },
       { id: proposed.id, action: 'delete' as const },
     ])
       await expect(update(params)).rejects.toMatchObject({ code: 'invalid' });
@@ -202,7 +240,7 @@ describe('drafts and comment actions', manyGitCommands, () => {
   it('refuses every action on a submitted comment with invalid', async () => {
     const { id } = await draft();
     env.daemon.store.updateReviewComment(id, { state: 'submitted' });
-    for (const action of ['accept', 'reject', 'delete', 'edit'] as const)
+    for (const action of ['accept', 'reject', 'undo', 'delete', 'edit'] as const)
       await expect(update({ id, action, body: 'Later' })).rejects.toMatchObject({
         code: 'invalid',
       });
@@ -226,7 +264,220 @@ describe('drafts and comment actions', manyGitCommands, () => {
     await waitFor(() => env.daemon.host.buffer(terminal!.id).includes('fake agent ready'));
     expect(await env.client.request('reviews.propose', { sessionId: session.id })).toBe(true);
     await waitFor(() => env.daemon.host.buffer(terminal!.id).includes('changed.txt:2 by hubot'));
-    expect((await view()).proposedOnce).toBe(true);
+    expect(await view()).toMatchObject({
+      proposedOnce: true,
+      suggestions: { state: 'asked', found: 0 },
+    });
+  });
+
+  describe('the request for suggestions', () => {
+    const hook = (event: string, payload: Record<string, unknown> = {}) =>
+      env.client.request('hooks.event', {
+        agent: 'claude',
+        event,
+        payload: { session_id: 'agent-1', cwd: session.cwd, ...payload },
+        ancestors: [],
+        configDir: null,
+        sessionEnv: session.id,
+        at: Date.now(),
+      });
+    const row = () => ({
+      sessionId: session.id,
+      path: 'changed.txt',
+      fromLine: null,
+      toLine: 2,
+      replyTo: null,
+      body: 'Name the constant.',
+      origin: 'agent' as const,
+      state: 'proposed' as const,
+      outdated: false,
+      writtenAt: env.repo.head,
+    });
+    const requested = async () => (await view()).suggestions;
+    const request = async () => reviewProposeMessage((await view()).pullRequest, []);
+
+    beforeEach(async () => {
+      await env.client.request('reviews.propose', { sessionId: session.id });
+    });
+
+    it('counts what the session proposes, and is done when its turn ends', async () => {
+      await env.daemon.reviewSessions.storeProposals(session.id, [row(), row()]);
+      expect(await requested()).toMatchObject({ state: 'asked', found: 2 });
+      await hook('UserPromptSubmit', { prompt: 'x' });
+      // The first Stop of a turn can answer with a reminder, which keeps the turn going.
+      await hook('Stop');
+      await hook('Stop', { stop_hook_active: true });
+      expect(await requested()).toMatchObject({ state: 'done', found: 2 });
+    });
+
+    it('opens again when the turn that ended did not hold the request', async () => {
+      env.daemon.reviewSessions.turnEnded(session.id, false);
+      await hook('UserPromptSubmit', { prompt: 'How does the export work?' });
+      expect(await requested()).toMatchObject({ state: 'done', found: 0 });
+      await hook('UserPromptSubmit', { prompt: await request() });
+      expect(await requested()).toMatchObject({ state: 'asked', found: 0 });
+    });
+
+    it('opens again when the owner interrupted the turn that it waited behind', async () => {
+      await hook('Interrupt');
+      expect(await requested()).toBeNull();
+      await hook('UserPromptSubmit', { prompt: await request() });
+      expect(await requested()).toMatchObject({ state: 'asked', found: 0 });
+    });
+
+    it('counts an overall comment as found', async () => {
+      const { head, base } = env.daemon.store.review(session.id)!;
+      const overall = { body: 'Too slow.', event: 'comment' as const, at: 5, head, base };
+      await env.daemon.reviewSessions.storeProposals(session.id, [], overall);
+      expect(await requested()).toMatchObject({ found: 1 });
+    });
+
+    it('does not open again when its turn ends while a Submit runs', async () => {
+      let open!: () => void;
+      env.host.submitGate = new Promise((resolve) => (open = resolve));
+      const submitting = env.client.request('reviews.submit', {
+        sessionId: session.id,
+        event: 'approve',
+        body: '',
+        head: env.repo.head,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      env.daemon.reviewSessions.turnEnded(session.id, false);
+      open();
+      await submitting;
+      expect(await requested()).toBeNull();
+    });
+
+    it('is gone when the owner interrupts the agent before it proposes', async () => {
+      await hook('Interrupt');
+      expect(await requested()).toBeNull();
+    });
+
+    it('still says that it found nothing after the session stops', async () => {
+      env.daemon.reviewSessions.turnEnded(session.id, false);
+      await env.client.request('sessions.stop', { sessionId: session.id });
+      expect(await requested()).toMatchObject({ state: 'done', found: 0 });
+    });
+
+    it('is gone when the session stops before the agent proposes', async () => {
+      await env.client.request('sessions.stop', { sessionId: session.id });
+      expect(await requested()).toBeNull();
+    });
+  });
+
+  it('needs the owner while suggestions wait, whatever the idle session says', async () => {
+    const shown = async () =>
+      (await env.client.request('sessions.list', {})).find(({ id }) => id === session.id)!;
+    env.daemon.store.updateSession(session.id, { state: 'idle' });
+    await env.daemon.reviewSessions.storeProposals(session.id, [
+      {
+        sessionId: session.id,
+        path: 'changed.txt',
+        fromLine: null,
+        toLine: 2,
+        replyTo: null,
+        body: 'Name the constant.',
+        origin: 'agent',
+        state: 'proposed',
+        outdated: false,
+        writtenAt: env.repo.head,
+      },
+    ]);
+    expect(await shown()).toMatchObject({
+      state: 'needs_you',
+      attention: '1 suggestion to decide',
+    });
+    await waitFor(() => changes.some((change) => change.topic === 'sessions'));
+    env.daemon.store.updateSession(session.id, { state: 'working' });
+    expect((await shown()).state).toBe('working');
+    env.daemon.store.updateSession(session.id, { state: 'idle' });
+    await update({ id: (await view()).comments[0]!.id, action: 'reject' });
+    expect((await shown()).state).toBe('idle');
+  });
+
+  describe('the overall comment', () => {
+    const proposed = (at: number, body: string) => {
+      const { head, base } = env.daemon.store.review(session.id)!;
+      return { body, event: 'request_changes' as const, at, head, base };
+    };
+    const set = (body: string, more: { proposal?: number; head?: string; base?: string } = {}) =>
+      env.client.request('reviews.setOverall', { sessionId: session.id, body, ...more });
+
+    it('keeps the text and the verdict of a proposal that the owner changed', async () => {
+      await env.daemon.reviewSessions.storeProposals(session.id, [], proposed(5, 'Too slow.'));
+      await set('Too slow for large exports.', { proposal: 5 });
+      expect(await view()).toMatchObject({
+        overall: { body: 'Too slow for large exports.', event: 'request_changes', by: 'you' },
+        proposedReview: null,
+      });
+    });
+
+    it('keeps a proposal that arrived while the owner wrote, beside the text of the owner', async () => {
+      await env.daemon.reviewSessions.storeProposals(session.id, [], proposed(5, 'Too slow.'));
+      await env.daemon.reviewSessions.storeProposals(session.id, [], proposed(6, 'Good.'));
+      await set('Mine.', { proposal: 5 });
+      expect(await view()).toMatchObject({
+        overall: { body: 'Mine.', by: 'you' },
+        proposedReview: { body: 'Good.' },
+      });
+    });
+
+    it('takes the newer proposal only when it is the one that the owner saw', async () => {
+      await set('Mine.');
+      await env.daemon.reviewSessions.storeProposals(session.id, [], proposed(6, 'Good.'));
+      const use = (proposal: number) =>
+        env.client.request('reviews.useProposedOverall', { sessionId: session.id, proposal });
+      await expect(use(5)).rejects.toMatchObject({ code: 'outdated' });
+      await use(6);
+      expect(await view()).toMatchObject({
+        overall: { body: 'Good.', by: 'agent', event: 'request_changes' },
+        proposedReview: null,
+      });
+    });
+
+    it('keeps the head that the owner wrote at, without a verdict on another one', async () => {
+      await env.daemon.reviewSessions.storeProposals(session.id, [], proposed(5, 'Too slow.'));
+      await set('Mine.', { proposal: 5, head: env.repo.mergeBase });
+      expect((await view()).overall).toMatchObject({ head: env.repo.mergeBase, event: null });
+    });
+
+    it('keeps the choice of no text while a proposal waits', async () => {
+      await set('Mine.');
+      await env.daemon.reviewSessions.storeProposals(session.id, [], proposed(6, 'Good.'));
+      await set(' ');
+      expect(await view()).toMatchObject({
+        overall: { body: '', by: 'you' },
+        proposedReview: { body: 'Good.' },
+      });
+      await env.client.request('reviews.useProposedOverall', {
+        sessionId: session.id,
+        proposal: 6,
+      });
+      expect((await view()).overall).toMatchObject({ body: 'Good.' });
+    });
+
+    it('drops the verdict of a text that the owner wrote at another base', async () => {
+      await env.daemon.reviewSessions.storeProposals(session.id, [], proposed(5, 'Good.'));
+      const { head, base } = await view();
+      env.daemon.store.updateReview(session.id, { base: head });
+      await set('Fine.', { proposal: 5, head, base: head });
+      expect((await view()).overall).toMatchObject({ event: null, head, base: head });
+      expect(base).not.toBe(head);
+    });
+
+    it('goes away with a blank text, and after a Submit', async () => {
+      await set('Mine.');
+      await set('  ');
+      expect((await view()).overall).toBeNull();
+      await set('Mine again.');
+      await env.client.request('reviews.submit', {
+        sessionId: session.id,
+        event: 'comment',
+        body: 'Mine again.',
+        head: env.repo.head,
+      });
+      expect((await view()).overall).toBeNull();
+    });
   });
 
   it('says false, and records no proposal request, when the agent of the review session stopped', async () => {
