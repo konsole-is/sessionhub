@@ -744,6 +744,8 @@ export class SessionService {
             'worktree_in_use',
           );
         }
+        await this.queues.get(record.id);
+        this.startDeadline.signal.throwIfAborted();
         return publicSession(this.get(record.id));
       };
       if (!mayStart()) return cancelled();

@@ -9075,9 +9075,14 @@ PROMPT_COMMAND='unset SESSIONHUB_LAUNCH_CWD; if [[ $loaded == yes && -f project.
       async (kind) => {
         const { caller, file, lock, original, trust } = await holdGeminiTrustLock();
         const writes = vi.spyOn(daemon.host, 'write');
+        const waitForExit = daemon.host.waitForExit.bind(daemon.host);
         let stop: Promise<void> | undefined;
         vi.spyOn(geminiPreparer, 'trust').mockImplementationOnce((...args) => {
           const waiting = trust(...args);
+          vi.spyOn(daemon.host, 'waitForExit').mockImplementationOnce(async (...args) => {
+            await waiting;
+            await waitForExit(...args);
+          });
           const session = daemon.store.listSessions().find((s) => s.id !== caller.id)!;
           stop = daemon.sessions.stop(session.id);
           rmSync(lock, { recursive: true });
