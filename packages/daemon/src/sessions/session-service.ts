@@ -249,6 +249,8 @@ export interface SendOptions {
   /** Tells, just before each try to send the message, if it still has to go out. */
   ready?: () => boolean;
   canSubmit?: () => boolean;
+  /** Runs when the inbox accepts the message or the terminal writes Enter, before the next message can start. */
+  onSubmitted?: () => void;
 }
 
 interface StartingSibling {
@@ -2152,7 +2154,14 @@ export class SessionService {
       before || this.typing.has(id) || this.drafts.has(id) || this.dialogOpen(sessionId);
     const atOnce =
       !mustWait && !this.inboxes.has(id)
-        ? this.queueTyping(sessionId, text, true, options.ready ?? (() => true), options.canSubmit)
+        ? this.queueTyping(
+            sessionId,
+            text,
+            true,
+            options.ready ?? (() => true),
+            options.canSubmit,
+            options.onSubmitted,
+          )
         : null;
     const sent = (
       atOnce ?? (before ?? Promise.resolve()).then(() => this.deliver(sessionId, id, text, options))
@@ -2171,7 +2180,7 @@ export class SessionService {
     sessionId: string,
     terminalId: string,
     text: string,
-    { label, ready, canSubmit }: SendOptions,
+    { label, ready, canSubmit, onSubmitted }: SendOptions,
   ): Promise<boolean> {
     const due = ready ?? (() => true);
     let failed: AgentInbox | undefined;
@@ -2192,8 +2201,10 @@ export class SessionService {
           open.close();
           return false;
         }
-        if (await open.send(labelled(text, label, this.messageCodes.get(sessionId) ?? null)))
+        if (await open.send(labelled(text, label, this.messageCodes.get(sessionId) ?? null))) {
+          onSubmitted?.();
           return true;
+        }
       }
       failed = inbox;
       const waits = () => this.drafts.has(terminalId) || this.dialogOpen(sessionId);
@@ -2212,6 +2223,7 @@ export class SessionService {
           return !held && due();
         },
         canSubmit,
+        onSubmitted,
       );
       if (!held) return typed === true;
     }
@@ -2233,6 +2245,7 @@ export class SessionService {
     submit: boolean,
     ready?: () => boolean,
     canSubmit?: () => boolean,
+    onSubmitted?: () => void,
   ): Promise<boolean> | null {
     if (!this.agentRunning(sessionId)) {
       this.noteUnreadableGroups(sessionId);
@@ -2268,6 +2281,7 @@ export class SessionService {
       this.host.write(id, SUBMIT);
       this.drafts.typed(id, SUBMIT);
       this.draftGone(sessionId, id);
+      onSubmitted?.();
       await pause(SUBMIT_DELAY_MS);
       return true;
     };

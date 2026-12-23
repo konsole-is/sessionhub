@@ -496,6 +496,25 @@ describe('CiSender', () => {
     expect(sender.take('A')).toBeNull();
   });
 
+  it('records the result before shutdown just after Enter', async () => {
+    const { store, sender, settle, typed } = await setup();
+    await settle({ 5: ciRead(passing) });
+    await sender.run();
+    await vi.waitFor(() => expect(typed()).toMatch(/\r$/), 3000);
+    sender.stop();
+    expect(store.ciResult(key(5))?.status).toBe('sent');
+  });
+
+  it('delivers a same-commit rerun that finished while the previous pass was going out', async () => {
+    const { sender, settle, typed } = await setup();
+    await settle({ 5: ciRead(passing) });
+    await sender.run();
+    expect(typed()).toContain('All 2 checks passed.');
+    await settle({ 5: ciRead([run('lint', 'SUCCESS', 'lint-2'), run('test', 'SUCCESS')]) });
+    await sender.run();
+    await vi.waitFor(() => expect(typed().match(/All 2 checks passed/g)).toHaveLength(2), 3000);
+  });
+
   it('records an inbox delivery once and leaves a rejected delivery due', async () => {
     const { sessions, sender, settle, typed, store } = await setup();
     const send = vi.fn(async (_text: string) => true);

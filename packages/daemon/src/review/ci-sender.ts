@@ -274,13 +274,13 @@ export class CiSender {
   }
 
   private matches(ready: ReadyResult, entry: DueCiResult): boolean {
-    return ready.sessionId === entry.sessionId && ready.result === JSON.stringify(entry.result);
+    return ready.sessionId === entry.sessionId && ready.result === entry.version;
   }
 
   private keepReady(entry: DueCiResult, block: string): void {
     this.ready.set(entry.key, {
       sessionId: entry.sessionId,
-      result: JSON.stringify(entry.result),
+      result: entry.version,
       block,
     });
   }
@@ -376,12 +376,14 @@ export class CiSender {
           for (const entry of batch) this.sending.add(entry.key);
           return true;
         },
+        onSubmitted: () => {
+          if (!this.stopped) this.markSent(session.id, this.stillDue(batch));
+        },
       })
       .then((delivered) => {
         for (const entry of batch) this.sending.delete(entry.key);
         this.queued.delete(session.id);
         if (this.stopped) return;
-        if (delivered) this.markSent(session.id, this.stillDue(batch));
         if (delivered || !currentBatch()) this.schedule();
       })
       .catch((error: Error) => {
@@ -396,7 +398,7 @@ export class CiSender {
       return (
         latest?.sessionId === entry.sessionId &&
         latest.record.foundAt === entry.record.foundAt &&
-        JSON.stringify(latest.result) === JSON.stringify(entry.result)
+        latest.version === entry.version
       );
     });
   }
