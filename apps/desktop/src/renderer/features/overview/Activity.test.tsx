@@ -2,7 +2,7 @@ import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Activity as Entry, ActivityPage } from '@sessionhub/protocol';
-import { keys } from '../../api/queries.ts';
+import { invalidateTopic, keys } from '../../api/queries.ts';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { Activity, newerAlike } from './Activity.tsx';
@@ -302,5 +302,32 @@ describe('Activity', () => {
     await act(async () => pending.resolve({ entries: [entries[1]!], hasOlder: false }));
     expect(await screen.findByText('Added Retry plan')).toBeVisible();
     expect(texts()).toHaveLength(3);
+  });
+
+  it('keeps message jumps enabled after an update during the first page request', async () => {
+    const old = Promise.withResolvers<ActivityPage>();
+    let first = true;
+    const newer = entry({ id: 4, text: 'New prompt', kind: 'message' });
+    installBridge({
+      'activity.list': () => {
+        if (!first) return { entries: [newer, ...entries], hasOlder: false };
+        first = false;
+        return old.promise;
+      },
+    });
+    const view = (latestOwnerMessageId: number) => (
+      <Activity
+        sessionId="s1"
+        activity={[]}
+        paged
+        jump={{ latestOwnerMessageId, entryId: null, missing: false, onJump: () => {} }}
+      />
+    );
+    const { client, rerender } = renderWithQueries(view(1));
+    act(() => invalidateTopic(client, 'overview', 's1'));
+    rerender(view(4));
+    await act(async () => old.resolve({ entries, hasOlder: false }));
+    expect(await screen.findByRole('button', { name: /New prompt/ })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /Fix the restore/ })).toBeEnabled();
   });
 });

@@ -24,7 +24,11 @@ export class ScreenReplies {
         if (event.type === 1) this.palette.set(event.index, event.color);
         else if (event.type === 2) {
           if (event.index !== undefined) this.palette.delete(event.index);
-          else this.palette.clear();
+          else {
+            for (const index of this.palette.keys()) {
+              if (index < 256) this.palette.delete(index);
+            }
+          }
         } else {
           const color = this.palette.get(event.index);
           if (!color) this.record(event.index);

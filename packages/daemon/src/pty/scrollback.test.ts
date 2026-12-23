@@ -324,6 +324,27 @@ describe('Scrollback', () => {
     expect(history.older(older!).expired).toBe(true);
   });
 
+  it('keeps the editor cursor shape and the blink setting it overrides', async () => {
+    const history = new Scrollback();
+    history.append('\x1b[?1049h\x1b[?12l\x1b[5 qinsert');
+    const { buffer } = await history.latest();
+    expect(buffer).toContain('\x1b[?12l');
+    expect(buffer).toContain('\x1b[5 q');
+    history.append('\x1b[0 q');
+    const reset = await history.latest();
+    expect(reset.buffer).not.toContain('\x1b[5 q');
+    expect(reset.buffer).toContain('\x1b[?12l');
+  });
+
+  it('keeps the background when a program restores the indexed palette', async () => {
+    const history = new Scrollback();
+    history.append('\x1b]4;1;#ff0000\x07\x1b]11;#112233\x07\x1b]104\x07\x1b]11;?\x07');
+    const snapshot = await history.latest();
+    expect(snapshot.buffer).toContain('\x1b]11;#112233');
+    expect(snapshot.buffer).not.toContain('#ff0000');
+    expect(snapshot.pendingReplies).toEqual(['\x1b]11;rgb:1111/2222/3333\x1b\\']);
+  });
+
   it('compresses older output losslessly and keeps the original cuts on eviction', async () => {
     const scrollback = new Scrollback(210_000);
     const first = '\x1b[?1049h' + '𐐷'.repeat(20_000);

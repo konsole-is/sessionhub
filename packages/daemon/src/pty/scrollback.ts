@@ -445,6 +445,7 @@ class TerminalScreen {
       cols,
       rows,
       scrollback: pages ? SCREEN_SCROLLBACK : 0,
+      cursorBlink: true,
       allowProposedApi: true,
     });
     this.terminal.loadAddon(new UnicodeGraphemesAddon());
@@ -658,11 +659,23 @@ class TerminalScreen {
         const row = cursorY - (this.terminal.modes.originMode ? top : 0);
         const { _core } = this.terminal as unknown as {
           _core: {
+            coreService: {
+              decPrivateModes: {
+                cursorStyle?: 'block' | 'underline' | 'bar';
+                cursorBlink?: boolean;
+              };
+            };
             _charsetService: { charset?: Record<string, string> };
             _inputHandler: { _parser: { precedingJoinState: number } };
           };
         };
         const charset = _core._charsetService.charset?.x === '│' ? '\x1b(0' : '';
+        const { cursorStyle, cursorBlink } = _core.coreService.decPrivateModes;
+        let appearance = this.terminal.options.cursorBlink ? '' : '\x1b[?12l';
+        if (cursorStyle) {
+          const steady = { block: 2, underline: 4, bar: 6 }[cursorStyle];
+          appearance += `\x1b[${steady - (cursorBlink ? 1 : 0)} q`;
+        }
         resolve({
           width,
           content,
@@ -674,7 +687,7 @@ class TerminalScreen {
             `\x1b[${row + 1};${column + 1}H` +
             last +
             (this.terminal.options.convertEol ? '\x1b[20h' : '') +
-            (this.pages ? charset + activeLink(this.terminal) : ''),
+            (this.pages ? appearance + charset + activeLink(this.terminal) : ''),
           older: this.pages?.newest,
           precedingJoinState: _core._inputHandler._parser.precedingJoinState,
           pendingReplies: replies?.pendingReplies,
