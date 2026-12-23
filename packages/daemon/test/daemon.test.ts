@@ -759,16 +759,22 @@ describe('daemon over its socket', () => {
       return { session, review, endTurn, stop, output, finish };
     };
 
+    const expectOnePass = async (output: () => string) => {
+      await waitFor(
+        () => output().split('got: CI results')[1]?.includes('All 2 checks passed.') === true,
+      );
+      await waitFor(() => daemon.store.ciResult('github:acme/widgets#5')?.status === 'sent');
+      await daemon['ciSender'].run();
+      expect(output().match(/got: CI results/g)).toHaveLength(1);
+    };
+
     it('delivers passing checks once after a review ends the wait and leaves the agent idle', async () => {
       const { session, endTurn, stop, finish, output } = await reviewDuringCi('passed');
       await endTurn(false);
       await stop();
       expect(daemon.sessions.get(session.id).state).toBe('idle');
       await finish();
-      await waitFor(() => daemon.store.ciResult('github:acme/widgets#5')?.status === 'sent');
-      await waitFor(() => output().includes('All 2 checks passed.'));
-      await daemon['ciSender'].run();
-      expect(output().match(/got: CI results/g)).toHaveLength(1);
+      await expectOnePass(output);
     });
 
     it('delivers a pass during the review turn even if the agent never renews the wait', async () => {
@@ -788,8 +794,7 @@ describe('daemon over its socket', () => {
       expect(await afterTool(session.id)).toBeNull();
       expect(daemon.store.ciResult('github:acme/widgets#5')?.status).toBe('due');
       await daemon['ciSender'].run();
-      await waitFor(() => output().includes('All 2 checks passed.'));
-      expect(output().match(/got: CI results/g)).toHaveLength(1);
+      await expectOnePass(output);
     });
 
     it('sends the final failure when the review turn renews the wait before CI finishes', async () => {
@@ -845,13 +850,9 @@ describe('daemon over its socket', () => {
       vi.spyOn(daemon['ciSender'], 'take').mockReturnValue(text);
 
     it('adds a ready CI result to the answer after a tool', async () => {
-      const session = await client.request('sessions.create', { cwd: repo });
-      const env = { sessionEnv: session.id };
+      const { session } = await startSession();
       ciNotes('[sessionhub checks · acme/app #5 · 3f2a9c1] 1 of 2 checks failed:');
-      const answer = await client.request(
-        'hooks.event',
-        hookEvent('PostToolUse', { tool_name: 'Bash', tool_input: {} }, env),
-      );
+      const answer = await afterTool(session.id);
       expect(JSON.parse(answer!.stdout)).toEqual({
         hookSpecificOutput: {
           hookEventName: 'PostToolUse',
@@ -861,18 +862,10 @@ describe('daemon over its socket', () => {
     });
 
     it('answers nothing after a tool when no CI result is ready', async () => {
-      const session = await client.request('sessions.create', { cwd: repo });
-      ciNotes(null);
-      expect(
-        await client.request(
-          'hooks.event',
-          hookEvent(
-            'PostToolUse',
-            { tool_name: 'Bash', tool_input: {} },
-            { sessionEnv: session.id },
-          ),
-        ),
-      ).toBeNull();
+      const { session } = await startSession();
+      const take = ciNotes(null);
+      expect(await afterTool(session.id)).toBeNull();
+      expect(take).toHaveBeenCalledWith(session.id);
     });
 
     /** Sessions a and b in one project, and a plan change that session a made. */
