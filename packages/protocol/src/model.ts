@@ -474,6 +474,8 @@ export interface HostUser {
 export interface HostComment {
   /** The host's id of the comment. */
   id: string;
+  /** Direct link to the comment. Older snapshots omit it. */
+  url?: string;
   author: HostUser;
   /** The agent that posted this comment through Sessionhub. The host author and body stay intact. */
   agentLabel?: string;
@@ -489,6 +491,8 @@ export interface HostComment {
 /** A review of a pull request that has a summary text. */
 export interface HostReview {
   id: string;
+  /** Direct link to the review. Older snapshots omit it. */
+  url?: string;
   author: HostUser;
   state: 'approved' | 'changes_requested' | 'commented' | 'dismissed' | 'pending';
   /** Markdown source. */
