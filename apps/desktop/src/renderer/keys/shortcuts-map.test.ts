@@ -33,6 +33,7 @@ describe('defaultShortcuts', () => {
       shell: 'Ctrl+`',
       closeShell: 'Mod+Shift+W',
       phases: 'Mod+Shift+P',
+      switchPanel: 'Ctrl+P',
       back: 'Shift+Backspace',
       prevSession: 'Alt+ArrowUp',
       nextSession: 'Alt+ArrowDown',
@@ -119,6 +120,23 @@ describe('parseKey', () => {
 });
 
 describe('buildShortcutMap and matchShortcut', () => {
+  it('leaves both directions of Ctrl+Tab to the session switcher', () => {
+    for (const text of ['Ctrl+Tab', 'Ctrl+Shift+Tab', 'Mod+Tab']) {
+      expect(checkShortcut({}, 'switchPanel', text, 'other')).toEqual({
+        refused: 'sessionSwitcher',
+      });
+      expect(buildShortcutMap({ switchPanel: text }, 'other').get('switchPanel')?.text).toBe(
+        'Ctrl+P',
+      );
+    }
+  });
+
+  it('keeps an existing Ctrl+P override when the panel shortcut gains its default', () => {
+    const map = buildShortcutMap({ prompts: 'Mod+P' }, 'other');
+    expect(matchShortcut(map, key({ code: 'KeyP', ctrlKey: true }))).toBe('prompts');
+    expect(map.has('switchPanel')).toBe(false);
+  });
+
   const linux = buildShortcutMap({}, 'other');
   const mac = buildShortcutMap({}, 'mac');
 

@@ -63,6 +63,17 @@ describe('ProjectPhases', () => {
     expect(within(stepRow('Export command')).queryByText('This session')).toBeNull();
   });
 
+  it('moves between proposal buttons across phases with Down and Up', async () => {
+    render(<ProjectPhases view={view} sessionId="s1" phases={[loose, removed]} />);
+    const user = userEvent.setup();
+    const [first, second] = screen.getAllByRole('button', { name: 'Propose as a step' });
+    first!.focus();
+    await user.keyboard('{ArrowDown}');
+    expect(second).toHaveFocus();
+    await user.keyboard('{ArrowUp}');
+    expect(first).toHaveFocus();
+  });
+
   it('names the session of a step that another session holds', () => {
     render(
       <ProjectPhases

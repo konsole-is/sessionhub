@@ -574,13 +574,29 @@
   color: var(--text-soft);
 }
 
+.chatBody > .chatStatus:first-child,
+.chatQuestion:first-child {
+  margin-top: var(--space-3);
+}
+
 .chatQuestion {
-  margin: 0;
+  display: grid;
+  gap: var(--space-1);
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--danger-line);
   border-radius: var(--radius);
   background: var(--surface-raised);
 }
+
+.chatQuestion p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.chatQuestion + [data-composer] {
+  margin-top: 0;
+}
+
 .menus {
   display: flex;
   position: relative;

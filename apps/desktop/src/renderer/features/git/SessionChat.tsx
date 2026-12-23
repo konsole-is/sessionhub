@@ -142,6 +142,9 @@ export function SessionChat({
           ? 'Waits for you'
           : 'Nothing to answer';
   const last = chat.at(-1);
+  const questionStatus = embedded && question && !waiting && !fixing && (
+    <span className={styles.chatStatus}>{status}</span>
+  );
 
   return (
     <section
@@ -174,13 +177,13 @@ export function SessionChat({
         {!embedded && (
           <p className={styles.muted}>Enter and Send keep your conversation private.</p>
         )}
-        {embedded && question && asked && !waiting && !fixing && (
-          <span className={styles.chatStatus}>{status}</span>
-        )}
-        {question && !asked && (
-          <p className={styles.chatQuestion}>
-            <span className={styles.muted}>{name} asks you</span> {question}
-          </p>
+        {question && !asked ? (
+          <div className={styles.chatQuestion}>
+            {questionStatus}
+            <p>{question}</p>
+          </div>
+        ) : (
+          questionStatus
         )}
         {chat.length > 0 && (
           <MessageList

@@ -5,6 +5,7 @@ import { createRef, useState, type Ref } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   defaultConfig,
+  REVIEW_QUESTION_NOTICE,
   type Artifact,
   type ArtifactRequest,
   type Overview,
@@ -13,6 +14,8 @@ import {
   type SessionState,
   type Terminal,
 } from '@sessionhub/protocol';
+import { prItem, waitingComment } from '../../test/git.ts';
+import { keys } from '../../api/queries.ts';
 import { Dialog } from '../../components/Dialog.tsx';
 import { FocusZonesProvider, useZoneRegistry } from '../../keys/FocusZones.tsx';
 import { installBridge } from '../../test/bridge.ts';
@@ -659,6 +662,332 @@ describe('TerminalView side column', () => {
       },
     };
   };
+  it('opens Activity once per request and keeps quick answers under both filters', async () => {
+    const choose = vi.fn(() => true);
+    const data = withPhases(twoPhases);
+    installBridge({ ...data, 'sessions.choose': choose });
+    const { client } = renderWithQueries(<Harness />);
+    const user = userEvent.setup();
+    await phasesRegion();
+    const ask = () =>
+      act(() => {
+        client.setQueryData(keys.overview('s1'), {
+          ...data['overview.get'](),
+          session: session({
+            state: 'needs_you',
+            attention: 'Retry?',
+            attentionKind: 'question',
+            attentionOptions: ['Once', 'Never'],
+          }),
+        });
+      });
+    ask();
+    const prompt = await screen.findByRole('region', { name: 'Needs you' });
+    const filter = screen.getByRole('button', { name: 'My messages' });
+    expect(filter.compareDocumentPosition(prompt) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await user.click(filter);
+    await user.click(within(prompt).getByRole('button', { name: 'Never' }));
+    expect(choose).toHaveBeenCalledWith({ sessionId: 's1', option: 1 });
+    await user.click(await sideTab(/Phases/));
+    act(() => (document.activeElement as HTMLElement).blur());
+    ask();
+    expect(await phasesRegion()).toBeVisible();
+    expect(within(await sideTab(/Activity/)).getByRole('img')).toBeVisible();
+    act(() => {
+      client.setQueryData(keys.overview('s1'), data['overview.get']());
+    });
+    expect(within(await sideTab(/Activity/)).queryByRole('img')).toBeNull();
+    ask();
+    expect(await screen.findByText('Retry?')).toBeVisible();
+  });
+
+  it.each([
+    { attentionKind: 'question' as const, expected: /Activity/ },
+    { attentionKind: null, expected: /Phases/ },
+    { attentionKind: 'permission' as const, expected: /Phases/ },
+  ])(
+    'handles repeated attention events for $attentionKind',
+    async ({ attentionKind, expected }) => {
+      const { client } = setup(0, undefined, twoPhases);
+      await phasesRegion();
+      const ask = (at: number) =>
+        act(() => {
+          const attention =
+            attentionKind === 'permission'
+              ? at === 10
+                ? 'Wants to run tests'
+                : 'Asks for permission'
+              : 'Continue?';
+          client.setQueryData(keys.overview('s1'), {
+            ...withPhases(twoPhases)['overview.get'](),
+            session: session({
+              state: 'needs_you',
+              attention,
+              attentionKind,
+              updatedAt: at,
+            }),
+            activity: [
+              { id: at, sessionId: 's1', at, text: attention, tone: 'attention', kind: 'event' },
+            ],
+          });
+        });
+      ask(10);
+      expect(await screen.findByRole('region', { name: 'Needs you' })).toBeVisible();
+      await userEvent.click(await sideTab(/Phases/));
+      act(() => visibleTextarea(agentRegion()).focus());
+      ask(20);
+      act(() => {
+        client.setQueryData(keys.git('s1'), { items: [prItem(7)], hosts: [], threads: [] });
+      });
+      await sideTab(/Repositories/);
+      expect(await sideTab(expected)).toHaveAttribute('aria-selected', 'true');
+      if (attentionKind === 'permission') {
+        await userEvent.click(await sideTab(/Activity/));
+        expect(
+          within(screen.getByRole('region', { name: 'Needs you' })).getByText(
+            'Asks for permission',
+          ),
+        ).toBeVisible();
+      }
+    },
+  );
+
+  it('marks Activity for a Git question while an artifact also needs attention', async () => {
+    const { client } = setup(0, undefined, twoPhases);
+    await phasesRegion();
+    act(() => {
+      client.setQueryData(keys.overview('s1'), {
+        ...withPhases(twoPhases, [plan])['overview.get'](),
+        artifactRequest: {
+          id: 42,
+          sessionId: 's1',
+          artifactIds: [plan.id],
+          at: 1,
+          note: 'Read this',
+        },
+      });
+      client.setQueryData(keys.git('s1'), {
+        items: [prItem(7, { waiting: [{ ...waitingComment(), question: 'Retry?' }] })],
+        hosts: [],
+        threads: [],
+      });
+    });
+    expect(await sideTab(/Artifacts/)).toHaveAttribute('aria-selected', 'true');
+    expect(within(await sideTab(/Activity/)).getByRole('img')).toBeVisible();
+  });
+
+  it.each(['checkout', 'overdue'] as const)(
+    'shows the %s alert without leaving Phases',
+    async (attentionKind) => {
+      const { client } = setup(0, undefined, twoPhases);
+      await phasesRegion();
+      act(() => visibleTextarea(agentRegion()).focus());
+      act(() => {
+        client.setQueryData(keys.overview('s1'), {
+          ...withPhases(twoPhases)['overview.get'](),
+          session: session({ state: 'needs_you', attention: 'Check the session', attentionKind }),
+        });
+      });
+      const activity = await sideTab(/Activity/);
+      await within(activity).findByRole('img');
+      expect(await sideTab(/Phases/)).toHaveAttribute('aria-selected', 'true');
+      await userEvent.click(activity);
+      expect(screen.getByText('Check the session')).toBeVisible();
+    },
+  );
+
+  it('opens Activity for a new question after an ordinary Git notice', async () => {
+    const { client } = setup(0, undefined, twoPhases);
+    await phasesRegion();
+    act(() => {
+      client.setQueryData(keys.overview('s1'), {
+        ...withPhases(twoPhases)['overview.get'](),
+        session: session({
+          state: 'needs_you',
+          attention: '1 thing waits for you in the Git tab',
+          attentionKind: 'review',
+        }),
+      });
+      client.setQueryData(keys.git('s1'), {
+        items: [prItem(7, { waiting: [waitingComment()] })],
+        hosts: [],
+        threads: [],
+      });
+    });
+    await sideTab(/Repositories/);
+    await userEvent.click(await sideTab(/Phases/));
+    act(() => visibleTextarea(agentRegion()).focus());
+    act(() => {
+      client.setQueryData(keys.git('s1'), {
+        items: [prItem(7, { waiting: [{ ...waitingComment(), question: 'Retry?' }] })],
+        hosts: [],
+        threads: [],
+      });
+    });
+    expect(await screen.findByText('Retry?')).toBeVisible();
+  });
+
+  it('keeps the chosen panel when only a Git count remains after a question', async () => {
+    const { client } = setup(0, undefined, twoPhases);
+    await phasesRegion();
+    const update = (question: boolean) =>
+      act(() => {
+        client.setQueryData(keys.overview('s1'), {
+          ...withPhases(twoPhases)['overview.get'](),
+          session: session({
+            state: 'needs_you',
+            attention: question ? REVIEW_QUESTION_NOTICE : '1 thing waits for you in the Git tab',
+            attentionKind: 'review',
+          }),
+        });
+        client.setQueryData(keys.git('s1'), {
+          items: [
+            prItem(7, {
+              waiting: question
+                ? [{ ...waitingComment(), question: 'Retry?' }]
+                : [waitingComment()],
+            }),
+          ],
+          hosts: [],
+          threads: [],
+        });
+      });
+    update(true);
+    expect(await screen.findByText('Retry?')).toBeVisible();
+    await userEvent.click(await sideTab(/Phases/));
+    act(() => visibleTextarea(agentRegion()).focus());
+    update(false);
+    expect(await sideTab(/Phases/)).toHaveAttribute('aria-selected', 'true');
+    await userEvent.click(await sideTab(/Activity/));
+    expect(await screen.findByText('1 thing waits for you in the Git tab')).toBeVisible();
+  });
+
+  it('keeps the shell when a review arrives before its Git details and focus moves away', async () => {
+    const { client } = setup(1, undefined, twoPhases);
+    const [row] = await rows();
+    const input = visibleTextarea(row!);
+    act(() => input.focus());
+    act(() => {
+      client.setQueryData(keys.overview('s1'), {
+        ...withPhases(twoPhases)['overview.get'](),
+        session: session({
+          state: 'needs_you',
+          attention: REVIEW_QUESTION_NOTICE,
+          attentionKind: 'review',
+        }),
+      });
+    });
+    expect(await within(await sideTab(/Activity/)).findByRole('img')).toBeVisible();
+    act(() => visibleTextarea(agentRegion()).focus());
+    act(() => {
+      client.setQueryData(keys.git('s1'), {
+        items: [prItem(7, { waiting: [{ ...waitingComment(), question: 'Retry?' }] })],
+        hosts: [],
+        threads: [],
+      });
+    });
+    expect(await sideTab(/Repositories/)).toBeVisible();
+    expect(screen.getByRole('tab', { name: /Shells/ })).toHaveAttribute('aria-selected', 'true');
+    await userEvent.click(await sideTab(/Activity/));
+    expect(screen.getByText('Retry?')).toBeVisible();
+  });
+
+  it('keeps the chosen panel when the same Git question reloads after Overview', async () => {
+    const { client } = setup(0, undefined, twoPhases);
+    await phasesRegion();
+    const git = {
+      items: [prItem(7, { waiting: [{ ...waitingComment(), question: 'Retry?' }] })],
+      hosts: [],
+      threads: [],
+    };
+    act(() => {
+      client.setQueryData(keys.git('s1'), git);
+    });
+    expect(await screen.findByText('Retry?')).toBeVisible();
+    await userEvent.click(await sideTab(/Phases/));
+    act(() => visibleTextarea(agentRegion()).focus());
+    let finish!: () => void;
+    installBridge({
+      'git.get': () =>
+        new Promise<typeof git>((resolve) => {
+          finish = () => resolve(git);
+        }),
+    });
+    const loading = client.resetQueries({ queryKey: keys.git('s1') });
+    await waitFor(() => expect(screen.queryByRole('tab', { name: /Repositories/ })).toBeNull());
+    finish();
+    await act(() => loading);
+    await sideTab(/Repositories/);
+    expect(await sideTab(/Phases/)).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('does not reopen Activity when Git clears a question before Overview refreshes', async () => {
+    const { client } = setup(0, undefined, twoPhases);
+    await phasesRegion();
+    act(() => {
+      client.setQueryData(keys.overview('s1'), {
+        ...withPhases(twoPhases)['overview.get'](),
+        session: session({
+          state: 'needs_you',
+          attention: REVIEW_QUESTION_NOTICE,
+          attentionKind: 'review',
+        }),
+      });
+      client.setQueryData(keys.git('s1'), {
+        items: [prItem(7, { waiting: [{ ...waitingComment(), question: 'Retry?' }] })],
+        hosts: [],
+        threads: [],
+      });
+    });
+    expect(await screen.findByText('Retry?')).toBeVisible();
+    await userEvent.click(await sideTab(/Phases/));
+    act(() => visibleTextarea(agentRegion()).focus());
+    expect(await sideTab(/Repositories/)).toBeVisible();
+    await act(() => client.invalidateQueries({ queryKey: keys.git('s1') }));
+    await waitFor(() => expect(screen.queryByRole('tab', { name: /Repositories/ })).toBeNull());
+    expect(screen.getByRole('tab', { name: /Phases/ })).toHaveAttribute('aria-selected', 'true');
+    act(() => {
+      client.setQueryData(keys.git('s1'), {
+        items: [prItem(8, { waiting: [{ ...waitingComment(), question: 'Commit?' }] })],
+        hosts: [],
+        threads: [],
+      });
+    });
+    expect(await screen.findByText('Commit?')).toBeVisible();
+  });
+
+  it('does not open Activity behind the notifications inbox or after it closes', async () => {
+    const { client } = setup(0, undefined, twoPhases);
+    await phasesRegion();
+    const inbox = render(<div data-inbox-open />);
+    act(() => {
+      client.setQueryData(keys.overview('s1'), {
+        ...withPhases(twoPhases)['overview.get'](),
+        session: session({ state: 'needs_you', attention: 'Retry?', attentionKind: 'question' }),
+      });
+    });
+    expect(await within(await sideTab(/Activity/)).findByRole('img')).toBeVisible();
+    inbox.unmount();
+    expect(await phasesRegion()).toBeVisible();
+  });
+
+  it('leaves a focused shell in place even after focus moves away', async () => {
+    const { client } = setup(1, undefined, twoPhases);
+    const [row] = await rows();
+    const input = visibleTextarea(row!);
+    input.focus();
+    act(() => {
+      client.setQueryData(keys.overview('s1'), {
+        ...withPhases(twoPhases)['overview.get'](),
+        session: session({ state: 'needs_you', attention: 'Retry?', attentionKind: 'question' }),
+      });
+    });
+    expect(within(await sideTab(/Activity/)).getByRole('img')).toBeVisible();
+    expect(input).toHaveFocus();
+    input.blur();
+    expect(await sideTab(/Shells/)).toHaveAttribute('aria-selected', 'true');
+  });
+
   const plan = artifact({ id: 7, title: 'Retry plan' });
   const sideTabNames = () =>
     within(screen.getByRole('tablist', { name: 'Side column' }))
@@ -727,7 +1056,7 @@ describe('TerminalView side column', () => {
     await userEvent.click(await sideTab(/Artifacts/));
     act(() => activity.focus());
     act(() =>
-      client.setQueryData(['overview', 's1'], withPhases(twoPhases, [plan])['overview.get']()),
+      client.setQueryData(keys.overview('s1'), withPhases(twoPhases, [plan])['overview.get']()),
     );
     await sideTab(/Phases/);
     expect(activity).toHaveFocus();
@@ -786,7 +1115,7 @@ describe('TerminalView side column', () => {
     const shells = screen.getByRole('button', { name: /Shells/ });
     expect(shells).toHaveFocus();
     act(() =>
-      client.setQueryData(['overview', 's1'], withPhases(twoPhases, [plan])['overview.get']()),
+      client.setQueryData(keys.overview('s1'), withPhases(twoPhases, [plan])['overview.get']()),
     );
     await screen.findByRole('button', { name: 'Activity' });
     expect(shells).toHaveFocus();
@@ -850,7 +1179,7 @@ describe('TerminalView side column', () => {
     const link = await screen.findByRole('link', { name: 'Retry plan' });
     act(() => link.focus());
     act(() =>
-      client.setQueryData(['overview', 's1'], withPhases(twoPhases, [plan])['overview.get']()),
+      client.setQueryData(keys.overview('s1'), withPhases(twoPhases, [plan])['overview.get']()),
     );
     expect(await sideTab(/^Phases$/)).toHaveAttribute('aria-selected', 'false');
     expect(link).toHaveFocus();
@@ -894,7 +1223,7 @@ describe('TerminalView side column', () => {
         const before = withPhases(twoPhases)['overview.get']();
         const sentNow = { ...before.activity[0]!, id: 2, sessionId, text: 'And now?' };
         act(() =>
-          client.setQueryData(['overview', 's1'], {
+          client.setQueryData(keys.overview('s1'), {
             ...before,
             activity: [sentNow, ...before.activity],
           }),
@@ -1019,7 +1348,7 @@ describe('TerminalView side column', () => {
     });
     const arrives = (client: QueryClient, request: ArtifactRequest | null) =>
       act(() =>
-        client.setQueryData(['overview', 's1'], {
+        client.setQueryData(keys.overview('s1'), {
           ...withPhases(twoPhases, [plan])['overview.get'](),
           artifactRequest: request,
         }),
@@ -1040,7 +1369,7 @@ describe('TerminalView side column', () => {
       const { client } = setupArtifacts(twoPhases, [], artifacts);
       await userEvent.click(await sideTab(/^Phases$/));
       act(() =>
-        client.setQueryData(['overview', 's1'], {
+        client.setQueryData(keys.overview('s1'), {
           ...withPhases(twoPhases, artifacts)['overview.get'](),
           artifactRequest: { ...asks(1), artifactIds: [7, 8] },
         }),

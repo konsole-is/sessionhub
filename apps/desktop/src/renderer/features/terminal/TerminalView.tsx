@@ -1,5 +1,7 @@
+import type { OpenGit } from '../git/target.ts';
 import {
   Fragment,
+  useMemo,
   useCallback,
   useContext,
   useEffect,
@@ -15,11 +17,13 @@ import { useConfig, useGit, useOverview, useTerminals } from '../../api/queries.
 import { useAction } from '../../api/useAction.ts';
 import { AgentIcon } from '../../components/AgentIcon.tsx';
 import { Button, IconButton } from '../../components/Button.tsx';
-import { dialogOpen } from '../../components/Dialog.tsx';
+import { dialogOrInboxOpen } from '../../components/Dialog.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { useFocusZone, useZones } from '../../keys/FocusZones.tsx';
+import { shellZone } from '../../keys/focus-map.ts';
 import { useParts } from '../../keys/useParts.ts';
+import { AgentRequest, useAgentRequests } from '../overview/AgentRequest.tsx';
 import { Overview } from '../overview/Overview.tsx';
 import { SharedFileContext } from '../overview/FilePage.tsx';
 import type { ArtifactFocus } from '../overview/Artifacts.tsx';
@@ -35,7 +39,7 @@ import { PaneResizer } from './PaneResizer.tsx';
 import { useNavigationDetail } from '../../navigation.ts';
 import { nextSide, shownSide, sidesOf, type Side, type SideChoice } from './side.ts';
 import { RepositoryChoices, type RepositorySelection } from './Repositories.tsx';
-import { SideColumn } from './SideColumn.tsx';
+import { SideColumn, SidePreview } from './SideColumn.tsx';
 import { TerminalPane, type TerminalHandle, type TerminalPaneProps } from './TerminalPane.tsx';
 import { equalSizes, moveHandle, useSavedSizes } from './sizes.ts';
 import { useFileLinks } from './useFileLinks.tsx';
@@ -215,16 +219,17 @@ interface Jump {
 export interface SideActions {
   /** Restores the column and shows its next tab. */
   showNext(): void;
+  switching: boolean;
+  /** Marks the current tab on the first press. Later presses move the mark. */
+  preview(backwards: boolean): void;
+  /** Clears the mark. Pass true to request the marked tab and focus its contents. */
+  endSwitch(commit: boolean): void;
 }
 
 /**
- * Terminal and Overview share one column to their right. It shows one side at a time,
- * the phases of the session, with the project plan for a session in a project, its artifacts,
- * its activity, worktrees or its shells, stacked in rows. The parent keeps the placement of the shells
- * and the side that the owner chose, so they stay when the session view closes. onPlacement
- * and onSide get each new one. A shell that opens shows the shells. A request of the agent to
- * look at artifacts opens the first requested item’s tab once. The side stays while the focus is in the column or
- * a dialog is open over it, and each tab with requested items shows a dot.
+ * Terminal and Overview share one column to their right. The parent keeps the placement
+ * of the shells and the side that the owner chose, so they stay when the session view
+ * closes. onPlacement and onSide get each new one. A new prompt can select Activity in Terminal.
  */
 export function TerminalView({
   session,
@@ -236,7 +241,7 @@ export function TerminalView({
   onSide,
   sideActions,
   onOpenThreads,
-  onOpenGitItem,
+  onOpenGit,
   onOpenFile,
   visible = true,
   minimized = false,
@@ -258,8 +263,8 @@ export function TerminalView({
   sideActions?: Ref<SideActions>;
   /** Opens the Changes tab at the review threads of a pull request. */
   onOpenThreads: (prUrl: string) => void;
-  /** Opens a pull request or an issue that a phase links to, by its URL. */
-  onOpenGitItem?: (url: string) => void;
+  /** Opens Git, optionally at an item or a specific entry. */
+  onOpenGit?: OpenGit;
   /**
    * Opens a file in the Changes tab: one that a phase links to, or a changed file that a
    * path in a terminal names, at its line.
@@ -315,7 +320,28 @@ export function TerminalView({
   const titles = new Map(shells.map((shell) => [shell.id, shell.title]));
 
   const overview = useOverview(session.id);
-  const gitItems = useGit(session.id).data?.items;
+  const git = useGit(session.id);
+  const gitItems = git.data?.items;
+  const current = overview.data?.session;
+  const seen = choice?.prompts;
+  const requests = useAgentRequests(overview.data, gitItems, seen);
+  const prompts = useMemo(() => {
+    if (!current) return seen;
+    const times = new Map<string, number>();
+    const kind = current.attentionKind;
+    for (const { id, at, review } of requests) {
+      if (kind == null || kind === 'question' || review || id === 'review') times.set(id, at);
+      else if (kind === 'permission') times.set('permission', seen?.get('permission') ?? at);
+    }
+    if (seen && (!gitItems || times.has('review'))) {
+      for (const [id, at] of seen) {
+        if (!id.startsWith('review:')) continue;
+        times.delete('review');
+        times.set(id, at);
+      }
+    }
+    return times;
+  }, [requests, current, gitItems, seen]);
   const phases = overview.data?.status?.phases ?? [];
   // A failed read of the overview counts as no phases, so the shells show as before.
   const phasesKnown = overview.isSuccess || overview.isError;
@@ -341,7 +367,15 @@ export function TerminalView({
   const asked = overview.data?.artifactRequest?.id;
   // Until the overview loads, the request that was open before the view closed stays known.
   const opened = asked ?? choice?.request ?? null;
-  const choose = useCallback((side: Side) => onSide({ side, request: opened }), [onSide, opened]);
+  const choose = useCallback(
+    (side: Side) =>
+      onSide({
+        side,
+        request: opened,
+        ...(prompts?.size ? { prompts } : {}),
+      }),
+    [onSide, opened, prompts],
+  );
   const [artifactFocus, setArtifactFocus] = useState<ArtifactFocus | null>(null);
   const [artifactId, setArtifactId] = useState<number | null>(null);
   const repositories = useState<RepositorySelection>({ filter: 'all', expanded: [] });
@@ -391,10 +425,23 @@ export function TerminalView({
     choose(destination);
     setArtifactFocus({ id, nonce: Date.now() });
   };
+  const [marked, setMarked] = useState<Side | null>(null);
+  const pendingFocus = useRef<Side | null>(null);
+  if (marked && !visible) setMarked(null);
+  else if (marked && !sides.includes(marked)) setMarked(sideShown);
   useImperativeHandle(sideActions, () => ({
     showNext: () => {
       onMinimized?.(false);
       if (sideShown) switchSide(nextSide(sideShown, sides));
+    },
+    switching: marked !== null,
+    preview: (backwards) => setMarked(marked ? nextSide(marked, sides, backwards) : sideShown),
+    endSwitch: (commit) => {
+      setMarked(null);
+      if (!commit || !marked) return;
+      pendingFocus.current = marked;
+      onMinimized?.(false);
+      switchSide(marked);
     },
   }));
   // Counted from the first list, so the shells that are open when the view opens do not count.
@@ -409,14 +456,49 @@ export function TerminalView({
   const layout = useRef<HTMLDivElement>(null);
   const zones = useZones();
   useEffect(() => {
-    if (!sideShown || asked === undefined || asked === choice?.request) return;
+    const target = pendingFocus.current;
+    pendingFocus.current = null;
+    if (!zones || !target || target !== sideShown || minimized || !visible) return;
+    if (target !== 'shells') return void zones.focusZone({ kind: 'sideBody' });
+    const active = zones.zoneOf(document.activeElement);
+    const row =
+      active?.kind === 'shell' || active?.kind === 'shellBar' ? active.row : zones.lastShellRow();
+    const shell = shellZone(zones.shellRowCount(), row);
+    if (shell) zones.focusZone(shell);
+  }, [zones, marked, sideShown, minimized, visible]);
+  useEffect(() => {
+    if (!sideShown) return;
+    const artifact = asked !== undefined && asked !== choice?.request;
+    const previous = choice?.prompts;
+    const added =
+      prompts &&
+      [...prompts.keys()].some((id) => {
+        if (previous?.has(id))
+          return !id.startsWith('review:') && previous.get(id) !== prompts.get(id);
+        return !id.startsWith('review:') || !previous?.has('review');
+      });
+    const removed = prompts && previous && [...previous.keys()].some((id) => !prompts.has(id));
+    if (!artifact && !added && !removed) return;
     const inColumn = layout.current
       ?.querySelector('[data-session-side]')
       ?.contains(document.activeElement);
-    choose(
-      reading || minimized || inColumn || (visible && dialogOpen()) ? sideShown : requestedSide,
-    );
-  }, [sideShown, asked, choice?.request, choose, minimized, visible, reading, requestedSide]);
+    const busy = reading || minimized || marked || inColumn || (visible && dialogOrInboxOpen());
+    if (!busy && artifact) choose(requestedSide);
+    else if (!busy && added && visible && !overviewPanel) choose('activity');
+    else choose(sideShown);
+  }, [
+    sideShown,
+    asked,
+    choice,
+    choose,
+    minimized,
+    visible,
+    reading,
+    marked,
+    requestedSide,
+    prompts,
+    overviewPanel,
+  ]);
 
   // A shell that closes with the focus in it leaves the focus on no control: it goes to the
   // next tab of its row, else to the row above, else to the agent terminal.
@@ -606,11 +688,12 @@ export function TerminalView({
       {overviewPanel && (
         <div className={styles.column} style={mainWidth}>
           <Overview
+            requests={requests}
             sessionId={session.id}
             onResult={overviewPanel.onResult}
             onShowSession={overviewPanel.onShowSession}
             onShowArtifact={showArtifact}
-            {...(onOpenGitItem ? { onOpenGitItem } : {})}
+            {...(onOpenGit ? { onOpenGit } : {})}
             {...(onOpenFile ? { onOpenFile } : {})}
           />
         </div>
@@ -628,8 +711,24 @@ export function TerminalView({
               onReset={() => setWidths(equalSizes(2))}
             />
           )}
+          {marked && <SidePreview side={marked} />}
           <SideColumn
             key="panel"
+            hasQuestions={requests.length > 0}
+            agentRequest={
+              !overviewPanel &&
+              overview.data &&
+              (requests.length > 0 || overview.data.artifactRequest) ? (
+                <AgentRequest
+                  overview={overview.data}
+                  requests={requests}
+                  gitItems={gitItems}
+                  onOpenGit={onOpenGit}
+                  onOpenFile={onOpenFile}
+                />
+              ) : null
+            }
+            marked={marked}
             minimized={minimized}
             artifactFocus={artifactFocus}
             onArtifactFocused={() => setArtifactFocus(null)}
@@ -641,7 +740,7 @@ export function TerminalView({
             links={phaseLinkContext(overview.data?.artifacts ?? [], gitItems ?? [], {
               cwd: session.cwd,
               asked: overview.data?.artifactRequest,
-              onOpenGitItem,
+              onOpenGitItem: onOpenGit && ((url) => onOpenGit({ url })),
               onOpenFile,
               onShowArtifact: showArtifact,
             })}

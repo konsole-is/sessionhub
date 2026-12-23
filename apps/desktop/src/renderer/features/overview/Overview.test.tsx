@@ -4,13 +4,14 @@ import type { SideChoice } from '../terminal/side.ts';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Overview as OverviewData } from '@sessionhub/protocol';
+import { REVIEW_QUESTION_NOTICE, type Overview as OverviewData } from '@sessionhub/protocol';
+import { issueItem, prItem, waitingComment } from '../../test/git.ts';
 import { keys } from '../../api/queries.ts';
 import { claimMove } from '../../keys/FocusZones.tsx';
 import { installBridge } from '../../test/bridge.ts';
 import { pendingChange, projectView, session, touch } from '../../test/fixtures.ts';
 import { renderWithQueries } from '../../test/render.tsx';
-import { backupBriefing } from '../../stories/fixtures.ts';
+import { artifact, backupBriefing } from '../../stories/fixtures.ts';
 import { Overview } from './Overview.tsx';
 
 const overview = (patch: Partial<OverviewData> = {}): OverviewData => ({
@@ -43,6 +44,253 @@ const show = (initial: SideChoice | null = null) =>
   renderWithQueries(<Workspace initial={initial} />);
 
 describe('Overview', () => {
+  it('opens the exact Git entry and keeps older questions in this session available', async () => {
+    const open = vi.fn();
+    const entry = { kind: 'thread' as const, id: 'reply', threadId: 'scan' };
+    const waiting = { ...entry, author: null, at: 5, askedAt: 30, question: 'Retry the scan?' };
+    installBridge({
+      'overview.get': () =>
+        overview({
+          session: session({ state: 'needs_you', attention: 'Check Git', attentionKind: 'review' }),
+        }),
+      'git.get': () => ({
+        items: [
+          prItem(7, { waiting: [{ ...waiting, at: 10, askedAt: 20, question: 'Keep logs?' }] }),
+          prItem(8, { waiting: [waiting] }),
+          prItem(9, {
+            ownerSessionId: 'child',
+            waiting: [{ ...waiting, question: 'Child only?' }],
+          }),
+        ],
+        hosts: [],
+        threads: [],
+      }),
+    });
+    const user = userEvent.setup();
+    renderWithQueries(<Overview sessionId="s1" onShowSession={vi.fn()} onOpenGit={open} />);
+    expect(await screen.findByText('Retry the scan?')).toBeVisible();
+    expect(screen.queryByText('Check Git')).toBeNull();
+    expect(screen.queryByText('Keep logs?')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Open review thread' }));
+    expect(open).toHaveBeenCalledWith({ key: prItem(8).key, entry });
+    await user.click(screen.getByRole('button', { name: /1 more/ }));
+    expect(screen.getByText('Keep logs?')).toBeVisible();
+    expect(screen.queryByText('Child only?')).toBeNull();
+  });
+
+  it('shows a newer review question before a standalone question and keeps both actionable', async () => {
+    const item = prItem(7, { waiting: [{ ...waitingComment(), question: 'Retry?', askedAt: 20 }] });
+    installBridge({
+      'overview.get': () =>
+        overview({
+          session: session({
+            state: 'needs_you',
+            attention: 'Continue?',
+            attentionKind: 'question',
+            attentionOptions: ['Yes', 'No'],
+            updatedAt: 25,
+          }),
+          activity: [
+            { id: 2, sessionId: 's2', at: 24, text: 'Continue?', tone: 'attention', kind: 'event' },
+            { id: 1, sessionId: 's1', at: 10, text: 'Continue?', tone: 'attention', kind: 'event' },
+          ],
+        }),
+      'git.get': () => ({ items: [item], hosts: [], threads: [] }),
+    });
+    const { client } = renderWithQueries(
+      <Overview sessionId="s1" onShowSession={vi.fn()} onOpenGit={vi.fn()} />,
+    );
+    expect(await screen.findByRole('button', { name: 'Open comment' })).toBeVisible();
+    act(() => {
+      client.setQueryData<OverviewData>(
+        keys.overview('s1'),
+        (data) =>
+          data && {
+            ...data,
+            status: { summary: 'Renamed', phases: [], diagram: null, at: 30 },
+            session: { ...data.session, title: 'Renamed', updatedAt: 30 },
+          },
+      );
+    });
+    await screen.findByText('Renamed');
+    expect(screen.queryByRole('button', { name: 'Yes' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: /1 more/ }));
+    expect(screen.getByRole('button', { name: 'Yes' })).toBeVisible();
+  });
+
+  it('keeps focus on a waiting question when a newer one arrives', async () => {
+    const first = prItem(7, { waiting: [{ ...waitingComment(), question: 'Retry?', askedAt: 1 }] });
+    const second = prItem(8, { waiting: [{ ...waitingComment(), question: 'Wait?', askedAt: 2 }] });
+    installBridge({
+      'overview.get': () => overview(),
+      'git.get': () => ({ items: [first], hosts: [], threads: [] }),
+    });
+    const { client } = renderWithQueries(
+      <Overview sessionId="s1" onShowSession={vi.fn()} onOpenGit={vi.fn()} />,
+    );
+    const button = await screen.findByRole('button', { name: 'Open comment' });
+    act(() => button.focus());
+    act(() => {
+      client.setQueryData(keys.git('s1'), { items: [first, second], hosts: [], threads: [] });
+    });
+    expect(await screen.findByText('Wait?')).toBeVisible();
+    expect(button).toHaveFocus();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Show less' }));
+    expect(screen.queryByText('Retry?')).toBeNull();
+  });
+
+  it.each([REVIEW_QUESTION_NOTICE, '1 thing waits for you in the Git tab'])(
+    'keeps focus on the Git action when a question replaces "%s"',
+    async (attention) => {
+      installBridge({
+        'overview.get': () =>
+          overview({
+            session: session({
+              state: 'needs_you',
+              attentionKind: 'review',
+              attention,
+            }),
+          }),
+        'git.get': () => new Promise(() => {}),
+      });
+      const { client } = renderWithQueries(
+        <Overview sessionId="s1" onShowSession={vi.fn()} onOpenGit={vi.fn()} />,
+      );
+      const link = await screen.findByRole('button', { name: 'Open Git' });
+      act(() => link.focus());
+      act(() => {
+        client.setQueryData(keys.git('s1'), {
+          items: [prItem(7, { waiting: [{ ...waitingComment(), question: 'Retry?' }] })],
+          hosts: [],
+          threads: [],
+        });
+      });
+      expect(await screen.findByRole('button', { name: 'Open comment' })).toHaveFocus();
+    },
+  );
+
+  it('shows an artifact note even if it matches a collapsed question', async () => {
+    installBridge({
+      'overview.get': () =>
+        overview({
+          session: session({
+            state: 'needs_you',
+            attentionKind: 'question',
+            attention: 'Check the plan?',
+            updatedAt: 1,
+          }),
+          artifacts: [artifact({ id: 2, title: 'Plan' })],
+          artifactRequest: {
+            id: 1,
+            sessionId: 's1',
+            artifactIds: [2],
+            at: 1,
+            note: 'Check the plan?',
+          },
+        }),
+      'git.get': () => ({
+        items: [prItem(7, { waiting: [{ ...waitingComment(), question: 'Retry?', askedAt: 2 }] })],
+        hosts: [],
+        threads: [],
+      }),
+    });
+    renderWithQueries(<Overview sessionId="s1" onShowSession={vi.fn()} onOpenGit={vi.fn()} />);
+    const more = await screen.findByRole('button', { name: /1 more/ });
+    expect(screen.getByText('Check the plan?')).toBeVisible();
+    await userEvent.click(more);
+    expect(screen.getByText('Check the plan?')).toBeVisible();
+  });
+
+  it.each(['question', null] as const)(
+    'opens a link in a question with attention kind %s',
+    async (attentionKind) => {
+      const { openUrl } = installBridge({
+        'overview.get': () =>
+          overview({
+            session: session({
+              state: 'needs_you',
+              attentionKind,
+              attention: 'Does [the preview](https://example.com/preview) look right?',
+            }),
+          }),
+      });
+      show();
+      await userEvent.setup().click(await screen.findByRole('link', { name: 'the preview' }));
+      expect(openUrl).toHaveBeenCalledWith('https://example.com/preview');
+    },
+  );
+
+  it('opens tracked reviews in Git and untracked preview URLs in the browser', async () => {
+    const item = prItem(10);
+    const url = 'https://github.com/acme/widgets/issues/8#issuecomment-123';
+    const open = vi.fn();
+    const { openUrl } = installBridge({
+      'git.get': () => ({ items: [item, issueItem(8, { url })], hosts: [], threads: [] }),
+      'overview.get': () =>
+        overview({
+          artifacts: [
+            artifact({
+              id: 1,
+              title: 'Review',
+              kind: 'pr',
+              url: 'https://github.com/Acme/Widgets/pull/10/',
+            }),
+            artifact({ id: 2, title: 'Preview', url: 'https://example.com/preview' }),
+            artifact({
+              id: 3,
+              title: 'Related issue',
+              kind: 'issue',
+              url: 'https://github.com/acme/widgets/issues/8',
+            }),
+            artifact({ id: 5, title: 'Specific comment', kind: 'issue', url }),
+          ],
+          artifactRequest: {
+            id: 2,
+            sessionId: 's1',
+            artifactIds: [1, 2, 3, 4, 5],
+            at: 1,
+            note: 'Check the result.',
+          },
+        }),
+    });
+    const user = userEvent.setup();
+    renderWithQueries(<Overview sessionId="s1" onShowSession={vi.fn()} onOpenGit={open} />);
+    const request = within(await screen.findByRole('region', { name: 'Needs you' }));
+    expect(request.getByText('This item is no longer available.')).toBeVisible();
+    await user.click(request.getByRole('button', { name: 'Review' }));
+    expect(open).toHaveBeenCalledWith({ url: item.url });
+    await user.click(request.getByRole('button', { name: 'Preview' }));
+    expect(openUrl).toHaveBeenCalledWith('https://example.com/preview');
+    await user.click(request.getByRole('button', { name: 'Related issue' }));
+    expect(openUrl).toHaveBeenCalledWith('https://github.com/acme/widgets/issues/8');
+    await user.click(request.getByRole('button', { name: 'Specific comment' }));
+    expect(openUrl).toHaveBeenCalledWith(url);
+  });
+
+  it('offers the Git tab when a review no longer has a matching entry', async () => {
+    const open = vi.fn();
+    installBridge({
+      'overview.get': () =>
+        overview({
+          session: session({
+            state: 'needs_you',
+            attention: REVIEW_QUESTION_NOTICE,
+            attentionKind: 'review',
+          }),
+        }),
+      'git.get': () => ({
+        items: [prItem(8, { waiting: [waitingComment()] })],
+        hosts: [],
+        threads: [],
+      }),
+    });
+    renderWithQueries(<Overview sessionId="s1" onShowSession={vi.fn()} onOpenGit={open} />);
+    expect(screen.queryByRole('button', { name: 'Open comment' })).toBeNull();
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Open Git' }));
+    expect(open).toHaveBeenCalledWith({});
+    expect(screen.getByText('The review question isn’t listed here.')).toBeVisible();
+  });
+
   it('shows why an answer to a permission prompt failed', async () => {
     installBridge({
       'overview.get': () =>
@@ -94,11 +342,32 @@ describe('Overview', () => {
         }),
       'sessions.choose': () => false,
     });
-    show();
+    const { client } = show();
     await userEvent.setup().click(await screen.findByRole('button', { name: 'Approve' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'The question is gone, or the agent is not running. Answer in the terminal.',
     );
+    act(() => {
+      client.setQueryData<OverviewData>(
+        keys.overview('s1'),
+        (data) =>
+          data && {
+            ...data,
+            activity: [
+              {
+                id: 5,
+                sessionId: 's1',
+                text: 'Merge it?',
+                at: 5,
+                tone: 'attention',
+                kind: 'event',
+              },
+            ],
+          },
+      );
+    });
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeVisible();
   });
 
   it('shows no buttons for a question without answer options', async () => {
