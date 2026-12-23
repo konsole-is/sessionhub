@@ -359,8 +359,7 @@ export function App() {
   const finishStart = useCallback(
     (sessionId: string) => {
       if (zones.zoneOf(document.activeElement)?.kind === 'sessions') setKeepSidebarFor(sessionId);
-      else if (pageSession?.id === sessionId && tab === 'terminal' && !dialogOrInboxOpen())
-        pendingZone.current = agentZone;
+      else if (pageSession?.id === sessionId && tab === 'terminal') pendingZone.current = agentZone;
       setSelectedId(sessionId);
     },
     [zones, pageSession?.id, tab],
@@ -369,9 +368,14 @@ export function App() {
   useEffect(() => {
     const zone = pendingZone.current;
     if (!zone) return;
+    pendingZone.current = null;
+    if (zone.kind === 'agent' && dialogOrInboxOpen()) {
+      return afterDialogs(() => {
+        if (document.activeElement === document.body) zones.focusZone(zone);
+      });
+    }
     if (zone.kind === 'panel') focusMainScrollerWhenReady(zones.elementOf(zone));
     else zones.focusZone(zone);
-    pendingZone.current = null;
   }, [tab, zones, shownId]);
   // Whether the focus went to the zone, or will once the Terminal tab shows.
   const goToZone = useCallback(

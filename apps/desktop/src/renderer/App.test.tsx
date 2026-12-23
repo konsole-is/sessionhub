@@ -4688,6 +4688,21 @@ describe('App: starting a session', () => {
     await waitFor(() => expect(original).toHaveFocus(), { timeout: 2000 });
   });
 
+  it('returns focus to the reopened review after a second launcher closes', async () => {
+    const pending = Promise.withResolvers<Session>();
+    const request = setupReview(() => pending.promise, true, [reviewed]);
+    const original = await agentTextarea();
+    const { user } = await chooseReview(request);
+    fireEvent.keyDown(window, { key: ' ', code: 'Space', ctrlKey: true });
+    const launcher = await screen.findByRole('dialog', { name: 'Open a repo' });
+    await act(async () => pending.resolve(reviewed));
+    await screen.findByText('Session ready');
+    await screen.findByRole('tab', { name: 'Terminal', selected: true }, { timeout: 2000 });
+    expect(launcher).toContainElement(document.activeElement as HTMLElement);
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(original).toHaveFocus());
+  });
+
   it('restores terminal focus after closing a failed review start', async () => {
     const pending = Promise.withResolvers<Session>();
     const request = setupReview(() => pending.promise);
