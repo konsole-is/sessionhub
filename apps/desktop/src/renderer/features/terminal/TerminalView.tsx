@@ -371,7 +371,7 @@ export function TerminalView({
     sideShown === 'artifacts' &&
     current?.attentionKind === 'question' &&
     requests.length === 1 &&
-    artifactRequest?.currentTurn &&
+    artifactRequest?.canPairWithQuestion &&
     artifacts.some(({ id }) => artifactRequest.artifactIds.includes(id));
   // Until the overview loads, the request that was open before the view closed stays known.
   const opened = asked ?? choice?.request ?? null;

@@ -1345,7 +1345,7 @@ describe('TerminalView side column', () => {
       artifactIds: [7],
       note: 'Read option 2.',
       at: 1000,
-      currentTurn: true,
+      canPairWithQuestion: true,
     });
     const arrives = (client: QueryClient, request: ArtifactRequest | null, current = session()) =>
       act(() =>
@@ -1424,19 +1424,19 @@ describe('TerminalView side column', () => {
     it.each([
       {
         kind: 'permission',
-        currentTurn: true,
+        canPairWithQuestion: true,
         attention: 'Allow running tests?',
         when: 'during review',
       },
       {
         kind: 'question',
-        currentTurn: false,
+        canPairWithQuestion: false,
         attention: 'Retry the failed check?',
         when: 'in a later turn',
       },
     ] as const)(
       'opens Activity for a $kind prompt $when',
-      async ({ kind, currentTurn, attention }) => {
+      async ({ kind, canPairWithQuestion, attention }) => {
         const { client } = setupArtifacts(twoPhases);
         await phasesRegion();
         const request = asks(1);
@@ -1444,7 +1444,7 @@ describe('TerminalView side column', () => {
         await screen.findByText('Read option 2.');
         arrives(
           client,
-          { ...request, currentTurn },
+          { ...request, canPairWithQuestion },
           session({ state: 'needs_you', attentionKind: kind, attention, updatedAt: 1200 }),
         );
         expect(await screen.findByText(attention)).toBeVisible();

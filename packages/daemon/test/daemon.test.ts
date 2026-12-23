@@ -817,6 +817,27 @@ describe('daemon over its socket', () => {
       return { asked, noteCall: inner.turns.noteCall.bind(inner.turns) };
     };
 
+    it.each(['PostToolUse', 'Stop'] as const)(
+      'separates the next question from an unread review when %s delivers CI results',
+      async (event) => {
+        const { session } = await startSession();
+        const sessionId = session.id;
+        const env = { sessionEnv: sessionId };
+        const url = 'https://example.com/preview';
+        daemon.store.addArtifact(sessionId, { kind: 'other', title: 'Preview', url });
+        await client.request('mcp.call', {
+          caller: { ...env, parentPid: 0 },
+          tool: 'show_artifacts',
+          args: { artifacts: [url] },
+        });
+        ciNotes('CI failed.');
+        const answer = await client.request('hooks.event', hookEvent(event, {}, env));
+        expect(answer?.stdout).toContain('CI failed.');
+        const { artifactRequest } = await client.request('overview.get', { sessionId });
+        expect(artifactRequest?.canPairWithQuestion).toBe(false);
+      },
+    );
+
     it('adds a ready CI result to the answer after a tool', async () => {
       const session = await client.request('sessions.create', { cwd: repo });
       const env = { sessionEnv: session.id };
@@ -1583,12 +1604,12 @@ describe('daemon over its socket', () => {
       await call('add_artifact', { kind: 'other', title: 'Page', url });
       await call('show_artifacts', { artifacts: [url] });
       const review = await ask('Approve the preview?');
-      expect(review.artifactRequest?.currentTurn).toBe(true);
+      expect(review.artifactRequest?.canPairWithQuestion).toBe(true);
       await prompt(next);
       const later = await ask('Retry the failed check?');
       expect(later.artifactRequest).toMatchObject({
         id: review.artifactRequest!.id,
-        currentTurn: false,
+        canPairWithQuestion: false,
       });
     },
   );
