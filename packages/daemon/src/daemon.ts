@@ -597,7 +597,7 @@ export class Daemon {
                 : null,
             )
           : null;
-      if (note) this.mcp.clearArtifactFollowUp(session.id);
+      if (note) this.mcp.interruptArtifactFollowUp(session.id);
       // An edit that the agent makes before the first snapshot would not warn.
       await Promise.race([
         this.checkoutWatch.see(session),
@@ -654,7 +654,7 @@ export class Daemon {
         'stop',
         endedWithWait(this.store.getSession(session.id)),
       );
-      if (ci || warning) this.mcp.clearArtifactFollowUp(session.id);
+      if (ci || warning) this.mcp.interruptArtifactFollowUp(session.id);
       if (!reminder && !warning && !ci) {
         this.projects.discussionEnded(session.id);
         this.checkoutWatch.turnEnded(session.id);
@@ -1055,7 +1055,7 @@ export class Daemon {
     if (!session) return { text };
     this.turns.noteCall(session.id, tool, args);
     const warning = await this.checkoutWatch.check(session, this.reminderTimeoutMs);
-    if (warning) this.mcp.clearArtifactFollowUp(session.id);
+    if (warning) this.mcp.interruptArtifactFollowUp(session.id);
     return { text: warning ? `${text}\n\n${warning}` : text };
   }
 

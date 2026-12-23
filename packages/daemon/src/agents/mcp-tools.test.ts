@@ -2625,6 +2625,19 @@ describe('project tools', () => {
     ]);
   });
 
+  it('separates a review from a plan change that needs approval', async () => {
+    const { tools, store, stepId } = projectSetup();
+    const url = 'https://example.com/preview';
+    store.addArtifact('a', { kind: 'other', title: 'Preview', url });
+    await tools.call(as('a'), 'show_artifacts', { artifacts: [url] });
+    expect(tools.canPairWithQuestion('a')).toBe(true);
+    await tools.call(as('a'), 'propose_plan_change', {
+      changes: [{ kind: 'remove', step_id: stepId }],
+      reason: 'Scope cut',
+    });
+    expect(tools.canPairWithQuestion('a')).toBe(false);
+  });
+
   it("answers a change that touches another session's step with the stop text", async () => {
     const { tools, projects, projectId, stepId } = projectSetup();
     const answer = await tools.call(as('a'), 'propose_plan_change', {

@@ -163,7 +163,8 @@ export class McpTools {
   private readonly storeProposals: McpToolsOptions['storeProposals'];
   /** The number of the last end_turn call of each session, to drop a call that a later one replaced. */
   private readonly endTurns = new Map<string, number>();
-  private readonly pendingArtifactFollowUps = new Set<string>();
+  /** Null until the first question. If CI blocks Stop, the agent can repeat that question and its options. */
+  private readonly pendingArtifactFollowUps = new Map<string, string | null>();
 
   constructor(options: McpToolsOptions) {
     this.store = options.store;
@@ -236,10 +237,17 @@ export class McpTools {
       this.store.updateSession(session.id, { done: null });
       this.notifier.changed('sessions');
     }
-    if (args.waiting_for === 'answer')
+    if (args.waiting_for === 'answer') {
+      const previous = this.pendingArtifactFollowUps.get(session.id);
+      if (previous !== undefined) {
+        const key = JSON.stringify([question, options]);
+        if (previous === null) this.pendingArtifactFollowUps.set(session.id, key);
+        else if (previous !== key) this.clearArtifactFollowUp(session.id);
+      }
       return `When the turn ends, the session waits for the owner: ${question}${
         options.length > 0 ? ` The owner can answer with a button: ${options.join(' / ')}.` : ''
       }`;
+    }
     if (args.waiting_for === 'external')
       return `When the turn ends, the session waits on ${waitingOn} for one hour. To keep the wait, end a later turn with "external" again before the hour ends.`;
     return 'When the turn ends, the session is idle.';
@@ -258,13 +266,18 @@ export class McpTools {
     this.pendingArtifactFollowUps.delete(sessionId);
   }
 
+  interruptArtifactFollowUp(sessionId: string): void {
+    if (this.pendingArtifactFollowUps.get(sessionId) === null)
+      this.clearArtifactFollowUp(sessionId);
+  }
+
   canPairWithQuestion(sessionId: string): boolean {
     return this.pendingArtifactFollowUps.has(sessionId);
   }
 
   private takeProjectNote(sessionId: string): string | null {
     const note = this.projects.takeNote(sessionId, Date.now());
-    if (note) this.clearArtifactFollowUp(sessionId);
+    if (note) this.interruptArtifactFollowUp(sessionId);
     return note;
   }
 
@@ -751,7 +764,10 @@ export class McpTools {
       reason: args.reason,
       sessionId: session.id,
     });
-    if (!result.applied) return stopText(result.pending);
+    if (!result.applied) {
+      this.clearArtifactFollowUp(session.id);
+      return stopText(result.pending);
+    }
     return ['The plan changed.', ...result.skipped].join('\n');
   }
 
@@ -905,7 +921,7 @@ export class McpTools {
       );
     const ids = new Set(args.artifacts.map((name) => find(name)!.id));
     this.store.setArtifactRequest(session.id, [...ids], args.note ?? null);
-    this.pendingArtifactFollowUps.add(session.id);
+    this.pendingArtifactFollowUps.set(session.id, null);
     this.notifier.changed('overview', session.id);
     return 'The artifacts stay marked until the owner marks the request as read or you replace it.';
   }

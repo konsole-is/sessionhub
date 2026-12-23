@@ -838,6 +838,37 @@ describe('daemon over its socket', () => {
       },
     );
 
+    it.each([
+      ['Review the preview?', ['Yes', 'No'], true],
+      ['Retry the checks?', ['Yes', 'No'], false],
+      ['Review the preview?', ['Retry', 'Skip'], false],
+    ] as const)(
+      'pairs only a repeated review question after CI blocks Stop (%s, %j)',
+      async (question, options, paired) => {
+        const { session } = await startSession();
+        const sessionId = session.id;
+        const env = { sessionEnv: sessionId };
+        const call = (tool: string, args: object) =>
+          client.request('mcp.call', { caller: { ...env, parentPid: 0 }, tool, args });
+        const url = 'https://example.com/preview';
+        daemon.store.addArtifact(sessionId, { kind: 'other', title: 'Preview', url });
+        await call('show_artifacts', { artifacts: [url] });
+        await call('end_turn', {
+          waiting_for: 'answer',
+          question: 'Review the preview?',
+          options: ['Yes', 'No'],
+        });
+        ciNotes('CI failed.');
+        const blocked = await client.request('hooks.event', hookEvent('Stop', {}, env));
+        expect(JSON.parse(blocked!.stdout)).toMatchObject({ decision: 'block' });
+        ciNotes(null);
+        await call('end_turn', { waiting_for: 'answer', question, options });
+        await client.request('hooks.event', hookEvent('Stop', { stop_hook_active: true }, env));
+        const { artifactRequest } = await client.request('overview.get', { sessionId });
+        expect(artifactRequest?.canPairWithQuestion).toBe(paired);
+      },
+    );
+
     it('adds a ready CI result to the answer after a tool', async () => {
       const session = await client.request('sessions.create', { cwd: repo });
       const env = { sessionEnv: session.id };
