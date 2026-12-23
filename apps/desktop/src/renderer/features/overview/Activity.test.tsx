@@ -330,4 +330,27 @@ describe('Activity', () => {
     expect(await screen.findByRole('button', { name: /New prompt/ })).toBeEnabled();
     expect(screen.getByRole('button', { name: /Fix the restore/ })).toBeEnabled();
   });
+
+  it('drops expired messages from expanded pages without trimming child messages or events', async () => {
+    const message = (id: number) => entry({ id, text: 'Message ' + id, kind: 'message' });
+    let head = [message(4), entries[0]!];
+    installBridge({
+      'activity.list': ({ before }) =>
+        before
+          ? { entries: [entries[1]!, message(1)], hasOlder: false }
+          : { entries: head, hasOlder: true, retention: { message: 2, event: 1 } },
+    });
+    const { client } = renderWithQueries(<Activity sessionId="s1" activity={[]} paged />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Show older' }));
+    await screen.findByText('Message 1');
+    head = [message(5), message(4)];
+    await act(() => client.invalidateQueries({ queryKey: keys.overview('s1') }));
+    await screen.findByText('Message 5');
+    expect(texts()).toEqual([
+      'Message 5',
+      'Message 4',
+      'Added Retry plan',
+      'You asked: Write the API',
+    ]);
+  });
 });

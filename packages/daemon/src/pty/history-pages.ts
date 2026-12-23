@@ -31,7 +31,8 @@ function rawBuffer(normal: xterm.IBuffer) {
 export const SCREEN_SCROLLBACK = 4096;
 const PAGE_ROWS = 128;
 const RECENT_ROWS = 64;
-const RECENT_CELLS = 256 * PAGE_ROWS;
+const RECENT_LINES = 256;
+const RECENT_CELLS = 256 * RECENT_LINES;
 
 /** One immutable chain per process. Reading a page never consumes another pane's cursor. */
 export class HistoryPages {
@@ -132,16 +133,16 @@ export class HistoryPages {
       }
       this.recentRows = normal.baseY;
       if (normal.baseY < this.nextArchive) return;
-      const recent = Math.max(RECENT_ROWS, PAGE_ROWS - term.rows);
+      const recent = Math.max(RECENT_ROWS, RECENT_LINES - term.rows);
       while (normal.baseY >= PAGE_ROWS + recent) {
         let rows = PAGE_ROWS;
         while (rows > PAGE_ROWS / 2 && normal.getLine(rows)?.isWrapped) rows--;
         if (normal.getLine(rows)?.isWrapped) rows = PAGE_ROWS;
-        // A wider pane can unwrap many rows into one. Keep a page of logical
+        // A wider pane can unwrap many rows into one. Keep recent logical
         // lines when possible, with a cell limit for very long lines.
         const cap = Math.min(SCREEN_SCROLLBACK - 1, rows + Math.ceil(RECENT_CELLS / term.cols));
         if (normal.baseY < cap) {
-          let missing = PAGE_ROWS;
+          let missing = RECENT_LINES;
           for (let y = rows; y < normal.length && missing; y++) {
             if (!lines.get(y).isWrapped) missing--;
           }

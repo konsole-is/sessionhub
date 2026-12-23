@@ -322,6 +322,7 @@ describe('Store', () => {
 
     const first = store.activityPage('a', ['child'], 'all');
     expect(first.entries).toHaveLength(50);
+    expect(first.retention).toEqual(ACTIVITY_KEPT);
     expect(first.entries[0]!.text).toBe('child message');
     expect(first.entries.at(-1)!.text).toBe('message 2');
     expect(first.hasOlder).toBe(true);

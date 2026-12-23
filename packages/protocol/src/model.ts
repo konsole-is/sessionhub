@@ -338,6 +338,8 @@ export type ActivityFilter = 'all' | 'mine';
 export interface ActivityPage {
   entries: Activity[];
   hasOlder: boolean;
+  /** Maximum entries per session and kind, supplied with the first page. */
+  retention?: Record<ActivityKind, number>;
   /** Highest insertion ID below the first page, to detect late messages. */
   olderMaxId?: number;
 }

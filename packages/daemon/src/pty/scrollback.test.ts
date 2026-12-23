@@ -54,22 +54,28 @@ describe('Scrollback', () => {
     expect((await history.latest()).buffer).toContain('prompt');
   });
 
-  it('keeps the prompt on the bottom row when a short pane grows to 90 rows', async () => {
-    const history = new Scrollback();
-    history.resize(120, 10);
-    history.append('line\r\n'.repeat(329) + 'prompt');
-    const initial = await history.latest();
-    expect(initial.older).toBeDefined();
-    history.resize(120, 90);
-    const { buffer } = await history.latest();
-    const term = new xterm.Terminal({ cols: 120, rows: 90, allowProposedApi: true });
-    await new Promise<void>((done) => term.write(buffer, done));
-    expect(term.buffer.normal.cursorY).toBe(89);
-    expect(term.buffer.normal.getLine(term.buffer.normal.baseY + 89)?.translateToString(true)).toBe(
-      'prompt',
-    );
-    term.dispose();
-  });
+  it.each([
+    [10, 90, 457],
+    [24, 150, 383],
+  ])(
+    'keeps the prompt on the bottom row when a pane grows from %i to %i rows after archiving',
+    async (initialRows, rows, lines) => {
+      const history = new Scrollback();
+      history.resize(120, initialRows);
+      history.append('line\r\n'.repeat(lines) + 'prompt');
+      const initial = await history.latest();
+      expect(initial.older).toBeDefined();
+      history.resize(120, rows);
+      const { buffer } = await history.latest();
+      const term = new xterm.Terminal({ cols: 120, rows, allowProposedApi: true });
+      await new Promise<void>((done) => term.write(buffer, done));
+      expect(term.buffer.normal.cursorY).toBe(rows - 1);
+      expect(
+        term.buffer.normal.getLine(term.buffer.normal.baseY + rows - 1)?.translateToString(true),
+      ).toBe('prompt');
+      term.dispose();
+    },
+  );
 
   it.each(['', '?'])('continues after an erase at the bottom right (case %#)', async (prefix) => {
     const history = new Scrollback();
@@ -96,7 +102,7 @@ describe('Scrollback', () => {
 
   it('discards older rows on a private erase-scrollback command', async () => {
     const history = new Scrollback();
-    history.append('secret\r\n'.repeat(260));
+    history.append('secret\r\n'.repeat(388));
     const { older } = await history.latest();
     expect(older).toBeDefined();
     history.append('\x1b[?3J');
@@ -166,7 +172,7 @@ describe('Scrollback', () => {
   it('keeps link targets on the latest screen and older pages', async () => {
     const history = new Scrollback();
     const link = '\x1b]8;;file:///repo/name.ts\x07open file\x1b]8;;\x07';
-    history.append(link + '\r\n' + 'text\r\n'.repeat(310) + link);
+    history.append(link + '\r\n' + 'text\r\n'.repeat(410) + link);
     const snapshot = await history.latest();
     expect(snapshot.buffer).toContain(link);
     expect(history.older(snapshot.older!).buffer).toContain(link);
@@ -260,7 +266,7 @@ describe('Scrollback', () => {
     const snapshot = await history.latest();
     expect(snapshot.buffer).toContain('shell');
     expect(snapshot.buffer).not.toContain('secret');
-    history.append('\x1b[?1049l' + 'new\r\n'.repeat(260));
+    history.append('\x1b[?1049l' + 'new\r\n'.repeat(388));
     const { older } = await history.latest();
     expect(history.older(older!).buffer).not.toContain('secret');
   });
@@ -315,7 +321,7 @@ describe('Scrollback', () => {
 
   it('counts ignored clipboard data toward the history limit', async () => {
     const history = new Scrollback(4000);
-    history.append('text\r\n'.repeat(260) + 'shell');
+    history.append('text\r\n'.repeat(388) + 'shell');
     const { older } = await history.latest();
     expect(older).toBeDefined();
     history.append('\x1b]52;c;' + 'A'.repeat(10000));
@@ -357,7 +363,7 @@ describe('Scrollback', () => {
 
   it('keeps the background of erased cells throughout an older page', async () => {
     const history = new Scrollback();
-    history.append('\x1b[41m' + 'a\x1b[K\r\n'.repeat(320));
+    history.append('\x1b[41m' + 'a\x1b[K\r\n'.repeat(410));
     const { older } = await history.latest();
     const page = history.older(older!);
     const term = new xterm.Terminal({

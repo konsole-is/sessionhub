@@ -130,6 +130,18 @@ interface ExpandedActivity extends ActivityPage {
   limit: number;
 }
 
+function retained(entries: Entry[], first: ActivityPage) {
+  const limits = first.retention;
+  if (!limits) return entries;
+  const counts = new Map<string, number>();
+  return entries.filter(({ sessionId, kind = 'event' }) => {
+    const key = kind + ':' + sessionId;
+    const count = (counts.get(key) ?? 0) + 1;
+    counts.set(key, count);
+    return count <= limits[kind];
+  });
+}
+
 function refresh(first: ActivityPage, loaded: ExpandedActivity): ExpandedActivity | undefined {
   if (!first.hasOlder) return;
   // Delayed hooks keep their original timestamps. A new ID below the first page
@@ -140,7 +152,7 @@ function refresh(first: ActivityPage, loaded: ExpandedActivity): ExpandedActivit
   const overlap = loaded.entries.findIndex(({ id }) => id === boundary);
   // A burst can replace the whole first page. A gap would send a jump to the wrong occurrence.
   if (overlap < 0) return;
-  const entries = [...first.entries, ...loaded.entries.slice(overlap + 1)];
+  const entries = retained([...first.entries, ...loaded.entries.slice(overlap + 1)], first);
   return {
     first,
     limit: loaded.limit,
@@ -183,7 +195,7 @@ function PagedActivity({ visible, ...props }: ListProps & { visible: boolean }) 
           ? {
               first: current.first,
               limit: current.limit + next.entries.length,
-              entries: [...current.entries, ...next.entries],
+              entries: retained([...current.entries, ...next.entries], current.first),
               hasOlder: next.hasOlder,
             }
           : current,

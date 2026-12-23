@@ -761,6 +761,7 @@ export class Store {
       hasOlder: rows.length > ACTIVITY_PAGE_SIZE,
     };
     if (!before && page.hasOlder) {
+      page.retention = ACTIVITY_KEPT;
       const last = page.entries.at(-1)!;
       const row = this.db
         .prepare(`SELECT MAX(id) AS id FROM activity WHERE ${scope} AND (at, id) < (?, ?)`)
