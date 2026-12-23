@@ -281,6 +281,48 @@ describe('GithubHost.addComment', () => {
   });
 });
 
+describe('GithubHost.findOwnComment', () => {
+  it('finds the newest comment of the owner with the text, since the time and not yet held', async () => {
+    const node = (id: string, login: string, body: string, createdAt: string) => ({
+      id,
+      body,
+      createdAt,
+      author: { login },
+    });
+    const host = new GithubHost(async () => ({
+      viewer: { login: 'owner' },
+      repository: {
+        pullRequest: {
+          comments: {
+            nodes: [
+              node('IC_1', 'owner', 'Done.', '2026-12-01T10:00:00Z'),
+              node('IC_2', 'owner', 'Done.', '2026-12-17T10:00:00Z'),
+              node('IC_3', 'owner', 'Done.', '2026-12-17T10:01:00Z'),
+              node('IC_4', 'mona', 'Done.', '2026-12-17T10:02:00Z'),
+              node('IC_5', 'owner', 'Other.', '2026-12-17T10:03:00Z'),
+            ],
+          },
+        },
+      },
+    }));
+    const since = Date.parse('2026-12-17T09:59:00Z');
+    const find = (held: string[]) =>
+      host.findOwnComment(ref(5, 'pr'), 'Done.', since, new Set(held));
+    expect(await find([])).toBe('IC_3');
+    expect(await find(['IC_3'])).toBe('IC_2');
+    expect(await find(['IC_2', 'IC_3'])).toBeNull();
+  });
+});
+
+describe('GithubHost.hasPendingReview', () => {
+  it.each([0, 1])('reads %i pending reviews', async (totalCount) => {
+    const host = new GithubHost(async () => ({
+      repository: { pullRequest: { reviews: { totalCount } } },
+    }));
+    expect(await host.hasPendingReview(ref(5, 'pr'))).toBe(totalCount > 0);
+  });
+});
+
 describe('GithubHost.checkLog', () => {
   async function checkLog(script: string): Promise<string> {
     const bin = mkdtempSync(join(tmpdir(), 'sessionhub-gh-'));

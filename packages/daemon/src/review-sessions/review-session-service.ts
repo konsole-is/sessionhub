@@ -42,6 +42,7 @@ import {
   type CodeHost,
   type PullRequestForReview,
   type RepoRef,
+  PENDING_REVIEW_TEXT,
 } from '../hosts/code-host.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
 import { overviewChanged, type Notifier } from '../notifier.ts';
@@ -114,6 +115,8 @@ export class ReviewSessionService {
   private readonly starting = new Map<string, Promise<Session>>();
   /** When a fetch of a commit of a review last failed, by "session id commit". */
   private readonly missing = new Map<string, number>();
+  /** When the first post of each public reply started whose answer from the host is unknown. */
+  private readonly unsure = new Map<string, number>();
   private readonly finishedWrites = new Map<string, number>();
   /** How many suggestions the apps last heard of, by session id. */
   private readonly shownWaiting = new Map<string, number>();
@@ -763,6 +766,28 @@ export class ReviewSessionService {
     return { content: await fileAt(review.mainCheckout, commit, path), gone: false };
   }
 
+  /**
+   * Posts with `post`. The host can take a comment and lose its answer, so after a failure for
+   * the same `key`, `find` first looks for the comment since the time that it gets.
+   */
+  private async postOnce(
+    key: string,
+    find: (since: number) => Promise<string | null>,
+    post: () => Promise<string>,
+  ): Promise<string> {
+    const since = this.unsure.get(key);
+    const earlier = since === undefined ? null : await find(since);
+    const started = Date.now();
+    try {
+      const id = earlier ?? (await post());
+      this.unsure.delete(key);
+      return id;
+    } catch (error) {
+      this.unsure.set(key, since ?? started);
+      throw error;
+    }
+  }
+
   /** Posts a public reply at once, as `reviews.reply` says, and shows it before the next read. */
   reply({
     sessionId,
@@ -784,12 +809,22 @@ export class ReviewSessionService {
         createdAt: Date.now(),
         editedAt: null,
       });
+      const once = (find: (since: number) => Promise<string | null>, post: () => Promise<string>) =>
+        this.postOnce(JSON.stringify([sessionId, target, text]), find, post);
       try {
         if (target.kind === 'thread') {
           const thread = hostThreads.find((each) => each.id === target.threadId);
           if (!thread)
             throw new RpcError(`the review has no host thread ${target.threadId}`, 'invalid');
-          const comment = posted(await host.reply(thread.id, text), text);
+          // GitHub adds a thread reply to the pending review of the owner, where nobody else sees it.
+          if (review.pendingReview || (await host.hasPendingReview({ ...ref, kind: 'pr' })))
+            throw new RpcError(PENDING_REVIEW_TEXT, 'pending_review');
+          const held = new Set(thread.comments.map(({ id }) => id));
+          const id = await once(
+            (since) => host.findOwnReply(thread.id, text, since, held),
+            () => host.reply(thread.id, text),
+          );
+          const comment = posted(id, text);
           this.store.updateReview(sessionId, {
             hostThreads: hostThreads.map((each) =>
               each === thread ? { ...each, comments: [...each.comments, comment] } : each,
@@ -805,7 +840,13 @@ export class ReviewSessionService {
           if (answered === undefined)
             throw new RpcError('the review does not have this comment', 'invalid');
           const sent = answered ? quoteStart(answered.author.login, answered.body, text) : text;
-          const comment = posted(await host.addComment({ ...ref, kind: 'pr' }, sent), sent);
+          const item = { ...ref, kind: 'pr' } as const;
+          const held = new Set(hostData.comments.map(({ id }) => id));
+          const id = await once(
+            (since) => host.findOwnComment(item, sent, since, held),
+            () => host.addComment(item, sent),
+          );
+          const comment = posted(id, sent);
           this.store.updateReview(sessionId, {
             hostData: { ...hostData, comments: [...hostData.comments, comment] },
           });

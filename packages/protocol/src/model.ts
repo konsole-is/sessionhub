@@ -512,6 +512,8 @@ export interface HostReviewThread {
   /** The lines at the commit that the thread was started at. Missing in older stored data. */
   originalStartLine?: number | null;
   originalLine?: number | null;
+  /** True when the lines are on the old side of the diff, so the new file does not have them. */
+  oldSide?: boolean;
   resolved: boolean;
   outdated: boolean;
   comments: HostComment[];

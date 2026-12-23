@@ -77,7 +77,7 @@ export function stateOf(node: StateNode): PullRequestState {
 
 const reviewFields = `id url state body submittedAt createdAt commit { oid } viewerDidAuthor ${userFields}`;
 const page = 'pageInfo { hasNextPage endCursor }';
-const threadFields = `id isResolved isOutdated path line startLine originalLine originalStartLine
+const threadFields = `id isResolved isOutdated path line startLine originalLine originalStartLine diffSide
   comments(first: 50) { ${page} nodes { ${commentFields} state } }
   reviewOf: comments(first: 1) { nodes { pullRequestReview { id } } }`;
 
@@ -103,7 +103,7 @@ const fields = `
 
 // The last 100 reviews of a busy pull request can leave out those of the owner.
 const ownReviewFields = `
-  ownReviews: reviews(last: 50, author: $viewer, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) { nodes { ${reviewFields} } }
+  ownReviews: reviews(last: 100, author: $viewer, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) { nodes { ${reviewFields} } }
   ownPending: reviews(first: 1, author: $viewer, states: [PENDING]) { totalCount }
 `;
 
@@ -176,6 +176,7 @@ export interface ThreadNode {
   startLine: number | null;
   originalLine?: number | null;
   originalStartLine?: number | null;
+  diffSide?: 'LEFT' | 'RIGHT';
   comments: { pageInfo?: PageInfo; nodes: CommentNode[] };
   /** The first comment of the thread, for the review that it belongs to. */
   reviewOf?: { nodes: Array<{ pullRequestReview: { id: string } | null }> };
@@ -402,6 +403,7 @@ export function toSnapshot(
     line: thread.line,
     originalStartLine: thread.originalStartLine ?? null,
     originalLine: thread.originalLine ?? null,
+    ...(thread.diffSide === 'LEFT' ? { oldSide: true } : {}),
     resolved: thread.isResolved,
     outdated: thread.isOutdated,
     comments: thread.comments.nodes.map(toComment),
@@ -414,7 +416,11 @@ export function toSnapshot(
   const ownReviews = allReviews.filter((review) => review.viewerDidAuthor === true);
   // GitHub makes a review of each direct reply. It has no text and starts no thread.
   const startsThread = new Set(threads.map((thread) => thread.reviewId));
-  const viewerReviews = (node.ownReviews?.nodes ?? ownReviews)
+  // Many direct replies can push an older review out of `ownReviews`.
+  const everyOwn = new Map(
+    [...ownReviews, ...(node.ownReviews?.nodes ?? [])].map((review) => [review.id, review]),
+  );
+  const viewerReviews = [...everyOwn.values()]
     .filter(
       (review) =>
         review.state !== 'PENDING' &&

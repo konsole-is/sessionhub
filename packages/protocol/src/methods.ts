@@ -399,7 +399,8 @@ export interface Methods {
    * Posts `body` on the code host at once, outside the review in progress: in the host thread
    * `threadId`, as an answer that quotes the comment or the review `commentId`, or as a new
    * comment on the pull request. Fails with the code `invalid` for a target that the review does
-   * not have.
+   * not have, and in a thread with `pending_review` while the owner has a review on GitHub that is
+   * not submitted.
    */
   'reviews.reply': {
     params: { sessionId: string; target: ReviewReplyTarget; body: string };

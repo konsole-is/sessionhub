@@ -248,6 +248,15 @@ export interface CodeHost extends HostLinks {
   updateDescription(ref: ItemRef, body: string, expectedBody: string): Promise<void>;
   /** Posts `body` as a new comment on the pull request or issue `ref`, and resolves with its id. */
   addComment(ref: ItemRef, body: string): Promise<string>;
+  /** As `findOwnReply`, for the comments on the pull request `ref` itself. */
+  findOwnComment(
+    ref: ItemRef,
+    body: string,
+    since: number,
+    held: Set<string>,
+  ): Promise<string | null>;
+  /** True while the owner has a review on the pull request `ref` that is not submitted. */
+  hasPendingReview(ref: ItemRef): Promise<boolean>;
   /**
    * Deletes `branch` of the repository `slug`, only when its tip is `expectedOid`: `moved`
    * when the tip is another commit, `missing` when the branch does not exist.

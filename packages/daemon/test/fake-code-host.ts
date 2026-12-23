@@ -73,10 +73,20 @@ export class FakeCodeHost implements CodeHost {
   }
   async reply(threadId: string, body: string): Promise<string> {
     this.writes.push(`reply ${threadId}: ${body}`);
+    if (this.loseAnswer) throw new Error('timeout');
     return 'C_posted';
   }
-  findOwnReply(): never {
-    throw new Error('not in this test');
+  /** True while the host takes each comment, but its answer does not arrive. */
+  loseAnswer = false;
+  async findOwnReply(threadId: string, body: string): Promise<string | null> {
+    return this.writes.includes(`reply ${threadId}: ${body}`) ? 'C_posted' : null;
+  }
+  async findOwnComment(ref: ItemRef, body: string): Promise<string | null> {
+    return this.writes.includes(`comment ${itemKey(ref)}: ${body}`) ? 'IC_posted' : null;
+  }
+  pendingReview = false;
+  async hasPendingReview(): Promise<boolean> {
+    return this.pendingReview;
   }
   async setResolved(threadId: string, resolved: boolean): Promise<void> {
     this.writes.push(`${resolved ? 'resolve' : 'unresolve'} ${threadId}`);
@@ -88,6 +98,7 @@ export class FakeCodeHost implements CodeHost {
   readonly writes: string[] = [];
   async addComment(ref: ItemRef, body: string): Promise<string> {
     this.writes.push(`comment ${itemKey(ref)}: ${body}`);
+    if (this.loseAnswer) throw new Error('timeout');
     return 'IC_posted';
   }
   /** The log of each check, by log id. A missing id rejects as a failed download. */

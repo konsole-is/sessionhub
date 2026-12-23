@@ -1,8 +1,15 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import type { Message, ReviewView as View } from '@sessionhub/protocol';
-import { thread } from '../../test/changes.ts';
+import { fileContent, thread } from '../../test/changes.ts';
 import type { StoryBridgeOptions } from '../../stories/storyBridge.ts';
-import { reviewComment, reviewPullRequest, reviewView } from '../../test/reviews.ts';
+import {
+  hostComment,
+  hostThread,
+  reviewComment,
+  reviewPullRequest,
+  reviewView,
+  sentReview,
+} from '../../test/reviews.ts';
 import { ReviewsView } from './ReviewsView.tsx';
 
 const head = '0123456789abcdef';
@@ -34,7 +41,10 @@ const full: View = reviewView({
 });
 
 const bridgeFor = (view: View): StoryBridgeOptions => ({
-  handlers: { 'reviews.get': () => view },
+  handlers: {
+    'reviews.get': () => view,
+    'reviews.readCommitFile': () => ({ content: fileContent, gone: false }),
+  },
 });
 
 const meta = {
@@ -141,4 +151,47 @@ export const Merged: Story = {
   parameters: {
     bridge: bridgeFor(reviewView({ pullRequest: reviewPullRequest({ state: 'merged' }) })),
   },
+};
+
+const by = (login: string) => ({ login, bot: false });
+const answered: View = reviewView({
+  host: {
+    viewer: 'owner',
+    sentReviews: [sentReview(), sentReview({ id: 'PRR_2', state: 'approved', body: '' })],
+    comments: [hostComment({ body: 'The limit is in the last push. I will **split** the rest.' })],
+    reviews: [sentReview({ id: 'R_9', author: by('lee'), state: 'approved', body: 'Fine by me.' })],
+  },
+  hostThreads: [
+    hostThread({
+      id: 'T1',
+      reviewId: 'PRR_1',
+      originalStartLine: 4,
+      originalLine: 5,
+      comments: [
+        hostComment({ id: 'c1', author: by('owner'), body: 'This loop has no limit.' }),
+        hostComment({ id: 'c2', body: 'Added `maxRetries` in the last push.' }),
+      ],
+    }),
+    hostThread({
+      id: 'T2',
+      reviewId: 'PRR_1',
+      line: null,
+      originalLine: 12,
+      outdated: true,
+      comments: [hostComment({ id: 'c3', author: by('owner'), body: 'Name the constant.' })],
+    }),
+    hostThread({ id: 'T3', reviewId: 'R_9', originalLine: 20 }),
+  ],
+});
+
+/** A review that went out: one comment with an answer, and one on code that changed. */
+export const Sent: Story = {
+  args: { asked: { kind: 'sent', id: 'PRR_1' } },
+  parameters: { bridge: bridgeFor(answered) },
+};
+
+/** What everyone else wrote on the pull request. */
+export const Others: Story = {
+  args: { asked: { kind: 'others' } },
+  parameters: { bridge: bridgeFor(answered) },
 };

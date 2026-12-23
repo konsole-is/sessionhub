@@ -169,8 +169,7 @@
   color: var(--text-dim);
 }
 
-.editField textarea,
-.lineForm textarea {
+.editField textarea {
   width: 100%;
   max-width: 760px;
   padding: var(--space-2);
@@ -216,4 +215,11 @@
   background: var(--border-strong);
   color: var(--text-dim);
   cursor: pointer;
+}
+
+.place {
+  overflow: hidden;
+  color: var(--text-dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

@@ -92,8 +92,11 @@ const PRIVATE_DISCUSSION =
 const OLD_LINES =
   'The code changed since this comment, so its lines are those of an earlier commit. ';
 
-const hostDiscussionRule = (outdated: boolean) =>
-  `${outdated ? OLD_LINES : ''}Private discussion about this comment on the pull request. Answer with reply_to_comment: only the owner sees your answer. Do not post anything on the pull request.`;
+const oldSideLines = (base: string) =>
+  `The comment is on the old side of the diff, so its lines are those of the file at the base commit ${base}. `;
+
+const hostDiscussionRule = (lines: string) =>
+  `${lines}Private discussion about this comment on the pull request. Answer with reply_to_comment: only the owner sees your answer. Do not post anything on the pull request.`;
 
 const discussionRule = (threadId: number, text: string, outdated: boolean) =>
   `${outdated ? OLD_LINES : ''}Private discussion about this comment of the review, which is not sent yet. Answer with reply_to_comment. Only when the owner agrees on a new text, replace the comment with update_review_comment, comment_id ${threadId} and text_id ${textId(text)}.`;
@@ -202,7 +205,7 @@ export class ThreadService {
    */
   private discuss(sessionId: string, about: ThreadAbout, body: string): Thread {
     return this.store.transaction(() => {
-      const { by, text, outdated = false, ...place } = this.discussed(sessionId, about);
+      const { by, text, outdated = false, oldSideOf, ...place } = this.discussed(sessionId, about);
       const threadId =
         this.store.discussionAbout(sessionId, about)?.id ??
         this.store.createThread({
@@ -215,7 +218,9 @@ export class ThreadService {
       const rule =
         about.kind === 'comment' || about.kind === 'overall'
           ? discussionRule(threadId, text, outdated)
-          : hostDiscussionRule(outdated);
+          : hostDiscussionRule(
+              (outdated ? OLD_LINES : '') + (oldSideOf ? oldSideLines(oldSideOf) : ''),
+            );
       const author = typeof by === 'object' ? by.login : by === 'agent' ? 'you' : 'the owner';
       return this.addAndSend(threadId, body, rule, 'local', { author, text });
     });
@@ -229,6 +234,8 @@ export class ThreadService {
     text: string;
     by: ReviewCommentOrigin | { login: string };
     outdated?: boolean;
+    /** The base commit when the lines are on the old side of the diff. */
+    oldSideOf?: string;
   } {
     const review = this.store.review(sessionId);
     if (!review) throw new RpcError(`session ${sessionId} is no review session`, 'invalid');
@@ -271,7 +278,8 @@ export class ThreadService {
           ...answers.map(({ author, body }) => `${author.login} answered: ${body}`),
         ].join('\n\n');
         const by = { login: first?.author.login ?? '' };
-        return { path, fromLine: start ?? toLine, toLine, text, by, outdated };
+        const oldSide = thread.oldSide ? { oldSideOf: review.base } : {};
+        return { path, fromLine: start ?? toLine, toLine, text, by, outdated, ...oldSide };
       }
     }
     if (about.kind === 'hostComment' || about.kind === 'hostReview') {

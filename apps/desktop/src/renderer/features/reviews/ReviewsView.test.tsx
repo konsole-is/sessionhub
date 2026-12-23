@@ -183,7 +183,8 @@ describe('ReviewsView submit', () => {
     });
     await user.click(await screen.findByRole('button', { name: 'Submit review…' }));
     await user.click(screen.getByRole('menuitem', { name: /^Comment/ }));
-    expect(await screen.findByText(/Your review is on GitHub/)).toBeVisible();
+    expect(await screen.findByText(/Your review is on GitHub. It shows here after/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: /^Your review/ }));
     expect(screen.queryByText('Two concerns.')).not.toBeInTheDocument();
     expect(screen.getAllByRole('article')).toHaveLength(1);
     expect(request.mock.calls.filter(([method]) => method === 'reviews.submit')).toHaveLength(1);
@@ -204,11 +205,12 @@ describe('ReviewsView submit', () => {
           proposedReview: proposal('One more concern.', 2),
           comments: [suggestion({ state: 'rejected' })],
         });
-        return { submitted: 0 };
+        return { submitted: 0, reviewId: null };
       },
     });
     await user.click(await screen.findByRole('button', { name: 'Submit review…' }));
     await user.click(screen.getByRole('menuitem', { name: /^Comment/ }));
+    await user.click(await screen.findByRole('button', { name: /^Your review/ }));
     expect(await screen.findByText('One more concern.')).toBeVisible();
     expect(screen.getByText(/Ready to send: the overall comment/)).toBeVisible();
     expect(screen.queryByText('Two concerns.')).not.toBeInTheDocument();
@@ -269,7 +271,7 @@ describe('ReviewsView submit', () => {
           if (how === 'fails') throw new Error('The daemon is busy.');
           return merged;
         },
-        'reviews.submit': () => ({ submitted: 1 }),
+        'reviews.submit': () => ({ submitted: 1, reviewId: 'PRR_1' }),
       });
       await user.click(await screen.findByRole('button', { name: 'Submit review…' }));
       const approve = screen.getByRole('menuitem', { name: /^Approve/ });

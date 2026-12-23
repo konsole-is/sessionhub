@@ -1,3 +1,5 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Config, ParamsOf, Session, ThreadAbout } from '@sessionhub/protocol';
 import { manyGitCommands } from '../../../../test/timeouts.ts';
@@ -291,5 +293,108 @@ describe('a review that went out', manyGitCommands, () => {
       code: 'invalid',
     });
     await expect(reply({ kind: 'pullRequest' }, ' ')).rejects.toMatchObject({ code: 'invalid' });
+  });
+
+  it('refuses a reply in a thread that would wait in a pending review on GitHub', async () => {
+    answer({
+      ownPending: { totalCount: 1 },
+      reviewThreads: { nodes: [thread('T_1', 'R_1')] },
+    });
+    await poll();
+    await expect(reply({ kind: 'thread', threadId: 'T_1' })).rejects.toMatchObject({
+      code: 'pending_review',
+    });
+    expect(env.host.writes).toEqual([]);
+    await reply({ kind: 'pullRequest' }, 'Done.');
+    expect(env.host.writes).toHaveLength(1);
+  });
+
+  it('refuses a reply in a thread when a review started on GitHub after the last read', async () => {
+    answer({ reviewThreads: { nodes: [thread('T_1', 'R_1')] } });
+    await poll();
+    env.host.pendingReview = true;
+    await expect(reply({ kind: 'thread', threadId: 'T_1' })).rejects.toMatchObject({
+      code: 'pending_review',
+    });
+    expect(env.host.writes).toEqual([]);
+  });
+
+  it.each<ParamsOf<'reviews.reply'>['target']>([
+    { kind: 'thread', threadId: 'T_1' },
+    { kind: 'pullRequest' },
+  ])('posts a reply of kind $kind once when the answer of GitHub is lost', async (target) => {
+    answer({ reviewThreads: { nodes: [thread('T_1', 'R_1')] } });
+    await poll();
+    env.host.loseAnswer = true;
+    await expect(reply(target)).rejects.toThrow('timeout');
+    await reply(target);
+    expect(env.host.writes).toHaveLength(1);
+    const { hostThreads, host } = await view();
+    const shown = target.kind === 'thread' ? hostThreads[0]!.comments : host!.comments;
+    expect(shown.filter(({ body }) => body === 'Fixed?')).toHaveLength(1);
+    env.host.loseAnswer = false;
+    await reply(target);
+    expect(env.host.writes).toHaveLength(2);
+  });
+
+  it('tells the agent when the lines of a thread are on the old side', async () => {
+    answer({ reviewThreads: { nodes: [thread('T_1', 'R_1', { diffSide: 'LEFT' })] } });
+    await poll();
+    await discuss({ kind: 'hostThread', id: 'T_1' });
+    expect(sent[0]).toContain(`the file at the base commit ${env.repo.mergeBase}`);
+  });
+
+  const push = () => {
+    const { fork, git } = env.repo;
+    writeFileSync(join(fork, 'changed.txt'), 'zero\none\nTWO\nthree\n');
+    git(fork, 'commit', '-q', '-am', 'more');
+    git(fork, 'push', '-q', '-f', 'origin', 'HEAD:refs/pull/1/head');
+    return git(fork, 'rev-parse', 'HEAD');
+  };
+
+  it('keeps a reply that went out while a read with a new head ran', async () => {
+    answer({ reviewThreads: { nodes: [thread('T_1', 'R_1')] } });
+    await poll();
+    const head = push();
+    answer({ reviewThreads: { nodes: [thread('T_1', 'R_1', { line: 3 })] } }, head);
+    const fetch = env.host.fetchItems.bind(env.host);
+    env.host.fetchItems = async (refs) => {
+      const read = await fetch(refs);
+      await reply({ kind: 'thread', threadId: 'T_1' });
+      return read;
+    };
+    await poll();
+    const now = await view();
+    expect(now.head).toBe(head);
+    expect(now.hostThreads[0]).toMatchObject({ line: 3 });
+    expect(now.hostThreads[0]!.comments.map(({ body }) => body)).toEqual([
+      'Keep it lower case.',
+      'Fixed?',
+    ]);
+  });
+
+  it('takes the answers that came with the last push of a merged pull request', async () => {
+    answer({ reviewThreads: { nodes: [thread('T_1', 'R_1')] } });
+    await poll();
+    const answered = {
+      line: 3,
+      isResolved: true,
+      comments: {
+        nodes: [comment('T_1_1', 'owner', 'Lower case.'), comment('C_2', 'mona', 'Done.')],
+      },
+    };
+    answer(
+      {
+        state: 'MERGED',
+        reviewThreads: { nodes: [thread('T_1', 'R_1', answered), thread('T_2', 'R_9')] },
+      },
+      'e'.repeat(40),
+    );
+    await poll();
+    // The lines stay those of the head that the review shows.
+    expect((await view()).hostThreads).toMatchObject([
+      { id: 'T_1', line: 2, resolved: true, comments: [{}, { body: 'Done.' }] },
+      { id: 'T_2', line: null, outdated: true },
+    ]);
   });
 });

@@ -175,6 +175,11 @@ there when you have one. Only after the owner agrees, call \`update_review_comme
 id of the discussion, the \`text_id\` of the message and the whole new text. If it is refused
 because the comment has another text now, ask the owner what they want. Do not propose a second comment for the same point.
 
+The owner can also discuss something that is already on GitHub: a thread, a comment on the
+pull request, or a review that went out. The message says so and quotes it. Answer with
+\`reply_to_comment\`: only the owner sees your answer. \`update_review_comment\` does not
+work there. The owner writes the public reply.
+
 ## end_turn
 
 End each turn with \`end_turn\`. Use \`waiting_for: "nothing"\` after you answered or

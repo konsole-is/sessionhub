@@ -203,6 +203,7 @@ export class ReviewPoller {
       );
     const fetched = newReview && (await this.reviews.ensureCommit(review, reviewed));
     const head = commit(detail.headRefOid);
+    const open = detail.state === 'open' || detail.state === 'draft';
     await this.reviews.inTurn(review.sessionId, async () => {
       const current = this.store.review(review.sessionId);
       if (!current) return;
@@ -221,14 +222,16 @@ export class ReviewPoller {
       };
       if (readIsNewer && JSON.stringify(hostData) !== JSON.stringify(current.hostData))
         patch.hostData = hostData;
-      // The lines of the host threads are at the head of the read; the repin stores them.
+      // The lines of the host threads are at the head of the read; the repin stores them. No
+      // repin follows once the pull request is merged or closed.
       const sameHead = head === current.head;
+      const threads = sameHead ? detail.threads : atPinnedLines(detail.threads, current);
       if (
         readIsNewer &&
-        sameHead &&
-        JSON.stringify(detail.threads) !== JSON.stringify(current.hostThreads)
+        (sameHead || !open) &&
+        JSON.stringify(threads) !== JSON.stringify(current.hostThreads)
       )
-        patch.hostThreads = detail.threads;
+        patch.hostThreads = threads;
       const pending = detail.viewerHasPendingReview ?? current.pendingReview;
       if (readIsNewer && pending !== current.pendingReview) patch.pendingReview = pending;
       if (readIsNewer && newReview && current.reviewedHead === review.reviewedHead) {
@@ -244,10 +247,9 @@ export class ReviewPoller {
       this.notifier.changed('reviews', review.sessionId);
       if (patch.title !== undefined) this.notifier.changed('sessions');
     });
-    const open = detail.state === 'open' || detail.state === 'draft';
     const baseTip = commit(detail.baseRefOid);
     if (open && head && head !== review.head)
-      await this.repin(review, head, baseTip, detail.baseRefName, detail.threads);
+      await this.repin(review, head, baseTip, detail.baseRefName, detail.threads, writes);
     else if (open && head === review.head && baseTip)
       await this.retarget(review, baseTip, detail.baseRefName);
   }
@@ -296,7 +298,7 @@ export class ReviewPoller {
   /**
    * Pins `head` as the new head of the review `review`, with its merge base with `baseTip`, or
    * with the pinned merge base when the host gave no base tip, and stores `hostThreads`, the
-   * host threads at that head.
+   * host threads at that head, read when `writes` writes of the review had ended.
    */
   private async repin(
     review: ReviewRecord,
@@ -304,6 +306,7 @@ export class ReviewPoller {
     baseTip: string | null,
     baseRefName: string,
     hostThreads: HostReviewThread[],
+    writes: number,
   ): Promise<void> {
     const { sessionId, mainCheckout } = review;
     const wanted = baseTip ? [head, baseTip] : [head];
@@ -330,7 +333,10 @@ export class ReviewPoller {
       this.store.updateReview(sessionId, {
         head,
         base,
-        hostThreads,
+        hostThreads:
+          this.reviews.writes(sessionId) === writes
+            ? hostThreads
+            : withStoredReplies(hostThreads, current),
         ...(baseTip ? { baseRefName } : {}),
       });
       this.reviews.tieDiscussionsNow(sessionId);
@@ -390,6 +396,29 @@ async function atMost(work: Promise<void>, ms: number): Promise<void> {
     timer = setTimeout(resolve, ms);
   });
   await Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
+/** The threads of a read at another head, with the lines that they have at the pinned one. */
+function atPinnedLines(threads: HostReviewThread[], pinned: ReviewRecord): HostReviewThread[] {
+  const stored = new Map(pinned.hostThreads.map((thread) => [thread.id, thread]));
+  return threads.map((thread) => {
+    const { line, startLine, outdated } = stored.get(thread.id) ?? {
+      line: null,
+      startLine: null,
+      outdated: true,
+    };
+    return { ...thread, line, startLine, outdated };
+  });
+}
+
+/** `threads` with each stored comment that a read from before a reply does not have. */
+function withStoredReplies(threads: HostReviewThread[], stored: ReviewRecord) {
+  const byId = new Map(stored.hostThreads.map((thread) => [thread.id, thread.comments]));
+  return threads.map((thread) => {
+    const has = new Set(thread.comments.map(({ id }) => id));
+    const missing = (byId.get(thread.id) ?? []).filter(({ id }) => !has.has(id));
+    return missing.length > 0 ? { ...thread, comments: [...thread.comments, ...missing] } : thread;
+  });
 }
 
 /** True when the commit `ancestor` is an ancestor of the commit `of`, or the same commit. */

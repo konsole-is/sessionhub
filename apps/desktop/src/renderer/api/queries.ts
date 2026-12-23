@@ -283,6 +283,15 @@ export const useReview = (sessionId: string, active = true) =>
     enabled: active,
   });
 
+/** The file at `path` in the commit `commit` of a sent review. */
+export const useCommitFile = (sessionId: string, path: string, commit: string) =>
+  useQuery({
+    queryKey: keys.file(sessionId, '', path, 'head', 'sentReview', commit),
+    queryFn: () => request('reviews.readCommitFile', { sessionId, path, commit }),
+    // A commit does not change, but one that a failed fetch missed can come later.
+    staleTime: ({ state }) => (state.data && !state.data.gone ? Infinity : 0),
+  });
+
 /**
  * Reads the files of a review session at the pinned commits `head` and `base`. When the read
  * fails with the code `outdated`, `onOutdated` runs, so the view can read the review again.
