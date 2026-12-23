@@ -25,15 +25,17 @@ export function overallOf(view: ReviewView): ReviewOverall | null {
 export const isCurrent = (view: ReviewView, text: Pick<ReviewOverall, 'head' | 'base'>) =>
   text.head === view.head && text.base === view.base;
 
-/** The review `now` after a Submit sent `sent`, until the next read of it. */
+/**
+ * The review `now` after a Submit sent `sent`, until the next read of it. A text that arrived
+ * since `sent` stays.
+ */
 export function afterSubmit(now: ReviewView, sent: ReviewView): ReviewView {
   const gone = new Set(sendable(sent).map((comment) => comment.id));
   return {
     ...now,
     reviewedHead: sent.head,
-    proposedReview: null,
-    // An older daemon has no overall comment.
-    ...(now.overall !== undefined ? { overall: null } : {}),
+    ...(now.proposedReview?.at === sent.proposedReview?.at ? { proposedReview: null } : {}),
+    ...(now.overall && now.overall.at === sent.overall?.at ? { overall: null } : {}),
     comments: now.comments.filter(
       (comment) => !gone.has(comment.id) && comment.state !== 'rejected',
     ),

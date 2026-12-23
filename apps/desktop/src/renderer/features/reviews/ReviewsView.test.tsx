@@ -2,6 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { ReviewComment, ReviewView as View } from '@sessionhub/protocol';
+import { keys } from '../../api/queries.ts';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { hostThread, reviewComment, reviewView } from '../../test/reviews.ts';
@@ -177,6 +178,27 @@ describe('ReviewsView submit', () => {
     expect(screen.queryByText('Two concerns.')).not.toBeInTheDocument();
     expect(screen.getAllByRole('article')).toHaveLength(1);
     expect(request.mock.calls.filter(([method]) => method === 'reviews.submit')).toHaveLength(1);
+  });
+
+  it('keeps a text of the agent that arrived while the review went out', async () => {
+    const view = reviewView({ proposedReview: proposal('Two concerns.', 1) });
+    let sent = false;
+    const { user, client } = show(view, {
+      'reviews.get': () => (sent ? new Promise<View>(() => {}) : view),
+      'reviews.submit': () => {
+        sent = true;
+        client.setQueryData<View>(keys.review('s1'), {
+          ...view,
+          proposedReview: proposal('One more concern.', 2),
+        });
+        return { submitted: 0 };
+      },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Submit review…' }));
+    await user.click(screen.getByRole('menuitem', { name: /^Comment/ }));
+    expect(await screen.findByText('One more concern.')).toBeVisible();
+    expect(screen.getByText(/Ready to send: the overall comment/)).toBeVisible();
+    expect(screen.queryByText('Two concerns.')).not.toBeInTheDocument();
   });
 
   it.each(['fails', 'finds a merge'])(
