@@ -16,6 +16,10 @@ const history = {
   messageMark: '› ',
   scrollback: true,
 };
+const launch = {
+  ...history,
+  launchTask: { instructions: 'Rules', task: '  Task:', pageDown: 'DOWN' },
+};
 const props = {
   terminalId: 't1',
   fontSize: 13,
@@ -507,5 +511,52 @@ describe('terminal history on demand', () => {
     );
     expect(await pane.jumpTo(history, 'All together', 1)).toBe('found');
     expect(reads()).toHaveLength(2);
+  });
+
+  it.each([
+    ['Quoted', 0, 'missing'],
+    ['Original', 0, 'found'],
+    ['Original', 1, 'missing'],
+  ] as const)(
+    'checks the oldest launch wrapper for %s after skipping %i copies',
+    async (message, newer, expected) => {
+      const { pane, reads, term } = await open(
+        ({ before }) =>
+          before === 'first'
+            ? { cols: 12, rows: 4, buffer: '› Rules\r\n  Task:\r\n  Original\r\n', older: 'second' }
+            : { cols: 12, rows: 5, buffer: 'start\r\n› Rules\r\n  Task:\r\n  Original\r\n' },
+        '› Rules\r\n  Task:\r\n  Quoted\r\n',
+      );
+      expect(await pane.jumpTo(launch, message, newer)).toBe(expected);
+      expect(reads()).toHaveLength(2);
+      if (expected === 'found') expect(text(term, term.buffer.normal.viewportY)).toBe('start');
+    },
+  );
+
+  it('counts an ordinary prompt without counting a later quoted task', async () => {
+    const { pane, reads, term } = await open(
+      () => ({
+        cols: 12,
+        rows: 6,
+        buffer: 'start\r\n› Rules\r\n  Task:\r\n  Repeat\r\n\r\n› Repeat',
+      }),
+      '› Rules\r\n  Task:\r\n  Repeat\r\n',
+    );
+    expect(await pane.jumpTo(launch, 'Repeat', 1)).toBe('found');
+    expect(reads()).toHaveLength(1);
+    expect(text(term, term.buffer.normal.viewportY)).toBe('start');
+  });
+
+  it('keeps a split launch task in view after loading earlier shell output', async () => {
+    const { pane, reads, term } = await open(
+      ({ before }) =>
+        before === 'first'
+          ? { cols: 12, rows: 2, buffer: 'padding\r\n› Rules', older: 'second' }
+          : { cols: 12, rows: 5, buffer: 'one\r\ntwo\r\nthree\r\nfour\r\ntail' },
+      '  Task:\r\n  Original\r\n\r\nprompt',
+    );
+    expect(await pane.jumpTo(launch, 'Original', 0)).toBe('found');
+    expect(reads()).toHaveLength(2);
+    expect(text(term, term.buffer.normal.viewportY)).toBe('tail');
   });
 });

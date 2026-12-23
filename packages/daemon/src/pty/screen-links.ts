@@ -4,7 +4,17 @@ function linkCore(term: xterm.Terminal) {
   return (
     term as unknown as {
       _core: {
-        _inputHandler: { _curAttrData: { extended: { urlId: number } } };
+        _inputHandler: {
+          _curAttrData: {
+            extended: {
+              urlId: number;
+              clone(): { urlId: number; underlineStyle: number };
+            };
+            getUnderlineColor(): number;
+            isUnderlineColorRGB(): boolean;
+            isUnderlineColorPalette(): boolean;
+          };
+        };
         _oscLinkService: { getLinkData(id: number): { uri: string } | undefined };
       };
     }
@@ -13,9 +23,19 @@ function linkCore(term: xterm.Terminal) {
 
 export function activeLink(term: xterm.Terminal) {
   const core = linkCore(term);
-  const id = core._inputHandler._curAttrData.extended.urlId;
+  const pen = core._inputHandler._curAttrData;
+  const id = pen.extended.urlId;
   const uri = id && core._oscLinkService.getLinkData(id)?.uri;
-  return uri ? '\x1b[24m\x1b]8;;' + uri + '\x07' : '';
+  if (!uri) return '';
+  // xterm reports a dashed underline while the link masks the program's style.
+  const attributes = pen.extended.clone();
+  attributes.urlId = 0;
+  let style = attributes.underlineStyle ? '4:' + attributes.underlineStyle : '24';
+  const color = pen.getUnderlineColor();
+  if (pen.isUnderlineColorRGB())
+    style += `;58;2;${color >> 16};${(color >> 8) & 255};${color & 255}`;
+  else if (pen.isUnderlineColorPalette()) style += ';58;5;' + color;
+  return '\x1b[' + style + 'm\x1b]8;;' + uri + '\x07';
 }
 
 // xterm 6 stores OSC 8 targets separately from the cell text. The serializer

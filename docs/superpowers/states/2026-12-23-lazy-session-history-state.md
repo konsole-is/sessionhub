@@ -14,9 +14,9 @@ One change covers the current screen, older rows and Activity jumps for #420.
 
 ## PRs / worktrees
 
-| Issue | Branch                    | Worktree path          | PR      | Status      |
-| ----- | ------------------------- | ---------------------- | ------- | ----------- |
-| #420  | feat/lazy-session-history | ../sessionhub-fa43e0ad | pending | in-progress |
+| Issue | Branch                    | Worktree path          | PR   | Status      |
+| ----- | ------------------------- | ---------------------- | ---- | ----------- |
+| #420  | feat/lazy-session-history | ../sessionhub-fa43e0ad | #428 | in-progress |
 
 ## Resume checklist
 
@@ -27,3 +27,7 @@ Read the design and plan, inspect the worktree and compare the latest commit wit
 The branch includes the terminal query changes in #424. Twelve rounds found issues with resizing, terminal state, history expiry, page boundaries and keyboard focus. Each fix has a regression test. The thirteenth review covered 9fed5fac668817d7d6db21da4b00fc09364a9ccd through 4cb7d6f14837c352d9db73209b0ad3149c8ee9db and found no high or medium issues.
 
 One low priority limitation remains. If the owner opens a session during a split single-character CSI sequence (U+009B), the rest of that sequence may appear as text. The common ESC-prefixed form survives a split.
+
+## Copilot review
+
+Review base a2f8e548665daa6e74c2674d4ab4b3f70099ec82. The first review found that a quoted launch task could count as the original and that reopening a link cleared the underline of later output. Regression tests cover both.

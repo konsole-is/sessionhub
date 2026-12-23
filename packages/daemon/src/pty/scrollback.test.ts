@@ -169,6 +169,31 @@ describe('Scrollback', () => {
     expect(buffer.endsWith(open)).toBe(true);
   });
 
+  it.each([
+    ['', 0, -1],
+    ['\x1b[4m', 1, -1],
+    ['\x1b[4:3;58;5;17m', 3, 17],
+    ['\x1b[21;58;2;1;2;3m', 2, 0x010203],
+  ] as const)(
+    'keeps the original underline after a restored link closes (case %#)',
+    async (style, expected, color) => {
+      const history = new Scrollback();
+      history.append(style + '\x1b]8;;https://example.com/\x07x');
+      const { buffer } = await history.latest();
+      const term = new xterm.Terminal({ cols: 120, rows: 32, allowProposedApi: true });
+      await new Promise<void>((done) => term.write(buffer + 'y\x1b]8;;\x07z', done));
+      const line = term.buffer.normal.getLine(0)!;
+      expect(line.translateToString(true)).toBe('xyz');
+      const after = line.getCell(2) as xterm.IBufferCell & {
+        getUnderlineStyle(): number;
+        getUnderlineColor(): number;
+      };
+      expect(after.getUnderlineStyle()).toBe(expected);
+      expect(after.getUnderlineColor()).toBe(color);
+      term.dispose();
+    },
+  );
+
   it('keeps link targets on the latest screen and older pages', async () => {
     const history = new Scrollback();
     const link = '\x1b]8;;file:///repo/name.ts\x07open file\x1b]8;;\x07';

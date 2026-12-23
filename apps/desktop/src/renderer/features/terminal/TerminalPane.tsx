@@ -102,19 +102,16 @@ async function jumpInScrollback(
   if (!history.scrollback) return 'missing';
   let search = scrollbackSearch(history, text, newer);
   let length = term.buffer.active.length;
+  let line: number | undefined;
   for (;;) {
     const { cols, rows } = term;
-    const line = search(Array.from({ length }, (_, y) => screenRow(term, y)));
-    if (line !== undefined) {
-      if (pages) pages.show(line);
-      else term.scrollToLine(line);
-      return 'found';
-    }
+    line = search.scan(Array.from({ length }, (_, y) => screenRow(term, y)));
+    if (line !== undefined) break;
     const result = await pages?.load();
     if (signal.aborted || hasAgent(term) || result === 'failed') return 'stopped';
     if (typeof result !== 'number') {
-      term.scrollToBottom();
-      return 'missing';
+      line = search.finish();
+      break;
     }
     length = result;
     if (term.cols !== cols || term.rows !== rows) {
@@ -122,6 +119,13 @@ async function jumpInScrollback(
       length = term.buffer.active.length;
     }
   }
+  if (line === undefined) {
+    term.scrollToBottom();
+    return 'missing';
+  }
+  if (pages) pages.show(line);
+  else term.scrollToLine(line);
+  return 'found';
 }
 
 /** The screen of a terminal, for a search that stops when the agent ends. */
