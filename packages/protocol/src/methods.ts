@@ -407,12 +407,12 @@ export interface Methods {
     result: ReviewComment;
   };
   /**
-   * Accepts a proposal as a draft, rejects a comment, takes the rejection back, deletes a draft,
-   * or edits the body or the lines of a comment. Returns null after a delete. An edit of the
-   * lines needs `head`, the `ReviewView.head` that they were picked at. The daemon refuses it
-   * with the code `outdated` when `head` is not the pinned head, and with the code `invalid`
-   * when `head` is missing. Every action but `undo` and an edit of only the lines fails with the
-   * code `outdated` when `replaces` is not the body that the comment has now. `accept` takes only a
+   * Accepts a proposal as a draft, rejects a comment, takes the rejection back, deletes a draft, or
+   * edits the body or the lines of a comment. Returns null after a delete. An edit of the lines
+   * needs `head`, the `ReviewView.head` that they were picked at. The daemon refuses it with the
+   * code `outdated` when `head` is not the pinned head, and with the code `invalid` when `head` is
+   * missing. When `replaces` is given, every action but `undo` and an edit without `body` fails
+   * with the code `outdated` if it is not the body that the comment has now. `accept` takes only a
    * proposal, `delete` only a draft, `reject` and `edit` a proposal or a draft, and an edited
    * comment is a draft. `undo` takes a comment that was rejected since the last Submit, and gives
    * it the state from before. `restore` takes a proposal or a draft with `previous`, and gives it
@@ -440,10 +440,11 @@ export interface Methods {
   /**
    * Keeps `body` as the overall comment of the review, or removes the overall comment when `body`
    * is blank. `proposal` is the `at` of the proposed overall comment that the owner changed: that
-   * proposal then goes away. A newer proposal stays beside the text of the owner. `head` and
-   * `base` are those of the `ReviewView` that the owner wrote the text at, and the pinned ones
-   * without them. Fails with the code `outdated` when `replaces` is not the overall comment now,
-   * empty for none. With `proposal`, `replaces` has no effect while only a proposal waits.
+   * proposal then goes away. A newer proposal stays beside the text of the owner. `head` and `base`
+   * are those of the `ReviewView` that the owner wrote the text at, and the pinned ones without
+   * them. When `replaces` is given, fails with the code `outdated` if it is not the overall comment
+   * now, empty for none. With `proposal`, it has no effect while a proposal waits and
+   * `ReviewView.overall` is null.
    */
   'reviews.setOverall': {
     params: {
@@ -459,7 +460,7 @@ export interface Methods {
   /**
    * Makes the proposed overall comment the one of the owner. `proposal` is its `at`. Fails with
    * the code `outdated` when the review session proposed another one since, the diff changed, or
-   * `replaces` is not the overall comment now, with an empty text for none.
+   * `replaces` is given and is not the overall comment now, empty for none.
    */
   'reviews.useProposedOverall': {
     params: { sessionId: string; proposal: number; replaces?: string };
