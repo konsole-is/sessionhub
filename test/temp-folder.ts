@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -18,11 +19,17 @@ function alive(pid: number): boolean {
   }
 }
 
+const removalOptions = { recursive: true, force: true, maxRetries: 3 };
+
+function reportRemovalError(folder: string, error: unknown): void {
+  process.stderr.write(`could not delete the test folder ${folder}: ${String(error)}\n`);
+}
+
 function remove(folder: string): void {
   try {
-    rmSync(folder, { recursive: true, force: true, maxRetries: 3 });
+    rmSync(folder, removalOptions);
   } catch (error) {
-    process.stderr.write(`could not delete the test folder ${folder}: ${String(error)}\n`);
+    reportRemovalError(folder, error);
   }
 }
 
@@ -37,7 +44,7 @@ function remove(folder: string): void {
  * a socket path, of which its temporary folder already takes about 48. A folder that a run
  * left when it was killed is deleted by the next run, once no process has its id.
  */
-export default function setup(): () => void {
+export default function setup(): () => Promise<void> {
   const windows = process.platform === 'win32';
   // Windows can give a short name such as RUNNER~1, which git prints as the long name.
   const base = windows ? realpathSync.native(tmpdir()) : tmpdir();
@@ -56,15 +63,21 @@ export default function setup(): () => void {
     : { TMPDIR: folder };
   const before = Object.keys(variables).map((name) => [name, process.env[name]] as const);
   Object.assign(process.env, variables);
-  const teardown = () => {
-    process.off('exit', teardown);
+  // Vitest can exit without awaiting teardown after Ctrl-C or SIGTERM.
+  const onExit = () => remove(folder);
+  process.once('exit', onExit);
+  return async () => {
     for (const [name, value] of before) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
-    remove(folder);
+    // Vitest still needs the event loop to receive worker exits during global teardown.
+    try {
+      await rm(folder, removalOptions);
+    } catch (error) {
+      reportRemovalError(folder, error);
+    } finally {
+      process.off('exit', onExit);
+    }
   };
-  // Vitest exits without its teardown after Ctrl-C or SIGTERM.
-  process.once('exit', teardown);
-  return teardown;
 }

@@ -163,7 +163,7 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
-  node-pty@1.2.0-beta.19: a7adc3c90d6963abfaffaf74e28047ad5faa6bf257d3c69942c5eebf80e34acc
+  node-pty@1.2.0-beta.19: 017e681ffa505b9747d0f5708872328c399e9304604f58d24619870b8f0e7605
 
 importers:
 
@@ -213,7 +213,7 @@ importers:
         version: 3.4.1
       node-pty:
         specifier: 1.2.0-beta.19
-        version: 1.2.0-beta.19(patch_hash=a7adc3c90d6963abfaffaf74e28047ad5faa6bf257d3c69942c5eebf80e34acc)
+        version: 1.2.0-beta.19(patch_hash=017e681ffa505b9747d0f5708872328c399e9304604f58d24619870b8f0e7605)
       sherpa-onnx-node:
         specifier: 2.0.4
         version: 2.0.4
@@ -358,7 +358,7 @@ importers:
         version: 2.1.0(supports-color@7.2.0)
       node-pty:
         specifier: 1.2.0-beta.19
-        version: 1.2.0-beta.19(patch_hash=a7adc3c90d6963abfaffaf74e28047ad5faa6bf257d3c69942c5eebf80e34acc)
+        version: 1.2.0-beta.19(patch_hash=017e681ffa505b9747d0f5708872328c399e9304604f58d24619870b8f0e7605)
       smol-toml:
         specifier: 1.4.2
         version: 1.4.2
@@ -7681,7 +7681,7 @@ snapshots:
 
   node-int64@0.4.0: {}
 
-  node-pty@1.2.0-beta.19(patch_hash=a7adc3c90d6963abfaffaf74e28047ad5faa6bf257d3c69942c5eebf80e34acc):
+  node-pty@1.2.0-beta.19(patch_hash=017e681ffa505b9747d0f5708872328c399e9304604f58d24619870b8f0e7605):
     dependencies:
       node-addon-api: 7.1.1
 

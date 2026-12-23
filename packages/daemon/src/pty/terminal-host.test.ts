@@ -1,5 +1,6 @@
 import xterm from '@xterm/headless';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { currentStart } from './session-programs.ts';
 
 interface FakePty {
   input?: string;
@@ -39,6 +40,7 @@ vi.mock('node-pty', () => ({
 }));
 
 vi.mock('./spawn-helper.ts', () => ({ makeSpawnHelperExecutable: () => {} }));
+vi.mock('./session-programs.ts', () => ({ currentStart: vi.fn(() => '10') }));
 
 const { TerminalHost } = await import('./terminal-host.ts');
 
@@ -159,6 +161,35 @@ describe('TerminalHost', () => {
     child.output(output);
     expect((await host.snapshot('agent')).buffer).toBe(output);
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'does not signal a reused shell PID while the exit event is pending',
+    async () => {
+      const host = new TerminalHost();
+      host.spawn({ id: 'shell', shell: '/bin/sh', args: [], cwd: '/', env: {} });
+      const shell = ptys.at(-1)!;
+      vi.mocked(currentStart).mockReturnValueOnce('11').mockReturnValueOnce('11');
+      expect(host.shellIdentity('shell')).toEqual({ pid: shell.pid, started: '10' });
+      host.kill('shell');
+      await host.waitForExit('shell', 10);
+      expect(shell.killed).toEqual([]);
+      shell.exit(0);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'does not use a later process to fill in an unreadable shell identity',
+    () => {
+      const host = new TerminalHost();
+      vi.mocked(currentStart).mockReturnValueOnce(undefined);
+      host.spawn({ id: 'shell', shell: '/bin/sh', args: [], cwd: '/', env: {} });
+      const shell = ptys.at(-1)!;
+      expect(host.shellIdentity('shell')).toBeNull();
+      host.kill('shell');
+      expect(shell.killed).toEqual([]);
+      shell.exit(0);
+    },
+  );
 
   it('kills the old process of a reused id and ignores its late output and exit', () => {
     const host = new TerminalHost();

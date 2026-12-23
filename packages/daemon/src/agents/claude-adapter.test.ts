@@ -126,6 +126,58 @@ describe('ClaudeAdapter', () => {
     expect(start(911, SHELL)).toMatchObject({ hooksSeen: true });
   });
 
+  it('keeps the resume ID from shutdown when an older start arrives from the spool', () => {
+    const store = memoryStore();
+    let closing = true;
+    const adapter = new ClaudeAdapter({
+      store,
+      notifier: quietNotifier(),
+      savedCopiesDir: tmpdir(),
+      agentProcessRunning: () => false,
+      agentShellPid: () => null,
+      shutdown: () => (closing ? 'Stopped' : undefined),
+    });
+    store.insertSession(sessionRecord({ id: 'hosted', state: 'starting' }));
+    const env = { sessionEnv: 'hosted', ...chain(910, [SHELL, 'bash']) };
+    adapter.handle(hook('SessionStart', { session_id: 'new' }, { ...env, at: 20 }));
+    adapter.handle(hook('SessionEnd', { session_id: 'new' }, { ...env, at: 30 }));
+    closing = false;
+    store.updateSession('hosted', { state: 'ended' });
+    adapter.handle(hook('SessionStart', { session_id: 'old' }, { ...env, at: 10 }), true);
+    expect(store.getSession('hosted')?.agentSessionId).toBe('new');
+  });
+
+  it.each([false, true])(
+    'keeps the completion report when startup replays a prompt handled during Stop (spooled=%s)',
+    (spooled) => {
+      const store = memoryStore();
+      const options = {
+        store,
+        notifier: quietNotifier(),
+        savedCopiesDir: tmpdir(),
+        agentProcessRunning: () => false,
+        agentShellPid: () => null,
+      };
+      const adapter = new ClaudeAdapter({ ...options, shutdown: () => 'Stopped' });
+      const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
+      store.insertSession(sessionRecord({ id: 'hosted', state: 'idle', done }));
+      const prompt = hook(
+        'UserPromptSubmit',
+        { prompt: 'Check the ports' },
+        { sessionEnv: 'hosted' },
+      );
+      adapter.handle(prompt, spooled);
+      expect(store.activityShown('hosted', [], 0).map((entry) => entry.text)).toContain(
+        'Check the ports',
+      );
+      const report = { ...done, clearedAt: 2000 };
+      store.updateSession('hosted', { state: 'ended', done: report });
+      const restarted = new ClaudeAdapter({ ...options, startedAt: () => 3000 });
+      restarted.handle(prompt, true, true);
+      expect(store.getSession('hosted')).toMatchObject({ state: 'ended', done: report });
+    },
+  );
+
   it('ignores a saved Claude exit once the replacement shell exists', () => {
     const store = memoryStore();
     const adapter = new ClaudeAdapter({
@@ -2210,6 +2262,26 @@ describe('collectTranscriptReplies', () => {
     return { store, session, threads, write, last };
   }
 
+  it('keeps a transcript reply when Stop arrives during terminal shutdown', () => {
+    const { store, session, threads, write, last } = setupThreads(1);
+    const id = threads[0]!;
+    const adapter = new ClaudeAdapter({
+      store,
+      notifier: quietNotifier(),
+      savedCopiesDir: tmpdir(),
+      agentProcessRunning: () => false,
+      agentShellPid: () => null,
+      shutdown: () => 'Stopped',
+    });
+    write([
+      user('10:01:00', `[sessionhub comment ${id} · f0.go line 1]\nQuestion`),
+      agent('10:02:00', 'Answer'),
+    ]);
+    expect(adapter.handle(hook('Stop', {}, { sessionEnv: session.id }))).toBeNull();
+    expect(last(id).body).toBe('Answer');
+    expect(store.getSession(session.id)?.state).toBe(session.state);
+  });
+
   it('recovers the final Codex answer once after a restart', () => {
     const { store, session, threads, write, last } = setupThreads(1);
     const id = threads[0]!;
@@ -2554,6 +2626,44 @@ describe('Codex hooks', () => {
     });
     expect(send('Stop', {}, from(902, 801))).toBeNull();
     expect(send('Stop', {}, from(903))).not.toBeNull();
+  });
+
+  it('keeps new Codex turn results and releases the turn during shutdown', () => {
+    const store = memoryStore();
+    const turns = new TurnReports({
+      roots: async () => [],
+      covered: () => new Set(),
+      linkedTests: () => new Set(),
+    });
+    const forget = vi.spyOn(turns, 'forget');
+    let closing = false;
+    const adapter = new ClaudeAdapter({
+      store,
+      turns,
+      notifier: quietNotifier(),
+      savedCopiesDir: tmpdir(),
+      agentProcessRunning: () => true,
+      agentShellPid: () => SHELL,
+      shutdown: () => (closing ? 'Stopped' : undefined),
+    });
+    store.insertSession(sessionRecord({ id: 'hosted', agent: 'codex', agentSessionId: 'main' }));
+    const send = (event: string, payload: Record<string, unknown>) =>
+      adapter.handle(
+        hook(event, { session_id: 'main', ...payload }, { agent: 'codex', sessionEnv: 'hosted' }),
+      );
+    send('UserPromptSubmit', { turn_id: 'a' });
+    closing = true;
+    send('UserPromptSubmit', { turn_id: 'b' });
+    const url = 'https://github.com/acme/app/pull/42';
+    send('PostToolUse', {
+      turn_id: 'b',
+      tool_name: 'exec_command',
+      tool_input: { cmd: 'gh pr create --fill' },
+      tool_response: { exit_code: 0, output: url },
+    });
+    send('SessionEnd', {});
+    expect(store.artifactsOf(['hosted'])).toMatchObject([{ url }]);
+    expect(forget).toHaveBeenCalledWith('hosted');
   });
 
   it('recovers a spooled Codex start only before the replacement shell exists', () => {

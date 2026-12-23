@@ -1,0 +1,260 @@
+import { readFileSync } from 'node:fs';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { RpcError } from '@sessionhub/protocol';
+import { macProcessInfo, macProcessVariable, watchMacForks } from '@sessionhub/protocol/node';
+import {
+  endWindowsProgram,
+  windowsProcessEnvironment,
+  windowsProcesses,
+  windowsProcessStart,
+  windowsProgramsAtStop,
+  type windowsSessionJob,
+} from '@sessionhub/protocol/windows';
+import { linuxProcess, readProcesses, type ProcessRow } from './background-commands.ts';
+
+const OWNER = 'SESSIONHUB_PROCESS_OWNER=';
+const GRACE_MS = 500;
+const STOP_MS = 2000;
+
+let lastScan = Promise.resolve();
+let queuedScan: ReturnType<typeof scan> | undefined;
+
+type Program = Pick<ProcessRow, 'pid' | 'ppid' | 'started' | 'zombie'> & {
+  uniqueId?: bigint;
+  parentId?: bigint;
+};
+
+async function processesAtStop(): Promise<Program[]> {
+  if (process.platform === 'win32') return windowsProgramsAtStop();
+  const rows = await readProcesses();
+  if (process.platform !== 'darwin') return rows;
+  // macOS ps rounds start times to seconds. A PID can be reused within that second.
+  return rows.flatMap((row) => {
+    const info = macProcessInfo(row.pid);
+    return info ? [{ ...row, ...info }] : [];
+  });
+}
+
+async function scan() {
+  let rows = await processesAtStop();
+  const isDaemon = (row: Program) => row.pid === process.pid;
+  if (!rows.some(isDaemon)) {
+    if (process.platform === 'darwin') rows = await processesAtStop();
+    if (!rows.some(isDaemon)) throw new RpcError('Could not list processes.', 'unavailable');
+  }
+  return rows.flatMap((row) => {
+    const { pid, ppid, started } = row;
+    if (
+      !started ||
+      ('zombie' in row && row.zombie) ||
+      !Number.isSafeInteger(pid) ||
+      pid <= 1 ||
+      pid === process.pid
+    )
+      return [];
+    const marker = owner(pid);
+    // A replacement's marker must never give us the previous process's children.
+    if (marker && marker !== OWNER && currentStart(pid) !== started) return [];
+    return [{ pid, ppid, started, marker, uniqueId: row.uniqueId, parentId: row.parentId }];
+  });
+}
+
+/** The creation time used in a Stop scan, or undefined if the process is unreadable. */
+export function currentStart(pid: number) {
+  if (process.platform === 'win32') return windowsProcessStart(pid);
+  if (process.platform === 'darwin') return macProcessInfo(pid)?.started;
+  return linuxProcess(pid)?.started;
+}
+
+function nextScan() {
+  // A bulk archive can exhaust file descriptors with one ps per session. Only share a
+  // scan that has not started yet, so it includes programs launched before the request.
+  if (!queuedScan) {
+    queuedScan = lastScan.then(() => {
+      queuedScan = undefined;
+      return scan();
+    });
+    lastScan = queuedScan.then(
+      () => {},
+      () => {},
+    );
+  }
+  return queuedScan;
+}
+
+function owner(pid: number): string | undefined {
+  if (process.platform === 'win32')
+    return windowsProcessEnvironment(pid)?.find((entry) => entry.startsWith(OWNER));
+  if (process.platform === 'darwin') return macProcessVariable(pid, OWNER);
+  try {
+    const env = readFileSync(`/proc/${pid}/environ`);
+    const offset = env.indexOf('\0' + OWNER);
+    if (offset < 0 && env.toString('utf8', 0, OWNER.length) !== OWNER) return;
+    const start = offset + 1;
+    return env.toString('utf8', start, env.indexOf(0, start));
+  } catch {
+    // The process ended or belongs to another user.
+    return undefined;
+  }
+}
+
+export class ProcessFamily {
+  readonly known = new Map<number, string>();
+  readonly closedShells = new Map<number, string>();
+  readonly reapers = new Map<number, string>();
+  readonly macParents = new Set<bigint>();
+  job?: ReturnType<typeof windowsSessionJob>;
+  failed = false;
+
+  private readonly macWatches = new Set<() => void>();
+
+  attachMacShell(pid: number, uniqueId: bigint, sessionId: string) {
+    this.macParents.add(uniqueId);
+    const close = watchMacForks(pid, uniqueId, (child, parentId) => {
+      const info = macProcessInfo(child);
+      if (!info?.uniqueId || info.parentId !== parentId) return;
+      const marker = macProcessVariable(child, OWNER);
+      if (marker && marker !== OWNER && marker !== OWNER + sessionId) return;
+      if (macProcessInfo(child)?.uniqueId !== info.uniqueId) return;
+      this.macParents.add(info.uniqueId);
+      return info.uniqueId;
+    });
+    this.macWatches.add(close);
+  }
+
+  close() {
+    for (const close of this.macWatches) close();
+    this.macWatches.clear();
+    this.job?.close();
+  }
+
+  /** True when the Bash reading the startup file has joined this session's job. */
+  attachWindowsShell(pid: number, variable: string): boolean {
+    if (!this.job) return false;
+    let attached = false;
+    // Git's bin/bash.exe launches usr/bin/bash.exe. Adding only the launcher is too late.
+    for (const row of windowsProcesses()) {
+      if (row.pid !== pid && !/^bash$/i.test(row.name)) continue;
+      const started = windowsProcessStart(row.pid);
+      if (!started || !windowsProcessEnvironment(row.pid)?.includes(variable)) continue;
+      if (this.job.add(row.pid, started) && row.pid === pid) attached = true;
+    }
+    return attached;
+  }
+}
+
+type Shell = { pid: number; started: string };
+
+async function programs(variable: string, family: ProcessFamily, shells: Shell[] = []) {
+  const { known, macParents, reapers } = family;
+  const windows = process.platform === 'win32';
+  const rows = await nextScan();
+
+  const own = new Map<number, string>();
+  const unmarked: typeof rows = [];
+  for (const row of rows) {
+    const { pid, ppid, started, marker, parentId } = row;
+    if (marker && marker !== OWNER && marker !== variable) continue;
+    if (
+      marker === variable ||
+      known.get(pid) === started ||
+      reapers.get(pid) === started ||
+      family.job?.includes(pid, started) ||
+      (parentId && macParents.has(parentId)) ||
+      (!windows &&
+        ppid === process.pid &&
+        (family.closedShells.get(pid) === started ||
+          shells.some((shell) => shell.pid === pid && shell.started === started)))
+    ) {
+      own.set(pid, started);
+    } else unmarked.push(row);
+  }
+  const children = Map.groupBy(unmarked, (row) => row.ppid);
+  const macIds = new Map<number, bigint>();
+  if (process.platform === 'darwin') {
+    for (const row of rows) if (row.uniqueId) macIds.set(row.pid, row.uniqueId);
+  }
+  const numericStarts = windows || process.platform === 'linux' || process.platform === 'darwin';
+  // A Map iterator also visits the children added during the walk.
+  for (const [pid, started] of own) {
+    const uniqueId = macIds.get(pid);
+    if (uniqueId) macParents.add(uniqueId);
+    const candidates = children.get(pid);
+    if (!candidates || (numericStarts && currentStart(pid) !== started)) continue;
+    for (const child of candidates) {
+      if (child.parentId && child.parentId !== uniqueId) continue;
+      // Parent IDs can outlive the parent on Windows or be reused mid-scan on Unix.
+      if (numericStarts && BigInt(child.started) < BigInt(started)) continue;
+      own.set(child.pid, child.started);
+    }
+  }
+  for (const [pid, started] of own) known.set(pid, started);
+  return own;
+}
+
+/**
+ * Call before closing the terminals, then call the returned function after they exit.
+ * Reuse the family from launch on retry, even after the terminals have exited.
+ */
+export async function trackSessionPrograms(
+  sessionId: string,
+  shells: Shell[],
+  family: ProcessFamily,
+): Promise<() => Promise<void>> {
+  const variable = OWNER + sessionId;
+  const initial = await programs(variable, family, shells);
+  if (family.job) {
+    for (const [pid, started] of initial) {
+      if (family.job.includes(pid, started) || family.job.add(pid, started)) continue;
+      if (currentStart(pid) === started)
+        throw new RpcError('Could not track a session program before closing.', 'unavailable');
+    }
+  }
+
+  return async () => {
+    let start: number | undefined;
+    let forced = false;
+    const signaled = new Map<number, string>();
+    for (;;) {
+      let current = await programs(variable, family);
+      // A launcher can exit while the scan runs, before it sees the new server.
+      if (!current.size) current = await programs(variable, family);
+      if (!current.size && !family.job?.remain() && !family.reapers.size) return;
+      const starts = process.platform === 'win32' ? null : await programs(variable, family);
+      const now = performance.now();
+      start ??= now;
+      if (forced && now - start >= STOP_MS) {
+        if (starts?.size === 0 && !family.reapers.size && !(await programs(variable, family)).size)
+          return;
+        break;
+      }
+      forced = process.platform === 'win32' || now - start >= GRACE_MS;
+      for (const [pid, started] of current) {
+        if (family.reapers.get(pid) === started) continue;
+        if (!starts) {
+          endWindowsProgram(pid, started);
+        } else {
+          if (starts.get(pid) !== started) continue;
+          if (!forced && signaled.get(pid) === started) continue;
+          if (
+            (process.platform === 'linux' || process.platform === 'darwin') &&
+            currentStart(pid) !== started
+          )
+            continue;
+          try {
+            process.kill(pid, forced ? 'SIGKILL' : 'SIGTERM');
+            signaled.set(pid, started);
+          } catch (error) {
+            const code = (error as NodeJS.ErrnoException).code;
+            if (code !== 'ESRCH' && code !== 'EPERM') throw error;
+          }
+        }
+      }
+      await sleep(50);
+    }
+    throw new RpcError(
+      'Some programs are still running. Try stopping the session again.',
+      'unavailable',
+    );
+  };
+}

@@ -57,6 +57,7 @@ import {
 } from '../pty/background-commands.ts';
 import type { ProjectService } from '../projects/project-service.ts';
 import { findGitBash } from '../pty/git-bash.ts';
+import { ProcessFamily, trackSessionPrograms } from '../pty/session-programs.ts';
 import { excludePrompt, readShellState, shellStateFiles } from '../pty/shell-state.ts';
 import type { SpawnOptions, TerminalHost } from '../pty/terminal-host.ts';
 import type { SessionRecord, Store, TerminalRecord } from '../store/store.ts';
@@ -302,6 +303,8 @@ export const SUBMIT_DELAY_MS = 300;
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref());
 
+type StopScan = 'closing' | 'skipped' | 'failed';
+
 /** Starts, stops and reopens sessions, and runs their terminals. */
 export class SessionService {
   private loggedUnreadableGroups = false;
@@ -346,7 +349,10 @@ export class SessionService {
   private processRead: { at: number; rows: Promise<ProcessRow[]> } | null = null;
   private loggedUnreadableProcesses = false;
   private readonly queues = new Map<string, Promise<unknown>>();
-  private readonly archiving = new Set<string>();
+  private readonly archiving = new Map<string, Promise<void>>();
+  private readonly closing = new Map<string, Promise<StopScan> | 'Stopped' | 'Ended'>();
+  private readonly remainingPrograms = new Map<string, ProcessFamily>();
+  private readonly stops = new Set<Promise<unknown>>();
   /** Reservations for launches that await placement. Children and independent starts have separate limits. */
   private readonly pendingStarts = new Map<string, number>();
   private readonly reopening = new Map<string, string>();
@@ -698,14 +704,16 @@ export class SessionService {
         try {
           await this.inTurn(record.id, async () => {
             this.startDeadline.signal.throwIfAborted();
-            if (this.archiving.has(record.id) || this.get(record.id).state === 'archived') return;
+            if (this.get(record.id).state === 'archived') return;
             await beforeLaunch(this.get(record.id));
           });
         } catch (error) {
-          if (!this.startsClosed) await this.archive(record.id, 'archive');
+          if (!this.startsClosed) await this.archiveNow(record.id, 'failedStart');
           throw error;
         }
       }
+      let pending;
+      while ((pending = this.pendingStop(record.id))) await pending;
       this.startDeadline.signal.throwIfAborted();
       const now = this.get(record.id);
       const sibling = this.startingSiblings.get(record.id);
@@ -736,6 +744,8 @@ export class SessionService {
             'worktree_in_use',
           );
         }
+        await this.queues.get(record.id);
+        this.startDeadline.signal.throwIfAborted();
         return publicSession(this.get(record.id));
       };
       if (!mayStart()) return cancelled();
@@ -943,12 +953,12 @@ export class SessionService {
   }
 
   /**
-   * Resolves once every terminal of the session has exited or has been sent SIGKILL.
+   * Stops the terminals and their background programs before it marks the session ended.
    * A stop, reopen or archive of a session starts after the earlier one of that
    * session finished.
    */
-  stop(sessionId: string): Promise<void> {
-    return this.inTurn(sessionId, () => this.stopNow(sessionId));
+  async stop(sessionId: string): Promise<void> {
+    await this.queueStop(sessionId, () => this.stopNow(sessionId));
   }
 
   private endPendingLaunch(id: string): void {
@@ -962,32 +972,150 @@ export class SessionService {
     });
   }
 
-  private markStopped(sessionId: string): void {
+  private markStopped(
+    sessionId: string,
+    reason: 'Stopped' | 'Ended' = 'Stopped',
+    needsReopen = false,
+  ): void {
     const session = this.get(sessionId);
     if (session.state !== 'ended' && session.state !== 'archived') {
       this.store.updateSession(sessionId, {
         state: 'ended',
         endedAt: Date.now(),
         attention: null,
-        needsReopen: false,
+        needsReopen,
       });
       this.projects?.discussionEnded(sessionId, true);
-      this.store.addActivity(sessionId, 'Stopped', 'done');
+      this.store.addActivity(sessionId, reason, 'done');
     }
   }
 
-  private async stopNow(sessionId: string): Promise<void> {
+  private queueStop<T>(sessionId: string, work: () => Promise<T>): Promise<T> {
+    return this.trackStop(() => this.inTurn(sessionId, work));
+  }
+
+  private async trackStop<T>(work: () => Promise<T>): Promise<T> {
+    if (this.stopping) throw new RpcError('sessionhub is stopping', 'unavailable');
+    const stop = work();
+    this.stops.add(stop);
+    try {
+      return await stop;
+    } finally {
+      this.stops.delete(stop);
+    }
+  }
+
+  /** After beginStop, wait for accepted stops before closing the terminals and the store. */
+  async settleStops(): Promise<void> {
+    await Promise.allSettled(this.stops);
+  }
+
+  /** After beginStop, clean up once and leave live sessions eligible to resume even on failure. */
+  async shutdownTerminals(): Promise<void> {
+    await this.settleStops();
+    // Closing a terminal can discard the shell identity needed if the first scan fails.
+    const remaining = Array.from(this.remainingPrograms, ([id, family]) => {
+      const shells = this.shellIdentities(this.store.terminalsOf(id));
+      return { id, family, scan: () => trackSessionPrograms(id, shells, family) };
+    });
+    const scans = await Promise.allSettled(remaining.map(({ scan }) => scan()));
+    await this.host.killAll();
+    await Promise.all(
+      remaining.map(async ({ id, family, scan }, index) => {
+        try {
+          const initial = scans[index]!;
+          const stop = initial.status === 'fulfilled' ? initial.value : await scan();
+          await stop();
+        } catch (error) {
+          process.stderr.write(`could not stop programs for ${id}: ${String(error)}\n`);
+        } finally {
+          family.close();
+        }
+      }),
+    );
+  }
+
+  private shellIdentities(terminals: TerminalRecord[]) {
+    return terminals.map(({ id }) => this.host.shellIdentity(id)).filter((shell) => shell !== null);
+  }
+
+  private family(sessionId: string): ProcessFamily {
+    let family = this.remainingPrograms.get(sessionId);
+    if (!family) {
+      family = new ProcessFamily();
+      this.remainingPrograms.set(sessionId, family);
+    }
+    return family;
+  }
+
+  private async stopNow(
+    sessionId: string,
+    reason: 'Stopped' | 'Ended' = 'Stopped',
+    eligible?: (session: SessionRecord) => boolean,
+  ): Promise<boolean> {
+    let session = this.get(sessionId);
+    if (eligible && !eligible(session)) return false;
     const terminals = this.store.terminalsOf(sessionId);
-    for (const terminal of terminals) this.host.kill(terminal.id);
-    this.markStopped(sessionId);
+    const programs = this.family(sessionId);
+    const scanned = Promise.withResolvers<StopScan>();
+    this.closing.set(sessionId, scanned.promise);
+    try {
+      const stopPrograms = await trackSessionPrograms(
+        sessionId,
+        this.shellIdentities(terminals),
+        programs,
+      );
+      session = this.get(sessionId);
+      if (eligible && !eligible(session)) {
+        scanned.resolve('skipped');
+        return false;
+      }
+      this.closing.set(sessionId, reason);
+      scanned.resolve('closing');
+      for (const terminal of terminals) this.host.kill(terminal.id);
+      await Promise.all(
+        terminals.map((terminal) => this.host.waitForExit(terminal.id, TERMINAL_EXIT_MS)),
+      );
+      await stopPrograms();
+      if (terminals.some((terminal) => this.host.isAlive(terminal.id)))
+        throw new RpcError(
+          'A terminal is still running. Try stopping the session again.',
+          'unavailable',
+        );
+      programs.close();
+      this.remainingPrograms.delete(sessionId);
+    } catch (error) {
+      programs.failed = true;
+      scanned.resolve('failed');
+      throw error;
+    } finally {
+      this.closing.delete(sessionId);
+    }
+    this.markStopped(sessionId, reason);
     // A stop moves a done session from the Done group to Ended, and keeps its report.
     const { done, state } = this.get(sessionId);
-    if (done && done.clearedAt === null && state !== 'archived')
+    if (reason === 'Stopped' && done && done.clearedAt === null && state !== 'archived')
       this.store.updateSession(sessionId, { done: { ...done, clearedAt: Date.now() } });
     this.notifier.changed('sessions');
-    await Promise.all(
-      terminals.map((terminal) => this.host.waitForExit(terminal.id, TERMINAL_EXIT_MS)),
-    );
+    return true;
+  }
+
+  isStopping(sessionId: string): boolean {
+    return this.stopReason(sessionId) !== undefined;
+  }
+
+  hasFailedStop(sessionId: string): boolean {
+    return this.remainingPrograms.get(sessionId)?.failed ?? false;
+  }
+
+  stopReason(sessionId: string): 'Stopped' | 'Ended' | undefined {
+    const phase = this.closing.get(sessionId);
+    return typeof phase === 'string' ? phase : undefined;
+  }
+
+  stopScan(sessionId: string): Promise<StopScan> | undefined {
+    const scan = this.closing.get(sessionId);
+    return typeof scan === 'string' ? undefined : scan;
   }
 
   /**
@@ -995,27 +1123,47 @@ export class SessionService {
    * are all the sessions below it. With 'keep', they are the ended ones only: a session below
    * that still runs is not changed, and its activity names the parent that was archived.
    */
-  async archive(sessionId: string, running: 'keep' | 'archive'): Promise<void> {
+  archive(sessionId: string, running: 'keep' | 'archive'): Promise<void> {
+    return this.trackStop(() => this.archiveNow(sessionId, running));
+  }
+
+  private async archiveNow(
+    sessionId: string,
+    running: 'keep' | 'archive' | 'failedStart',
+  ): Promise<void> {
     const starting = new Map(this.startingSiblings);
     const ids = [sessionId, ...this.store.descendantsOf(sessionId).map((session) => session.id)];
     // With 'keep', a stop or a reopen that was sent before the archive can still change
     // whether a session below is ended. So each of them gets the mark only in its turn, when
     // it is ended then. The mark would also stop the agent of such a reopen.
     const marked = running === 'keep' ? [sessionId] : [...ids];
-    for (const id of marked) this.archiving.add(id);
+    const finished = Promise.withResolvers<void>();
+    for (const id of marked) this.archiving.set(id, finished.promise);
     const archived: string[] = [];
     const parents: string[] = [];
     const projectAnswers: Promise<void>[] = [];
+    let results: PromiseSettledResult<void>[];
     try {
-      await Promise.all(
+      results = await Promise.allSettled(
         ids.map((id) =>
           this.inTurn(id, async () => {
             if (this.startsClosed) return;
             const before = this.get(id).state;
-            if (running === 'keep' && id !== sessionId && before !== 'ended') return;
-            if (!this.archiving.has(id)) marked.push(id);
-            this.archiving.add(id);
-            await this.stopNow(id);
+            if (running === 'keep' && id !== sessionId) {
+              if (before !== 'ended') return;
+              if (!this.archiving.has(id)) {
+                marked.push(id);
+                this.archiving.set(id, finished.promise);
+              }
+              if (!(await this.stopNow(id, 'Stopped', (current) => current.state === 'ended')))
+                return;
+            } else if (
+              running !== 'failedStart' ||
+              id !== sessionId ||
+              this.store.terminalsOf(id).length
+            ) {
+              await this.stopNow(id);
+            }
             if (this.startsClosed) return;
             this.store.updateSession(id, { state: 'archived', needsReopen: false });
             if (this.projects) projectAnswers.push(this.projects.sessionArchived(id));
@@ -1027,14 +1175,25 @@ export class SessionService {
         ),
       );
     } finally {
-      for (const id of marked) this.archiving.delete(id);
+      for (const id of marked)
+        if (this.archiving.get(id) === finished.promise) this.archiving.delete(id);
+      finished.resolve();
     }
-    if (!this.startsClosed) {
-      if (running === 'keep') this.tellKeptSessions(parents);
-      this.notifier.changed('sessions');
-    }
+    if (!this.startsClosed && running === 'keep') this.tellKeptSessions(parents);
+    await this.finishArchive(archived, projectAnswers, results, starting);
+  }
+
+  private async finishArchive(
+    archived: string[],
+    projectAnswers: Promise<void>[],
+    results: PromiseSettledResult<void>[],
+    starting: Map<string, StartingSibling>,
+  ): Promise<void> {
+    if (!this.startsClosed) this.notifier.changed('sessions');
     await Promise.all(projectAnswers);
     await this.cleanArchivedSessions(archived, starting);
+    const failure = results.find((result) => result.status === 'rejected');
+    if (failure) throw failure.reason;
   }
 
   private async cleanArchivedSessions(
@@ -1047,7 +1206,7 @@ export class SessionService {
       if (this.startsClosed) return;
       await this.unpinReview(id);
     }
-    // After every session of the archive stopped, none of them works in a worktree any more.
+    // A worktree can belong to several sessions. Wait for all stops before removing it.
     for (const id of archived) await this.removeCreatedWorktree(id, archived, starting.get(id));
   }
 
@@ -1301,17 +1460,21 @@ export class SessionService {
     for (const id of new Set(sessionIds)) {
       const session = this.store.getSession(id);
       if (!session?.done || session.done.clearedAt !== null) continue;
-      if (session.state === 'idle') {
+      if (session.state === 'idle' || (session.state === 'ended' && !session.outside)) {
         // The check runs again in the turn, because work queued before it can make the
         // session work again. sessionhub cannot stop a session that started outside it.
         stops.push(
-          this.inTurn(id, async () => {
-            const current = this.store.getSession(id);
-            if (current?.state !== 'idle' || current.outside) return false;
-            if (!current.done || current.done.clearedAt !== null) return false;
-            await this.stopNow(id);
-            return true;
-          }),
+          this.queueStop(id, () =>
+            this.stopNow(
+              id,
+              'Stopped',
+              (current) =>
+                !current.outside &&
+                (current.state === session.state || current.state === 'ended') &&
+                current.done?.clearedAt === null &&
+                current.done.at === session.done?.at,
+            ),
+          ),
         );
         continue;
       }
@@ -1330,18 +1493,25 @@ export class SessionService {
    * alone, so a session that still runs stays open. Like archive, it then removes the worktree
    * that sessionhub created for an archived session when nothing was done in it.
    */
-  async archiveEnded(sessionIds: string[]): Promise<number> {
+  archiveEnded(sessionIds: string[]): Promise<number> {
+    return this.trackStop(() => this.archiveEndedNow(sessionIds));
+  }
+
+  private async archiveEndedNow(sessionIds: string[]): Promise<number> {
     const starting = new Map(this.startingSiblings);
     const ids = [...new Set(sessionIds)].filter((id) => !this.archiving.has(id));
-    for (const id of ids) this.archiving.add(id);
+    const finished = Promise.withResolvers<void>();
+    for (const id of ids) this.archiving.set(id, finished.promise);
     const archived: string[] = [];
     const projectAnswers: Promise<void>[] = [];
+    let results: PromiseSettledResult<void>[];
     try {
-      await Promise.all(
+      results = await Promise.allSettled(
         ids.map((id) =>
           this.inTurn(id, async () => {
             if (this.store.getSession(id)?.state !== 'ended') return;
-            await this.stopNow(id);
+            if (!(await this.stopNow(id, 'Stopped', (current) => current.state === 'ended')))
+              return;
             this.store.updateSession(id, { state: 'archived', needsReopen: false });
             if (this.projects) projectAnswers.push(this.projects.sessionArchived(id));
             this.forgetMainCheckout?.(id);
@@ -1351,11 +1521,11 @@ export class SessionService {
         ),
       );
     } finally {
-      for (const id of ids) this.archiving.delete(id);
+      for (const id of ids)
+        if (this.archiving.get(id) === finished.promise) this.archiving.delete(id);
+      finished.resolve();
     }
-    this.notifier.changed('sessions');
-    await Promise.all(projectAnswers);
-    await this.cleanArchivedSessions(archived, starting);
+    await this.finishArchive(archived, projectAnswers, results, starting);
     return archived.length;
   }
 
@@ -1508,7 +1678,7 @@ export class SessionService {
           },
           () => {
             verifyCheckout();
-            return this.mayLaunch(sessionId);
+            return this.mayLaunch(sessionId, 'reopen');
           },
         );
       } finally {
@@ -1572,12 +1742,12 @@ export class SessionService {
     this.mcpCallers.clear();
   }
 
-  /** After beginStop, wait up to `limitMs` for starts. Restart handles unfinished registrations. */
+  /** After beginStop, wait up to `limitMs` for starts and stops. Restart handles unfinished registrations. */
   async settleStarts(limitMs = SETTLE_STARTS_MS): Promise<void> {
     if (this.startsClosed) return;
     let timer: NodeJS.Timeout | undefined;
     const limit = new Promise<void>((resolve) => (timer = setTimeout(resolve, limitMs)));
-    await Promise.race([Promise.allSettled([...this.placings]), limit]);
+    await Promise.race([Promise.allSettled([...this.placings, ...this.stops]), limit]);
     clearTimeout(timer);
     this.startDeadline.abort(new RpcError('Launch cancelled by shutdown.', 'unavailable'));
   }
@@ -1660,9 +1830,10 @@ export class SessionService {
     });
   }
 
-  /** Throws during or after archive, or if the folder is missing or reserved for a launch. */
+  /** Throws during Stop, during or after archive, or if the folder is missing or reserved for a launch. */
   async openShell(sessionId: string): Promise<Terminal> {
     await this.waitToOpen(sessionId);
+    if (this.closing.has(sessionId)) throw new RpcError('the session is stopping', 'invalid');
     const session = this.folderSession(sessionId);
     const count = this.store
       .terminalsOf(sessionId)
@@ -1684,6 +1855,9 @@ export class SessionService {
     const terminal = this.findTerminal(terminalId);
     if (terminal.kind === 'agent')
       throw new RpcError('stop the session to close its agent terminal', 'invalid');
+    // A server can replace the shell and ignore SIGHUP after the tab disappears.
+    const shell = this.host.shellIdentity(terminalId);
+    if (shell) this.family(terminal.sessionId).closedShells.set(shell.pid, shell.started);
     this.host.kill(terminalId);
     this.store.deleteTerminal(terminalId);
     terminalsChanged(this.notifier, this.store, terminal.sessionId);
@@ -1732,7 +1906,13 @@ export class SessionService {
    */
   agentRunning(sessionId: string): boolean {
     const session = this.store.getSession(sessionId);
-    if (!session || session.state === 'ended' || session.state === 'archived') return false;
+    if (
+      !session ||
+      this.isStopping(sessionId) ||
+      session.state === 'ended' ||
+      session.state === 'archived'
+    )
+      return false;
     const terminal = this.agentTerminal(sessionId);
     if (!terminal || !this.host.isAlive(terminal.id)) return false;
     return this.host.runsJob(terminal.id) === true;
@@ -2783,7 +2963,7 @@ export class SessionService {
   ): Pick<SpawnOptions, 'shell' | 'args' | 'stateFile'> {
     if (process.platform !== 'win32') return { shell: this.ownShell(), args: ['-i'] };
     const shell = findGitBash(this.env);
-    const { rcFile, stateFile } = shellStateFiles(this.shellStateDir, terminalId, checkout);
+    const { rcFile, stateFile } = shellStateFiles(this.shellStateDir, terminalId, checkout, true);
     return { shell, args: ['--rcfile', rcFile.replaceAll('\\', '/'), '-i'], stateFile };
   }
 
@@ -2800,17 +2980,18 @@ export class SessionService {
   }
 
   /**
-   * Only the agent terminal names its session: a Claude that the owner starts in a
-   * shell tab is a session of its own.
+   * Both kinds of terminal pass their owner to background programs. Only the agent gets
+   * SESSIONHUB_SESSION, so a Claude in a shell tab can report a session of its own.
    */
-  private terminalEnv(sessionId: string | null): Record<string, string> {
+  private terminalEnv({ sessionId, kind }: TerminalRecord): Record<string, string> {
     const env = {
       ...childEnv(this.env),
-      ...(sessionId ? { SESSIONHUB_SESSION: sessionId } : {}),
+      SESSIONHUB_PROCESS_OWNER: sessionId,
+      ...(kind === 'agent' ? { SESSIONHUB_SESSION: sessionId } : {}),
       TERM: 'xterm-256color',
       COLORTERM: 'truecolor',
     };
-    return sessionId && this.gitHooksDir ? hookEnv(env, this.gitHooksDir) : env;
+    return kind === 'agent' && this.gitHooksDir ? hookEnv(env, this.gitHooksDir) : env;
   }
 
   /** The variables that bring the first prompt to the agent. */
@@ -2819,9 +3000,14 @@ export class SessionService {
     return { SESSIONHUB_PROMPT: prompt, ...exclusion };
   }
 
-  /** False once the daemon stops, or once the session is archived, being archived or ended. */
-  private mayLaunch(sessionId: string): boolean {
-    if (this.stopping || this.archiving.has(sessionId)) return false;
+  /** Reopen shares a queue with archive. Only the initial launch can wait here. */
+  private pendingStop(sessionId: string) {
+    return this.stopScan(sessionId) ?? this.archiving.get(sessionId);
+  }
+
+  private mayLaunch(sessionId: string, action: 'start' | 'reopen' = 'start'): boolean {
+    if (this.stopping || this.closing.has(sessionId)) return false;
+    if (action === 'start' && this.archiving.has(sessionId)) return false;
     const session = this.store.getSession(sessionId);
     return !!session && session.state !== 'archived' && session.state !== 'ended';
   }
@@ -2907,11 +3093,12 @@ export class SessionService {
     const history = terminalHistoryOf(command);
     if (history) this.histories.set(record.id, history);
     this.host.spawn({
+      family: this.family(record.sessionId),
       id: record.id,
       ...shell,
       cwd: enterAfterCheck ? this.shellStateDir : record.cwd,
       env: {
-        ...this.terminalEnv(record.sessionId),
+        ...this.terminalEnv(record),
         ...extraEnv,
         ...(sibling && { SESSIONHUB_LAUNCH_CWD: cwd }),
       },
@@ -2919,8 +3106,13 @@ export class SessionService {
     // Typing the command into the user's own shell applies the shell profile,
     // direnv and shell functions that choose the agent's configuration.
     await this.host.waitForOutput(record.id, enterAfterCheck ? 20_000 : 3000);
+    if (!this.host.isAlive(record.id)) return false;
     if (enterAfterCheck && (!shell.stateFile || readShellState(shell.stateFile) !== 'idle'))
       return false;
+    if (this.starts.has(record.sessionId)) {
+      let pending;
+      while ((pending = this.pendingStop(record.sessionId))) await pending;
+    }
     // Keep exec in a foreground job so that the terminal can still tell it from an idle shell.
     const { foreground } = codexCommand(command, basename(shell.shell));
     if (foreground) {
@@ -2996,10 +3188,11 @@ export class SessionService {
 
   private spawnShell(record: TerminalRecord): void {
     this.host.spawn({
+      family: this.family(record.sessionId),
       id: record.id,
       ...this.shellCommand(record.id),
       cwd: record.cwd,
-      env: this.terminalEnv(null),
+      env: this.terminalEnv(record),
     });
   }
 
@@ -3024,19 +3217,23 @@ export class SessionService {
     }
     if (terminal.kind === 'agent') {
       const session = this.store.getSession(terminal.sessionId);
-      if (
-        (!this.stopping || failedStart) &&
+      const scan = this.closing.get(terminal.sessionId);
+      if (failedStart && session) {
+        this.markStopped(session.id, 'Ended', session.needsReopen);
+      } else if (
+        !this.stopping &&
         session &&
-        session.state !== 'archived' &&
-        session.state !== 'ended'
+        typeof scan !== 'string' &&
+        session.state !== 'archived'
       ) {
-        this.store.updateSession(session.id, {
-          state: 'ended',
-          endedAt: Date.now(),
-          attention: null,
+        void this.queueStop(session.id, async () => {
+          if (scan && (await scan) === 'closing') return;
+          // A reopen can replace the agent while its old terminal closes.
+          if (this.agentTerminal(session.id)?.id !== terminalId) return;
+          await this.stopNow(session.id, 'Ended');
+        }).catch((error: Error) => {
+          process.stderr.write(`could not end session ${session.id}: ${error.message}\n`);
         });
-        this.projects?.discussionEnded(session.id, true);
-        this.store.addActivity(session.id, 'Ended', 'done');
       }
       this.notifier.changed('sessions');
       changesChanged(this.notifier, this.store, terminal.sessionId);

@@ -325,6 +325,28 @@ export class Daemon {
       savedCopiesDir: this.paths.savedCopies,
       hasIndependentSlot: (origin) => this.sessions.hasIndependentSlot(origin),
       agentProcessRunning: (id) => this.sessions.agentProcessRunning(id),
+      shutdown: (id, event) => {
+        const reason = this.sessions.stopReason(id);
+        if (reason) return reason;
+        if (event.event !== 'SessionEnd') return undefined;
+        if (this.sessions.hasFailedStop(id)) return 'failed';
+        const scan = this.sessions.stopScan(id);
+        if (!scan) return undefined;
+        void scan
+          .then((result) => {
+            if (result !== 'skipped' || this.stopping) return;
+            if (this.claude.handle(event, true)?.state === 'ended') {
+              this.sessions.revokeMcp(id);
+              this.projects.discussionEnded(id, true);
+              this.pendingStops.delete(id);
+              this.mcp.newTurn(id);
+            }
+          })
+          .catch((error: Error) => {
+            process.stderr.write(`could not apply SessionEnd for ${id}: ${error.message}\n`);
+          });
+        return 'scanning';
+      },
       isCodex: (agent) => this.sessions.isCodex(agent),
       agentShellPid: (id) => this.sessions.agentShellPid(id),
       inboxOf: (session, event, hook) => {
@@ -465,7 +487,7 @@ export class Daemon {
         // A reopen that runs on would start a terminal after killAll.
         await this.resuming;
         await polling;
-        await this.host.killAll();
+        await this.sessions.shutdownTerminals();
         await this.server.close();
         await this.projects.stop();
         this.store.db.close();
@@ -617,7 +639,12 @@ export class Daemon {
         ]).catch(() => null),
       ]);
       // An interrupt, another turn or a replacement terminal makes this answer stale.
-      if (this.pendingStops.get(session.id) !== event || agentRun() !== run) return null;
+      if (
+        this.pendingStops.get(session.id) !== event ||
+        agentRun() !== run ||
+        this.sessions.isStopping(session.id)
+      )
+        return null;
       // Taking a result marks it sent, so a stale Stop must leave it for the next turn.
       const ci = this.ciSender.take(
         session.id,

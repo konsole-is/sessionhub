@@ -1,3 +1,17 @@
+diff --git a/lib/unixTerminal.js b/lib/unixTerminal.js
+--- a/lib/unixTerminal.js
++++ b/lib/unixTerminal.js
+@@ -73,6 +73,10 @@
+                 }
+                 _this._boundClose = true;
++                // The close timeout can discard the last PTY reads while scrollback is paused.
++                if (_this._socket.isPaused()) {
++                    _this._socket.resume();
++                }
+                 // From macOS High Sierra 10.13.2 sometimes the socket never gets
+                 // closed. A timeout is applied here to avoid the terminal never being
+                 // destroyed when this occurs.
+                 var timeout_1 = setTimeout(function () {
 diff --git a/lib/windowsPtyAgent.js b/lib/windowsPtyAgent.js
 --- a/lib/windowsPtyAgent.js
 +++ b/lib/windowsPtyAgent.js

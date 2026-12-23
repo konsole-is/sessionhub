@@ -18,9 +18,21 @@ import {
   cliCommandFromEnv,
   daemonEnv,
   isPipe,
+  macProcessInfo,
   resolvePaths,
   shellQuote,
 } from './node.ts';
+
+it.runIf(process.platform === 'darwin')(
+  'reads the macOS parent and process start in microseconds',
+  () => {
+    const info = macProcessInfo(process.pid);
+    expect(info?.ppid).toBe(process.ppid);
+    const started = Number(info?.started) / 1000;
+    expect(started).toBeGreaterThan(Date.now() - process.uptime() * 1000 - 10_000);
+    expect(started).toBeLessThanOrEqual(Date.now() + 1);
+  },
+);
 
 describe('resolvePaths', () => {
   it('uses each SESSIONHUB_*_DIR folder as it is given', () => {

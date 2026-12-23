@@ -14,7 +14,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { connect, type Socket } from 'node:net';
+import { connect, createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -33,6 +33,8 @@ import { PROJECT_LAUNCH_RULE } from '../src/agents/project-skill.ts';
 import { Daemon, FIRST_SNAPSHOT_WAIT_MS, type DaemonOptions } from '../src/daemon.ts';
 import * as gitCommands from '../src/git/git.ts';
 import { HostRegistry } from '../src/hosts/registry.ts';
+import { readProcesses } from '../src/pty/background-commands.ts';
+import * as sessionPrograms from '../src/pty/session-programs.ts';
 import type { TerminalHost } from '../src/pty/terminal-host.ts';
 import { ciDelivery } from '../src/review/ci-sender.ts';
 import * as worktreeFiles from '../src/worktrees/copy-ignored-files.ts';
@@ -42,10 +44,18 @@ import { readMainCheckout } from '../src/worktrees/main-checkout-watch.ts';
 import * as sessionWorktrees from '../src/worktrees/session-worktree.ts';
 import { windowsProcesses } from '@sessionhub/protocol/windows';
 import { slashed, windowsLacks } from '../../../test/platform.ts';
+import { waitTimeout } from '../../../test/timeouts.ts';
 import { gitTestEnv } from '../src/worktrees/test-repo.ts';
 import { FakeCodeHost, prRead } from './fake-code-host.ts';
 import { withFirstOnPath, writeProgram } from './fake-program.ts';
-import { fakeAgent, fakeAgentCommand, fakeCodex, oneLine, sessionRecord } from './helpers.ts';
+import {
+  fakeAgent,
+  fakeAgentCommand,
+  fakeCodex,
+  isAlive,
+  oneLine,
+  sessionRecord,
+} from './helpers.ts';
 import { fakeClaude, waitFor, waitForAgentArgs } from './review-daemon.ts';
 import { SUBMIT_DELAY_MS } from '../src/sessions/session-service.ts';
 
@@ -1018,14 +1028,52 @@ describe('daemon over its socket', () => {
     });
     const watch = (daemon as unknown as { checkoutWatch: { check: () => Promise<string | null> } })
       .checkoutWatch;
-    const check = vi.spyOn(watch, 'check').mockImplementation(async () => {
-      daemon.store.updateSession(session.id, { state: 'ended' });
+    const closing = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const wait = daemon.host.waitForExit.bind(daemon.host);
+    vi.spyOn(daemon.host, 'waitForExit').mockImplementation(async (id, timeout) => {
+      closing.resolve();
+      await release.promise;
+      await wait(id, timeout);
+    });
+    let stop: Promise<void> | undefined;
+    vi.spyOn(watch, 'check').mockImplementation(async () => {
+      stop = daemon.sessions.stop(session.id);
+      await closing.promise;
       return 'A warning.';
     });
-    const answer = await client.request('hooks.event', hookEvent('Stop', {}, env));
-    check.mockRestore();
-    expect(JSON.parse(answer!.stdout).reason).not.toContain('call end_turn again');
-    expect(daemon.store.getSession(session.id)!.done).not.toBeNull();
+    try {
+      const answer = await client.request('hooks.event', hookEvent('Stop', {}, env));
+      expect(answer).toBeNull();
+      expect(daemon.sessions.get(session.id).done?.summary).toBe('Done.');
+      const url = 'https://github.com/acme/widgets/pull/8';
+      await client.request(
+        'hooks.event',
+        hookEvent(
+          'PostToolUse',
+          {
+            tool_name: 'Bash',
+            tool_input: { command: 'gh pr create --fill' },
+            tool_response: { stdout: url },
+          },
+          env,
+        ),
+      );
+      expect(daemon.store.artifactsOf([session.id])).toMatchObject([{ kind: 'pr', url }]);
+      await client.request('mcp.call', {
+        caller,
+        tool: 'add_artifact',
+        args: { kind: 'pr', title: 'PR', url: 'https://github.com/acme/widgets/pull/9' },
+      });
+      expect(daemon.sessions.get(session.id).done?.summary).toBe('Done.');
+    } finally {
+      release.resolve();
+      await stop;
+    }
+    expect(daemon.sessions.get(session.id)).toMatchObject({
+      state: 'ended',
+      done: { summary: 'Done.' },
+    });
   });
 
   it('leaves a reopened session alone when the Stop of its old run returns', async () => {
@@ -1348,7 +1396,7 @@ describe('daemon over its socket', () => {
     ).rejects.toThrow(/untrusted/);
   });
 
-  it.each(['interrupt', 'restart'])(
+  it.each(['interrupt', 'restart', 'stop', 'agent exit'])(
     'makes a decision question retryable after %s',
     async (action) => {
       const { id: projectId } = await client.request('projects.create', { name: 'Cache' });
@@ -1401,6 +1449,11 @@ describe('daemon over its socket', () => {
         expect(daemon.sessions.recoverAfterStart().has(agent.id)).toBe(false);
         await restartDaemon();
         expect(daemon.sessions.get(agent.id).state).toBe('ended');
+      } else if (action === 'stop') {
+        await daemon.sessions.stop(agent.id);
+      } else if (action === 'agent exit') {
+        daemon.host.kill(daemon.sessions.agentTerminal(agent.id)!.id);
+        await waitFor(() => daemon.sessions.get(agent.id).state === 'ended');
       } else
         await client.request(
           'hooks.event',
@@ -2287,6 +2340,63 @@ describe('daemon over its socket', () => {
       await waitFor(() => daemon.host.buffer(agent.id).includes('fake agent ready'));
     });
 
+    it('releases a child that becomes live during overlapping archives', async () => {
+      const { parent, live } = await family();
+      daemon.store.updateSession(live.id, { state: 'ended' });
+      const track = sessionPrograms.trackSessionPrograms;
+      const scan = vi
+        .spyOn(sessionPrograms, 'trackSessionPrograms')
+        .mockImplementation(async (...args) => {
+          if (args[0] === live.id) daemon.store.updateSession(live.id, { state: 'idle' });
+          return track(...args);
+        });
+      try {
+        await Promise.all([
+          daemon.sessions.archive(parent.id, 'keep'),
+          daemon.sessions.archiveEnded([live.id]),
+        ]);
+        expect(isLive(live.id)).toBe(true);
+        await expect(daemon.sessions.openShell(live.id)).resolves.toMatchObject({ kind: 'shell' });
+      } finally {
+        scan.mockRestore();
+      }
+    });
+
+    it('refuses new descendants while a child archive outlasts a failed parent archive', async () => {
+      const { parent, ended } = await family();
+      const scanning = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const track = sessionPrograms.trackSessionPrograms;
+      let first = true;
+      const scan = vi
+        .spyOn(sessionPrograms, 'trackSessionPrograms')
+        .mockImplementation(async (...args) => {
+          if (args[0] === ended.id) {
+            if (first) {
+              first = false;
+              throw new Error('child scan failed');
+            }
+            scanning.resolve();
+            await release.promise;
+          }
+          return track(...args);
+        });
+      const keeping = daemon.sessions.archive(parent.id, 'keep');
+      const archiving = daemon.sessions.archive(ended.id, 'archive');
+      try {
+        await expect(keeping).rejects.toThrow('child scan failed');
+        await scanning.promise;
+        await expect(
+          daemon.sessions.create({ cwd: '.', prompt: 'D', parentId: ended.id }),
+        ).rejects.toThrow('the parent session is archived');
+      } finally {
+        release.resolve();
+        scan.mockRestore();
+        await archiving;
+      }
+      expect(daemon.sessions.get(ended.id).state).toBe('archived');
+    });
+
     it('archives a session below that a stop sent first ended', async () => {
       const { parent, live } = await family();
       const stop = daemon.sessions.stop(live.id);
@@ -2443,12 +2553,476 @@ describe('daemon over its socket', () => {
       }
     ).inTurn(slow.id, () => held);
     const cleared = client.request('sessions.clearDone', { sessionIds: [slow.id, fast.id] });
-    await vi.waitFor(() => expect(daemon.sessions.get(fast.id).state).toBe('ended'));
-    expect(daemon.sessions.get(slow.id).state).toBe('idle');
-    release();
-    await queued;
-    expect(await cleared).toBe(2);
+    const checkOrder = async () => {
+      try {
+        await waitFor(() => daemon.sessions.get(fast.id).state === 'ended');
+        expect(daemon.sessions.get(slow.id).state).toBe('idle');
+      } finally {
+        release();
+      }
+    };
+    const [count] = await Promise.all([cleared, queued, checkOrder()]);
+    expect(count).toBe(2);
   });
+
+  it.each(['SessionStart', 'SessionEnd'])(
+    'keeps the session open until the last terminal finishes closing after %s',
+    async (hook) => {
+      await setConfig({
+        defaultAgent: 'claude',
+        agents: { claude: { command: fakeAgentCommand, resume: null } },
+      });
+      const { session } = await startSession();
+      daemon.store.updateSession(session.id, { state: 'idle' });
+      const shell = await daemon.sessions.openShell(session.id);
+      const wait = daemon.host.waitForExit.bind(daemon.host);
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      let closing = false;
+      vi.spyOn(daemon.host, 'waitForExit').mockImplementation(async (id, timeout) => {
+        await wait(id, timeout);
+        if (id === shell.id) {
+          closing = true;
+          await held;
+        }
+      });
+      const stop = daemon.sessions.stop(session.id);
+      try {
+        await waitFor(() => closing && daemon.sessions.agentShellPid(session.id) === null);
+        await client.request(
+          'hooks.event',
+          hookEvent(hook, { session_id: 'new-id' }, { sessionEnv: session.id }),
+        );
+        expect(daemon.sessions.get(session.id).agentSessionId).toBe('new-id');
+        await client.request(
+          'hooks.event',
+          hookEvent('UserPromptSubmit', { prompt: 'Check the ports' }, { sessionEnv: session.id }),
+        );
+        expect(daemon.store.activityShown(session.id, [], 0).map((entry) => entry.text)).toContain(
+          'Check the ports',
+        );
+        await client.request(
+          'hooks.event',
+          hookEvent('SessionEnd', {}, { sessionEnv: session.id }),
+        );
+        await client.request('hooks.event', hookEvent('SessionEnd', { session_id: 'new-id' }));
+        expect(daemon.sessions.get(session.id).state).not.toBe('ended');
+        await expect(daemon.sessions.openShell(session.id)).rejects.toMatchObject({
+          code: 'invalid',
+        });
+      } finally {
+        release();
+        await stop;
+      }
+      expect(daemon.sessions.get(session.id).state).toBe('ended');
+      expect(daemon.store.activityOf([session.id], 1)).toMatchObject([{ text: 'Stopped' }]);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')('stops a job that cleared its environment', async () => {
+    const { session } = await startSession();
+    const shell = await daemon.sessions.openShell(session.id);
+    daemon.host.write(
+      shell.id,
+      `env -i /bin/sh -c 'trap "" HUP TERM; echo $$ > job.pid; exec sleep 30'\r`,
+    );
+    const file = join(repo, 'job.pid');
+    await waitFor(() => existsSync(file) && readFileSync(file, 'utf8').trim() !== '');
+    const pid = Number(readFileSync(file, 'utf8'));
+    await daemon.sessions.stop(session.id);
+    await expectStopped(pid);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'keeps a failed stop retryable after a late SessionEnd and a skipped Clear',
+    async () => {
+      const { session } = await startSession();
+      const shell = await daemon.sessions.openShell(session.id);
+      daemon.host.write(
+        shell.id,
+        `env -i /bin/sh -c 'trap "" HUP TERM; echo $$ > job.pid; exec sleep 30'\r`,
+      );
+      const file = join(repo, 'job.pid');
+      await waitFor(() => existsSync(file) && readFileSync(file, 'utf8').trim() !== '');
+      const pid = Number(readFileSync(file, 'utf8'));
+      const kill = process.kill.bind(process);
+      const signal = vi.spyOn(process, 'kill').mockImplementation((target, name) => {
+        if (target === pid && name) throw Object.assign(new Error('denied'), { code: 'EPERM' });
+        return kill(target, name);
+      });
+      try {
+        await expect(daemon.sessions.stop(session.id)).rejects.toThrow();
+        const lateEnd = () =>
+          client.request('hooks.event', hookEvent('SessionEnd', {}, { sessionEnv: session.id }));
+        await lateEnd();
+        expect(isAlive(pid)).toBe(true);
+        expect(daemon.sessions.get(session.id).state).not.toBe('ended');
+        signal.mockRestore();
+        const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
+        daemon.store.updateSession(session.id, { state: 'idle', done });
+        const track = sessionPrograms.trackSessionPrograms;
+        const scan = vi
+          .spyOn(sessionPrograms, 'trackSessionPrograms')
+          .mockImplementationOnce(async (...args) => {
+            daemon.store.updateSession(session.id, { done: null });
+            return track(...args);
+          });
+        try {
+          expect(await daemon.sessions.clearDone([session.id])).toBe(0);
+        } finally {
+          scan.mockRestore();
+        }
+        await lateEnd();
+        expect(daemon.sessions.get(session.id).state).not.toBe('ended');
+        await daemon.sessions.stop(session.id);
+        await expectStopped(pid);
+        expect(daemon.sessions.get(session.id).state).toBe('ended');
+      } finally {
+        signal.mockRestore();
+      }
+    },
+  );
+
+  it('keeps interactive job control in a tracked session shell', async () => {
+    await restartDaemon(undefined, { env: { ...daemonEnv(), SHELL: '/bin/bash' } });
+    const { session } = await startSession();
+    const { id } = await daemon.sessions.openShell(session.id);
+    const { host } = daemon;
+    await host.waitForOutput(id, 20_000);
+    const expectBusy = (busy: boolean) =>
+      vi.waitFor(
+        async () => {
+          await host.refreshForeground();
+          expect(host.runsJob(id), host.buffer(id)).toBe(busy);
+        },
+        { timeout: waitTimeout },
+      );
+    const output = (file: string) => {
+      const path = join(repo, file);
+      return existsSync(path) ? readFileSync(path, 'utf8').trim() : '';
+    };
+    host.write(
+      id,
+      `bash -c 'echo ready > job; read line; echo "$line" > resumed; exec sleep 60'\r`,
+    );
+    await waitFor(() => output('job') === 'ready');
+    await expectBusy(true);
+    host.write(id, '\x1a');
+    await expectBusy(false);
+    host.write(id, 'jobs -sp > stopped\r');
+    await waitFor(() => /^\d+$/.test(output('stopped')));
+    await expectBusy(false);
+    host.write(id, 'fg\r');
+    await expectBusy(true);
+    host.write(id, 'continued\r');
+    await waitFor(() => output('resumed') === 'continued');
+    host.write(id, '\x03');
+    await expectBusy(false);
+    host.write(id, 'echo ready > prompt\r');
+    await waitFor(() => output('prompt') === 'ready');
+    expect(daemon.sessions.agentRunning(session.id)).toBe(true);
+  });
+
+  function writeServerLauncher(unmarked: boolean) {
+    writeFileSync(
+      join(repo, 'server.cjs'),
+      `
+      process.on('SIGHUP', () => {});
+      process.on('SIGTERM', () => {});
+      setTimeout(() => process.exit(), 30000);
+      const server = require('node:net').createServer();
+      server.listen(0, '127.0.0.1', () => {
+        require('node:fs').writeFileSync(process.argv[2], String(server.address().port));
+      });
+    `,
+    );
+    writeFileSync(
+      join(repo, 'launch.cjs'),
+      `
+      const child = require('node:child_process').spawn(process.execPath, ['server.cjs', process.argv[2]], {
+        detached: true, stdio: 'ignore', env: ${unmarked ? '{}' : 'process.env'},
+      });
+      child.unref();
+    `,
+    );
+  }
+
+  async function launchServer(id: string, name: string, agent = false) {
+    if (!agent) {
+      const shell = await daemon.sessions.openShell(id);
+      daemon.host.write(shell.id, `node launch.cjs ${name} && echo launched > ${name}.done\r`);
+    }
+    await waitFor(
+      () => (agent || existsSync(join(repo, name + '.done'))) && existsSync(join(repo, name)),
+    );
+    const file = join(repo, name);
+    await waitFor(() => readFileSync(file, 'utf8').trim() !== '');
+    return Number(readFileSync(file, 'utf8'));
+  }
+
+  async function expectPortFree(port: number) {
+    const probe = createServer();
+    await new Promise<void>((resolve, reject) => {
+      probe.once('error', reject);
+      probe.listen(port, '127.0.0.1', () => probe.close(() => resolve()));
+    });
+  }
+
+  it.runIf(process.platform === 'win32')(
+    'frees a detached server port opened by a Windows shell profile before its first prompt',
+    async () => {
+      const { session } = await startSession();
+      writeServerLauncher(true);
+      writeFileSync(
+        join(home, '.bash_profile'),
+        'node launch.cjs startup && echo done > launched\n',
+      );
+      const attach = vi
+        .spyOn(sessionPrograms.ProcessFamily.prototype, 'attachWindowsShell')
+        .mockReturnValue(false);
+      try {
+        await daemon.sessions.openShell(session.id);
+        await waitFor(() => attach.mock.calls.length >= 2);
+        expect(existsSync(join(repo, 'launched'))).toBe(false);
+      } finally {
+        attach.mockRestore();
+      }
+      const portFile = join(repo, 'startup');
+      await waitFor(
+        () =>
+          existsSync(join(repo, 'launched')) &&
+          existsSync(portFile) &&
+          !!readFileSync(portFile, 'utf8'),
+      );
+      const port = Number(readFileSync(portFile, 'utf8'));
+      await client.request('sessions.stop', { sessionId: session.id });
+      expect(daemon.sessions.get(session.id).state).toBe('ended');
+      await expectPortFree(port);
+    },
+  );
+
+  it
+    .skipIf(process.platform === 'win32')
+    .each(['restart after a failed scan', 'Stop after closing the tab'])(
+    'frees a server port when an unmarked shell ignores SIGHUP during %s',
+    async (action) => {
+      writeServerLauncher(true);
+      const { session } = await startSession();
+      const host = daemon.host;
+      const spawn = host.spawn.bind(host);
+      // On macOS the shell is a direct child of the daemon. Exercise that path on Linux too.
+      const direct = vi
+        .spyOn(host, 'spawn')
+        .mockImplementationOnce((options) =>
+          spawn(process.platform === 'linux' ? { ...options, family: undefined } : options),
+        );
+      const shell = await daemon.sessions.openShell(session.id).finally(() => direct.mockRestore());
+      const identity = host.shellIdentity(shell.id)!;
+      host.write(shell.id, 'exec env -i "$(command -v node)" server.cjs own\r');
+      const file = join(repo, 'own');
+      await waitFor(() => existsSync(file) && !!readFileSync(file, 'utf8'));
+      const port = Number(readFileSync(file, 'utf8'));
+      const scan = vi.spyOn(sessionPrograms, 'trackSessionPrograms');
+      try {
+        if (action === 'restart after a failed scan') {
+          scan.mockRejectedValueOnce(new Error('scan failed'));
+          client.close();
+          await daemon.stop();
+        } else {
+          await client.request('terminals.close', { terminalId: shell.id });
+          await client.request('sessions.stop', { sessionId: session.id });
+          expect(daemon.sessions.get(session.id).state).toBe('ended');
+        }
+        await expectPortFree(port);
+      } finally {
+        scan.mockRestore();
+        const cleanup = await sessionPrograms.trackSessionPrograms(
+          session.id,
+          [identity],
+          new sessionPrograms.ProcessFamily(),
+        );
+        await cleanup();
+      }
+    },
+  );
+
+  it.each(['scan', 'cleanup'])(
+    'frees a detached server port and finishes shutdown when another session fails during %s',
+    async (failure) => {
+      writeServerLauncher(true);
+      const { session: broken } = await startSession();
+      const { session: other } = await startSession();
+      const port = await launchServer(other.id, 'other');
+      const track = sessionPrograms.trackSessionPrograms;
+      const close = vi.spyOn(sessionPrograms.ProcessFamily.prototype, 'close');
+      const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+      const error = new Error(`${failure} failed`);
+      let scans = 0;
+      const stop = vi.fn(async () => {
+        throw error;
+      });
+      const scan = vi
+        .spyOn(sessionPrograms, 'trackSessionPrograms')
+        .mockImplementation(async (...args) => {
+          if (args[0] !== broken.id) return track(...args);
+          // Let a regression finish shutdown so the test can report the extra attempts.
+          if (++scans > 2) return track(...args);
+          if (failure === 'scan') throw error;
+          return stop;
+        });
+      try {
+        client.close();
+        await daemon.stop();
+        expect(scans).toBeLessThanOrEqual(2);
+        expect(stop).toHaveBeenCalledTimes(failure === 'cleanup' ? 1 : 0);
+        expect(stderr).toHaveBeenCalledWith(
+          expect.stringContaining(`could not stop programs for ${broken.id}: ${error}`),
+        );
+        expect(close).toHaveBeenCalledTimes(2);
+        await expectPortFree(port);
+      } finally {
+        scan.mockRestore();
+        close.mockRestore();
+        stderr.mockRestore();
+      }
+    },
+  );
+
+  it.each(['normal', 'failed initial scan'])(
+    'frees a detached server port before daemon restart (%s)',
+    async (scanResult) => {
+      writeServerLauncher(true);
+      const { session } = await startSession();
+      const port = await launchServer(session.id, 'own');
+      const scan = vi.spyOn(sessionPrograms, 'trackSessionPrograms');
+      if (scanResult === 'failed initial scan')
+        scan.mockRejectedValueOnce(new Error('scan failed'));
+      try {
+        client.close();
+        await daemon.stop();
+        await expectPortFree(port);
+      } finally {
+        scan.mockRestore();
+      }
+      await startDaemon();
+      await waitFor(() => daemon.sessions.agentRunning(session.id));
+      expect(daemon.sessions.get(session.id).state).not.toBe('ended');
+    },
+  );
+
+  it.each(['agent', 'shell', 'shell without a marker'])(
+    'frees a detached server port from the %s and keeps another session in the same folder running',
+    async (source) => {
+      writeServerLauncher(source === 'shell without a marker');
+      const second = await startSession();
+      try {
+        const other = await launchServer(second.session.id, 'other');
+        if (source === 'agent') {
+          await setConfig({
+            agents: {
+              fake: { command: `node launch.cjs own && ${fakeAgentCommand}`, resume: null },
+            },
+          });
+        }
+        const first = await startSession();
+        const own = await launchServer(first.session.id, 'own', source === 'agent');
+        await client.request('sessions.stop', { sessionId: first.session.id });
+        await expectPortFree(own);
+        await new Promise<void>((resolve, reject) => {
+          const socket = connect(other, '127.0.0.1', () => {
+            socket.destroy();
+            resolve();
+          });
+          socket.once('error', reject);
+        });
+      } finally {
+        await daemon.sessions.stop(second.session.id);
+      }
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'frees a detached server port inherited from a launcher during SIGHUP',
+    async () => {
+      const { session } = await startSession();
+      const shell = await daemon.sessions.openShell(session.id);
+      writeFileSync(
+        join(repo, 'shutdown.cjs'),
+        `
+        const fs = require('node:fs');
+        const server = require('node:net').createServer();
+        process.once('SIGHUP', () => {
+          const child = require('node:child_process').spawn(process.execPath, ['-e',
+            'setTimeout(() => {}, 15000)'], {
+            env: {}, detached: true, stdio: ['ignore', 'ignore', 'ignore', server._handle.fd],
+          });
+          fs.writeFileSync('spawned', String(child.pid));
+          child.unref();
+          process.exit();
+        });
+        server.listen(0, '127.0.0.1', () => fs.writeFileSync('port', String(server.address().port)));
+        `,
+      );
+      daemon.host.write(shell.id, 'exec node shutdown.cjs\r');
+      const portFile = join(repo, 'port');
+      await waitFor(() => existsSync(portFile) && !!readFileSync(portFile, 'utf8'));
+      const port = Number(readFileSync(portFile, 'utf8'));
+      await client.request('sessions.stop', { sessionId: session.id });
+      expect(daemon.sessions.get(session.id).state).toBe('ended');
+      const pid = Number(readFileSync(join(repo, 'spawned'), 'utf8'));
+      expect(pid).toBeGreaterThan(1);
+      await expectStopped(pid);
+      await expectPortFree(port);
+    },
+  );
+
+  it.each(['running', 'gone'])(
+    'stops a detached child with a filtered environment when its launcher is %s',
+    async (launcher) => {
+      const { session } = await startSession();
+      const shell = await daemon.sessions.openShell(session.id);
+      writeFileSync(
+        join(repo, 'parent.cjs'),
+        `
+      const env = { ...process.env };
+      delete env.SESSIONHUB_PROCESS_OWNER;
+      const child = require('node:child_process').spawn(process.execPath, ['child.cjs'], {
+        detached: true, stdio: 'ignore', env,
+      });
+      if (${launcher === 'gone'}) child.unref();
+    `,
+      );
+      writeFileSync(
+        join(repo, 'child.cjs'),
+        `
+      process.on('SIGTERM', () => {});
+      setTimeout(() => process.exit(), 30000);
+      require('node:fs').writeFileSync('ready', String(process.pid));
+    `,
+      );
+      const replaceShell = launcher === 'gone' && process.platform !== 'win32';
+      daemon.host.write(
+        shell.id,
+        replaceShell ? 'exec node parent.cjs\r' : 'node parent.cjs && echo done > parent.done\r',
+      );
+      const ready = join(repo, 'ready');
+      await waitFor(() => existsSync(ready) && readFileSync(ready, 'utf8').trim() !== '');
+      const pid = Number(readFileSync(ready, 'utf8'));
+      if (launcher === 'gone')
+        await waitFor(() =>
+          replaceShell ? !daemon.host.isAlive(shell.id) : existsSync(join(repo, 'parent.done')),
+        );
+      await daemon.sessions.stop(session.id);
+      await expectStopped(pid);
+    },
+  );
+
+  async function expectStopped(pid: number) {
+    if (!isAlive(pid)) return;
+    const processes = await readProcesses();
+    expect(processes.some((row) => row.pid === process.pid)).toBe(true);
+    expect(processes.some((row) => row.pid === pid && !row.zombie)).toBe(false);
+  }
 
   it('moves a done session to the Ended group when the owner stops it, and keeps the report', async () => {
     const report = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
@@ -2511,14 +3085,51 @@ describe('daemon over its socket', () => {
     expect(daemon.sessions.terminals(session.id).filter((terminal) => terminal.alive)).toEqual([]);
   });
 
+  it('refuses an independent launch while its caller has an archive queued behind a reopen', async () => {
+    const caller = await daemon.sessions.create({ cwd: repo });
+    const release = Promise.withResolvers<void>();
+    const refresh = vi.spyOn(daemon.sessions, 'refreshAgents').mockReturnValueOnce(release.promise);
+    const reopen = daemon.sessions.reopen(caller.id);
+    const archive = daemon.sessions.archive(caller.id, 'archive');
+    try {
+      await expect(
+        daemon.sessions.create({ cwd: repo }, 'agent', { siblingOf: caller.id }),
+      ).rejects.toThrow('The calling session has stopped.');
+    } finally {
+      release.resolve();
+      refresh.mockRestore();
+      await Promise.all([reopen, archive]);
+    }
+  });
+
+  it('finishes a reopen when a queued archive cannot scan processes', async () => {
+    const { session } = await startSession();
+    await daemon.sessions.stop(session.id);
+    const scan = vi
+      .spyOn(sessionPrograms, 'trackSessionPrograms')
+      .mockRejectedValueOnce(new Error('scan failed'));
+    const writes = vi.spyOn(daemon.host, 'write');
+    try {
+      const reopen = daemon.sessions.reopen(session.id);
+      await expect(daemon.sessions.archive(session.id, 'archive')).rejects.toThrow('scan failed');
+      await reopen;
+      const id = daemon.sessions.agentTerminal(session.id)!.id;
+      expect(writes).toHaveBeenCalledWith(id, expect.stringContaining('fake-agent.mjs'));
+    } finally {
+      writes.mockRestore();
+      scan.mockRestore();
+    }
+  });
+
   it('refuses to reopen an archived session, also between two archives', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const first = daemon.sessions.archive(session.id, 'archive');
     const second = daemon.sessions.archive(session.id, 'archive');
     await first;
-    const reopen = daemon.sessions.reopen(session.id);
-    await second;
-    await expect(reopen).rejects.toMatchObject({ code: 'invalid' });
+    await Promise.all([
+      second,
+      expect(daemon.sessions.reopen(session.id)).rejects.toMatchObject({ code: 'invalid' }),
+    ]);
     expect(daemon.sessions.get(session.id).state).toBe('archived');
   });
 
@@ -2829,12 +3440,85 @@ describe('daemon over its socket', () => {
   it('ends the session when its agent terminal exits', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });
+    const shell = await daemon.sessions.openShell(session.id);
     await waitFor(() => daemon.host.buffer(terminal!.id).includes('fake agent ready'));
     await client.request('terminals.write', { terminalId: terminal!.id, data: 'quit\r' });
     await client.request('terminals.write', { terminalId: terminal!.id, data: 'exit\r' });
     await waitFor(() => daemon.sessions.get(session.id).state === 'ended');
+    expect(daemon.host.isAlive(shell.id)).toBe(false);
     expect(daemon.sessions.get(session.id).endedAt).toEqual(expect.any(Number));
     expect(daemon.store.activityOf([session.id], 1)).toMatchObject([{ text: 'Ended' }]);
+  });
+
+  it.each(['PR hook', 'PR tool', 'prompt'])(
+    'a new %s invalidates Done during agent exit',
+    async (source) => {
+      const { session, terminal } = await startSession();
+      const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
+      daemon.store.updateSession(session.id, { state: 'idle', done });
+      const closing = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      vi.spyOn(daemon.host, 'waitForExit').mockImplementationOnce(async () => {
+        closing.resolve();
+        await release.promise;
+      });
+      daemon.host.write(terminal.id, 'quit\rexit\r');
+      await closing.promise;
+      const url = 'https://github.com/acme/widgets/pull/42';
+      try {
+        if (source === 'prompt') {
+          await client.request(
+            'hooks.event',
+            hookEvent(
+              'UserPromptSubmit',
+              { prompt: 'Check the ports' },
+              { sessionEnv: session.id },
+            ),
+          );
+        } else if (source === 'PR hook') {
+          await client.request(
+            'hooks.event',
+            hookEvent(
+              'PostToolUse',
+              {
+                tool_name: 'Bash',
+                tool_input: { command: 'gh pr create --fill' },
+                tool_response: { stdout: url },
+              },
+              { sessionEnv: session.id },
+            ),
+          );
+        } else {
+          await client.request('mcp.call', {
+            caller: { sessionEnv: session.id, parentPid: 0 },
+            tool: 'add_artifact',
+            args: { kind: 'pr', title: 'PR', url },
+          });
+        }
+      } finally {
+        release.resolve();
+        await daemon.sessions.settleStops();
+      }
+      expect(daemon.sessions.get(session.id)).toMatchObject({ state: 'ended', done: null });
+    },
+  );
+
+  it('clears the same done report when agent exit finishes before Clear runs', async () => {
+    const { session, terminal } = await startSession();
+    const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
+    daemon.store.updateSession(session.id, { state: 'idle', done });
+    const closing = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    vi.spyOn(daemon.host, 'waitForExit').mockImplementationOnce(async () => {
+      closing.resolve();
+      await release.promise;
+    });
+    daemon.host.write(terminal.id, 'quit\rexit\r');
+    await closing.promise;
+    const cleared = daemon.sessions.clearDone([session.id]);
+    release.resolve();
+    expect(await cleared).toBe(1);
+    expect(daemon.sessions.get(session.id).done?.clearedAt).toEqual(expect.any(Number));
   });
 
   it('starts the agent and the shell tabs again when a reopen follows a stop at once', async () => {
@@ -4489,6 +5173,250 @@ describe('daemon over its socket', () => {
     expect(await daemon.sessions.reopenAll()).toBe(0);
   });
 
+  it('finishes an accepted stop before the daemon restarts', async () => {
+    const { session } = await startSession();
+    const closing = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const wait = daemon.host.waitForExit.bind(daemon.host);
+    vi.spyOn(daemon.host, 'waitForExit').mockImplementation(async (id, timeout) => {
+      await wait(id, timeout);
+      closing.resolve();
+      await release.promise;
+    });
+    const stop = daemon.sessions.stop(session.id);
+    await closing.promise;
+    const restarting = restartDaemon();
+    setTimeout(release.resolve, 100);
+    await Promise.all([stop, restarting]);
+    expect(daemon.sessions.get(session.id).state).toBe('ended');
+    expect(daemon.sessions.agentShellPid(session.id)).toBeNull();
+  });
+
+  it('archives a failed start when shutdown begins during its launch hook', async () => {
+    const scan = vi
+      .spyOn(sessionPrograms, 'trackSessionPrograms')
+      .mockRejectedValue(new Error('scan failed'));
+    const starting = Promise.withResolvers<string>();
+    const release = Promise.withResolvers<void>();
+    const start = daemon.sessions.create({ cwd: repo }, 'owner', {
+      beforeLaunch: async ({ id }) => {
+        starting.resolve(id);
+        await release.promise;
+        throw new Error('pin failed');
+      },
+    });
+    const id = await starting.promise;
+    const restarting = restartDaemon();
+    release.resolve();
+    try {
+      await Promise.all([expect(start).rejects.toThrow('pin failed'), restarting]);
+      expect(scan).not.toHaveBeenCalled();
+    } finally {
+      scan.mockRestore();
+    }
+    expect(daemon.sessions.get(id).state).toBe('archived');
+  });
+
+  it('keeps a permission request when Stop cannot read the process list', async () => {
+    const { session } = await startSession();
+    vi.spyOn(daemon.host, 'runsJob').mockReturnValue(true);
+    const scanning = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const scan = vi
+      .spyOn(sessionPrograms, 'trackSessionPrograms')
+      .mockImplementationOnce(async () => {
+        scanning.resolve();
+        await release.promise;
+        throw new Error('scan failed');
+      });
+    const stop = daemon.sessions.stop(session.id);
+    await scanning.promise;
+    try {
+      expect(daemon.sessions.agentRunning(session.id)).toBe(true);
+      await client.request(
+        'hooks.event',
+        hookEvent(
+          'PermissionRequest',
+          {
+            tool_name: 'Bash',
+            tool_use_id: 'one',
+            tool_input: { command: 'print' },
+          },
+          { sessionEnv: session.id },
+        ),
+      );
+    } finally {
+      release.resolve();
+      scan.mockRestore();
+      await expect(stop).rejects.toThrow('scan failed');
+    }
+    expect(daemon.sessions.get(session.id).state).toBe('needs_you');
+  });
+
+  it('keeps Stop retryable when SessionEnd arrives during a failed scan', async () => {
+    const { session, terminal } = await startSession();
+    const shell = await daemon.sessions.openShell(session.id);
+    const env = { sessionEnv: session.id, ...agentChain(session.id) };
+    await client.request('hooks.event', hookEvent('SessionStart', { session_id: 'claude-1' }, env));
+    const scan = vi
+      .spyOn(sessionPrograms, 'trackSessionPrograms')
+      .mockImplementationOnce(async () => {
+        await client.request(
+          'hooks.event',
+          hookEvent('SessionEnd', { session_id: 'claude-1' }, env),
+        );
+        expect(daemon.sessions.get(session.id).state).not.toBe('ended');
+        throw new Error('scan failed');
+      });
+    try {
+      await expect(daemon.sessions.stop(session.id)).rejects.toThrow('scan failed');
+      expect(daemon.sessions.get(session.id).state).not.toBe('ended');
+      await client.request('hooks.event', hookEvent('SessionEnd', { session_id: 'claude-1' }, env));
+      expect(daemon.sessions.get(session.id).state).not.toBe('ended');
+      expect(daemon.host.isAlive(terminal.id)).toBe(true);
+      expect(daemon.host.isAlive(shell.id)).toBe(true);
+      await daemon.sessions.stop(session.id);
+      expect(daemon.sessions.get(session.id).state).toBe('ended');
+      expect(daemon.host.isAlive(terminal.id)).toBe(false);
+      expect(daemon.host.isAlive(shell.id)).toBe(false);
+    } finally {
+      scan.mockRestore();
+    }
+  });
+
+  it('handles an agent exit during a failed process scan', async () => {
+    const { session, terminal } = await startSession();
+    const shell = await daemon.sessions.openShell(session.id);
+    const scan = vi
+      .spyOn(sessionPrograms, 'trackSessionPrograms')
+      .mockImplementationOnce(async () => {
+        daemon.host.kill(terminal.id);
+        await daemon.host.waitForExit(terminal.id, 2000);
+        throw new Error('scan failed');
+      });
+    try {
+      await expect(daemon.sessions.stop(session.id)).rejects.toThrow('scan failed');
+      await daemon.sessions.settleStops();
+      expect(daemon.sessions.get(session.id).state).toBe('ended');
+      expect(daemon.host.isAlive(shell.id)).toBe(false);
+    } finally {
+      scan.mockRestore();
+    }
+  });
+
+  it('finishes an agent exit queued behind a reopen before a daemon restart', async () => {
+    const { session } = await startSession();
+    await daemon.sessions.stop(session.id);
+    const exited = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async (id) => {
+      daemon.host.kill(id);
+      await daemon.host.waitForExit(id, 2000);
+      exited.resolve();
+      await release.promise;
+    });
+    const reopen = daemon.sessions.reopen(session.id);
+    await exited.promise;
+    const restarting = restartDaemon();
+    release.resolve();
+    await Promise.all([reopen, restarting]);
+    expect(daemon.sessions.get(session.id).state).toBe('ended');
+  });
+
+  it.each(['stop', 'clear'])(
+    'handles a new prompt during the process scan for %s',
+    async (action) => {
+      const { session } = await startSession();
+      const done = { delivered: [], leftOut: [], summary: 'All done.', at: 1, clearedAt: null };
+      daemon.store.updateSession(session.id, { state: 'idle', done });
+      const track = sessionPrograms.trackSessionPrograms;
+      const scan = vi
+        .spyOn(sessionPrograms, 'trackSessionPrograms')
+        .mockImplementationOnce(async (...args) => {
+          await client.request(
+            'hooks.event',
+            hookEvent('UserPromptSubmit', { prompt: 'More work' }, { sessionEnv: session.id }),
+          );
+          if (action === 'clear')
+            await client.request('mcp.call', {
+              caller: { sessionEnv: session.id, parentPid: 0 },
+              tool: 'end_turn',
+              args: { waiting_for: 'nothing' },
+            });
+          return track(...args);
+        });
+      try {
+        if (action === 'clear') {
+          expect(await daemon.sessions.clearDone([session.id])).toBe(0);
+          expect(daemon.sessions.agentShellPid(session.id)).not.toBeNull();
+          await client.request(
+            'hooks.event',
+            hookEvent('SessionEnd', {}, { sessionEnv: session.id }),
+          );
+          expect(daemon.sessions.get(session.id).state).toBe('ended');
+        } else {
+          await daemon.sessions.stop(session.id);
+          expect(daemon.sessions.get(session.id).state).toBe('ended');
+        }
+        expect(daemon.sessions.get(session.id).done).toBeNull();
+      } finally {
+        scan.mockRestore();
+      }
+    },
+  );
+
+  it('ends a session that became live during the initial scan for Stop', async () => {
+    const { session } = await startSession();
+    daemon.store.updateSession(session.id, { state: 'ended' });
+    const track = sessionPrograms.trackSessionPrograms;
+    const scan = vi
+      .spyOn(sessionPrograms, 'trackSessionPrograms')
+      .mockImplementationOnce(async (...args) => {
+        daemon.store.updateSession(session.id, { state: 'idle' });
+        return track(...args);
+      });
+    try {
+      await daemon.sessions.stop(session.id);
+      expect(daemon.sessions.get(session.id).state).toBe('ended');
+    } finally {
+      scan.mockRestore();
+    }
+  });
+
+  it.each(['stop', 'archive'])(
+    'launches the agent when %s fails as the first shell prompt arrives',
+    async (action) => {
+      const prompt = Promise.withResolvers<string>();
+      const ready = Promise.withResolvers<void>();
+      const wait = daemon.host.waitForOutput.bind(daemon.host);
+      vi.spyOn(daemon.host, 'waitForOutput').mockImplementationOnce(async (id, timeout) => {
+        await wait(id, timeout);
+        prompt.resolve(id);
+        await ready.promise;
+      });
+      const start = daemon.sessions.create({ cwd: repo });
+      const terminal = await prompt.promise;
+      const writes = vi.spyOn(daemon.host, 'write');
+      const scan = vi
+        .spyOn(sessionPrograms, 'trackSessionPrograms')
+        .mockImplementationOnce(async () => {
+          ready.resolve();
+          await new Promise((resolve) => setImmediate(resolve));
+          throw new Error('scan failed');
+        });
+      try {
+        const id = daemon.store.getTerminal(terminal)!.sessionId;
+        const stopping =
+          action === 'stop' ? daemon.sessions.stop(id) : daemon.sessions.archive(id, 'archive');
+        await expect(stopping).rejects.toThrow('scan failed');
+        await start;
+        expect(writes).toHaveBeenCalledWith(terminal, expect.stringContaining('fake-agent.mjs'));
+      } finally {
+        scan.mockRestore();
+      }
+    },
+  );
+
   it('keeps a session that the owner stopped in Ended after a restart', async () => {
     const { session } = await startSession();
     await client.request('sessions.stop', { sessionId: session.id });
@@ -4851,6 +5779,60 @@ describe('daemon over its socket', () => {
       }
       expect(await client.request('worktrees.list', { sessionId: parent.id })).toEqual([]);
       expect(daemon.store.getSession(parent.id)!.createdWorktree).toBeNull();
+    });
+
+    it.each(['archive', 'archiveEnded'] as const)(
+      '%s finishes other worktrees when one stop fails',
+      async (method) => {
+        const created = sessionWorktree('other0a0');
+        const parent = await client.request('sessions.create', { cwd: repo });
+        const child = await daemon.sessions.create({
+          cwd: created.path,
+          prompt: 'A',
+          parentId: parent.id,
+        });
+        daemon.store.updateSession(child.id, { createdWorktree: created });
+        if (method === 'archiveEnded') {
+          await daemon.sessions.stop(parent.id);
+          await daemon.sessions.stop(child.id);
+        }
+        const terminal = daemon.sessions.agentTerminal(parent.id)!;
+        const wait = daemon.host.waitForExit.bind(daemon.host);
+        vi.spyOn(daemon.host, 'waitForExit').mockImplementation(async (id, timeout) => {
+          await wait(id, timeout);
+          if (id === terminal.id) throw new Error('stop failed');
+        });
+        const archive =
+          method === 'archive'
+            ? daemon.sessions.archive(parent.id, 'archive')
+            : daemon.sessions.archiveEnded([parent.id, child.id]);
+        await expect(archive).rejects.toThrow('stop failed');
+        expect(daemon.sessions.get(parent.id).state).not.toBe('archived');
+        expect(daemon.sessions.get(child.id).state).toBe('archived');
+        expect(existsSync(created.path)).toBe(false);
+      },
+    );
+
+    it('finishes archive cleanup before a daemon restart', async () => {
+      const scanning = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      await restartDaemon(undefined, {
+        processFolders: async () => {
+          scanning.resolve();
+          await release.promise;
+          return [];
+        },
+      });
+      const created = sessionWorktree('restart1');
+      const session = await client.request('sessions.create', { cwd: created.path });
+      daemon.store.updateSession(session.id, { createdWorktree: created });
+      const archive = daemon.sessions.archive(session.id, 'archive');
+      await scanning.promise;
+      const restarting = restartDaemon();
+      setTimeout(release.resolve, 100);
+      await Promise.all([archive, restarting]);
+      expect(existsSync(created.path)).toBe(false);
+      expect(daemon.sessions.get(session.id).createdWorktree).toBeNull();
     });
 
     it('removes the unused worktree of an ended session that the sidebar clears', async () => {
@@ -7255,6 +8237,58 @@ describe('daemon over its socket', () => {
       return { release, reading, launches };
     };
 
+    it('launches a child whose scan failed while the parent is still archiving', async () => {
+      const parent = await client.request('sessions.create', { cwd: repo, inMainCheckout: true });
+      const { release, reading, launches } = await holdMainCheckoutReads();
+      const child = daemon.sessions.create({ cwd: repo, parentId: parent.id, prompt: 'Check it' });
+      await reading;
+      const track = sessionPrograms.trackSessionPrograms;
+      const scan = vi
+        .spyOn(sessionPrograms, 'trackSessionPrograms')
+        .mockImplementation(async (...args) => {
+          if (args[0] !== parent.id) throw new Error('child scan failed');
+          await new Promise((resolve) => setImmediate(resolve));
+          release();
+          await snapshotTime();
+          return track(...args);
+        });
+      try {
+        await expect(daemon.sessions.archive(parent.id, 'archive')).rejects.toThrow(
+          'child scan failed',
+        );
+        const session = await child;
+        expect(launches).toHaveBeenCalledOnce();
+        expect(daemon.sessions.agentShellPid(session.id)).not.toBeNull();
+      } finally {
+        scan.mockRestore();
+        release();
+      }
+    });
+
+    it('runs review setup before launch when archive fails during the first snapshot', async () => {
+      const { release, reading, launches } = await holdMainCheckoutReads();
+      const beforeLaunch = vi.fn(async () => {});
+      const start = daemon.sessions.create({ cwd: repo }, 'owner', { beforeLaunch });
+      await reading;
+      const scan = vi
+        .spyOn(sessionPrograms, 'trackSessionPrograms')
+        .mockImplementationOnce(async () => {
+          release();
+          await snapshotTime();
+          throw new Error('scan failed');
+        });
+      try {
+        const id = daemon.store.listSessions()[0]!.id;
+        await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow('scan failed');
+        await start;
+        expect(beforeLaunch).toHaveBeenCalledBefore(launches);
+        expect(launches).toHaveBeenCalledOnce();
+      } finally {
+        scan.mockRestore();
+        release();
+      }
+    });
+
     it.each(['same', 'replaced', 'revoked', 'claimed'])(
       'rechecks pending trust after shutdown before the first launch (%s)',
       async (stage) => {
@@ -8041,9 +9075,14 @@ PROMPT_COMMAND='unset SESSIONHUB_LAUNCH_CWD; if [[ $loaded == yes && -f project.
       async (kind) => {
         const { caller, file, lock, original, trust } = await holdGeminiTrustLock();
         const writes = vi.spyOn(daemon.host, 'write');
+        const waitForExit = daemon.host.waitForExit.bind(daemon.host);
         let stop: Promise<void> | undefined;
         vi.spyOn(geminiPreparer, 'trust').mockImplementationOnce((...args) => {
           const waiting = trust(...args);
+          vi.spyOn(daemon.host, 'waitForExit').mockImplementationOnce(async (...args) => {
+            await waiting;
+            await waitForExit(...args);
+          });
           const session = daemon.store.listSessions().find((s) => s.id !== caller.id)!;
           stop = daemon.sessions.stop(session.id);
           rmSync(lock, { recursive: true });

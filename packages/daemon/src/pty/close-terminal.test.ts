@@ -1,14 +1,63 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import xterm from '@xterm/headless';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isAlive } from '../../test/helpers.ts';
+import { Scrollback } from './scrollback.ts';
+import { ProcessFamily, trackSessionPrograms } from './session-programs.ts';
 import { TerminalHost } from './terminal-host.ts';
 
 afterEach(() => void vi.restoreAllMocks());
+
+it.runIf(process.platform === 'linux').each([true, false])(
+  'drains paused output before reporting shell exit (surviving child: %s)',
+  async (survivingChild) => {
+    const host = new TerminalHost();
+    const family = new ProcessFamily();
+    const events: string[] = [];
+    host.on('data', (_id, data) => events.push(data));
+    host.on('exit', (_id, code) => events.push(`exit ${code}`));
+    const append = Scrollback.prototype.append;
+    vi.spyOn(Scrollback.prototype, 'append').mockImplementationOnce(function (
+      this: Scrollback,
+      data,
+    ) {
+      append.call(this, 'x'.repeat(3_100_000) + data);
+    });
+    // Keep the PTY paused past both the shell status poll and node-pty's close timeout.
+    vi.spyOn(xterm.Terminal.prototype, 'write').mockImplementationOnce((_data, done) => {
+      setTimeout(() => done?.(), 500);
+    });
+    const background = survivingChild ? "trap '' HUP; sleep 10 </dev/null >/dev/null 2>&1 &" : '';
+    host.spawn({
+      id: 'shell',
+      shell: '/bin/sh',
+      cwd: tmpdir(),
+      env: {},
+      family,
+      args: ['-c', `${background} printf ready; read line; printf 'last line'; exit 7`],
+    });
+    try {
+      await host.waitForOutput('shell', 2000);
+      host.write('shell', '\r');
+      await host.waitForExit('shell', 3000);
+      if (survivingChild) expect(family.reapers.size).toBe(1);
+      expect(events.join('')).toMatch(/ready.*last lineexit 7$/s);
+      expect(host.isAlive('shell')).toBe(false);
+    } finally {
+      await host.killAll();
+      const stop = await trackSessionPrograms(randomUUID(), [], family);
+      await stop();
+    }
+    expect(family.reapers.size).toBe(0);
+    expect(events.filter((event) => event === 'exit 7')).toHaveLength(1);
+  },
+);
 
 describe.runIf(process.platform === 'win32')('a closed terminal on Windows', () => {
   it('ends no process by its id', async () => {

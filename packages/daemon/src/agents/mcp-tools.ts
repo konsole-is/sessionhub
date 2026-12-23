@@ -176,6 +176,14 @@ export class McpTools {
     this.storeProposals = options.storeProposals;
   }
 
+  private canReport(session: SessionRecord): boolean {
+    return (
+      session.state !== 'ended' &&
+      session.state !== 'archived' &&
+      !this.sessions.isStopping(session.id)
+    );
+  }
+
   /**
    * Checks what the agent said with end_turn. The daemon keeps the choice and applies it when
    * the turn ends, because the tools that the agent runs after this call show it as working.
@@ -186,8 +194,7 @@ export class McpTools {
     args: z.infer<typeof toolSchemas.end_turn>,
   ): Promise<string> {
     // A late call of an agent that stopped must not change the report of the session.
-    if (session.state === 'ended' || session.state === 'archived')
-      throw new RpcError('the session has stopped', 'invalid');
+    if (!this.canReport(session)) throw new RpcError('the session has stopped', 'invalid');
     const question = args.question ?? '';
     const waitingOn = args.waiting_on ?? '';
     if ((args.waiting_for === 'answer') !== Boolean(question))
@@ -266,8 +273,7 @@ export class McpTools {
         this.endTurns.get(session.id) === call &&
         this.agentRun(session.id) === run &&
         now &&
-        now.state !== 'ended' &&
-        now.state !== 'archived'
+        this.canReport(now)
       ) {
         this.dropDone(session.id);
         if (now.done) {
@@ -353,12 +359,7 @@ export class McpTools {
       throw new RpcError('a later end_turn call replaced this one', 'invalid');
     if (Date.now() > deadline) throw new RpcError(TOO_LONG, 'invalid');
     const now = this.store.getSession(session.id);
-    if (
-      !now ||
-      now.state === 'ended' ||
-      now.state === 'archived' ||
-      this.agentRun(session.id) !== run
-    )
+    if (!now || !this.canReport(now) || this.agentRun(session.id) !== run)
       throw new RpcError('the session stopped while the check ran', 'invalid');
     if (folders(now) !== checked)
       throw new RpcError(
@@ -605,8 +606,7 @@ export class McpTools {
     const done = current?.done;
     if (
       done &&
-      current.state !== 'ended' &&
-      current.state !== 'archived' &&
+      this.canReport(current) &&
       done.clearedAt === null &&
       unexcused(
         openStatus(this.store, session),
@@ -837,6 +837,7 @@ export class McpTools {
       created &&
       args.kind === 'pr' &&
       args.url &&
+      this.sessions.stopReason(session.id) !== 'Stopped' &&
       endDoneForPullRequest(this.store, session.id, (id) => this.dropDone(id))
     )
       this.notifier.changed('sessions');

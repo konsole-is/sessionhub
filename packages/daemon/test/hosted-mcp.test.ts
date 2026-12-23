@@ -468,7 +468,7 @@ it('does not expose socket methods to a valid MCP credential', async () => {
   expect(await response.json()).toMatchObject({ error: { code: -32601 } });
 });
 
-it('does not restore a credential when SessionStart brings an ended session back', async () => {
+it.each(['direct', 'deferred'])('expires the credential on a %s SessionEnd', async (delivery) => {
   const { url, authorization, sessionId } = await hosted('claude');
   const hook = (event: string, session_id: string, reason?: string) =>
     rpc.request('hooks.event', {
@@ -484,6 +484,8 @@ it('does not restore a credential when SessionStart brings an ended session back
   await hook('SessionStart', 'first');
   await hook('SessionEnd', 'first', 'clear');
   expect(await post(url, { authorization })).toBe(200);
+  if (delivery === 'deferred')
+    vi.spyOn(daemon.sessions, 'stopScan').mockReturnValueOnce(Promise.resolve('skipped'));
   await hook('SessionEnd', 'first', 'prompt_input_exit');
   expect(daemon.sessions.get(sessionId).state).toBe('ended');
   await hook('SessionStart', 'second');

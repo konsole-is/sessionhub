@@ -13,6 +13,8 @@ export interface ProcessRow {
   pgid: number;
   tpgid: number;
   zombie?: boolean;
+  /** Start time on Unix, to distinguish a process from a later one with the same id. */
+  started?: string;
   /** The program name. On Windows the process groups are zero. */
   name?: string;
 }
@@ -96,40 +98,54 @@ function processesFromProc(): ProcessRow[] {
   }
   for (const entry of entries) {
     if (!/^\d+$/.test(entry)) continue;
-    try {
-      const text = readFileSync(`/proc/${entry}/stat`, 'utf8');
-      // proc_pid_stat(5): the command name is field 2, in parentheses. The state, ppid,
-      // pgrp, session, tty_nr and tpgid follow it.
-      const fields = text.slice(text.lastIndexOf(')') + 2).split(' ');
-      rows.push({
-        pid: Number(entry),
-        name: text.slice(text.indexOf('(') + 1, text.lastIndexOf(')')),
-        ppid: Number(fields[1]),
-        pgid: Number(fields[2]),
-        tpgid: Number(fields[5]),
-        zombie: fields[0] === 'Z',
-      });
-    } catch {
-      // The process ended while the list was read.
-    }
+    const row = linuxProcess(Number(entry));
+    if (row) rows.push(row);
   }
   return rows;
+}
+
+/** A fresh /proc entry, or undefined if the process exited or cannot be read. */
+export function linuxProcess(pid: number): ProcessRow | undefined {
+  try {
+    const text = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    // proc_pid_stat(5): the command name is field 2, in parentheses. The state, ppid,
+    // pgrp, session, tty_nr and tpgid follow it.
+    const fields = text.slice(text.lastIndexOf(')') + 2).split(' ');
+    return {
+      pid,
+      name: text.slice(text.indexOf('(') + 1, text.lastIndexOf(')')),
+      ppid: Number(fields[1]),
+      pgid: Number(fields[2]),
+      tpgid: Number(fields[5]),
+      zombie: fields[0] === 'Z',
+      started: fields[19],
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 function processesFromPs(): Promise<ProcessRow[]> {
   return new Promise((resolve) => {
     execFile(
       'ps',
-      ['-A', '-o', 'pid=,ppid=,pgid=,tpgid=,stat=,comm='],
-      { timeout: 2000, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024 },
-      (_error, stdout) => {
+      ['-A', '-o', 'pid=,ppid=,pgid=,tpgid=,stat=,lstart=,comm='],
+      {
+        env: { ...process.env, LC_ALL: 'C' },
+        timeout: 2000,
+        killSignal: 'SIGKILL',
+        maxBuffer: 16 * 1024 * 1024,
+      },
+      (error, stdout) => {
+        if (error) return resolve([]);
         const rows: ProcessRow[] = [];
         for (const line of String(stdout ?? '').split('\n')) {
-          const [pid, ppid, pgid, tpgid, stat, ...command] = line.trim().split(/\s+/);
+          const [pid, ppid, pgid, tpgid, stat, ...rest] = line.trim().split(/\s+/);
           if (!pid || !ppid || !pgid) continue;
           rows.push({
             pid: Number(pid),
-            name: basename(command.join(' ')),
+            started: rest.slice(0, 5).join(' '),
+            name: basename(rest.slice(5).join(' ')),
             ppid: Number(ppid),
             pgid: Number(pgid),
             tpgid: Number(tpgid ?? 0),

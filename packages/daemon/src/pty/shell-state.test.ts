@@ -5,11 +5,36 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { slashed } from '../../../../test/platform.ts';
 import { isHeldOpen } from '../worktrees/folders-in-use.ts';
 import { findGitBash } from './git-bash.ts';
-import { excludePrompt, readShellState, shellStateFiles } from './shell-state.ts';
+import {
+  allowShellStartup,
+  excludePrompt,
+  readShellState,
+  shellStateFiles,
+} from './shell-state.ts';
 import { TerminalHost } from './terminal-host.ts';
 
 const windows = process.platform === 'win32';
 const newFolder = (name = 'sessionhub-shell-') => mkdtempSync(join(tmpdir(), name));
+
+it('waits for the current launch and confirmed job membership before releasing Bash', () => {
+  const { stateFile } = shellStateFiles(newFolder(), 't', undefined, true);
+  const attach = vi.fn(() => false);
+  const release = () => allowShellStartup(stateFile, 'current', attach);
+  expect(release()).toBe(false);
+  for (const request of ['101:previous', '101:cur', ':current', '0:current']) {
+    writeFileSync(stateFile, request);
+    expect(release()).toBe(false);
+  }
+  expect(attach).not.toHaveBeenCalled();
+  writeFileSync(stateFile, '107:current');
+  expect(release()).toBe(false);
+  expect(readFileSync(stateFile, 'utf8')).toBe('107:current');
+  attach.mockReturnValue(true);
+  expect(release()).toBe(true);
+  expect(attach).toHaveBeenLastCalledWith(107);
+  expect(readFileSync(stateFile, 'utf8')).toBe('tracked:current');
+  expect(readShellState(stateFile)).toBeNull();
+});
 
 describe('readShellState', () => {
   it.each([

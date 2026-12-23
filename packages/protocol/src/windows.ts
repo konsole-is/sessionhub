@@ -12,13 +12,15 @@ export interface WindowsProcess {
 let api: ReturnType<typeof load> | undefined;
 
 /**
- * The calls to Windows. They load on first use, so that other systems never load koffi. A
+ * The calls to Windows. They load on first use so other systems never load kernel32. A
  * call takes less than a millisecond, where a start of PowerShell takes 300 ms or more.
  */
 function load() {
   const koffi = createRequire(import.meta.url)('koffi') as typeof Koffi;
   const kernel32 = koffi.load('kernel32.dll');
   const ntdll = koffi.load('ntdll.dll');
+  // Win32 BOOL is a 32-bit integer. A nonzero result can have a zero low byte.
+  const openProcess = kernel32.func('intptr __stdcall OpenProcess(uint32, int32, uint32)');
   const entry = koffi.struct('PROCESSENTRY32W', {
     dwSize: 'uint32',
     cntUsage: 'uint32',
@@ -34,20 +36,24 @@ function load() {
   return {
     entrySize: koffi.sizeof(entry),
     snapshot: kernel32.func('intptr __stdcall CreateToolhelp32Snapshot(uint32, uint32)'),
-    first: kernel32.func('bool __stdcall Process32FirstW(intptr, _Inout_ PROCESSENTRY32W*)'),
-    next: kernel32.func('bool __stdcall Process32NextW(intptr, _Inout_ PROCESSENTRY32W*)'),
-    close: kernel32.func('bool __stdcall CloseHandle(intptr)'),
-    open: kernel32.func('intptr __stdcall OpenProcess(uint32, bool, uint32)'),
+    first: kernel32.func('int32 __stdcall Process32FirstW(intptr, _Inout_ PROCESSENTRY32W*)'),
+    next: kernel32.func('int32 __stdcall Process32NextW(intptr, _Inout_ PROCESSENTRY32W*)'),
+    close: kernel32.func('int32 __stdcall CloseHandle(intptr)'),
+    open: (access: number, pid: number) => openProcess(access, 0, pid) as number,
     wait: kernel32.func('uint32 __stdcall WaitForSingleObject(intptr, uint32)'),
     read: kernel32.func(
-      'bool __stdcall ReadProcessMemory(intptr, uint64, _Out_ uint8*, uintptr, void*)',
+      'int32 __stdcall ReadProcessMemory(intptr, uint64, _Out_ uint8*, uintptr, void*)',
     ),
     createJob: kernel32.func('intptr __stdcall CreateJobObjectW(void*, void*)'),
-    assignToJob: kernel32.func('bool __stdcall AssignProcessToJobObject(intptr, intptr)'),
-    endJob: kernel32.func('bool __stdcall TerminateJobObject(intptr, uint32)'),
-    terminate: kernel32.func('bool __stdcall TerminateProcess(intptr, uint32)'),
+    assignToJob: kernel32.func('int32 __stdcall AssignProcessToJobObject(intptr, intptr)'),
+    inJob: kernel32.func('int32 __stdcall IsProcessInJob(intptr, intptr, _Out_ int32*)'),
+    jobInfo: kernel32.func(
+      'int32 __stdcall QueryInformationJobObject(intptr, int32, _Out_ uint8*, uint32, void*)',
+    ),
+    endJob: kernel32.func('int32 __stdcall TerminateJobObject(intptr, uint32)'),
+    terminate: kernel32.func('int32 __stdcall TerminateProcess(intptr, uint32)'),
     times: kernel32.func(
-      'bool __stdcall GetProcessTimes(intptr, _Out_ uint8*, _Out_ uint8*, _Out_ uint8*, _Out_ uint8*)',
+      'int32 __stdcall GetProcessTimes(intptr, _Out_ uint8*, _Out_ uint8*, _Out_ uint8*, _Out_ uint8*)',
     ),
     query: ntdll.func(
       'int32 __stdcall NtQueryInformationProcess(intptr, uint32, _Out_ uint8*, uint32, void*)',
@@ -92,7 +98,7 @@ const WAIT_OBJECT_0 = 0;
 /** Pins the process id until disposal. The wait blocks and succeeds only when the process exits. */
 export function windowsProcessExit(pid: number) {
   const { open, wait, close } = (api ??= load());
-  const handle = open(SYNCHRONIZE, false, pid) as number;
+  const handle = open(SYNCHRONIZE, pid);
   if (!handle) throw new Error(`Windows could not open process ${pid} to wait for its exit`);
   return {
     wait: (timeoutMs: number) => wait(handle, timeoutMs) === WAIT_OBJECT_0,
@@ -130,7 +136,7 @@ export function windowsJob(): WindowsJob {
    */
   const assign = (pid: number, since: bigint, handles: number[]): bigint | null => {
     const access = PROCESS_TERMINATE | PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION;
-    const handle = open(access, false, pid) as number;
+    const handle = open(access, pid);
     if (handle === 0) return null;
     handles.push(handle);
     const start = startTime(times, handle);
@@ -163,6 +169,44 @@ export function windowsJob(): WindowsJob {
     },
     end: () => void endJob(job, 1),
     close: () => void close(job),
+  };
+}
+
+/** Tracks detached descendants after their console and parent disappear. */
+export function windowsSessionJob() {
+  const { open, close, createJob, inJob, jobInfo, assignToJob, times } = (api ??= load());
+  const job = createJob(null, null) as number;
+  if (!job) throw new Error('Could not create a session job.');
+  let closed = false;
+  function member(pid: number, started: string, add: boolean) {
+    if (closed) return false;
+    const access =
+      PROCESS_QUERY_LIMITED_INFORMATION | (add ? PROCESS_TERMINATE | PROCESS_SET_QUOTA : 0);
+    const handle = open(access, pid);
+    if (!handle) return false;
+    try {
+      if (startTime(times, handle)?.toString() !== started) return false;
+      const result = new Int32Array(1);
+      if (inJob(handle, job, result) && result[0]) return true;
+      return add && assignToJob(job, handle) !== 0;
+    } finally {
+      close(handle);
+    }
+  }
+  return {
+    add: (pid: number, started: string) => member(pid, started, true),
+    includes: (pid: number, started: string) => member(pid, started, false),
+    remain() {
+      // JobObjectBasicAccountingInformation includes processes missing from the snapshot.
+      const accounting = Buffer.alloc(48);
+      if (closed || !jobInfo(job, 1, accounting, accounting.length, null))
+        throw new Error('Could not check the session job.');
+      return accounting.readUInt32LE(40) !== 0;
+    },
+    close() {
+      if (!closed) close(job);
+      closed = true;
+    },
   };
 }
 
@@ -216,7 +260,7 @@ export function windowsTerminalPrograms(variable: string): WindowsTerminalProgra
   let hostStart = 0n;
   for (const { pid, ppid, name } of windowsProcesses()) {
     if (ppid !== process.pid || !/^(conhost|openconsole)$/i.test(name)) continue;
-    const handle = open(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) as number;
+    const handle = open(PROCESS_QUERY_LIMITED_INFORMATION, pid);
     if (handle === 0) continue;
     const start = startTime(times, handle) ?? 0n;
     if (start <= hostStart) {
@@ -229,7 +273,7 @@ export function windowsTerminalPrograms(variable: string): WindowsTerminalProgra
   if (hostHandle === 0) return null;
   /** False when `pid` is newer than its child `handle`, so that it is the id of a later process. */
   const isParent = (pid: number, handle: number): boolean => {
-    const parent = open(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) as number;
+    const parent = open(PROCESS_QUERY_LIMITED_INFORMATION, pid);
     if (parent === 0) return true;
     const [started, childStarted] = [startTime(times, parent), startTime(times, handle)];
     close(parent);
@@ -246,7 +290,7 @@ export function windowsTerminalPrograms(variable: string): WindowsTerminalProgra
     const processes = windowsProcesses();
     const pids = new Set(processes.map(({ pid }) => pid));
     for (const { pid, ppid } of processes) {
-      const handle = open(access, false, pid) as number;
+      const handle = open(access, pid);
       if (handle === 0) continue;
       const bytes = Buffer.alloc(8);
       if (
@@ -294,7 +338,7 @@ function readParameters<T>(
 ): T | null {
   api ??= load();
   const { read, query } = api;
-  const handle = api.open(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, pid) as number;
+  const handle = api.open(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, pid);
   if (handle === 0) return null;
   const memory: Memory = (address, length) => {
     const bytes = Buffer.alloc(length);
@@ -336,4 +380,48 @@ export function windowsProcessEnvironment(pid: number): string[] | null {
       address && size && memory(address.readBigUInt64LE(), Number(size.readBigUInt64LE()));
     return text ? text.toString('utf16le').split('\0') : null;
   });
+}
+
+/** Lists processes with readable creation times, in units of 100 ns since 1601. */
+export function windowsProgramsAtStop() {
+  const { open, close, times } = (api ??= load());
+  const handles = new Map<number, number>();
+  try {
+    // Pin the ids before reading parent ids. A later process can reuse an id in a snapshot.
+    for (const { pid } of windowsProcesses()) {
+      const handle = open(PROCESS_QUERY_LIMITED_INFORMATION, pid);
+      if (handle) handles.set(pid, handle);
+    }
+    return windowsProcesses().flatMap(({ pid, ppid }) => {
+      const handle = handles.get(pid);
+      const started = handle && startTime(times, handle);
+      return started ? [{ pid, ppid, started: String(started) }] : [];
+    });
+  } finally {
+    for (const handle of handles.values()) close(handle);
+  }
+}
+
+/** The current creation time in the units of windowsProgramsAtStop, if readable. */
+export function windowsProcessStart(pid: number): string | undefined {
+  const { open, close, times } = (api ??= load());
+  const handle = open(PROCESS_QUERY_LIMITED_INFORMATION, pid);
+  if (!handle) return;
+  try {
+    return startTime(times, handle)?.toString();
+  } finally {
+    close(handle);
+  }
+}
+
+/** Ends the program only if its creation time still matches the one from windowsProgramsAtStop. */
+export function endWindowsProgram(pid: number, started: string): void {
+  const { open, close, times, terminate } = (api ??= load());
+  const handle = open(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, pid);
+  if (!handle) return;
+  try {
+    if (startTime(times, handle) === BigInt(started)) terminate(handle, 1);
+  } finally {
+    close(handle);
+  }
 }

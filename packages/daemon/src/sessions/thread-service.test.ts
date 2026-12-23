@@ -24,6 +24,14 @@ class FakeHost extends EventEmitter {
     return this.alive.has(id);
   }
 
+  pid(): null {
+    return null;
+  }
+
+  shellIdentity(): null {
+    return null;
+  }
+
   /** Terminals whose agent exited since the last read of the foreground jobs. */
   readonly exited = new Set<string>();
   private readonly bare = new Set<string>();
@@ -785,7 +793,7 @@ describe('SessionService and the Changes views', () => {
     host.exit(sessionService.agentTerminal('B')!.id);
     expect(changed).toHaveBeenCalledWith('changes', 'B');
     expect(changed).toHaveBeenCalledWith('changes', 'A');
-    expect(store.getSession('B')!.state).toBe('ended');
+    await expect.poll(() => store.getSession('B')!.state).toBe('ended');
   });
 });
 

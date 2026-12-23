@@ -6,7 +6,8 @@
 # must take less than. The first hook run is not timed.
 set -eu
 launcher=$(CDPATH='' cd "$(dirname "$1")" && pwd)/$(basename "$1")
-project_test=$(CDPATH='' cd "$(dirname "$0")/../test" && pwd)/packaged-project.ts
+tests=$(CDPATH='' cd "$(dirname "$0")/../test" && pwd)
+project_test="$tests/packaged-project.ts"
 base=$(mktemp -d)
 trap 'rm -rf "$base"' EXIT
 # The work folder name holds a space, so that each path below it does.
@@ -68,6 +69,7 @@ echo '{}' | "$launcher" hook claude Stop || fail "the hook failed"
 elapsed=$(($(milliseconds) - start))
 [ "$elapsed" -lt "${HOOK_LIMIT_MS:-1500}" ] || fail "the hook took $elapsed ms"
 
+node "$tests/packaged-cleanup.ts" || fail "the packaged daemon failed to isolate or stop detached servers"
 "$launcher" daemon stop || fail "the daemon did not stop"
 if "$launcher" daemon status >/dev/null; then fail "the daemon still answers after stop"; fi
 echo "smoke test passed"

@@ -135,6 +135,10 @@ export interface ClaudeAdapterOptions {
   notifier: Notifier;
   savedCopiesDir: string;
   isCodex?: (agent: string) => boolean;
+  shutdown?: (
+    sessionId: string,
+    event: HookEventParams,
+  ) => 'Stopped' | 'Ended' | 'scanning' | 'failed' | undefined;
   hasIndependentSlot?: (origin: string) => boolean;
   /** SessionService.agentProcessRunning. */
   agentProcessRunning: (sessionId: string) => boolean;
@@ -255,6 +259,7 @@ export class ClaudeAdapter {
   private turnUpdated = false;
   private recovering = false;
   private readonly isCodex: (agent: string) => boolean;
+  private readonly shutdown: ClaudeAdapterOptions['shutdown'];
   private readonly codexTurns = new Map<string, string>();
   private readonly pendingTools = new Map<string, Map<string | null, PendingTool>>();
   /** The last Codex turn of each session that asked for a permission, and who answers it. */
@@ -272,6 +277,7 @@ export class ClaudeAdapter {
 
   constructor(options: ClaudeAdapterOptions) {
     this.isCodex = options.isCodex ?? ((agent) => agent === 'codex');
+    this.shutdown = options.shutdown;
     this.store = options.store;
     this.notifier = options.notifier;
     this.savedCopiesDir = options.savedCopiesDir;
@@ -301,6 +307,8 @@ export class ClaudeAdapter {
       delete payload.session_id;
     const session = this.resolveSession(event, payload);
     if (!session) return null;
+    // The shutdown hook can arrive while Stop still waits for the other terminals.
+    const closing = this.shutdown?.(session.id, event);
     if (
       !session.outside &&
       !session.hooksSeen &&
@@ -447,7 +455,7 @@ export class ClaudeAdapter {
       const active = this.recovering ? saved?.codexTurnId : this.codexTurns.get(session.id);
       if (active && payload.turn_id && payload.turn_id !== active && !turnBoundary) return null;
       if (!session.outside) {
-        if (!this.agentProcessRunning(session.id) && !spooled) return null;
+        if (!closing && !this.agentProcessRunning(session.id) && !spooled) return null;
         if (
           !restart &&
           event.event !== 'SessionStart' &&
@@ -505,8 +513,18 @@ export class ClaudeAdapter {
       }
       if (recorded) delete recorded.restart;
     }
+    const patch: Partial<SessionRecord> = { hooksSeen: true };
+    if (!this.stale && !delayed) {
+      if (payload.session_id) patch.agentSessionId = payload.session_id;
+      if (attaching && restart) patch.transcriptPath = restart.transcriptPath;
+      if (payload.transcript_path) patch.transcriptPath = payload.transcript_path;
+      if (event.configDir) patch.configDir = event.configDir;
+    }
+    if (event.ancestors.length)
+      patch.ancestors = [...new Set([...session.ancestors, ...event.ancestors])];
     // A Stop can be newer than the prompt that invalidated a completion report.
     if (
+      closing !== 'Stopped' &&
       event.event === 'UserPromptSubmit' &&
       session.done &&
       session.state !== 'archived' &&
@@ -576,23 +594,41 @@ export class ClaudeAdapter {
       if (promptTurn) this.codexTurns.set(session.id, promptTurn);
       else this.codexTurns.delete(session.id);
     }
+    if (event.event === 'UserPromptSubmit') {
+      const commentId = payload.prompt ? commentIdOf(payload.prompt) : null;
+      this.turnComments.set(session.id, { commentId, at: event.at });
+    }
+    if (event.event === 'SessionEnd') this.turns?.forget(session.id);
+    if (closing) {
+      if (closing === 'Stopped' && !session.outside && event.event === 'UserPromptSubmit') {
+        // A replay after restart no longer knows that Stop protected the report.
+        this.saveHooks(session.id, {
+          ...(saved ?? { at: event.at, ids: [] }),
+          boundaries: boundaries.slice(-TURN_BOUNDARIES_KEPT),
+        });
+      }
+      this.store.updateSession(session.id, patch);
+      if (!spooled && patch.agentSessionId) this.newestSocketAt.set(session.id, event.at);
+      if (event.event === 'Stop')
+        this.collectReplies(this.store.getSession(session.id)!, event.agent);
+      if (event.event === 'PostToolUse')
+        this.collectArtifacts(
+          session,
+          payload,
+          closing === 'Stopped' ? 'closing' : spooled ? event.at : undefined,
+        );
+      this.notifier.changed('sessions');
+      overviewChanged(this.notifier, this.store, session.id);
+      return null;
+    }
     const inbox = this.stale ? undefined : this.inboxOf(session, event, payload);
     // An event from the spool can only take an inbox away.
     if (inbox === null || (inbox && !spooled)) this.setInbox(session.id, inbox);
-    const patch: Partial<SessionRecord> = { hooksSeen: true };
     if (!this.stale) {
       if (session.state !== 'needs_you') this.pendingTools.delete(session.id);
       else if (this.recovering && saved?.pending)
         this.pendingTools.set(session.id, new Map(saved.pending));
-      if (!delayed) {
-        if (payload.session_id) patch.agentSessionId = payload.session_id;
-        if (attaching && restart) patch.transcriptPath = restart.transcriptPath;
-        if (payload.transcript_path) patch.transcriptPath = payload.transcript_path;
-        if (event.configDir) patch.configDir = event.configDir;
-      }
     }
-    if (event.ancestors.length)
-      patch.ancestors = [...new Set([...session.ancestors, ...event.ancestors])];
     this.store.updateSession(session.id, patch);
 
     this.turnUpdated = false;
@@ -609,8 +645,6 @@ export class ClaudeAdapter {
         if (!this.stale) this.pendingTools.delete(session.id);
         this.setState(session, 'working');
         if (!spooled) void this.turns?.start(session.id, event.at);
-        const commentId = payload.prompt ? commentIdOf(payload.prompt) : null;
-        this.turnComments.set(session.id, { commentId, at: event.at });
         break;
       }
       case 'PreToolUse': {
@@ -732,13 +766,7 @@ export class ClaudeAdapter {
         else if (said?.waitingFor === 'external' && said.waitingOn)
           this.waitOn(session, truncate(said.waitingOn, 160), event.at);
         else this.setState(session, 'idle');
-        const current = this.store.getSession(session.id)!;
-        const turn = this.turnComments.get(session.id) ?? null;
-        this.turnComments.delete(session.id);
-        if (collectTranscriptReplies(this.store, current, turn, event.agent) > 0) {
-          changesChanged(this.notifier, this.store, session.id);
-          gitChanged(this.notifier, this.store, session.id);
-        }
+        this.collectReplies(this.store.getSession(session.id)!, event.agent);
         break;
       }
       case 'Interrupt':
@@ -749,7 +777,6 @@ export class ClaudeAdapter {
         this.setState(session, 'idle');
         break;
       case 'SessionEnd':
-        this.turns?.forget(session.id);
         if (session.state === 'archived' || this.stale || payload.reason === 'clear') break;
         // A hosted terminal does not outlive the daemon that ran it. So the earlier daemon
         // ended this agent when it stopped, and the session resumes.
@@ -830,6 +857,15 @@ export class ClaudeAdapter {
     this.notifier.changed('sessions', activity ? session.id : null);
     overviewChanged(this.notifier, this.store, session.id);
     return this.stale ? null : current;
+  }
+
+  private collectReplies(session: SessionRecord, agent: string): void {
+    const turn = this.turnComments.get(session.id) ?? null;
+    this.turnComments.delete(session.id);
+    if (collectTranscriptReplies(this.store, session, turn, agent) > 0) {
+      changesChanged(this.notifier, this.store, session.id);
+      gitChanged(this.notifier, this.store, session.id);
+    }
   }
 
   private saveHooks(
@@ -1233,7 +1269,7 @@ export class ClaudeAdapter {
   private collectArtifacts(
     session: SessionRecord,
     payload: Payload,
-    replayedAt?: number | 'artifacts-only',
+    replayedAt?: number | 'closing' | 'artifacts-only',
   ): void {
     const artifactsOnly = replayedAt === 'artifacts-only';
     if (!artifactsOnly) this.turns?.noteTool(session.id, payload.tool_name, payload.tool_input);
@@ -1256,6 +1292,7 @@ export class ClaudeAdapter {
     }
     if (
       addedPullRequest &&
+      replayedAt !== 'closing' &&
       !artifactsOnly &&
       (replayedAt === undefined || !session.done || replayedAt > session.done.at)
     )

@@ -7,6 +7,20 @@ BIN_DIR ?= $(HOME)/.local/bin
 
 .DEFAULT_GOAL := help
 
+ifeq ($(shell node -p process.platform),linux)
+REAPER := packages/daemon/out/session-reaper
+deps test test-session-programs e2e coverage link-cli: $(REAPER)
+build dev: apps/desktop/out/session-reaper
+
+$(REAPER): packages/daemon/src/pty/session-reaper.c
+	mkdir -p $(@D)
+	$(CC) -O2 -Wall -Wextra -o $@ $<
+
+apps/desktop/out/session-reaper: $(REAPER)
+	mkdir -p $(@D)
+	cp $< $@
+endif
+
 .PHONY: help
 help: ## List the targets.
 	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -45,6 +59,11 @@ typecheck: ## Type-check every package and the end-to-end tests.
 .PHONY: test
 test: ## Run the tests of every package.
 	$(PNPM) exec vitest run
+
+.PHONY: test-session-programs
+test-session-programs: ## Check process identity, detached server cleanup and isolation between sessions.
+	$(PNPM) exec vitest run --reporter=verbose packages/daemon/src/pty/session-programs.native.test.ts
+	$(PNPM) exec vitest run --reporter=verbose --hideSkippedTests packages/daemon/test/daemon.test.ts -t "frees a (detached )?server port|stops a detached child with a filtered environment|keeps interactive job control"
 
 .PHONY: test-concurrent-exits
 test-concurrent-exits: ## Close 20,000 terminals in groups of ten on Windows.

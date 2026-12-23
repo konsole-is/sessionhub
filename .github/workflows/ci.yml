@@ -31,6 +31,8 @@ jobs:
           node-version-file: .tool-versions
           cache: pnpm
       - run: make deps
+      - name: Test native process cleanup on ${{ runner.os }}
+        run: make test-session-programs
       - run: make lint
       - run: make lint-promises
       - if: runner.os == 'Linux'
