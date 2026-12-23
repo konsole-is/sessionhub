@@ -77,6 +77,55 @@ it('marks every reply in a resolved discussion as read and keeps other notices u
   expect(changed).toHaveBeenLastCalledWith(saved);
 });
 
+it('clears a Git question after an agent answers it and leaves other requests alone', async ({
+  onTestFinished,
+}) => {
+  const folder = mkdtempSync(join(tmpdir(), 'inbox-'));
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  const file = join(folder, 'notifications.json');
+  const inbox = new Inbox(file, vi.fn());
+  const question = { ...alert, entry: { ...alert.entry, askedAt: 10 } };
+  const first = inbox.receive(question);
+  const other = inbox.receive({ ...question, key: 'other' });
+  const prompt = inbox.receive({ sessionId: 's', title: 'Build', body: 'Continue?' });
+  await inbox.syncGit('s', async () => [{ key: alert.key, waiting: [] }]);
+  expect(new Inbox(file, vi.fn()).list()).toMatchObject([
+    { id: prompt, read: false },
+    { id: other, read: false },
+    { id: first, read: true },
+  ]);
+});
+
+it('replaces an unread thread alert with its question and keeps other grouped entries actionable', async ({
+  onTestFinished,
+}) => {
+  const folder = mkdtempSync(join(tmpdir(), 'inbox-'));
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  const inbox = new Inbox(join(folder, 'notifications.json'), vi.fn());
+  const question = { ...alert.entry, askedAt: 10 };
+  const other = { kind: 'comment' as const, id: 'other', threadId: null };
+  inbox.receive(alert);
+  inbox.receive({ ...alert, entry: question, entries: [question, other] });
+  expect(inbox.list().filter((n) => !n.read)).toHaveLength(1);
+  await inbox.syncGit('s', async () => [
+    { key: alert.key, waiting: [{ ...other, author: null, at: 1 }] },
+  ]);
+  expect(inbox.list()[0]).toMatchObject({ read: false, source: { entry: other } });
+  await inbox.syncGit('s', async () => [{ key: alert.key, waiting: [] }]);
+  expect(inbox.list().every((n) => n.read)).toBe(true);
+});
+
+it('keeps ordinary feedback unread until the host can identify what waits', async ({
+  onTestFinished,
+}) => {
+  const folder = mkdtempSync(join(tmpdir(), 'inbox-'));
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  const inbox = new Inbox(join(folder, 'notifications.json'), vi.fn());
+  inbox.receive(alert);
+  await inbox.syncGit('s', async () => [{ key: alert.key, waiting: [], offline: true }]);
+  expect(inbox.list()[0]?.read).toBe(false);
+});
+
 it('matches a discussion without a thread by its entry id', ({ onTestFinished }) => {
   const folder = mkdtempSync(join(tmpdir(), 'inbox-'));
   onTestFinished(() => rmSync(folder, { recursive: true, force: true }));

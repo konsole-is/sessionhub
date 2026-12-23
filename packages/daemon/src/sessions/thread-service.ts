@@ -231,9 +231,10 @@ export class ThreadService {
     const body = params.body.trim() || 'Fix this.';
     const hostName = item.hostName;
     const ref = params.entry.kind === 'conflict' ? 'conflict' : params.entry.id;
-    const question = item.waiting.find(
+    const pending = item.waiting.find(
       (entry) => (entry.kind === 'thread' ? entry.threadId : entry.id) === ref,
-    )?.question;
+    );
+    const question = pending?.question;
     const instruction = !params.fix
       ? PRIVATE_DISCUSSION
       : params.entry.kind === 'conflict'
@@ -244,9 +245,16 @@ export class ThreadService {
           ? `This answers your question. Act on it: make the change that it asks for, if any, and push it, then answer with reply_to_comment and resolved: true. Your answer is posted on ${hostName}.`
           : `Make the change and push it, then answer with reply_to_comment and resolved: true. Your answer is posted on ${hostName}.`;
     const send = (target: number) => {
+      if (params.fix && this.store.openHostQuestion(item.key, ref)?.askedAt !== pending?.askedAt)
+        throw new RpcError(
+          'The question changed. Read the current question before sending a fix.',
+          'outdated',
+        );
       this.store.openDiscussion(item.key, ref, Date.now());
       if (params.fix) {
-        this.store.clearHostQuestion(item.key, ref);
+        if (pending?.askedAt !== undefined)
+          this.answerQuestion(item.key, ref, this.get(target), pending.askedAt);
+        else this.store.clearHostQuestion(item.key, ref);
         this.store.updateThread(target, { fix: true, resolved: false });
       }
       const context = question ? `Your pending question: ${question}\n${instruction}` : instruction;
@@ -377,12 +385,7 @@ export class ThreadService {
           if (entry.kind === 'comment' || entry.kind === 'review')
             this.refreshQuote(threadId, quote);
           const thread = this.get(threadId);
-          if (answer) {
-            this.store.clearHostQuestion(item.key, entry.threadId!);
-            const copies = this.copiesOf(thread);
-            if (!copies.some((copy) => copy.messages.some((m) => m.privateReplyPending)))
-              this.store.closeDiscussion(item.key, entry.threadId!);
-          }
+          if (answer) this.answerQuestion(item.key, entry.threadId!, thread, entry.at);
           parts.push({
             entry,
             block: answer
@@ -482,6 +485,13 @@ export class ThreadService {
         'invalid',
       );
     const ref = thread.host.entry === 'conflict' ? 'conflict' : thread.host.threadId;
+    const previous = this.store.openHostQuestion(key, ref);
+    if (
+      previous?.sessionId === sessionId &&
+      previous.commentId === commentId &&
+      previous.question === question
+    )
+      return;
     const session = this.sessions.get(sessionId);
     const name = agentName(session.agent);
     this.store.transaction(() => {
@@ -491,7 +501,7 @@ export class ThreadService {
         body: question,
         quoteId: quote?.id,
       });
-      const at = Date.now();
+      const at = Math.max(Date.now(), (previous?.askedAt ?? 0) + 1);
       this.store.openDiscussion(key, ref, at);
       this.store.setHostQuestion(key, ref, question, at, { sessionId, commentId });
       if (commentId > 0) {
@@ -501,6 +511,27 @@ export class ThreadService {
     });
     this.changed(sessionId);
     this.reviews.questionAsked(key);
+  }
+
+  /** A terminal answer settles only the question the owner answered, without a public reply. */
+  resolveOwnerQuestion(sessionId: string, commentId: number, askedAt: number): void {
+    const current = this.store
+      .pendingQuestions(sessionId)
+      .find((q) => q.commentId === commentId && q.askedAt === askedAt);
+    if (!current || commentId <= 0)
+      throw new RpcError(
+        'No matching open question in this session. Read pending_questions again.',
+        'invalid',
+      );
+    const thread = this.get(commentId);
+    this.store.transaction(() => this.answerQuestion(current.key, current.ref, thread, askedAt));
+    this.reviews.touch(current.key);
+  }
+
+  private answerQuestion(key: string, ref: string, thread: Thread, askedAt: number): void {
+    this.store.clearHostQuestion(key, ref);
+    if (!this.copiesOf(thread).some((copy) => copy.messages.some((m) => m.privateReplyPending)))
+      this.reviews.finishDiscussion(key, ref, askedAt);
   }
 
   /**
@@ -717,7 +748,7 @@ export class ThreadService {
   /** On a code host thread it resolves the thread on the host and marks every copy of it. */
   async resolve(threadId: number, resolved: boolean): Promise<Thread> {
     const thread = this.get(threadId);
-    if (thread.host) await this.reviews.setResolved(threadId, resolved);
+    if (thread.host) await this.reviews.setResolved(threadId, resolved, true);
     this.markResolved(thread, resolved);
     return this.get(threadId);
   }

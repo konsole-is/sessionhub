@@ -36,6 +36,13 @@ describe('alertsDue', () => {
     expect(alertsDue([waiting(), asked], new Set(), true)).toEqual([asked]);
   });
 
+  it('does not repeat a question when a new reply changes the last comment of the thread', () => {
+    const question = waiting({ kind: 'thread', threadId: 'T1', question: 'Go ahead?', askedAt: 5 });
+    expect(alertsDue([{ ...question, id: 'later' }], new Set([alertId(question)]), false)).toEqual(
+      [],
+    );
+  });
+
   it('alerts a new question about an entry whose earlier alert was sent', () => {
     const sent = new Set([alertId(waiting()), alertId(waiting({ question: 'A?', askedAt: 5 }))]);
     expect(alertsDue([waiting({ question: 'B?', askedAt: 9 })], sent, false)).toHaveLength(1);

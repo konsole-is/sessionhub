@@ -1109,6 +1109,35 @@ export class Store {
       .run(at, key, ref);
   }
 
+  openHostQuestion(key: string, ref: string) {
+    const row = this.db
+      .prepare('SELECT * FROM host_questions WHERE key = ? AND ref = ? AND closed_at IS NULL')
+      .get(key, ref);
+    if (!row) return null;
+    return {
+      question: row.question as string,
+      askedAt: row.asked_at as number,
+      sessionId: row.session_id as string | null,
+      commentId: row.comment_id as number | null,
+    };
+  }
+
+  /** Only the asking session can acknowledge a terminal answer to a current question. */
+  pendingQuestions(sessionId: string) {
+    return this.db
+      .prepare(
+        'SELECT key, ref, question, comment_id, asked_at FROM host_questions WHERE session_id = ? AND closed_at IS NULL',
+      )
+      .all(sessionId)
+      .map((row) => ({
+        key: row.key as string,
+        ref: row.ref as string,
+        question: row.question as string,
+        commentId: row.comment_id as number,
+        askedAt: row.asked_at as number,
+      }));
+  }
+
   /** The open and closed questions whose asker is known, by item key and then by ref. */
   answerableQuestions(): Map<string, Map<string, AnswerableQuestion>> {
     const questions = new Map<string, Map<string, AnswerableQuestion>>();

@@ -828,8 +828,8 @@ export class Daemon {
         await this.reviews.updateDescription(key, body, expectedBody);
         return null;
       },
-      'git.resolveDiscussion': ({ key, ref }) => {
-        this.reviews.resolveDiscussion(key, ref);
+      'git.resolveDiscussion': ({ key, ref, askedAt }) => {
+        this.reviews.resolveDiscussion(key, ref, askedAt);
         return null;
       },
       'git.markRead': ({ key, ids }) => {

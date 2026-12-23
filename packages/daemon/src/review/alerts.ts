@@ -11,7 +11,8 @@ import type { ReviewService } from './review-service.ts';
 
 /** The id under which an alert about `entry` is recorded. A new question is a new alert. */
 export function alertId(entry: WaitingEntry): string {
-  if (entry.question !== undefined) return `question:${entry.id}:${entry.askedAt ?? 0}`;
+  if (entry.question !== undefined)
+    return `question:${entry.threadId ?? entry.id}:${entry.askedAt ?? 0}`;
   return `entry:${entry.kind}:${entry.id}`;
 }
 
@@ -27,6 +28,10 @@ export function alertsDue(
   return entries.filter(
     (entry) => (!autoFix || entry.question !== undefined) && !sent.has(alertId(entry)),
   );
+}
+
+function destination({ kind, id, threadId, askedAt }: WaitingEntry): GitAlert['entry'] {
+  return { kind, id, threadId, ...(askedAt === undefined ? {} : { askedAt }) };
 }
 
 /** The first line of `text`, at most 120 characters. */
@@ -139,7 +144,8 @@ export class Alerts {
       send({
         sessionId: item.sessionId,
         key: item.key,
-        entry: { kind: entry.kind, id: entry.id, threadId: entry.threadId },
+        entry: destination(entry),
+        ...(due.length > 1 ? { entries: due.map(destination) } : {}),
         ...alertText(item.label, item.detail, due),
       });
     }

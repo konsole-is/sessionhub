@@ -10,7 +10,7 @@ import type {
 } from '@sessionhub/protocol';
 
 export type NoticeSource =
-  | ({ kind: 'git' } & Pick<GitAlert, 'sessionId' | 'key' | 'entry'>)
+  | ({ kind: 'git' } & Pick<GitAlert, 'sessionId' | 'key' | 'entry' | 'entries'>)
   | { kind: 'session'; sessionId: string };
 
 export interface Notice {

@@ -386,6 +386,13 @@ export const toolSchemas = {
       .refine((id) => id !== 0),
     question: z.string().min(1).describe('What you need the owner to decide or tell you.'),
   }),
+  resolve_owner_question: z.object({
+    comment_id: z.number().int().positive(),
+    asked_at: z
+      .number()
+      .int()
+      .describe('Copy asked_at from the matching pending_questions entry in read_status.'),
+  }),
   spawn_session: spawnSession,
   spawn_sibling_session: spawnSession.extend({
     placement: z
@@ -513,7 +520,7 @@ export type ToolName = keyof typeof toolSchemas;
 export const toolDescriptions: Record<ToolName, string> = {
   ...designDescriptions,
   read_status:
-    'Read the summary, phases, diagram and, in a review session, briefing that the sessionhub overview shows now, in the shape that report_status takes, to change them with report_status. reportedAt is the time of that report, and parent and children are the sessions that send_to_session reaches; report_status ignores them.',
+    'Read the summary, phases, diagram and, in a review session, briefing that the sessionhub overview shows now, in the shape that report_status takes, to change them with report_status. reportedAt is the time of that report, and parent and children are the sessions that send_to_session reaches; report_status ignores them. pending_questions lists your open Git questions with comment_id and asked_at.',
   report_status:
     'Use the overview summary to explain what the whole session was about and why. Group related work under a few goals using nested steps. Reuse one phase and update its note across review rounds and CI runs. Call it before you start a phase or step, with that phase or step as doing, and when a turn ends with progress. It replaces the summary and phases, so call read_status first. In a project session, give each phase or step that works on a project step its step_id: the step then follows the state and links of the phases that link it, and a free step becomes yours.',
   read_project:
@@ -533,6 +540,8 @@ export const toolDescriptions: Record<ToolName, string> = {
     'Only in a review session: propose review comments on lines of the pull request, and the overall comment and verdict of the review. The owner accepts, edits or rejects each one before it goes out. The lines of a comment must be in one hunk of the diff of the pull request, on the new side.',
   ask_owner:
     'Hand review feedback from a pull request or issue back to the owner with a question, when it needs their decision. It waits for the owner in the Git tab.',
+  resolve_owner_question:
+    'Clear your pending Git question only when the owner clearly answered it in the terminal. Use the exact comment_id and asked_at from read_status. This does not post, authorize a fix or resolve a thread on the code host.',
   spawn_session:
     'Start a child session for part of your task in the folder cwd. For other tasks use spawn_sibling_session. To let the child work on your branch, pass the folder of your own worktree. To give the child a separate branch, pass the main checkout of the repository. sessionhub then creates a session worktree for the child when the setting of the repository is on. Sessions nest at most 3 levels below a top-level session, and a session runs at most 10 child sessions at a time.',
   spawn_sibling_session:
@@ -551,7 +560,7 @@ export const serverInstructions = [
   '- When a turn ends with progress, call read_status, then report_status with the phases updated. Keep a clear summary from read_status unless the goals, findings or outcomes changed. Preserve the concrete problem and outcome of each main task, including earlier ones. Give a phase or step its pull_request when a pull request holds its work.',
   '- When a piece of work is done, call explain_changes to group the changed files into reviewable changes.',
   '- When you add or change tests, run them with coverage, then call link_tests with one plain line per test and the report as coverage_file.',
-  `- For [sessionhub comment N ...], N is the comment id. ${PRIVATE_COMMENT_RULE} For a positive id, handle the review comment and answer with reply_to_comment. When review feedback needs the decision of the owner, call ask_owner instead.`,
+  `- For [sessionhub comment N ...], N is the comment id. ${PRIVATE_COMMENT_RULE} For a positive id, handle the review comment and answer with reply_to_comment. When review feedback needs the decision of the owner, call ask_owner instead. Do not repeat it with end_turn. If the owner answers in the terminal, match the answer to pending_questions in read_status and call resolve_owner_question only for the question they settled.`,
   '- A message that starts with [sessionhub message from session ...] comes from your parent or child session. Do the work it asks for. When it waits for an answer, answer with send_to_session.',
   '- Only in a review session, propose review comments with propose_review_comments, and only when the owner asks for them.',
   '- Call add_artifact for each pull request or issue you create. To track an existing one, use the same tool with kind "pr" or "issue", its title and full URL. Skip links you only read for context. Also register each document you write for the owner and each missing preview URL or file you invite them to try, inspect, compare or review.',

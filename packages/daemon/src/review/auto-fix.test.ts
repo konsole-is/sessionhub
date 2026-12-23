@@ -565,6 +565,23 @@ describe('AutoFix', () => {
       return { ...context, key, fix };
     };
 
+    it('clears the question on Go ahead and keeps the remaining conflict count current', async () => {
+      const { fix, store, waiting } = await asking();
+      await fix('Go ahead.');
+      expect(waiting().map((entry) => entry.id)).toEqual(['conflict']);
+      expect(store.getSession('A')?.attention).toBe('1 thing waits for you in the Git tab');
+    });
+
+    it('keeps a replacement question safe from stale cards and repeated agent calls', async () => {
+      const { threads, store, reviews, waiting, key } = await asking();
+      const { commentId, askedAt, question } = store.pendingQuestions('A')[0]!;
+      threads.askOwner('A', commentId, question);
+      expect(waiting().find((e) => e.question)?.askedAt).toBe(askedAt);
+      threads.askOwner('A', commentId, 'Keep the old name?');
+      expect(() => reviews.resolveDiscussion(key, 'IC_ask', askedAt)).toThrow('changed');
+      expect(waiting().find((e) => e.question)?.question).toBe('Keep the old name?');
+    });
+
     it('tells the session that it answers its question while the question waits', async () => {
       const { fix, typed } = await asking();
       await fix('Yes, go ahead as you propose.');
@@ -947,7 +964,7 @@ describe('AutoFix', () => {
     expect(store.getSession('A')!.attentionKind).not.toBe('review');
   });
 
-  it('only the owner can close a discussion on a review thread', async () => {
+  it('a reply alone cannot close a discussion on a review thread', async () => {
     const { autoFix, settings, addReviews, threads, store, reviews, waiting } = await setup();
     settings.reviews.autoFix = true;
     await autoFix.run();

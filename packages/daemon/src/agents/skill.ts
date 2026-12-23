@@ -16,7 +16,7 @@ export const END_TURN_CHOICES = `Use waiting_for "answer" with your question whe
 
 export const SKILL_MARKDOWN = `---
 name: sessionhub
-description: Use when deciding where to start another session, when you call a sessionhub MCP tool (read_status, report_status, explain_changes, link_tests, report_coverage, add_artifact, show_artifacts, reply_to_comment, ask_owner, propose_review_comments, spawn_session, spawn_sibling_session, send_to_session, declare_workspace, name_session, end_turn), when a message starts with [sessionhub comment N ...] or [sessionhub message from session ...], when you invite the owner to try previews or review work in a sessionhub session, or before you push a branch whose name starts with session/.
+description: Use when deciding where to start another session, when you call a sessionhub MCP tool (read_status, report_status, explain_changes, link_tests, report_coverage, add_artifact, show_artifacts, reply_to_comment, ask_owner, resolve_owner_question, propose_review_comments, spawn_session, spawn_sibling_session, send_to_session, declare_workspace, name_session, end_turn), when a message starts with [sessionhub comment N ...] or [sessionhub message from session ...], when you invite the owner to try previews or review work in a sessionhub session, or before you push a branch whose name starts with session/.
 ---
 
 # Reporting to sessionhub
@@ -123,7 +123,13 @@ comment on those lines.
 
 Review feedback from a pull request or issue comes the same way. When such feedback
 needs the owner's decision, do not change code for it: call \`ask_owner\` with comment
-id N and your question. The owner answers in the Git tab.
+id N and your question. Do not repeat it with \`end_turn\`. If that is the only question,
+use \`waiting_for: "nothing"\`. Git keeps the question visible.
+If the owner replies in the terminal, compare their answer with \`pending_questions\`
+in \`read_status\`. Call \`resolve_owner_question\` with the positive \`comment_id\` and
+\`asked_at\` of each question they clearly answered. Leave ambiguous replies and
+private discussions open. This clears the local request only. It gives no permission
+to post or resolve anything on the code host.
 Before you merge a pull request, look at the questions that you asked about it.
 
 ## propose_review_comments

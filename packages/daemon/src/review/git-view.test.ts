@@ -304,6 +304,17 @@ describe('ReviewService items', () => {
     expect(host.writes).toEqual([]);
   });
 
+  it('clears the matching local question when the owner resolves its review thread', async () => {
+    const { store, reviews } = setup();
+    store.addArtifact('child', { kind: 'pr', title: '#5', url: PR });
+    await reviews.poll(false);
+    const key = 'github:acme/widgets#5';
+    store.openDiscussion(key, 'T1', 10);
+    store.setHostQuestion(key, 'T1', 'Keep both?', 10);
+    await reviews.resolve(key, 'T1', true);
+    expect(reviews.gitView('child').items[0]!.waiting.some((e) => e.threadId === 'T1')).toBe(false);
+  });
+
   it('resolves and unresolves a review thread on the host', async () => {
     const { store, host, reviews } = setup();
     store.addArtifact('child', { kind: 'pr', title: '#5', url: PR });

@@ -276,6 +276,7 @@ describe('sessionhub mcp', () => {
         'reply_to_comment',
         'report_coverage',
         'report_status',
+        'resolve_owner_question',
         'revise_decision',
         'search_project',
         'send_to_session',

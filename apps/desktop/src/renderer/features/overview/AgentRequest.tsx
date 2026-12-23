@@ -11,6 +11,7 @@ import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
+import { ResolveQuestion } from '../git/ResolveQuestion.tsx';
 import type { OpenGit } from '../git/target.ts';
 import { useArtifactOpener } from './Artifacts.tsx';
 import { isGitItemUrl, linkKey } from '../terminal/repositoryItems.ts';
@@ -241,6 +242,9 @@ export function AgentRequest({
                 >
                   Open {destinations[review.entry.kind]} <Icon name="chevron" size={13} />
                 </Button>
+                {review.entry.discussion && review.entry.askedAt !== undefined && (
+                  <ResolveQuestion itemKey={review.item.key} entry={review.entry} />
+                )}
               </div>
             ) : git && onOpenGit ? (
               <div className={styles.actions}>

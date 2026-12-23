@@ -1029,22 +1029,31 @@ export class ReviewService {
   }
 
   /** Closes the local discussion without changing the thread on the code host. */
-  resolveDiscussion(key: string, ref: string): void {
+  resolveDiscussion(key: string, ref: string, askedAt?: number): void {
+    if (askedAt !== undefined && this.store.openHostQuestion(key, ref)?.askedAt !== askedAt)
+      throw new RpcError('This question changed. Look at the current question in Git.', 'outdated');
     if (!this.store.hasDiscussion(key, ref)) return;
+    this.store.transaction(() => this.finishDiscussion(key, ref, Date.now()));
+    this.touch(key);
+  }
+
+  /** Inside a transaction, keep any feedback newer than the answer unread. Call touch after the write. */
+  finishDiscussion(key: string, ref: string, readAt: number): void {
     const detail = this.store.hostItems().get(key)?.detail;
     const now = Date.now();
     const entry = detail && discussionEntry(detail, ref, now);
-    this.store.transaction(() => {
-      this.store.closeDiscussion(key, ref);
-      this.store.closeHostQuestion(key, ref, now);
-      if (
-        entry &&
-        (entry.kind !== 'conflict' ||
-          (detail && 'mergeable' in detail && detail.mergeable === 'conflicting'))
-      )
-        this.store.markHostItemRead(key, [entry.id], now);
-    });
-    this.touch(key);
+    this.store.closeDiscussion(key, ref);
+    this.store.closeHostQuestion(key, ref, now);
+    if (detail && 'threads' in detail && entry?.threadId) {
+      const last = detail.threads.find((t) => t.id === entry.threadId)?.comments.at(-1);
+      if (last && last.createdAt > readAt) return;
+    }
+    if (
+      entry &&
+      (entry.kind !== 'conflict' ||
+        (detail && 'mergeable' in detail && detail.mergeable === 'conflicting'))
+    )
+      this.store.markHostItemRead(key, [entry.id], readAt);
   }
 
   private memberOf(key: string): ItemMember | undefined {
@@ -1061,7 +1070,13 @@ export class ReviewService {
     for (const id of member.sessions.keys()) gitChanged(this.notifier, this.store, id);
     this.notifier.changed('sessions');
     const owner = this.store.getSession(member.ownerSessionId);
-    if (owner?.attentionKind !== 'review' || this.waitingByOwner().has(owner.id)) return;
+    if (owner?.attentionKind !== 'review') return;
+    const attention = this.looksOf(new Map([[owner.id, owner]])).get(owner.id);
+    if (attention) {
+      if (attention !== owner.attention)
+        this.store.updateSession(owner.id, { attention, attentionKind: 'review' });
+      return;
+    }
     this.store.updateSession(owner.id, {
       attention: null,
       ...(owner.state === 'needs_you' ? { state: 'idle' as const } : {}),
@@ -1134,7 +1149,7 @@ export class ReviewService {
   /** Resolves or unresolves the review thread `threadId` of the item `key` on its code host. */
   async resolve(key: string, threadId: string, resolved: boolean): Promise<void> {
     const { member, host } = this.listed(key);
-    await host.setResolved(threadId, resolved);
+    await this.resolveForOwner(key, threadId, resolved, host);
     await this.reread(member, host);
   }
 
@@ -1404,12 +1419,30 @@ export class ReviewService {
     gitChanged(this.notifier, this.store, thread.sessionId);
   }
 
+  private async resolveForOwner(
+    key: string,
+    threadId: string,
+    resolved: boolean,
+    host: CodeHost,
+  ): Promise<void> {
+    const askedAt = this.store.openHostQuestion(key, threadId)?.askedAt;
+    await host.setResolved(threadId, resolved);
+    if (
+      resolved &&
+      askedAt !== undefined &&
+      this.store.openHostQuestion(key, threadId)?.askedAt === askedAt
+    )
+      this.resolveDiscussion(key, threadId, askedAt);
+  }
+
   /** Resolves a review thread on its code host. An entry that is not on code has nothing to resolve. */
-  async setResolved(threadId: number, resolved: boolean): Promise<void> {
+  async setResolved(threadId: number, resolved: boolean, byOwner = false): Promise<void> {
     const thread = this.store.getThread(threadId);
     const host = this.hostOf(thread);
     if (!thread?.host || thread.host.entry || !host) return;
-    await host.setResolved(thread.host.threadId, resolved);
+    const key = byOwner && this.keyOf(thread.host.prUrl);
+    if (key) await this.resolveForOwner(key, thread.host.threadId, resolved, host);
+    else await host.setResolved(thread.host.threadId, resolved);
   }
 }
 
