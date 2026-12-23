@@ -220,7 +220,7 @@ export function openScrollback(
       let start = view.viewportY;
       while (start && view.getLine(start)?.isWrapped) start--;
       const offset = (view.viewportY - start) * term.cols;
-      const marker = normal.addMarker(start);
+      const marker = normalBuffer(term).addMarker(start);
       moving = true;
       try {
         resize();

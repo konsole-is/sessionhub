@@ -384,10 +384,11 @@ class TerminalModes {
     }
     const partial = partialSequence.exec(data)?.[0] ?? '';
     const end = data.length - partial.length;
-    // Keep an oversized, unfinished OSC inside an ignored command until its terminator.
     let pending = partial;
     if (partial.length > 8192) {
-      pending = /^[P\]^_X]/.test(partial.slice(1)) ? '\x1b]99999;' : '';
+      // BEL ends only OSC. An invalid DCS parameter keeps xterm ignoring other strings until ST.
+      if (partial[1] === ']') pending = '\x1b]99999;';
+      else pending = /^[P^_X]/.test(partial.slice(1)) ? '\x1bP0?' : '';
       if (partial.endsWith('\x1b')) pending += '\x1b';
     }
     this.partial = pending;

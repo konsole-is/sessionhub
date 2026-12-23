@@ -31,3 +31,5 @@ One low priority limitation remains. If the owner opens a session during a split
 ## Copilot review
 
 Review base a2f8e548665daa6e74c2674d4ab4b3f70099ec82. The first review found that a quoted launch task could count as the original and that reopening a link cleared the underline of later output. Regression tests cover both.
+
+The second review confirmed those fixes. It also found that a bell could expose part of an unfinished control string and that resizing after a terminal reset could move the reader to the wrong line. Regression tests cover both fixes.

@@ -169,6 +169,25 @@ describe('Scrollback', () => {
     expect(buffer.endsWith(open)).toBe(true);
   });
 
+  it.each(['Pq', '_', '^', 'X'])(
+    'ignores BEL inside an oversized ESC %s string across attach',
+    async (command) => {
+      const history = new Scrollback();
+      history.append('left\x1b' + command + 'x'.repeat(9000));
+      const { buffer } = await history.latest();
+      expect(buffer.length).toBeLessThan(1024);
+      const tail = '\x07hidden\x1b\\right';
+      history.append(tail);
+      for (const restored of [buffer + tail, (await history.latest()).buffer]) {
+        const term = new xterm.Terminal({ cols: 120, rows: 32, allowProposedApi: true });
+        await new Promise<void>((done) => term.write(restored, done));
+        expect(term.buffer.normal.getLine(0)?.translateToString(true)).toBe('leftright');
+        expect(term.buffer.normal.cursorX).toBe(9);
+        term.dispose();
+      }
+    },
+  );
+
   it.each([
     ['', 0, -1],
     ['\x1b[4m', 1, -1],

@@ -358,6 +358,17 @@ describe('terminal history on demand', () => {
     expect(reads()).toHaveLength(1);
   });
 
+  it('keeps the top row in view on resize after a terminal reset', async () => {
+    const { term, live, reads } = await open(() => ({ cols: 12, rows: 1, buffer: 'stale' }));
+    await live('\x1bcabcdefghijkl\r\nstart\r\nreading\r\nbelow\r\nlatest\r\nprompt');
+    term.scrollToLine(2);
+    expect(text(term, term.buffer.normal.viewportY)).toBe('reading');
+    fitTo(term, 78, 32);
+    await waitFor(() => expect(term.cols).toBe(8));
+    expect(text(term, term.buffer.normal.viewportY)).toBe('reading');
+    expect(reads()).toHaveLength(0);
+  });
+
   it('only loads earlier rows on upward movement near the top', async () => {
     const { term, reads, live } = await open(() => ({ cols: 12, rows: 1, buffer: 'oldest' }));
     await live('\r\nmore'.repeat(10));
