@@ -195,7 +195,7 @@ function ShellRow({
           <TerminalPane
             ref={id === row.active ? activePane : undefined}
             terminalId={id}
-            autoFocus={id === row.active}
+            autoFocus={!hidden && id === row.active}
             {...settings}
           />
         </div>
@@ -446,15 +446,41 @@ export function TerminalView({
   }));
   // Counted from the first list, so the shells that are open when the view opens do not count.
   const shellCount = useRef<number | null>(null);
+  const newestShell = shells.at(-1)?.id;
+  const pendingShell = useRef<string | undefined>(undefined);
+  const zones = useZones();
   useEffect(() => {
     if (!listed) return;
     const before = shellCount.current;
     shellCount.current = shells.length;
-    if (!reading && !minimized && before !== null && shells.length > before) choose('shells');
-  }, [listed, shells.length, choose, minimized, reading]);
+    if (reading || minimized || !visible) {
+      pendingShell.current = undefined;
+      return;
+    }
+    if (before !== null && shells.length > before) {
+      // The pane mounts before the side changes. A hidden terminal cannot take focus.
+      if (sideShown !== 'shells') pendingShell.current = newestShell;
+      choose('shells');
+    }
+    if (!pendingShell.current || sideShown !== 'shells') return;
+    const row = shown.findIndex(({ active }) => active === pendingShell.current);
+    pendingShell.current = undefined;
+    if (row >= 0 && !dialogOrInboxOpen() && !isTextField(document.activeElement))
+      zones?.focusZone({ kind: 'shell', row });
+  }, [
+    listed,
+    shells.length,
+    newestShell,
+    choose,
+    minimized,
+    reading,
+    visible,
+    sideShown,
+    shown,
+    zones,
+  ]);
 
   const layout = useRef<HTMLDivElement>(null);
-  const zones = useZones();
   useEffect(() => {
     const target = pendingFocus.current;
     pendingFocus.current = null;

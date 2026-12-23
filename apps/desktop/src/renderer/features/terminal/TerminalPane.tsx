@@ -160,6 +160,23 @@ function alignConversation(term: Terminal, host: HTMLElement, agent: 'claude' | 
   });
 }
 
+// xterm sends replies through the same channel as keystrokes. During replay the
+// program that asked can be long gone, so its replies would reach the shell.
+function ignoreSavedQueries({ parser }: Terminal) {
+  const ignore = () => true;
+  const handlers = [
+    parser.registerCsiHandler({ final: 'n' }, ignore),
+    parser.registerCsiHandler({ prefix: '?', final: 'n' }, ignore),
+    parser.registerCsiHandler({ final: 'c' }, ignore),
+    parser.registerCsiHandler({ prefix: '>', final: 'c' }, ignore),
+    parser.registerCsiHandler({ intermediates: '$', final: 'p' }, ignore),
+    parser.registerCsiHandler({ prefix: '?', intermediates: '$', final: 'p' }, ignore),
+    parser.registerDcsHandler({ intermediates: '$', final: 'q' }, ignore),
+    ...[4, 10, 11, 12].map((id) => parser.registerOscHandler(id, (data) => data.includes('?'))),
+  ];
+  return () => handlers.forEach((handler) => handler.dispose());
+}
+
 /** One terminal of the daemon, shown with xterm.js. */
 export function TerminalPane({
   terminalId,
@@ -375,10 +392,11 @@ export function TerminalPane({
     // Resizing the shell while the daemon serializes a snapshot would mix
     // redraws at the new size with output drawn for the saved size.
     const restoringScreen = () => pending !== null || unparsed > 0;
-    const writeOutput = (data: string) => {
-      if (!restoringScreen()) return term.write(data);
+    const writeOutput = (data: string, parsed?: () => void) => {
+      if (!restoringScreen()) return term.write(data, parsed);
       unparsed++;
       term.write(data, () => {
+        parsed?.();
         unparsed--;
         fitPane();
       });
@@ -424,6 +442,7 @@ export function TerminalPane({
       if (shellSize?.cols !== term.cols || shellSize.rows !== term.rows) resizeShell(term);
     };
     let currentReplay: string | undefined;
+    let resumeReplies: (() => void) | undefined;
     const cancelReplay = () => {
       if (currentReplay) {
         void request('terminals.replay', {
@@ -457,6 +476,16 @@ export function TerminalPane({
         } else if (element.clientWidth && element.clientHeight) fit.fit();
         let position = 0;
         let resize = 1;
+        if (buffer || replayId) resumeReplies = ignoreSavedQueries(term);
+        const finishReplay = (last: string) => {
+          if (disposed) return;
+          // xterm parses writes in order, even when live output is already queued.
+          writeOutput(last, () => {
+            resumeReplies?.();
+            resumeReplies = undefined;
+          });
+          flush();
+        };
         const page = (data: string, id?: string) => {
           currentReplay = id;
           if (disposed) return cancelReplay();
@@ -474,11 +503,7 @@ export function TerminalPane({
             start = offset;
           }
           position += data.length;
-          if (!id) {
-            writeOutput(data.slice(start));
-            flush();
-            return;
-          }
+          if (!id) return finishReplay(data.slice(start));
           const readNext = () => {
             if (disposed || resume !== readNext) return;
             resume = undefined;
@@ -486,7 +511,7 @@ export function TerminalPane({
               .then((next) => page(next.buffer, next.replayId))
               .catch(() => {
                 cancelReplay();
-                flush();
+                finishReplay('');
               });
           };
           resume = readNext;
@@ -504,7 +529,11 @@ export function TerminalPane({
       element.toggleAttribute('data-full-screen', term.buffer.active.type === 'alternate');
     term.buffer.onBufferChange(markScreen);
     markScreen();
-    term.onData(write);
+    term.onData((data) => {
+      // Restoring focus tracking also makes xterm report its current focus.
+      if (resumeReplies && (data === '\x1b[I' || data === '\x1b[O')) return;
+      write(data);
+    });
     term.onResize(resizeShell);
     const observer = new ResizeObserver(fitPane);
     observer.observe(element);

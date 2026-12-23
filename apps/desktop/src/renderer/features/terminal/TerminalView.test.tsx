@@ -88,7 +88,7 @@ vi.mock('@xterm/xterm', () => ({
     onData() {}
     onResize() {}
     focus() {
-      this.textarea?.focus();
+      if (!this.textarea?.closest('[hidden]')) this.textarea?.focus();
     }
     hasSelection() {
       return false;
@@ -612,7 +612,7 @@ describe('TerminalView side column', () => {
     expect(screen.queryByRole('region', { name: 'Phases' })).toBeNull();
   });
 
-  it('shows the shells when a shell opens while the phases show', async () => {
+  it('focuses the new shell in the second row when it opens over the phases', async () => {
     const { client } = setupClosable([1], twoPhases);
     await rows();
     await userEvent.click(await sideTab(/^Phases$/));
@@ -628,6 +628,7 @@ describe('TerminalView side column', () => {
     await act(() => client.invalidateQueries({ queryKey: ['terminals'] }));
     expect(await sideTab(/^Shells 2$/)).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByRole('region', { name: 'Phases' })).toBeNull();
+    expect(visibleTextarea((await rows())[1]!)).toHaveFocus();
   });
 
   it('shows the phases again when the last shell closes', async () => {
@@ -1479,11 +1480,22 @@ describe('TerminalView side column', () => {
     });
   });
 
-  it('shows the shells when one opens over the activity', async () => {
+  it('focuses the first shell when it opens over the activity', async () => {
     const { openShells } = setupArtifacts();
     await userEvent.click(await sideTab(/^Activity$/));
     await openShells([1]);
     expect(await sideTab(/^Shells 1$/)).toHaveAttribute('aria-selected', 'true');
+    expect(visibleTextarea((await rows())[0]!)).toHaveFocus();
+  });
+
+  it('focuses the newly opened tab even when the last focused shell was in another row', async () => {
+    const { openShells } = setupArtifacts([], [1, 2]);
+    const [top, bottom] = await rows();
+    act(() => visibleTextarea(bottom!).focus());
+    await userEvent.click(await sideTab(/^Activity$/));
+    await openShells([1, 2, 3]);
+    await waitFor(() => expect(selectedTab(top!)).toBe('Shell 3'));
+    expect(visibleTextarea(top!)).toHaveFocus();
   });
 
   describe('for a session in a project', () => {

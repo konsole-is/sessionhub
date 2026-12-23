@@ -2,7 +2,7 @@ import { createRef } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import type { Notifications, ResultOf } from '@sessionhub/protocol';
-import type { ILink, ILinkHandler } from '@xterm/xterm';
+import type { ILink, ILinkHandler, Terminal } from '@xterm/xterm';
 import type { Bridge } from '../../../shared/bridge.ts';
 import type { TerminalHandle } from './TerminalPane.tsx';
 import type { FileLink, FileLinkSource } from './useFileLinks.tsx';
@@ -10,6 +10,7 @@ import { installBridge } from '../../test/bridge.ts';
 
 const terminals: FakeTerminal[] = [];
 const fit = vi.fn();
+const { Terminal: Xterm } = await vi.importActual<{ Terminal: typeof Terminal }>('@xterm/xterm');
 
 interface FakeLinkProvider {
   provideLinks(y: number, callback: (links: ILink[] | undefined) => void): void;
@@ -92,7 +93,9 @@ class FakeTerminal {
     this.pasted.push(text);
   }
   attachCustomKeyEventHandler() {}
-  onData() {}
+  readonly xterm = new Xterm();
+  readonly parser = this.xterm.parser;
+  readonly onData = this.xterm.onData;
   private resized = (_: { cols: number; rows: number }) => {};
   onResize(listener: typeof this.resized) {
     this.resized = listener;
@@ -117,6 +120,7 @@ class FakeTerminal {
   }
   dispose() {
     this.disposed = true;
+    this.xterm.dispose();
   }
 }
 
@@ -355,11 +359,15 @@ describe('TerminalPane', () => {
       act(() =>
         exitListeners.forEach((listener) => listener({ terminalId: 't1', code: 0, generation })),
       );
-    const attachWith = (read?: () => { buffer: string }) => {
+    const attachWith = (read?: () => { buffer: string }, sent: string[] = []) => {
       let attach = (_: ResultOf<'terminals.attach'>) => {};
       installBridge({
         'terminals.attach': () => new Promise((resolve) => (attach = resolve)),
         'terminals.replay': read ?? (() => ({ buffer: '' })),
+        'terminals.write': ({ data }) => {
+          sent.push(data);
+          return null;
+        },
         'terminals.detach': () => null,
       });
       listeners = [];
@@ -381,6 +389,39 @@ describe('TerminalPane', () => {
       terminals.at(-1)!.hold = !!read;
       return (reply: ResultOf<'terminals.attach'>) => act(async () => attach(reply));
     };
+
+    it('answers only live queries and accepts typing while it replays saved output', async () => {
+      const query = '\x1b]11;?\x07\x1b[6n';
+      const sent: string[] = [];
+      const reply = attachWith(() => ({ buffer: 'n' + query }), sent);
+      const term = terminals.at(-1)!;
+      const { xterm } = term;
+      // Without a browser screen xterm has no theme to answer a color query.
+      const color = '\x1b]11;rgb:0e0e/0e0e/1010\x1b\\';
+      xterm.parser.registerOscHandler(11, () => {
+        xterm.input(color, false);
+        return true;
+      });
+      vi.spyOn(term, 'write').mockImplementation((data, done) => xterm.write(data, done));
+      await emit(query);
+      await reply({ buffer: '\x1b[?1004h' + query + '\x1b[6', replayId: 'r' });
+      xterm.input('a');
+      await vi.waitFor(() => expect(sent).toContain(color));
+      expect(sent).toEqual(['a', color, '\x1b[1;1R']);
+      expect(xterm.modes.sendFocusMode).toBe(true);
+    });
+
+    it('answers live queries after a failed replay page', async () => {
+      const sent: string[] = [];
+      const reply = attachWith(() => {
+        throw new Error('Replay expired');
+      }, sent);
+      const term = terminals.at(-1)!;
+      vi.spyOn(term, 'write').mockImplementation((data, done) => term.xterm.write(data, done));
+      await emit('live\x1b[6n');
+      await reply({ buffer: '\x1b[6n', replayId: 'r' });
+      await vi.waitFor(() => expect(sent).toEqual(['\x1b[1;5R']));
+    });
 
     it('waits for xterm to drain each page and appends only new output after replay', async () => {
       const read = vi.fn(() => ({ buffer: 'cd' }));
