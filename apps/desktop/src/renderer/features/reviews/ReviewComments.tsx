@@ -135,8 +135,12 @@ export function useUpdateComment(sessionId: string) {
       action,
       ...(body !== undefined ? { body } : {}),
     });
+    const queryKey = keys.review(sessionId);
+    // A write to the cache clears the error of a failed read, and Submit then sends old texts.
+    if (queryClient.getQueryState(queryKey)?.error)
+      return queryClient.invalidateQueries({ queryKey });
     queryClient.setQueryData<ReviewView>(
-      keys.review(sessionId),
+      queryKey,
       (view) =>
         view && {
           ...view,

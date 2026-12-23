@@ -280,6 +280,39 @@ describe('ReviewsView overall comment', () => {
     expect(again).not.toBeInTheDocument();
   });
 
+  it('keeps Submit off when a decision on a comment follows a save whose read failed', async () => {
+    const view = reviewView({
+      overall: { body: 'Old.', event: null, by: 'you', at: 1, head },
+      comments: [suggestion()],
+    });
+    let failing = false;
+    let reads = 0;
+    const { user } = show(view, {
+      'reviews.get': () => {
+        reads += 1;
+        if (failing) throw new Error('The daemon stopped.');
+        return view;
+      },
+      'reviews.setOverall': () => {
+        failing = true;
+        return null;
+      },
+      'reviews.updateComment': () => reviewComment({ state: 'draft' }),
+    });
+    const section = await screen.findByRole('region', { name: 'Overall comment' });
+    const submit = screen.getByRole('button', { name: 'Submit review…' });
+    await user.click(within(section).getByRole('button', { name: 'Edit' }));
+    const field = within(section).getByRole('textbox');
+    await user.clear(field);
+    await user.type(field, 'New.');
+    await user.click(within(section).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(submit).toHaveAttribute('aria-disabled', 'true'));
+    const before = reads;
+    await user.click(within(await card(/line 5/)).getByRole('button', { name: 'Accept' }));
+    await waitFor(() => expect(reads).toBeGreaterThan(before));
+    expect(submit).toHaveAttribute('aria-disabled', 'true');
+  });
+
   it('says to restart a daemon that cannot keep an overall comment', async () => {
     const older = reviewView({ proposedReview: proposal('Too slow.', 7) });
     delete older.overall;
