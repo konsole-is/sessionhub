@@ -16,7 +16,7 @@ export const END_TURN_CHOICES = `Use waiting_for "answer" with your question whe
 
 export const SKILL_MARKDOWN = `---
 name: sessionhub
-description: Use when deciding where to start another session, when you call a sessionhub MCP tool (read_status, report_status, explain_changes, link_tests, report_coverage, add_artifact, show_artifacts, reply_to_comment, ask_owner, resolve_owner_question, propose_review_comments, spawn_session, spawn_sibling_session, send_to_session, declare_workspace, name_session, end_turn), when a message starts with [sessionhub comment N ...] or [sessionhub message from session ...], when you invite the owner to try previews or review work in a sessionhub session, or before you push a branch whose name starts with session/.
+description: Use when deciding where to start another session, when you call a sessionhub MCP tool (read_status, report_status, explain_changes, link_tests, report_coverage, add_artifact, show_artifacts, reply_to_comment, ask_owner, resolve_owner_question, propose_review_comments, update_review_comment, spawn_session, spawn_sibling_session, send_to_session, declare_workspace, name_session, end_turn), when a message starts with [sessionhub comment N ...] or [sessionhub message from session ...], when you invite the owner to try previews or review work in a sessionhub session, or before you push a branch whose name starts with session/.
 ---
 
 # Reporting to sessionhub
@@ -140,6 +140,10 @@ comment: the path, the last line, an optional first line, and the body. Each lin
 in one hunk of the diff of the pull request, on the new side. sessionhub names each
 comment that it refuses, and why. If your worktree is not at the head of the pull
 request, it refuses all of them and tells you which commit to check out.
+
+When the owner discusses one of these comments with you, answer with \`reply_to_comment\`.
+Only after the owner agreed on a new text, call \`update_review_comment\` with the id of the
+discussion and the \`text_id\` of the message.
 
 ## add_artifact, show_artifacts, send_to_session and declare_workspace
 

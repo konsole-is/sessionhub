@@ -25,6 +25,7 @@ import type {
   SessionAlert,
   Terminal,
   Thread,
+  ThreadAbout,
   Worktree,
   WorktreeRemoval,
 } from './model.ts';
@@ -119,6 +120,12 @@ export interface CreateThreadParams {
    * ignored.
    */
   head?: string;
+  /**
+   * Only in a review session: makes the message part of the private discussion about this
+   * comment. The daemon then takes the path and the lines of the comment. It refuses a comment
+   * that is no longer in the review with the code `invalid`.
+   */
+  about?: Extract<ThreadAbout, { kind: 'comment' | 'overall' }>;
 }
 
 export interface ReadFileParams {
@@ -401,20 +408,24 @@ export interface Methods {
   };
   /**
    * Accepts a proposal as a draft, rejects a comment, takes the rejection back, deletes a draft,
-   * or edits the body or the lines of a comment. Returns null after a delete. An edit of the lines needs `head`, the
-   * `ReviewView.head` that they were picked at. The daemon refuses it with the code `outdated`
-   * when `head` is not the pinned head, and with the code `invalid` when `head` is missing.
+   * or edits the body or the lines of a comment. Returns null after a delete. An edit of the
+   * lines needs `head`, the `ReviewView.head` that they were picked at. The daemon refuses it
+   * with the code `outdated` when `head` is not the pinned head, and with the code `invalid`
+   * when `head` is missing. An accept or an edit of the body fails with the code `outdated`
+   * when `replaces` is not the body that the comment has now.
    * `accept` takes only a proposal, `delete` only a draft, `reject` and `edit` a proposal or a
    * draft, and an edited comment is a draft. `undo` takes a comment that was rejected since the
-   * last Submit, and gives it the state from before. Any other action, and any action on a `submitted` comment,
-   * fails with the code `invalid`.
+   * last Submit, and gives it the state from before. `restore` takes a proposal or a draft with
+   * `previous`, and gives it that text back. Any other action, and any action on a `submitted`
+   * comment, fails with the code `invalid`.
    */
   'reviews.updateComment': {
     params: {
       sessionId: string;
       id: number;
-      action: 'accept' | 'reject' | 'undo' | 'delete' | 'edit';
+      action: 'accept' | 'reject' | 'undo' | 'restore' | 'delete' | 'edit';
       body?: string;
+      replaces?: string;
       fromLine?: number | null;
       toLine?: number;
       head?: string;
@@ -431,10 +442,18 @@ export interface Methods {
    * is blank. `proposal` is the `at` of the proposed overall comment that the owner changed: that
    * proposal then goes away. A newer proposal stays beside the text of the owner. `head` and
    * `base` are those of the `ReviewView` that the owner wrote the text at, and the pinned ones
-   * without them.
+   * without them. Fails with the code `outdated` when `replaces` is not the overall comment that
+   * the review has now.
    */
   'reviews.setOverall': {
-    params: { sessionId: string; body: string; head?: string; base?: string; proposal?: number };
+    params: {
+      sessionId: string;
+      body: string;
+      head?: string;
+      base?: string;
+      proposal?: number;
+      replaces?: string;
+    };
     result: null;
   };
   /**

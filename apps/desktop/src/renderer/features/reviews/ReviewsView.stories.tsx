@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import type { ReviewView as View } from '@sessionhub/protocol';
+import type { Message, ReviewView as View } from '@sessionhub/protocol';
+import { thread } from '../../test/changes.ts';
 import type { StoryBridgeOptions } from '../../stories/storyBridge.ts';
 import { reviewComment, reviewPullRequest, reviewView } from '../../test/reviews.ts';
 import { ReviewsView } from './ReviewsView.tsx';
@@ -88,6 +89,49 @@ export const NewerText: Story = {
         head,
         base: 'fedcba9876543210',
       },
+    }),
+  },
+};
+
+const say = (id: number, author: 'you' | 'agent', body: string): Message => ({
+  id,
+  threadId: 9,
+  author,
+  authorName: author === 'you' ? 'You' : 'Claude',
+  body,
+  at: id,
+  postedToHost: false,
+  fromTranscript: false,
+});
+
+/** The agent updated a comment after a discussion. Press Discuss to read it. */
+export const Discussed: Story = {
+  parameters: {
+    bridge: bridgeFor({
+      ...full,
+      threads: [
+        thread({
+          id: 9,
+          about: { kind: 'comment', id: 1 },
+          appliedAt: 4,
+          messages: [
+            say(1, 'you', 'Is a fixed number right here? Restores can take hours.'),
+            say(2, 'agent', 'A limit on the **total time** fits better. Shall I say that instead?'),
+            say(3, 'you', 'Yes, do that.'),
+            say(5, 'agent', 'Done. The comment asks for a time limit now.'),
+          ],
+        }),
+      ],
+      comments: full.comments.map((comment) =>
+        comment.id === 1
+          ? {
+              ...comment,
+              body: 'This loop has no limit. Stop when the restore takes longer than a set time.',
+              previous: comment.body,
+              updatedAt: 4,
+            }
+          : comment,
+      ),
     }),
   },
 };

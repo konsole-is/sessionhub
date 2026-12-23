@@ -1,10 +1,16 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import type { ReviewComment, ReviewView as View } from '@sessionhub/protocol';
+import {
+  RpcError,
+  type Message,
+  type ReviewComment,
+  type ReviewView as View,
+} from '@sessionhub/protocol';
 import { keys } from '../../api/queries.ts';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
+import { thread } from '../../test/changes.ts';
 import { hostThread, reviewComment, reviewView } from '../../test/reviews.ts';
 import { ReviewsView } from './ReviewsView.tsx';
 
@@ -94,7 +100,10 @@ describe('ReviewsView comments', () => {
     const accepted = request.mock.calls
       .filter(([method]) => method === 'reviews.updateComment')
       .map(([, params]) => params);
-    expect(accepted).toEqual([1, 2].map((id) => ({ sessionId: 's1', id, action: 'accept' })));
+    const { body: replaces } = suggestion();
+    expect(accepted).toEqual(
+      [1, 2].map((id) => ({ sessionId: 's1', id, action: 'accept', replaces })),
+    );
   });
 
   it('holds Submit until all suggestions are accepted, also after the owner left the session', async () => {
@@ -391,7 +400,10 @@ describe('ReviewsView overall comment', () => {
   });
 
   it('says to restart a daemon that cannot keep an overall comment', async () => {
-    const older = reviewView({ proposedReview: proposal('Too slow.', 7) });
+    const older = reviewView({
+      proposedReview: proposal('Too slow.', 7),
+      comments: [suggestion()],
+    });
     delete older.overall;
     show(older);
     const section = await screen.findByRole('region', { name: 'Overall comment' });
@@ -400,6 +412,7 @@ describe('ReviewsView overall comment', () => {
       /cannot keep an overall comment\. Run sessionhub daemon stop/,
     );
     expect(within(section).queryByRole('button')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Discuss' })).toBeNull();
   });
 
   it('edits the text of the agent, and names the proposal that it started from', async () => {
@@ -422,6 +435,7 @@ describe('ReviewsView overall comment', () => {
     expect(request).toHaveBeenCalledWith('reviews.setOverall', {
       sessionId: 's1',
       body: 'Too slow. Cache it.',
+      replaces: 'Too slow.',
       head,
       base,
       proposal: 7,
@@ -496,6 +510,212 @@ describe('ReviewsView overall comment', () => {
     await user.click(use);
     await user.click(screen.getByRole('button', { name: 'Edit' }));
     expect(screen.queryByRole('textbox', { name: 'Overall comment' })).not.toBeInTheDocument();
+  });
+});
+
+describe('ReviewsView discussions', () => {
+  const say = (at: number, author: 'you' | 'agent', body: string): Message => ({
+    id: at,
+    threadId: 9,
+    author,
+    authorName: author,
+    body,
+    at,
+    postedToHost: false,
+    fromTranscript: false,
+  });
+  const discussion = (messages: Message[]) =>
+    thread({ id: 9, about: { kind: 'comment', id: 2 }, messages });
+  const answered = [say(1, 'you', 'Is it worth it?'), say(3, 'agent', 'Yes, say why.')];
+  const open = async (user: ReturnType<typeof userEvent.setup>) => {
+    const article = await card(/line 5/);
+    await user.click(within(article).getByRole('button', { name: /^Discuss/ }));
+    return within(article);
+  };
+
+  it('sends a question about a comment to the agent, and offers no update before an answer', async () => {
+    const { user, request } = show(reviewView({ comments: [suggestion()] }), {
+      'threads.create': () => discussion([]),
+    });
+    const article = await open(user);
+    expect(article.queryByRole('button', { name: 'Update the comment' })).toBeNull();
+    await user.type(article.getByRole('textbox'), 'Is it worth it?{Enter}');
+    expect(request).toHaveBeenCalledWith(
+      'threads.create',
+      expect.objectContaining({ body: 'Is it worth it?', about: { kind: 'comment', id: 2 } }),
+    );
+  });
+
+  it('keeps a message that is not sent when the owner folds the discussion', async () => {
+    const { user } = show(reviewView({ comments: [suggestion()] }));
+    const article = await open(user);
+    await user.type(article.getByRole('textbox'), 'Is it');
+    const fold = article.getByRole('button', { name: 'Discuss' });
+    await user.click(fold);
+    expect(article.queryByRole('textbox')).toBeNull();
+    await user.click(fold);
+    expect(article.getByRole('textbox')).toHaveValue('Is it');
+  });
+
+  it('reads the review again when the text of a suggestion changed before its Accept', async () => {
+    let reads = 0;
+    const { user } = show(reviewView({ comments: [suggestion()] }), {
+      'reviews.get': () => {
+        reads += 1;
+        return reviewView({ comments: [suggestion(reads > 1 ? { body: 'Newer.' } : {})] });
+      },
+      'reviews.updateComment': () => {
+        throw new RpcError('The text changed since you read it.', 'outdated');
+      },
+    });
+    const article = within(await card(/line 5/));
+    await user.click(article.getByRole('button', { name: 'Accept' }));
+    expect(await article.findByText('Newer.')).toBeVisible();
+    expect(article.getByText('The text changed since you read it.')).toBeVisible();
+  });
+
+  it('asks the agent to update the comment once it answered', async () => {
+    const { user, request } = show(
+      reviewView({ comments: [suggestion()], threads: [discussion(answered)] }),
+      { 'threads.create': () => discussion(answered) },
+    );
+    const article = await open(user);
+    expect(article.getByRole('button', { name: 'Discuss (2)' })).toBeVisible();
+    expect(article.getByText('Yes, say why.')).toBeVisible();
+    await user.click(article.getByRole('button', { name: 'Update the comment' }));
+    expect(request).toHaveBeenCalledWith(
+      'threads.create',
+      expect.objectContaining({
+        body: 'Update the comment with what we agreed.',
+        about: { kind: 'comment', id: 2 },
+      }),
+    );
+  });
+
+  it('says that the agent updated the comment, and gives the old text back', async () => {
+    const updated = suggestion({ body: 'New text.', previous: 'Old text.', updatedAt: 9 });
+    const { user, request } = show(
+      reviewView({
+        comments: [updated],
+        threads: [{ ...discussion(answered), appliedAt: 2 }],
+      }),
+      { 'reviews.updateComment': () => suggestion({ body: 'Old text.', previous: null }) },
+    );
+    const article = await open(user);
+    expect(article.getByText('Updated by Claude after your discussion')).toBeVisible();
+    expect(article.queryByRole('button', { name: 'Update the comment' })).toBeNull();
+    expect(article.queryByText('Old text.')).toBeNull();
+    await user.click(article.getByRole('button', { name: 'Show the old text' }));
+    expect(article.getByText('Old text.')).toBeVisible();
+    await user.click(article.getByRole('button', { name: 'Restore the old text' }));
+    expect(request).toHaveBeenCalledWith('reviews.updateComment', {
+      sessionId: 's1',
+      id: 2,
+      action: 'restore',
+    });
+    await waitFor(() => expect(article.queryByText(/^Updated by Claude/)).toBeNull());
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it('discusses the overall comment, and restores its old text at the head of the text', async () => {
+    const { user, request } = show(
+      reviewView({
+        overall: {
+          body: 'New.',
+          previous: { body: 'Old.', by: 'you' },
+          event: null,
+          by: 'agent',
+          at: 1,
+          head: 'older',
+          base: 'older-base',
+        },
+      }),
+      { 'threads.create': () => thread(), 'reviews.setOverall': () => null },
+    );
+    const section = within(await screen.findByRole('region', { name: 'Overall comment' }));
+    await user.click(section.getByRole('button', { name: 'Discuss' }));
+    await user.type(section.getByRole('textbox'), 'Too harsh?{Enter}');
+    expect(request).toHaveBeenCalledWith(
+      'threads.create',
+      expect.objectContaining({ body: 'Too harsh?', about: { kind: 'overall' } }),
+    );
+    await user.click(section.getByRole('button', { name: 'Restore the old text' }));
+    expect(request).toHaveBeenCalledWith('reviews.setOverall', {
+      sessionId: 's1',
+      body: 'Old.',
+      replaces: 'New.',
+      head: 'older',
+      base: 'older-base',
+    });
+  });
+
+  it('offers an update again after a question that the last update did not hold', async () => {
+    const updated = suggestion({ body: 'New.', previous: 'Old.', state: 'draft', updatedAt: 9 });
+    const { user } = show(
+      reviewView({
+        comments: [updated],
+        threads: [
+          {
+            ...discussion([...answered, say(5, 'you', 'Shorter?'), say(6, 'agent', 'Yes.')]),
+            appliedAt: 4,
+          },
+        ],
+      }),
+    );
+    const article = await open(user);
+    expect(article.getByRole('button', { name: 'Update the comment' })).toBeVisible();
+  });
+
+  it('keeps an unsent message and the focus when the owner edits the comment', async () => {
+    const { user } = show(
+      reviewView({ comments: [suggestion()], threads: [discussion(answered)] }),
+    );
+    const article = await open(user);
+    await user.type(article.getByRole('textbox'), 'Half a mess');
+    await user.click(article.getByRole('button', { name: 'Edit' }));
+    expect(article.getByRole('textbox', { name: 'Comment text' })).toHaveFocus();
+    await user.click(article.getByRole('button', { name: 'Cancel' }));
+    expect(article.getByRole('textbox')).toHaveValue('Half a mess');
+    expect(article.getByRole('textbox')).not.toHaveFocus();
+  });
+
+  it('shows an update that arrives during an edit, and names it in the save', async () => {
+    const comment = suggestion({ body: 'Old.' });
+    const { user, request, client } = show(reviewView({ comments: [comment] }), {
+      'reviews.updateComment': () => suggestion({ body: 'Old. Mine.', state: 'draft' }),
+    });
+    const article = within(await card(/line 5/));
+    const arrive = (body: string) =>
+      act(() => {
+        client.setQueryData(['reviews', 's1'], reviewView({ comments: [{ ...comment, body }] }));
+      });
+    await user.click(article.getByRole('button', { name: 'Edit' }));
+    const field = article.getByRole('textbox', { name: 'Comment text' });
+    arrive('Agreed.');
+    await waitFor(() => expect(field).toHaveValue('Agreed.'));
+    await user.type(field, ' Mine.');
+    expect(article.queryByRole('status')).toBeNull();
+    arrive('Agreed again.');
+    expect(await article.findByRole('status')).toHaveTextContent('Agreed again.');
+    expect(field).toHaveValue('Agreed. Mine.');
+    await user.click(article.getByRole('button', { name: 'Save and accept' }));
+    expect(request).toHaveBeenCalledWith('reviews.updateComment', {
+      sessionId: 's1',
+      id: 2,
+      action: 'edit',
+      body: 'Agreed. Mine.',
+      replaces: 'Agreed again.',
+    });
+  });
+
+  it('offers no discussion on a draft reply', async () => {
+    show(
+      reviewView({
+        hostThreads: [hostThread({ line: 5 })],
+        comments: [reviewComment({ replyTo: 'PRRT_1', toLine: 5 })],
+      }),
+    );
+    expect(within(await card(/line 5/)).queryByRole('button', { name: 'Discuss' })).toBeNull();
   });
 });
 

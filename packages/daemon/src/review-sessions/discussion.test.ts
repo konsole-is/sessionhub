@@ -1,0 +1,350 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { ParamsOf, Session } from '@sessionhub/protocol';
+import { manyGitCommands } from '../../../../test/timeouts.ts';
+import { reviewDaemon } from '../../test/review-daemon.ts';
+import type { ReviewCommentRecord } from '../store/store.ts';
+
+describe('a discussion about a comment of the review', manyGitCommands, () => {
+  let env: Awaited<ReturnType<typeof reviewDaemon>>;
+  let session: Session;
+  let sent: string[];
+  let lastId: string;
+  const idIn = (text: string) => /text_id (?:is now )?([0-9a-f]{8})/.exec(text)?.[1];
+
+  beforeEach(async () => {
+    env = await reviewDaemon();
+    session = await env.start();
+    sent = [];
+    lastId = '';
+    const send = env.daemon.sessions.sendToAgent.bind(env.daemon.sessions);
+    env.daemon.sessions.sendToAgent = (id, text, options) => {
+      sent.push(text);
+      lastId = idIn(text) ?? lastId;
+      return send(id, text, options);
+    };
+  });
+
+  afterEach(() => env.close());
+
+  const comment = (patch: Partial<ReviewCommentRecord> = {}) =>
+    env.daemon.store.insertReviewComment(session.id, {
+      sessionId: session.id,
+      path: 'changed.txt',
+      fromLine: 1,
+      toLine: 3,
+      replyTo: null,
+      body: 'Name the constant.',
+      origin: 'agent',
+      state: 'proposed',
+      outdated: false,
+      writtenAt: env.repo.head,
+      ...patch,
+    });
+  const discuss = (
+    about: NonNullable<ParamsOf<'threads.create'>['about']>,
+    body = 'Is this worth it?',
+  ) =>
+    env.client.request('threads.create', {
+      sessionId: session.id,
+      root: session.cwd,
+      path: '',
+      fromLine: null,
+      toLine: null,
+      body,
+      about,
+    });
+  /** Calls the tool with the text_id that the agent got last, or with `read`. */
+  const agent = async (threadId: number, body: string, read = lastId) => {
+    const answer = await env.daemon.mcp.call(
+      { sessionEnv: session.id, parentPid: 0 },
+      'update_review_comment',
+      { comment_id: threadId, text_id: read, body },
+    );
+    lastId = idIn(JSON.stringify(answer)) ?? lastId;
+    return answer;
+  };
+  const update = (params: Omit<ParamsOf<'reviews.updateComment'>, 'sessionId'>) =>
+    env.client.request('reviews.updateComment', { sessionId: session.id, ...params });
+  const setOverall = (body: string, replaces?: string) =>
+    env.client.request('reviews.setOverall', {
+      sessionId: session.id,
+      body,
+      head: env.repo.head,
+      ...(replaces !== undefined ? { replaces } : {}),
+    });
+  const view = () => env.client.request('reviews.get', { sessionId: session.id });
+  const stored = (id: number) => env.daemon.store.reviewComment(id)!;
+
+  it('gives the agent the comment, its lines and the message of the owner', async () => {
+    const { id } = comment();
+    const thread = await discuss({ kind: 'comment', id });
+    expect(thread).toMatchObject({
+      about: { kind: 'comment', id },
+      path: 'changed.txt',
+      fromLine: 1,
+      toLine: 3,
+    });
+    expect(sent[0]).toContain(`[sessionhub comment ${thread.id} · changed.txt lines 1-3]`);
+    expect(sent[0]).toContain('> Name the constant.');
+    expect(sent[0]).toContain('Is this worth it?');
+    expect(sent[0]).toContain(`update_review_comment, comment_id ${thread.id} and text_id `);
+    expect((await view()).threads).toEqual([thread]);
+  });
+
+  it('tells the agent that the lines of an outdated comment are old, and keeps updating it', async () => {
+    const { id } = comment({ outdated: true });
+    const thread = await discuss({ kind: 'comment', id });
+    expect(sent[0]).toContain('its lines are those of an earlier commit');
+    await agent(thread.id, 'Name it LIMIT.');
+    expect((await view()).comments).toMatchObject([{ body: 'Name it LIMIT.', outdated: true }]);
+  });
+
+  it('keeps one discussion for a comment, and sends its text as it is now', async () => {
+    const { id } = comment();
+    const first = await discuss({ kind: 'comment', id });
+    await update({ id, action: 'edit', body: 'Name it LIMIT.' });
+    const second = await discuss({ kind: 'comment', id }, 'And now?');
+    expect(second.id).toBe(first.id);
+    const third = await env.client.request('threads.reply', {
+      threadId: first.id,
+      body: 'Well?',
+      sessionId: session.id,
+    });
+    expect(third.messages.map((message) => message.body)).toEqual([
+      'Is this worth it?',
+      'And now?',
+      'Well?',
+    ]);
+    expect(sent[1]).toContain('> Name it LIMIT.');
+    expect(sent[2]).toContain('> Name it LIMIT.');
+  });
+
+  it('replaces the text of an accepted comment, which is then a proposal again', async () => {
+    const { id } = comment({ state: 'draft' });
+    const thread = await discuss({ kind: 'comment', id });
+    await agent(thread.id, 'Name it LIMIT.');
+    expect((await view()).comments).toMatchObject([
+      {
+        body: 'Name it LIMIT.',
+        previous: 'Name the constant.',
+        state: 'proposed',
+        fromLine: 1,
+        toLine: 3,
+      },
+    ]);
+    await agent(thread.id, 'Name it MAX.');
+    expect(stored(id)).toMatchObject({ body: 'Name it MAX.', previous: 'Name the constant.' });
+    expect((await view()).threads[0]!.appliedAt).toEqual(expect.any(Number));
+    await update({ id, action: 'accept' });
+    await agent(thread.id, 'Name it TOP.');
+    expect(stored(id)).toMatchObject({ state: 'proposed', previous: 'Name it MAX.' });
+  });
+
+  it('gives the old text back, and refuses a second restore', async () => {
+    const { id } = comment();
+    const thread = await discuss({ kind: 'comment', id });
+    await agent(thread.id, 'Name it LIMIT.');
+    expect(await update({ id, action: 'restore' })).toMatchObject({
+      body: 'Name the constant.',
+      previous: null,
+    });
+    await expect(update({ id, action: 'restore' })).rejects.toMatchObject({ code: 'invalid' });
+    await expect(agent(thread.id, 'Name it MAX.')).rejects.toMatchObject({ code: 'outdated' });
+  });
+
+  it('keeps a text that the owner wrote after their last message, and tells the agent', async () => {
+    const { id } = comment();
+    const thread = await discuss({ kind: 'comment', id });
+    await update({ id, action: 'edit', body: 'My own words.' });
+    await expect(agent(thread.id, 'Name it LIMIT.')).rejects.toMatchObject({
+      code: 'outdated',
+      message: expect.stringContaining('My own words.') as string,
+    });
+    expect(stored(id)).toMatchObject({ body: 'My own words.', state: 'draft' });
+    await discuss({ kind: 'comment', id }, 'Shorten mine.');
+    await agent(thread.id, 'My words.');
+    expect(stored(id).body).toBe('My words.');
+  });
+
+  it('refuses an update from an earlier message when the owner changed the text since', async () => {
+    const { id } = comment();
+    const thread = await discuss({ kind: 'comment', id });
+    const first = lastId;
+    await update({ id, action: 'edit', body: 'My own words.' });
+    await discuss({ kind: 'comment', id }, 'I changed it.');
+    await expect(agent(thread.id, 'Name it LIMIT.', first)).rejects.toMatchObject({
+      code: 'outdated',
+    });
+    expect(stored(id).body).toBe('My own words.');
+  });
+
+  it('refuses a save of the owner that started from the text before an update', async () => {
+    const { id } = comment();
+    const thread = await discuss({ kind: 'comment', id });
+    await agent(thread.id, 'Name it LIMIT.');
+    const save = (replaces: string) => update({ id, action: 'edit', body: 'Mine.', replaces });
+    await expect(save('Name the constant.')).rejects.toMatchObject({ code: 'outdated' });
+    expect(stored(id).body).toBe('Name it LIMIT.');
+    await save('Name it LIMIT.');
+    expect(stored(id)).toMatchObject({ body: 'Mine.', previous: null });
+  });
+
+  it('refuses to accept a text that the owner did not see', async () => {
+    const { id } = comment();
+    const thread = await discuss({ kind: 'comment', id });
+    await agent(thread.id, 'Name it LIMIT.');
+    const accept = (replaces: string) => update({ id, action: 'accept', replaces });
+    await expect(accept('Name the constant.')).rejects.toMatchObject({ code: 'outdated' });
+    expect(stored(id).state).toBe('proposed');
+    await accept('Name it LIMIT.');
+    expect(stored(id).state).toBe('draft');
+  });
+
+  it('gives a restored overall comment its author back, and refuses a save from an old text', async () => {
+    await setOverall('My concerns.');
+    const thread = await discuss({ kind: 'overall' });
+    await agent(thread.id, 'One concern.');
+    await agent(thread.id, 'A concern.');
+    expect((await view()).overall).toMatchObject({
+      by: 'agent',
+      previous: { body: 'My concerns.', by: 'you' },
+    });
+    await expect(setOverall('More.', 'My concerns.')).rejects.toMatchObject({ code: 'outdated' });
+    await setOverall('My concerns.', 'A concern.');
+    expect((await view()).overall).toMatchObject({ body: 'My concerns.', by: 'you' });
+    env.daemon.store.updateReview(session.id, {
+      overall: { ...(await view()).overall!, by: 'agent' },
+    });
+    await discuss({ kind: 'overall' });
+    await agent(thread.id, 'None.');
+    await setOverall('My concerns.');
+    expect((await view()).overall).toMatchObject({ by: 'agent' });
+  });
+
+  it('refuses an update of a comment that the owner rejected or sent, or of another thread', async () => {
+    const { id } = comment();
+    const thread = await discuss({ kind: 'comment', id });
+    await update({ id, action: 'reject' });
+    await expect(agent(thread.id, 'New.')).rejects.toMatchObject({ code: 'invalid' });
+    env.daemon.store.updateReviewComment(id, { state: 'submitted' });
+    await expect(agent(thread.id, 'New.')).rejects.toMatchObject({ code: 'invalid' });
+    expect(stored(id).body).toBe('Name the constant.');
+    const plain = env.daemon.store.createThread({
+      sessionId: session.id,
+      root: session.cwd,
+      path: 'changed.txt',
+      fromLine: 1,
+      toLine: 1,
+    });
+    await expect(agent(plain, 'New.')).rejects.toMatchObject({ code: 'invalid' });
+    await expect(agent(thread.id, '  ')).rejects.toMatchObject({ code: 'invalid' });
+  });
+
+  it('refuses to discuss a comment that is not in the review, or a reply', async () => {
+    const reply = comment({ replyTo: 'PRRT_1', state: 'draft' });
+    const gone = comment({ state: 'submitted' });
+    for (const id of [reply.id, gone.id, 9999])
+      await expect(discuss({ kind: 'comment', id })).rejects.toMatchObject({ code: 'invalid' });
+    await expect(discuss({ kind: 'overall' })).rejects.toMatchObject({ code: 'invalid' });
+    expect((await view()).threads).toEqual([]);
+    expect(sent).toEqual([]);
+  });
+
+  it('keeps the discussion open when the agent answers with resolved', async () => {
+    const { id } = comment();
+    const thread = await discuss({ kind: 'comment', id });
+    await env.daemon.threads.agentReply(session.id, thread.id, 'I think so.', true);
+    expect((await view()).threads[0]).toMatchObject({ resolved: false });
+  });
+
+  it('deletes the discussion with its comment', async () => {
+    const { id } = comment({ state: 'draft' });
+    await discuss({ kind: 'comment', id });
+    await update({ id, action: 'delete' });
+    expect((await view()).threads).toEqual([]);
+  });
+
+  it('keeps a proposed overall comment that the owner discusses, and updates it', async () => {
+    const { base } = env.daemon.store.review(session.id)!;
+    env.daemon.store.updateReview(session.id, {
+      proposedReview: {
+        body: 'Two concerns.',
+        event: 'request_changes',
+        at: 1,
+        head: env.repo.head,
+        base,
+      },
+    });
+    const thread = await discuss({ kind: 'overall' });
+    expect(sent[0]).toContain('overall comment of the review');
+    expect(sent[0]).toContain('> Two concerns.');
+    expect(await view()).toMatchObject({
+      proposedReview: null,
+      overall: { body: 'Two concerns.', event: 'request_changes', by: 'agent' },
+    });
+    await agent(thread.id, 'One concern.');
+    expect((await view()).overall).toMatchObject({
+      body: 'One concern.',
+      previous: { body: 'Two concerns.', by: 'agent' },
+      event: 'request_changes',
+      by: 'agent',
+    });
+    env.daemon.store.updateReview(session.id, {
+      overall: { ...(await view()).overall!, head: env.repo.mergeBase },
+    });
+    await agent(thread.id, 'No concern left.');
+    expect((await view()).overall).toMatchObject({ head: env.repo.mergeBase });
+    await setOverall('Mine.');
+    expect((await view()).overall).not.toHaveProperty('previous');
+    await expect(agent(thread.id, 'No concern.')).rejects.toMatchObject({ code: 'outdated' });
+  });
+
+  it('does not bring back an overall comment that the owner removed while a proposal waits', async () => {
+    await setOverall('My concerns.');
+    const thread = await discuss({ kind: 'overall' });
+    const { head, base } = env.daemon.store.review(session.id)!;
+    await env.daemon.reviewSessions.storeProposals(session.id, [], {
+      body: 'Good.',
+      event: 'approve',
+      at: 6,
+      head,
+      base,
+    });
+    await setOverall('');
+    await expect(agent(thread.id, 'Mine again.')).rejects.toThrow('no longer in the review');
+    await expect(discuss({ kind: 'overall' })).rejects.toMatchObject({ code: 'invalid' });
+    expect(await view()).toMatchObject({
+      overall: { body: '' },
+      proposedReview: { body: 'Good.' },
+    });
+  });
+
+  it('keeps the discussion of an overall comment that the owner removed before the Submit', async () => {
+    await setOverall('Two concerns.');
+    const thread = await discuss({ kind: 'overall' });
+    await setOverall('');
+    await env.client.request('reviews.submit', {
+      sessionId: session.id,
+      event: 'approve',
+      body: '',
+      head: env.repo.head,
+    });
+    expect((await view()).threads).toMatchObject([{ id: thread.id, about: { kind: 'overall' } }]);
+  });
+
+  it('gives the discussion of the overall comment to the review that went out', async () => {
+    await setOverall('Two concerns.');
+    const thread = await discuss({ kind: 'overall' });
+    await env.client.request('reviews.submit', {
+      sessionId: session.id,
+      event: 'comment',
+      body: 'Two concerns.',
+      head: env.repo.head,
+    });
+    expect((await view()).threads).toMatchObject([
+      { id: thread.id, about: { kind: 'hostReview', id: 'PRR_1' } },
+    ]);
+    await setOverall('A second review.');
+    expect((await discuss({ kind: 'overall' })).id).not.toBe(thread.id);
+  });
+});

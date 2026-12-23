@@ -276,6 +276,8 @@ export class Daemon {
     this.mcp = new McpTools({
       storeProposals: (sessionId, rows, overall) =>
         this.reviewSessions.storeProposals(sessionId, rows, overall),
+      updateDiscussed: (sessionId, threadId, readId, body) =>
+        this.reviewSessions.updateDiscussed(sessionId, threadId, readId, body),
       store: this.store,
       sessions: this.sessions,
       threads: this.threads,

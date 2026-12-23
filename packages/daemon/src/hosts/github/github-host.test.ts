@@ -574,7 +574,7 @@ describe('GithubHost.submitReview', () => {
       lost('addPullRequestReview('),
       beforeAndAfter([review({ id: 'PRR_old', state: 'COMMENTED' })], [review()]),
     );
-    await host.submitReview(input());
+    expect(await host.submitReview(input())).toBe(review().id);
     expect(calls.filter((call) => call.query.includes('addPullRequestReview('))).toHaveLength(1);
   });
 
@@ -609,7 +609,8 @@ describe('GithubHost.submitReview', () => {
   it('checks the pending review of this Submit by its id after a lost submitPullRequestReview', async () => {
     const replies = [{ threadId: 'PRRT_1', body: 'Agreed.' }];
     const published = recordingHost(lost('submitPullRequestReview'), undefined, 'COMMENTED');
-    await published.host.submitReview(input({ event: 'comment', replies }));
+    const id = await published.host.submitReview(input({ event: 'comment', replies }));
+    expect(id).toEqual(expect.any(String));
     const check = published.calls.find((call) => call.query.includes('node(id:'))!;
     expect(check.variables).toEqual({ review: 'PRR_1' });
     expect(published.calls.filter((call) => call.query.includes('reviews('))).toHaveLength(1);

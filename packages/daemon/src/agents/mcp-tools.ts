@@ -64,6 +64,13 @@ export interface McpToolsOptions {
     rows: ProposalRow[],
     overall: ProposedReview | null,
   ) => Promise<boolean>;
+  /** Runs `update_review_comment`, and answers the agent. */
+  updateDiscussed?: (
+    sessionId: string,
+    threadId: number,
+    readId: string,
+    body: string,
+  ) => Promise<string>;
 }
 
 const MAX_COVERAGE_BYTES = 16 * 1024 * 1024;
@@ -161,6 +168,7 @@ export class McpTools {
   private readonly dropDone: (sessionId: string) => void;
   private readonly pullRequestStates: NonNullable<McpToolsOptions['pullRequestStates']>;
   private readonly storeProposals: McpToolsOptions['storeProposals'];
+  private readonly updateDiscussed: McpToolsOptions['updateDiscussed'];
   /** The number of the last end_turn call of each session, to drop a call that a later one replaced. */
   private readonly endTurns = new Map<string, number>();
   /** Null until the first question. If CI blocks Stop, the agent can repeat that question and its options. */
@@ -176,6 +184,7 @@ export class McpTools {
     this.dropDone = options.dropDone ?? (() => {});
     this.pullRequestStates = options.pullRequestStates ?? (async () => new Map());
     this.storeProposals = options.storeProposals;
+    this.updateDiscussed = options.updateDiscussed;
   }
 
   private canReport(session: SessionRecord): boolean {
@@ -578,6 +587,14 @@ export class McpTools {
           args as z.infer<typeof toolSchemas.propose_review_comments>,
           this.storeProposals,
         );
+      case 'update_review_comment': {
+        const { comment_id, text_id, body } = args as z.infer<
+          typeof toolSchemas.update_review_comment
+        >;
+        if (!this.updateDiscussed)
+          throw new RpcError('This tool works only in a review session.', 'invalid');
+        return this.updateDiscussed(session.id, comment_id, text_id, body);
+      }
       case 'resolve_owner_question':
         return this.resolveOwnerQuestion(session, args);
       case 'ask_owner':

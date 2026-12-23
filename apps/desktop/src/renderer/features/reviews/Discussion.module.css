@@ -1,0 +1,40 @@
+.discussion {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius);
+  background: var(--bg-sunken);
+}
+
+.discussion[hidden] {
+  display: none;
+}
+
+.dim {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: var(--text-sm);
+}
+
+.update {
+  align-self: flex-start;
+}
+
+.updated {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  align-items: center;
+  margin-top: var(--space-3);
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--agent);
+  color: var(--agent);
+  font-size: var(--text-sm);
+}
+
+.oldText {
+  flex-basis: 100%;
+  color: var(--text-dim);
+}

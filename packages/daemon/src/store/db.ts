@@ -405,6 +405,10 @@ const migrations: string[] = [
   `ALTER TABLE reviews ADD COLUMN overall TEXT;
   ALTER TABLE reviews ADD COLUMN suggestions TEXT;
   ALTER TABLE review_comments ADD COLUMN rejected_from TEXT;`,
+  // about is the JSON of a ThreadAbout.
+  `ALTER TABLE threads ADD COLUMN about TEXT;
+  ALTER TABLE threads ADD COLUMN applied_at INTEGER;
+  ALTER TABLE review_comments ADD COLUMN previous TEXT;`,
 ];
 
 export type Database = DatabaseSync;
