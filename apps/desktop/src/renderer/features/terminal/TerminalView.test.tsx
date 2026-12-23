@@ -1488,6 +1488,14 @@ describe('TerminalView side column', () => {
     expect(visibleTextarea((await rows())[0]!)).toHaveFocus();
   });
 
+  it('focuses a restarted shell even when it comes first in creation order', async () => {
+    const { openShells } = setupArtifacts([], [2]);
+    await rows();
+    await userEvent.click(await sideTab(/^Activity$/));
+    await openShells([1, 2]);
+    expect(visibleTextarea((await rows())[1]!)).toHaveFocus();
+  });
+
   it('focuses the new shell when a dialog closes with no control to return to', async () => {
     const { openShells } = setupArtifacts();
     await userEvent.click(await sideTab(/^Activity$/));

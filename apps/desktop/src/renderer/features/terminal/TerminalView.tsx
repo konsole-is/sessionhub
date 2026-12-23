@@ -297,7 +297,10 @@ export function TerminalView({
   const config = useConfig().data;
   const action = useAction();
   const agent = terminals.find((terminal) => terminal.kind === 'agent' && terminal.alive);
-  const shells = terminals.filter((terminal) => terminal.kind === 'shell' && terminal.alive);
+  const shells = useMemo(
+    () => listed?.filter((terminal) => terminal.kind === 'shell' && terminal.alive) ?? [],
+    [listed],
+  );
   // Without an agent terminal, the agent zone is the notice, so the keys reach Reopen or Take over.
   const notice = useRef<HTMLDivElement>(null);
   useFocusZone(agent && !session.outside ? null : { kind: 'agent' }, notice);
@@ -444,22 +447,22 @@ export function TerminalView({
       switchSide(marked);
     },
   }));
-  // Counted from the first list, so the shells that are open when the view opens do not count.
-  const shellCount = useRef<number | null>(null);
-  const newestShell = shells.at(-1)?.id;
+  // Restarted shells keep their original place in the list.
+  const previousShells = useRef<Set<string> | null>(null);
   const pendingShell = useRef<string | undefined>(undefined);
   const zones = useZones();
   useEffect(() => {
     if (!listed) return;
-    const before = shellCount.current;
-    shellCount.current = shells.length;
+    const before = previousShells.current;
+    previousShells.current = new Set(shells.map(({ id }) => id));
     if (reading || minimized || !visible) {
       pendingShell.current = undefined;
       return;
     }
-    if (before !== null && shells.length > before) {
+    const opened = before && shells.findLast(({ id }) => !before.has(id));
+    if (opened) {
       // The pane mounts before the side changes. A hidden terminal cannot take focus.
-      if (sideShown !== 'shells') pendingShell.current = newestShell;
+      if (sideShown !== 'shells') pendingShell.current = opened.id;
       choose('shells');
     }
     if (!pendingShell.current || sideShown !== 'shells') return;
@@ -467,18 +470,7 @@ export function TerminalView({
     pendingShell.current = undefined;
     if (row >= 0 && !dialogOrInboxOpen() && !isTextField(document.activeElement))
       zones?.focusZone({ kind: 'shell', row });
-  }, [
-    listed,
-    shells.length,
-    newestShell,
-    choose,
-    minimized,
-    reading,
-    visible,
-    sideShown,
-    shown,
-    zones,
-  ]);
+  }, [listed, shells, choose, minimized, reading, visible, sideShown, shown, zones]);
 
   const layout = useRef<HTMLDivElement>(null);
   useEffect(() => {
