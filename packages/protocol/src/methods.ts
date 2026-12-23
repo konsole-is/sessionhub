@@ -443,7 +443,7 @@ export interface Methods {
    * proposal then goes away. A newer proposal stays beside the text of the owner. `head` and
    * `base` are those of the `ReviewView` that the owner wrote the text at, and the pinned ones
    * without them. Fails with the code `outdated` when `replaces` is not the overall comment now,
-   * or not empty while the review has none.
+   * or not empty while the review has none and there is no `proposal`.
    */
   'reviews.setOverall': {
     params: {

@@ -405,10 +405,13 @@ const migrations: string[] = [
   `ALTER TABLE reviews ADD COLUMN overall TEXT;
   ALTER TABLE reviews ADD COLUMN suggestions TEXT;
   ALTER TABLE review_comments ADD COLUMN rejected_from TEXT;`,
-  // about is the JSON of a ThreadAbout.
+  // about is the JSON of a ThreadAbout. thread_ids holds the last id that a thread got: an agent
+  // can still reply with the id of a deleted thread, so no other thread may get that id.
   `ALTER TABLE threads ADD COLUMN about TEXT;
   ALTER TABLE threads ADD COLUMN applied_at INTEGER;
-  ALTER TABLE review_comments ADD COLUMN previous TEXT;`,
+  ALTER TABLE review_comments ADD COLUMN previous TEXT;
+  CREATE TABLE thread_ids (last INTEGER NOT NULL);
+  INSERT INTO thread_ids SELECT coalesce(max(id), 0) FROM threads;`,
 ];
 
 export type Database = DatabaseSync;

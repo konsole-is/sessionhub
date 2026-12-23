@@ -118,6 +118,34 @@ describe('the reviews of the store', () => {
     expect(store.reviewComments('review-1')).toEqual([]);
   });
 
+  it('gives no new thread the id of a discussion that went away with its comment', () => {
+    const store = storeWithReview();
+    const comment = store.insertReviewComment('review-1', {
+      sessionId: 'review-1',
+      path: 'src/a.ts',
+      fromLine: null,
+      toLine: 3,
+      replyTo: null,
+      body: 'Why?',
+      origin: 'you',
+      state: 'draft',
+      outdated: false,
+      writtenAt: head,
+    });
+    const thread = (about?: { kind: 'comment'; id: number }) =>
+      store.createThread({
+        sessionId: 'review-1',
+        root: '/repo',
+        path: 'src/a.ts',
+        fromLine: null,
+        toLine: 3,
+        about,
+      });
+    const deleted = thread({ kind: 'comment', id: comment.id });
+    store.deleteReviewComment(comment.id);
+    expect(thread()).toBeGreaterThan(deleted);
+  });
+
   it('deletes the review and its comments with the session', () => {
     const store = storeWithReview();
     store.insertReviewComment('review-1', {
@@ -219,7 +247,7 @@ describe('the migration of the heads of private threads', () => {
         DROP TABLE artifact_requests;
         ALTER TABLE host_questions DROP COLUMN session_id; ALTER TABLE host_questions DROP COLUMN comment_id; ALTER TABLE host_questions DROP COLUMN answers_from; ALTER TABLE host_questions DROP COLUMN closed_at;
         ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions;
-        ALTER TABLE host_questions DROP COLUMN reply_id; ALTER TABLE reviews DROP COLUMN overall; ALTER TABLE reviews DROP COLUMN suggestions; ALTER TABLE review_comments DROP COLUMN rejected_from; ALTER TABLE review_comments DROP COLUMN previous; ALTER TABLE threads DROP COLUMN about; ALTER TABLE threads DROP COLUMN applied_at;
+        ALTER TABLE host_questions DROP COLUMN reply_id; ALTER TABLE reviews DROP COLUMN overall; ALTER TABLE reviews DROP COLUMN suggestions; ALTER TABLE review_comments DROP COLUMN rejected_from; ALTER TABLE review_comments DROP COLUMN previous; ALTER TABLE threads DROP COLUMN about; ALTER TABLE threads DROP COLUMN applied_at; DROP TABLE thread_ids;
         PRAGMA user_version = ${version - 16};`,
       );
       store.db.close();
@@ -247,7 +275,7 @@ it('keeps only pending questions as open discussions across an upgrade and resta
        ALTER TABLE sessions DROP COLUMN independent_origin; ALTER TABLE status_reports DROP COLUMN briefing; ALTER TABLE reviews DROP COLUMN proposed_review;
        ALTER TABLE host_questions DROP COLUMN session_id; ALTER TABLE host_questions DROP COLUMN comment_id; ALTER TABLE host_questions DROP COLUMN answers_from; ALTER TABLE host_questions DROP COLUMN closed_at;
        DROP TABLE turn_results; ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions;
-       ALTER TABLE host_questions DROP COLUMN reply_id; ALTER TABLE reviews DROP COLUMN overall; ALTER TABLE reviews DROP COLUMN suggestions; ALTER TABLE review_comments DROP COLUMN rejected_from; ALTER TABLE review_comments DROP COLUMN previous; ALTER TABLE threads DROP COLUMN about; ALTER TABLE threads DROP COLUMN applied_at;
+       ALTER TABLE host_questions DROP COLUMN reply_id; ALTER TABLE reviews DROP COLUMN overall; ALTER TABLE reviews DROP COLUMN suggestions; ALTER TABLE review_comments DROP COLUMN rejected_from; ALTER TABLE review_comments DROP COLUMN previous; ALTER TABLE threads DROP COLUMN about; ALTER TABLE threads DROP COLUMN applied_at; DROP TABLE thread_ids;
        PRAGMA user_version = ${version - 9};`,
     );
     old.db

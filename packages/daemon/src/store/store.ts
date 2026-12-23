@@ -1532,11 +1532,15 @@ export class Store {
     writtenAt?: string | null;
     about?: ThreadAbout;
   }): number {
-    const result = this.db
+    const { last: id } = this.db
+      .prepare('UPDATE thread_ids SET last = last + 1 RETURNING last')
+      .get() as { last: number };
+    this.db
       .prepare(
-        'INSERT INTO threads (session_id, root, path, from_line, to_line, resolved, host_ref, written_at, about, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO threads (id, session_id, root, path, from_line, to_line, resolved, host_ref, written_at, about, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       )
       .run(
+        id,
         input.sessionId,
         input.root,
         input.path,
@@ -1548,7 +1552,7 @@ export class Store {
         input.about ? JSON.stringify(input.about) : null,
         Date.now(),
       );
-    return Number(result.lastInsertRowid);
+    return id;
   }
 
   findHostThread(sessionId: string, threadId: string): number | null {

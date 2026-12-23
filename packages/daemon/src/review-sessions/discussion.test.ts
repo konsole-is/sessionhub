@@ -197,6 +197,34 @@ describe('a discussion about a comment of the review', manyGitCommands, () => {
     expect((await view()).overall).toMatchObject({ body: 'New concerns.' });
   });
 
+  it('keeps an overall comment that another edit of the same proposal did not see', async () => {
+    const { head, base } = env.daemon.store.review(session.id)!;
+    await env.daemon.reviewSessions.storeProposals(session.id, [], {
+      body: 'Too slow.',
+      event: 'comment',
+      at: 5,
+      head,
+      base,
+    });
+    const save = (body: string, replaces: string) =>
+      env.client.request('reviews.setOverall', {
+        sessionId: session.id,
+        body,
+        proposal: 5,
+        replaces,
+      });
+    await setOverall('Mine.', '');
+    await expect(save('Too slow for exports.', 'Too slow.')).rejects.toMatchObject({
+      code: 'outdated',
+    });
+    expect((await view()).overall).toMatchObject({ body: 'Mine.' });
+    await save('Too slow for exports.', 'Mine.');
+    expect(await view()).toMatchObject({
+      overall: { body: 'Too slow for exports.' },
+      proposedReview: null,
+    });
+  });
+
   it('sends nothing when a comment that the owner saw as ready changed', async () => {
     const { id } = comment({ state: 'draft' });
     const thread = await discuss({ kind: 'comment', id });

@@ -420,7 +420,7 @@ export class ReviewSessionService {
       const review = this.reviewOf(sessionId);
       const text = body.trim() === '' ? null : checkedBody(body);
       const changed = proposal !== undefined && review.proposedReview?.at === proposal;
-      if (!changed && (review.overall || proposal === undefined))
+      if (review.overall || proposal === undefined)
         checkReplaces(replaces, review.overall?.body ?? '');
       const at = { head: head ?? review.head, base: base ?? review.base };
       const previous = review.overall?.previous;
