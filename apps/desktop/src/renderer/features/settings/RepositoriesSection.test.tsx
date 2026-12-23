@@ -67,6 +67,23 @@ describe('RepositoriesSection', () => {
     expect(within(await row('api')).getByRole('combobox')).toBeVisible();
   });
 
+  it('shows a save failure that arrives after the folder closes', async () => {
+    const { user, saveConfig } = await setup();
+    const save = Promise.withResolvers<never>();
+    saveConfig.mockReturnValueOnce(save.promise);
+    const api = await openRow(user, 'api');
+    await user.type(within(api).getByRole('textbox', { name: 'More files to copy' }), '.env');
+    const toggle = screen.getByRole('button', { name: '/work' });
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    save.reject(new Error('Cannot write the configuration file.'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Save failed');
+    await user.click(toggle);
+    expect(within(api).getByRole('alert')).toHaveTextContent(
+      'Cannot write the configuration file.',
+    );
+  });
+
   it('groups only immediate siblings and saves a same-named checkout by full path', async () => {
     const { user, saved } = await setup(config(), [
       { name: 'api', path: '/work/api', found: true },

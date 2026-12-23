@@ -28,6 +28,13 @@ const patternsList = (text: string) =>
     .map((pattern) => pattern.trim())
     .filter(Boolean);
 
+function hasSaveError(errors: SectionProps['errors'], path: string) {
+  const id = `worktrees.repositories.${path}`;
+  return Boolean(
+    errors[`${id}.entry`] || errors[`${id}.copyFiles`] || errors[`${id}.startSessionsInWorktree`],
+  );
+}
+
 function parentFolder(path: string) {
   const { parent } = splitPath(path);
   return isWindowsPath(path)
@@ -110,7 +117,12 @@ export function RepositoriesSection({ config, save, errors }: SectionProps) {
           const parent = parentFolder(siblings[0]!.path);
           const label = siblings[0]!.parentLabel ?? parent;
           return (
-            <RepositoryFolder key={key} parent={parent} label={grouped ? label : undefined}>
+            <RepositoryFolder
+              key={key}
+              parent={parent}
+              label={grouped ? label : undefined}
+              saveFailed={siblings.some(({ path }) => hasSaveError(errors, path))}
+            >
               {siblings.map((row) => (
                 <Repository
                   key={row.path}
@@ -133,10 +145,12 @@ export function RepositoriesSection({ config, save, errors }: SectionProps) {
 function RepositoryFolder({
   parent,
   label,
+  saveFailed,
   children,
 }: {
   parent: string;
   label: string | undefined;
+  saveFailed: boolean;
   children: ReactNode;
 }) {
   const [expanded, setExpanded] = useState(true);
@@ -154,6 +168,11 @@ function RepositoryFolder({
       <div className={grouped ? styles.siblings : undefined} hidden={grouped && !expanded}>
         {children}
       </div>
+      {grouped && !expanded && saveFailed && (
+        <div className={`${styles.cardNote} ${styles.error}`} role="alert">
+          Save failed
+        </div>
+      )}
     </div>
   );
 }
@@ -239,9 +258,7 @@ function Repository({
               +{count} {count === 1 ? 'pattern' : 'patterns'}
             </span>
           )}
-          {(error('entry') || error('copyFiles') || error('startSessionsInWorktree')) && (
-            <span className={styles.error}>Save failed</span>
-          )}
+          {hasSaveError(errors, row.path) && <span className={styles.error}>Save failed</span>}
         </span>
       </button>
       <div className={styles.repository} hidden={!expanded}>
