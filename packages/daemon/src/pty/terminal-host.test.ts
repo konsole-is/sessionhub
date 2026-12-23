@@ -247,12 +247,13 @@ describe('TerminalHost', () => {
     host.spawn(shell);
     host.write('shell', 'start\r');
     ptys.at(-1)!.output('\x1b[6n');
-    expect((await host.snapshot('shell')).hasClientInput).toBe(false);
+    expect((await host.snapshot('shell')).replyFrom).toBe(0);
     host.write('shell', '\x1b[1;1R', 'client');
-    expect((await host.snapshot('shell')).hasClientInput).toBe(true);
+    ptys.at(-1)!.output('new\x1b[6n');
+    expect((await host.snapshot('shell', new TerminalReplays())).replyFrom).toBe(4);
     ptys.at(-1)!.exit(0);
     host.spawn(shell);
-    expect((await host.snapshot('shell')).hasClientInput).toBe(false);
+    expect((await host.snapshot('shell')).replyFrom).toBe(0);
   });
 
   it('gives the current size of the terminal with its snapshot', async () => {

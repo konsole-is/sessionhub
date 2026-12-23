@@ -29,7 +29,10 @@ class FakeTerminal {
   written: string[] = [];
   pasted: string[] = [];
   writesAfterDispose = 0;
-  modes = { mouseTrackingMode: 'none' as 'none' | 'any' };
+  mouseTrackingMode: 'none' | 'any' = 'none';
+  get modes() {
+    return { ...this.xterm.modes, mouseTrackingMode: this.mouseTrackingMode };
+  }
   private screenChanged = () => {};
   buffer = {
     active: {
@@ -395,8 +398,35 @@ describe('TerminalPane', () => {
       const reply = attachWith(undefined, sent);
       const term = terminals.at(-1)!;
       vi.spyOn(term, 'write').mockImplementation((data, done) => term.xterm.write(data, done));
-      await reply({ buffer: 'start\x1b[6n', hasClientInput: false });
+      await reply({ buffer: 'start\x1b[6n', replyFrom: 0 });
       await vi.waitFor(() => expect(sent).toEqual(['\x1b[1;6R']));
+    });
+
+    it('answers the query sent while detached across pages and a saved resize', async () => {
+      const sent: string[] = [];
+      const reply = attachWith(() => ({ buffer: '6nold\x1b[6nnew\x1b[6n' }), sent);
+      const term = terminals.at(-1)!;
+      vi.spyOn(term, 'write').mockImplementation((data, done) => term.xterm.write(data, done));
+      await reply({
+        buffer: '\x1b[',
+        replayId: 'r',
+        replyFrom: 11,
+        sizes: [
+          { offset: 0, cols: 80, rows: 24 },
+          { offset: 7, cols: 90, rows: 24 },
+        ],
+      });
+      await vi.waitFor(() => expect(sent).toEqual(['\x1b[1;7R']));
+    });
+
+    it('reports the current focus once when the restored program still tracks it', async () => {
+      const sent: string[] = [];
+      const reply = attachWith(undefined, sent);
+      const term = terminals.at(-1)!;
+      vi.spyOn(term, 'write').mockImplementation((data, done) => term.xterm.write(data, done));
+      const buffer = '\x1b[?1004h\x1b[?1004l\x1b[?1004h';
+      await reply({ buffer, replyFrom: buffer.length });
+      await vi.waitFor(() => expect(sent).toEqual(['\x1b[O']));
     });
 
     it('restores a color set in the same command as a saved color query', async () => {
@@ -411,7 +441,8 @@ describe('TerminalPane', () => {
         return true;
       });
       vi.spyOn(term, 'write').mockImplementation((data, done) => xterm.write(data, done));
-      await reply({ buffer: '\x1b]10;#ff0000;?\x07', hasClientInput: true });
+      const buffer = '\x1b]10;#ff0000;?\x07';
+      await reply({ buffer, replyFrom: buffer.length });
       await new Promise<void>((done) => xterm.write('', done));
       expect(foreground).toBe('#ff0000');
       expect(sent).toEqual([]);
@@ -420,7 +451,9 @@ describe('TerminalPane', () => {
     it('answers only live queries and accepts typing while it replays saved output', async () => {
       const query = '\x1b]11;?\x07\x1b[6n';
       const sent: string[] = [];
-      const reply = attachWith(() => ({ buffer: 'n' + query }), sent);
+      const first = '\x1b[?1004h' + query + '\x1b[6';
+      const last = 'n' + query + '\x1b[?1004l';
+      const reply = attachWith(() => ({ buffer: last }), sent);
       const term = terminals.at(-1)!;
       const { xterm } = term;
       // Without a browser screen xterm has no theme to answer a color query.
@@ -431,11 +464,11 @@ describe('TerminalPane', () => {
       });
       vi.spyOn(term, 'write').mockImplementation((data, done) => xterm.write(data, done));
       await emit(query);
-      await reply({ buffer: '\x1b[?1004h' + query + '\x1b[6', replayId: 'r' });
+      await reply({ buffer: first, replyFrom: first.length + last.length, replayId: 'r' });
       xterm.input('a');
       await vi.waitFor(() => expect(sent).toContain(color));
       expect(sent).toEqual(['a', color, '\x1b[1;1R']);
-      expect(xterm.modes.sendFocusMode).toBe(true);
+      expect(xterm.modes.sendFocusMode).toBe(false);
     });
 
     it('answers live queries after a failed replay page', async () => {
@@ -446,7 +479,7 @@ describe('TerminalPane', () => {
       const term = terminals.at(-1)!;
       vi.spyOn(term, 'write').mockImplementation((data, done) => term.xterm.write(data, done));
       await emit('live\x1b[6n');
-      await reply({ buffer: '\x1b[6n', replayId: 'r' });
+      await reply({ buffer: '\x1b[6n', replayId: 'r', replyFrom: 8 });
       await vi.waitFor(() => expect(sent).toEqual(['\x1b[1;5R']));
     });
 
@@ -827,7 +860,7 @@ describe('TerminalPane', () => {
         />,
       );
       const term = terminals.at(-1)!;
-      term.modes.mouseTrackingMode = mouseTrackingMode;
+      term.mouseTrackingMode = mouseTrackingMode;
       // The pane holds the host element that xterm.js opens in.
       const host = container.firstElementChild!.firstElementChild!;
       await act(async () => {

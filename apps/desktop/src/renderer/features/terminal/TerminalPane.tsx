@@ -442,6 +442,8 @@ export function TerminalPane({
     };
     let currentReplay: string | undefined;
     let resumeReplies: (() => void) | undefined;
+    let replaying = false;
+    let focusReport: string | undefined;
     const cancelReplay = () => {
       if (currentReplay) {
         void request('terminals.replay', {
@@ -468,6 +470,7 @@ export function TerminalPane({
           rows,
           sizes,
           replayId,
+          replyFrom = 0,
         } = snapshot;
         currentReplay = replayId;
         if (disposed) return cancelReplay();
@@ -484,14 +487,19 @@ export function TerminalPane({
         } else if (element.clientWidth && element.clientHeight) fit.fit();
         let position = 0;
         let resize = 1;
-        if (snapshot.hasClientInput !== false && (buffer || replayId))
-          resumeReplies = ignoreSavedQueries(term);
+        replaying = true;
+        if (replyFrom > 0) resumeReplies = ignoreSavedQueries(term);
+        const answerQueries = () => {
+          resumeReplies?.();
+          resumeReplies = undefined;
+        };
         const finishReplay = (last: string) => {
           if (disposed) return;
           // xterm parses writes in order, even when live output is already queued.
           writeOutput(last, () => {
-            resumeReplies?.();
-            resumeReplies = undefined;
+            answerQueries();
+            replaying = false;
+            if (!disposed && focusReport && term.modes.sendFocusMode) write(focusReport);
           });
           flush();
         };
@@ -499,15 +507,16 @@ export function TerminalPane({
           currentReplay = id;
           if (disposed) return cancelReplay();
           let start = 0;
-          while (
-            sizes &&
-            resize < sizes.length &&
-            sizes[resize]!.offset <= position + data.length
-          ) {
-            const size = sizes[resize++]!;
-            const offset = size.offset - position;
+          while (true) {
+            const size = sizes?.[resize];
+            const boundary = replyFrom > position + start ? replyFrom : Infinity;
+            const next = Math.min(size?.offset ?? Infinity, boundary);
+            if (next > position + data.length) break;
+            const offset = next - position;
+            if (size && size.offset === next) resize++;
             term.write(data.slice(start, offset), () => {
-              if (!disposed) term.resize(size.cols, size.rows);
+              if (next === boundary) answerQueries();
+              if (!disposed && size?.offset === next) term.resize(size.cols, size.rows);
             });
             start = offset;
           }
@@ -539,12 +548,19 @@ export function TerminalPane({
     term.buffer.onBufferChange(markScreen);
     markScreen();
     term.onData((data) => {
-      if (resumeReplies) {
-        // Restoring focus tracking also makes xterm report its current focus.
-        if (data === '\x1b[I' || data === '\x1b[O') return;
-        // One OSC command can both change a color and ask for another.
-        if (data.startsWith('\x1b]') && data.includes(';rgb:') && data.endsWith('\x1b\\')) return;
+      // Restoring focus tracking also makes xterm report its current focus.
+      if (replaying && (data === '\x1b[I' || data === '\x1b[O')) {
+        focusReport = data;
+        return;
       }
+      // One OSC command can both change a color and ask for another.
+      if (
+        resumeReplies &&
+        data.startsWith('\x1b]') &&
+        data.includes(';rgb:') &&
+        data.endsWith('\x1b\\')
+      )
+        return;
       write(data);
     });
     term.onResize(resizeShell);
