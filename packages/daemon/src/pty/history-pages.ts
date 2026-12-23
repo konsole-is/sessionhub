@@ -6,7 +6,7 @@ import type xterm from '@xterm/headless';
 type Page = ResultOf<'terminals.older'>;
 interface StoredPage {
   page: Omit<Page, 'buffer'>;
-  data: Buffer;
+  data: Uint8Array;
   start: number;
   length: number;
 }
@@ -40,10 +40,12 @@ export class HistoryPages {
 
   follow(term: xterm.Terminal, limit: number, serialize: (rows: number) => string) {
     term.parser.registerEscHandler({ final: 'c' }, () => this.clear());
-    term.parser.registerCsiHandler({ final: 'J' }, ([mode]) => {
-      if (mode === 3 && term.buffer.active.type === 'normal') this.clear();
-      return false;
-    });
+    for (const prefix of ['', '?']) {
+      term.parser.registerCsiHandler({ prefix, final: 'J' }, ([mode]) => {
+        if (mode === 3 && term.buffer.active.type === 'normal') this.clear();
+        return false;
+      });
+    }
     const archive = () => {
       const normal = term.buffer.normal;
       // Wrapped rows can collapse to just a handful of lines when a narrow pane widens.
@@ -54,9 +56,8 @@ export class HistoryPages {
         if (normal.getLine(rows)?.isWrapped) rows = PAGE_ROWS;
         const buffer = serialize(rows);
         const id = randomUUID();
-        // The serializer concatenates one character per cell. Keeping that string
-        // can retain an entire tree of partial strings for each page.
-        const data = Buffer.from(deflateRawSync(buffer, { level: 1 }));
+        // A pooled Buffer can keep a 64 KiB slab alive for a few hundred bytes.
+        const data = new Uint8Array(deflateRawSync(buffer, { level: 1 }));
         this.pages.set(id, {
           start: this.position,
           length: buffer.length,

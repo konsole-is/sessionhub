@@ -478,10 +478,12 @@ export function TerminalPane({
       void request('terminals.resize', { terminalId, cols, rows }).catch(() => {});
     };
     let filling = false;
+    let fitted = false;
     const canFit = () =>
       !disposed && !restoringScreen() && element.clientWidth && element.clientHeight;
     const fitNow = () => {
       if (!canFit()) return;
+      fitted = true;
       if (pages.current) pages.current.fit(() => fit.fit());
       else fit.fit();
       // Fitting emits no resize when xterm already fits, even if the PTY differs.
@@ -490,7 +492,7 @@ export function TerminalPane({
     const fitPane = () => {
       if (!canFit() || filling) return;
       const history = pages.current;
-      const size = history && fit.proposeDimensions();
+      const size = fitted && history && fit.proposeDimensions();
       const view = term.buffer.active;
       // xterm pulls rows from scrollback only when the cursor is on the last row.
       if (

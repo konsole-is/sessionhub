@@ -717,18 +717,26 @@ export class Store {
   ): ActivityPage {
     const sessions = filter === 'mine' ? [sessionId] : [sessionId, ...below];
     const marks = sessions.map(() => '?').join(', ');
+    const scope = `session_id IN (${marks}) ${filter === 'mine' ? "AND kind = 'message'" : ''}`;
     const rows = this.db
       .prepare(
-        `SELECT * FROM activity WHERE session_id IN (${marks})
-         ${filter === 'mine' ? "AND kind = 'message'" : ''}
+        `SELECT * FROM activity WHERE ${scope}
          ${before ? 'AND (at, id) < (?, ?)' : ''}
          ORDER BY at DESC, id DESC LIMIT ?`,
       )
       .all(...sessions, ...(before ? [before.at, before.id] : []), ACTIVITY_PAGE_SIZE + 1);
-    return {
+    const page: ActivityPage = {
       entries: rows.slice(0, ACTIVITY_PAGE_SIZE).map(toActivity),
       hasOlder: rows.length > ACTIVITY_PAGE_SIZE,
     };
+    if (!before && page.hasOlder) {
+      const last = page.entries.at(-1)!;
+      const row = this.db
+        .prepare(`SELECT MAX(id) AS id FROM activity WHERE ${scope} AND (at, id) < (?, ?)`)
+        .get(...sessions, last.at, last.id) as { id: number };
+      page.olderMaxId = row.id;
+    }
+    return page;
   }
 
   /**

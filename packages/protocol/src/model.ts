@@ -338,6 +338,8 @@ export type ActivityFilter = 'all' | 'mine';
 export interface ActivityPage {
   entries: Activity[];
   hasOlder: boolean;
+  /** Highest insertion ID below the first page, to detect late messages. */
+  olderMaxId?: number;
 }
 
 export type ActivitySummary = {

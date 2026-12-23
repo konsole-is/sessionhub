@@ -130,6 +130,10 @@ interface ExpandedActivity extends ActivityPage {
 
 function refresh(first: ActivityPage, loaded: ExpandedActivity): ExpandedActivity | undefined {
   if (!first.hasOlder) return;
+  // Delayed hooks keep their original timestamps. A new ID below the first page
+  // means we can no longer count repeated messages from the cached pages.
+  const known = Math.max(loaded.first.olderMaxId ?? 0, ...loaded.first.entries.map(({ id }) => id));
+  if (first.olderMaxId && first.olderMaxId > known) return;
   const boundary = first.entries.at(-1)?.id;
   const overlap = loaded.entries.findIndex(({ id }) => id === boundary);
   // A burst can replace the whole first page. A gap would send a jump to the wrong occurrence.

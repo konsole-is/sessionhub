@@ -20,6 +20,29 @@ async function replay(scrollback: Scrollback, cols = 10, extra = '') {
 }
 
 describe('Scrollback', () => {
+  it('keeps the normal scroll region when leaving a full-screen application', async () => {
+    const history = new Scrollback();
+    history.resize(12, 5);
+    history.append('\x1b[5;1Hfooter\x1b[1;4r\x1b[4;1Hprompt\x1b[?1049h\x1b[Happ');
+    const { buffer } = await history.latest();
+    const term = new xterm.Terminal({ cols: 12, rows: 5, allowProposedApi: true });
+    await new Promise<void>((done) => term.write(buffer + '\x1b[?1049l\r\nnext', done));
+    const { normal } = term.buffer;
+    expect(normal.getLine(normal.baseY + 4)?.translateToString(true)).toBe('footer');
+    expect(normal.getLine(normal.baseY + 3)?.translateToString(true)).toBe('next');
+    term.dispose();
+  });
+
+  it('discards older rows on a private erase-scrollback command', async () => {
+    const history = new Scrollback();
+    history.append('secret\r\n'.repeat(260));
+    const { older } = await history.latest();
+    expect(older).toBeDefined();
+    history.append('\x1b[?3J');
+    expect((await history.latest()).older).toBeUndefined();
+    expect(history.older(older!).expired).toBe(true);
+  });
+
   it('keeps shell rows under a full-screen application after shrinking', async () => {
     const history = new Scrollback();
     history.resize(20, 5);

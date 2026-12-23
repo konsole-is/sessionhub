@@ -155,7 +155,8 @@ export function openScrollback(
       if (!page.rows || !(await prepend(term, page, current)) || !before) return 'end';
       first.dispose();
       first = normal.addMarker(0);
-      before = page.older;
+      // When only a page's tail fits, a later reflow must not skip the rest.
+      before = normal.lines.length === normal.lines.maxLength ? undefined : page.older;
       notice(null);
       return 'loaded';
     } catch {

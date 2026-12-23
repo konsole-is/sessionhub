@@ -394,6 +394,17 @@ class TerminalModes {
   }
 }
 
+// xterm 6 exposes the margins and saved cursor only on the underlying buffer.
+type ScreenBuffer = xterm.IBuffer & {
+  _buffer?: { scrollTop: number; scrollBottom: number; savedX: number; savedY: number };
+};
+
+function scrollRegion({ _buffer }: ScreenBuffer, rows: number) {
+  const top = _buffer?.scrollTop ?? 0;
+  const bottom = _buffer?.scrollBottom ?? rows - 1;
+  return top || bottom !== rows - 1 ? `\x1b[${top + 1};${bottom + 1}r` : '';
+}
+
 class TerminalScreen {
   private readonly terminal: xterm.Terminal;
   private readonly pages?: HistoryPages;
@@ -520,11 +531,7 @@ class TerminalScreen {
   }> {
     return new Promise((resolve) => {
       this.terminal.write('', () => {
-        // xterm 6 exposes the margins and saved cursor only on the underlying buffer.
-        const { cursorX, cursorY, baseY, _buffer } = this.terminal.buffer
-          .active as xterm.IBuffer & {
-          _buffer?: { scrollTop: number; scrollBottom: number; savedX: number; savedY: number };
-        };
+        const { cursorX, cursorY, baseY, _buffer } = this.terminal.buffer.active as ScreenBuffer;
         const normal = this.terminal.buffer.active.type === 'normal';
         let column = cursorX;
         let last = '';
@@ -562,15 +569,17 @@ class TerminalScreen {
         let content = this.serializeRows(separate ? this.terminal.cols : width);
         let expandAt;
         if (!normal) {
+          const shell = this.terminal.buffer.normal;
+          const margins = scrollRegion(shell, this.terminal.rows);
+          if (this.pages && margins)
+            content += margins + `\x1b[${shell.cursorY + 1};${shell.cursorX + 1}H`;
           content += '\x1b[0m\x1b[?1049h';
           if (separate) expandAt = content.length;
           content += saved + '\x1b[H' + this.serializeRows(width, undefined, true);
         }
         content = content.replace('\x1b[?1004h', '');
         const top = _buffer?.scrollTop ?? 0;
-        const bottom = _buffer?.scrollBottom ?? this.terminal.rows - 1;
-        const region =
-          top || bottom !== this.terminal.rows - 1 ? `\x1b[${top + 1};${bottom + 1}r` : '';
+        const region = scrollRegion(this.terminal.buffer.active, this.terminal.rows);
         const row = cursorY - (this.terminal.modes.originMode ? top : 0);
         resolve({
           width,

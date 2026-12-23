@@ -70,8 +70,8 @@ describe('terminal history on demand', () => {
   function fitTo(term: Terminal, width: number, height: number) {
     const host = term.element!.parentElement!;
     Object.defineProperties(host, {
-      clientHeight: { value: height },
-      clientWidth: { value: width },
+      clientHeight: { value: height, configurable: true },
+      clientWidth: { value: width, configurable: true },
     });
     host.style.width = width + 'px';
     host.style.height = height + 'px';
@@ -167,6 +167,8 @@ describe('terminal history on demand', () => {
     expect(text(term, 1)).toBe('mnop');
     expect(term.buffer.normal.getLine(1)!.isWrapped).toBe(true);
     expect(term.buffer.normal.baseY).toBe(4);
+    term.resize(24, 2);
+    term.scrollToBottom();
     term.scrollToTop();
     expect(reads()).toHaveLength(1);
   });
@@ -285,6 +287,13 @@ describe('terminal history on demand', () => {
     expect(screen.getByRole('tooltip')).toHaveTextContent('https://new.test/');
   });
 
+  it('fits a tall window on open without fetching an older page', async () => {
+    const { term, reads } = await open(() => new Promise<Page>(() => {}));
+    fitTo(term, 110, 80);
+    expect(reads()).toHaveLength(0);
+    expect(term.rows).toBe(5);
+  });
+
   it('loads one page if a taller pane would expose rows before the first loaded row', async () => {
     const { term, reads } = await open(() => ({
       cols: 12,
@@ -292,6 +301,7 @@ describe('terminal history on demand', () => {
       buffer: 'before\r\nprior',
       older: 'second',
     }));
+    fitTo(term, 110, 32);
     fitTo(term, 110, 80);
     await waitFor(() => expect(term.rows).toBe(5));
     expect(text(term, term.buffer.normal.viewportY)).toBe('prior');

@@ -335,6 +335,17 @@ describe('Store', () => {
     expect(rest.hasOlder).toBe(false);
   });
 
+  it('signals a late message below the first Activity page', () => {
+    const store = memoryStore();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    for (let i = 1; i <= 55; i++) store.addOwnerMessage('a', 'message ' + i, i);
+    const initial = store.activityPage('a', [], 'mine');
+    store.addOwnerMessage('a', 'late prompt', 3);
+    const updated = store.activityPage('a', [], 'mine');
+    expect(updated.entries).toEqual(initial.entries);
+    expect(updated.olderMaxId).toBeGreaterThan(initial.olderMaxId!);
+  });
+
   it('filters for my messages before picking a page and stops on an exact page boundary', () => {
     const store = memoryStore();
     for (const id of ['a', 'child']) store.insertSession(sessionRecord({ id }));

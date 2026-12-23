@@ -240,6 +240,23 @@ describe('Activity', () => {
     expect(screen.getByRole('button', { name: 'Show older' })).toBeVisible();
   });
 
+  it('discards a stale suffix when a delayed message arrives below the first page', async () => {
+    const earlier = [entries[2]!];
+    installBridge({
+      'activity.list': ({ before }) =>
+        before
+          ? { entries: earlier.slice(), hasOlder: false }
+          : { entries: entries.slice(0, 2), hasOlder: true, olderMaxId: earlier[0]!.id },
+    });
+    const { client } = renderWithQueries(<Activity sessionId="s1" activity={[]} paged />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Show older' }));
+    await screen.findByText('Fix the restore');
+    earlier.unshift({ ...entries[2]!, id: 4 });
+    await act(() => client.invalidateQueries({ queryKey: keys.overview('s1') }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Show older' }));
+    expect(await screen.findAllByText('Fix the restore')).toHaveLength(2);
+  });
+
   it('resets the page and ignores older replies when the filter or session changes', async () => {
     const older = Promise.withResolvers<ActivityPage>();
     const mine = Promise.withResolvers<ActivityPage>();
