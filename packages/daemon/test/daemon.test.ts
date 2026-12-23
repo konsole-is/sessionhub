@@ -1658,8 +1658,8 @@ describe('daemon over its socket', () => {
         client.request('mcp.call', { caller: { ...env, parentPid: 0 }, tool, args });
       const prompt = (prompt: string) =>
         client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt }, env));
-      const ask = async (question: string) => {
-        await call('end_turn', { waiting_for: 'answer', question });
+      const ask = async () => {
+        await call('end_turn', { waiting_for: 'answer', question: 'Approve the preview?' });
         await client.request('hooks.event', hookEvent('Stop', { stop_hook_active: true }, env));
         return client.request('overview.get', { sessionId });
       };
@@ -1667,10 +1667,10 @@ describe('daemon over its socket', () => {
       const url = 'https://example.com/page';
       await call('add_artifact', { kind: 'other', title: 'Page', url });
       await call('show_artifacts', { artifacts: [url] });
-      const review = await ask('Approve the preview?');
+      const review = await ask();
       expect(review.artifactRequest?.canPairWithQuestion).toBe(true);
       await prompt(next);
-      const later = await ask('Retry the failed check?');
+      const later = await ask();
       expect(later.artifactRequest).toMatchObject({
         id: review.artifactRequest!.id,
         canPairWithQuestion: false,
