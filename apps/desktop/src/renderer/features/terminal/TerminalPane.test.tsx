@@ -463,6 +463,40 @@ describe('TerminalPane', () => {
       await vi.waitFor(() => expect(sent).toEqual(['\x1b[O']));
     });
 
+    it('keeps the cursor reply ahead of a subsequent focus report at startup', async () => {
+      const sent: string[] = [];
+      const reply = attachWith(undefined, sent);
+      const term = terminals.at(-1)!;
+      vi.spyOn(term, 'write').mockImplementation((data, done) => term.xterm.write(data, done));
+      await reply({ buffer: '\x1b[6n\x1b[?1004h', replyFrom: 0 });
+      await vi.waitFor(() => expect(sent).toHaveLength(2));
+      expect(sent).toEqual(['\x1b[1;1R', '\x1b[O']);
+    });
+
+    it.each(['tracking stops', 'the program exits'])(
+      'drops the saved focus report when %s during replay',
+      async (reason) => {
+        const sent: string[] = [];
+        const reply = attachWith(() => ({ buffer: 'done' }), sent);
+        const term = terminals.at(-1)!;
+        vi.spyOn(term, 'write').mockImplementation((data, done) => term.xterm.write(data, done));
+        const buffer = '\x1b[?1004h';
+        if (reason === 'the program exits') {
+          await exit(1);
+          await emit('new', 0, 2);
+        } else await emit('\x1b[?1004l', buffer.length + 4, 1);
+        await reply({ buffer, replayId: 'r', replyFrom: buffer.length + 4, generation: 1 });
+        await vi.waitFor(() =>
+          expect(term.write).toHaveBeenCalledWith(
+            reason === 'the program exits' ? 'new' : '\x1b[?1004l',
+            expect.any(Function),
+          ),
+        );
+        await new Promise<void>((done) => term.xterm.write('', done));
+        expect(sent).toEqual([]);
+      },
+    );
+
     it('restores a color set in the same command as a saved color query', async () => {
       const sent: string[] = [];
       const reply = attachWith(undefined, sent);

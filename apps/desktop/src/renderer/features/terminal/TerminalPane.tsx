@@ -331,6 +331,8 @@ export function TerminalPane({
     let parsed: TerminalProgress | undefined;
     const write = (data: string) =>
       void request('terminals.write', { terminalId, data, parsed }).catch(() => {});
+    // xterm emits replies just before its write callback records the parsed position.
+    const forward = (data: string) => queueMicrotask(() => write(data));
     const copy = () => {
       const text = term.getSelection();
       if (text) void bridge().clipboard.writeText(text);
@@ -398,7 +400,7 @@ export function TerminalPane({
       term.write(data, () => {
         parsed?.();
         unparsed--;
-        fitPane();
+        finishRestore();
       });
     };
     const show = (event: Output) => {
@@ -448,8 +450,15 @@ export function TerminalPane({
     };
     let currentReplay: string | undefined;
     let resumeReplies: (() => void) | undefined;
-    let replaying = false;
+    let replayGeneration: number | undefined;
     let focusReport: string | undefined;
+    const finishRestore = () => {
+      if (disposed || restoringScreen()) return;
+      if (focusReport && generation === replayGeneration && term.modes.sendFocusMode)
+        forward(focusReport);
+      focusReport = undefined;
+      fitPane();
+    };
     const cancelReplay = () => {
       if (currentReplay) {
         void request('terminals.replay', {
@@ -464,7 +473,7 @@ export function TerminalPane({
       if (disposed) return;
       for (const event of pending ?? []) show(event);
       pending = null;
-      fitPane();
+      finishRestore();
     };
     void request('terminals.attach', { terminalId, paged: true })
       .then((snapshot) => {
@@ -499,7 +508,7 @@ export function TerminalPane({
             parsed = { generation: attachedGeneration, end: replayStart + offset };
         };
         progress(0);
-        replaying = true;
+        replayGeneration = attachedGeneration;
         if (replyFrom > 0) resumeReplies = ignoreSavedQueries(term);
         const answerQueries = () => {
           resumeReplies?.();
@@ -511,8 +520,6 @@ export function TerminalPane({
           writeOutput(last, () => {
             progress(position);
             answerQueries();
-            replaying = false;
-            if (!disposed && focusReport && term.modes.sendFocusMode) write(focusReport);
           });
           flush();
         };
@@ -567,9 +574,9 @@ export function TerminalPane({
     markScreen();
     term.onData((data) => {
       // Restoring focus tracking also makes xterm report its current focus.
-      if (replaying && (data === '\x1b[I' || data === '\x1b[O')) {
-        focusReport = data;
-        return;
+      if (data === '\x1b[I' || data === '\x1b[O') {
+        focusReport = resumeReplies ? data : undefined;
+        if (focusReport) return;
       }
       // One OSC command can both change a color and ask for another.
       if (
@@ -579,8 +586,7 @@ export function TerminalPane({
         data.endsWith('\x1b\\')
       )
         return;
-      // xterm emits replies just before its write callback records the parsed position.
-      queueMicrotask(() => write(data));
+      forward(data);
     });
     term.onResize(resizeShell);
     const observer = new ResizeObserver(fitPane);
