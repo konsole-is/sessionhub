@@ -233,7 +233,10 @@ export interface Methods {
   };
   'git.get': { params: { sessionId: string }; result: GitView };
   /** Closes the local discussion by review thread, comment or review id, or "conflict". */
-  'git.resolveDiscussion': { params: { key: string; ref: string; askedAt?: number }; result: null };
+  'git.resolveDiscussion': {
+    params: { key: string; ref: string; askedAt?: number | null };
+    result: null;
+  };
   /** Marks comments and reviews of the item `key` as read by the owner, by the ids of `WaitingEntry`. */
   'git.markRead': { params: { key: string; ids: string[] }; result: null };
   /**
@@ -274,6 +277,7 @@ export interface Methods {
       entry: { kind: 'thread' | 'comment' | 'review' | 'conflict'; id: string };
       body: string;
       fix: boolean;
+      askedAt?: number | null;
     };
     result: Thread;
   };

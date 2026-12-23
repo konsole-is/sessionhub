@@ -1033,8 +1033,11 @@ export class ReviewService {
   }
 
   /** Closes the local discussion without changing the thread on the code host. */
-  resolveDiscussion(key: string, ref: string, askedAt?: number): void {
-    if (askedAt !== undefined && this.store.openHostQuestion(key, ref)?.askedAt !== askedAt)
+  resolveDiscussion(key: string, ref: string, askedAt?: number | null): void {
+    if (
+      askedAt !== undefined &&
+      (this.store.openHostQuestion(key, ref)?.askedAt ?? null) !== askedAt
+    )
       throw new RpcError('This question changed. Look at the current question in Git.', 'outdated');
     if (!this.store.hasDiscussion(key, ref)) return;
     this.store.transaction(() => this.finishDiscussion(key, ref, askedAt ?? Date.now()));

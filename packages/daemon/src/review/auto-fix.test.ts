@@ -582,6 +582,24 @@ describe('AutoFix', () => {
       expect(waiting().find((e) => e.question)?.question).toBe('Keep the old name?');
     });
 
+    it('rejects Go ahead for a question replaced before the daemon reads it', async () => {
+      const { threads, store, waiting, key } = await asking();
+      const { commentId, askedAt } = store.pendingQuestions('A')[0]!;
+      threads.askOwner('A', commentId, 'Delete the old API?');
+      await expect(
+        threads.ask({
+          key,
+          sessionId: 'A',
+          entry: { kind: 'comment', id: 'IC_ask' },
+          body: 'Go ahead.',
+          fix: true,
+          askedAt,
+        }),
+      ).rejects.toMatchObject({ code: 'outdated' });
+      expect(waiting().find((e) => e.question)?.question).toBe('Delete the old API?');
+      expect(store.getThread(commentId)?.fix).toBe(false);
+    });
+
     it('tells the session that it answers its question while the question waits', async () => {
       const { fix, typed } = await asking();
       await fix('Yes, go ahead as you propose.');

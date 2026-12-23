@@ -101,6 +101,7 @@ export interface AskParams {
   entry: { kind: 'thread' | 'comment' | 'review' | 'conflict'; id: string };
   body: string;
   fix: boolean;
+  askedAt?: number | null;
 }
 
 export interface ThreadServiceOptions {
@@ -234,6 +235,19 @@ export class ThreadService {
     const pending = item.waiting.find(
       (entry) => (entry.kind === 'thread' ? entry.threadId : entry.id) === ref,
     );
+    const checkQuestion = () => {
+      if (!params.fix) return;
+      const current = this.store.openHostQuestion(item.key, ref)?.askedAt;
+      if (
+        current !== pending?.askedAt ||
+        (params.askedAt !== undefined && params.askedAt !== (current ?? null))
+      )
+        throw new RpcError(
+          'The question changed. Read the current question before sending a fix.',
+          'outdated',
+        );
+    };
+    checkQuestion();
     const question = pending?.question;
     const instruction = !params.fix
       ? PRIVATE_DISCUSSION
@@ -245,11 +259,6 @@ export class ThreadService {
           ? `This answers your question. Act on it: make the change that it asks for, if any, and push it, then answer with reply_to_comment and resolved: true. Your answer is posted on ${hostName}.`
           : `Make the change and push it, then answer with reply_to_comment and resolved: true. Your answer is posted on ${hostName}.`;
     const send = (target: number) => {
-      if (params.fix && this.store.openHostQuestion(item.key, ref)?.askedAt !== pending?.askedAt)
-        throw new RpcError(
-          'The question changed. Read the current question before sending a fix.',
-          'outdated',
-        );
       this.store.openDiscussion(item.key, ref, Date.now());
       if (params.fix) {
         if (pending?.askedAt !== undefined)
@@ -275,8 +284,10 @@ export class ThreadService {
       const target = this.replyTarget(copy.id, params.sessionId);
       const thread = this.get(target);
       this.checkReply(thread, body);
-      if (params.fix && this.copiesOf(thread).some((other) => other.resolved))
+      if (params.fix && this.copiesOf(thread).some((other) => other.resolved)) {
         await this.reviews.setResolved(target, false);
+        checkQuestion();
+      }
       return this.store.transaction(() => send(target));
     }
     const kind = params.entry.kind;

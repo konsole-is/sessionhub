@@ -128,9 +128,18 @@ export function SessionChat({
   } | null>(null);
   if (chosen && chosen.attention !== attention) setChosen(null);
   const open = !!embedded || (chosen?.attention === attention ? chosen.open : needsYou);
+  const askedAt =
+    item.waiting.find((pending) => (pending.threadId ?? pending.id) === entry.id)?.askedAt ?? null;
   const send = (body: string, fix: boolean) => {
     onMessage?.();
-    return request('git.ask', { key: item.key, sessionId, entry, body, fix });
+    return request('git.ask', {
+      key: item.key,
+      sessionId,
+      entry,
+      body,
+      fix,
+      ...(fix ? { askedAt } : {}),
+    });
   };
   const Name = name.charAt(0).toUpperCase() + name.slice(1);
   const status =
@@ -242,7 +251,9 @@ export function SessionChat({
                   size="sm"
                   disabled={action.busy || dictating}
                   onClick={() =>
-                    run(() => request('git.resolveDiscussion', { key: item.key, ref: entry.id }))
+                    run(() =>
+                      request('git.resolveDiscussion', { key: item.key, ref: entry.id, askedAt }),
+                    )
                   }
                 >
                   Resolve discussion

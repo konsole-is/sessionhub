@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
-import { Inbox } from './inbox.ts';
+import { Inbox, isCurrentPopup } from './inbox.ts';
 
 const alert = {
   title: 'Review',
@@ -105,9 +105,11 @@ it('replaces an unread thread alert with its question and keeps other grouped en
   const question = { ...alert.entry, askedAt: 10 };
   const other = { kind: 'comment' as const, id: 'other', threadId: null };
   inbox.receive(alert);
-  inbox.receive({ ...alert, entry: question, entries: [question, other] });
+  const id = inbox.receive({ ...alert, entry: question, entries: [question, other] });
+  expect(isCurrentPopup(inbox.list(), id, alert)).toBe(true);
   expect(inbox.list().filter((n) => !n.read)).toHaveLength(1);
   await inbox.syncGit(async () => [{ key: alert.key, waiting: [other], offline: false }]);
+  expect(isCurrentPopup(inbox.list(), id, alert)).toBe(false);
   expect(inbox.list()[0]).toMatchObject({
     read: false,
     source: { entry: other },

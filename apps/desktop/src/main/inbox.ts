@@ -16,6 +16,16 @@ export function noticeSource(alert: GitAlert | SessionAlert): NoticeSource {
     : { kind: 'session', sessionId };
 }
 
+export function isCurrentPopup(
+  items: Notice[],
+  id: string,
+  popup: Pick<Notice, 'title' | 'body'>,
+): boolean {
+  return items.some(
+    (n) => n.id === id && !n.read && n.title === popup.title && n.body === popup.body,
+  );
+}
+
 function validEntry(entry: GitAlert['entry']): boolean {
   return (
     typeof entry?.id === 'string' &&
@@ -163,7 +173,7 @@ export class Inbox {
         source,
         (entry) =>
           (entry.threadId ?? entry.id) !== ref ||
-          (askedAt !== undefined && entry.askedAt !== askedAt),
+          (askedAt !== undefined && (entry.askedAt ?? null) !== askedAt),
       );
     });
     if (updated.some((n, i) => n !== this.items[i])) this.save(updated);

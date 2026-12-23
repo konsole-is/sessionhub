@@ -24,7 +24,7 @@ import {
   type SessionAlert,
   type SpeechModelId,
 } from '@sessionhub/protocol';
-import { Inbox } from './inbox.ts';
+import { Inbox, isCurrentPopup } from './inbox.ts';
 import { AlertNavigation, presentAlert } from './alerts.ts';
 import { resolvePaths, type CliCommand } from '@sessionhub/protocol/node';
 import { channels } from '../shared/bridge.ts';
@@ -196,7 +196,7 @@ async function showAlert(
   await presentAlert(alert, {
     settings: async () => {
       const config = await connection.request('config.get', {}, 0).catch(() => null);
-      if (!inbox.list().some((item) => item.id === id && !item.read)) return null;
+      if (!isCurrentPopup(inbox.list(), id, alert)) return null;
       return config?.reviews?.notifications ?? null;
     },
     look: () => ({
@@ -480,7 +480,7 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
     installMenu();
     const inbox = new Inbox(join(app.getPath('userData'), 'notifications.json'), (items) => {
       for (const [id, notification] of notifications) {
-        if (items.some((item) => item.id === id && !item.read)) continue;
+        if (isCurrentPopup(items, id, notification)) continue;
         notifications.delete(id);
         notification.close();
       }
