@@ -509,6 +509,8 @@ export class Daemon {
     const status = this.store.getStatus(sessionId);
     const artifacts = this.store.artifactsOf([sessionId, ...below]);
     const artifactRequest = this.store.artifactRequest(sessionId);
+    if (artifactRequest)
+      artifactRequest.canPairWithQuestion = this.mcp.canPairWithQuestion(sessionId);
     resolveOverviewLinks(
       session.cwd,
       status?.phases ?? [],
@@ -599,6 +601,7 @@ export class Daemon {
                 : null,
             )
           : null;
+      if (note) this.mcp.interruptArtifactFollowUp(session.id);
       // An edit that the agent makes before the first snapshot would not warn.
       await Promise.race([
         this.checkoutWatch.see(session),
@@ -655,6 +658,7 @@ export class Daemon {
         'stop',
         endedWithWait(this.store.getSession(session.id)),
       );
+      if (ci || warning) this.mcp.interruptArtifactFollowUp(session.id);
       if (!reminder && !warning && !ci) {
         this.projects.discussionEnded(session.id);
         this.checkoutWatch.turnEnded(session.id);
@@ -751,6 +755,8 @@ export class Daemon {
       this.reviewSessions.turnEnded(session.id, true);
     if (session && spooled && event.event === 'Stop')
       this.reviewSessions.turnEnded(session.id, false);
+    if (spooled && session && ['UserPromptSubmit', 'Interrupt', 'SessionEnd'].includes(event.event))
+      this.mcp.clearArtifactFollowUp(session.id);
     if (session?.state === 'ended') this.sessions.revokeMcp(session.id);
     if (session && (event.event === 'Interrupt' || (spooled && event.event === 'Stop')))
       this.projects.discussionEnded(session.id);
@@ -1072,6 +1078,7 @@ export class Daemon {
     if (!session) return { text };
     this.turns.noteCall(session.id, tool, args);
     const warning = await this.checkoutWatch.check(session, this.reminderTimeoutMs);
+    if (warning) this.mcp.interruptArtifactFollowUp(session.id);
     return { text: warning ? `${text}\n\n${warning}` : text };
   }
 

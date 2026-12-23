@@ -2121,6 +2121,20 @@ describe('end_turn done', () => {
     );
   });
 
+  it('separates a merge decision from the review when an open PR blocks completion', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    const pr = openPr('open', 1);
+    const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url: pr.url });
+    store.setPullRequest(id, 'PR', pr.status);
+    const url = 'https://example.com/preview';
+    store.addArtifact('a', { kind: 'other', title: 'Preview', url });
+    await tools.call(caller, 'show_artifacts', { artifacts: [url] });
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('must merge');
+    await tools.call(caller, 'end_turn', { waiting_for: 'answer', question: 'Merge the PR?' });
+    expect(tools.canPairWithQuestion('a')).toBe(false);
+  });
+
   it('refuses done while a pull request of the session is open or a draft', async () => {
     const { store, tools } = setup();
     store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
@@ -2627,6 +2641,22 @@ describe('project tools', () => {
     ]);
   });
 
+  it('separates a review from a plan change that needs approval', async () => {
+    const { tools, store, stepId } = projectSetup();
+    const url = 'https://example.com/preview';
+    store.addArtifact('a', { kind: 'other', title: 'Preview', url });
+    await tools.call(as('a'), 'show_artifacts', { artifacts: [url] });
+    await tools.call(as('a'), 'propose_plan_change', {
+      changes: [{ kind: 'remove', step_id: stepId }],
+      reason: 'Scope cut',
+    });
+    await tools.call(as('a'), 'end_turn', {
+      waiting_for: 'answer',
+      question: 'Approve the change?',
+    });
+    expect(tools.canPairWithQuestion('a')).toBe(false);
+  });
+
   it("answers a change that touches another session's step with the stop text", async () => {
     const { tools, projects, projectId, stepId } = projectSetup();
     const answer = await tools.call(as('a'), 'propose_plan_change', {
@@ -2769,7 +2799,7 @@ describe('project design across sessions', () => {
     }
     const call = (sessionEnv: string, name: string, args: unknown = {}) =>
       tools.call({ sessionEnv, parentPid: 0 }, name, args);
-    return { store, projects, id, call };
+    return { store, projects, id, call, tools };
   }
   const first = {
     request_id: 'initial',
@@ -2887,6 +2917,28 @@ describe('project design across sessions', () => {
     projects.rebuild(id);
     expect(await call('api', 'publish_project', first)).toEqual(receipt);
     expect(projects.get(id).design!.sections[0]!.revision).toBe(2);
+  });
+
+  it('separates a review from a pending design decision', async () => {
+    const { call, store, tools, projects, id } = projectSetup();
+    await call('api', 'publish_project', first);
+    await call('api', 'read_project');
+    const url = 'https://example.com/preview';
+    store.addArtifact('api', { kind: 'other', title: 'Preview', url });
+    await call('api', 'show_artifacts', { artifacts: [url] });
+    const section = projects.get(id).design!.sections[0]!;
+    const decision = await call('api', 'propose_decision', {
+      title: 'Update policy',
+      reason: 'Avoid restarts',
+      alternatives: 'Rolling',
+      consequences: 'Opt in',
+      sections: [
+        { section_id: section.id, base_revision: 1, title: section.title, body: 'Manual' },
+      ],
+    });
+    expect(JSON.parse(decision).status).toBe('pending');
+    await call('api', 'end_turn', { waiting_for: 'answer', question: 'Approve the policy?' });
+    expect(tools.canPairWithQuestion('api')).toBe(false);
   });
 
   it('distinguishes notes and earlier discussion from current requirements in search', async () => {

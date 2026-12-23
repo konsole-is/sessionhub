@@ -440,6 +440,8 @@ export interface Artifact {
 
 /** Artifacts that the agent asks the owner to look at now. A session has at most one request. */
 export interface ArtifactRequest {
+  /** True when a lone question at the end of the turn can stay with this review. Older daemons omit it. */
+  canPairWithQuestion?: boolean;
   /** A new request has a new id, also when it names the same artifacts. */
   id: number;
   sessionId: string;

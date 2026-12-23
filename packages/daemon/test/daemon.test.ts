@@ -817,6 +817,90 @@ describe('daemon over its socket', () => {
       return { asked, noteCall: inner.turns.noteCall.bind(inner.turns) };
     };
 
+    it.each(['PostToolUse', 'Stop'] as const)(
+      'separates the next question from an unread review when %s delivers CI results',
+      async (event) => {
+        const { session } = await startSession();
+        const sessionId = session.id;
+        const env = { sessionEnv: sessionId };
+        const url = 'https://example.com/preview';
+        daemon.store.addArtifact(sessionId, { kind: 'other', title: 'Preview', url });
+        await client.request('mcp.call', {
+          caller: { ...env, parentPid: 0 },
+          tool: 'show_artifacts',
+          args: { artifacts: [url] },
+        });
+        ciNotes('CI failed.');
+        const answer = await client.request('hooks.event', hookEvent(event, {}, env));
+        expect(answer?.stdout).toContain('CI failed.');
+        await client.request('mcp.call', {
+          caller: { ...env, parentPid: 0 },
+          tool: 'end_turn',
+          args: { waiting_for: 'answer', question: 'Retry the checks?' },
+        });
+        const { artifactRequest } = await client.request('overview.get', { sessionId });
+        expect(artifactRequest?.canPairWithQuestion).toBe(false);
+      },
+    );
+
+    it('does not pair a question from a blocked Stop with a later review', async () => {
+      const { session } = await startSession();
+      const sessionId = session.id;
+      const env = { sessionEnv: sessionId };
+      const caller = { ...env, parentPid: 0 };
+      await client.request('mcp.call', {
+        caller,
+        tool: 'end_turn',
+        args: { waiting_for: 'answer', question: 'Merge the PR?' },
+      });
+      ciNotes('CI passed.');
+      const blocked = await client.request('hooks.event', hookEvent('Stop', {}, env));
+      expect(JSON.parse(blocked!.stdout)).toMatchObject({ decision: 'block' });
+      ciNotes(null);
+      const url = 'https://example.com/preview';
+      daemon.store.addArtifact(sessionId, { kind: 'other', title: 'Preview', url });
+      await client.request('mcp.call', {
+        caller,
+        tool: 'show_artifacts',
+        args: { artifacts: [url] },
+      });
+      await client.request('hooks.event', hookEvent('Stop', { stop_hook_active: true }, env));
+      const overview = await client.request('overview.get', { sessionId });
+      expect(overview.session.attention).toBe('Merge the PR?');
+      expect(overview.artifactRequest?.canPairWithQuestion).toBe(false);
+    });
+
+    it.each([
+      ['Review the preview?', ['Yes', 'No'], true],
+      ['Retry the checks?', ['Yes', 'No'], false],
+      ['Review the preview?', ['Retry', 'Skip'], false],
+    ] as const)(
+      'pairs only a repeated review question after CI blocks Stop (%s, %j)',
+      async (question, options, paired) => {
+        const { session } = await startSession();
+        const sessionId = session.id;
+        const env = { sessionEnv: sessionId };
+        const call = (tool: string, args: object) =>
+          client.request('mcp.call', { caller: { ...env, parentPid: 0 }, tool, args });
+        const url = 'https://example.com/preview';
+        daemon.store.addArtifact(sessionId, { kind: 'other', title: 'Preview', url });
+        await call('show_artifacts', { artifacts: [url] });
+        await call('end_turn', {
+          waiting_for: 'answer',
+          question: 'Review the preview?',
+          options: ['Yes', 'No'],
+        });
+        ciNotes('CI failed.');
+        const blocked = await client.request('hooks.event', hookEvent('Stop', {}, env));
+        expect(JSON.parse(blocked!.stdout)).toMatchObject({ decision: 'block' });
+        ciNotes(null);
+        await call('end_turn', { waiting_for: 'answer', question, options });
+        await client.request('hooks.event', hookEvent('Stop', { stop_hook_active: true }, env));
+        const { artifactRequest } = await client.request('overview.get', { sessionId });
+        expect(artifactRequest?.canPairWithQuestion).toBe(paired);
+      },
+    );
+
     it('adds a ready CI result to the answer after a tool', async () => {
       const session = await client.request('sessions.create', { cwd: repo });
       const env = { sessionEnv: session.id };
@@ -868,13 +952,47 @@ describe('daemon over its socket', () => {
         sessionId: a.id,
       });
       await waitFor(() => daemon.sessions.agentRunning(b.id));
-      return { a, b };
+      return { a, b, projectId };
     };
     const afterTool = (sessionId: string) =>
       client.request(
         'hooks.event',
         hookEvent('PostToolUse', { tool_name: 'Bash', tool_input: {} }, { sessionEnv: sessionId }),
       );
+
+    it.each(['show_artifacts', 'read_status', 'PostToolUse'])(
+      'separates a review from a project update delivered through %s',
+      async (delivery) => {
+        const { a, b, projectId } = await projectChangeByA();
+        const sessionId = b.id;
+        const call = (tool: string, args = {}) =>
+          client.request('mcp.call', {
+            caller: { sessionEnv: sessionId, parentPid: 0 },
+            tool,
+            args,
+          });
+        const url = 'https://example.com/preview';
+        daemon.store.addArtifact(sessionId, { kind: 'other', title: 'Preview', url });
+        if (delivery !== 'show_artifacts') await call('read_project');
+        const shown = await call('show_artifacts', { artifacts: [url] });
+        if (delivery === 'show_artifacts') expect(shown.text).toContain(PROJECT_CHANGED_NOTE);
+        else {
+          await client.request('projects.changePlan', {
+            projectId,
+            changes: [{ kind: 'summary', text: 'Export CSV' }],
+            sessionId: a.id,
+          });
+          const note =
+            delivery === 'read_status'
+              ? (await call('read_status')).text
+              : (await afterTool(sessionId))?.stdout;
+          expect(note).toContain(PROJECT_CHANGED_NOTE);
+        }
+        await call('end_turn', { waiting_for: 'answer', question: 'Accept the project changes?' });
+        const { artifactRequest } = await client.request('overview.get', { sessionId });
+        expect(artifactRequest?.canPairWithQuestion).toBe(false);
+      },
+    );
 
     it('adds the project change note to the next answer after a tool, once', async () => {
       ciNotes(null);
@@ -1563,6 +1681,36 @@ describe('daemon over its socket', () => {
     expect(daemon.store.listSessions()).toHaveLength(0);
   });
 
+  it.each(['Check the build', '[sessionhub checks 1] Failed'])(
+    'keeps an unread artifact request separate from the next prompt "%s"',
+    async (next) => {
+      const { session } = await startSession();
+      const sessionId = session.id;
+      const env = { sessionEnv: sessionId };
+      const call = (tool: string, args: Record<string, unknown>) =>
+        client.request('mcp.call', { caller: { ...env, parentPid: 0 }, tool, args });
+      const prompt = (prompt: string) =>
+        client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt }, env));
+      const ask = async () => {
+        await call('end_turn', { waiting_for: 'answer', question: 'Approve the preview?' });
+        await client.request('hooks.event', hookEvent('Stop', { stop_hook_active: true }, env));
+        return client.request('overview.get', { sessionId });
+      };
+      await prompt('Prepare a preview');
+      const url = 'https://example.com/page';
+      await call('add_artifact', { kind: 'other', title: 'Page', url });
+      await call('show_artifacts', { artifacts: [url] });
+      const review = await ask();
+      expect(review.artifactRequest?.canPairWithQuestion).toBe(true);
+      await prompt(next);
+      const later = await ask();
+      expect(later.artifactRequest).toMatchObject({
+        id: review.artifactRequest!.id,
+        canPairWithQuestion: false,
+      });
+    },
+  );
+
   it('marks artifacts for the owner through MCP until the owner dismisses the request', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const sessionId = session.id;
@@ -1787,6 +1935,35 @@ describe('daemon over its socket', () => {
     });
     return realpathSync(worktree);
   };
+
+  it.each(['MCP', 'Stop'])(
+    'separates a review from a main checkout warning delivered through %s',
+    async (delivery) => {
+      const { id: sessionId } = await client.request('sessions.create', { cwd: linkedWorktree() });
+      const env = { sessionEnv: sessionId };
+      const caller = { ...env, parentPid: 0 };
+      const url = 'https://example.com/preview';
+      daemon.store.addArtifact(sessionId, { kind: 'other', title: 'Preview', url });
+      await client.request('mcp.call', {
+        caller,
+        tool: 'show_artifacts',
+        args: { artifacts: [url] },
+      });
+      writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
+      const warning =
+        delivery === 'MCP'
+          ? (await client.request('mcp.call', { caller, tool: 'read_status', args: {} })).text
+          : (await client.request('hooks.event', hookEvent('Stop', {}, env)))?.stdout;
+      expect(warning).toContain('backup.sh');
+      await client.request('mcp.call', {
+        caller,
+        tool: 'end_turn',
+        args: { waiting_for: 'answer', question: 'Move the changes?' },
+      });
+      const { artifactRequest } = await client.request('overview.get', { sessionId });
+      expect(artifactRequest?.canPairWithQuestion).toBe(false);
+    },
+  );
 
   it('warns once in the MCP reply of a worktree session that changed the main checkout', async () => {
     const session = await client.request('sessions.create', { cwd: linkedWorktree() });
