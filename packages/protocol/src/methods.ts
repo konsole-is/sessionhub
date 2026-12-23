@@ -227,6 +227,10 @@ export interface Methods {
     params: FileLocation & { sessionId: string; version: string };
     result: DiffFile;
   };
+  'git.waiting': {
+    params: { keys: string[] };
+    result: Array<{ key: string; waiting: GitAlert['entry'][]; offline: boolean }>;
+  };
   'git.get': { params: { sessionId: string }; result: GitView };
   /** Closes the local discussion by review thread, comment or review id, or "conflict". */
   'git.resolveDiscussion': { params: { key: string; ref: string; askedAt?: number }; result: null };

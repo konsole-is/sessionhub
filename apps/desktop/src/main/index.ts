@@ -489,38 +489,22 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
     });
     registerIpc(connection, pathReady, inbox);
     registerSpeech(speech);
-    const syncGit = (sessionId: string) => {
+    const syncGit = () => {
       void inbox
-        .syncGit(sessionId, async () => {
-          const view = await connection.request('git.get', { sessionId }, 0);
-          return view.items
-            .filter((item) => item.pullRequest || item.issue)
-            .map(({ key, waiting, host }) => ({
-              key,
-              waiting,
-              offline: !view.hosts.find((state) => state.host === host)?.readAt,
-            }));
-        })
+        .syncGit((keys) => connection.request('git.waiting', { keys }, 0))
         .catch(() => {
           // The next connection or Git change retries unread notices.
         });
     };
     connection.on('state', (state) => {
       broadcast(channels.connection, state);
-      if (state === 'connected') {
-        const sessions = new Set(
-          inbox
-            .list()
-            .flatMap((n) => (!n.read && n.source.kind === 'git' ? [n.source.sessionId] : [])),
-        );
-        for (const id of sessions) syncGit(id);
-      }
+      if (state === 'connected') syncGit();
     });
     connection.on('notification', (name, params) => {
       broadcast(channels.notification, name, params);
       if (name === 'changed') {
-        const { topic, sessionId } = params as Notifications['changed'];
-        if (topic === 'git' && sessionId) syncGit(sessionId);
+        const { topic } = params as Notifications['changed'];
+        if (topic === 'git') syncGit();
       }
       if (name === 'git.alert' || name === 'session.alert')
         void showAlert(connection, params as GitAlert | SessionAlert, inbox);

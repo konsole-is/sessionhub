@@ -788,8 +788,9 @@ export class ReviewService {
     return due;
   }
 
-  /** What waits for the owner on each item that a session owns, with what names the item. */
-  ownedWaiting(): Array<{
+  /** Owned items with feedback waiting. With keys, include matches even when nothing waits. */
+  ownedWaiting(keys?: ReadonlySet<string>): Array<{
+    offline: boolean;
     key: string;
     sessionId: string;
     label: string;
@@ -803,10 +804,13 @@ export class ReviewService {
     );
     const found = [];
     for (const member of members.values()) {
+      if (keys && !keys.has(member.key)) continue;
       const row = rows.get(member.key);
+      if (!row?.detail) continue;
       const entries = this.waitingOf(member, row, marks);
-      if (entries.length === 0 || !row?.detail) continue;
+      if (!keys && !entries.length) continue;
       found.push({
+        offline: !this.viewers.has(member.ref.host) || !row.baselined,
         key: member.key,
         sessionId: member.ownerSessionId,
         label: `${member.ref.owner}/${member.ref.repo} #${member.ref.number}`,
@@ -1033,7 +1037,7 @@ export class ReviewService {
     if (askedAt !== undefined && this.store.openHostQuestion(key, ref)?.askedAt !== askedAt)
       throw new RpcError('This question changed. Look at the current question in Git.', 'outdated');
     if (!this.store.hasDiscussion(key, ref)) return;
-    this.store.transaction(() => this.finishDiscussion(key, ref, Date.now()));
+    this.store.transaction(() => this.finishDiscussion(key, ref, askedAt ?? Date.now()));
     this.touch(key);
   }
 

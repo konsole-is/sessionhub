@@ -810,6 +810,17 @@ export class Daemon {
       'changes.get': ({ sessionId, mode }) => this.changes.view(this.sessions.get(sessionId), mode),
       'changes.patch': ({ sessionId, root, path, version }) =>
         this.changes.patch(this.sessions.get(sessionId), root, path, version),
+      'git.waiting': ({ keys }) =>
+        this.reviews.ownedWaiting(new Set(keys)).map(({ key, entries, offline }) => ({
+          key,
+          offline,
+          waiting: entries.map(({ kind, id, threadId, askedAt }) => ({
+            kind,
+            id,
+            threadId,
+            askedAt,
+          })),
+        })),
       'git.get': ({ sessionId }) => this.reviews.gitView(sessionId),
       'git.reply': async ({ key, target, body }) => {
         await this.reviews.reply(key, target, body);

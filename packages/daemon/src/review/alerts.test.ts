@@ -151,6 +151,20 @@ describe('Alerts', () => {
     expect(sent).toEqual([]);
   });
 
+  it('recognizes a question already announced under the last comment id before an upgrade', async () => {
+    const { reviews, alerts, sent, store } = await setup();
+    await reviews.poll(false);
+    alerts.run();
+    const last = prRead()
+      .detail.threads.find((thread) => thread.id === 'T1')!
+      .comments.at(-1)!;
+    const at = Date.now() + 1;
+    store.setHostQuestion(KEY, 'T1', 'Keep it?', at);
+    store.addHostAlerts(KEY, [`question:${last.id}:${at}`], at);
+    alerts.run();
+    expect(sent).toEqual([]);
+  });
+
   it('alerts only questions of the session while auto-fix is on', async () => {
     const { reviews, alerts, sent, settings, add, store } = await setup();
     await reviews.poll(false);

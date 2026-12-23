@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
-import type { GitAlert, HostItem, ParamsOf, SessionAlert } from '@sessionhub/protocol';
+import type { GitAlert, ParamsOf, ResultOf, SessionAlert } from '@sessionhub/protocol';
 import type { Notice, NoticeSource } from '../shared/bridge.ts';
 
 export function noticeSource(alert: GitAlert | SessionAlert): NoticeSource {
@@ -21,6 +21,7 @@ function validEntry(entry: GitAlert['entry']): boolean {
     typeof entry?.id === 'string' &&
     ['comment', 'thread', 'review', 'conflict'].includes(entry.kind) &&
     (entry.threadId === null || typeof entry.threadId === 'string') &&
+    (entry.question === undefined || typeof entry.question === 'string') &&
     (entry.askedAt === undefined || Number.isFinite(entry.askedAt))
   );
 }
@@ -53,8 +54,20 @@ function supersede(
   const entries = (source.entries ?? [source.entry]).filter(keep);
   if (!entries.length) return { ...notice, read: true };
   if (entries.length === (source.entries?.length ?? 1)) return notice;
-  const entry = entries.includes(source.entry) ? source.entry : entries[0]!;
-  return { ...notice, source: { ...source, entry, entries } };
+  const questions = entries.filter((entry) => entry.askedAt !== undefined);
+  const entry = questions[0] ?? entries[0]!;
+  const { kind, sessionId, key } = source;
+  const single = entries.length === 1;
+  const title = single ? '1 entry waits for you' : `${entries.length} entries wait for you`;
+  const body = questions.length
+    ? `${questions.length} with a question of the session.`
+    : 'In the Git tab.';
+  return {
+    ...notice,
+    title: `${key}: ${single && questions.length ? 'the session asks you' : title}`,
+    body: single ? (entry.question ?? body) : body,
+    source: { kind, sessionId, key, entry, ...(single ? {} : { entries }) },
+  };
 }
 
 export class Inbox {
@@ -112,20 +125,19 @@ export class Inbox {
   }
 
   /** Reconcile only the unread notices present at the start of this read. */
-  async syncGit(
-    sessionId: string,
-    read: () => Promise<Array<Pick<HostItem, 'key' | 'waiting'> & { offline?: boolean }>>,
-  ) {
-    const before = new Set(
-      this.items.filter(
-        (n) => !n.read && n.source.kind === 'git' && n.source.sessionId === sessionId,
-      ),
-    );
+  async syncGit(read: (keys: string[]) => Promise<ResultOf<'git.waiting'>>) {
+    const before = new Set<string>();
+    const keys = new Set<string>();
+    for (const { id, source, read } of this.items) {
+      if (read || source.kind !== 'git') continue;
+      before.add(id);
+      keys.add(source.key);
+    }
     if (!before.size) return;
-    const items = new Map((await read()).map((item) => [item.key, item]));
+    const items = new Map((await read([...keys])).map((item) => [item.key, item]));
     const updated = this.items.map((notice) => {
       const { source } = notice;
-      if (!before.has(notice) || source.kind !== 'git') return notice;
+      if (notice.read || !before.has(notice.id) || source.kind !== 'git') return notice;
       const item = items.get(source.key);
       if (!item) return notice;
       return supersede(notice, source, (entry) => {
@@ -151,7 +163,7 @@ export class Inbox {
         source,
         (entry) =>
           (entry.threadId ?? entry.id) !== ref ||
-          (askedAt !== undefined && entry.askedAt !== undefined && entry.askedAt > askedAt),
+          (askedAt !== undefined && entry.askedAt !== askedAt),
       );
     });
     if (updated.some((n, i) => n !== this.items[i])) this.save(updated);

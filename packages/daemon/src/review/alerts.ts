@@ -136,7 +136,14 @@ export class Alerts {
     const sent = store.hostAlerts();
     const at = Date.now();
     for (const item of reviews.ownedWaiting()) {
-      const due = alertsDue(item.entries, sent.get(item.key) ?? new Set(), settings.autoFix);
+      const prior = sent.get(item.key) ?? new Set<string>();
+      const due = alertsDue(item.entries, prior, settings.autoFix).filter((entry) => {
+        if (!entry.threadId || entry.question === undefined || !('threads' in item.detail))
+          return true;
+        // Older daemons recorded a question under the last reply id.
+        const thread = item.detail.threads.find((t) => t.id === entry.threadId);
+        return !thread?.comments.some((c) => prior.has(`question:${c.id}:${entry.askedAt}`));
+      });
       if (due.length === 0) continue;
       store.addHostAlerts(item.key, due.map(alertId), at);
       if (!recorded) continue;
@@ -145,7 +152,14 @@ export class Alerts {
         sessionId: item.sessionId,
         key: item.key,
         entry: destination(entry),
-        ...(due.length > 1 ? { entries: due.map(destination) } : {}),
+        ...(due.length > 1
+          ? {
+              entries: due.map((other) => ({
+                ...destination(other),
+                ...(other.question === undefined ? {} : { question: firstLine(other.question) }),
+              })),
+            }
+          : {}),
         ...alertText(item.label, item.detail, due),
       });
     }

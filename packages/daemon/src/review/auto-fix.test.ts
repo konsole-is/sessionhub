@@ -1019,6 +1019,15 @@ describe('AutoFix', () => {
       return { ...context, threadId, reply, got, waits };
     };
 
+    it('keeps a reviewer reply that arrived after the question shown on a card', async () => {
+      const { reply, store, settings, reviews, waiting } = await asked();
+      settings.reviews.autoFix = false;
+      const { askedAt } = store.pendingQuestions('A')[0]!;
+      await reply([{ ...comment('C_2', 'erin', 'Also check errors.'), createdAt: askedAt + 1 }]);
+      reviews.resolveDiscussion(KEY, 'T_a', askedAt);
+      expect(waiting()).toContainEqual(expect.objectContaining({ id: 'C_2' }));
+    });
+
     it('reaches the session once as the answer, and the thread stops waiting', async () => {
       const { reply, got, waits, reviews, store, threadId } = await asked();
       expect(waits()).toBe(true);

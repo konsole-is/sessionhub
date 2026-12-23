@@ -647,7 +647,7 @@ export interface GitAlert extends SessionAlert {
   /** The key of the item, as HostItem has it. */
   key: string;
   /** The waiting entry: its kind, and the id that WaitingEntry has. */
-  entry: Pick<WaitingEntry, 'kind' | 'id' | 'threadId' | 'askedAt'>;
+  entry: Pick<WaitingEntry, 'kind' | 'id' | 'threadId' | 'askedAt' | 'question'>;
   /** All destinations when one notification covers several entries. */
   entries?: GitAlert['entry'][];
 }

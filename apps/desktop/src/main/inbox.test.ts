@@ -88,7 +88,7 @@ it('clears a Git question after an agent answers it and leaves other requests al
   const first = inbox.receive(question);
   const other = inbox.receive({ ...question, key: 'other' });
   const prompt = inbox.receive({ sessionId: 's', title: 'Build', body: 'Continue?' });
-  await inbox.syncGit('s', async () => [{ key: alert.key, waiting: [] }]);
+  await inbox.syncGit(async () => [{ key: alert.key, waiting: [], offline: false }]);
   expect(new Inbox(file, vi.fn()).list()).toMatchObject([
     { id: prompt, read: false },
     { id: other, read: false },
@@ -107,12 +107,59 @@ it('replaces an unread thread alert with its question and keeps other grouped en
   inbox.receive(alert);
   inbox.receive({ ...alert, entry: question, entries: [question, other] });
   expect(inbox.list().filter((n) => !n.read)).toHaveLength(1);
-  await inbox.syncGit('s', async () => [
-    { key: alert.key, waiting: [{ ...other, author: null, at: 1 }] },
-  ]);
-  expect(inbox.list()[0]).toMatchObject({ read: false, source: { entry: other } });
-  await inbox.syncGit('s', async () => [{ key: alert.key, waiting: [] }]);
+  await inbox.syncGit(async () => [{ key: alert.key, waiting: [other], offline: false }]);
+  expect(inbox.list()[0]).toMatchObject({
+    read: false,
+    source: { entry: other },
+    title: 'repo#1: 1 entry waits for you',
+    body: 'In the Git tab.',
+  });
+  await inbox.syncGit(async () => [{ key: alert.key, waiting: [], offline: false }]);
   expect(inbox.list().every((n) => n.read)).toBe(true);
+});
+
+it('offers the remaining question on its own after restoring a group from disk', ({
+  onTestFinished,
+}) => {
+  const folder = mkdtempSync(join(tmpdir(), 'inbox-'));
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  const file = join(folder, 'notifications.json');
+  const question = { ...alert.entry, askedAt: 10, question: 'Ship it?' };
+  const other = { kind: 'comment' as const, id: 'other', threadId: null };
+  new Inbox(file, vi.fn()).receive({ ...alert, entry: question, entries: [other, question] });
+  const inbox = new Inbox(file, vi.fn());
+  inbox.markDiscussionRead({ key: alert.key, ref: 'other' });
+  expect(inbox.list()[0]).toMatchObject({ body: 'Ship it?', source: { entry: question } });
+  expect(inbox.list()[0]!.source).not.toHaveProperty('entries');
+});
+
+it('applies overlapping reads to the remaining entries of the same notice', async ({
+  onTestFinished,
+}) => {
+  const folder = mkdtempSync(join(tmpdir(), 'inbox-'));
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  const inbox = new Inbox(join(folder, 'notifications.json'), vi.fn());
+  const other = { kind: 'comment' as const, id: 'other', threadId: null };
+  inbox.receive({ ...alert, entries: [alert.entry, other] });
+  await Promise.all([
+    inbox.syncGit(async () => [{ key: alert.key, waiting: [other], offline: false }]),
+    inbox.syncGit(async () => [{ key: alert.key, waiting: [], offline: false }]),
+  ]);
+  expect(inbox.list()[0]?.read).toBe(true);
+});
+
+it('reconciles an archived session’s notice by item when another session takes over', async ({
+  onTestFinished,
+}) => {
+  const folder = mkdtempSync(join(tmpdir(), 'inbox-'));
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  const inbox = new Inbox(join(folder, 'notifications.json'), vi.fn());
+  inbox.receive({ ...alert, sessionId: 'old', entry: { ...alert.entry, askedAt: 10 } });
+  await inbox.syncGit(async (keys) => {
+    expect(keys).toEqual([alert.key]);
+    return [{ key: alert.key, waiting: [], offline: false }];
+  });
+  expect(inbox.list()[0]?.read).toBe(true);
 });
 
 it('keeps ordinary feedback unread until the host can identify what waits', async ({
@@ -122,7 +169,7 @@ it('keeps ordinary feedback unread until the host can identify what waits', asyn
   onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
   const inbox = new Inbox(join(folder, 'notifications.json'), vi.fn());
   inbox.receive(alert);
-  await inbox.syncGit('s', async () => [{ key: alert.key, waiting: [], offline: true }]);
+  await inbox.syncGit(async () => [{ key: alert.key, waiting: [], offline: true }]);
   expect(inbox.list()[0]?.read).toBe(false);
 });
 
