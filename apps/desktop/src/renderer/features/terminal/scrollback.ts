@@ -30,6 +30,7 @@ interface Link {
   uri: string;
 }
 interface Core {
+  _inputHandler: { _parser: { precedingJoinState: number } };
   _bufferService: { scrollLines(amount: number): void };
   _selectionService: { _model: { isSelectAllActive: boolean; handleTrim(amount: number): void } };
   _oscLinkService: {
@@ -42,6 +43,10 @@ interface Core {
 const normalBuffer = (term: Terminal) =>
   (term.buffer.normal as unknown as { _buffer: NormalBuffer })._buffer;
 const coreOf = (term: Terminal) => (term as unknown as { _core: Core })._core;
+
+export function restoreJoinState(term: Terminal, state: number) {
+  coreOf(term)._inputHandler._parser.precedingJoinState = state;
+}
 
 // Unwrapping can remove the only marker that keeps an OSC 8 target alive.
 function linkTargets(term: Terminal) {

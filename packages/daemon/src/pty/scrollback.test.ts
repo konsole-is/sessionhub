@@ -252,6 +252,43 @@ describe('Scrollback', () => {
     expect((await restored.latest()).buffer).toContain(link);
   });
 
+  it('expires recent scrollback while a full-screen application keeps the shell hidden', async () => {
+    const history = new Scrollback(4000);
+    history.append('secret\r\n' + 'text\r\n'.repeat(60) + 'shell');
+    expect((await history.latest()).buffer).toContain('secret');
+    history.append('\x1b[?1049h' + '\x1b[Habcd'.repeat(1000));
+    const snapshot = await history.latest();
+    expect(snapshot.buffer).toContain('shell');
+    expect(snapshot.buffer).not.toContain('secret');
+    history.append('\x1b[?1049l' + 'new\r\n'.repeat(260));
+    const { older } = await history.latest();
+    expect(history.older(older!).buffer).not.toContain('secret');
+  });
+
+  it('keeps the preceding character available for a split repeat command', async () => {
+    const history = new Scrollback();
+    history.append('abc\x1b[3');
+    expect((await history.latest()).precedingJoinState).toBeGreaterThan(0);
+  });
+
+  it.each(['', '\x1b[?1049h'])('restores custom tab stops (case %#)', async (screen) => {
+    const history = new Scrollback();
+    history.resize(20, 5);
+    history.append('\x1b[3gA' + screen + (screen ? '\x1b[3g\x1b[5G\x1bH\rA' : ''));
+    const { buffer } = await history.latest();
+    const term = new xterm.Terminal({ cols: 20, rows: 5, allowProposedApi: true });
+    const write = (value: string) => new Promise<void>((done) => term.write(value, done));
+    await write(buffer);
+    if (screen) {
+      await write('\tB');
+      expect(term.buffer.active.getLine(0)?.translateToString(true)).toBe('A   B');
+      await write('\x1b[?1049l');
+    }
+    await write('\tB');
+    expect(term.buffer.normal.getLine(0)?.translateToString(true)).toBe('A' + ' '.repeat(18) + 'B');
+    term.dispose();
+  });
+
   it('compresses older output losslessly and keeps the original cuts on eviction', async () => {
     const scrollback = new Scrollback(210_000);
     const first = '\x1b[?1049h' + '𐐷'.repeat(20_000);

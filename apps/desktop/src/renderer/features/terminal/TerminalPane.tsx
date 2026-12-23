@@ -21,7 +21,7 @@ import {
   type ScreenRow,
 } from './history-jump.ts';
 import { RAW_CTRL_V, terminalKeyAction } from './keymap.ts';
-import { openScrollback, type HistoryNotice } from './scrollback.ts';
+import { openScrollback, restoreJoinState, type HistoryNotice } from './scrollback.ts';
 import type { FileLink, FileLinkSource } from './useFileLinks.tsx';
 import styles from './Terminal.module.css';
 
@@ -426,11 +426,13 @@ export function TerminalPane({
     // Resizing the shell while the daemon serializes a snapshot would mix
     // redraws at the new size with output drawn for the saved size.
     const restoringScreen = () => pending !== null || unparsed > 0;
-    const writeOutput = (data: string) => {
+    const writeOutput = (data: string, precedingJoinState?: number) => {
       if (!restoringScreen()) return term.write(data);
       unparsed++;
       term.write(data, () => {
         unparsed--;
+        if (!disposed && precedingJoinState !== undefined)
+          restoreJoinState(term, precedingJoinState);
         if (older) {
           pages.current = openScrollback(term, terminalId, older, setNotice);
           older = undefined;
@@ -540,7 +542,7 @@ export function TerminalPane({
           if (!id) {
             older = reply.older;
             if (!data && !older) screenReady();
-            writeOutput(data.slice(start));
+            writeOutput(data.slice(start), reply.precedingJoinState);
             flush();
             return;
           }

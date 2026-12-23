@@ -200,6 +200,8 @@ export interface Methods {
       replayId?: string;
       /** The preceding page of normal scrollback when the client asked for the latest screen. */
       older?: string;
+      /** xterm 6 uses this to join a combining mark or repeat the character before attach. */
+      precedingJoinState?: number;
     };
   };
   'terminals.older': {

@@ -241,7 +241,8 @@ export class Scrollback {
   async latest() {
     const { cols, rows } = this.currentSize;
     const modes = this.modes.prefix();
-    const { width, content, cursor, older, expandAt } = await this.current.serialize();
+    const { width, content, cursor, older, expandAt, precedingJoinState } =
+      await this.current.serialize();
     const sizes =
       width === cols
         ? undefined
@@ -250,7 +251,7 @@ export class Scrollback {
             ...(expandAt ? [{ offset: expandAt, cols: width, rows }] : []),
             { offset: content.length, cols, rows },
           ];
-    return { buffer: content + cursor + modes, sizes, older };
+    return { buffer: content + cursor + modes, sizes, older, precedingJoinState };
   }
 
   older(before: string) {
@@ -396,8 +397,18 @@ type ScreenBuffer = xterm.IBuffer & {
     savedY: number;
     savedCurAttrData: { fg: number; bg: number };
     savedCharset?: Record<string, string>;
+    tabs: Record<number, boolean>;
   };
 };
+
+function tabStops({ _buffer }: ScreenBuffer, cols: number) {
+  if (!_buffer) return '';
+  const stops = Object.keys(_buffer.tabs)
+    .map(Number)
+    .filter((x) => x < cols);
+  if (stops.length === Math.ceil(cols / 8) && stops.every((x, i) => x === i * 8)) return '';
+  return '\x1b[3g' + stops.map((x) => `\x1b[${x + 1}G\x1bH`).join('');
+}
 
 function scrollRegion({ _buffer }: ScreenBuffer, rows: number) {
   const top = _buffer?.scrollTop ?? 0;
@@ -525,13 +536,6 @@ class TerminalScreen {
     return this.serializeCell(undefined, 0, _buffer.savedCurAttrData) + charset;
   }
 
-  private currentCharset() {
-    const { _core } = this.terminal as unknown as {
-      _core: { _charsetService: { charset?: Record<string, string> } };
-    };
-    return _core._charsetService.charset?.x === '│' ? '\x1b(0' : '';
-  }
-
   write(data: string, done: () => void): void {
     this.terminal.write(data, done);
   }
@@ -556,6 +560,7 @@ class TerminalScreen {
     cursor: string;
     older?: string;
     expandAt?: number;
+    precedingJoinState?: number;
   }> {
     return new Promise((resolve) => {
       this.terminal.write('', () => {
@@ -611,9 +616,10 @@ class TerminalScreen {
         let expandAt;
         if (!normal) {
           const shell = this.terminal.buffer.normal;
-          const margins = scrollRegion(shell, this.terminal.rows);
-          if (this.pages && margins)
-            content += margins + `\x1b[${shell.cursorY + 1};${shell.cursorX + 1}H`;
+          const setup =
+            tabStops(shell, this.terminal.cols) + scrollRegion(shell, this.terminal.rows);
+          if (this.pages && setup)
+            content += setup + `\x1b[${shell.cursorY + 1};${shell.cursorX + 1}H`;
           content += this.savedStyle(shell) + '\x1b[?1049h';
           if (this.pages) content += '\x1b(B\x1b[0m';
           if (separate) expandAt = content.length;
@@ -623,18 +629,27 @@ class TerminalScreen {
         const top = _buffer?.scrollTop ?? 0;
         const region = scrollRegion(this.terminal.buffer.active, this.terminal.rows);
         const row = cursorY - (this.terminal.modes.originMode ? top : 0);
+        const { _core } = this.terminal as unknown as {
+          _core: {
+            _charsetService: { charset?: Record<string, string> };
+            _inputHandler: { _parser: { precedingJoinState: number } };
+          };
+        };
+        const charset = _core._charsetService.charset?.x === '│' ? '\x1b(0' : '';
         resolve({
           width,
           content,
           expandAt,
           cursor:
             (normal ? saved : '') +
+            (this.pages ? tabStops(this.terminal.buffer.active, this.terminal.cols) : '') +
             region +
             `\x1b[${row + 1};${column + 1}H` +
             last +
             (this.terminal.options.convertEol ? '\x1b[20h' : '') +
-            (this.pages ? this.currentCharset() + activeLink(this.terminal) : ''),
+            (this.pages ? charset + activeLink(this.terminal) : ''),
           older: this.pages?.newest,
+          precedingJoinState: _core._inputHandler._parser.precedingJoinState,
         });
       });
     });

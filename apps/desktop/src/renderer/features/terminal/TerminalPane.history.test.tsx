@@ -32,6 +32,7 @@ async function open(
   older: (params: { before: string }) => Page | Promise<Page>,
   buffer = '› Repeat\r\n\r\nlive\r\nprompt',
   scrollback = 100,
+  precedingJoinState?: number,
 ) {
   const { request } = installBridge({
     'terminals.attach': () => ({
@@ -41,6 +42,7 @@ async function open(
       generation: 1,
       end: buffer.length,
       older: 'first',
+      precedingJoinState,
     }),
     'terminals.older': older,
     'terminals.write': () => null,
@@ -401,5 +403,23 @@ describe('terminal history on demand', () => {
     const moving = ref.current!.jumpTo(history, 'Older', 0);
     reply.resolve({ buffer: 'live\r\nprompt', cols: 12, rows: 2, older: 'first' });
     expect(await moving).toBe('found');
+  });
+
+  it('continues a repeat command that started before the session opened', async () => {
+    const probe = new Terminal();
+    await write(probe, 'abc');
+    const { _core } = probe as unknown as {
+      _core: { _inputHandler: { _parser: { precedingJoinState: number } } };
+    };
+    const state = _core._inputHandler._parser.precedingJoinState;
+    probe.dispose();
+    const { term, live } = await open(
+      () => ({ cols: 12, rows: 1, buffer: 'old' }),
+      '\r\n\r\n\r\nabc\x1b[2;4H\x1b[3',
+      100,
+      state,
+    );
+    await live('b!');
+    expect(text(term, 3)).toBe('abcccc!');
   });
 });
