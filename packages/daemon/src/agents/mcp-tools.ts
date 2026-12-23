@@ -232,6 +232,7 @@ export class McpTools {
       throw new RpcError('only waiting_for "done" takes left_out', 'invalid');
     const call = (this.endTurns.get(session.id) ?? 0) + 1;
     this.endTurns.set(session.id, call);
+    if (args.waiting_for !== 'answer') this.clearArtifactFollowUp(session.id);
     if (done) return this.markDone(session, args, call);
     if (session.done) {
       this.store.updateSession(session.id, { done: null });

@@ -2121,6 +2121,20 @@ describe('end_turn done', () => {
     );
   });
 
+  it('separates a merge decision from the review when an open PR blocks completion', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
+    const pr = openPr('open', 1);
+    const { id } = store.addArtifact('a', { kind: 'pr', title: 'PR', url: pr.url });
+    store.setPullRequest(id, 'PR', pr.status);
+    const url = 'https://example.com/preview';
+    store.addArtifact('a', { kind: 'other', title: 'Preview', url });
+    await tools.call(caller, 'show_artifacts', { artifacts: [url] });
+    await expect(tools.call(caller, 'end_turn', report)).rejects.toThrow('must merge');
+    await tools.call(caller, 'end_turn', { waiting_for: 'answer', question: 'Merge the PR?' });
+    expect(tools.canPairWithQuestion('a')).toBe(false);
+  });
+
   it('refuses done while a pull request of the session is open or a draft', async () => {
     const { store, tools } = setup();
     store.insertSession(sessionRecord({ id: 'a', cwd: folder() }));
