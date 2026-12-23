@@ -39,12 +39,16 @@ export interface Start {
 
 export interface Starts {
   list: Start[];
-  /** Sends the request and returns the key of the new start. */
+  /** Returns the start key. Picking a pending review again reuses its key and request. */
   begin: (start: StartRequest) => string;
   /** Sends the request again with the params of the retry that the failure offered. */
   retry: (key: string) => void;
   /** Drops a start, such as a failed one, or one whose session the sessions list now holds. */
   remove: (key: string) => void;
+}
+
+export function sameReview(a: Start['review'], b: Start['review'] | null) {
+  return !!a && !!b && a.slug === b.slug && a.number === b.number;
 }
 
 const KEY_PREFIX = 'start:';
@@ -138,10 +142,13 @@ export function useStarts(): Starts {
   const begin = useCallback(
     ({ cwd, name, agent, inMainCheckout, projectId, review }: StartRequest) => {
       if (review) {
-        const existing = [...current.current.values()].find(
-          (start) => start.review?.slug === review.slug && start.review.number === review.number,
+        const existing = [...current.current.values()].find((start) =>
+          sameReview(start.review, review),
         );
-        if (existing) return existing.key;
+        if (existing) {
+          if (existing.error === null) return existing.key;
+          write(existing.key, null);
+        }
       }
       count.current += 1;
       const key = `${KEY_PREFIX}${count.current}`;

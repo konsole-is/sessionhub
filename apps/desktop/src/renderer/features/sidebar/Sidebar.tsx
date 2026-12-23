@@ -10,7 +10,7 @@ import { StateDot } from '../../components/StateDot.tsx';
 import { isDone, statusText } from '../../components/sessionState.ts';
 import { InstallNotice } from '../install/InstallNotice.tsx';
 import { VersionNotice } from '../install/VersionNotice.tsx';
-import type { Start } from '../launcher/starts.ts';
+import { sameReview, type Start } from '../launcher/starts.ts';
 import { awaitsClear, type GroupedSessions, type ProjectGroup } from './grouping.ts';
 import { useProjectFolds } from './folds.ts';
 import { NewProjectDialog } from '../projects/ProjectDialogs.tsx';
@@ -368,6 +368,12 @@ export function Sidebar({
   });
   const sessionStarts = starts.filter((start) => !start.review);
   const reviewStarts = starts.filter((start) => start.review);
+  const reviews = grouped.reviews.filter(
+    (session) =>
+      !reviewStarts.some(
+        (start) => start.error === null && sameReview(start.review, session.review),
+      ),
+  );
   const shown = [
     ...sessionStarts.map((start) => start.key),
     ...[
@@ -384,7 +390,7 @@ export function Sidebar({
       ...(showEnded ? grouped.ended : []),
     ].map((session) => session.id),
     ...reviewStarts.map((start) => start.key),
-    ...grouped.reviews.map((session) => session.id),
+    ...reviews.map((session) => session.id),
   ];
   const tabStopId = [focusedId, selectedId].find((id) => id && shown.includes(id)) ?? shown[0];
   const startRow = (start: Start) => (
@@ -638,7 +644,7 @@ export function Sidebar({
             {reviewStarts.map((start) => (
               <li key={start.key}>{startRow(start)}</li>
             ))}
-            {grouped.reviews.map((session) => (
+            {reviews.map((session) => (
               <li key={session.id}>
                 <SessionLink {...row(session)} />
               </li>

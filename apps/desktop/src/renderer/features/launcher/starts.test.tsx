@@ -34,6 +34,25 @@ describe('useStarts', () => {
     expect(result.current.list).toHaveLength(1);
   });
 
+  it('starts again with the current checkout when a failed review is picked again', async () => {
+    const start = vi
+      .fn<() => Promise<ReturnType<typeof session>>>()
+      .mockRejectedValueOnce(new Error('Missing clone'))
+      .mockResolvedValueOnce(session());
+    const { request } = installBridge({ 'reviews.start': start });
+    const { result } = setup();
+    await act(async () => {
+      result.current.begin(review);
+    });
+    expect(result.current.list[0]?.error).toBe('Missing clone');
+    await act(async () => {
+      result.current.begin({ ...review, cwd: '/new/api' });
+    });
+    expect(request).toHaveBeenLastCalledWith('reviews.start', { repo: '/new/api', number: 9 });
+    expect(result.current.list).toHaveLength(1);
+    expect(result.current.list[0]?.sessionId).toBe('s1');
+  });
+
   it('refreshes an unknown session list without replacing it with just the review', async () => {
     installBridge({ 'reviews.start': () => session({ id: 'r1' }) });
     const { client, result } = setup();

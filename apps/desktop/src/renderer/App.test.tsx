@@ -4579,8 +4579,12 @@ describe('App: starting a session', () => {
   const review = { slug: 'acme/api', number: 9, title: 'Fix the cache', author: 'sam' };
   const reviewed = session({ id: 'r2', title: 'Review the cache fix', review });
 
-  const pickReview = async (start: () => Promise<Session>, animations = true) => {
-    const { request } = setup([session()], {
+  const pickReview = async (
+    start: () => Promise<Session>,
+    animations = true,
+    listed = [session()],
+  ) => {
+    const { request } = setup(listed, {
       'config.get': () => ({ ...defaultConfig(), sessionLoadingAnimations: animations }),
       'reviews.repositories': () => [],
       'reviews.requested': () => ({
@@ -4629,6 +4633,17 @@ describe('App: starting a session', () => {
     expect(reviews.getAllByText('#9 Fix the cache')).toHaveLength(1);
   });
 
+  it('shows only one row while opening an existing review', async () => {
+    const pending = Promise.withResolvers<Session>();
+    await pickReview(() => pending.promise, true, [session(), reviewed]);
+    const reviews = within(screen.getByRole('list', { name: 'Reviews' }));
+    expect(reviews.getAllByText('#9 Fix the cache')).toHaveLength(1);
+    expect(reviews.getByRole('button')).toHaveAttribute('aria-current', 'true');
+    await act(async () => pending.resolve(reviewed));
+    expect(await screen.findByText('Session ready')).toBeVisible();
+    expect(reviews.getAllByText('#9 Fix the cache')).toHaveLength(1);
+  });
+
   it('keeps the session selected while a review starts in the background', async () => {
     const pending = Promise.withResolvers<Session>();
     const { user } = await pickReview(() => pending.promise);
@@ -4646,7 +4661,7 @@ describe('App: starting a session', () => {
     const { user, request } = await pickReview(start, false);
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not fetch #9');
     await user.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(await screen.findByRole('tab', { name: 'Review' })).toBeVisible();
+    expect(await screen.findByRole('tab', { name: 'Review' }, { timeout: 700 })).toBeVisible();
     expect(callsOf(request, 'reviews.start')).toEqual([
       ['reviews.start', { repo: '/work/api', number: 9 }],
       ['reviews.start', { repo: '/work/api', number: 9 }],
