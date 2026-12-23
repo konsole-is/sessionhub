@@ -163,11 +163,16 @@ export class Inbox {
     if (updated.some((n, i) => n !== this.items[i])) this.save(updated);
   }
 
-  /** A discussion covers every reply in a review thread, or a single comment, review or conflict. */
-  markDiscussionRead({ key, ref, askedAt }: ParamsOf<'git.resolveDiscussion'>) {
+  /** Pass the notices from before the request so replies that arrived during it stay unread. */
+  markDiscussionRead(
+    { key, ref, askedAt }: ParamsOf<'git.resolveDiscussion'>,
+    before = this.items,
+  ) {
+    const unread = new Set(before.filter((notice) => !notice.read).map((notice) => notice.id));
     const updated = this.items.map((notice) => {
       const { source } = notice;
-      if (notice.read || source.kind !== 'git' || source.key !== key) return notice;
+      if (notice.read || !unread.has(notice.id) || source.kind !== 'git' || source.key !== key)
+        return notice;
       return supersede(
         notice,
         source,

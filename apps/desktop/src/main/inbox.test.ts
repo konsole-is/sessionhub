@@ -191,6 +191,25 @@ it('clears a saved unversioned notice offline without clearing a newer question'
   expect(inbox.list()[0]?.read).toBe(false);
 });
 
+it('keeps a new reply unread when it arrives during question resolution', async ({
+  onTestFinished,
+}) => {
+  const folder = mkdtempSync(join(tmpdir(), 'inbox-'));
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  const file = join(folder, 'notifications.json');
+  const inbox = new Inbox(file, vi.fn());
+  const question = inbox.receive({ ...alert, entry: { ...alert.entry, askedAt: 10 } });
+  const before = inbox.list();
+  const reply = { ...alert.entry, id: 'later' };
+  const newer = inbox.receive({ ...alert, entry: reply });
+  inbox.markDiscussionRead({ key: alert.key, ref: 'thread', askedAt: 10 }, before);
+  await inbox.syncGit(async () => [{ key: alert.key, waiting: [reply], offline: false }]);
+  expect(new Inbox(file, vi.fn()).list()).toMatchObject([
+    { id: newer, read: false },
+    { id: question, read: true },
+  ]);
+});
+
 it('matches a discussion without a thread by its entry id', ({ onTestFinished }) => {
   const folder = mkdtempSync(join(tmpdir(), 'inbox-'));
   onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
