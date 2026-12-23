@@ -20,6 +20,7 @@ const key = (number: number) => `github:acme/widgets#${number}`;
 class FakeTerminals extends EventEmitter {
   readonly alive = new Set<string>(['term-A']);
   readonly written: string[] = [];
+  readonly killAll = vi.fn(async () => this.alive.clear());
   isAlive(id: string): boolean {
     return this.alive.has(id);
   }
@@ -525,6 +526,30 @@ describe('CiSender', () => {
     await sender.run();
     await vi.waitFor(() => expect(typed().match(/All 2 checks passed/g)).toHaveLength(2), 3000);
   });
+
+  it.each([true, false])(
+    'settles a pending inbox send before shutdown when the inbox returns %s',
+    async (accepted) => {
+      const { sessions, sender, settle, store, terminals, typed } = await setup();
+      const ack = Promise.withResolvers<boolean>();
+      const send = vi.fn(() => ack.promise);
+      sessions.setInbox('A', { open: async () => ({ send, close: () => {} }) });
+      sessions.ownerTypes('term-A', 'draft');
+      await settle({ 5: ciRead(passing) });
+      await sender.run();
+      await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+      sender.stop();
+      sessions.beginStop();
+      const shutdown = sessions.shutdownTerminals();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(terminals.killAll).not.toHaveBeenCalled();
+      ack.resolve(accepted);
+      await shutdown;
+      expect(terminals.killAll).toHaveBeenCalledOnce();
+      expect(store.ciResult(key(5))?.status).toBe(accepted ? 'sent' : 'due');
+      expect(typed()).toBe('draft');
+    },
+  );
 
   it('records an inbox delivery once and leaves a rejected delivery due', async () => {
     const { sessions, sender, settle, typed, store } = await setup();

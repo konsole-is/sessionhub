@@ -381,9 +381,7 @@ export class CiSender {
         },
         onInboxRejected: release,
         canSubmit: () => !this.stopped,
-        onSubmitted: () => {
-          if (!this.stopped) this.markSent(session.id, this.stillDue(batch));
-        },
+        onSubmitted: () => this.markSent(session.id, this.stillDue(batch)),
       })
       .then((delivered) => {
         release();
