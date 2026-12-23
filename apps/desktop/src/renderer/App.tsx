@@ -210,7 +210,8 @@ export function App() {
       : null;
   // A failed review start returns to the previous tab. Only a ready review resets it.
   if (ready && selectedStart?.review && requestedTab !== null) setTab(null);
-  const tab = requestedTab ?? ((selected ?? pageSession)?.review ? 'overview' : 'terminal');
+  const defaultTab = (selected ?? pageSession)?.review ? 'overview' : 'terminal';
+  const tab = requestedTab ?? defaultTab;
   const finishing =
     ready && isLive(ready) && view === 'session' && (tab === 'terminal' || selectedStart?.review);
   const handedOver = starts.list.find(
@@ -327,6 +328,14 @@ export function App() {
     };
   }, [openNotice]);
   if (
+    pendingNotice &&
+    selectedStart?.review &&
+    readyId &&
+    pendingNotice.fromSession === selectedStart.key
+  ) {
+    // Opening Overview automatically is part of startup. A later manual move cancels the click.
+    setPendingNotice({ ...pendingNotice, fromSession: readyId, fromTab: defaultTab });
+  } else if (
     pendingNotice &&
     ((pendingNotice.fromSession !== selectedId && pendingNotice.fromSession !== selection) ||
       pendingNotice.fromView !== view ||

@@ -4586,7 +4586,7 @@ describe('App: starting a session', () => {
   });
 
   const setupReview = (start: () => Promise<Session>, animations = true, listed = [session()]) => {
-    const { request } = setup(listed, {
+    return setup(listed, {
       ...liveTerminals(),
       'config.get': () => ({ ...defaultConfig(), sessionLoadingAnimations: animations }),
       'reviews.repositories': () => [],
@@ -4609,20 +4609,19 @@ describe('App: starting a session', () => {
       'reviews.start': start,
       'reviews.get': ({ sessionId }) => reviewView({ sessionId }),
     });
-    return request;
   };
 
-  const chooseReview = async (request: ReturnType<typeof setupReview>) => {
+  const chooseReview = async (bridge: ReturnType<typeof setupReview>) => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Start a review' }));
     await user.click(screen.getByText('Requested from you'));
     await screen.findByRole('option', { name: /#9 Fix the cache/ });
     expect(screen.queryByText('Preparing the session')).not.toBeInTheDocument();
     await user.keyboard('{Enter}{Enter}');
-    expect(callsOf(request, 'reviews.start')).toEqual([
+    expect(callsOf(bridge.request, 'reviews.start')).toEqual([
       ['reviews.start', { repo: '/work/api', number: 9 }],
     ]);
-    return { user, request };
+    return { user, ...bridge };
   };
 
   const pickReview = (...args: Parameters<typeof setupReview>) =>
@@ -4636,12 +4635,12 @@ describe('App: starting a session', () => {
         outcome === 'reopening the same PR'
           ? reviewed
           : session({ review: { ...review, number: 7, title: 'Another change' } });
-      const request = setupReview(() => pending.promise, true, [current]);
+      const bridge = setupReview(() => pending.promise, true, [current]);
       const user = userEvent.setup();
       await user.click(await screen.findByRole('tab', { name: 'Review' }));
       await user.type(await screen.findByRole('textbox', { name: 'Review text' }), 'My draft');
       expect(screen.getByRole('textbox', { name: 'Review text' })).toHaveValue('My draft');
-      await chooseReview(request);
+      await chooseReview(bridge);
       await screen.findByText('Preparing the session');
       if (outcome === 'reopening the same PR') {
         await act(async () => pending.resolve(reviewed));
@@ -4668,12 +4667,12 @@ describe('App: starting a session', () => {
     'opens the terminal with %s during the finale of %s review from Overview',
     async (key, kind) => {
       const pending = Promise.withResolvers<Session>();
-      const request = setupReview(() => pending.promise, true, [
+      const bridge = setupReview(() => pending.promise, true, [
         kind === 'an existing' ? reviewed : session(),
       ]);
       const user = userEvent.setup();
       await user.click(await screen.findByRole('tab', { name: 'Overview' }));
-      await chooseReview(request);
+      await chooseReview(bridge);
       await act(async () => pending.resolve(reviewed));
       await screen.findByText('Session ready');
       await user.keyboard(key);
@@ -4683,18 +4682,18 @@ describe('App: starting a session', () => {
   );
 
   it('opens Overview again when picking the current review from Terminal', async () => {
-    const request = setupReview(async () => reviewed, false, [reviewed]);
+    const bridge = setupReview(async () => reviewed, false, [reviewed]);
     const user = userEvent.setup();
     await user.click(await screen.findByRole('tab', { name: 'Terminal' }));
     await agentTextarea();
-    await chooseReview(request);
+    await chooseReview(bridge);
     expect(await screen.findByRole('tab', { name: 'Overview', selected: true })).toBeVisible();
   });
 
   it('focuses Overview for the reopened review after a second launcher closes', async () => {
     const pending = Promise.withResolvers<Session>();
-    const request = setupReview(() => pending.promise, true, [reviewed]);
-    const { user } = await chooseReview(request);
+    const bridge = setupReview(() => pending.promise, true, [reviewed]);
+    const { user } = await chooseReview(bridge);
     fireEvent.keyDown(window, { key: ' ', code: 'Space', ctrlKey: true });
     const launcher = await screen.findByRole('dialog', { name: 'Open a repo' });
     await act(async () => pending.resolve(reviewed));
@@ -4708,9 +4707,9 @@ describe('App: starting a session', () => {
 
   it('restores terminal focus after closing a failed review start', async () => {
     const pending = Promise.withResolvers<Session>();
-    const request = setupReview(() => pending.promise);
+    const bridge = setupReview(() => pending.promise);
     const original = await agentTextarea();
-    const { user } = await chooseReview(request);
+    const { user } = await chooseReview(bridge);
     await act(async () => pending.reject(new Error('Could not fetch #9')));
     await user.click(
       within(await screen.findByRole('alert')).getByRole('button', { name: 'Close' }),
@@ -4720,10 +4719,10 @@ describe('App: starting a session', () => {
 
   it('keeps the previous session panel out of Back history for a ready review', async () => {
     const pending = Promise.withResolvers<Session>();
-    const request = setupReview(() => pending.promise);
+    const bridge = setupReview(() => pending.promise);
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Minimize session panel' }));
-    await chooseReview(request);
+    await chooseReview(bridge);
     await act(async () => pending.resolve(reviewed));
     await screen.findByText('Session ready');
     await user.click(screen.getByRole('button', { name: /Add retries/ }));
@@ -5001,6 +5000,27 @@ describe('App: starting a session', () => {
     await userEvent.setup().keyboard('{Control>}2{/Control}');
     const summary = await screen.findByRole('region', { name: 'Summary' }, { timeout: 2000 });
     await waitFor(() => expect(summary.closest('[data-main-scroller]')).toHaveFocus());
+  });
+
+  it('keeps a notification clicked before a review opens on Overview', async () => {
+    const start = Promise.withResolvers<Session>();
+    const { client, alerts } = await pickReview(() => start.promise, false);
+    const refresh = Promise.withResolvers<Session[]>();
+    const loading = client.fetchQuery({
+      queryKey: keys.sessions,
+      queryFn: () => refresh.promise,
+      staleTime: 0,
+    });
+    await waitFor(() => expect(client.isFetching({ queryKey: keys.sessions })).toBe(1));
+    act(() => alerts.open({ kind: 'session', sessionId: 's1' }, 'question'));
+    await act(async () => start.resolve(reviewed));
+    await screen.findByRole('tab', { name: 'Overview', selected: true });
+    await act(async () => {
+      refresh.resolve([session({ id: 's1' }), reviewed]);
+      await loading;
+    });
+    expect(await screen.findByRole('heading', { name: 'Add retries' })).toBeVisible();
+    expect(screen.getByRole('tab', { name: 'Overview', selected: true })).toBeVisible();
   });
 
   it('keeps a notification that waits for a refresh across the finale', async () => {
