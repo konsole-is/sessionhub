@@ -4688,6 +4688,32 @@ describe('App: starting a session', () => {
     await waitFor(() => expect(original).toHaveFocus(), { timeout: 2000 });
   });
 
+  it('restores terminal focus after closing a failed review start', async () => {
+    const pending = Promise.withResolvers<Session>();
+    const request = setupReview(() => pending.promise);
+    const original = await agentTextarea();
+    const { user } = await chooseReview(request);
+    await act(async () => pending.reject(new Error('Could not fetch #9')));
+    await user.click(
+      within(await screen.findByRole('alert')).getByRole('button', { name: 'Close' }),
+    );
+    expect(original).toHaveFocus();
+  });
+
+  it('keeps the previous session panel out of Back history for a ready review', async () => {
+    const pending = Promise.withResolvers<Session>();
+    const request = setupReview(() => pending.promise);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Minimize session panel' }));
+    await chooseReview(request);
+    await act(async () => pending.resolve(reviewed));
+    await screen.findByText('Session ready');
+    await user.click(screen.getByRole('button', { name: /Add retries/ }));
+    press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+    expect(await screen.findByRole('tab', { name: 'Review' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Minimize session panel' })).toBeVisible();
+  });
+
   it('animates a review after selection and opens it before the daemon sends a list update', async () => {
     const pending = Promise.withResolvers<Session>();
     await pickReview(() => pending.promise);

@@ -802,7 +802,7 @@ export function App() {
                 onRetry={() => starts.retry(selectedStart.key)}
                 onDismiss={() => {
                   starts.remove(selectedStart.key);
-                  if (pageSession) setSelectedId(pageSession.id);
+                  if (pageSession) finishStart(pageSession.id);
                 }}
               />
             ) : !selected ? (
@@ -927,7 +927,7 @@ export function App() {
     </FocusZonesProvider>
   );
   return (
-    <NavigationContext value={navigation}>
+    <NavigationContext value={view === 'session' && selectedStart ? null : navigation}>
       <SharedFileContext value={view === 'session' ? reader : null}>{content}</SharedFileContext>
     </NavigationContext>
   );
