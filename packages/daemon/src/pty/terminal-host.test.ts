@@ -247,12 +247,16 @@ describe('TerminalHost', () => {
     host.spawn(shell);
     host.write('shell', 'start\r');
     ptys.at(-1)!.output('\x1b[6n');
-    expect((await host.snapshot('shell')).replyFrom).toBe(0);
-    host.write('shell', '\x1b[1;1R', 'client');
+    const first = await host.snapshot('shell');
+    expect(first.replyFrom).toBe(0);
     ptys.at(-1)!.output('new\x1b[6n');
+    host.acknowledge('shell', { generation: first.generation!, end: 4 });
+    host.acknowledge('shell', { generation: first.generation!, end: 1 });
     expect((await host.snapshot('shell', new TerminalReplays())).replyFrom).toBe(4);
     ptys.at(-1)!.exit(0);
     host.spawn(shell);
+    ptys.at(-1)!.output('\x1b[6n');
+    host.acknowledge('shell', { generation: first.generation!, end: 4 });
     expect((await host.snapshot('shell')).replyFrom).toBe(0);
   });
 

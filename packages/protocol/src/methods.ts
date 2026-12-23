@@ -36,6 +36,12 @@ export interface ReplaySize {
   rows: number;
 }
 
+/** Output already parsed by xterm, in the same units as the end of a terminal snapshot. */
+export interface TerminalProgress {
+  generation: number;
+  end: number;
+}
+
 /** Where an agent takes messages without typed input, as its own environment names it. */
 export interface AgentInboxAddress {
   /** The path of a Unix socket or of a named pipe. */
@@ -191,6 +197,8 @@ export interface Methods {
       end?: number;
       /** Answer queries after this many UTF-16 code units across all pages of the snapshot. */
       replyFrom?: number;
+      /** Add this to a replay offset to get its position in the original PTY output. */
+      replayStart?: number;
       /** Increases when a new process takes over the same terminal id. */
       generation?: number;
       cols?: number;
@@ -205,7 +213,10 @@ export interface Methods {
     result: { buffer: string; replayId?: string };
   };
   'terminals.detach': { params: { terminalId: string }; result: null };
-  'terminals.write': { params: { terminalId: string; data: string }; result: null };
+  'terminals.write': {
+    params: { terminalId: string; data: string; parsed?: TerminalProgress };
+    result: null;
+  };
   'terminals.resize': { params: { terminalId: string; cols: number; rows: number }; result: null };
   'terminals.openExternal': { params: { sessionId: string }; result: null };
   /** Runs the editor command with the session folder as `{file}` and `{dir}`, and 1 as `{line}`. */

@@ -1,4 +1,4 @@
-import type { Notifications, TerminalHistory } from '@sessionhub/protocol';
+import type { Notifications, TerminalHistory, TerminalProgress } from '@sessionhub/protocol';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal, type ILink, type ILinkHandler } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
@@ -328,8 +328,9 @@ export function TerminalPane({
       },
     });
 
+    let parsed: TerminalProgress | undefined;
     const write = (data: string) =>
-      void request('terminals.write', { terminalId, data }).catch(() => {});
+      void request('terminals.write', { terminalId, data, parsed }).catch(() => {});
     const copy = () => {
       const text = term.getSelection();
       if (text) void bridge().clipboard.writeText(text);
@@ -413,10 +414,15 @@ export function TerminalPane({
         if (generation !== undefined) generation++;
         return;
       }
-      const { data, start } = event;
-      if (attachedEnd === undefined || start === undefined) return writeOutput(data);
-      if (start + data.length <= attachedEnd) return;
-      writeOutput(start < attachedEnd ? data.slice(attachedEnd - start) : data);
+      const { data, start, generation: source } = event;
+      if (start === undefined) return writeOutput(data);
+      const end = start + data.length;
+      if (attachedEnd !== undefined && end <= attachedEnd) return;
+      const output =
+        attachedEnd !== undefined && start < attachedEnd ? data.slice(attachedEnd - start) : data;
+      writeOutput(output, () => {
+        if (source !== undefined) parsed = { generation: source, end };
+      });
     };
     const receive = (event: Output) => {
       if (event.terminalId !== terminalId) return;
@@ -471,6 +477,7 @@ export function TerminalPane({
           sizes,
           replayId,
           replyFrom = 0,
+          replayStart,
         } = snapshot;
         currentReplay = replayId;
         if (disposed) return cancelReplay();
@@ -487,6 +494,11 @@ export function TerminalPane({
         } else if (element.clientWidth && element.clientHeight) fit.fit();
         let position = 0;
         let resize = 1;
+        const progress = (offset: number) => {
+          if (attachedGeneration !== undefined && replayStart !== undefined)
+            parsed = { generation: attachedGeneration, end: replayStart + offset };
+        };
+        progress(0);
         replaying = true;
         if (replyFrom > 0) resumeReplies = ignoreSavedQueries(term);
         const answerQueries = () => {
@@ -497,6 +509,7 @@ export function TerminalPane({
           if (disposed) return;
           // xterm parses writes in order, even when live output is already queued.
           writeOutput(last, () => {
+            progress(position);
             answerQueries();
             replaying = false;
             if (!disposed && focusReport && term.modes.sendFocusMode) write(focusReport);
@@ -515,6 +528,7 @@ export function TerminalPane({
             const offset = next - position;
             if (size && size.offset === next) resize++;
             term.write(data.slice(start, offset), () => {
+              progress(next);
               if (next === boundary) answerQueries();
               if (!disposed && size?.offset === next) term.resize(size.cols, size.rows);
             });
@@ -533,7 +547,11 @@ export function TerminalPane({
               });
           };
           resume = readNext;
-          term.write(data.slice(start), readNext);
+          const pageEnd = position;
+          term.write(data.slice(start), () => {
+            progress(pageEnd);
+            readNext();
+          });
           if (urgent()) readNext();
         };
         page(buffer, replayId);
@@ -561,7 +579,8 @@ export function TerminalPane({
         data.endsWith('\x1b\\')
       )
         return;
-      write(data);
+      // xterm emits replies just before its write callback records the parsed position.
+      queueMicrotask(() => write(data));
     });
     term.onResize(resizeShell);
     const observer = new ResizeObserver(fitPane);

@@ -195,7 +195,7 @@ function ShellRow({
           <TerminalPane
             ref={id === row.active ? activePane : undefined}
             terminalId={id}
-            autoFocus={!hidden && id === row.active}
+            autoFocus={id === row.active}
             {...settings}
           />
         </div>

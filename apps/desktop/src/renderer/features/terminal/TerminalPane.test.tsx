@@ -398,8 +398,42 @@ describe('TerminalPane', () => {
       const reply = attachWith(undefined, sent);
       const term = terminals.at(-1)!;
       vi.spyOn(term, 'write').mockImplementation((data, done) => term.xterm.write(data, done));
-      await reply({ buffer: 'start\x1b[6n', replyFrom: 0 });
+      await reply({ buffer: 'start\x1b[6n', replyFrom: 0, end: 9, replayStart: 0, generation: 1 });
       await vi.waitFor(() => expect(sent).toEqual(['\x1b[1;6R']));
+      expect(window.sessionhub!.request).toHaveBeenCalledWith('terminals.write', {
+        terminalId: 't1',
+        data: '\x1b[1;6R',
+        parsed: { generation: 1, end: 9 },
+      });
+      await emit('\x1b[6n', 9, 1);
+      await vi.waitFor(() => expect(sent).toHaveLength(2));
+      expect(window.sessionhub!.request).toHaveBeenCalledWith('terminals.write', {
+        terminalId: 't1',
+        data: '\x1b[1;6R',
+        parsed: { generation: 1, end: 13 },
+      });
+    });
+
+    it('reports only parsed output when typing while a live query waits behind replay', async () => {
+      const reply = attachWith(() => ({ buffer: 'more' }));
+      const term = terminals.at(-1)!;
+      await reply({ buffer: 'old', replayId: 'r', generation: 1, end: 27, replayStart: 20 });
+      await emit('\x1b[6n', 27, 1);
+      term.xterm.input('a');
+      await Promise.resolve();
+      expect(window.sessionhub!.request).toHaveBeenCalledWith('terminals.write', {
+        terminalId: 't1',
+        data: 'a',
+        parsed: { generation: 1, end: 20 },
+      });
+      await act(async () => term.drained?.());
+      term.xterm.input('b');
+      await Promise.resolve();
+      expect(window.sessionhub!.request).toHaveBeenCalledWith('terminals.write', {
+        terminalId: 't1',
+        data: 'b',
+        parsed: { generation: 1, end: 23 },
+      });
     });
 
     it('answers the query sent while detached across pages and a saved resize', async () => {

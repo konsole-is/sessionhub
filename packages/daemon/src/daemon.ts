@@ -808,8 +808,9 @@ export class Daemon {
         connection.attached.delete(terminalId),
         null
       ),
-      'terminals.write': ({ terminalId, data }) => (
+      'terminals.write': ({ terminalId, data, parsed }) => (
         this.sessions.ownerTypes(terminalId, data),
+        parsed && this.host.acknowledge(terminalId, parsed),
         null
       ),
       'terminals.resize': ({ terminalId, cols, rows }) => (

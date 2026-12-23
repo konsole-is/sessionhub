@@ -1488,6 +1488,22 @@ describe('TerminalView side column', () => {
     expect(visibleTextarea((await rows())[0]!)).toHaveFocus();
   });
 
+  it('focuses the new shell when a dialog closes with no control to return to', async () => {
+    const { openShells } = setupArtifacts();
+    await userEvent.click(await sideTab(/^Activity$/));
+    (document.activeElement as HTMLElement).blur();
+    const dialog = render(
+      <Dialog label="Open the file" onClose={vi.fn()}>
+        <input aria-label="File" />
+      </Dialog>,
+    );
+    await openShells([1]);
+    const shell = visibleTextarea((await rows())[0]!);
+    expect(screen.getByLabelText('File')).toHaveFocus();
+    dialog.unmount();
+    await waitFor(() => expect(shell).toHaveFocus());
+  });
+
   it('focuses the newly opened tab even when the last focused shell was in another row', async () => {
     const { openShells } = setupArtifacts([], [1, 2]);
     const [top, bottom] = await rows();
