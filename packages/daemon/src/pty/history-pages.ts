@@ -28,8 +28,10 @@ function rawBuffer(normal: xterm.IBuffer) {
   )._buffer;
 }
 
+export const SCREEN_SCROLLBACK = 4096;
 const PAGE_ROWS = 128;
 const RECENT_ROWS = 64;
+const RECENT_CELLS = 256 * PAGE_ROWS;
 
 /** One immutable chain per process. Reading a page never consumes another pane's cursor. */
 export class HistoryPages {
@@ -37,6 +39,7 @@ export class HistoryPages {
   private terminal?: xterm.Terminal;
   private recentOffsets = new WeakMap<object, number>();
   private recentRows = 0;
+  private nextArchive = 0;
   private position = 0;
   private length = 0;
   newest?: string;
@@ -45,6 +48,7 @@ export class HistoryPages {
     this.pages.clear();
     this.recentOffsets = new WeakMap();
     this.recentRows = 0;
+    this.nextArchive = 0;
     this.length = 0;
     this.newest = undefined;
     return false;
@@ -77,6 +81,7 @@ export class HistoryPages {
 
   private trim(normal: xterm.IBuffer, rows: number) {
     this.recentRows -= rows;
+    this.nextArchive = 0;
     // xterm has no public operation to remove just the archived rows.
     // Changing its scrollback option also resets the active scroll region.
     const raw = rawBuffer(normal);
@@ -126,16 +131,25 @@ export class HistoryPages {
         );
       }
       this.recentRows = normal.baseY;
-      // Wrapped rows can collapse to just a handful of lines when a narrow pane widens.
-      const recent = Math.max(
-        RECENT_ROWS,
-        PAGE_ROWS - term.rows,
-        Math.ceil((120 * RECENT_ROWS) / term.cols),
-      );
+      if (normal.baseY < this.nextArchive) return;
+      const recent = Math.max(RECENT_ROWS, PAGE_ROWS - term.rows);
       while (normal.baseY >= PAGE_ROWS + recent) {
         let rows = PAGE_ROWS;
         while (rows > PAGE_ROWS / 2 && normal.getLine(rows)?.isWrapped) rows--;
         if (normal.getLine(rows)?.isWrapped) rows = PAGE_ROWS;
+        // A wider pane can unwrap many rows into one. Keep a page of logical
+        // lines when possible, with a cell limit for very long lines.
+        const cap = Math.min(SCREEN_SCROLLBACK - 1, rows + Math.ceil(RECENT_CELLS / term.cols));
+        if (normal.baseY < cap) {
+          let missing = PAGE_ROWS;
+          for (let y = rows; y < normal.length && missing; y++) {
+            if (!lines.get(y).isWrapped) missing--;
+          }
+          if (missing) {
+            this.nextArchive = Math.min(cap, normal.baseY + missing);
+            return;
+          }
+        }
         const buffer = serialize(rows);
         const id = randomUUID();
         // A pooled Buffer can keep a 64 KiB slab alive for a few hundred bytes.
@@ -160,6 +174,7 @@ export class HistoryPages {
     term.onScroll(() => archive());
     term.onResize(() => {
       this.recentRows = 0;
+      this.nextArchive = 0;
       archive(true);
     });
   }

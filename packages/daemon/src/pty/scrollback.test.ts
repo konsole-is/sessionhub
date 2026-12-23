@@ -386,6 +386,20 @@ describe('Scrollback', () => {
     },
   );
 
+  it('fills a wide screen when the shell unwraps three rows into one', async () => {
+    const history = new Scrollback();
+    history.resize(60, 24);
+    history.append(('x'.repeat(180) + '\r\n').repeat(93) + 'prompt');
+    history.resize(180, 64);
+    const { buffer } = await history.latest();
+    const term = new xterm.Terminal({ cols: 180, rows: 64, allowProposedApi: true });
+    await new Promise<void>((done) => term.write(buffer, done));
+    const { normal } = term.buffer;
+    expect(normal.cursorY).toBe(63);
+    expect(normal.getLine(normal.baseY + 63)?.translateToString(true)).toBe('prompt');
+    term.dispose();
+  });
+
   it('compresses older output losslessly and keeps the original cuts on eviction', async () => {
     const scrollback = new Scrollback(210_000);
     const first = '\x1b[?1049h' + '𐐷'.repeat(20_000);

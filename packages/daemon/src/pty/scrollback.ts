@@ -6,7 +6,7 @@ import { SerializeAddon } from '@xterm/addon-serialize';
 import xterm from '@xterm/headless';
 import type { IPty } from 'node-pty';
 import { activeLink, boundLinkMarkers, linkCell } from './screen-links.ts';
-import { HistoryPages } from './history-pages.ts';
+import { HistoryPages, SCREEN_SCROLLBACK } from './history-pages.ts';
 import { ScreenReplies } from './screen-replies.ts';
 
 // The add-on reads its Unicode table at byte zero, even when Node put the
@@ -49,7 +49,6 @@ function* replayPages(prefix: string, blocks: (string | Buffer)[], cut: number) 
 
 type Output = Pick<IPty, 'cols' | 'rows' | 'pause' | 'resume'>;
 const MAX_PENDING_CHARS = 1_000_000;
-const SCREEN_SCROLLBACK = 4096;
 
 /**
  * Keeps the newest output of a terminal up to a size limit, so that a client
