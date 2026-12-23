@@ -72,17 +72,37 @@ export class FakeCodeHost implements CodeHost {
     throw new Error('not in this test');
   }
   async reply(threadId: string, body: string): Promise<string> {
-    this.writes.push(`reply ${threadId}: ${body}`);
+    return this.post('C_posted', `reply ${threadId}: ${body}`);
+  }
+  private readonly posts: Array<{ id: string; write: string }> = [];
+  /** The first post of each kind has the id `kind`, and each later one an id of its own. */
+  private post(kind: string, write: string): string {
+    this.writes.push(write);
+    const id = this.posts.some((each) => each.id === kind) ? `${kind}_${this.posts.length}` : kind;
+    this.posts.push({ id, write });
     if (this.loseAnswer) throw new Error('timeout');
-    return 'C_posted';
+    return id;
+  }
+  private findPost(write: string, held: Set<string>): string | null {
+    return this.posts.findLast((each) => each.write === write && !held.has(each.id))?.id ?? null;
   }
   /** True while the host takes each comment, but its answer does not arrive. */
   loseAnswer = false;
-  async findOwnReply(threadId: string, body: string): Promise<string | null> {
-    return this.writes.includes(`reply ${threadId}: ${body}`) ? 'C_posted' : null;
+  async findOwnReply(
+    threadId: string,
+    body: string,
+    _since: number,
+    held: Set<string>,
+  ): Promise<string | null> {
+    return this.findPost(`reply ${threadId}: ${body}`, held);
   }
-  async findOwnComment(ref: ItemRef, body: string): Promise<string | null> {
-    return this.writes.includes(`comment ${itemKey(ref)}: ${body}`) ? 'IC_posted' : null;
+  async findOwnComment(
+    ref: ItemRef,
+    body: string,
+    _since: number,
+    held: Set<string>,
+  ): Promise<string | null> {
+    return this.findPost(`comment ${itemKey(ref)}: ${body}`, held);
   }
   pendingReview = false;
   async hasPendingReview(): Promise<boolean> {
@@ -97,9 +117,7 @@ export class FakeCodeHost implements CodeHost {
   /** The writes that the daemon sent, in order. */
   readonly writes: string[] = [];
   async addComment(ref: ItemRef, body: string): Promise<string> {
-    this.writes.push(`comment ${itemKey(ref)}: ${body}`);
-    if (this.loseAnswer) throw new Error('timeout');
-    return 'IC_posted';
+    return this.post('IC_posted', `comment ${itemKey(ref)}: ${body}`);
   }
   /** The log of each check, by log id. A missing id rejects as a failed download. */
   readonly logs = new Map<string, string>();

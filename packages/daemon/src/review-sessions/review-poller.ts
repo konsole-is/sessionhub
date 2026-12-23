@@ -20,6 +20,12 @@ import {
 
 const MINUTE = 60_000;
 
+/** The number of a read, and how many writes of the review had ended when it began. */
+interface ReadStart {
+  read: number;
+  writes: number;
+}
+
 export interface ReviewPollerDeps {
   store: Store;
   sessions: SessionService;
@@ -57,6 +63,9 @@ export class ReviewPoller {
   private readonly limitedUntil = new Map<string, number>();
   /** The review sessions whose pull request a read of this daemon run found merged. */
   private readonly readMerged = new Set<string>();
+  private readsStarted = 0;
+  /** The number of the newest read that each review took, by session id. */
+  private readonly takenRead = new Map<string, number>();
   /** The review sessions that a new-head message is on its way to. */
   private readonly telling = new Set<string>();
 
@@ -146,8 +155,12 @@ export class ReviewPoller {
     for (const [hostId, entries] of byHost) {
       const host = this.hosts.get(hostId);
       if (!host || (this.limitedUntil.get(hostId) ?? 0) > Date.now()) continue;
-      const writes = new Map(
-        entries.map(({ review }) => [review.sessionId, this.reviews.writes(review.sessionId)]),
+      const number = ++this.readsStarted;
+      const starts = new Map(
+        entries.map(({ review: { sessionId } }) => [
+          sessionId,
+          { read: number, writes: this.reviews.writes(sessionId) },
+        ]),
       );
       let reads;
       try {
@@ -162,10 +175,8 @@ export class ReviewPoller {
         try {
           if (read instanceof RateLimitError) this.limitedUntil.set(hostId, read.until);
           if (read instanceof Error) throw read;
-          if (read && read !== 'missing' && read.kind === 'pr') {
-            await this.follow(review, read, writes.get(review.sessionId) ?? 0, host.viewer());
-            if (read.detail.state === 'merged') this.readMerged.add(review.sessionId);
-          }
+          if (read && read !== 'missing' && read.kind === 'pr')
+            await this.follow(review, read, starts.get(review.sessionId)!, host.viewer());
           await this.reviews.moveToHead(review.sessionId);
         } catch (error) {
           this.log(`review poll of ${review.url} failed: ${(error as Error).message}`);
@@ -180,13 +191,13 @@ export class ReviewPoller {
   }
 
   /**
-   * Brings the review `review` up to date with the read `read` of its pull request, taken when
-   * `writes` writes of the review had ended. `viewer` is the login of the owner.
+   * Brings the review `review` up to date with the read `read` of its pull request, which began
+   * at `start`, unless the review took a later read. `viewer` is the login of the owner.
    */
   private async follow(
     review: ReviewRecord,
     read: PullRequestSnapshot,
-    writes: number,
+    start: ReadStart,
     viewer: string | null,
   ): Promise<void> {
     const { detail } = read;
@@ -206,12 +217,15 @@ export class ReviewPoller {
     const open = detail.state === 'open' || detail.state === 'draft';
     await this.reviews.inTurn(review.sessionId, async () => {
       const current = this.store.review(review.sessionId);
-      if (!current) return;
+      if (!current || this.superseded(review.sessionId, start)) return;
+      this.takenRead.set(review.sessionId, start.read);
       const patch: Partial<ReviewRecord> = {};
       if (read.title !== current.title) patch.title = read.title;
       if (detail.state !== current.state) patch.state = detail.state;
       // A write after the read stored something that the read does not have.
-      const readIsNewer = this.reviews.writes(review.sessionId) === writes;
+      const readIsNewer = this.reviews.writes(review.sessionId) === start.writes;
+      if (readIsNewer && detail.state === 'merged') this.readMerged.add(review.sessionId);
+      else this.readMerged.delete(review.sessionId);
       const hostData: ReviewHostData = {
         viewer: viewer ?? current.hostData.viewer,
         comments: detail.comments,
@@ -249,9 +263,13 @@ export class ReviewPoller {
     });
     const baseTip = commit(detail.baseRefOid);
     if (open && head && head !== review.head)
-      await this.repin(review, head, baseTip, detail.baseRefName, detail.threads, writes);
+      await this.repin(review, head, baseTip, detail.baseRefName, detail.threads, start);
     else if (open && head === review.head && baseTip)
-      await this.retarget(review, baseTip, detail.baseRefName);
+      await this.retarget(review, baseTip, detail.baseRefName, start);
+  }
+
+  private superseded(sessionId: string, start: ReadStart): boolean {
+    return (this.takenRead.get(sessionId) ?? 0) > start.read;
   }
 
   /**
@@ -259,7 +277,12 @@ export class ReviewPoller {
    * `baseRefName`, when the base branch or that merge base changed. The drafts and proposals
    * whose lines left the diff turn outdated.
    */
-  private async retarget(review: ReviewRecord, baseTip: string, baseRefName: string) {
+  private async retarget(
+    review: ReviewRecord,
+    baseTip: string,
+    baseRefName: string,
+    start: ReadStart,
+  ) {
     const { sessionId, mainCheckout, head } = review;
     if (!(await fetchCommits(mainCheckout, [baseTip], this.fetchTimeoutMs))) {
       this.log(`could not fetch the base ${baseTip} of ${review.url}; the next poll tries again`);
@@ -278,8 +301,9 @@ export class ReviewPoller {
     );
     const moved = await this.reviews.inTurn(sessionId, async () => {
       const current = this.store.review(sessionId);
-      // Another poll moved the pins first.
+      // Another read moved the pins first, or knows more.
       if (!current || current.head !== head || current.base !== review.base) return false;
+      if (this.superseded(sessionId, start)) return false;
       // An archived session pins nothing.
       if (!(await this.reviews.pinNow(current, reviewRefs(sessionId).base, base))) return false;
       this.store.updateReview(sessionId, { base, baseRefName });
@@ -298,7 +322,7 @@ export class ReviewPoller {
   /**
    * Pins `head` as the new head of the review `review`, with its merge base with `baseTip`, or
    * with the pinned merge base when the host gave no base tip, and stores `hostThreads`, the
-   * host threads at that head, read when `writes` writes of the review had ended.
+   * host threads at that head, from the read that began at `start`.
    */
   private async repin(
     review: ReviewRecord,
@@ -306,7 +330,7 @@ export class ReviewPoller {
     baseTip: string | null,
     baseRefName: string,
     hostThreads: HostReviewThread[],
-    writes: number,
+    start: ReadStart,
   ): Promise<void> {
     const { sessionId, mainCheckout } = review;
     const wanted = baseTip ? [head, baseTip] : [head];
@@ -322,8 +346,9 @@ export class ReviewPoller {
     const changed = await pinnedDiffChanges(mainCheckout, review, { base, head });
     const moved = await this.reviews.inTurn(sessionId, async () => {
       const current = this.store.review(sessionId);
-      // Another poll moved the pins first.
+      // Another read moved the pins first, or knows more.
       if (!current || current.head !== review.head) return false;
+      if (this.superseded(sessionId, start)) return false;
       const refs = reviewRefs(sessionId);
       // An archived session pins nothing.
       if (!(await this.reviews.pinNow(current, `${refs.seen}${current.head}`, current.head)))
@@ -334,7 +359,7 @@ export class ReviewPoller {
         head,
         base,
         hostThreads:
-          this.reviews.writes(sessionId) === writes
+          this.reviews.writes(sessionId) === start.writes
             ? hostThreads
             : withStoredReplies(hostThreads, current),
         ...(baseTip ? { baseRefName } : {}),

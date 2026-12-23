@@ -77,6 +77,8 @@ export function stateOf(node: StateNode): PullRequestState {
 
 const reviewFields = `id url state body submittedAt createdAt commit { oid } viewerDidAuthor ${userFields}`;
 const page = 'pageInfo { hasNextPage endCursor }';
+const pageBefore = 'pageInfo { hasPreviousPage startCursor }';
+const submittedStates = '[APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]';
 const threadFields = `id isResolved isOutdated path line startLine originalLine originalStartLine diffSide
   comments(first: 50) { ${page} nodes { ${commentFields} state } }
   reviewOf: comments(first: 1) { nodes { pullRequestReview { id } } }`;
@@ -96,14 +98,14 @@ const fields = `
     oid messageHeadline committedDate author { name user { login } }
   } } }
   ${conversationFields}
-  reviews(last: 100) { nodes { ${reviewFields} } }
+  reviews(last: 100) { nodes { ${reviewFields} } ${pageBefore} }
   closingIssuesReferences(first: 25) { nodes { ${linkFields} } }
   reviewThreads(first: 100) { ${page} nodes { ${threadFields} } }
 `;
 
 // The last 100 reviews of a busy pull request can leave out those of the owner.
 const ownReviewFields = `
-  ownReviews: reviews(last: 100, author: $viewer, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) { nodes { ${reviewFields} } }
+  ownReviews: reviews(last: 100, author: $viewer, states: ${submittedStates}) { nodes { ${reviewFields} } ${pageBefore} }
   ownPending: reviews(first: 1, author: $viewer, states: [PENDING]) { totalCount }
 `;
 
@@ -167,6 +169,11 @@ interface PageInfo {
   endCursor: string | null;
 }
 
+interface PageInfoBefore {
+  hasPreviousPage: boolean;
+  startCursor: string | null;
+}
+
 export interface ThreadNode {
   id: string;
   isResolved: boolean;
@@ -219,10 +226,10 @@ export interface PullRequestNode {
     }>;
   };
   comments?: ConversationNode;
-  reviews?: { nodes: ReviewNode[] };
+  reviews?: { pageInfo?: PageInfoBefore; nodes: ReviewNode[] };
   closingIssuesReferences?: { nodes: LinkNode[] };
-  /** The newest submitted reviews of the owner, when the query asked for them. */
-  ownReviews?: { nodes: ReviewNode[] };
+  /** The submitted reviews of the owner, when the query asked for them. */
+  ownReviews?: { pageInfo?: PageInfoBefore; nodes: ReviewNode[] };
   /** The pending reviews of the owner, when the query asked for them. */
   ownPending?: { totalCount: number };
   state: 'OPEN' | 'CLOSED' | 'MERGED';
@@ -261,12 +268,28 @@ export type QueryResult = { viewer?: { login: string } | null } & Record<
 
 /**
  * Adds the review threads and comments past the first page of `node`, so a pull request
- * with many threads or a long thread loses none.
+ * with many of them loses none, and each submitted review of the owner, whose login is `viewer`.
  */
 export async function fetchRemainingPages(
   node: PullRequestNode,
   graphql: GraphqlRunner,
+  viewer: string | null,
 ): Promise<void> {
+  // The first query of a daemon does not know the login, so it has no `ownReviews`.
+  let reviews = node.ownReviews
+    ? node.ownReviews.pageInfo
+    : node.reviews?.pageInfo && { ...node.reviews.pageInfo, startCursor: null };
+  while (viewer && node.id && reviews?.hasPreviousPage) {
+    const data = (await graphql(
+      `query($id: ID!, $viewer: String!, $before: String) { node(id: $id) { ... on PullRequest {
+        ownReviews: reviews(last: 100, before: $before, author: $viewer, states: ${submittedStates}) { nodes { ${reviewFields} } ${pageBefore} } } } }`,
+      { id: node.id, viewer, ...(reviews.startCursor ? { before: reviews.startCursor } : {}) },
+    )) as { node: { ownReviews: NonNullable<PullRequestNode['ownReviews']> } | null };
+    if (!data.node) break;
+    const { nodes, pageInfo } = data.node.ownReviews;
+    node.ownReviews = { nodes: [...nodes, ...(node.ownReviews?.nodes ?? [])] };
+    reviews = pageInfo?.startCursor ? pageInfo : undefined;
+  }
   let threads = node.reviewThreads.pageInfo;
   while (node.id && threads?.hasNextPage && threads.endCursor) {
     const data = (await graphql(

@@ -413,7 +413,8 @@ const migrations: string[] = [
   CREATE TABLE thread_ids (last INTEGER NOT NULL);
   INSERT INTO thread_ids SELECT coalesce(max(id), 0) FROM threads;`,
   // host_data is the JSON of a ReviewHostData.
-  `ALTER TABLE reviews ADD COLUMN host_data TEXT;`,
+  `ALTER TABLE reviews ADD COLUMN host_data TEXT;
+  ALTER TABLE review_comments ADD COLUMN host_review_id TEXT;`,
 ];
 
 export type Database = DatabaseSync;

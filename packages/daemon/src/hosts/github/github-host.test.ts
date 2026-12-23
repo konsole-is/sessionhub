@@ -9,6 +9,7 @@ import {
   RateLimitError,
   MAY_HAVE_PUBLISHED_TEXT,
   PENDING_LEFT_TEXT,
+  type PullRequestSnapshot,
   type ItemRef,
   type SubmitReviewInput,
 } from '../code-host.ts';
@@ -71,6 +72,43 @@ describe('GithubHost.fetchItems', () => {
     expect(calls[1]!.variables).toEqual({ viewer: 'mona' });
     expect(calls[1]!.query).toContain('query($viewer: String!)');
     expect(calls[1]!.query).not.toContain('mona');
+  });
+
+  it('reads each review of the owner, also when many replies push it off the page', async () => {
+    const own = (id: string, body: string) => ({
+      id,
+      state: 'COMMENTED',
+      body,
+      submittedAt: '2026-12-13T10:00:00Z',
+      createdAt: '2026-12-13T10:00:00Z',
+      author: { login: 'mona', __typename: 'User' as const },
+      viewerDidAuthor: true,
+    });
+    const before: Array<string | undefined> = [];
+    const more = { hasPreviousPage: true, startCursor: 'page2' };
+    const host = new GithubHost(async (query, variables) => {
+      if (query.includes('$before')) {
+        before.push(variables?.before);
+        const ownReviews = variables?.before
+          ? { pageInfo: { hasPreviousPage: false, startCursor: 'page1' }, nodes: [own('R_1', 'A')] }
+          : { pageInfo: more, nodes: [own('R_2', 'B')] };
+        return { node: { ownReviews } };
+      }
+      const reviews = { pageInfo: more, nodes: [] };
+      const ownReviews = variables ? { pageInfo: more, nodes: [own('R_2', 'B')] } : undefined;
+      return {
+        viewer: { login: 'mona' },
+        pr0: { pullRequest: { ...prNode(), id: 'PR_5', reviews, ownReviews } },
+      };
+    });
+    // The first read does not know the login of the owner.
+    for (const pages of [[undefined, 'page2'], ['page2']]) {
+      before.length = 0;
+      const read = (await host.fetchItems([ref(5, 'pr')])).get('github:acme/widgets#5');
+      const sent = (read as PullRequestSnapshot).detail.viewerReviews;
+      expect(sent?.map(({ id }) => id)).toEqual(['R_1', 'R_2']);
+      expect(before).toEqual(pages);
+    }
   });
 
   it('passes no login with a batch of issues alone, also after a read gave it', async () => {

@@ -230,6 +230,25 @@ describe('a review that went out', manyGitCommands, () => {
     expect((await discuss({ kind: 'hostThread', id: 'T_1' })).id).toBe(discussion.id);
   });
 
+  it('waits for the thread of its own review when an earlier one has the same words', async () => {
+    const { id } = (await draft())!;
+    await discuss({ kind: 'comment', id });
+    const reviews = (...ids: string[]) => ({
+      reviews: { nodes: ids.map((each) => review(each, 'owner', 'COMMENTED', '', env.repo.head)) },
+    });
+    const earlier = thread('T_0', 'PRR_0');
+    answer({ ...reviews('PRR_0'), reviewThreads: { nodes: [earlier] } });
+    await submit();
+    await poll();
+    expect((await view()).threads).toMatchObject([{ about: { kind: 'comment', id } }]);
+    answer({
+      ...reviews('PRR_0', 'PRR_1'),
+      reviewThreads: { nodes: [earlier, thread('T_1', 'PRR_1')] },
+    });
+    await poll();
+    expect((await view()).threads).toMatchObject([{ about: { kind: 'hostThread', id: 'T_1' } }]);
+  });
+
   it('discusses a thread and a comment with the agent, and posts nothing', async () => {
     answer({
       comments: { totalCount: 1, nodes: [comment('IC_1', 'mona', 'I will split it.')] },
@@ -337,6 +356,34 @@ describe('a review that went out', manyGitCommands, () => {
     expect(env.host.writes).toHaveLength(2);
   });
 
+  it.each<ParamsOf<'reviews.reply'>['target']>([
+    { kind: 'thread', threadId: 'T_1' },
+    { kind: 'pullRequest' },
+  ])('finds a lost reply of kind $kind that a read brought before the retry', async (target) => {
+    answer({ reviewThreads: { nodes: [thread('T_1', 'R_1')] } });
+    await poll();
+    env.host.loseAnswer = true;
+    await expect(reply(target)).rejects.toThrow('timeout');
+    answer({
+      comments: { totalCount: 1, nodes: [comment('IC_posted', 'owner', 'Fixed?')] },
+      reviewThreads: {
+        nodes: [
+          thread('T_1', 'R_1', {
+            comments: {
+              nodes: [comment('T_1_1', 'owner', 'Lower.'), comment('C_posted', 'owner', 'Fixed?')],
+            },
+          }),
+        ],
+      },
+    });
+    await poll();
+    await reply(target);
+    expect(env.host.writes).toHaveLength(1);
+    const { hostThreads, host } = await view();
+    const shown = target.kind === 'thread' ? hostThreads[0]!.comments : host!.comments;
+    expect(shown.filter(({ body }) => body === 'Fixed?')).toHaveLength(1);
+  });
+
   it('tells the agent when the lines of a thread are on the old side', async () => {
     answer({ reviewThreads: { nodes: [thread('T_1', 'R_1', { diffSide: 'LEFT' })] } });
     await poll();
@@ -371,6 +418,45 @@ describe('a review that went out', manyGitCommands, () => {
       'Keep it lower case.',
       'Fixed?',
     ]);
+  });
+
+  it('keeps the merged state when a read that began earlier ends later', async () => {
+    const fetch = env.host.fetchItems.bind(env.host);
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    env.host.fetchItems = async (refs) => {
+      const read = await fetch(refs);
+      await gate;
+      return read;
+    };
+    answer({});
+    const early = poll();
+    env.host.fetchItems = fetch;
+    answer({
+      state: 'MERGED',
+      comments: { totalCount: 1, nodes: [comment('IC_1', 'mona', 'Thanks.')] },
+    });
+    await env.daemon.reviewPoller.read(session.id);
+    open();
+    await early;
+    const { pullRequest, host } = await view();
+    expect(pullRequest.state).toBe('merged');
+    expect(host!.comments).toHaveLength(1);
+  });
+
+  it('reads a merged pull request again when a reply went out during the read', async () => {
+    const thanks = comment('IC_1', 'mona', 'Thanks.');
+    answer({ state: 'MERGED', comments: { totalCount: 1, nodes: [thanks] } });
+    const fetch = env.host.fetchItems.bind(env.host);
+    env.host.fetchItems = async (refs) => {
+      const read = await fetch(refs);
+      await reply({ kind: 'pullRequest' });
+      return read;
+    };
+    await poll();
+    env.host.fetchItems = fetch;
+    await poll();
+    expect((await view()).host!.comments.map(({ id }) => id)).toEqual(['IC_1']);
   });
 
   it('takes the answers that came with the last push of a merged pull request', async () => {

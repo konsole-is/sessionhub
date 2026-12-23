@@ -115,8 +115,8 @@ export class ReviewSessionService {
   private readonly starting = new Map<string, Promise<Session>>();
   /** When a fetch of a commit of a review last failed, by "session id commit". */
   private readonly missing = new Map<string, number>();
-  /** When the first post of each public reply started whose answer from the host is unknown. */
-  private readonly unsure = new Map<string, number>();
+  /** The first post of each public reply whose answer from the host is unknown. */
+  private readonly unsure = new Map<string, FirstPost>();
   private readonly finishedWrites = new Map<string, number>();
   /** How many suggestions the apps last heard of, by session id. */
   private readonly shownWaiting = new Map<string, number>();
@@ -768,22 +768,23 @@ export class ReviewSessionService {
 
   /**
    * Posts with `post`. The host can take a comment and lose its answer, so after a failure for
-   * the same `key`, `find` first looks for the comment since the time that it gets.
+   * the same `key`, `find` first looks for it. `held` has the ids of the comments known now.
    */
   private async postOnce(
     key: string,
-    find: (since: number) => Promise<string | null>,
+    held: Set<string>,
+    find: (first: FirstPost) => Promise<string | null>,
     post: () => Promise<string>,
   ): Promise<string> {
-    const since = this.unsure.get(key);
-    const earlier = since === undefined ? null : await find(since);
-    const started = Date.now();
+    const first = this.unsure.get(key);
+    const earlier = first ? await find(first) : null;
+    const started = { since: Date.now(), held };
     try {
       const id = earlier ?? (await post());
       this.unsure.delete(key);
       return id;
     } catch (error) {
-      this.unsure.set(key, since ?? started);
+      this.unsure.set(key, first ?? started);
       throw error;
     }
   }
@@ -809,8 +810,14 @@ export class ReviewSessionService {
         createdAt: Date.now(),
         editedAt: null,
       });
-      const once = (find: (since: number) => Promise<string | null>, post: () => Promise<string>) =>
-        this.postOnce(JSON.stringify([sessionId, target, text]), find, post);
+      const once = (
+        comments: HostComment[],
+        find: (first: FirstPost) => Promise<string | null>,
+        post: () => Promise<string>,
+      ) => {
+        const held = new Set(comments.map(({ id }) => id));
+        return this.postOnce(JSON.stringify([sessionId, target, text]), held, find, post);
+      };
       try {
         if (target.kind === 'thread') {
           const thread = hostThreads.find((each) => each.id === target.threadId);
@@ -819,15 +826,15 @@ export class ReviewSessionService {
           // GitHub adds a thread reply to the pending review of the owner, where nobody else sees it.
           if (review.pendingReview || (await host.hasPendingReview({ ...ref, kind: 'pr' })))
             throw new RpcError(PENDING_REVIEW_TEXT, 'pending_review');
-          const held = new Set(thread.comments.map(({ id }) => id));
           const id = await once(
-            (since) => host.findOwnReply(thread.id, text, since, held),
+            thread.comments,
+            ({ since, held }) => host.findOwnReply(thread.id, text, since, held),
             () => host.reply(thread.id, text),
           );
           const comment = posted(id, text);
           this.store.updateReview(sessionId, {
             hostThreads: hostThreads.map((each) =>
-              each === thread ? { ...each, comments: [...each.comments, comment] } : each,
+              each === thread ? { ...each, comments: withComment(each.comments, comment) } : each,
             ),
           });
         } else {
@@ -841,14 +848,14 @@ export class ReviewSessionService {
             throw new RpcError('the review does not have this comment', 'invalid');
           const sent = answered ? quoteStart(answered.author.login, answered.body, text) : text;
           const item = { ...ref, kind: 'pr' } as const;
-          const held = new Set(hostData.comments.map(({ id }) => id));
           const id = await once(
-            (since) => host.findOwnComment(item, sent, since, held),
+            hostData.comments,
+            ({ since, held }) => host.findOwnComment(item, sent, since, held),
             () => host.addComment(item, sent),
           );
           const comment = posted(id, sent);
           this.store.updateReview(sessionId, {
-            hostData: { ...hostData, comments: [...hostData.comments, comment] },
+            hostData: { ...hostData, comments: withComment(hostData.comments, comment) },
           });
         }
       } finally {
@@ -865,22 +872,19 @@ export class ReviewSessionService {
    */
   tieDiscussionsNow(sessionId: string): boolean {
     const review = this.reviewOf(sessionId);
-    const own = new Set(review.hostData.sentReviews.map((sent) => sent.id));
     const plain = (text: string) => text.replace(/\r\n?/g, '\n').trim();
     const taken = new Set<string>();
     let tied = false;
     for (const { id, about } of this.store.threadsOf(sessionId)) {
       if (about?.kind !== 'comment') continue;
       const comment = this.store.reviewComment(about.id);
-      if (comment?.state !== 'submitted') continue;
-      // The newest one, because an earlier review can have the same words on the same line.
-      const thread = review.hostThreads.findLast(
+      if (comment?.state !== 'submitted' || comment.hostReviewId === null) continue;
+      const thread = review.hostThreads.find(
         (each) =>
           !taken.has(each.id) &&
           each.path === comment.path &&
           (each.originalLine ?? each.line) === comment.toLine &&
-          !!each.reviewId &&
-          own.has(each.reviewId) &&
+          each.reviewId === comment.hostReviewId &&
           plain(each.comments[0]?.body ?? '') === plain(comment.body),
       );
       if (!thread) continue;
@@ -1147,7 +1151,8 @@ export class ReviewSessionService {
       ),
     });
     // The turn kept every comment as it was read, so these are the bodies that went out.
-    for (const draft of drafts) this.store.updateReviewComment(draft.id, { state: 'submitted' });
+    for (const draft of drafts)
+      this.store.updateReviewComment(draft.id, { state: 'submitted', hostReviewId: reviewId });
     for (const comment of this.store.reviewComments(sessionId))
       if (comment.rejectedFrom !== null)
         this.store.updateReviewComment(comment.id, { rejectedFrom: null });
@@ -1404,11 +1409,23 @@ function movedThread(
   return mapPlace(files, { path: thread.path, fromLine: thread.fromLine, toLine: thread.toLine });
 }
 
+/** A post on the host that can have arrived: its start, and the comments known at that time. */
+interface FirstPost {
+  since: number;
+  held: Set<string>;
+}
+
+/** `comments` with `comment` at the end, unless a read of the host brought it already. */
+function withComment(comments: HostComment[], comment: HostComment): HostComment[] {
+  return comments.some(({ id }) => id === comment.id) ? comments : [...comments, comment];
+}
+
 function publicComment(record: ReviewCommentRecord): ReviewComment {
   const {
     sessionId: _sessionId,
     writtenAt: _writtenAt,
     rejectedFrom: _rejectedFrom,
+    hostReviewId: _hostReviewId,
     ...comment
   } = record;
   return comment;

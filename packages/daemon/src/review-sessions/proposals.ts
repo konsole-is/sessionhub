@@ -27,7 +27,7 @@ export interface Proposals {
 /** A proposal as `proposeComments` hands it to be stored. */
 export type ProposalRow = Omit<
   ReviewCommentRecord,
-  'id' | 'createdAt' | 'updatedAt' | 'rejectedFrom'
+  'id' | 'createdAt' | 'updatedAt' | 'rejectedFrom' | 'hostReviewId'
 >;
 
 /**

@@ -199,6 +199,8 @@ export interface ReviewCommentRecord extends ReviewComment {
   writtenAt: string;
   /** The state before the rejection, until a Submit makes the rejection final. */
   rejectedFrom: ReviewComment['state'] | null;
+  /** The id of the review on the host that the comment went out with. */
+  hostReviewId: string | null;
 }
 
 /** The host data of a review before the first read of it. */
@@ -248,6 +250,7 @@ const reviewCommentColumns: Record<
   outdated: 'outdated',
   writtenAt: 'written_at',
   rejectedFrom: 'rejected_from',
+  hostReviewId: 'host_review_id',
   previous: 'previous',
   updatedAt: 'updated_at',
 };
@@ -295,6 +298,7 @@ function toReviewComment(row: Row): ReviewCommentRecord {
     outdated: row.outdated === 1,
     writtenAt: row.written_at as string,
     rejectedFrom: (row.rejected_from as ReviewCommentRecord['rejectedFrom']) ?? null,
+    hostReviewId: (row.host_review_id as string | null) ?? null,
     createdAt: row.created_at as number,
     updatedAt: row.updated_at as number,
   };
@@ -1878,7 +1882,10 @@ export class Store {
 
   insertReviewComment(
     sessionId: string,
-    comment: Omit<ReviewCommentRecord, 'id' | 'createdAt' | 'updatedAt' | 'rejectedFrom'>,
+    comment: Omit<
+      ReviewCommentRecord,
+      'id' | 'createdAt' | 'updatedAt' | 'rejectedFrom' | 'hostReviewId'
+    >,
   ): ReviewCommentRecord {
     const now = Date.now();
     const result = this.db

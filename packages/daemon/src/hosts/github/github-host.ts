@@ -184,7 +184,7 @@ export class GithubHost implements CodeHost {
             reads.set(itemKey(ref), toIssueSnapshot(node as IssueNode));
           } else {
             const pr = node as PullRequestNode;
-            await fetchRemainingPages(pr, this.graphql);
+            await fetchRemainingPages(pr, this.graphql, this.login);
             reads.set(itemKey(ref), toSnapshot(pr, Date.now(), ref));
           }
         } catch (error) {
