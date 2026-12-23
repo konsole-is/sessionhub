@@ -496,6 +496,17 @@ describe('CiSender', () => {
     expect(sender.take('A')).toBeNull();
   });
 
+  it('cancels Enter when shutdown starts after typing a result', async () => {
+    const { store, sender, settle, terminals } = await setup();
+    await settle({ 5: ciRead(passing) });
+    await sender.run();
+    expect(terminals.written[0]).toContain('All 2 checks passed.');
+    sender.stop();
+    await vi.waitFor(() => expect(terminals.written).toHaveLength(2), 3000);
+    expect(terminals.written[1]).toBe('\x15');
+    expect(store.ciResult(key(5))?.status).toBe('due');
+  });
+
   it('records the result before shutdown just after Enter', async () => {
     const { store, sender, settle, typed } = await setup();
     await settle({ 5: ciRead(passing) });
@@ -544,6 +555,26 @@ describe('CiSender', () => {
     });
     expect(store.ciResult(key(5))?.status).toBe('due');
     expect(typed()).not.toContain('All 2 checks passed.');
+  });
+
+  it('lets a hook take the result while a rejected inbox waits for a draft', async () => {
+    const { sessions, sender, settle, typed, activity, store } = await setup();
+    sessions.setInbox('A', {
+      open: async () => ({ send: async () => false, close: () => {} }),
+    });
+    sessions.ownerTypes('term-A', 'draft');
+    await settle({ 5: ciRead(passing) });
+    await sender.run();
+    await vi.waitFor(() => expect(activity().join()).toContain('waits until'));
+    store.updateSession('A', { state: 'working' });
+    expect(sender.take('A')).toContain('All 2 checks passed.');
+    expect(sender.take('A')).toBeNull();
+    sessions.ownerTypes('term-A', '\x03');
+    await sessions.deliverToAgent('A', 'Next message.', {
+      label: { from: 'sessionhub', purpose: 'test' },
+    });
+    expect(typed()).not.toContain('All 2 checks passed.');
+    expect(store.ciResult(key(5))?.status).toBe('sent');
   });
 
   it.each(['open', 'send'])(

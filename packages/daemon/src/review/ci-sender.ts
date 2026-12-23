@@ -367,6 +367,9 @@ export class CiSender {
         this.stillDue(batch).length === batch.length
       );
     };
+    const release = () => {
+      for (const entry of batch) this.sending.delete(entry.key);
+    };
     this.queued.add(session.id);
     void sessions
       .deliverToAgent(session.id, text!, {
@@ -376,12 +379,14 @@ export class CiSender {
           for (const entry of batch) this.sending.add(entry.key);
           return true;
         },
+        onInboxRejected: release,
+        canSubmit: () => !this.stopped,
         onSubmitted: () => {
           if (!this.stopped) this.markSent(session.id, this.stillDue(batch));
         },
       })
       .then((delivered) => {
-        for (const entry of batch) this.sending.delete(entry.key);
+        release();
         this.queued.delete(session.id);
         if (this.stopped) return;
         if (delivered || !currentBatch()) this.schedule();

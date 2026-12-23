@@ -249,6 +249,7 @@ export interface SendOptions {
   /** Tells, just before each try to send the message, if it still has to go out. */
   ready?: () => boolean;
   canSubmit?: () => boolean;
+  onInboxRejected?: () => void;
   /** Runs when the inbox accepts the message or the terminal writes Enter, before the next message can start. */
   onSubmitted?: () => void;
 }
@@ -2180,7 +2181,7 @@ export class SessionService {
     sessionId: string,
     terminalId: string,
     text: string,
-    { label, ready, canSubmit, onSubmitted }: SendOptions,
+    { label, ready, canSubmit, onInboxRejected, onSubmitted }: SendOptions,
   ): Promise<boolean> {
     const due = ready ?? (() => true);
     let failed: AgentInbox | undefined;
@@ -2205,6 +2206,7 @@ export class SessionService {
           onSubmitted?.();
           return true;
         }
+        onInboxRejected?.();
       }
       failed = inbox;
       const waits = () => this.drafts.has(terminalId) || this.dialogOpen(sessionId);
