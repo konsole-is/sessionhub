@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Project, ReviewCandidate, Session } from '@sessionhub/protocol';
+import type { Project, Session } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
 import { session } from '../../test/fixtures.ts';
 import { renderWithQueries } from '../../test/render.tsx';
@@ -15,19 +15,6 @@ const review = session({
   review: { slug: 'acme/api', number: 7, title: 'Renew the lease', author: 'sam' },
 });
 
-const candidate: ReviewCandidate = {
-  slug: 'acme/api',
-  number: 9,
-  url: 'https://github.com/acme/api/pull/9',
-  title: 'Fix the cache',
-  author: 'sam',
-  headRefName: 'fix/cache',
-  baseRefName: 'main',
-  state: 'open',
-  reviewRequested: true,
-  repoPath: '/work/api',
-};
-
 const show = (
   sessions: Session[],
   onSelect = vi.fn(),
@@ -36,19 +23,20 @@ const show = (
     onOpenProject = vi.fn(),
   }: { projects?: Project[]; onOpenProject?: () => void } = {},
 ) => {
+  const onOpenLauncher = vi.fn();
   const view = renderWithQueries(
     <Sidebar
       grouped={groupSessions(sessions, projects)}
       selectedId={null}
       onSelect={onSelect}
       onOpenProject={onOpenProject}
-      onOpenLauncher={vi.fn()}
+      onOpenLauncher={onOpenLauncher}
       onOpenRestart={vi.fn()}
       onOpenSettings={vi.fn()}
       width={280}
     />,
   );
-  return { onSelect, onOpenProject, unmount: view.unmount };
+  return { onSelect, onOpenLauncher, onOpenProject, unmount: view.unmount };
 };
 
 describe('Sidebar done children', () => {
@@ -91,25 +79,11 @@ describe('Sidebar reviews', () => {
     expect(onSelect).toHaveBeenCalledWith('r1');
   });
 
-  it('opens the picker from the + of Reviews and selects the started review session', async () => {
-    const started = session({
-      id: 'r2',
-      review: { slug: 'acme/api', number: 9, title: 'Fix the cache', author: 'sam' },
-    });
-    const { request } = installBridge({
-      'reviews.repositories': () => [],
-      'reviews.requested': () => ({ pullRequests: [candidate], incomplete: null }),
-      'reviews.start': () => started,
-    });
-    const { onSelect } = show([]);
-    const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Start a review' }));
-    const dialog = screen.getByRole('dialog', { name: 'Start a review' });
-    await user.click(within(dialog).getByText('Requested from you'));
-    await user.click(await within(dialog).findByText('#9 Fix the cache'));
-    await waitFor(() => expect(onSelect).toHaveBeenCalledWith('r2'));
-    expect(request).toHaveBeenCalledWith('reviews.start', { repo: '/work/api', number: 9 });
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  it('opens the review picker from the + of Reviews', async () => {
+    installBridge();
+    const { onOpenLauncher } = show([]);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Start a review' }));
+    expect(onOpenLauncher).toHaveBeenCalledWith('review');
   });
 });
 

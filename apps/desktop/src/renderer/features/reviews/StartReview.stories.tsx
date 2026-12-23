@@ -1,7 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { userEvent, within } from 'storybook/test';
 import type { ReviewCandidate } from '@sessionhub/protocol';
-import { session } from '../../stories/fixtures.ts';
 import type { StoryHandlers } from '../../stories/storyBridge.ts';
 import { StartReview } from './StartReview.tsx';
 
@@ -68,7 +67,6 @@ const daemon = (patch: StoryHandlers = {}) => ({
       'reviews.openPullRequests': ({ repo }) => (repo === '/work/widgets-api' ? open : []),
       'reviews.requested': () => ({ pullRequests: [lease, tokens], incomplete: null }),
       'reviews.resolveLink': ({ url }) => open.find((item) => url.startsWith(item.url)) ?? null,
-      'reviews.start': () => session({ id: 'r1' }),
       ...patch,
     } satisfies StoryHandlers,
   },
@@ -86,7 +84,7 @@ const typed =
 const meta = {
   title: 'Reviews/StartReview',
   component: StartReview,
-  args: { onClose: () => {}, onStarted: () => {} },
+  args: { onClose: () => {}, onStart: () => {} },
   parameters: daemon(),
 } satisfies Meta<typeof StartReview>;
 
@@ -120,16 +118,4 @@ export const GitHubReadFailed: Story = {
     },
   }),
   play: typed('widgets-api{Enter}'),
-};
-
-export const Starting: Story = {
-  parameters: daemon({
-    'reviews.openPullRequests': () => [lease],
-    'reviews.start': () => new Promise(() => {}),
-  }),
-  play: async (context) => {
-    await typed('widgets-api{Enter}')!(context);
-    const page = within(context.canvasElement);
-    await userEvent.click(await page.findByRole('option', { name: /#412/ }));
-  },
 };

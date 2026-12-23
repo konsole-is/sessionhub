@@ -4576,6 +4576,84 @@ describe('App: starting a session', () => {
     });
   };
 
+  const review = { slug: 'acme/api', number: 9, title: 'Fix the cache', author: 'sam' };
+  const reviewed = session({ id: 'r2', title: 'Review the cache fix', review });
+
+  const pickReview = async (start: () => Promise<Session>, animations = true) => {
+    const { request } = setup([session()], {
+      'config.get': () => ({ ...defaultConfig(), sessionLoadingAnimations: animations }),
+      'reviews.repositories': () => [],
+      'reviews.requested': () => ({
+        pullRequests: [
+          {
+            ...review,
+            url: 'https://github.com/acme/api/pull/9',
+            headRefName: 'fix/cache',
+            baseRefName: 'main',
+            state: 'open',
+            reviewRequested: true,
+            repoPath: '/work/api',
+          },
+        ],
+        incomplete: null,
+      }),
+      'reviews.start': start,
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Start a review' }));
+    await user.click(screen.getByText('Requested from you'));
+    await screen.findByRole('option', { name: /#9 Fix the cache/ });
+    expect(screen.queryByText('Preparing the session')).not.toBeInTheDocument();
+    await user.keyboard('{Enter}{Enter}');
+    expect(callsOf(request, 'reviews.start')).toEqual([
+      ['reviews.start', { repo: '/work/api', number: 9 }],
+    ]);
+    return { user, request };
+  };
+
+  it('animates a review after selection and opens it before the daemon sends a list update', async () => {
+    const pending = Promise.withResolvers<Session>();
+    await pickReview(() => pending.promise);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    const main = within(screen.getByRole('main'));
+    expect(main.getByRole('status')).toHaveTextContent('Preparing the session');
+    expect(main.getByRole('img', { name: 'Sessionhub' })).toBeVisible();
+    const reviews = within(screen.getByRole('list', { name: 'Reviews' }));
+    expect(reviews.getByRole('button', { name: /#9 Fix the cache.*Starting/ })).toHaveAttribute(
+      'aria-current',
+      'true',
+    );
+    await act(async () => pending.resolve(reviewed));
+    expect(await screen.findByText('Session ready')).toBeVisible();
+    expect(await screen.findByRole('tab', { name: 'Review' }, { timeout: 2500 })).toBeVisible();
+    expect(reviews.getAllByText('#9 Fix the cache')).toHaveLength(1);
+  });
+
+  it('keeps the session selected while a review starts in the background', async () => {
+    const pending = Promise.withResolvers<Session>();
+    const { user } = await pickReview(() => pending.promise);
+    await user.click(screen.getByRole('button', { name: /Add retries/ }));
+    await act(async () => pending.resolve(reviewed));
+    await screen.findByRole('button', { name: /#9 Fix the cache.*Idle/i });
+    expect(screen.getByRole('heading', { name: 'Add retries' })).toBeVisible();
+  });
+
+  it('retries the same review and skips the finale when animations are off', async () => {
+    const start = vi
+      .fn<() => Promise<Session>>()
+      .mockRejectedValueOnce(new Error('Could not fetch #9'))
+      .mockResolvedValueOnce(reviewed);
+    const { user, request } = await pickReview(start, false);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not fetch #9');
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('tab', { name: 'Review' })).toBeVisible();
+    expect(callsOf(request, 'reviews.start')).toEqual([
+      ['reviews.start', { repo: '/work/api', number: 9 }],
+      ['reviews.start', { repo: '/work/api', number: 9 }],
+    ]);
+    expect(callsOf(request, 'sessions.create')).toEqual([]);
+  });
+
   it('shows the octopus while the daemon prepares the session', async () => {
     startSetup(() => new Promise(() => {}));
     await screen.findByRole('heading', { name: 'Add retries' });

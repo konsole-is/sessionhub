@@ -11,7 +11,8 @@ import { isLive, liveBelow } from './components/sessionState.ts';
 import type { ThreadFocus } from './features/changes/focus.ts';
 import { TitleBar } from './features/frame/TitleBar.tsx';
 import { Launcher } from './features/launcher/Launcher.tsx';
-import { isStartKey, useStarts } from './features/launcher/starts.ts';
+import { StartReview } from './features/reviews/StartReview.tsx';
+import { isStartKey, useStarts, type StartRequest } from './features/launcher/starts.ts';
 import { DeleteProjectDialog } from './features/projects/ProjectDialogs.tsx';
 import { ProjectView } from './features/projects/ProjectView.tsx';
 import { RestartDialog } from './features/restart/RestartDialog.tsx';
@@ -113,7 +114,7 @@ export function App() {
   const [projectId, setProjectId] = useState<string | null>(null);
   const sessionActions = useRef<SessionActions>(null);
   const [deleting, setDeleting] = useState<Project | null>(null);
-  const [launcherOpen, setLauncherOpen] = useState(false);
+  const [launcher, setLauncher] = useState<'session' | 'review' | null>(null);
   const [restartOpen, setRestartOpen] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useSidebarWidth();
   // Kept with its session, so a request that a session did not use does not reach another one.
@@ -230,6 +231,11 @@ export function App() {
     },
     [remember],
   );
+  const startSession = (start: StartRequest) => {
+    setLauncher(null);
+    setTab('terminal');
+    select(starts.begin(start));
+  };
   const openProject = (id: string) => {
     if (view !== 'project' || projectId !== id) remember();
     setProjectId(id);
@@ -548,7 +554,7 @@ export function App() {
       event.preventDefault();
       event.stopPropagation();
       header?.closeMenu();
-      if (action === 'launcher') setLauncherOpen(true);
+      if (action === 'launcher') setLauncher('session');
       else if (action === 'settings') {
         if (view !== 'settings') remember();
         setSettingsSection('general');
@@ -747,7 +753,7 @@ export function App() {
               onDeleteProject={setDeleting}
               projectsSupported={projectsSupported}
               onOpenNotice={(notice) => openNotice(notice.source, notice.id)}
-              onOpenLauncher={() => setLauncherOpen(true)}
+              onOpenLauncher={setLauncher}
               onOpenRestart={() => setRestartOpen(true)}
               onOpenSettings={openSettings}
               width={sidebarWidth}
@@ -873,7 +879,10 @@ export function App() {
               }}
             />
           )}
-          {launcherOpen && (
+          {launcher === 'review' && (
+            <StartReview onClose={() => setLauncher(null)} onStart={startSession} />
+          )}
+          {launcher === 'session' && (
             <Launcher
               initialProjectId={
                 view === 'project'
@@ -882,12 +891,8 @@ export function App() {
                     ? (selected?.projectId ?? selectedStart?.projectId ?? null)
                     : null
               }
-              onClose={() => setLauncherOpen(false)}
-              onStart={(start) => {
-                setLauncherOpen(false);
-                setTab('terminal');
-                select(starts.begin(start));
-              }}
+              onClose={() => setLauncher(null)}
+              onStart={startSession}
             />
           )}
           {restartOpen && <RestartDialog onClose={() => setRestartOpen(false)} />}

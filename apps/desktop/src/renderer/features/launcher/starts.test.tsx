@@ -1,10 +1,62 @@
 import { act, renderHook } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
+import { keys } from '../../api/queries.ts';
 import { installBridge } from '../../test/bridge.ts';
 import { session } from '../../test/fixtures.ts';
 import { useStarts } from './starts.ts';
 
+const setup = () => {
+  const client = new QueryClient();
+  const { result } = renderHook(useStarts, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+  return { client, result };
+};
+
 describe('useStarts', () => {
+  const review = {
+    cwd: '/work/api',
+    name: '#9 Fix the cache',
+    review: { slug: 'acme/api', number: 9 },
+  };
+
+  it('returns to a pending review when the same pull request is picked again', async () => {
+    const { request } = installBridge({ 'reviews.start': () => new Promise(() => {}) });
+    const { result } = setup();
+    await act(async () => {
+      const first = result.current.begin(review);
+      expect(result.current.begin(review)).toBe(first);
+    });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(result.current.list).toHaveLength(1);
+  });
+
+  it('refreshes an unknown session list without replacing it with just the review', async () => {
+    installBridge({ 'reviews.start': () => session({ id: 'r1' }) });
+    const { client, result } = setup();
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    await act(async () => {
+      result.current.begin(review);
+    });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: keys.sessions });
+    expect(client.getQueryData(keys.sessions)).toBeUndefined();
+  });
+
+  it('keeps one row when the daemon returns a review that is already listed', async () => {
+    const existing = session({ id: 'r1' });
+    installBridge({ 'reviews.start': () => existing });
+    const { client, result } = setup();
+    client.setQueryData(keys.sessions, [existing]);
+    await act(async () => {
+      result.current.begin(review);
+    });
+    expect(client.getQueryData(keys.sessions)).toEqual([existing]);
+    expect(result.current.list[0]?.sessionId).toBe('r1');
+  });
+
   it('chooses the USB animation for one percent of starts and keeps it through a retry', async () => {
     let attempts = 0;
     installBridge({
@@ -14,7 +66,7 @@ describe('useStarts', () => {
         return session();
       },
     });
-    const { result } = renderHook(() => useStarts());
+    const { result } = setup();
     const roll = vi.spyOn(Math, 'random').mockReturnValue(0.00999);
     try {
       const request = { cwd: '/work/widgets-api', name: 'widgets-api' };
@@ -45,7 +97,7 @@ describe('useStarts', () => {
         return session({ id: 's9', projectId: 'p1' });
       },
     });
-    const { result } = renderHook(() => useStarts());
+    const { result } = setup();
     let key = '';
     await act(async () => {
       key = result.current.begin({

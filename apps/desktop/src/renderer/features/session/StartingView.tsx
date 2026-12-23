@@ -6,7 +6,7 @@ import { Button } from '../../components/Button.tsx';
 import type { Start } from '../launcher/starts.ts';
 import { UsbLaunch } from './UsbLaunch.tsx';
 import { MatrixRain } from './MatrixRain.tsx';
-import { tabs } from './SessionView.tsx';
+import { reviewTabs, tabs } from './SessionView.tsx';
 import styles from './Session.module.css';
 import mascot from './Octopus.module.css';
 
@@ -82,7 +82,7 @@ export function StartingView({
       </header>
       <div className={styles.tabBar} aria-hidden="true">
         <div className={styles.tabs}>
-          {tabs.map((tab) => (
+          {(start.review ? reviewTabs : tabs).map((tab) => (
             <span key={tab.id} className={styles.skeletonTab}>
               {tab.label}
             </span>

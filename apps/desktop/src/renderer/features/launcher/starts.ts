@@ -1,18 +1,20 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
+import type { Session } from '@sessionhub/protocol';
+import { keys } from '../../api/queries.ts';
 import { request } from '../../api/bridge.ts';
 
-/** What the launcher asks for: the folder, its name, the agent, where in the repository, and the project. */
 export interface StartRequest {
   cwd: string;
   name: string;
   agent?: string;
   inMainCheckout?: boolean;
   projectId?: string;
+  review?: { slug: string; number: number };
 }
 
 type Params = { inMainCheckout?: true; warnIfWorktreeInUse?: true };
 
-/** How a start goes on after a refusal: in the main checkout, or with no question. */
 export interface Retry {
   label: string;
   params: Params;
@@ -28,6 +30,7 @@ export interface Start {
   agent: string | undefined;
   /** The project that the session joins, if any. */
   projectId?: string | undefined;
+  review?: StartRequest['review'];
   /** The id of the session once the daemon stored it and launched its agent. */
   sessionId: string | null;
   error: string | null;
@@ -67,11 +70,24 @@ function retryFor(failure: unknown, params: Params): Retry | null {
   return null;
 }
 
+async function startReview(client: QueryClient, repo: string, number: number) {
+  const session = await request('reviews.start', { repo, number });
+  // The change notice can arrive later. An existing review can also return without a notice.
+  if (client.getQueryData(keys.sessions) === undefined)
+    void client.invalidateQueries({ queryKey: keys.sessions });
+  else
+    client.setQueryData<Session[]>(keys.sessions, (list = []) =>
+      list.some((item) => item.id === session.id) ? list : [...list, session],
+    );
+  return session;
+}
+
 /**
  * The sessions that start while the daemon prepares them, such as while it creates their
  * worktree. The app shows each one at once, before the request returns.
  */
 export function useStarts(): Starts {
+  const client = useQueryClient();
   const [list, setList] = useState<Start[]>([]);
   // A ref, so that the retry of a click reads the current start, and a second click does nothing.
   const current = useRef(new Map<string, Start>());
@@ -90,12 +106,15 @@ export function useStarts(): Starts {
       if (!start || running.current.has(key)) return;
       running.current.add(key);
       write(key, { ...start, error: null, retry: null });
-      void request('sessions.create', {
-        cwd: start.cwd,
-        ...params,
-        ...(start.agent ? { agent: start.agent } : {}),
-        ...(start.projectId ? { projectId: start.projectId } : {}),
-      })
+      const pending = start.review
+        ? startReview(client, start.cwd, start.review.number)
+        : request('sessions.create', {
+            cwd: start.cwd,
+            ...params,
+            ...(start.agent ? { agent: start.agent } : {}),
+            ...(start.projectId ? { projectId: start.projectId } : {}),
+          });
+      void pending
         .then(
           (session) => {
             const now = current.current.get(key);
@@ -104,16 +123,26 @@ export function useStarts(): Starts {
           (failure: unknown) => {
             const now = current.current.get(key);
             if (now)
-              write(key, { ...now, error: messageOf(failure), retry: retryFor(failure, params) });
+              write(key, {
+                ...now,
+                error: messageOf(failure),
+                retry: start.review ? { label: 'Retry', params: {} } : retryFor(failure, params),
+              });
           },
         )
         .finally(() => running.current.delete(key));
     },
-    [write],
+    [client, write],
   );
 
   const begin = useCallback(
-    ({ cwd, name, agent, inMainCheckout, projectId }: StartRequest) => {
+    ({ cwd, name, agent, inMainCheckout, projectId, review }: StartRequest) => {
+      if (review) {
+        const existing = [...current.current.values()].find(
+          (start) => start.review?.slug === review.slug && start.review.number === review.number,
+        );
+        if (existing) return existing.key;
+      }
       count.current += 1;
       const key = `${KEY_PREFIX}${count.current}`;
       write(key, {
@@ -123,6 +152,7 @@ export function useStarts(): Starts {
         cwd,
         agent,
         projectId,
+        review,
         sessionId: null,
         error: null,
         retry: null,

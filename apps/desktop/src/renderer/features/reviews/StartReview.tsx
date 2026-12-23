@@ -7,16 +7,13 @@ import {
   type MouseEvent,
   type ReactNode,
 } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
-import type { ReviewCandidate, ReviewRepository, Session } from '@sessionhub/protocol';
-import { request } from '../../api/bridge.ts';
+import type { ReviewCandidate, ReviewRepository } from '@sessionhub/protocol';
 import {
-  keys,
   useReviewPullRequests,
   useReviewRepositories,
   type ReviewSource,
 } from '../../api/queries.ts';
-import { useAction } from '../../api/useAction.ts';
+import type { StartRequest } from '../launcher/starts.ts';
 import { Badge } from '../../components/Badge.tsx';
 import { Dialog } from '../../components/Dialog.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
@@ -62,27 +59,23 @@ function useSettled(value: string, ms: number): boolean {
  * The picker that starts a review session, in the style of the launcher: a repository, or the
  * pull requests that ask the owner for a review, then one pull request. The link of a pull
  * request in the field skips both steps. A pull request of a repository without a clone on this
- * machine cannot start. `onStarted` gets the session of the review, which can be one that
- * already ran for the same pull request.
+ * machine cannot start. The app closes the picker as soon as the owner picks a pull request.
  */
 export function StartReview({
   onClose,
-  onStarted,
+  onStart,
 }: {
   onClose: () => void;
-  onStarted: (session: Session) => void;
+  onStart: (start: StartRequest) => void;
 }) {
   const listId = useId();
   const field = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
-  const queryClient = useQueryClient();
-  const start = useAction();
+  const started = useRef(false);
   const [choice, setChoice] = useState<Choice | null>(null);
   const [query, setQuery] = useState('');
   // The key and not the position, so that a list that loads again keeps the marked row.
   const [activeKey, setActiveKey] = useState<string | null>(null);
-  /** The pull request of the last start, until the owner types or goes back. */
-  const [starting, setStarting] = useState<ReviewCandidate | null>(null);
 
   const source = sourceOf(choice, query);
   const repositories = useReviewRepositories();
@@ -90,13 +83,10 @@ export function StartReview({
   const pullRequests = useReviewPullRequests(source, source?.kind !== 'link' || settled);
   const read = source ? pullRequests : repositories;
   const incomplete = source && pullRequests.data?.incomplete;
-  // A new choice or a new filter leaves the failed start behind.
-  const startError = starting && start.error;
 
   const search = (text: string) => {
     setQuery(text);
     setActiveKey(null);
-    setStarting(null);
     // The mark is on the first row again, so that row must be in view.
     if (list.current) list.current.scrollTop = 0;
   };
@@ -105,22 +95,10 @@ export function StartReview({
     search('');
     field.current?.focus();
   };
-  const begin = (pullRequest: ReviewCandidate, repo: string) => {
-    if (start.busy) return;
-    setStarting(pullRequest);
-    void start
-      .run(async () => {
-        const session = await request('reviews.start', { repo, number: pullRequest.number });
-        // The daemon's change notice comes later, so the sidebar gets the session now.
-        if (queryClient.getQueryData(keys.sessions) === undefined)
-          void queryClient.invalidateQueries({ queryKey: keys.sessions });
-        else
-          queryClient.setQueryData<Session[]>(keys.sessions, (list = []) =>
-            list.some((item) => item.id === session.id) ? list : [...list, session],
-          );
-        onStarted(session);
-      })
-      .then((ok) => ok && onClose());
+  const begin = ({ slug, number, title }: ReviewCandidate, cwd: string) => {
+    if (started.current) return;
+    started.current = true;
+    onStart({ cwd, name: `#${number} ${title}`, review: { slug, number } });
   };
 
   const repositoryRows = (): Row[] => {
@@ -185,13 +163,12 @@ export function StartReview({
   };
 
   return (
-    <Dialog label="Start a review" onClose={onClose} busy={start.busy} top width={620}>
+    <Dialog label="Start a review" onClose={onClose} top width={620}>
       <div className={styles.field}>
         <input
           ref={field}
           className={launcher.input}
           value={query}
-          readOnly={start.busy}
           placeholder={
             choice
               ? 'Filter by title, number, author or branch'
@@ -204,7 +181,7 @@ export function StartReview({
           aria-autocomplete="list"
           aria-activedescendant={rows[active] ? optionId(active) : undefined}
           onChange={(event) => search(event.target.value)}
-          onKeyDown={(event) => !start.busy && onKeyDown(event)}
+          onKeyDown={onKeyDown}
         />
         {choice && (
           <button
@@ -212,7 +189,6 @@ export function StartReview({
             className={styles.choice}
             aria-label={`${nameOf(choice)}, back to the repositories`}
             title="Back to the repositories"
-            disabled={start.busy}
             onClick={() => choose(null)}
           >
             {nameOf(choice)}
@@ -242,7 +218,7 @@ export function StartReview({
           </li>
         ))}
       </ul>
-      {(read.isPending || read.error || incomplete || startError || rows.length === 0) && (
+      {(read.isPending || read.error || incomplete || rows.length === 0) && (
         <div className={styles.message}>
           {read.isPending ? (
             <p role="status">
@@ -258,28 +234,18 @@ export function StartReview({
           )}
           <ErrorText error={read.error?.message ?? null} />
           <ErrorText error={incomplete ? `Some pull requests are missing. ${incomplete}` : null} />
-          <ErrorText error={startError} />
         </div>
       )}
       <footer className={launcher.footer}>
-        {start.busy && starting ? (
-          <span role="status">
-            Starting the review of #{starting.number} in a worktree
-            <LoadingDots />
-          </span>
-        ) : (
-          <>
-            {rows[active]?.pick && (
-              <span>{source ? 'Enter starts the review' : 'Enter picks the repository'}</span>
-            )}
-            {choice ? (
-              <span>Backspace goes back to the repositories</span>
-            ) : (
-              !source && <span>A pull request link skips this step</span>
-            )}
-            <span>Esc closes</span>
-          </>
+        {rows[active]?.pick && (
+          <span>{source ? 'Enter starts the review' : 'Enter picks the repository'}</span>
         )}
+        {choice ? (
+          <span>Backspace goes back to the repositories</span>
+        ) : (
+          !source && <span>A pull request link skips this step</span>
+        )}
+        <span>Esc closes</span>
       </footer>
     </Dialog>
   );
