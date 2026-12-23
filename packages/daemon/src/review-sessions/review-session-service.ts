@@ -956,8 +956,11 @@ export class ReviewSessionService {
     const drafts = this.store
       .reviewComments(sessionId)
       .filter((comment) => comment.state === 'draft' && !comment.outdated);
-    const seen = comments && new Set(comments);
-    if (seen && (seen.size !== drafts.length || !drafts.every(({ id }) => seen.has(id))))
+    const seen = comments && new Map(comments.map(({ id, body }) => [id, body]));
+    if (
+      seen &&
+      (seen.size !== drafts.length || !drafts.every((draft) => seen.get(draft.id) === draft.body))
+    )
       throw new RpcError('the comments to send changed since the owner read them', 'outdated');
     const reviewId = await host.submitReview({
       slug: review.slug,

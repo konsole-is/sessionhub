@@ -49,7 +49,8 @@ describe('SubmitBar', () => {
   });
 
   it('shows the overall comment before the choice, then sends it with the verdict', async () => {
-    const { request, user } = show(reviewView({ overall }));
+    const draft = reviewComment({ id: 4, body: 'Rename it.' });
+    const { request, user } = show(reviewView({ overall, comments: [draft] }));
     const menu = await openMenu(user);
     expect(screen.getByRole('region', { name: 'Overall comment to send' })).toHaveTextContent(
       'Two concerns.',
@@ -66,7 +67,7 @@ describe('SubmitBar', () => {
       base: 'fedcba9876543210',
       overall: overall.at,
       proposal: null,
-      comments: [],
+      comments: [{ id: 4, body: 'Rename it.' }],
     });
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });

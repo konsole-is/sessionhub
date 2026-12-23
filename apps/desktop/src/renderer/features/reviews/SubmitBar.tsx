@@ -115,7 +115,7 @@ export function SubmitBar({
             base: view.base,
             overall: view.overall?.at ?? null,
             proposal: view.proposedReview?.at ?? null,
-            comments: comments.map(({ id }) => id),
+            comments: comments.map(({ id, body }) => ({ id, body })),
           });
         } catch (failure) {
           if (!(failure instanceof RpcError) || failure.code !== 'outdated') throw failure;

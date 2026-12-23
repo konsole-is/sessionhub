@@ -474,8 +474,8 @@ export interface Methods {
     /**
      * `head` and `base` are the pins of the diff that the owner reviewed. `overall` and `proposal`
      * are the `at` of the overall comment and of the proposed one that the owner saw, or null for
-     * none. `comments` are the ids of the comments that the owner saw as ready to send. When the
-     * review has others now, the daemon sends nothing and fails with the code `outdated`.
+     * none. `comments` are the comments that the owner saw as ready to send. When the review has
+     * others now, or another text, the daemon sends nothing and fails with the code `outdated`.
      */
     params: {
       sessionId: string;
@@ -485,7 +485,7 @@ export interface Methods {
       base?: string;
       overall?: number | null;
       proposal?: number | null;
-      comments?: number[];
+      comments?: Array<Pick<ReviewComment, 'id' | 'body'>>;
     };
     result: { submitted: number };
   };

@@ -199,11 +199,11 @@ describe('a discussion about a comment of the review', manyGitCommands, () => {
     expect((await view()).overall).toMatchObject({ body: 'New concerns.' });
   });
 
-  it('sends nothing when the agent changed a comment that the owner saw as ready', async () => {
+  it('sends nothing when a comment that the owner saw as ready changed', async () => {
     const { id } = comment({ state: 'draft' });
     const thread = await discuss({ kind: 'comment', id });
     await agent(thread.id, 'Name it LIMIT.');
-    const submit = (comments: number[]) =>
+    const submit = (comments: Array<{ id: number; body: string }>) =>
       env.client.request('reviews.submit', {
         sessionId: session.id,
         event: 'comment',
@@ -211,11 +211,17 @@ describe('a discussion about a comment of the review', manyGitCommands, () => {
         head: env.repo.head,
         comments,
       });
-    await expect(submit([id])).rejects.toMatchObject({ code: 'outdated' });
+    await expect(submit([{ id, body: 'Name the constant.' }])).rejects.toMatchObject({
+      code: 'outdated',
+    });
     expect(stored(id)).toMatchObject({ state: 'proposed', body: 'Name it LIMIT.' });
     await update({ id, action: 'accept' });
     await expect(submit([])).rejects.toMatchObject({ code: 'outdated' });
-    await expect(submit([id])).resolves.toMatchObject({ submitted: 1 });
+    await update({ id, action: 'edit', body: 'Name it MAX.' });
+    await expect(submit([{ id, body: 'Name it LIMIT.' }])).rejects.toMatchObject({
+      code: 'outdated',
+    });
+    await expect(submit([{ id, body: 'Name it MAX.' }])).resolves.toMatchObject({ submitted: 1 });
   });
 
   it('keeps a text that the owner wrote after their last message, and tells the agent', async () => {
