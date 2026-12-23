@@ -824,30 +824,39 @@ describe('daemon over its socket', () => {
       },
     );
 
-    it('keeps a pass when a tool callback without a turn ID arrives after the next prompt', async () => {
-      const { session, finish } = await reviewDuringCi('passed');
-      await finish();
-      daemon.store.updateSession(session.id, {
-        agent: 'codex',
-        usesCodex: true,
-        agentSessionId: 'native',
-      });
-      const at = Date.now();
-      const env = { agent: 'codex', sessionEnv: session.id };
-      const send = (event: string, offset: number) =>
-        client.request(
-          'hooks.event',
-          hookEvent(event, { session_id: 'native' }, { ...env, at: at + offset }),
-        );
-      await send('Interrupt', 1);
-      expect(daemon.sessions.get(session.id).state).toBe('idle');
-      await send('UserPromptSubmit', 2);
-      expect(daemon.sessions.get(session.id).state).toBe('working');
-      expect(await send('PostToolUse', 0)).toBeNull();
-      expect(daemon.store.ciResult('github:acme/widgets#5')?.status).toBe('due');
-      expect((await send('PostToolUse', 3))?.stdout).toContain('All 2 checks passed.');
-      expect(await send('PostToolUse', 4)).toBeNull();
-    });
+    it.each([false, true])(
+      'keeps a pass for the next prompt despite a late callback without a turn ID (blocked Stop: %s)',
+      async (blocked) => {
+        const { session, finish } = await reviewDuringCi('passed');
+        if (!blocked) await finish();
+        daemon.store.updateSession(session.id, {
+          agent: 'codex',
+          usesCodex: true,
+          agentSessionId: 'native',
+        });
+        const at = Date.now();
+        const env = { agent: 'codex', sessionEnv: session.id };
+        const send = (event: string, offset: number) =>
+          client.request(
+            'hooks.event',
+            hookEvent(event, { session_id: 'native' }, { ...env, at: at + offset }),
+          );
+        await send('Interrupt', 1);
+        expect(daemon.sessions.get(session.id).state).toBe('idle');
+        await send('UserPromptSubmit', 2);
+        expect(daemon.sessions.get(session.id).state).toBe('working');
+        if (blocked) {
+          vi.spyOn(daemon['checkoutWatch'], 'check').mockResolvedValueOnce('Check the checkout.');
+          expect(JSON.parse((await send('Stop', 3))!.stdout).decision).toBe('block');
+          expect(daemon.sessions.get(session.id).state).toBe('working');
+          await finish();
+        }
+        expect(await send('PostToolUse', 0)).toBeNull();
+        expect(daemon.store.ciResult('github:acme/widgets#5')?.status).toBe('due');
+        expect((await send('PostToolUse', 4))?.stdout).toContain('All 2 checks passed.');
+        expect(await send('PostToolUse', 5)).toBeNull();
+      },
+    );
 
     it('sends the final failure when the review turn renews the wait before CI finishes', async () => {
       const { endTurn, stop, finish, output } = await reviewDuringCi();

@@ -97,6 +97,8 @@ async function uncommittedNow(root: string): Promise<Map<string, number | null>>
  */
 export class TurnReports {
   private readonly turns = new Map<string, Turn>();
+  // A blocked Stop consumes the report, but the agent still works on the same prompt.
+  private readonly promptAt = new Map<string, number>();
   /** The files of earlier turns that a reminder named, by session, as "root\0path". */
   private readonly named = new Map<string, Set<string>>();
   /**
@@ -124,6 +126,7 @@ export class TurnReports {
     // A failure leaves the turn with nothing to compare; it must not reject unseen.
     roots.catch(() => {});
     this.ends.delete(sessionId);
+    this.promptAt.set(sessionId, at);
     this.turns.set(sessionId, {
       startedAt: at,
       roots,
@@ -139,8 +142,8 @@ export class TurnReports {
   }
 
   startedAfter(sessionId: string, at: number): boolean {
-    const turn = this.turns.get(sessionId);
-    return !!turn && turn.startedAt > at;
+    const prompt = this.promptAt.get(sessionId);
+    return prompt !== undefined && prompt > at;
   }
 
   /** Notes a tool that the agent ran, with its input. */
@@ -155,6 +158,7 @@ export class TurnReports {
   /** Forgets the turn of a session that ended without a stop. */
   forget(sessionId: string): void {
     this.turns.delete(sessionId);
+    this.promptAt.delete(sessionId);
     this.named.delete(sessionId);
     this.ends.delete(sessionId);
   }
