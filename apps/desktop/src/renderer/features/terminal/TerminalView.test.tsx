@@ -1379,6 +1379,43 @@ describe('TerminalView side column', () => {
       expect(screen.getByRole('button', { name: 'Approve' })).toBeVisible();
     });
 
+    it.each([
+      ['pending', 'Activity'],
+      ['cleared', 'Artifacts'],
+    ] as const)(
+      'waits for Git to confirm a remembered question is %s before choosing %s',
+      async (status, side) => {
+        const { client } = setupArtifacts(twoPhases);
+        await phasesRegion();
+        const git = {
+          items: [prItem(7, { waiting: [{ ...waitingComment(), question: 'Retry?' }] })],
+          hosts: [],
+          threads: [],
+        };
+        act(() => {
+          client.setQueryData(keys.git('s1'), git);
+        });
+        await screen.findByText('Retry?');
+        arrives(client, asks(1));
+        await screen.findByText('Read option 2.');
+        const reload = Promise.withResolvers<typeof git>();
+        installBridge({ 'git.get': () => reload.promise });
+        const loading = client.resetQueries({ queryKey: keys.git('s1') });
+        await waitFor(() => expect(screen.queryByRole('tab', { name: /Repositories/ })).toBeNull());
+        arrives(client, asks(1), reviewQuestion);
+        await screen.findByRole('tab', { name: /Activity/ });
+        expect(await sideTab(/Artifacts/)).toHaveAttribute('aria-selected', 'true');
+        reload.resolve(status === 'pending' ? git : { ...git, items: [] });
+        await act(() => loading);
+        await waitFor(() =>
+          expect(screen.getByRole('tab', { name: new RegExp(side) })).toHaveAttribute(
+            'aria-selected',
+            'true',
+          ),
+        );
+      },
+    );
+
     it('opens Activity for a Git question alongside the review question', async () => {
       const { client } = setupArtifacts(twoPhases);
       await phasesRegion();

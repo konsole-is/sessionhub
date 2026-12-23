@@ -492,8 +492,11 @@ export function TerminalView({
       ?.contains(document.activeElement);
     const busy = reading || minimized || marked || inColumn || (visible && dialogOrInboxOpen());
     if (!busy && artifact) choose(requestedSide);
-    else if (!busy && added && visible && !overviewPanel && !reviewQuestion) choose('activity');
-    else choose(sideShown);
+    else if (!busy && added && visible && !overviewPanel) {
+      // Git can still clear a remembered question. Wait before counting the new one as seen.
+      if (reviewQuestion && git.isPending && prompts.size > 1) return;
+      choose(reviewQuestion ? sideShown : 'activity');
+    } else choose(sideShown);
   }, [
     sideShown,
     asked,
@@ -505,6 +508,7 @@ export function TerminalView({
     marked,
     requestedSide,
     reviewQuestion,
+    git.isPending,
     prompts,
     overviewPanel,
   ]);
