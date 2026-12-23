@@ -518,6 +518,22 @@ describe('ReviewsView overall comment', () => {
     });
   });
 
+  it('says that the overall comment was removed during an edit, and names that in the save', async () => {
+    const mine = { body: 'Mine.', event: null, by: 'you', at: 1, head, base } as const;
+    const { user, request, client } = show(reviewView({ overall: mine }), setOverall);
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await user.type(screen.getByRole('textbox', { name: 'Overall comment' }), ' More.');
+    act(() => {
+      client.setQueryData(keys.review('s1'), reviewView());
+    });
+    expect(await screen.findByText(/The text was removed while you edited it/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(request).toHaveBeenCalledWith(
+      'reviews.setOverall',
+      expect.objectContaining({ body: 'Mine. More.', replaces: '' }),
+    );
+  });
+
   it('keeps a text that the owner writes apart from the use of a newer one', async () => {
     const { user, request } = show(
       reviewView({

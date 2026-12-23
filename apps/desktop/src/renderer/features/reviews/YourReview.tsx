@@ -68,7 +68,7 @@ function OverallComment() {
       {editing ? (
         <EditField
           label="Overall comment"
-          value={view.overall?.body ?? editing.body}
+          value={view.overall?.body ?? (editing.proposal === undefined ? '' : editing.body)}
           allowEmpty
           onSave={(body, replaces) =>
             change(() =>

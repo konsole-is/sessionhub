@@ -74,7 +74,11 @@ export function EditField({
     <div ref={root} className={styles.editField} data-composer>
       {changed && !save.busy && (
         <div role="status" className={styles.changedText}>
-          <p>The text changed while you edited it. {saveLabel} replaces this version:</p>
+          <p>
+            {value
+              ? `The text changed while you edited it. ${saveLabel} replaces this version:`
+              : `The text was removed while you edited it. ${saveLabel} writes it again.`}
+          </p>
           <Markdown breaks text={value} />
         </div>
       )}

@@ -442,8 +442,8 @@ export interface Methods {
    * is blank. `proposal` is the `at` of the proposed overall comment that the owner changed: that
    * proposal then goes away. A newer proposal stays beside the text of the owner. `head` and
    * `base` are those of the `ReviewView` that the owner wrote the text at, and the pinned ones
-   * without them. Fails with the code `outdated` when `replaces` is not the overall comment that
-   * the review has now.
+   * without them. Fails with the code `outdated` when `replaces` is not the overall comment now,
+   * or not empty while the review has none.
    */
   'reviews.setOverall': {
     params: {
@@ -474,8 +474,8 @@ export interface Methods {
     /**
      * `head` and `base` are the pins of the diff that the owner reviewed. `overall` and `proposal`
      * are the `at` of the overall comment and of the proposed one that the owner saw, or null for
-     * none. When the review has another one now, the daemon sends nothing and fails with the code
-     * `outdated`.
+     * none. `comments` are the ids of the comments that the owner saw as ready to send. When the
+     * review has others now, the daemon sends nothing and fails with the code `outdated`.
      */
     params: {
       sessionId: string;
@@ -485,6 +485,7 @@ export interface Methods {
       base?: string;
       overall?: number | null;
       proposal?: number | null;
+      comments?: number[];
     };
     result: { submitted: number };
   };

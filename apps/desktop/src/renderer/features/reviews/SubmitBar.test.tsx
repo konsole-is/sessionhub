@@ -66,6 +66,7 @@ describe('SubmitBar', () => {
       base: 'fedcba9876543210',
       overall: overall.at,
       proposal: null,
+      comments: [],
     });
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
@@ -148,7 +149,7 @@ describe('SubmitBar', () => {
   it.each([
     [
       new RpcError('The head moved.', 'outdated'),
-      'New commits or a new overall comment arrived. Look at them, then submit again.',
+      'The review changed: new commits or a new text arrived. Look at it, then submit again.',
     ],
     [new RpcError('GitHub is down.', 'unavailable'), 'GitHub is down.'],
   ])('shows why a Submit failed: %s', async (failure, message) => {

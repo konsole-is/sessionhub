@@ -420,7 +420,8 @@ export class ReviewSessionService {
       const review = this.reviewOf(sessionId);
       const text = body.trim() === '' ? null : checkedBody(body);
       const changed = proposal !== undefined && review.proposedReview?.at === proposal;
-      if (!changed && review.overall) checkReplaces(replaces, review.overall.body);
+      if (!changed && (review.overall || proposal === undefined))
+        checkReplaces(replaces, review.overall?.body ?? '');
       const at = { head: head ?? review.head, base: base ?? review.base };
       const previous = review.overall?.previous;
       const by = previous?.body === text ? previous.by : 'you';
@@ -927,6 +928,7 @@ export class ReviewSessionService {
     base,
     overall,
     proposal,
+    comments,
   }: ParamsOf<'reviews.submit'>): Promise<ResultOf<'reviews.submit'>> {
     const review = this.reviewOf(sessionId);
     // A draft written at an earlier head goes out only at the lines of the same code now.
@@ -954,6 +956,9 @@ export class ReviewSessionService {
     const drafts = this.store
       .reviewComments(sessionId)
       .filter((comment) => comment.state === 'draft' && !comment.outdated);
+    const seen = comments && new Set(comments);
+    if (seen && (seen.size !== drafts.length || !drafts.every(({ id }) => seen.has(id))))
+      throw new RpcError('the comments to send changed since the owner read them', 'outdated');
     const reviewId = await host.submitReview({
       slug: review.slug,
       number: review.number,
