@@ -220,6 +220,16 @@ describe('ReviewsView submit', () => {
     });
   });
 
+  it('offers no Undo on an older daemon, which cannot take a rejection back', async () => {
+    const { overall: _none, ...older } = reviewView({ comments: [suggestion()] });
+    const { user } = show(older, {
+      'reviews.updateComment': () => suggestion({ state: 'rejected' }),
+    });
+    await user.click(await screen.findByRole('button', { name: 'Reject' }));
+    expect(await screen.findByText('Rejected')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
+  });
+
   it.each(['fails', 'finds a merge'])(
     'sends nothing from the open menu after a read that %s',
     async (how) => {
@@ -465,6 +475,27 @@ describe('ReviewsView overall comment', () => {
       sessionId: 's1',
       proposal: 8,
     });
+  });
+
+  it('keeps a text that the owner writes apart from the use of a newer one', async () => {
+    const { user, request } = show(
+      reviewView({
+        overall: { body: 'Mine.', event: null, by: 'you', at: 1, head, base },
+        proposedReview: proposal('All good.', 8),
+      }),
+      { 'reviews.useProposedOverall': () => new Promise<null>(() => {}) },
+    );
+    const use = await screen.findByRole('button', { name: 'Use this text' });
+    const edit = screen.getByRole('button', { name: 'Edit' });
+    await user.click(edit);
+    await user.type(screen.getByRole('textbox', { name: 'Overall comment' }), ' More.');
+    await user.click(use);
+    expect(request).not.toHaveBeenCalledWith('reviews.useProposedOverall', expect.anything());
+    expect(screen.getByRole('textbox', { name: 'Overall comment' })).toHaveValue('Mine. More.');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(use);
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    expect(screen.queryByRole('textbox', { name: 'Overall comment' })).not.toBeInTheDocument();
   });
 });
 

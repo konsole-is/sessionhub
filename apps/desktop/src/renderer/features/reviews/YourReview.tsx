@@ -99,7 +99,9 @@ function OverallComment() {
             <div className={styles.actions}>
               <Button
                 size="sm"
+                aria-disabled={use.busy}
                 onClick={() =>
+                  !use.busy &&
                   setEditing({
                     body: overall?.body ?? '',
                     head: view.head,
@@ -123,8 +125,10 @@ function OverallComment() {
           <div className={styles.actions}>
             <Button
               size="sm"
-              aria-disabled={use.busy}
+              aria-disabled={use.busy || editing !== null}
+              title={editing ? 'Save or cancel your text first' : undefined}
               onClick={() =>
+                !editing &&
                 void use
                   .run(() =>
                     change(() =>
@@ -134,11 +138,7 @@ function OverallComment() {
                       }),
                     ),
                   )
-                  .then((ok) => {
-                    if (!ok) return;
-                    setEditing(null);
-                    root.current?.focus();
-                  })
+                  .then((ok) => ok && root.current?.focus())
               }
             >
               Use this text
@@ -199,9 +199,12 @@ function CommentCard({ comment, onOpenFile }: { comment: ReviewComment; onOpenFi
         {rejected ? (
           <>
             <Badge>Rejected</Badge>
-            <Button size="sm" variant="ghost" aria-disabled={act.busy} onClick={undo}>
-              Undo
-            </Button>
+            {/* An older daemon, which sends no overall comment, cannot take a rejection back. */}
+            {view.overall !== undefined && (
+              <Button size="sm" variant="ghost" aria-disabled={act.busy} onClick={undo}>
+                Undo
+              </Button>
+            )}
           </>
         ) : (
           inDiff && (
