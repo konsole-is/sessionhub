@@ -166,10 +166,9 @@ describe('a discussion about a comment of the review', manyGitCommands, () => {
 
   it('sends nothing when the overall comment or a proposal changed since the owner saw it', async () => {
     await setOverall('My concerns.');
-    const { at } = (await view()).overall!;
     const thread = await discuss({ kind: 'overall' });
     await agent(thread.id, 'One concern.');
-    const submit = (seen: { overall: number | null; proposal: number | null }) =>
+    const submit = (seen: { overall: string | null; proposal: string | null }) =>
       env.client.request('reviews.submit', {
         sessionId: session.id,
         event: 'comment',
@@ -177,15 +176,14 @@ describe('a discussion about a comment of the review', manyGitCommands, () => {
         head: env.repo.head,
         ...seen,
       });
-    await expect(submit({ overall: at, proposal: null })).rejects.toMatchObject({
+    await expect(submit({ overall: 'My concerns.', proposal: null })).rejects.toMatchObject({
       code: 'outdated',
     });
-    const now = (await view()).overall!;
-    await expect(submit({ overall: now.at, proposal: 1 })).rejects.toMatchObject({
+    await expect(submit({ overall: 'One concern.', proposal: 'Another.' })).rejects.toMatchObject({
       code: 'outdated',
     });
     expect((await view()).overall).toMatchObject({ body: 'One concern.' });
-    await expect(submit({ overall: now.at, proposal: null })).resolves.toBeTruthy();
+    await expect(submit({ overall: 'One concern.', proposal: null })).resolves.toBeTruthy();
   });
 
   it('does not write a removed overall comment again for a restore that started before', async () => {

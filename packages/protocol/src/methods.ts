@@ -473,7 +473,7 @@ export interface Methods {
   'reviews.submit': {
     /**
      * `head` and `base` are the pins of the diff that the owner reviewed. `overall` and `proposal`
-     * are the `at` of the overall comment and of the proposed one that the owner saw, or null for
+     * are the texts of the overall comment and of the proposed one that the owner saw, or null for
      * none. `comments` are the comments that the owner saw as ready to send. When the review has
      * others now, or another text, the daemon sends nothing and fails with the code `outdated`.
      */
@@ -483,8 +483,8 @@ export interface Methods {
       body: string;
       head: string;
       base?: string;
-      overall?: number | null;
-      proposal?: number | null;
+      overall?: string | null;
+      proposal?: string | null;
       comments?: Array<Pick<ReviewComment, 'id' | 'body'>>;
     };
     result: { submitted: number };

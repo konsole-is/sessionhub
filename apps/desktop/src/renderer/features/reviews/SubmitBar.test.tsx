@@ -65,7 +65,7 @@ describe('SubmitBar', () => {
       body: 'Two concerns.',
       head: '0123456789abcdef',
       base: 'fedcba9876543210',
-      overall: overall.at,
+      overall: 'Two concerns.',
       proposal: null,
       comments: [{ id: 4, body: 'Rename it.' }],
     });
@@ -89,7 +89,7 @@ describe('SubmitBar', () => {
     );
     expect(request).toHaveBeenCalledWith(
       'reviews.submit',
-      expect.objectContaining({ body: 'Looks good.', overall: null, proposal: 1 }),
+      expect.objectContaining({ body: 'Looks good.', overall: null, proposal: 'Looks good.' }),
     );
   });
 

@@ -939,8 +939,8 @@ export class ReviewSessionService {
       throw new RpcError(`the pinned base is ${review.base}, not ${base}`, 'outdated');
     // The body is the text that the owner saw, and a Submit clears both texts.
     if (
-      (overall !== undefined && overall !== (review.overall?.at ?? null)) ||
-      (proposal !== undefined && proposal !== (this.proposedNow(review)?.at ?? null))
+      (overall !== undefined && overall !== (review.overall?.body ?? null)) ||
+      (proposal !== undefined && proposal !== (this.proposedNow(review)?.body ?? null))
     )
       throw new RpcError('the overall comment changed since the owner read it', 'outdated');
     if (review.isOwn && event !== 'comment')

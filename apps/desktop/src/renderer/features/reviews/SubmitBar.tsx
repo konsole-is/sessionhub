@@ -113,8 +113,8 @@ export function SubmitBar({
             body: overall?.body ?? '',
             head: view.head,
             base: view.base,
-            overall: view.overall?.at ?? null,
-            proposal: view.proposedReview?.at ?? null,
+            overall: view.overall?.body ?? null,
+            proposal: view.proposedReview?.body ?? null,
             comments: comments.map(({ id, body }) => ({ id, body })),
           });
         } catch (failure) {
