@@ -16,6 +16,10 @@ export interface NewComment {
   notifies: boolean;
 }
 
+/** When others could first see `comment`. */
+const shownAt = (comment: Pick<HostComment, 'createdAt' | 'publishedAt'>) =>
+  comment.publishedAt ?? comment.createdAt;
+
 /**
  * The comments of `review` that are new to the owner, oldest first. None is from a bot or from
  * before `newSince`. An answer that the owner wrote on the host clears what came before it in
@@ -35,7 +39,7 @@ export function newComments(review: ReviewRecord): NewComment[] {
   ) => {
     const { login, bot } = comment.author;
     if (login === viewer || bot || seen.has(comment.id)) return;
-    const at = comment.publishedAt ?? comment.createdAt;
+    const at = shownAt(comment);
     if (at < review.newSince) return;
     found.push({
       id: comment.id,
@@ -54,10 +58,13 @@ export function newComments(review: ReviewRecord): NewComment[] {
     const entry: ReviewEntry =
       reviewId && own.has(reviewId) ? { kind: 'sent', id: reviewId } : { kind: 'others' };
     const owners = thread.comments[0]?.author.login === viewer;
-    const answered = thread.comments.findLastIndex(
+    const shown = thread.comments
+      .filter(({ pending }) => !pending)
+      .sort((a, b) => shownAt(a) - shownAt(b));
+    const answered = shown.findLastIndex(
       ({ id, author }) => author.login === viewer && !seen.has(id),
     );
-    for (const comment of thread.comments.slice(answered + 1))
+    for (const comment of shown.slice(answered + 1))
       add(comment, { entry, did: `${owners ? 'answered' : 'wrote'} on ${thread.path}` }, owners);
   }
   return found.sort((a, b) => a.at - b.at);

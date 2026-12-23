@@ -8,7 +8,7 @@ import { change, changeFile, changesView, fileContent, thread, workspace } from 
 import { projectStep, projectView, session } from './test/fixtures.ts';
 import { issueItem, prItem, pullRequestDetail, waitingComment } from './test/git.ts';
 import { renderWithQueries } from './test/render.tsx';
-import { hostThread, reviewView, sentReview } from './test/reviews.ts';
+import { hostComment, hostThread, reviewView, sentReview } from './test/reviews.ts';
 import { findTab } from './features/settings/settingsTestSetup.tsx';
 import {
   defaultConfig,
@@ -4678,6 +4678,7 @@ describe('App: starting a session', () => {
     animations = true,
     listed = [session()],
     config = defaultConfig(),
+    view: () => Parameters<typeof reviewView>[0] = () => ({}),
   ) => {
     return setup(listed, {
       ...liveTerminals(),
@@ -4700,7 +4701,7 @@ describe('App: starting a session', () => {
       'overview.get': ({ sessionId }) =>
         overviewOf({ session: listed.find((item) => item.id === sessionId) ?? reviewed }),
       'reviews.start': start,
-      'reviews.get': ({ sessionId }) => reviewView({ sessionId }),
+      'reviews.get': ({ sessionId }) => reviewView({ sessionId, ...view() }),
     });
   };
 
@@ -4719,6 +4720,33 @@ describe('App: starting a session', () => {
 
   const pickReview = (...args: Parameters<typeof setupReview>) =>
     chooseReview(setupReview(...args));
+
+  it('leaves new comments unseen while the start of another review covers them', async () => {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const current = session({ review: { ...review, number: 7, title: 'Another change' } });
+    let newComments: string[] = [];
+    const bridge = setupReview(
+      () => new Promise(() => {}),
+      true,
+      [current],
+      undefined,
+      () => ({
+        newComments,
+        host: { viewer: 'owner', reviews: [], sentReviews: [], comments: [hostComment()] },
+      }),
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Reviews' }));
+    await user.click(await screen.findByRole('button', { name: /^Other comments/ }));
+    await chooseReview(bridge);
+    await screen.findByText('Preparing the session');
+    newComments = ['IC_1'];
+    const reads = () => callsOf(bridge.request, 'reviews.get').length;
+    const before = reads();
+    await act(() => bridge.client.invalidateQueries());
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    expect(callsOf(bridge.request, 'reviews.markSeen')).toEqual([]);
+  });
 
   it.each(['reopening the same PR', 'a failed start'])(
     'preserves unsent review text after %s',

@@ -876,6 +876,7 @@ export function App() {
                   <SessionView
                     key={pageSession.id}
                     session={pageSession}
+                    visible={!selectedStart && !reader.file}
                     autoFocusAgent={
                       !selectedStart && tab === 'terminal' && keepSidebarFor !== pageSession.id
                     }

@@ -120,6 +120,35 @@ describe('new comments', manyGitCommands, () => {
     expect(alerts).toHaveLength(1);
   });
 
+  it('keeps an answer new while the reply of the owner is a draft on the host', async () => {
+    const [q, a] = [comment('q', 'owner'), comment('a', author)];
+    const draft = { ...comment('draft', 'owner'), state: 'PENDING' as const };
+    expect(await poll([], [thread('T_1', 'R_1', [q, a, draft])])).toEqual(['a']);
+    expect(alerts).toHaveLength(1);
+    const sent = { ...draft, state: 'SUBMITTED' as const };
+    expect(await poll([], [thread('T_1', 'R_1', [q, a, sent])])).toEqual([]);
+  });
+
+  it('compares an answer of the owner with others by when each was submitted', async () => {
+    const start = clock;
+    const at = (id: string, login: string, written: number, submitted: number) => ({
+      ...comment(id, login, `${id}.`, start + written),
+      publishedAt: new Date(start + submitted).toISOString(),
+    });
+    const late = [
+      comment('q', 'owner'),
+      at('late', author, 2000, 5000),
+      at('mine', 'owner', 3000, 3000),
+    ];
+    expect(await poll([], [thread('T_1', 'R_1', late)])).toEqual(['late']);
+    const before = [
+      comment('q', 'owner'),
+      at('mine2', 'owner', 2000, 6000),
+      at('before', author, 4000, 4000),
+    ];
+    expect(await poll([], [thread('T_2', 'R_1', before)])).toEqual([]);
+  });
+
   it('notifies of the author and of answers to the owner, and only counts other reviewers', async () => {
     const mine = comment('q', 'owner');
     const ids = await poll(

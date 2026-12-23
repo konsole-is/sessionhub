@@ -62,6 +62,8 @@ const titleCase = (agent: string) => agent.charAt(0).toUpperCase() + agent.slice
 
 interface SessionViewProps {
   session: Session;
+  /** False while another page covers the session. */
+  visible?: boolean;
   autoFocusAgent?: boolean;
   childCount: number;
   /** The number of live sessions below this one, at every level. */
@@ -105,6 +107,7 @@ interface SessionViewProps {
 /** One session: its header, and its terminal, overview and changes as tabs. */
 export function SessionView({
   session,
+  visible = true,
   autoFocusAgent = true,
   childCount,
   runningBelow,
@@ -316,7 +319,7 @@ export function SessionView({
                 <ReviewsView
                   sessionId={session.id}
                   agent={titleCase(session.agent)}
-                  visible={tab === 'reviews'}
+                  visible={visible && tab === 'reviews'}
                   asked={askedReview}
                   onAskedShown={reviewTarget?.onOpened}
                   onOpenFile={(path, line) => onOpenFile?.(path, line)}
