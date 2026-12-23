@@ -19,11 +19,12 @@ import {
   RpcError,
   speechModelIds,
   type GitAlert,
+  type Notifications,
   type ParamsOf,
   type SessionAlert,
   type SpeechModelId,
 } from '@sessionhub/protocol';
-import { Inbox, noticeSource } from './inbox.ts';
+import { Inbox, isCurrentPopup } from './inbox.ts';
 import { AlertNavigation, presentAlert } from './alerts.ts';
 import { resolvePaths, type CliCommand } from '@sessionhub/protocol/node';
 import { channels } from '../shared/bridge.ts';
@@ -183,7 +184,7 @@ let shownSession: string | null = null;
 const alertNavigation = new AlertNavigation();
 const inboxNavigation = new AlertNavigation();
 /** Shown notifications, kept so that a click still reaches its handler. */
-const notifications = new Set<Notification>();
+const notifications = new Map<string, Notification>();
 
 /** The bell keeps the alert even when the focused window suppresses the popup. */
 async function showAlert(
@@ -195,6 +196,7 @@ async function showAlert(
   await presentAlert(alert, {
     settings: async () => {
       const config = await connection.request('config.get', {}, 0).catch(() => null);
+      if (!isCurrentPopup(inbox.list(), id, alert)) return null;
       return config?.reviews?.notifications ?? null;
     },
     look: () => ({
@@ -204,22 +206,24 @@ async function showAlert(
     notify: (title, body, onClick) => {
       if (!Notification.isSupported()) return;
       const notification = new Notification({ title, body, silent: true });
-      notifications.add(notification);
+      notifications.set(id, notification);
       notification.on('click', () => {
-        notifications.delete(notification);
+        notifications.delete(id);
         onClick();
       });
-      notification.on('close', () => notifications.delete(notification));
+      notification.on('close', () => notifications.delete(id));
       notification.show();
     },
     playSound: (sound) => {
       const window = mainWindow ?? panelWindow;
       if (window && !window.isDestroyed()) window.webContents.send(channels.alertPlaySound, sound);
     },
-    open: (shown) => {
+    open: () => {
+      const current = inbox.list().find((n) => n.id === id);
+      if (!current || current.read) return;
       const target = showMain().webContents;
       alertNavigation.open(target.id, () => {
-        target.send(channels.alertOpen, noticeSource(shown), id);
+        target.send(channels.alertOpen, current.source, id);
       });
     },
   });
@@ -302,9 +306,10 @@ function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inb
         if (!path || path !== (params as { path?: unknown })?.path)
           throw new RpcError('Choose a project file first.', 'invalid');
       }
+      const before = method === 'git.resolveDiscussion' ? inbox.list() : undefined;
       const result = await connection.request(method, params as never, event.sender.id);
       if (method === 'git.resolveDiscussion')
-        inbox.markDiscussionRead(params as ParamsOf<typeof method>);
+        inbox.markDiscussionRead(params as ParamsOf<typeof method>, before);
       return { ok: true, result };
     } catch (error) {
       const code = error instanceof RpcError ? error.code : 'internal';
@@ -475,14 +480,33 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
     session.defaultSession.setDevicePermissionHandler(() => false);
     installMenu();
     const inbox = new Inbox(join(app.getPath('userData'), 'notifications.json'), (items) => {
+      for (const [id, notification] of notifications) {
+        if (isCurrentPopup(items, id, notification)) continue;
+        notifications.delete(id);
+        notification.close();
+      }
       mainWindow?.webContents.send(channels.inbox, items);
       panelWindow?.webContents.send(channels.inbox, items);
     });
     registerIpc(connection, pathReady, inbox);
     registerSpeech(speech);
-    connection.on('state', (state) => broadcast(channels.connection, state));
+    const syncGit = () => {
+      void inbox
+        .syncGit((keys) => connection.request('git.waiting', { keys }, 0))
+        .catch(() => {
+          // The next connection or Git change retries unread notices.
+        });
+    };
+    connection.on('state', (state) => {
+      broadcast(channels.connection, state);
+      if (state === 'connected') syncGit();
+    });
     connection.on('notification', (name, params) => {
       broadcast(channels.notification, name, params);
+      if (name === 'changed') {
+        const { topic } = params as Notifications['changed'];
+        if (topic === 'git') syncGit();
+      }
       if (name === 'git.alert' || name === 'session.alert')
         void showAlert(connection, params as GitAlert | SessionAlert, inbox);
     });

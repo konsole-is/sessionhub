@@ -212,6 +212,14 @@ export class McpTools {
       throw new RpcError('only waiting_for "answer" takes options', 'invalid');
     if (new Set(options).size !== options.length)
       throw new RpcError('the options must differ from each other', 'invalid');
+    if (
+      question &&
+      this.store.pendingQuestions(session.id).some((q) => q.question.trim() === question)
+    )
+      throw new RpcError(
+        'This question already waits in Git. Use end_turn with waiting_for "nothing" to avoid a second prompt.',
+        'invalid',
+      );
     const done = args.waiting_for === 'done';
     if (done !== Boolean(args.delivered) || done !== Boolean(args.summary))
       throw new RpcError(
@@ -539,6 +547,8 @@ export class McpTools {
           args as z.infer<typeof toolSchemas.propose_review_comments>,
           this.storeProposals,
         );
+      case 'resolve_owner_question':
+        return this.resolveOwnerQuestion(session, args);
       case 'ask_owner':
         return this.askOwner(session, args);
       case 'spawn_session':
@@ -561,10 +571,25 @@ export class McpTools {
    */
   private readStatus(session: SessionRecord): string {
     const status = this.store.getStatus(session.id);
-    const family = { ...this.projectField(session), ...familyFields(this.store, session) };
+    const pending = this.store
+      .pendingQuestions(session.id)
+      .map(({ key, ref, commentId, question, askedAt }) => ({
+        key,
+        ref,
+        comment_id: commentId,
+        question,
+        asked_at: askedAt,
+      }));
+    const context = {
+      ...this.projectField(session),
+      ...familyFields(this.store, session),
+      ...(pending.length ? { pending_questions: pending } : {}),
+    };
     if (!status) {
       const none = 'No status yet. report_status writes the first one.';
-      return Object.keys(family).length > 0 ? `${none}\n${JSON.stringify(family, null, 2)}` : none;
+      return Object.keys(context).length > 0
+        ? `${none}\n${JSON.stringify(context, null, 2)}`
+        : none;
     }
     const artifacts = this.store.artifactsOf([session.id]);
     return JSON.stringify(
@@ -577,7 +602,7 @@ export class McpTools {
         ...(status.diagram === null ? {} : { diagram: status.diagram }),
         ...(status.briefing ? { briefing: toBriefingArgs(status.briefing) } : {}),
         reportedAt: new Date(status.at).toISOString(),
-        ...family,
+        ...context,
       },
       null,
       2,
@@ -877,7 +902,15 @@ export class McpTools {
 
   private askOwner(session: SessionRecord, args: z.infer<typeof toolSchemas.ask_owner>): string {
     this.threads.askOwner(session.id, args.comment_id, args.question);
-    return 'The owner sees your question in the Git tab.';
+    return 'The owner sees your question in the Git tab. Do not repeat it with end_turn. If the owner answers in the terminal, use read_status and resolve_owner_question.';
+  }
+
+  private resolveOwnerQuestion(
+    session: SessionRecord,
+    args: z.infer<typeof toolSchemas.resolve_owner_question>,
+  ): string {
+    this.threads.resolveOwnerQuestion(session.id, args.comment_id, args.asked_at);
+    return 'The terminal answer cleared the question. Nothing was posted or resolved on the code host.';
   }
 
   private async spawnSession(

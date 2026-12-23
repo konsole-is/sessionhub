@@ -78,6 +78,21 @@ describe('Overview', () => {
     expect(screen.queryByText('Child only?')).toBeNull();
   });
 
+  it('resolves the selected question from the shared request card without opening Git', async () => {
+    const resolve = vi.fn(() => null);
+    const item = prItem(7, {
+      waiting: [{ ...waitingComment(), discussion: true, question: 'Retry?', askedAt: 20 }],
+    });
+    installBridge({
+      'overview.get': () => overview(),
+      'git.get': () => ({ items: [item], hosts: [], threads: [] }),
+      'git.resolveDiscussion': resolve,
+    });
+    renderWithQueries(<Overview sessionId="s1" onShowSession={vi.fn()} onOpenGit={vi.fn()} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Resolve discussion' }));
+    expect(resolve).toHaveBeenCalledWith({ key: item.key, ref: item.waiting[0]!.id, askedAt: 20 });
+  });
+
   it('shows a newer review question before a standalone question and keeps both actionable', async () => {
     const item = prItem(7, { waiting: [{ ...waitingComment(), question: 'Retry?', askedAt: 20 }] });
     installBridge({

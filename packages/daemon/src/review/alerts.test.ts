@@ -36,6 +36,13 @@ describe('alertsDue', () => {
     expect(alertsDue([waiting(), asked], new Set(), true)).toEqual([asked]);
   });
 
+  it('does not repeat a question when a new reply changes the last comment of the thread', () => {
+    const question = waiting({ kind: 'thread', threadId: 'T1', question: 'Go ahead?', askedAt: 5 });
+    expect(alertsDue([{ ...question, id: 'later' }], new Set([alertId(question)]), false)).toEqual(
+      [],
+    );
+  });
+
   it('alerts a new question about an entry whose earlier alert was sent', () => {
     const sent = new Set([alertId(waiting()), alertId(waiting({ question: 'A?', askedAt: 5 }))]);
     expect(alertsDue([waiting({ question: 'B?', askedAt: 9 })], sent, false)).toHaveLength(1);
@@ -140,6 +147,20 @@ describe('Alerts', () => {
     await add(comment('IC_new', 'Rename it.'));
     alerts.run();
     settings.reviews.notifications.enabled = true;
+    alerts.run();
+    expect(sent).toEqual([]);
+  });
+
+  it('recognizes a question already announced under the last comment id before an upgrade', async () => {
+    const { reviews, alerts, sent, store } = await setup();
+    await reviews.poll(false);
+    alerts.run();
+    const last = prRead()
+      .detail.threads.find((thread) => thread.id === 'T1')!
+      .comments.at(-1)!;
+    const at = Date.now() + 1;
+    store.setHostQuestion(KEY, 'T1', 'Keep it?', at);
+    store.addHostAlerts(KEY, [`question:${last.id}:${at}`], at);
     alerts.run();
     expect(sent).toEqual([]);
   });

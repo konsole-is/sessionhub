@@ -837,13 +837,24 @@ export class Daemon {
       'changes.get': ({ sessionId, mode }) => this.changes.view(this.sessions.get(sessionId), mode),
       'changes.patch': ({ sessionId, root, path, version }) =>
         this.changes.patch(this.sessions.get(sessionId), root, path, version),
+      'git.waiting': ({ keys }) =>
+        this.reviews.ownedWaiting(new Set(keys)).map(({ key, entries, offline }) => ({
+          key,
+          offline,
+          waiting: entries.map(({ kind, id, threadId, askedAt }) => ({
+            kind,
+            id,
+            threadId,
+            askedAt,
+          })),
+        })),
       'git.get': ({ sessionId }) => this.reviews.gitView(sessionId),
       'git.reply': async ({ key, target, body }) => {
         await this.reviews.reply(key, target, body);
         return null;
       },
-      'git.resolve': async ({ key, threadId, resolved }) => {
-        await this.reviews.resolve(key, threadId, resolved);
+      'git.resolve': async ({ key, threadId, resolved, askedAt }) => {
+        await this.reviews.resolve(key, threadId, resolved, askedAt);
         return null;
       },
       'git.reviewFix': async ({ key, id, reopen }) => {
@@ -855,8 +866,8 @@ export class Daemon {
         await this.reviews.updateDescription(key, body, expectedBody);
         return null;
       },
-      'git.resolveDiscussion': ({ key, ref }) => {
-        this.reviews.resolveDiscussion(key, ref);
+      'git.resolveDiscussion': ({ key, ref, askedAt }) => {
+        this.reviews.resolveDiscussion(key, ref, askedAt);
         return null;
       },
       'git.markRead': ({ key, ids }) => {
@@ -894,7 +905,8 @@ export class Daemon {
       'threads.create': (params) => this.threads.create(params),
       'threads.reply': ({ threadId, body, sessionId }) =>
         this.threads.reply(threadId, body, sessionId),
-      'threads.resolve': ({ threadId, resolved }) => this.threads.resolve(threadId, resolved),
+      'threads.resolve': ({ threadId, resolved, askedAt }) =>
+        this.threads.resolve(threadId, resolved, askedAt),
       'threads.postToHost': ({ messageId }) => this.threads.postToHost(messageId),
       // The name before the rename, for an app of the older release.
       'threads.postToGithub': ({ messageId }) => this.threads.postToHost(messageId),

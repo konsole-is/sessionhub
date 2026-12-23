@@ -1263,6 +1263,7 @@ describe('The private chat with the session', () => {
             threadId: 'T1',
             author: erin,
             at: 30,
+            askedAt: 35,
             question,
             discussion: true,
           },
@@ -1340,7 +1341,7 @@ describe('The private chat with the session', () => {
       await waitFor(() => expect(asks).toHaveLength(2));
       expect(asks).toEqual([
         expect.objectContaining({ entry: { kind: 'thread', id: 'T1' }, body: 'No.', fix: false }),
-        expect.objectContaining({ body: 'Yes, go ahead as you propose.', fix: true }),
+        expect.objectContaining({ body: 'Yes, go ahead as you propose.', fix: true, askedAt: 35 }),
       ]);
     });
 
@@ -1437,7 +1438,9 @@ describe('The private chat with the session', () => {
           name: 'Resolve discussion',
         }),
       );
-      await waitFor(() => expect(reads).toEqual([{ key: 'github:acme/widgets#5', ref: 'T1' }]));
+      await waitFor(() =>
+        expect(reads).toEqual([{ key: 'github:acme/widgets#5', ref: 'T1', askedAt: 35 }]),
+      );
     });
   });
 

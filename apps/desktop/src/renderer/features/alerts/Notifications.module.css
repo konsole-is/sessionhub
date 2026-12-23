@@ -166,6 +166,16 @@
   white-space: nowrap;
   line-height: 20px;
 }
+.resolve {
+  padding: 0 16px 10px 54px;
+}
+.resolve button {
+  color: var(--accent);
+  font-size: 12px;
+}
+.resolve button:hover {
+  text-decoration: underline;
+}
 .dot {
   width: 34px;
   height: 34px;

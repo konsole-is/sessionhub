@@ -334,13 +334,15 @@ function Row({
   const agent = name ? name.charAt(0).toUpperCase() + name.slice(1) : 'the session';
   const decide = async (choice: 'accept' | 'reopen' | 'resolve' | 'read') => {
     const success = await requestAction.run(async () => {
-      if (choice === 'resolve' && thread)
+      if (choice === 'resolve' && thread) {
+        const askedAt = item.waiting.find((pending) => pending.threadId === thread.id)?.askedAt;
         await request('git.resolve', {
           key: item.key,
           threadId: thread.id,
           resolved: !thread.resolved,
+          ...(askedAt === undefined ? {} : { askedAt }),
         });
-      else if (choice === 'read' && entry.waitingId)
+      } else if (choice === 'read' && entry.waitingId)
         await request('git.markRead', { key: item.key, ids: [entry.waitingId] });
       else if ((choice === 'accept' || choice === 'reopen') && auto)
         await request('git.reviewFix', { key: item.key, id: auto.id, reopen: choice === 'reopen' });

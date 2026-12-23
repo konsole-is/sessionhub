@@ -749,6 +749,20 @@ describe('ThreadService.reply on a GitHub review thread', () => {
 });
 
 describe('ThreadService.resolve on a GitHub review thread', () => {
+  it('clears only the question shown when resolving from Changes', async () => {
+    const { store, threads, view } = setup([{ id: 'A' }], ['A']);
+    const key = 'github:acme/widgets#2';
+    store.openDiscussion(key, 'T1', 10);
+    store.setHostQuestion(key, 'T1', 'Rename?', 10);
+    const shown = (await view('A'))[0]!;
+    expect(shown.askedAt).toBe(10);
+    store.setHostQuestion(key, 'T1', 'Remove?', 20);
+    await threads.resolve(shown.id, true, shown.askedAt);
+    expect(store.openHostQuestion(key, 'T1')?.askedAt).toBe(20);
+    await threads.resolve(shown.id, true, (await view('A'))[0]!.askedAt);
+    expect(store.openHostQuestion(key, 'T1')).toBeNull();
+  });
+
   it('resolves the thread on GitHub once and marks every copy', async () => {
     const { store, threads, copyOf, mutations } = setup(
       [{ id: 'A' }, { id: 'B', parentId: 'A' }, { id: 'X' }],

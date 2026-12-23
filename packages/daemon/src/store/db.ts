@@ -399,6 +399,7 @@ const migrations: string[] = [
     PRIMARY KEY (project_id, decision_id)
   );`,
   `ALTER TABLE sessions ADD COLUMN independent_origin TEXT;`,
+  `ALTER TABLE host_questions ADD COLUMN reply_id TEXT;`,
 ];
 
 export type Database = DatabaseSync;

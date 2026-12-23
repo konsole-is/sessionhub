@@ -1,13 +1,39 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
-import type { GitAlert, ParamsOf, SessionAlert } from '@sessionhub/protocol';
+import type { GitAlert, ParamsOf, ResultOf, SessionAlert } from '@sessionhub/protocol';
 import type { Notice, NoticeSource } from '../shared/bridge.ts';
 
 export function noticeSource(alert: GitAlert | SessionAlert): NoticeSource {
   const { sessionId } = alert;
   return 'entry' in alert
-    ? { kind: 'git', sessionId, key: alert.key, entry: alert.entry }
+    ? {
+        kind: 'git',
+        sessionId,
+        key: alert.key,
+        entry: alert.entry,
+        ...(alert.entries ? { entries: alert.entries } : {}),
+      }
     : { kind: 'session', sessionId };
+}
+
+export function isCurrentPopup(
+  items: Notice[],
+  id: string,
+  popup: Pick<Notice, 'title' | 'body'>,
+): boolean {
+  return items.some(
+    (n) => n.id === id && !n.read && n.title === popup.title && n.body === popup.body,
+  );
+}
+
+function validEntry(entry: GitAlert['entry']): boolean {
+  return (
+    typeof entry?.id === 'string' &&
+    ['comment', 'thread', 'review', 'conflict'].includes(entry.kind) &&
+    (entry.threadId === null || typeof entry.threadId === 'string') &&
+    (entry.question === undefined || typeof entry.question === 'string') &&
+    (entry.askedAt === undefined || Number.isFinite(entry.askedAt))
+  );
 }
 
 function valid(n: Notice): boolean {
@@ -17,9 +43,9 @@ function valid(n: Notice): boolean {
     source.kind === 'session' ||
     (source.kind === 'git' &&
       typeof source.key === 'string' &&
-      typeof source.entry?.id === 'string' &&
-      ['comment', 'thread', 'review', 'conflict'].includes(source.entry.kind) &&
-      (source.entry.threadId === null || typeof source.entry.threadId === 'string'));
+      validEntry(source.entry) &&
+      (source.entries === undefined ||
+        (Array.isArray(source.entries) && source.entries.every(validEntry))));
   return (
     destination &&
     typeof n.id === 'string' &&
@@ -28,6 +54,43 @@ function valid(n: Notice): boolean {
     Number.isFinite(n.at) &&
     typeof n.read === 'boolean'
   );
+}
+
+// Before askedAt, only the saved notification text identified a question.
+function legacyQuestion(notice: Notice): boolean {
+  const { source, title, body } = notice;
+  return (
+    source.kind === 'git' &&
+    !source.entries &&
+    source.entry.askedAt === undefined &&
+    (title.endsWith(': the session asks you') ||
+      (title.endsWith(' new entries wait for you') &&
+        /^\d+ with a question of the session\.$/.test(body)))
+  );
+}
+
+function supersede(
+  notice: Notice,
+  source: Extract<NoticeSource, { kind: 'git' }>,
+  keep: (entry: GitAlert['entry']) => boolean,
+): Notice {
+  const entries = (source.entries ?? [source.entry]).filter(keep);
+  if (!entries.length) return { ...notice, read: true };
+  if (entries.length === (source.entries?.length ?? 1)) return notice;
+  const questions = entries.filter((entry) => entry.askedAt !== undefined);
+  const entry = questions[0] ?? entries[0]!;
+  const { kind, sessionId, key } = source;
+  const single = entries.length === 1;
+  const title = single ? '1 entry waits for you' : `${entries.length} entries wait for you`;
+  const body = questions.length
+    ? `${questions.length} with a question of the session.`
+    : 'In the Git tab.';
+  return {
+    ...notice,
+    title: `${key}: ${single && questions.length ? 'the session asks you' : title}`,
+    body: single ? (entry.question ?? body) : body,
+    source: { kind, sessionId, key, entry, ...(single ? {} : { entries }) },
+  };
 }
 
 export class Inbox {
@@ -60,7 +123,22 @@ export class Inbox {
       read: false,
       source: noticeSource(alert),
     };
-    this.save([notice, ...this.items].slice(0, 500));
+    const { source } = notice;
+    const questions =
+      source.kind === 'git'
+        ? (source.entries ?? [source.entry]).filter((entry) => entry.askedAt !== undefined)
+        : [];
+    const earlier = this.items.map((n) => {
+      const prior = n.source;
+      if (n.read || prior.kind !== 'git' || source.kind !== 'git' || prior.key !== source.key)
+        return n;
+      return supersede(
+        n,
+        prior,
+        (entry) => !questions.some((q) => (q.threadId ?? q.id) === (entry.threadId ?? entry.id)),
+      );
+    });
+    this.save([notice, ...earlier].slice(0, 500));
     return notice.id;
   }
 
@@ -69,18 +147,55 @@ export class Inbox {
     this.save(this.items.map((n) => (chosen.has(n.id) ? { ...n, read } : n)));
   }
 
-  /** A discussion covers every reply in a review thread, or a single comment, review or conflict. */
-  markDiscussionRead({ key, ref }: ParamsOf<'git.resolveDiscussion'>) {
-    const ids = this.items
-      .filter(
-        ({ read, source }) =>
-          !read &&
-          source.kind === 'git' &&
-          source.key === key &&
-          (source.entry.threadId ?? source.entry.id) === ref,
-      )
-      .map((notice) => notice.id);
-    if (ids.length) this.mark(ids, true);
+  /** Reconcile only the unread notices present at the start of this read. */
+  async syncGit(read: (keys: string[]) => Promise<ResultOf<'git.waiting'>>) {
+    const before = new Set<string>();
+    const keys = new Set<string>();
+    for (const { id, source, read } of this.items) {
+      if (read || source.kind !== 'git') continue;
+      before.add(id);
+      keys.add(source.key);
+    }
+    if (!before.size) return;
+    const items = new Map((await read([...keys])).map((item) => [item.key, item]));
+    const updated = this.items.map((notice) => {
+      const { source } = notice;
+      if (notice.read || !before.has(notice.id) || source.kind !== 'git') return notice;
+      const item = items.get(source.key);
+      if (!item) return notice;
+      const legacy = legacyQuestion(notice);
+      return supersede(notice, source, (entry) => {
+        // Before the first host read the daemon only knows local questions and discussions.
+        if (item.offline && entry.askedAt === undefined && !legacy) return true;
+        return item.waiting.some((pending) => {
+          if ((pending.threadId ?? pending.id) !== (entry.threadId ?? entry.id)) return false;
+          if (legacy) return pending.askedAt !== undefined;
+          if (entry.askedAt !== undefined) return entry.askedAt === pending.askedAt;
+          return entry.id === pending.id;
+        });
+      });
+    });
+    if (updated.some((n, i) => n !== this.items[i])) this.save(updated);
+  }
+
+  /** Pass the notices from before the request so replies that arrived during it stay unread. */
+  markDiscussionRead(
+    { key, ref, askedAt }: ParamsOf<'git.resolveDiscussion'>,
+    before = this.items,
+  ) {
+    const unread = new Set(before.filter((notice) => !notice.read).map((notice) => notice.id));
+    const updated = this.items.map((notice) => {
+      const { source } = notice;
+      if (notice.read || !unread.has(notice.id) || source.kind !== 'git' || source.key !== key)
+        return notice;
+      return supersede(notice, source, (entry) => {
+        if ((entry.threadId ?? entry.id) !== ref) return true;
+        if (askedAt === undefined) return false;
+        if (entry.askedAt !== undefined) return entry.askedAt !== askedAt;
+        return askedAt !== null && !legacyQuestion(notice);
+      });
+    });
+    if (updated.some((n, i) => n !== this.items[i])) this.save(updated);
   }
 
   private save(items: Notice[]) {

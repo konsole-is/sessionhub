@@ -1087,10 +1087,14 @@ export class Store {
   ): void {
     this.db
       .prepare(
-        `INSERT INTO host_questions (key, ref, question, asked_at, answers_from, session_id, comment_id)
-         VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6)
+        `INSERT INTO host_questions (key, ref, question, asked_at, answers_from, session_id, comment_id, reply_id)
+         VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6, (
+           SELECT json_extract(t.value, '$.comments[#-1].id')
+           FROM host_items i, json_each(i.detail, '$.threads') t
+           WHERE i.key = ?1 AND json_extract(t.value, '$.id') = ?2
+         ))
          ON CONFLICT (key, ref) DO UPDATE SET question = ?3, asked_at = ?4, session_id = ?5,
-           comment_id = ?6,
+           comment_id = ?6, reply_id = excluded.reply_id,
            answers_from = CASE WHEN closed_at IS NULL THEN COALESCE(answers_from, asked_at) ELSE ?4 END,
            closed_at = NULL`,
       )
@@ -1107,6 +1111,36 @@ export class Store {
         'UPDATE host_questions SET closed_at = ? WHERE key = ? AND ref = ? AND closed_at IS NULL',
       )
       .run(at, key, ref);
+  }
+
+  openHostQuestion(key: string, ref: string) {
+    const row = this.db
+      .prepare('SELECT * FROM host_questions WHERE key = ? AND ref = ? AND closed_at IS NULL')
+      .get(key, ref);
+    if (!row) return null;
+    return {
+      question: row.question as string,
+      askedAt: row.asked_at as number,
+      replyId: str(row.reply_id),
+      sessionId: row.session_id as string | null,
+      commentId: row.comment_id as number | null,
+    };
+  }
+
+  /** Only the asking session can acknowledge a terminal answer to a current question. */
+  pendingQuestions(sessionId: string) {
+    return this.db
+      .prepare(
+        'SELECT key, ref, question, comment_id, asked_at FROM host_questions WHERE session_id = ? AND closed_at IS NULL',
+      )
+      .all(sessionId)
+      .map((row) => ({
+        key: row.key as string,
+        ref: row.ref as string,
+        question: row.question as string,
+        commentId: row.comment_id as number,
+        askedAt: row.asked_at as number,
+      }));
   }
 
   /** The open and closed questions whose asker is known, by item key and then by ref. */

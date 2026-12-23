@@ -145,7 +145,11 @@ export function ThreadBlock({
           aria-disabled={resolve.busy}
           onClick={() =>
             void resolutions.run(key, () =>
-              request('threads.resolve', { threadId: thread.id, resolved: !thread.resolved }),
+              request('threads.resolve', {
+                threadId: thread.id,
+                resolved: !thread.resolved,
+                ...(thread.askedAt === undefined ? {} : { askedAt: thread.askedAt }),
+              }),
             )
           }
         >

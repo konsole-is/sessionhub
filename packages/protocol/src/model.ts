@@ -628,7 +628,7 @@ export interface WaitingEntry {
   author: HostUser | null;
   /** When it was written or last changed. */
   at: number;
-  /** Stays open until the owner resolves it, independently of read marks and fixes. */
+  /** An open local discussion. Reading a notification does not close it. */
   discussion?: boolean;
   /** The question of the session, when the session handed the entry back with `ask_owner`. */
   question?: string;
@@ -647,7 +647,9 @@ export interface GitAlert extends SessionAlert {
   /** The key of the item, as HostItem has it. */
   key: string;
   /** The waiting entry: its kind, and the id that WaitingEntry has. */
-  entry: { kind: WaitingEntry['kind']; id: string; threadId: string | null };
+  entry: Pick<WaitingEntry, 'kind' | 'id' | 'threadId' | 'askedAt' | 'question'>;
+  /** All destinations when one notification covers several entries. */
+  entries?: GitAlert['entry'][];
 }
 
 /**
@@ -931,6 +933,7 @@ export interface Thread {
    * and can be empty.
    */
   firstReply?: boolean;
+  askedAt?: number;
   /**
    * True for a private thread of a review session whose lines no longer match the code at the
    * pinned head. Its lines are those of an earlier head.

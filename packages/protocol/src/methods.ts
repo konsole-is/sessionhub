@@ -227,9 +227,16 @@ export interface Methods {
     params: FileLocation & { sessionId: string; version: string };
     result: DiffFile;
   };
+  'git.waiting': {
+    params: { keys: string[] };
+    result: Array<{ key: string; waiting: GitAlert['entry'][]; offline: boolean }>;
+  };
   'git.get': { params: { sessionId: string }; result: GitView };
   /** Closes the local discussion by review thread, comment or review id, or "conflict". */
-  'git.resolveDiscussion': { params: { key: string; ref: string }; result: null };
+  'git.resolveDiscussion': {
+    params: { key: string; ref: string; askedAt?: number | null };
+    result: null;
+  };
   /** Marks comments and reviews of the item `key` as read by the owner, by the ids of `WaitingEntry`. */
   'git.markRead': { params: { key: string; ids: string[] }; result: null };
   /**
@@ -252,7 +259,10 @@ export interface Methods {
     result: null;
   };
   /** Resolves or unresolves a review thread of the item `key` on its code host. */
-  'git.resolve': { params: { key: string; threadId: string; resolved: boolean }; result: null };
+  'git.resolve': {
+    params: { key: string; threadId: string; resolved: boolean; askedAt?: number };
+    result: null;
+  };
   /**
    * Ends the owner's review of an Auto-fixed entry: "Looks right" with `reopen` false, or
    * Reopen, which unresolves its thread on the code host so that it waits for the owner again.
@@ -270,6 +280,7 @@ export interface Methods {
       entry: { kind: 'thread' | 'comment' | 'review' | 'conflict'; id: string };
       body: string;
       fix: boolean;
+      askedAt?: number | null;
     };
     result: Thread;
   };
@@ -321,7 +332,10 @@ export interface Methods {
     params: { threadId: number; body: string; sessionId?: string };
     result: Thread;
   };
-  'threads.resolve': { params: { threadId: number; resolved: boolean }; result: Thread };
+  'threads.resolve': {
+    params: { threadId: number; resolved: boolean; askedAt?: number };
+    result: Thread;
+  };
   /** Posts the owner's message as a reply on the code host. */
   'threads.postToHost': { params: { messageId: number }; result: Thread };
   /** The name of `threads.postToHost` before the rename, for an app of the older release. */

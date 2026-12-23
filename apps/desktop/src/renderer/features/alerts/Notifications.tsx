@@ -4,6 +4,7 @@ import { afterDialogs, dialogOpen } from '../../components/Dialog.tsx';
 import { IconButton } from '../../components/Button.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { clock, when } from '../../components/format.ts';
+import { ResolveQuestion } from '../git/ResolveQuestion.tsx';
 import type { Notice } from '../../../shared/bridge.ts';
 import styles from './Notifications.module.css';
 
@@ -203,6 +204,14 @@ export function Notifications({
                         <span />
                       </button>
                     </div>
+                    {!seen &&
+                      n.source.kind === 'git' &&
+                      !n.source.entries &&
+                      n.source.entry.askedAt !== undefined && (
+                        <div className={styles.resolve}>
+                          <ResolveQuestion itemKey={n.source.key} entry={n.source.entry} />
+                        </div>
+                      )}
                   </div>
                 );
               })}

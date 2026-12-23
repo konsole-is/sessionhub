@@ -107,6 +107,50 @@ describe('McpTools.resolveCaller', () => {
 describe('McpTools.call', () => {
   const caller = { sessionEnv: 'a', parentPid: 0 };
 
+  it('lets only the asking session clear the exact question answered in the terminal', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    store.insertSession(sessionRecord({ id: 'b' }));
+    const key = 'github:acme/widgets#5';
+    const comment_id = store.createThread({
+      sessionId: 'a',
+      root: '/r',
+      path: 'a.ts',
+      fromLine: 1,
+      toLine: 1,
+      host: {
+        host: 'github',
+        hostName: 'GitHub',
+        prUrl: 'https://github.com/acme/widgets/pull/5',
+        threadId: 'T1',
+        outdated: false,
+      },
+    });
+    const ask = (question: string) => tools.call(caller, 'ask_owner', { comment_id, question });
+    const read = () => tools.call(caller, 'read_status', {});
+    await tools.call(caller, 'report_status', { summary: 'Review', phases: [] });
+    await ask('Rename it?');
+    const first = JSON.parse(await read()).pending_questions[0];
+    expect(first).toMatchObject({ comment_id, question: 'Rename it?' });
+    await expect(
+      tools.call(caller, 'end_turn', { waiting_for: 'answer', question: 'Rename it?' }),
+    ).rejects.toThrow('already waits');
+    const other = { sessionEnv: 'b', parentPid: 0 };
+    expect(await tools.call(other, 'read_status', {})).not.toContain('Rename it?');
+    const resolve = (asked_at: number, as = caller) =>
+      tools.call(as, 'resolve_owner_question', { comment_id, asked_at });
+    await expect(resolve(first.asked_at, other)).rejects.toMatchObject({ code: 'invalid' });
+    await ask('Remove it?');
+    await expect(resolve(first.asked_at)).rejects.toMatchObject({ code: 'invalid' });
+    expect(store.hasDiscussion(key, 'T1')).toBe(true);
+    const current = JSON.parse(await read()).pending_questions[0];
+    await resolve(current.asked_at);
+    expect(await read()).not.toContain('Remove it?');
+    expect(store.hasDiscussion(key, 'T1')).toBe(false);
+    expect(store.answerableQuestions().size).toBe(0);
+    expect(store.getThread(comment_id)).toMatchObject({ resolved: false, fix: false });
+  });
+
   it('records a turn that waits for an answer, and one that waits for nothing', async () => {
     const { store, tools } = setup();
     store.insertSession(sessionRecord({ id: 'a' }));

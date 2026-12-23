@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
-import { Inbox } from './inbox.ts';
+import { Inbox, isCurrentPopup } from './inbox.ts';
 
 const alert = {
   title: 'Review',
@@ -75,6 +75,185 @@ it('marks every reply in a resolved discussion as read and keeps other notices u
     { id: first, read: true },
   ]);
   expect(changed).toHaveBeenLastCalledWith(saved);
+});
+
+it('clears a Git question after an agent answers it and leaves other requests alone', async ({
+  onTestFinished,
+}) => {
+  const folder = mkdtempSync(join(tmpdir(), 'inbox-'));
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  const file = join(folder, 'notifications.json');
+  const inbox = new Inbox(file, vi.fn());
+  const question = { ...alert, entry: { ...alert.entry, askedAt: 10 } };
+  const first = inbox.receive(question);
+  const other = inbox.receive({ ...question, key: 'other' });
+  const prompt = inbox.receive({ sessionId: 's', title: 'Build', body: 'Continue?' });
+  await inbox.syncGit(async () => [{ key: alert.key, waiting: [], offline: false }]);
+  expect(new Inbox(file, vi.fn()).list()).toMatchObject([
+    { id: prompt, read: false },
+    { id: other, read: false },
+    { id: first, read: true },
+  ]);
+});
+
+it('replaces an unread thread alert with its question and keeps other grouped entries actionable', async ({
+  onTestFinished,
+}) => {
+  const folder = mkdtempSync(join(tmpdir(), 'inbox-'));
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  const inbox = new Inbox(join(folder, 'notifications.json'), vi.fn());
+  const question = { ...alert.entry, askedAt: 10 };
+  const other = { kind: 'comment' as const, id: 'other', threadId: null };
+  inbox.receive(alert);
+  const id = inbox.receive({ ...alert, entry: question, entries: [question, other] });
+  expect(isCurrentPopup(inbox.list(), id, alert)).toBe(true);
+  expect(inbox.list().filter((n) => !n.read)).toHaveLength(1);
+  await inbox.syncGit(async () => [{ key: alert.key, waiting: [other], offline: false }]);
+  expect(isCurrentPopup(inbox.list(), id, alert)).toBe(false);
+  expect(inbox.list()[0]).toMatchObject({
+    read: false,
+    source: { entry: other },
+    title: 'repo#1: 1 entry waits for you',
+    body: 'In the Git tab.',
+  });
+  await inbox.syncGit(async () => [{ key: alert.key, waiting: [], offline: false }]);
+  expect(inbox.list().every((n) => n.read)).toBe(true);
+});
+
+it('offers the remaining question on its own after restoring a group from disk', ({
+  onTestFinished,
+}) => {
+  const folder = mkdtempSync(join(tmpdir(), 'inbox-'));
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  const file = join(folder, 'notifications.json');
+  const question = { ...alert.entry, askedAt: 10, question: 'Ship it?' };
+  const other = { kind: 'comment' as const, id: 'other', threadId: null };
+  new Inbox(file, vi.fn()).receive({ ...alert, entry: question, entries: [other, question] });
+  const inbox = new Inbox(file, vi.fn());
+  inbox.markDiscussionRead({ key: alert.key, ref: 'other' });
+  expect(inbox.list()[0]).toMatchObject({ body: 'Ship it?', source: { entry: question } });
+  expect(inbox.list()[0]!.source).not.toHaveProperty('entries');
+});
+
+it('applies overlapping reads to the remaining entries of the same notice', async ({
+  onTestFinished,
+}) => {
+  const folder = mkdtempSync(join(tmpdir(), 'inbox-'));
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  const inbox = new Inbox(join(folder, 'notifications.json'), vi.fn());
+  const other = { kind: 'comment' as const, id: 'other', threadId: null };
+  inbox.receive({ ...alert, entries: [alert.entry, other] });
+  await Promise.all([
+    inbox.syncGit(async () => [{ key: alert.key, waiting: [other], offline: false }]),
+    inbox.syncGit(async () => [{ key: alert.key, waiting: [], offline: false }]),
+  ]);
+  expect(inbox.list()[0]?.read).toBe(true);
+});
+
+it('reconciles an archived session’s notice by item when another session takes over', async ({
+  onTestFinished,
+}) => {
+  const folder = mkdtempSync(join(tmpdir(), 'inbox-'));
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  const inbox = new Inbox(join(folder, 'notifications.json'), vi.fn());
+  inbox.receive({ ...alert, sessionId: 'old', entry: { ...alert.entry, askedAt: 10 } });
+  await inbox.syncGit(async (keys) => {
+    expect(keys).toEqual([alert.key]);
+    return [{ key: alert.key, waiting: [], offline: false }];
+  });
+  expect(inbox.list()[0]?.read).toBe(true);
+});
+
+it('keeps ordinary feedback unread until the host can identify what waits', async ({
+  onTestFinished,
+}) => {
+  const folder = mkdtempSync(join(tmpdir(), 'inbox-'));
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  const inbox = new Inbox(join(folder, 'notifications.json'), vi.fn());
+  inbox.receive(alert);
+  await inbox.syncGit(async () => [{ key: alert.key, waiting: [], offline: true }]);
+  expect(inbox.list()[0]?.read).toBe(false);
+});
+
+it('clears a saved unversioned notice offline without clearing a newer question', async ({
+  onTestFinished,
+}) => {
+  const folder = mkdtempSync(join(tmpdir(), 'inbox-'));
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  const file = join(folder, 'notifications.json');
+  new Inbox(file, vi.fn()).receive({
+    ...alert,
+    title: 'repo #1: the session asks you',
+    body: 'Ship it?',
+  });
+  const inbox = new Inbox(file, vi.fn());
+  inbox.markDiscussionRead({ key: alert.key, ref: 'thread', askedAt: 10 });
+  await inbox.syncGit(async () => [{ key: alert.key, waiting: [], offline: true }]);
+  expect(inbox.list()[0]?.read).toBe(true);
+  inbox.receive({ ...alert, entry: { ...alert.entry, askedAt: 20 } });
+  inbox.markDiscussionRead({ key: alert.key, ref: 'thread', askedAt: 10 });
+  expect(inbox.list()[0]?.read).toBe(false);
+});
+
+it('keeps a new reply unread when it arrives during question resolution', async ({
+  onTestFinished,
+}) => {
+  const folder = mkdtempSync(join(tmpdir(), 'inbox-'));
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  const file = join(folder, 'notifications.json');
+  const inbox = new Inbox(file, vi.fn());
+  const question = inbox.receive({ ...alert, entry: { ...alert.entry, askedAt: 10 } });
+  const before = inbox.list();
+  const reply = { ...alert.entry, id: 'later' };
+  const newer = inbox.receive({ ...alert, entry: reply });
+  inbox.markDiscussionRead({ key: alert.key, ref: 'thread', askedAt: 10 }, before);
+  await inbox.syncGit(async () => [{ key: alert.key, waiting: [reply], offline: false }]);
+  expect(new Inbox(file, vi.fn()).list()).toMatchObject([
+    { id: newer, read: false },
+    { id: question, read: true },
+  ]);
+});
+
+it('leaves existing replies to Git when clearing a question from the same thread', async ({
+  onTestFinished,
+}) => {
+  const folder = mkdtempSync(join(tmpdir(), 'inbox-'));
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  const file = join(folder, 'notifications.json');
+  const saved = new Inbox(file, vi.fn());
+  const question = saved.receive({ ...alert, entry: { ...alert.entry, askedAt: 10 } });
+  const reply = { ...alert.entry, id: 'later' };
+  const newer = saved.receive({ ...alert, entry: reply });
+  const inbox = new Inbox(file, vi.fn());
+  inbox.markDiscussionRead({ key: alert.key, ref: 'thread', askedAt: 10 });
+  await inbox.syncGit(async () => [{ key: alert.key, waiting: [reply], offline: false }]);
+  expect(inbox.list()).toMatchObject([
+    { id: newer, read: false },
+    { id: question, read: true },
+  ]);
+  await inbox.syncGit(async () => [{ key: alert.key, waiting: [], offline: false }]);
+  expect(inbox.list().every((n) => n.read)).toBe(true);
+});
+
+it('retires a legacy group after a terminal answer even when a reply still waits', async ({
+  onTestFinished,
+}) => {
+  const folder = mkdtempSync(join(tmpdir(), 'inbox-'));
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  const file = join(folder, 'notifications.json');
+  new Inbox(file, vi.fn()).receive({
+    ...alert,
+    title: 'repo #1: 2 new entries wait for you',
+    body: '1 with a question of the session.',
+  });
+  const inbox = new Inbox(file, vi.fn());
+  const reply = { ...alert.entry, id: 'later' };
+  await inbox.syncGit(async () => [
+    { key: alert.key, waiting: [{ ...reply, askedAt: 10 }], offline: true },
+  ]);
+  expect(inbox.list()[0]?.read).toBe(false);
+  await inbox.syncGit(async () => [{ key: alert.key, waiting: [reply], offline: false }]);
+  expect(inbox.list()[0]?.read).toBe(true);
 });
 
 it('matches a discussion without a thread by its entry id', ({ onTestFinished }) => {

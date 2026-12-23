@@ -103,6 +103,86 @@ test('resolving a discussion from Git clears its unread count without opening th
   }
 });
 
+for (const from of ['terminal', 'bell', 'terminal after an upgrade'] as const)
+  test(`resolving from the ${from} clears Overview, the bell and Git together`, async () => {
+    const daemon = await startTestDaemon();
+    let app: TestApp | undefined;
+    try {
+      const cwd = gitRepo(daemon, 'widgets');
+      const session = await startScriptSession(daemon, { cwd, title: 'Review widgets' });
+      const key = 'github:acme/widgets#5';
+      const url = 'https://github.com/acme/widgets/pull/5';
+      const db = openDatabase(resolvePaths(daemon.env).database);
+      let comment_id: number;
+      try {
+        const store = new Store(db);
+        store.addArtifact(session.id, { kind: 'pr', title: '#5', url });
+        store.saveHostItem(key, { ...prRead(), fetchedAt: Date.now(), final: false });
+        comment_id = store.createThread({
+          sessionId: session.id,
+          root: cwd,
+          path: 'export.ts',
+          fromLine: 1,
+          toLine: 1,
+          host: { host: 'github', hostName: 'GitHub', threadId: 'T1', prUrl: url, outdated: false },
+        });
+      } finally {
+        db.close();
+      }
+      const agent = await agentScript(daemon, session.id);
+      try {
+        const question = 'Export archived widgets?';
+        await agent.call('report_status', { summary: 'Review the export.', phases: [] });
+        await agent.call('ask_owner', { comment_id, question });
+        const { pending_questions } = JSON.parse(await agent.call('read_status', {}));
+        const { asked_at } = pending_questions[0];
+        const profile = mkdtempSync(join(daemon.home, 'inbox-'));
+        const legacy = from === 'terminal after an upgrade';
+        if (legacy) {
+          const items = await daemon.client.request('git.waiting', { keys: [key] });
+          expect(items[0]?.offline).toBe(true);
+        }
+        new Inbox(join(profile, 'notifications.json'), () => {}).receive({
+          sessionId: session.id,
+          key,
+          entry: {
+            kind: 'thread',
+            id: 'C1',
+            threadId: 'T1',
+            ...(legacy ? {} : { askedAt: asked_at }),
+          },
+          title: 'acme/widgets #5: the session asks you',
+          body: question,
+        });
+        app = await launchApp(daemon, profile);
+        const page = app.window;
+        await page.getByRole('tab', { name: 'Overview' }).click();
+        const request = page.getByRole('region', { name: 'Needs you' });
+        await expect(request.getByText(question)).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Notifications, 1 unread' })).toBeVisible();
+        if (from !== 'bell') await agent.call('resolve_owner_question', { comment_id, asked_at });
+        else {
+          await page.getByRole('button', { name: 'Notifications, 1 unread' }).click();
+          const panel = page.getByRole('dialog', { name: 'Notifications' });
+          await panel.getByRole('button', { name: 'Resolve discussion' }).click();
+        }
+        await expect(request).toHaveCount(0);
+        await expect(page.getByRole('button', { name: 'Notifications, 0 unread' })).toBeVisible();
+        await page.keyboard.press('Escape');
+        await page.getByRole('tab', { name: 'Terminal', exact: true }).click();
+        await page.getByRole('tab', { name: /Activity/ }).click();
+        await expect(page.getByText(question, { exact: true })).toHaveCount(0);
+        const view = await daemon.client.request('git.get', { sessionId: session.id });
+        expect(view.items.find((item) => item.key === key)?.waiting).toEqual([]);
+      } finally {
+        await agent.close();
+      }
+    } finally {
+      await app?.close();
+      await daemon.stop();
+    }
+  });
+
 test('notification history and read state survive closing the desktop app', async () => {
   const daemon = await startTestDaemon();
   let app: TestApp | undefined;
