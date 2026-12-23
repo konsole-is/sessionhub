@@ -2,6 +2,7 @@ import type {
   HostComment,
   HostReview,
   HostReviewThread,
+  ReviewEntry,
   ReviewComment,
   ReviewOverall,
   ReviewView,
@@ -60,9 +61,6 @@ export const discussionOf = (view: ReviewView, about: ThreadAbout): Thread | und
 
 /** The private threads on lines and files, without the discussions about a comment. */
 export const codeThreads = (view: ReviewView) => view.threads.filter((thread) => !thread.about);
-
-/** An entry of the list in Reviews. */
-export type ReviewEntry = { kind: 'yours' } | { kind: 'others' } | { kind: 'sent'; id: string };
 
 /** The files of the pull request in the order of Changes. */
 const pathsInOrder = (view: ReviewView) => [
@@ -142,4 +140,23 @@ export function commentsInOrder(view: ReviewView): ReviewComment[] {
         a.file - b.file || a.path.localeCompare(b.path) || a.line - b.line || a.id - b.id,
     )
     .map(({ comment }) => comment);
+}
+
+/** The same string for each value that names one entry. */
+export const entryKey = (entry: ReviewEntry) =>
+  entry.kind === 'sent' ? `sent ${entry.id}` : entry.kind;
+
+/** The new comments that the entry `entry` of Reviews shows. */
+export function newIn(view: ReviewView, entry: ReviewEntry): string[] {
+  const isNew = new Set(view.newComments);
+  if (isNew.size === 0 || entry.kind === 'yours') return [];
+  const ids =
+    entry.kind === 'sent'
+      ? sentThreads(view, entry.id).flatMap((thread) => thread.comments.map(({ id }) => id))
+      : otherItems(view).flatMap((item) =>
+          item.kind === 'thread'
+            ? item.thread.comments.map(({ id }) => id)
+            : [item.kind === 'comment' ? item.comment.id : item.review.id],
+        );
+  return ids.filter((id) => isNew.has(id));
 }

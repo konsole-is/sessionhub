@@ -198,6 +198,7 @@ describe('a review that went out', manyGitCommands, () => {
       hosts: new HostRegistry([env.host]),
       reviews: reviewSessions,
       config: () => ({}) as Config,
+      alert: () => {},
       readWaitMs: 10,
     });
     await poller.read(session.id);

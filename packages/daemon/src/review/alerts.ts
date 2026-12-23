@@ -35,7 +35,7 @@ function destination({ kind, id, threadId, askedAt }: WaitingEntry): GitAlert['e
 }
 
 /** The first line of `text`, at most 120 characters. */
-function firstLine(text: string): string {
+export function firstLine(text: string): string {
   const line = text.trim().split('\n')[0] ?? '';
   return line.length > 120 ? `${line.slice(0, 119)}…` : line;
 }

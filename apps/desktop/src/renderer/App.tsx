@@ -25,7 +25,12 @@ import { SettingsView, type SectionId } from './features/settings/SettingsView.t
 import type { SessionActions } from './features/session/SessionHeader.tsx';
 import { FilePage, SharedFileContext } from './features/overview/FilePage.tsx';
 import { NavigationContext, useNavigation } from './navigation.ts';
-import { shownTabOf, SessionView, type Tab } from './features/session/SessionView.tsx';
+import {
+  shownTabOf,
+  SessionView,
+  type Tab,
+  type ReviewTarget,
+} from './features/session/SessionView.tsx';
 import { StartingView } from './features/session/StartingView.tsx';
 import { isTalkKey, releasesTalk } from './features/speech/push-to-talk.ts';
 import { SpeechContext, useSpeechController } from './features/speech/useSpeech.tsx';
@@ -299,10 +304,16 @@ export function App() {
     fromTab: Tab;
     nonce: number;
   } | null>(null);
+  const [reviewTarget, setReviewTarget] = useState<(ReviewTarget & { sessionId: string }) | null>(
+    null,
+  );
+  if (reviewTarget && (shownTabOf(tab, true) !== 'reviews' || shownId !== reviewTarget.sessionId))
+    setReviewTarget(null);
   const [openedNotice, setOpenedNotice] = useState<typeof pendingNotice>(null);
   const openNotice = useCallback(
     (source: NoticeSource, noticeId: string) => {
       setGitTarget(null);
+      setReviewTarget(null);
       setOpenedNotice(null);
       setPendingNotice({
         recordOrigin: dialogOrInboxOpen() ? null : captureOrigin(),
@@ -355,7 +366,15 @@ export function App() {
       setSelectedId(source.sessionId);
       setOpenedNotice(pendingNotice);
       if (source.kind === 'session') setTab('overview');
-      else {
+      else if (source.kind === 'review') {
+        setTab('reviews');
+        setReviewTarget({
+          sessionId: source.sessionId,
+          entry: { ...source.comments[0]!.entry },
+          // The notice gets read once the owner saw all of its comments.
+          onOpened: () => setReviewTarget(null),
+        });
+      } else {
         setTab('git');
         setGitTarget({
           sessionId: source.sessionId,
@@ -870,6 +889,7 @@ export function App() {
                     focus={focus?.sessionId === pageSession.id ? focus.focus : null}
                     onFocusHandled={clearFocus}
                     gitTarget={gitTarget?.sessionId === pageSession.id ? gitTarget : null}
+                    reviewTarget={reviewTarget?.sessionId === pageSession.id ? reviewTarget : null}
                     onOverviewResult={
                       openedNotice?.source.kind === 'session'
                         ? (loaded) => {

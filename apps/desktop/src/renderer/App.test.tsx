@@ -8,7 +8,7 @@ import { change, changeFile, changesView, fileContent, thread, workspace } from 
 import { projectStep, projectView, session } from './test/fixtures.ts';
 import { issueItem, prItem, pullRequestDetail, waitingComment } from './test/git.ts';
 import { renderWithQueries } from './test/render.tsx';
-import { hostThread, reviewView } from './test/reviews.ts';
+import { hostThread, reviewView, sentReview } from './test/reviews.ts';
 import { findTab } from './features/settings/settingsTestSetup.tsx';
 import {
   defaultConfig,
@@ -2741,6 +2741,44 @@ describe('App alerts', () => {
     await userEvent.click(screen.getByRole('tab', { name: 'Git' }));
     expect(await screen.findByRole('tab', { name: 'Summary' })).toHaveAttribute(
       'aria-selected',
+      'true',
+    );
+  });
+  it('opens the review of a clicked notification once, and leaves the notice to the daemon', async () => {
+    const review = { slug: 'acme/api', number: 7, title: 'Renew', author: 'sam' };
+    const { alerts } = setup(
+      [session({ id: 's1' }), session({ id: 's2', title: 'Review Renew', review })],
+      {
+        'reviews.get': ({ sessionId }) =>
+          reviewView({
+            sessionId,
+            host: { viewer: 'owner', reviews: [], comments: [], sentReviews: [sentReview()] },
+          }),
+      },
+    );
+    await screen.findByRole('heading', { name: 'Add retries' });
+    act(() =>
+      alerts.open(
+        {
+          kind: 'review',
+          sessionId: 's2',
+          comments: [
+            { id: 'a', entry: { kind: 'sent', id: 'PRR_1' } },
+            { id: 'b', entry: { kind: 'others' } },
+          ],
+        },
+        'notice-1',
+      ),
+    );
+    const sent = () => screen.findByRole('button', { name: /^Changes requested/ });
+    await waitFor(async () => expect(await sent()).toHaveAttribute('aria-current', 'true'));
+    expect(alerts.mark).not.toHaveBeenCalled();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: /^New review/ }));
+    await user.click(screen.getByRole('tab', { name: 'Terminal' }));
+    await user.click(screen.getByRole('tab', { name: /^Reviews/ }));
+    expect(await screen.findByRole('button', { name: /^New review/ })).toHaveAttribute(
+      'aria-current',
       'true',
     );
   });

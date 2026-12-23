@@ -55,6 +55,7 @@ import {
   type ReviewRecord,
   type Store,
 } from '../store/store.ts';
+import { newComments } from './new-comments.ts';
 import { localClones, withClones, type Clone } from './candidates.ts';
 import { mapPlace, oldSideFile } from './line-map.ts';
 import type { ProposalRow } from './proposals.ts';
@@ -118,8 +119,8 @@ export class ReviewSessionService {
   /** The first post of each public reply whose answer from the host is unknown. */
   private readonly unsure = new Map<string, FirstPost>();
   private readonly finishedWrites = new Map<string, number>();
-  /** How many suggestions the apps last heard of, by session id. */
-  private readonly shownWaiting = new Map<string, number>();
+  /** What the apps last heard that each session waits for, by session id. */
+  private readonly shownWaiting = new Map<string, string | null>();
 
   constructor(options: ReviewSessionDeps) {
     this.store = options.store;
@@ -295,6 +296,9 @@ export class ReviewSessionService {
               suggestions: null,
               hostThreads: [],
               hostData: NO_HOST_DATA,
+              newSince: Date.now(),
+              seenComments: [],
+              notifiedComments: [],
               createdAt: Date.now(),
             });
           } catch (error) {
@@ -409,6 +413,7 @@ export class ReviewSessionService {
         ? review.suggestions
         : stoppedRequest(review.suggestions),
       host: review.hostData,
+      newComments: newComments(review).map((comment) => comment.id),
     };
   }
 
@@ -509,7 +514,7 @@ export class ReviewSessionService {
 
   /** Tells the apps to read the state of the session again when `asShown` can give another one. */
   reviewChanged(sessionId: string): void {
-    const waiting = this.waitingSuggestions(sessionId);
+    const waiting = this.waitingFor(sessionId);
     if (waiting === this.shownWaiting.get(sessionId)) return;
     this.shownWaiting.set(sessionId, waiting);
     this.notifier.changed('sessions');
@@ -522,20 +527,54 @@ export class ReviewSessionService {
       .filter((comment) => comment.state === 'proposed' && !comment.outdated).length;
   }
 
+  /** What a review session waits for from the owner, in words, or null when nothing waits. */
+  private waitingFor(sessionId: string): string | null {
+    const review = this.store.review(sessionId);
+    const suggestions = this.waitingSuggestions(sessionId);
+    const comments = review ? newComments(review).filter(({ notifies }) => notifies).length : 0;
+    const parts = [
+      ...(suggestions > 0
+        ? [`${suggestions} ${suggestions === 1 ? 'suggestion' : 'suggestions'} to decide`]
+        : []),
+      ...(comments > 0 ? [`${comments} new ${comments === 1 ? 'comment' : 'comments'}`] : []),
+    ];
+    return parts.length > 0 ? parts.join(', ') : null;
+  }
+
+  /** The ids of the new comments of each review session of `sessionIds`. */
+  newComments(sessionIds: string[]): ResultOf<'reviews.newComments'> {
+    return sessionIds.map((sessionId) => {
+      const review = this.store.review(sessionId);
+      return { sessionId, ids: review ? newComments(review).map(({ id }) => id) : [] };
+    });
+  }
+
+  /** Records that the owner saw the comments `ids` on the host, as `reviews.markSeen` says. */
+  markSeen(sessionId: string, ids: string[]): null {
+    const review = this.reviewOf(sessionId);
+    const isNew = new Set(newComments(review).map((comment) => comment.id));
+    const seen = ids.filter((id) => isNew.has(id));
+    if (seen.length === 0) return null;
+    this.store.updateReview(sessionId, { seenComments: [...review.seenComments, ...seen] });
+    this.notifier.changed('reviews', sessionId);
+    return null;
+  }
+
   /**
    * The sessions as the apps show them: a review session that waits or is idle needs the owner
-   * while suggestions wait for a decision. The stored state does not change.
+   * while suggestions wait for a decision, or a new comment that notifies is not seen. The
+   * stored state does not change.
    */
   asShown<T extends Session>(sessions: T[]): T[] {
     return sessions.map((session) => {
       if (!session.review || session.needsReopen) return session;
       if (session.state !== 'waiting' && session.state !== 'idle') return session;
-      const count = this.waitingSuggestions(session.id);
-      if (count === 0) return session;
+      const attention = this.waitingFor(session.id);
+      if (attention === null) return session;
       return {
         ...session,
         state: 'needs_you',
-        attention: `${count} ${count === 1 ? 'suggestion' : 'suggestions'} to decide`,
+        attention,
         attentionKind: 'review',
         attentionOptions: null,
         waitingSince: null,
@@ -845,7 +884,12 @@ export class ReviewSessionService {
             ({ sent, since, held }) => host.findOwnReply(thread.id, sent, since, held),
             (sent) => host.reply(thread.id, sent),
           );
+          // An app can report comments as seen while the reply is on its way.
+          const { seenComments } = this.reviewOf(sessionId);
           this.store.updateReview(sessionId, {
+            seenComments: [
+              ...new Set([...seenComments, ...[...thread.comments, comment].map(({ id }) => id)]),
+            ],
             hostThreads: hostThreads.map((each) =>
               each === thread ? { ...each, comments: withComment(each.comments, comment) } : each,
             ),
@@ -868,6 +912,9 @@ export class ReviewSessionService {
           );
           this.store.updateReview(sessionId, {
             hostData: { ...hostData, comments: withComment(hostData.comments, comment) },
+            ...(answered
+              ? { seenComments: [...this.reviewOf(sessionId).seenComments, answered.id] }
+              : {}),
           });
         }
       } finally {

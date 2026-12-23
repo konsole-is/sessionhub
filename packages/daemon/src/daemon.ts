@@ -375,6 +375,7 @@ export class Daemon {
       hosts,
       reviews: this.reviewSessions,
       config,
+      alert: (alert) => this.server.broadcast('session.alert', alert),
     });
     this.server = new SocketServer(this.handlers());
 
@@ -979,6 +980,8 @@ export class Daemon {
       'reviews.readCommitFile': ({ sessionId, path, commit }) =>
         this.reviewSessions.readCommitFile(sessionId, path, commit),
       'reviews.reply': (params) => this.reviewSessions.reply(params),
+      'reviews.newComments': ({ sessionIds }) => this.reviewSessions.newComments(sessionIds),
+      'reviews.markSeen': ({ sessionId, ids }) => this.reviewSessions.markSeen(sessionId, ids),
       'reviews.addDraft': (params) => this.reviewSessions.addDraft(params),
       'reviews.updateComment': (params) => this.reviewSessions.updateComment(params),
       'reviews.propose': ({ sessionId }) => this.reviewSessions.propose(sessionId),

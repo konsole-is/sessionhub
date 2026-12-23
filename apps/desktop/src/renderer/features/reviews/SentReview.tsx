@@ -4,6 +4,7 @@ import { plural, when } from '../../components/format.ts';
 import { Markdown } from '../overview/Markdown.tsx';
 import { Answer } from './Answer.tsx';
 import { COMMIT_GONE, CommitExcerpt } from './Excerpt.tsx';
+import { NewMark } from './NewMark.tsx';
 import { OpenThread, Place, type Lines, type OpenFile } from './Place.tsx';
 import { lineLabel } from './ReviewComments.tsx';
 import { sentThreads, stateOf } from './review.ts';
@@ -88,7 +89,7 @@ function SentComment({
           <div key={comment.id} className={styles.message}>
             {index > 0 && (
               <p className={styles.who}>
-                <b>{comment.author.login}</b> {when(comment.createdAt)}{' '}
+                <b>{comment.author.login}</b> {when(comment.createdAt)} <NewMark id={comment.id} />{' '}
                 {comment.pending && <Badge>Not submitted</Badge>}
               </p>
             )}

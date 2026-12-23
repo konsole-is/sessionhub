@@ -1,7 +1,7 @@
 import type { HostComment, HostItemLink, HostUser } from '@sessionhub/protocol';
 
 export const userFields = 'author { login __typename }';
-export const commentFields = `id url body createdAt lastEditedAt ${userFields}`;
+export const commentFields = `id url body createdAt publishedAt lastEditedAt ${userFields}`;
 export const pageBefore = 'pageInfo { hasPreviousPage startCursor }';
 /** The last comments of an issue or a pull request, and how many it has. */
 export const conversationFields = `comments(last: 100) { totalCount nodes { ${commentFields} } ${pageBefore} }`;
@@ -18,6 +18,7 @@ export interface CommentNode {
   url?: string;
   body: string;
   createdAt: string;
+  publishedAt?: string | null;
   lastEditedAt?: string | null;
   /** Only on a comment of a review thread. */
   state?: 'PENDING' | 'SUBMITTED';
@@ -48,12 +49,15 @@ export function toUser(node: UserNode | null | undefined): HostUser {
 }
 
 export function toComment(node: CommentNode): HostComment {
+  const publishedAt = node.publishedAt ? Date.parse(node.publishedAt) : null;
+  const createdAt = Date.parse(node.createdAt);
   return {
     id: node.id,
     url: node.url,
     author: toUser(node.author),
     body: node.body,
-    createdAt: Date.parse(node.createdAt),
+    createdAt,
+    ...(publishedAt !== null && publishedAt > createdAt ? { publishedAt } : {}),
     editedAt: node.lastEditedAt ? Date.parse(node.lastEditedAt) : null,
     ...(node.state === 'PENDING' ? { pending: true } : {}),
   };

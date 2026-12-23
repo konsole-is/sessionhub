@@ -415,6 +415,12 @@ const migrations: string[] = [
   // host_data is the JSON of a ReviewHostData.
   `ALTER TABLE reviews ADD COLUMN host_data TEXT;
   ALTER TABLE review_comments ADD COLUMN host_review_id TEXT;`,
+  // The first two are JSON arrays of comment ids of the code host. Only comments from after
+  // new_since are new, so that none from before this version is.
+  `ALTER TABLE reviews ADD COLUMN seen_comments TEXT;
+  ALTER TABLE reviews ADD COLUMN notified_comments TEXT;
+  ALTER TABLE reviews ADD COLUMN new_since INTEGER;
+  UPDATE reviews SET new_since = unixepoch() * 1000;`,
 ];
 
 export type Database = DatabaseSync;

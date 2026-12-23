@@ -17,6 +17,7 @@ import { Icon } from '../../components/Icon.tsx';
 import { DraftSpeech } from '../speech/DraftSpeech.tsx';
 import { Answer } from './Answer.tsx';
 import { Discussion, DiscussButton, UpdatedNote } from './Discussion.tsx';
+import { NewMark } from './NewMark.tsx';
 import { OpenThread, type OpenFile } from './Place.tsx';
 import { focusBlock, useReviewState } from './reviewState.ts';
 import { useUnsavedField } from './unsaved.ts';
@@ -265,7 +266,8 @@ export function CommentBlock({ comment }: { comment: ReviewComment }) {
 /**
  * A review thread that exists on GitHub, with the draft replies that go out with the next Submit.
  * A resolved thread without a draft reply shows as one line until it is opened. With
- * `onOpenFile`, the thread is away from its code: it names its lines and always starts as one line.
+ * `onOpenFile`, the thread is away from its code: it names its lines, and starts as one
+ * line also when it is open on GitHub. A thread with a new comment starts open.
  */
 export function HostThreadBlock({
   thread,
@@ -274,7 +276,7 @@ export function HostThreadBlock({
   thread: HostReviewThread;
   onOpenFile?: OpenFile;
 }) {
-  const { view } = useReviewState();
+  const { view, fresh } = useReviewState();
   const replies = view.comments.filter(
     (comment) => comment.replyTo === thread.id && comment.state === 'draft',
   );
@@ -284,7 +286,10 @@ export function HostThreadBlock({
   const start = thread.line === null ? thread.originalStartLine : thread.startLine;
   const range = line === null ? '' : `, ${lineLabel({ fromLine: start ?? null, toLine: line })}`;
   const place = `on ${thread.path}${range.toLowerCase()}`;
-  const [opened, setOpened] = useState(false);
+  const hasNew = thread.comments.some(({ id }) => fresh?.has(id));
+  // Until the owner chooses, a thread with a new comment is open.
+  const [chosen, setChosen] = useState<boolean | null>(null);
+  const opened = chosen ?? hasNew;
   const folds = (thread.resolved || away) && replies.length === 0;
   const folded = folds && !opened;
   // Folded after it was open, the thread keeps the texts in its fields.
@@ -306,10 +311,11 @@ export function HostThreadBlock({
           type="button"
           className={styles.threadToggle}
           aria-expanded={!folded}
-          onClick={() => setOpened(!opened)}
+          onClick={() => setChosen(!opened)}
         >
           {thread.resolved && <Badge tone="done">resolved</Badge>}
           {thread.outdated && <Badge>outdated</Badge>}
+          {folded && hasNew && <Badge tone="attention">New</Badge>}
           <span className={styles.author}>{first?.author.login}</span>
           {away && <span className={styles.place}>{place}</span>}
           <span className={styles.excerpt}>{folded && first?.body}</span>
@@ -327,7 +333,8 @@ export function HostThreadBlock({
         <div hidden={folded}>
           {thread.comments.map((comment) => (
             <div key={comment.id} className={styles.hostComment}>
-              <span className={styles.author}>{comment.author.login}</span>
+              <span className={styles.author}>{comment.author.login}</span>{' '}
+              <NewMark id={comment.id} />
               {comment.pending && <Badge>Not submitted</Badge>}
               <Markdown breaks className={styles.text!} text={comment.body} />
             </div>
@@ -340,7 +347,7 @@ export function HostThreadBlock({
             about={{ kind: 'hostThread', id: thread.id }}
             target={{ kind: 'thread', threadId: thread.id }}
             // A thread that someone resolves while the owner writes stays open.
-            onOpen={() => setOpened(true)}
+            onOpen={() => setChosen(true)}
           />
         </div>
       )}

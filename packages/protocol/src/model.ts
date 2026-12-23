@@ -482,6 +482,8 @@ export interface HostComment {
   /** Markdown source. */
   body: string;
   createdAt: number;
+  /** When others could first see it, if that is later: a review holds it back until Submit. */
+  publishedAt?: number;
   /** When its author last changed it, or null when no one did. */
   editedAt: number | null;
   /** The owner wrote it in a review that is not submitted, so only the owner sees it there. */
@@ -654,6 +656,8 @@ export interface WaitingEntry {
 
 export interface SessionAlert {
   sessionId: string;
+  /** The new comments that the alert is about, oldest first, each with its entry of Reviews. */
+  review?: { comments: Array<{ id: string; entry: ReviewEntry }> };
   title: string;
   body: string;
 }
@@ -1125,7 +1129,15 @@ export interface ReviewView {
   suggestions: SuggestionRequest | null;
   /** The pull request on the code host, outside its files. An older daemon leaves it out. */
   host?: ReviewHostData;
+  /**
+   * The ids of the comments and reviews on the code host that are new to the owner, until
+   * `reviews.markSeen`. An older daemon leaves it out.
+   */
+  newComments?: string[];
 }
+
+/** An entry of the list in the Reviews tab. `id` is the id of a sent review. */
+export type ReviewEntry = { kind: 'yours' } | { kind: 'others' } | { kind: 'sent'; id: string };
 
 /** Where a public reply of a review session goes. */
 export type ReviewReplyTarget =

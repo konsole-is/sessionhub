@@ -5,6 +5,7 @@ import { when } from '../../components/format.ts';
 import { Markdown } from '../overview/Markdown.tsx';
 import { useRestartHint } from '../restart/hint.ts';
 import { Answer, PUBLIC_HINT } from './Answer.tsx';
+import { NewMark } from './NewMark.tsx';
 import type { OpenFile } from './Place.tsx';
 import { HostThreadBlock } from './ReviewComments.tsx';
 import { otherItems } from './review.ts';
@@ -26,6 +27,7 @@ function Whole({ comment, review }: { comment: HostComment; review?: HostReview 
       <header className={styles.cardHead}>
         <b>{login}</b>
         {review && <Verdict state={review.state} />}
+        <NewMark id={comment.id} />
         <span className={styles.dim}>
           {review ? 'overall comment' : 'on the pull request'}, {when(comment.createdAt)}
           {comment.editedAt !== null && ' · edited'}

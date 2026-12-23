@@ -1,4 +1,5 @@
 import { useNavigationDetail } from '../../navigation.ts';
+import type { ReviewEntry } from '@sessionhub/protocol';
 import { use, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import {
@@ -46,7 +47,7 @@ import {
 } from './ReviewComments.tsx';
 import { ReviewContext, useReviewState, type ReviewState } from './reviewState.ts';
 import { ReviewHeader } from './ReviewHeader.tsx';
-import { codeThreads, type ReviewEntry } from './review.ts';
+import { codeThreads } from './review.ts';
 import { SubmitBar } from './SubmitBar.tsx';
 import { useUnsavedField } from './unsaved.ts';
 import styles from './ReviewView.module.css';

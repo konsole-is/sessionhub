@@ -10,7 +10,7 @@ sessionhub is not another code editor. It is mission control for your agents.
 - Review like a pull request, fix like a chat. Comment on a line, and the agent picks it up.
 - Ship without leaving the app. Your git changes, pull requests and CI checks sit next to the agent that made them.
 - Hand off review feedback. Comments on GitHub go straight to the agent, which answers and resolves them.
-- Review the pull requests of others in the app. An agent groups the files, answers your questions and proposes comments. Nothing reaches GitHub until you submit one review.
+- Review the pull requests of others in the app. An agent groups the files, answers your questions and proposes comments. The agent posts nothing to GitHub: you submit the review. Then read the answers, reply from the app, and get a notification when the author writes.
 - Talk instead of type. Hold a key and speak your next instruction.
 - Nothing gets lost. Close the window or restart your computer, and your agents pick up where they left off.
 
