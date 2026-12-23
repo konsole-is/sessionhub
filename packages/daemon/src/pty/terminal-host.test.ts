@@ -260,6 +260,22 @@ describe('TerminalHost', () => {
     expect((await host.snapshot('shell')).replyFrom).toBe(0);
   });
 
+  it('keeps only the unanswered query after trimming old redraws', async () => {
+    const host = new TerminalHost();
+    host.spawn({ id: 'shell', shell: '/bin/sh', args: [], cwd: '/', env: {} });
+    const child = ptys.at(-1)!;
+    child.output('redraw\r'.repeat(100));
+    child.output('x'.repeat(1_999_950) + 'old\x1b[6n');
+    const first = await host.snapshot('shell');
+    host.acknowledge('shell', { generation: first.generation!, end: first.end! });
+    const pending = 'new\x1b]11;?\x07';
+    child.output(pending);
+    const next = await host.snapshot('shell');
+    expect(next.replayStart).toBeGreaterThan(0);
+    expect(next.buffer.slice(next.replyFrom)).toBe(pending);
+    expect(next.replayStart! + next.replyFrom!).toBe(first.end);
+  });
+
   it('gives the current size of the terminal with its snapshot', async () => {
     const host = new TerminalHost();
     host.spawn({ id: 'shell-3', shell: '/bin/sh', args: [], cwd: '/', env: {} });
