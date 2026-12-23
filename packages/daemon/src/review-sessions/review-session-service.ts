@@ -389,15 +389,17 @@ export class ReviewSessionService {
         .map(publicComment),
       proposedOnce: review.proposedOnce,
       pendingReview: review.pendingReview,
-      proposedReview:
-        review.proposedReview?.head === review.head && review.proposedReview.base === review.base
-          ? review.proposedReview
-          : null,
+      proposedReview: this.proposedNow(review),
       overall: review.overall,
       suggestions: this.sessions.agentRunning(sessionId)
         ? review.suggestions
         : stoppedRequest(review.suggestions),
     };
+  }
+
+  /** The proposed overall comment, unless it reviewed another diff than the pinned one. */
+  private proposedNow({ proposedReview, head, base }: ReviewRecord): ProposedReview | null {
+    return proposedReview?.head === head && proposedReview.base === base ? proposedReview : null;
   }
 
   /**
@@ -418,9 +420,13 @@ export class ReviewSessionService {
       const before = changed ? review.proposedReview : review.overall;
       // A verdict on other commits does not carry over to this text.
       const event = before?.head === writtenAt ? before.event : null;
+      // Without a text of the owner, a proposal that waits would go out in its place.
+      const waits = !changed && this.proposedNow(review) !== null;
       this.store.updateReview(sessionId, {
         overall:
-          text === null ? null : { body: text, event, by: 'you', at: Date.now(), head: writtenAt },
+          text === null && !waits
+            ? null
+            : { body: text ?? '', event, by: 'you', at: Date.now(), head: writtenAt },
         ...(changed ? { proposedReview: null } : {}),
       });
       this.notifier.changed('reviews', sessionId);

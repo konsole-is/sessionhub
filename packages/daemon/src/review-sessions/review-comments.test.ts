@@ -441,6 +441,21 @@ describe('drafts and comment actions', manyGitCommands, () => {
       expect((await view()).overall).toMatchObject({ head: env.repo.mergeBase, event: null });
     });
 
+    it('keeps the choice of no text while a proposal waits', async () => {
+      await set('Mine.');
+      await env.daemon.reviewSessions.storeProposals(session.id, [], proposed(6, 'Good.'));
+      await set(' ');
+      expect(await view()).toMatchObject({
+        overall: { body: '', by: 'you' },
+        proposedReview: { body: 'Good.' },
+      });
+      await env.client.request('reviews.useProposedOverall', {
+        sessionId: session.id,
+        proposal: 6,
+      });
+      expect((await view()).overall).toMatchObject({ body: 'Good.' });
+    });
+
     it('goes away with a blank text, and after a Submit', async () => {
       await set('Mine.');
       await set('  ');

@@ -8,9 +8,13 @@ export const toDecide = (view: ReviewView) =>
 export const sendable = (view: ReviewView) =>
   view.comments.filter((comment) => comment.state === 'draft' && !comment.outdated);
 
-/** The overall comment that the next Submit sends: the one of the owner, else the proposed one. */
+/**
+ * The overall comment that the next Submit sends: the one of the owner, else the proposed one.
+ * Null when there is none to send, also when the owner removed the text while a
+ * `proposedReview` waited.
+ */
 export function overallOf(view: ReviewView): ReviewOverall | null {
-  if (view.overall) return view.overall;
+  if (view.overall) return view.overall.body ? view.overall : null;
   const proposed = view.proposedReview;
   if (!proposed) return null;
   const { body, event, at, head } = proposed;

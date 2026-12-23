@@ -351,6 +351,20 @@ describe('ReviewsView overall comment', () => {
     await waitFor(() => expect(section).toHaveFocus());
   });
 
+  it('sends no waiting text of the agent in place of one that the owner removed', async () => {
+    show(
+      reviewView({
+        overall: { body: '', event: null, by: 'you', at: 1, head },
+        proposedReview: proposal('All good.', 8),
+      }),
+    );
+    const section = await screen.findByRole('region', { name: 'Overall comment' });
+    expect(section).toHaveTextContent('No overall comment yet.');
+    const newer = within(section).getByRole('group', { name: 'Newer text by Claude' });
+    expect(within(newer).getByRole('button', { name: 'Use this text' })).toBeVisible();
+    expect(screen.getByText('Nothing to send yet.')).toBeVisible();
+  });
+
   it('shows a newer text of the agent beside the one of the owner, and takes it on request', async () => {
     const { user, request } = show(
       reviewView({
