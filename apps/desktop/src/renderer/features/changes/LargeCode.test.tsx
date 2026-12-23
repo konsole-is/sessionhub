@@ -152,7 +152,9 @@ describe('large code views', () => {
         }),
       'reviews.readFile': () => ({ content }),
     });
-    const review = (visible: boolean) => <ReviewView sessionId="s1" visible={visible} />;
+    const review = (visible: boolean) => (
+      <ReviewView sessionId="s1" agent="Claude" visible={visible} />
+    );
     const { rerender } = renderWithQueries(review(true));
     const reply = await screen.findByRole('textbox', { name: 'Reply to the session' });
     fireEvent.change(reply, { target: { value: 'Reply in progress' } });

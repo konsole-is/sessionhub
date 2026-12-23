@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react';
+import { menuStep } from './menuKeys.ts';
 import styles from './FilterMenu.module.css';
 
 export interface FilterOption {
@@ -65,24 +66,10 @@ export function FilterMenu({
       close();
       return;
     }
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    const next = menuStep(event.key, entries(), document.activeElement as HTMLElement);
+    if (!next) return;
     event.preventDefault();
-    const list = entries();
-    const index = list.indexOf(document.activeElement as HTMLElement);
-    const last = list.length - 1;
-    const next =
-      event.key === 'Home'
-        ? 0
-        : event.key === 'End'
-          ? last
-          : event.key === 'ArrowDown'
-            ? index === last
-              ? 0
-              : index + 1
-            : index <= 0
-              ? last
-              : index - 1;
-    list[next]?.focus();
+    next.focus();
   };
   const onBlur = (event: FocusEvent<HTMLDivElement>) => {
     if (open && !root.current?.contains(event.relatedTarget as Node | null)) setOpen(false);

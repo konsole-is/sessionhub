@@ -400,6 +400,11 @@ const migrations: string[] = [
   );`,
   `ALTER TABLE sessions ADD COLUMN independent_origin TEXT;`,
   `ALTER TABLE host_questions ADD COLUMN reply_id TEXT;`,
+  // overall and suggestions are JSON. rejected_from is the state before a rejection that the
+  // owner can still take back.
+  `ALTER TABLE reviews ADD COLUMN overall TEXT;
+  ALTER TABLE reviews ADD COLUMN suggestions TEXT;
+  ALTER TABLE review_comments ADD COLUMN rejected_from TEXT;`,
 ];
 
 export type Database = DatabaseSync;

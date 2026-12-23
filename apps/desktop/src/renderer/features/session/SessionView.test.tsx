@@ -6,7 +6,7 @@ import { changesView, fileContent } from '../../test/changes.ts';
 import { issueItem, prItem, waitingComment } from '../../test/git.ts';
 import { session } from '../../test/fixtures.ts';
 import { renderWithQueries } from '../../test/render.tsx';
-import { reviewView } from '../../test/reviews.ts';
+import { reviewComment, reviewView } from '../../test/reviews.ts';
 import { SessionView, type Tab } from './SessionView.tsx';
 
 const view = (tab: Tab, onTab = vi.fn(), current = session()) => (
@@ -149,7 +149,7 @@ describe('SessionView', () => {
         within(screen.getByRole('tablist', { name: 'Session views' }))
           .getAllByRole('tab')
           .map((tab) => tab.textContent),
-      ).toEqual(['Terminal', 'Overview', 'Changes']);
+      ).toEqual(['Terminal', 'Overview', 'Changes', 'Reviews']);
     });
 
     it('opens the review view on a click on Changes', async () => {
@@ -191,7 +191,25 @@ describe('SessionView', () => {
       await waitFor(() => expect(onFocusHandled).toHaveBeenCalled());
     });
 
-    it('shows the review view for the Changes and Git tabs, as their shortcuts ask', async () => {
+    it('shows Reviews for the Git tab, and counts the suggestions to decide on it', async () => {
+      installBridge({
+        'terminals.list': () => [],
+        'reviews.get': () =>
+          reviewView({
+            comments: [
+              reviewComment({ id: 1, state: 'proposed', origin: 'agent' }),
+              reviewComment({ id: 2, state: 'proposed', origin: 'agent', outdated: true }),
+            ],
+          }),
+      });
+      renderWithQueries(view('git', vi.fn(), reviewSession));
+      expect(
+        await screen.findByRole('tab', { name: /Reviews.*1 suggestion to decide/ }),
+      ).toHaveAttribute('aria-selected', 'true');
+      expect(await screen.findByRole('navigation', { name: 'Reviews' })).toBeVisible();
+    });
+
+    it('shows the review view for the Changes tab, as its shortcut asks', async () => {
       reviewBridge();
       renderWithQueries(view('changes', vi.fn(), reviewSession));
       expect(screen.getByRole('tab', { name: 'Changes' })).toHaveAttribute('aria-selected', 'true');

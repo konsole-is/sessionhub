@@ -564,6 +564,16 @@ describe('the review poller', manyGitCommands, () => {
   });
 
   describe('comments on a new head', () => {
+    it('moves a rejected comment with its code when the owner undoes the rejection', async () => {
+      const { id } = draft({ path: 'added.txt', toLine: 1 });
+      const act = (action: 'reject' | 'undo') =>
+        env.client.request('reviews.updateComment', { sessionId: session.id, id, action });
+      await act('reject');
+      answer(push({ 'added.txt': 'top\nnew\n' }));
+      await env.daemon.reviewPoller.poll();
+      expect(await act('undo')).toMatchObject({ state: 'draft', toLine: 2, outdated: false });
+    });
+
     it('moves a draft with its code, and makes a draft on changed lines outdated', async () => {
       const kept = draft({ path: 'added.txt', toLine: 1 });
       const changed = draft({ path: 'changed.txt', toLine: 2, body: 'On the changed line.' });

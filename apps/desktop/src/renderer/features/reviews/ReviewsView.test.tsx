@@ -1,0 +1,202 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import type { ReviewComment, ReviewView as View } from '@sessionhub/protocol';
+import { installBridge } from '../../test/bridge.ts';
+import { renderWithQueries } from '../../test/render.tsx';
+import { hostThread, reviewComment, reviewView } from '../../test/reviews.ts';
+import { ReviewsView } from './ReviewsView.tsx';
+
+type Handlers = Parameters<typeof installBridge>[0];
+const head = '0123456789abcdef';
+const base = 'fedcba9876543210';
+const suggestion = (patch: Partial<ReviewComment> = {}) =>
+  reviewComment({ id: 2, state: 'proposed', origin: 'agent', toLine: 5, ...patch });
+const proposal = (body: string, at: number) => ({
+  body,
+  event: 'comment' as const,
+  at,
+  head,
+  base,
+});
+
+const show = (view: View, handlers: Handlers = {}) => {
+  const { request } = installBridge({ 'reviews.get': () => view, ...handlers });
+  const onOpenFile = vi.fn();
+  const result = renderWithQueries(
+    <ReviewsView sessionId="s1" agent="Claude" onOpenFile={onOpenFile} />,
+  );
+  return { ...result, request, onOpenFile, user: userEvent.setup() };
+};
+const card = (name: RegExp) => screen.findByRole('article', { name });
+
+describe('ReviewsView comments', () => {
+  it('shows each comment under its lines, in the order of the lines', async () => {
+    show(reviewView({ comments: [suggestion({ id: 1, toLine: 6 }), suggestion({ fromLine: 4 })] }));
+    const first = await card(/lines 4.*5/);
+    expect(
+      screen.getAllByRole('article').map((article) => article.getAttribute('aria-label')),
+    ).toEqual([expect.stringMatching(/4.*5/), expect.stringMatching(/6/)]);
+    const marked = [...first.querySelectorAll('tr[data-comment-kind="suggestion"]')];
+    expect(marked.map((row) => row.textContent)).toEqual([
+      expect.stringContaining('line 4'),
+      expect.stringContaining('line 5'),
+    ]);
+  });
+
+  it('opens a comment in Changes at its line, and an outdated one at its file', async () => {
+    const { user, onOpenFile } = show(
+      reviewView({ comments: [suggestion(), reviewComment({ id: 3, toLine: 6, outdated: true })] }),
+    );
+    for (const [name, call] of [
+      [/line 5/, ['retry.go', 5]],
+      [/line 6/, ['retry.go']],
+    ] as const) {
+      await user.click(within(await card(name)).getByRole('button', { name: 'Open in Changes' }));
+      expect(onOpenFile).toHaveBeenLastCalledWith(...call);
+    }
+    expect(within(await card(/line 6/)).getByText('Outdated: the code changed')).toBeVisible();
+    expect((await card(/line 6/)).querySelector('table')).toBeNull();
+  });
+
+  it('accepts, rejects and undoes a suggestion in place', async () => {
+    const states = { accept: 'draft', reject: 'rejected', undo: 'draft' } as const;
+    const { user } = show(reviewView({ comments: [suggestion()] }), {
+      'reviews.updateComment': ({ action }) =>
+        suggestion({ state: states[action as keyof typeof states] }),
+    });
+    const article = await card(/line 5/);
+    await user.click(within(article).getByRole('button', { name: 'Accept' }));
+    expect(await within(article).findByText('Will be sent')).toBeVisible();
+    expect(article).toHaveFocus();
+    await user.click(within(article).getByRole('button', { name: 'Reject' }));
+    await user.click(await within(article).findByRole('button', { name: 'Undo' }));
+    expect(await within(article).findByText('Will be sent')).toBeVisible();
+  });
+
+  it('accepts every suggestion that waits, and no outdated one', async () => {
+    const { user, request } = show(
+      reviewView({
+        comments: [
+          suggestion({ id: 1 }),
+          suggestion({ id: 2 }),
+          suggestion({ id: 3, outdated: true }),
+          reviewComment({ id: 4 }),
+        ],
+      }),
+      { 'reviews.updateComment': ({ id }) => suggestion({ id, state: 'draft' }) },
+    );
+    await user.click(await screen.findByRole('button', { name: 'Accept all 2' }));
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /^Accept all/ })).not.toBeInTheDocument(),
+    );
+    const accepted = request.mock.calls
+      .filter(([method]) => method === 'reviews.updateComment')
+      .map(([, params]) => params);
+    expect(accepted).toEqual([1, 2].map((id) => ({ sessionId: 's1', id, action: 'accept' })));
+  });
+
+  it('shows a draft reply with the lines of its thread', async () => {
+    show(
+      reviewView({
+        // A push moved the thread after the owner wrote the reply on line 6.
+        hostThreads: [hostThread({ line: 5 })],
+        comments: [reviewComment({ replyTo: 'PRRT_1', toLine: 6 })],
+      }),
+    );
+    const article = await card(/line 5/);
+    expect(within(article).getByText(/^Your reply to/)).toBeVisible();
+    expect(article.querySelectorAll('tr[data-comment-kind="review"]')).toHaveLength(1);
+  });
+});
+
+describe('ReviewsView submit', () => {
+  it('waits while a changed text is not saved', async () => {
+    const { user } = show(reviewView({ comments: [reviewComment({ body: 'Rename it.' })] }));
+    const submit = await screen.findByRole('button', { name: 'Submit review…' });
+    await user.click(within(screen.getByRole('article')).getByRole('button', { name: 'Edit' }));
+    expect(submit).toHaveAttribute('aria-disabled', 'false');
+    await user.type(screen.getByRole('textbox', { name: 'Comment text' }), ' Please.');
+    await user.click(submit);
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(screen.getByText(/You have a text that is not saved/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(submit).toHaveAttribute('aria-disabled', 'false');
+  });
+});
+
+describe('ReviewsView overall comment', () => {
+  const setOverall = { 'reviews.setOverall': () => null };
+
+  it('edits the text of the agent, and names the proposal that it started from', async () => {
+    const { user, request, client } = show(
+      reviewView({ proposedReview: proposal('Too slow.', 7) }),
+      setOverall,
+    );
+    const section = await screen.findByRole('region', { name: 'Overall comment' });
+    expect(section).toHaveTextContent(/Written by Claude/);
+    await user.click(within(section).getByRole('button', { name: 'Edit' }));
+    const field = within(section).getByRole('textbox', { name: 'Overall comment' });
+    expect(field).toHaveValue('Too slow.');
+    await user.type(field, ' Cache it.');
+    // A newer proposal arrives while the owner writes.
+    client.setQueryData(
+      ['reviews', 's1'],
+      reviewView({ head: 'newer', proposedReview: proposal('All good.', 8) }),
+    );
+    await user.click(within(section).getByRole('button', { name: 'Save' }));
+    expect(request).toHaveBeenCalledWith('reviews.setOverall', {
+      sessionId: 's1',
+      body: 'Too slow. Cache it.',
+      head,
+      proposal: 7,
+    });
+    await waitFor(() => expect(section).toHaveFocus());
+  });
+
+  it('shows a newer text of the agent beside the one of the owner, and takes it on request', async () => {
+    const { user, request } = show(
+      reviewView({
+        overall: { body: 'Mine.', event: null, by: 'you', at: 1, head: 'older' },
+        proposedReview: proposal('All good.', 8),
+      }),
+      { 'reviews.useProposedOverall': () => null },
+    );
+    const section = await screen.findByRole('region', { name: 'Overall comment' });
+    expect(within(section).getByText('Mine.')).toBeVisible();
+    expect(
+      within(section).getByText('The pull request changed since this text was written.'),
+    ).toBeVisible();
+    const newer = within(section).getByRole('group', { name: 'Newer text by Claude' });
+    expect(newer).toHaveTextContent('All good.');
+    await user.click(within(newer).getByRole('button', { name: 'Use this text' }));
+    expect(request).toHaveBeenCalledWith('reviews.useProposedOverall', {
+      sessionId: 's1',
+      proposal: 8,
+    });
+  });
+});
+
+describe('ReviewsView suggestions', () => {
+  it('asks the agent for the first suggestions', async () => {
+    const { user, request } = show(reviewView(), { 'reviews.propose': () => true });
+    expect(await screen.findByText('Let Claude review this pull request')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Suggest comments' }));
+    expect(request).toHaveBeenCalledWith('reviews.propose', { sessionId: 's1' });
+  });
+
+  it('says so when the agent does not run', async () => {
+    const { user } = show(reviewView(), { 'reviews.propose': () => false });
+    await user.click(await screen.findByRole('button', { name: 'Suggest comments' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Claude is not running.');
+  });
+
+  it.each([
+    [{ state: 'asked' as const, at: 1, found: 0 }, /Claude is reviewing this pull request/],
+    [{ state: 'done' as const, at: 1, found: 0 }, /found nothing new/],
+    [{ state: 'done' as const, at: 1, found: 2 }, /adds only what is not here yet/],
+  ])('says what came of the request %o', async (suggestions, text) => {
+    show(reviewView({ proposedOnce: true, suggestions }));
+    expect(await screen.findByRole('region', { name: 'Suggestions' })).toHaveTextContent(text);
+  });
+});

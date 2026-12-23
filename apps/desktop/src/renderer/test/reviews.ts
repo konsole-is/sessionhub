@@ -68,5 +68,7 @@ export const reviewView = (patch: Partial<ReviewView> = {}): ReviewView => ({
   comments: [],
   proposedOnce: false,
   pendingReview: false,
+  overall: null,
+  suggestions: null,
   ...patch,
 });

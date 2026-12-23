@@ -8,10 +8,16 @@ import type {
   ReviewComment,
   ReviewPullRequest,
   Session,
+  SuggestionRequest,
   Thread,
   Workspace,
 } from '@sessionhub/protocol';
-import { RpcError, reviewProposeMessage, reviewStartPrompt } from '@sessionhub/protocol';
+import {
+  RpcError,
+  asksForProposals,
+  reviewProposeMessage,
+  reviewStartPrompt,
+} from '@sessionhub/protocol';
 import { groupChanges } from '../changes/changes-service.ts';
 import { fileMoves, importCandidates } from '../git/classify.ts';
 import {
@@ -36,7 +42,7 @@ import {
   type RepoRef,
 } from '../hosts/code-host.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
-import type { Notifier } from '../notifier.ts';
+import { overviewChanged, type Notifier } from '../notifier.ts';
 import { publicSession, type SessionService } from '../sessions/session-service.ts';
 import type { ReviewCommentRecord, ReviewRecord, Store } from '../store/store.ts';
 import { localClones, withClones, type Clone } from './candidates.ts';
@@ -100,6 +106,8 @@ export class ReviewSessionService {
   /** When a fetch of a commit of a review last failed, by "session id commit". */
   private readonly missing = new Map<string, number>();
   private readonly finishedSubmits = new Map<string, number>();
+  /** How many suggestions the apps last heard of, by session id. */
+  private readonly shownWaiting = new Map<string, number>();
 
   constructor(options: ReviewSessionDeps) {
     this.store = options.store;
@@ -271,6 +279,8 @@ export class ReviewSessionService {
               proposedOnce: false,
               pendingReview: false,
               proposedReview: null,
+              overall: null,
+              suggestions: null,
               hostThreads: [],
               createdAt: Date.now(),
             });
@@ -375,7 +385,7 @@ export class ReviewSessionService {
       hostThreads: review.hostThreads,
       comments: this.store
         .reviewComments(sessionId)
-        .filter((comment) => comment.state !== 'rejected')
+        .filter((comment) => comment.state !== 'rejected' || comment.rejectedFrom !== null)
         .map(publicComment),
       proposedOnce: review.proposedOnce,
       pendingReview: review.pendingReview,
@@ -383,7 +393,126 @@ export class ReviewSessionService {
         review.proposedReview?.head === review.head && review.proposedReview.base === review.base
           ? review.proposedReview
           : null,
+      overall: review.overall,
+      suggestions: this.sessions.agentRunning(sessionId)
+        ? review.suggestions
+        : stoppedRequest(review.suggestions),
     };
+  }
+
+  /**
+   * Keeps the owner's overall comment of the review, or removes it when `body` is blank. The
+   * proposal `proposal`, by its time, is the text that the owner changed, so it goes away.
+   */
+  setOverall({
+    sessionId,
+    body,
+    head,
+    proposal,
+  }: ParamsOf<'reviews.setOverall'>): Promise<ResultOf<'reviews.setOverall'>> {
+    return this.inTurn(sessionId, async () => {
+      const review = this.reviewOf(sessionId);
+      const text = body.trim() === '' ? null : checkedBody(body);
+      const changed = proposal !== undefined && review.proposedReview?.at === proposal;
+      const writtenAt = head ?? review.head;
+      const before = changed ? review.proposedReview : review.overall;
+      // A verdict on other commits does not carry over to this text.
+      const event = before?.head === writtenAt ? before.event : null;
+      this.store.updateReview(sessionId, {
+        overall:
+          text === null ? null : { body: text, event, by: 'you', at: Date.now(), head: writtenAt },
+        ...(changed ? { proposedReview: null } : {}),
+      });
+      this.notifier.changed('reviews', sessionId);
+      return null;
+    });
+  }
+
+  /** Puts the proposed overall comment in place of the owner's, as `reviews.useProposedOverall` says. */
+  useProposedOverall({
+    sessionId,
+    proposal,
+  }: ParamsOf<'reviews.useProposedOverall'>): Promise<ResultOf<'reviews.useProposedOverall'>> {
+    return this.inTurn(sessionId, async () => {
+      const review = this.reviewOf(sessionId);
+      const proposed = review.proposedReview;
+      if (
+        !proposed ||
+        proposed.at !== proposal ||
+        proposed.head !== review.head ||
+        proposed.base !== review.base
+      )
+        throw new RpcError('the proposed overall comment changed', 'outdated');
+      const { body, event, at, head } = proposed;
+      this.store.updateReview(sessionId, {
+        overall: { body, event, by: 'agent', at, head },
+        proposedReview: null,
+      });
+      this.notifier.changed('reviews', sessionId);
+      return null;
+    });
+  }
+
+  /**
+   * Opens the request for suggestions again when `prompt` carries it: a request that arrives in a
+   * working turn can wait for the next one, and the end of the first turn closed or removed it.
+   */
+  promptStarted(sessionId: string, prompt: unknown): void {
+    if (typeof prompt !== 'string' || !asksForProposals(prompt)) return;
+    const suggestions = this.store.review(sessionId)?.suggestions;
+    if (suggestions?.state === 'asked') return;
+    this.updateSuggestions(sessionId, { at: Date.now(), found: 0, ...suggestions, state: 'asked' });
+  }
+
+  /** Closes the request for suggestions when the turn of the agent ends, complete or `stopped`. */
+  turnEnded(sessionId: string, stopped: boolean): void {
+    const suggestions = this.store.review(sessionId)?.suggestions;
+    if (suggestions?.state !== 'asked') return;
+    this.updateSuggestions(
+      sessionId,
+      stopped ? stoppedRequest(suggestions) : { ...suggestions, state: 'done' },
+    );
+  }
+
+  private updateSuggestions(sessionId: string, suggestions: SuggestionRequest | null): void {
+    this.store.updateReview(sessionId, { suggestions });
+    this.notifier.changed('reviews', sessionId);
+  }
+
+  /** Tells the apps to read the state of the session again when `asShown` can give another one. */
+  reviewChanged(sessionId: string): void {
+    const waiting = this.waitingSuggestions(sessionId);
+    if (waiting === this.shownWaiting.get(sessionId)) return;
+    this.shownWaiting.set(sessionId, waiting);
+    this.notifier.changed('sessions');
+    overviewChanged(this.notifier, this.store, sessionId);
+  }
+
+  private waitingSuggestions(sessionId: string): number {
+    return this.store
+      .reviewComments(sessionId)
+      .filter((comment) => comment.state === 'proposed' && !comment.outdated).length;
+  }
+
+  /**
+   * The sessions as the apps show them: a review session that waits or is idle needs the owner
+   * while suggestions wait for a decision. The stored state does not change.
+   */
+  asShown<T extends Session>(sessions: T[]): T[] {
+    return sessions.map((session) => {
+      if (!session.review || session.needsReopen) return session;
+      if (session.state !== 'waiting' && session.state !== 'idle') return session;
+      const count = this.waitingSuggestions(session.id);
+      if (count === 0) return session;
+      return {
+        ...session,
+        state: 'needs_you',
+        attention: `${count} ${count === 1 ? 'suggestion' : 'suggestions'} to decide`,
+        attentionKind: 'review',
+        attentionOptions: null,
+        waitingSince: null,
+      };
+    });
   }
 
   private privateThreads(sessionId: string, root: string): Thread[] {
@@ -574,8 +703,9 @@ export class ReviewSessionService {
   }
 
   /**
-   * Acts on the comment `id` of the review. `accept` and `reject` take only a proposal, and
-   * `delete` only a draft. `edit` takes a proposal or a draft, and leaves a draft. An edit of
+   * Acts on the comment `id` of the review. `accept` takes only a proposal, and `delete` only a
+   * draft. `reject` and `edit` take both, and an edit leaves a draft. `undo` takes a comment that
+   * was rejected since the last Submit. An edit of
    * the lines refuses a missing `head` with `invalid`, a `head` that is not the pinned head
    * with `outdated`, and lines that are not in one hunk of the pinned diff with `invalid`.
    * Every other refusal has the code `invalid`: a submitted comment, any action that the state
@@ -605,8 +735,12 @@ export class ReviewSessionService {
         patch = { state: 'draft' };
         break;
       case 'reject':
-        if (comment.state !== 'proposed') refuse();
-        patch = { state: 'rejected' };
+        if (comment.state !== 'proposed' && comment.state !== 'draft') refuse();
+        patch = { state: 'rejected', rejectedFrom: comment.state };
+        break;
+      case 'undo':
+        if (comment.state !== 'rejected' || comment.rejectedFrom === null) refuse();
+        patch = { state: comment.rejectedFrom!, rejectedFrom: null };
         break;
       case 'delete':
         if (comment.state !== 'draft') refuse();
@@ -635,7 +769,13 @@ export class ReviewSessionService {
       default:
         throw new RpcError(`unknown action ${String(params.action)}`, 'invalid');
     }
-    const updated = this.store.updateReviewComment(comment.id, patch)!;
+    this.store.updateReviewComment(comment.id, patch);
+    // The head and the base can have moved while the comment was rejected.
+    if (params.action === 'undo') {
+      if (this.behindHead(review)) await this.moveNow(review);
+      await this.outdateOutsideDiffNow(params.sessionId);
+    }
+    const updated = this.store.reviewComment(comment.id)!;
     this.notifier.changed('reviews', params.sessionId);
     return publicComment(updated);
   }
@@ -647,13 +787,18 @@ export class ReviewSessionService {
   async propose(sessionId: string): Promise<ResultOf<'reviews.propose'>> {
     const review = this.reviewOf(sessionId);
     await this.sessions.refreshAgents();
-    const message = reviewProposeMessage(pullRequestOf(review), review.hostThreads);
+    const message = reviewProposeMessage(
+      pullRequestOf(review),
+      review.hostThreads,
+      this.store.reviewComments(sessionId),
+    );
     const label = { from: 'owner', purpose: 'a request to propose review comments' } as const;
     if (!this.sessions.sendToAgent(sessionId, message, { label })) return false;
-    if (!review.proposedOnce) {
-      this.store.updateReview(sessionId, { proposedOnce: true });
-      this.notifier.changed('reviews', sessionId);
-    }
+    this.store.updateReview(sessionId, {
+      proposedOnce: true,
+      suggestions: { state: 'asked', at: Date.now(), found: 0 },
+    });
+    this.notifier.changed('reviews', sessionId);
     return true;
   }
 
@@ -735,11 +880,18 @@ export class ReviewSessionService {
     });
     // The turn kept every comment as it was read, so these are the bodies that went out.
     for (const draft of drafts) this.store.updateReviewComment(draft.id, { state: 'submitted' });
-    // The proposed overall comment went out, as is or as the owner changed it.
+    for (const comment of this.store.reviewComments(sessionId))
+      if (comment.rejectedFrom !== null)
+        this.store.updateReviewComment(comment.id, { rejectedFrom: null });
+    // A turn of the agent can open or close the request while the host takes the review.
+    const { suggestions } = this.reviewOf(sessionId);
+    // The overall comment went out, as is or as the owner changed it.
     this.store.updateReview(sessionId, {
       reviewedHead: review.head,
       pendingReview: false,
       proposedReview: null,
+      overall: null,
+      suggestions: suggestions?.state === 'asked' ? suggestions : null,
     });
     this.notifier.changed('reviews', sessionId);
     return { submitted: drafts.length };
@@ -803,6 +955,11 @@ export class ReviewSessionService {
       const review = this.reviewOf(sessionId);
       const kept = overall !== null && overall.head === review.head && overall.base === review.base;
       if (kept) this.store.updateReview(sessionId, { proposedReview: overall });
+      const found = rows.length + (kept ? 1 : 0);
+      if (review.suggestions && found > 0)
+        this.store.updateReview(sessionId, {
+          suggestions: { ...review.suggestions, found: review.suggestions.found + found },
+        });
       if (this.behindHead(review)) await this.moveNow(review);
       // The agent checked the lines before this turn, against a diff that can be gone.
       await this.outdateOutsideDiffNow(sessionId);
@@ -974,8 +1131,18 @@ function movedThread(
 }
 
 function publicComment(record: ReviewCommentRecord): ReviewComment {
-  const { sessionId: _sessionId, writtenAt: _writtenAt, ...comment } = record;
+  const {
+    sessionId: _sessionId,
+    writtenAt: _writtenAt,
+    rejectedFrom: _rejectedFrom,
+    ...comment
+  } = record;
   return comment;
+}
+
+/** What is left of a request that the agent did not finish: its suggestions, if it made any. */
+function stoppedRequest(request: SuggestionRequest | null): SuggestionRequest | null {
+  return request && request.found > 0 ? { ...request, state: 'done' } : null;
 }
 
 /** The body of a comment, or `invalid` for an empty one or one longer than GitHub takes. */

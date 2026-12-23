@@ -7,6 +7,7 @@ import {
   type RefObject,
 } from 'react';
 import { Button } from '../../components/Button.tsx';
+import { menuStep } from '../../components/menuKeys.ts';
 import { keyLabel, matchesKey } from '../../keys/shortcuts-map.ts';
 import { platform } from '../../platform.ts';
 import styles from './Session.module.css';
@@ -70,28 +71,14 @@ export function MoreMenu({
   };
 
   const onMenuKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const step = menuStep(event.key, enabled(), document.activeElement as HTMLElement);
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
       close();
-    } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+    } else if (step) {
       event.preventDefault();
-      const list = enabled();
-      const index = list.indexOf(document.activeElement as HTMLElement);
-      const last = list.length - 1;
-      const next =
-        event.key === 'Home'
-          ? 0
-          : event.key === 'End'
-            ? last
-            : event.key === 'ArrowDown'
-              ? index === last
-                ? 0
-                : index + 1
-              : index <= 0
-                ? last
-                : index - 1;
-      list[next]?.focus();
+      step.focus();
     } else {
       const item = items.find(({ letter }) => letter && matchesKey(letter, event, platform));
       if (!item) return;

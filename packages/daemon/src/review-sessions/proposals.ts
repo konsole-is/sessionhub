@@ -25,7 +25,10 @@ export interface Proposals {
 }
 
 /** A proposal as `proposeComments` hands it to be stored. */
-export type ProposalRow = Omit<ReviewCommentRecord, 'id' | 'createdAt' | 'updatedAt'>;
+export type ProposalRow = Omit<
+  ReviewCommentRecord,
+  'id' | 'createdAt' | 'updatedAt' | 'rejectedFrom'
+>;
 
 /**
  * Stores with `record`, as proposals of the agent, the comments of `proposals` that it does not

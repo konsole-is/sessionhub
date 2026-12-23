@@ -1,4 +1,4 @@
-import type { HostReviewThread, ReviewPullRequest } from './model.ts';
+import type { HostReviewThread, ReviewComment, ReviewPullRequest } from './model.ts';
 
 export const REVIEW_QUESTION_NOTICE = 'The session asks you about review feedback in the Git tab';
 
@@ -60,18 +60,33 @@ function hostThreadLine(thread: HostReviewThread): string {
   return `  ${place} by ${author}: ${text}`;
 }
 
+/** A comment of the review as one line, as `path:line: first line of its body`. */
+function commentLine({ path, toLine, body }: ReviewComment): string {
+  return `  ${toLine === null ? path : `${path}:${toLine}`}: ${body.split('\n')[0]}`;
+}
+
+const PROPOSE_REQUEST = 'Go through the whole pull request and propose review comments with';
+
+/** True when the prompt `text` holds a message of `reviewProposeMessage`. */
+export function asksForProposals(text: string): boolean {
+  return text.includes(PROPOSE_REQUEST);
+}
+
 /**
  * The message that asks the review session to propose comments for the whole pull request
- * `pr`. It lists each unresolved thread of `hostThreads`, so that the session does not repeat
- * them.
+ * `pr`. So that the session does not repeat them, it lists each unresolved thread of
+ * `hostThreads` and each of `comments` that waits, that the owner accepted or that they rejected.
  */
 export function reviewProposeMessage(
   pr: ReviewPullRequest,
   hostThreads: HostReviewThread[],
+  comments: ReviewComment[] = [],
 ): string {
   const open = hostThreads.filter((thread) => !thread.resolved);
+  const inReview = comments.filter(({ state }) => state === 'draft' || state === 'proposed');
+  const rejected = comments.filter(({ state }) => state === 'rejected');
   const lines = [
-    `${reference(pr)} Go through the whole pull request and propose review comments with`,
+    `${reference(pr)} ${PROPOSE_REQUEST}`,
     'propose_review_comments: bugs, risks and unclear code that the author should change.',
     'Leave out what is only a matter of taste.',
   ];
@@ -80,6 +95,18 @@ export function reviewProposeMessage(
       '',
       'Reviewers already left these open threads. Do not repeat them:',
       ...open.map(hostThreadLine),
+    );
+  if (inReview.length > 0)
+    lines.push(
+      '',
+      'These comments are already in the review. Do not repeat them:',
+      ...inReview.map(commentLine),
+    );
+  if (rejected.length > 0)
+    lines.push(
+      '',
+      'The owner rejected these comments. Do not propose them again:',
+      ...rejected.map(commentLine),
     );
   return lines.join('\n');
 }
