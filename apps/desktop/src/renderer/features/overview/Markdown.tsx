@@ -20,6 +20,28 @@ export function parseMarkdown(text: string) {
   return parser.parse(text);
 }
 
+interface MarkdownNode {
+  type: string;
+  value?: string;
+  children?: MarkdownNode[];
+}
+
+const withBreaks = (node: MarkdownNode): MarkdownNode[] => {
+  if (node.type !== 'text' || !node.value) {
+    if (node.children) node.children = node.children.flatMap(withBreaks);
+    return [node];
+  }
+  return node.value
+    .split(/\r?\n/)
+    .flatMap((value, index) => [
+      ...(index > 0 ? [{ type: 'break' }] : []),
+      { type: 'text', value },
+    ]);
+};
+
+/** Makes each line break in a text a visible one, as GitHub does in comments but not in files. */
+const hardBreaks = () => (tree: MarkdownNode) => void withBreaks(tree);
+
 const components: Components = {
   // A link opens in the browser, never in the app's window.
   a: ({ href, id, node, children }) => (
@@ -42,23 +64,26 @@ const components: Components = {
  * Text that an agent or a GitHub user wrote, as GitHub-flavored Markdown: headings, lists,
  * tables, code and links. HTML in the text renders after the same clean-up GitHub does, so
  * a `<details>` block folds and no script, style or event handler runs. Images show their
- * alt text, so the text never loads anything into the app.
+ * alt text, so the text never loads anything into the app. `breaks` keeps the single line breaks
+ * of a comment.
  */
 export function Markdown({
   text,
   className,
   pre,
   comparison,
+  breaks = false,
 }: {
   text: string;
   className?: string;
   pre?: Components['pre'];
+  breaks?: boolean;
   comparison?: { before: string; merge: (before: Root, after: Root) => void } | undefined;
 }) {
   return (
     <div className={`${styles.markdown} ${className ?? ''}`}>
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={breaks ? [remarkGfm, hardBreaks] : [remarkGfm]}
         rehypePlugins={[
           rehypeRaw,
           rehypeSanitize,

@@ -640,13 +640,17 @@ section > .navBranch {
   box-shadow: inset 2px 0 var(--tone);
 }
 
-.thread[data-comment-kind]:not(.focused) {
-  --tone: var(--kind);
-}
-
 .focused {
   --tone: var(--attention);
   border-color: var(--attention-line);
+}
+
+.thread[data-comment-kind] {
+  --tone: var(--kind);
+}
+
+.focused[data-comment-kind] {
+  border-color: var(--kind);
 }
 
 .threadHeader,

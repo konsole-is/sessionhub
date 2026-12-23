@@ -79,18 +79,18 @@ const conversations = {
   title: (count: number) => `${plural(count, 'open conversation')} with the agent`,
 };
 
-/** What waits in a file: the suggestions to decide, and the comments that Submit sends. */
+/** What waits in a file: the suggestions to decide, and the comments in the owner's review. */
 function FileCounts({ suggestions, review }: { suggestions: number; review: number }) {
   return (
     <>
       {suggestions > 0 && (
-        <Badge tone="attention" title={`${plural(suggestions, 'suggestion')} to decide`}>
+        <Badge tone="attention" label={`${plural(suggestions, 'suggestion')} to decide`}>
           <Icon name="list" size={12} />
           {suggestions}
         </Badge>
       )}
       {review > 0 && (
-        <Badge tone="accent" title={`${plural(review, 'comment')} in your review`}>
+        <Badge tone="accent" label={`${plural(review, 'comment')} in your review`}>
           <Icon name="pullRequest" size={12} />
           {review}
         </Badge>
@@ -384,6 +384,11 @@ export function ReviewView({
     return paths;
   }, [view?.workspace, binary]);
   const isQuestion = (thread: Thread) => thread.path === firstPath && thread.toLine === null;
+  const fileThreads = useMemo(
+    () =>
+      (view?.threads ?? []).filter((thread) => thread.path !== firstPath || thread.toLine !== null),
+    [view?.threads, firstPath],
+  );
   /** A question about the whole pull request, or a thread on a file that shows no lines. */
   const isAboutAll = (thread: Thread) => isQuestion(thread) || !openable.has(thread.path);
 
@@ -410,8 +415,8 @@ export function ReviewView({
       if (hidden.has(comment.id)) continue;
       if (comment.state !== 'proposed' && comment.state !== 'draft') continue;
       const count = files.get(comment.path) ?? { suggestions: 0, review: 0 };
-      if (comment.state === 'proposed') count.suggestions += 1;
-      else count.review += 1;
+      if (comment.state === 'draft') count.review += 1;
+      else if (!comment.outdated) count.suggestions += 1;
       files.set(comment.path, count);
     }
     return files;
@@ -537,6 +542,7 @@ export function ReviewView({
   const testLink = located?.file.tests.find((test) => test.testPath === testPath) ?? null;
   if (testPath !== null && !testLink) setTestPath(null);
   const marks = located ? lineMarks.get(located.file.path) : undefined;
+  const testMarks = testLink ? lineMarks.get(testLink.testPath) : undefined;
   const threadsOf = (filePath: string) => {
     const list = view.threads.filter((thread) => thread.path === filePath && !isAboutAll(thread));
     return list.length > 0 ? list : noThreads;
@@ -598,7 +604,7 @@ export function ReviewView({
                       )}
                       <FileNav
                         workspaces={[shown]}
-                        threads={view.threads}
+                        threads={fileThreads}
                         selected={path ? { root: shown.root, path } : null}
                         onSelect={(file: FileRef) => {
                           if (file.path !== path || testPath) remember?.();
@@ -652,6 +658,7 @@ export function ReviewView({
                           targetLine={
                             scrollTarget && 'line' in scrollTarget ? scrollTarget.line : undefined
                           }
+                          {...(testMarks ? { lineMarks: testMarks } : {})}
                         />
                       ) : located ? (
                         <FileView

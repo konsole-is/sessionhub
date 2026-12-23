@@ -565,6 +565,7 @@ interface TestFileViewProps {
   focusedThread: number | null;
   visible?: boolean;
   targetLine?: number;
+  lineMarks?: FileViewProps['lineMarks'];
 }
 
 /** A test file in full, with the agent's line for each test, open to comments. */
@@ -578,6 +579,7 @@ export function TestFileView({
   focusedThread,
   visible = true,
   targetLine,
+  lineMarks,
 }: TestFileViewProps) {
   const {
     data: content = null,
@@ -613,6 +615,7 @@ export function TestFileView({
           notes={notes}
           selection={selection}
           onSelectionChange={setSelection}
+          {...(lineMarks ? { lineMarks } : {})}
         />
       )}
     </article>

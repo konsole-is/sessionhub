@@ -298,14 +298,21 @@ describe('ReviewView files', () => {
           reviewComment({ id: 4, replyTo: 'PRRT_1' }),
           reviewComment({ id: 5, toLine: 6 }),
         ],
-        threads: [thread({ id: 1 }), thread({ id: 2, resolved: true })],
+        threads: [
+          thread({ id: 1 }),
+          thread({ id: 2, resolved: true }),
+          // A question about the whole pull request is about no file.
+          thread({ id: 3, fromLine: null, toLine: null }),
+        ],
       }),
     );
     show();
     const nav = await screen.findByRole('navigation', { name: 'Changed files' });
-    expect(within(nav).getByTitle('2 suggestions to decide')).toHaveTextContent('2');
-    expect(within(nav).getByTitle('3 comments in your review')).toHaveTextContent('3');
-    expect(within(nav).getByTitle('1 open conversation with the agent')).toHaveTextContent('1');
+    expect(
+      within(nav).getByRole('button', {
+        name: /1 open conversation with the agent.*2 suggestions to decide.*3 comments in your review/,
+      }),
+    ).toBeVisible();
   });
 
   it('keeps the width of the file list for the next time', async () => {
@@ -364,9 +371,33 @@ describe('ReviewView files', () => {
   });
 
   it('shows the text of a comment as Markdown', async () => {
-    bridge(reviewView({ comments: [reviewComment({ body: 'Use `maxRetries` here.' })] }));
+    bridge(
+      reviewView({
+        comments: [reviewComment({ body: 'Use `maxRetries` here.\nIt has a limit.' })],
+        threads: [
+          thread({
+            messages: [
+              {
+                id: 1,
+                threadId: 1,
+                author: 'agent',
+                authorName: 'agent',
+                body: 'See `backoff`.',
+                at: 1,
+                fromTranscript: false,
+                postedToHost: false,
+              },
+            ],
+          }),
+        ],
+      }),
+    );
     show();
-    expect(await screen.findByText('maxRetries', { selector: 'code' })).toBeVisible();
+    const code = await screen.findByText('maxRetries', { selector: 'code' });
+    expect(code).toBeVisible();
+    // GitHub shows a single line break of a comment too.
+    expect(code.closest('p')!.querySelector('br')).toBeInTheDocument();
+    expect(screen.getByText('backoff', { selector: 'code' })).toBeVisible();
   });
 
   it('filters the file list to the files that changed since the owner’s review', async () => {
@@ -1205,6 +1236,7 @@ describe('ReviewView tests of a file', () => {
     expect(within(bottom).queryByText('Is three enough?')).not.toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole('button', { name: 'Open the test code' }));
     expect(await screen.findByText('Is three enough?')).toBeInTheDocument();
+    expect(document.querySelector('tr[data-comment-kind="private"]')).toBeInTheDocument();
   });
 
   it('opens an unchanged linked test at the pinned head, and goes back to the code file', async () => {

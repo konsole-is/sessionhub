@@ -446,6 +446,7 @@ describe('FileNav', () => {
         onSelect={vi.fn()}
       />,
     );
-    expect(screen.getByRole('button', { name: /retry\.go/ })).toHaveTextContent('retry.go2+3 -1');
+    const row = screen.getByRole('button', { name: /retry\.go.*2 open comments/ });
+    expect(row).toHaveTextContent('+3 -1');
   });
 });

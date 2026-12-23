@@ -142,7 +142,7 @@ describe('SessionView', () => {
         'reviews.readFile': () => ({ content: fileContent }),
       });
 
-    it('shows a Review tab in place of Changes, and no Git tab', () => {
+    it('shows the Changes tab and no Git tab', () => {
       reviewBridge();
       renderWithQueries(view('terminal', vi.fn(), reviewSession));
       expect(
@@ -152,7 +152,7 @@ describe('SessionView', () => {
       ).toEqual(['Terminal', 'Overview', 'Changes']);
     });
 
-    it('opens the review view on a click on Review', async () => {
+    it('opens the review view on a click on Changes', async () => {
       reviewBridge();
       const onTab = vi.fn();
       const { rerender } = renderWithQueries(view('terminal', onTab, reviewSession));

@@ -118,7 +118,7 @@ function FileRow({
           </span>
         )}
         {open > 0 && (
-          <Badge tone={threadBadge.tone} title={threadBadge.title(open)}>
+          <Badge tone={threadBadge.tone} label={threadBadge.title(open)}>
             <Icon name="comment" size={12} />
             {open}
           </Badge>

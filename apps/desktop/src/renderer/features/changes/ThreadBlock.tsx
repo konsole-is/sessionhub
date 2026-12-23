@@ -8,9 +8,12 @@ import { Composer } from '../../components/chat/Composer.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { MessageList } from '../../components/chat/MessageList.tsx';
+import { Markdown } from '../overview/Markdown.tsx';
 import { ReplyStatus } from '../../components/chat/ReplyStatus.tsx';
 import styles from './Changes.module.css';
 import { ThreadLookContext, ViewerContext, waitingForSession } from './threads.ts';
+
+const formatted = (body: string) => <Markdown breaks text={body} />;
 
 const Drafts = createContext<{
   sends: KeyedAction;
@@ -161,6 +164,7 @@ export function ThreadBlock({
       {!collapsed && (
         <div className={styles.threadDetail}>
           <MessageList
+            {...(look ? { renderBody: formatted } : {})}
             messages={thread.messages}
             {...(host
               ? {

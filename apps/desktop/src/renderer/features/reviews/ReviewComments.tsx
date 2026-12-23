@@ -131,7 +131,7 @@ function DraftBlock({ comment }: { comment: ReviewComment }) {
         />
       ) : (
         <>
-          <Markdown className={styles.text!} text={comment.body} />
+          <Markdown breaks className={styles.text!} text={comment.body} />
           <div className={styles.actions}>
             <Button size="sm" variant="ghost" onClick={() => setEditing(comment.id)}>
               Edit
@@ -180,7 +180,7 @@ function ProposalBlock({ comment }: { comment: ReviewComment }) {
         />
       ) : (
         <>
-          <Markdown className={styles.text!} text={comment.body} />
+          <Markdown breaks className={styles.text!} text={comment.body} />
           <div className={styles.actions}>
             <Button
               size="sm"
@@ -273,7 +273,7 @@ export function HostThreadBlock({ thread }: { thread: HostReviewThread }) {
           {thread.comments.map((comment) => (
             <div key={comment.id} className={styles.hostComment}>
               <span className={styles.author}>{comment.author.login}</span>
-              <Markdown className={styles.text!} text={comment.body} />
+              <Markdown breaks className={styles.text!} text={comment.body} />
             </div>
           ))}
           {replies.map((reply) => (
