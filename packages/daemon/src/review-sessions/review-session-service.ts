@@ -420,7 +420,8 @@ export class ReviewSessionService {
       const review = this.reviewOf(sessionId);
       const text = body.trim() === '' ? null : checkedBody(body);
       const changed = proposal !== undefined && review.proposedReview?.at === proposal;
-      if (review.overall || proposal === undefined)
+      // A Submit clears the proposal, and a save of its text would then write it again.
+      if (review.overall || !review.proposedReview || proposal === undefined)
         checkReplaces(replaces, review.overall?.body ?? '');
       const at = { head: head ?? review.head, base: base ?? review.base };
       const previous = review.overall?.previous;

@@ -225,6 +225,34 @@ describe('a discussion about a comment of the review', manyGitCommands, () => {
     });
   });
 
+  it('does not write a proposal again that went out during its edit', async () => {
+    const { head, base } = env.daemon.store.review(session.id)!;
+    await env.daemon.reviewSessions.storeProposals(session.id, [], {
+      body: 'Too slow.',
+      event: 'comment',
+      at: 5,
+      head,
+      base,
+    });
+    await env.client.request('reviews.submit', {
+      sessionId: session.id,
+      event: 'comment',
+      body: 'Too slow.',
+      head: env.repo.head,
+    });
+    const save = (replaces: string) =>
+      env.client.request('reviews.setOverall', {
+        sessionId: session.id,
+        body: 'Too slow for exports.',
+        proposal: 5,
+        replaces,
+      });
+    await expect(save('Too slow.')).rejects.toMatchObject({ code: 'outdated' });
+    expect((await view()).overall).toBeNull();
+    await save('');
+    expect((await view()).overall).toMatchObject({ body: 'Too slow for exports.' });
+  });
+
   it('keeps the agreed overall comment when a newer text was taken in place of the old one', async () => {
     await setOverall('My concerns.');
     const { head, base } = env.daemon.store.review(session.id)!;

@@ -521,6 +521,55 @@ describe('ReviewsView overall comment', () => {
     });
   });
 
+  it.each([
+    ['a save', 'reviews.setOverall', 'Save'],
+    ['the use of a newer text', 'reviews.useProposedOverall', 'Use this text'],
+    ['a restore', 'reviews.setOverall', 'Restore the old text'],
+  ])('reads the review again after the refusal of %s', async (_, method, button) => {
+    const previous = { body: 'Older.', by: 'you' } as const;
+    const before = reviewView({
+      overall: { body: 'Mine.', event: null, by: 'you', at: 1, head, base, previous },
+      proposedReview: proposal('All good.', 8),
+    });
+    let refused = false;
+    const { user } = show(before, {
+      'reviews.get': () =>
+        refused ? { ...before, overall: { ...before.overall!, body: 'Agreed.' } } : before,
+      [method]: () => {
+        refused = true;
+        throw new RpcError('The text changed since you read it.', 'outdated');
+      },
+    });
+    const section = within(await screen.findByRole('region', { name: 'Overall comment' }));
+    if (button === 'Save') {
+      await user.click(section.getByRole('button', { name: 'Edit' }));
+      await user.type(section.getByRole('textbox', { name: 'Overall comment' }), ' More.');
+    }
+    if (button.startsWith('Restore'))
+      await user.click(section.getByRole('button', { name: 'Show the old text' }));
+    await user.click(section.getByRole('button', { name: button }));
+    expect(await section.findByText('Agreed.')).toBeVisible();
+    expect(section.getByText('The text changed since you read it.')).toBeVisible();
+  });
+
+  it('says that a proposal went out during its edit, and names that in the save', async () => {
+    const { user, request, client } = show(
+      reviewView({ proposedReview: proposal('All good.', 8) }),
+      setOverall,
+    );
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await user.type(screen.getByRole('textbox', { name: 'Overall comment' }), ' More.');
+    act(() => {
+      client.setQueryData(keys.review('s1'), reviewView());
+    });
+    expect(await screen.findByText(/The text was removed while you edited it/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(request).toHaveBeenCalledWith(
+      'reviews.setOverall',
+      expect.objectContaining({ body: 'All good. More.', replaces: '' }),
+    );
+  });
+
   it('says that the overall comment was removed during an edit, and names that in the save', async () => {
     const mine = { body: 'Mine.', event: null, by: 'you', at: 1, head, base } as const;
     const { user, request, client } = show(reviewView({ overall: mine }), setOverall);

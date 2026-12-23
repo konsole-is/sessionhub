@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { ReviewComment } from '@sessionhub/protocol';
+import { RpcError, type ReviewComment } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { keys } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
@@ -47,6 +47,10 @@ function OverallComment() {
         { queryKey: keys.review(view.sessionId) },
         { throwOnError: true },
       );
+    } catch (failure) {
+      if (failure instanceof RpcError && failure.code === 'outdated')
+        void queryClient.invalidateQueries({ queryKey: keys.review(view.sessionId) });
+      throw failure;
     } finally {
       setChanging(false);
     }
@@ -55,6 +59,7 @@ function OverallComment() {
   const root = useRef<HTMLElement>(null);
   const overall = overallOf(view);
   const newer = view.overall ? (view.proposedReview ?? null) : null;
+  const waits = editing?.proposal !== undefined && !!view.proposedReview;
   return (
     <section ref={root} aria-label="Overall comment" tabIndex={-1}>
       <div className={styles.sectionHead}>
@@ -68,7 +73,7 @@ function OverallComment() {
       {editing ? (
         <EditField
           label="Overall comment"
-          value={view.overall?.body ?? (editing.proposal === undefined ? '' : editing.body)}
+          value={view.overall?.body ?? (waits ? editing.body : '')}
           allowEmpty
           onSave={(body, replaces) =>
             change(() =>
