@@ -214,14 +214,16 @@ export function SubmitBar({
                 .map(({ event, label, hint }) => {
                   // GitHub takes an approval without text, but no other empty review.
                   const empty = event !== 'approve' && parts.length === 0;
+                  // The review can change while the menu is open.
+                  const off = blocked || ended || empty;
                   return (
                     <button
                       key={event}
                       type="button"
                       role="menuitem"
                       tabIndex={-1}
-                      aria-disabled={empty || undefined}
-                      onClick={() => !empty && send(event)}
+                      aria-disabled={off || undefined}
+                      onClick={() => !off && send(event)}
                     >
                       <span className={styles.verdict}>
                         {label}

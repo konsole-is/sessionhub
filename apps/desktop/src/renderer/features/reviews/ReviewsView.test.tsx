@@ -155,6 +155,34 @@ describe('ReviewsView submit', () => {
     expect(request.mock.calls.filter(([method]) => method === 'reviews.submit')).toHaveLength(1);
   });
 
+  it.each(['fails', 'finds a merge'])(
+    'sends nothing from the open menu after a read that %s',
+    async (how) => {
+      const before = reviewView({ comments: [reviewComment()] });
+      const merged: View = {
+        ...before,
+        pullRequest: { ...before.pullRequest, state: 'merged' },
+      };
+      let changed = false;
+      const { user, client, request } = show(before, {
+        'reviews.get': () => {
+          if (!changed) return before;
+          if (how === 'fails') throw new Error('The daemon is busy.');
+          return merged;
+        },
+        'reviews.submit': () => ({ submitted: 1 }),
+      });
+      await user.click(await screen.findByRole('button', { name: 'Submit review…' }));
+      const approve = screen.getByRole('menuitem', { name: /^Approve/ });
+      expect(approve).not.toHaveAttribute('aria-disabled');
+      changed = true;
+      void client.invalidateQueries();
+      await waitFor(() => expect(approve).toHaveAttribute('aria-disabled', 'true'));
+      await user.click(approve);
+      expect(request).not.toHaveBeenCalledWith('reviews.submit', expect.anything());
+    },
+  );
+
   it('waits while a changed text is not saved', async () => {
     const { user } = show(reviewView({ comments: [reviewComment({ body: 'Rename it.' })] }));
     const submit = await screen.findByRole('button', { name: 'Submit review…' });
@@ -224,7 +252,7 @@ describe('ReviewsView overall comment', () => {
     expect(field).toBeInTheDocument();
     done();
     await waitFor(() => expect(field).not.toBeInTheDocument());
-    expect(submit).toHaveAttribute('aria-disabled', 'false');
+    await waitFor(() => expect(submit).toHaveAttribute('aria-disabled', 'false'));
   });
 
   it('keeps Submit off after a save whose read failed, until a read succeeds', async () => {
