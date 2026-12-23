@@ -2644,10 +2644,13 @@ describe('project tools', () => {
     const url = 'https://example.com/preview';
     store.addArtifact('a', { kind: 'other', title: 'Preview', url });
     await tools.call(as('a'), 'show_artifacts', { artifacts: [url] });
-    expect(tools.canPairWithQuestion('a')).toBe(true);
     await tools.call(as('a'), 'propose_plan_change', {
       changes: [{ kind: 'remove', step_id: stepId }],
       reason: 'Scope cut',
+    });
+    await tools.call(as('a'), 'end_turn', {
+      waiting_for: 'answer',
+      question: 'Approve the change?',
     });
     expect(tools.canPairWithQuestion('a')).toBe(false);
   });
@@ -2794,7 +2797,7 @@ describe('project design across sessions', () => {
     }
     const call = (sessionEnv: string, name: string, args: unknown = {}) =>
       tools.call({ sessionEnv, parentPid: 0 }, name, args);
-    return { store, projects, id, call };
+    return { store, projects, id, call, tools };
   }
   const first = {
     request_id: 'initial',
@@ -2912,6 +2915,28 @@ describe('project design across sessions', () => {
     projects.rebuild(id);
     expect(await call('api', 'publish_project', first)).toEqual(receipt);
     expect(projects.get(id).design!.sections[0]!.revision).toBe(2);
+  });
+
+  it('separates a review from a pending design decision', async () => {
+    const { call, store, tools, projects, id } = projectSetup();
+    await call('api', 'publish_project', first);
+    await call('api', 'read_project');
+    const url = 'https://example.com/preview';
+    store.addArtifact('api', { kind: 'other', title: 'Preview', url });
+    await call('api', 'show_artifacts', { artifacts: [url] });
+    const section = projects.get(id).design!.sections[0]!;
+    const decision = await call('api', 'propose_decision', {
+      title: 'Update policy',
+      reason: 'Avoid restarts',
+      alternatives: 'Rolling',
+      consequences: 'Opt in',
+      sections: [
+        { section_id: section.id, base_revision: 1, title: section.title, body: 'Manual' },
+      ],
+    });
+    expect(JSON.parse(decision).status).toBe('pending');
+    await call('api', 'end_turn', { waiting_for: 'answer', question: 'Approve the policy?' });
+    expect(tools.canPairWithQuestion('api')).toBe(false);
   });
 
   it('distinguishes notes and earlier discussion from current requirements in search', async () => {

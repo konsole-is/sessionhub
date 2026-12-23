@@ -273,7 +273,7 @@ export class McpTools {
   }
 
   canPairWithQuestion(sessionId: string): boolean {
-    return this.pendingArtifactFollowUps.has(sessionId);
+    return this.pendingArtifactFollowUps.get(sessionId) != null;
   }
 
   private takeProjectNote(sessionId: string): string | null {
@@ -528,6 +528,7 @@ export class McpTools {
         );
       default: {
         const result = this.projects.review(id, designCommand(name, args), session.id);
+        if (result?.status === 'pending') this.clearArtifactFollowUp(session.id);
         if (result)
           return {
             decisionId: result.id,
