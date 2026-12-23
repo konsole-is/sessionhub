@@ -2,15 +2,19 @@ import { useId, useRef, useState, type Ref } from 'react';
 import type { Session } from '@sessionhub/protocol';
 import { IconButton } from '../../components/Button.tsx';
 import { Icon } from '../../components/Icon.tsx';
+import { Badge } from '../../components/Badge.tsx';
 import { AskedDot } from '../../components/AskedDot.tsx';
 import { requestsFor } from '../overview/AgentRequest.tsx';
-import { useGit, useOverview } from '../../api/queries.ts';
+import { useGit, useOverview, useReview } from '../../api/queries.ts';
 import { ChangesView } from '../changes/ChangesView.tsx';
 import { GitView } from '../git/GitView.tsx';
 import type { GitTarget, OpenGit } from '../git/target.ts';
 import { waitingCount } from '../git/git.ts';
 import type { ThreadFocus } from '../changes/focus.ts';
+import { toDecide } from '../reviews/review.ts';
+import { ReviewsView } from '../reviews/ReviewsView.tsx';
 import { ReviewView } from '../reviews/ReviewView.tsx';
+import { plural } from '../../components/format.ts';
 import type { Placement } from '../terminal/placement.ts';
 import type { SideChoice } from '../terminal/side.ts';
 import { TerminalView, type SideActions } from '../terminal/TerminalView.tsx';
@@ -20,7 +24,7 @@ import { useShortcuts } from '../../keys/useShortcuts.ts';
 import type { ShortcutId } from '../../keys/shortcuts-map.ts';
 import styles from './Session.module.css';
 
-export type Tab = 'terminal' | 'overview' | 'changes' | 'git' | 'review';
+export type Tab = 'terminal' | 'overview' | 'changes' | 'git' | 'review' | 'reviews';
 
 export const tabs: Array<{ id: Tab; label: string; shortcut: ShortcutId }> = [
   { id: 'terminal', label: 'Terminal', shortcut: 'tab1' },
@@ -29,21 +33,26 @@ export const tabs: Array<{ id: Tab; label: string; shortcut: ShortcutId }> = [
   { id: 'git', label: 'Git', shortcut: 'tab4' },
 ];
 
-/** The tabs of a review session: its review in place of Changes, and no Git tab. */
+/** The tabs of a review session: the files of its pull request in Changes, and Reviews for Git. */
 export const reviewTabs: Array<{ id: Tab; label: string; shortcut: ShortcutId }> = [
   { id: 'terminal', label: 'Terminal', shortcut: 'tab1' },
   { id: 'overview', label: 'Overview', shortcut: 'tab2' },
   { id: 'review', label: 'Changes', shortcut: 'tab3' },
+  { id: 'reviews', label: 'Reviews', shortcut: 'tab4' },
 ];
 
 /**
  * The tab that a session shows for `tab`. The shortcuts and the links of the app ask for
- * Changes or Git, which a review session shows as its review, and the reverse for another session.
+ * Changes or Git, which a review session shows as `review` and `reviews`, and the reverse for
+ * another session.
  */
 export const shownTabOf = (tab: Tab, review: boolean): Tab => {
-  if (review) return tab === 'changes' || tab === 'git' ? 'review' : tab;
-  return tab === 'review' ? 'changes' : tab;
+  if (review) return tab === 'changes' ? 'review' : tab === 'git' ? 'reviews' : tab;
+  return tab === 'review' ? 'changes' : tab === 'reviews' ? 'git' : tab;
 };
+
+/** The name of an agent as a sentence starts with it, such as `Claude` for `claude`. */
+const titleCase = (agent: string) => agent.charAt(0).toUpperCase() + agent.slice(1);
 
 interface SessionViewProps {
   session: Session;
@@ -128,6 +137,8 @@ export function SessionView({
   if (tab === 'changes' && !changesOpened) setChangesOpened(true);
   const [reviewOpened, setReviewOpened] = useState(tab === 'review');
   if (tab === 'review' && !reviewOpened) setReviewOpened(true);
+  const [reviewsOpened, setReviewsOpened] = useState(tab === 'reviews');
+  if (tab === 'reviews' && !reviewsOpened) setReviewsOpened(true);
 
   // The tab that Tab reaches in the tab row: the one that has the focus, else the open tab.
   const [rovingTab, setRovingTab] = useState(tab);
@@ -139,6 +150,8 @@ export function SessionView({
   // The Git tab pulses while anything of the session or its children waits for the owner.
   const items = useGit(session.id).data?.items ?? [];
   const waiting = waitingCount(items);
+  const review = useReview(session.id, isReview).data;
+  const suggestions = review ? toDecide(review).length : 0;
   const overview = useOverview(session.id).data;
   const hiddenRequest =
     minimized &&
@@ -196,6 +209,11 @@ export function SessionView({
               onFocus={() => setRovingTab(item.id)}
             >
               {item.label}
+              {item.id === 'reviews' && suggestions > 0 && (
+                <Badge tone="attention" label={`${plural(suggestions, 'suggestion')} to decide`}>
+                  {suggestions}
+                </Badge>
+              )}
               {item.id === 'git' && waiting > 0 && (
                 <span
                   className={styles.waitDot}
@@ -255,16 +273,30 @@ export function SessionView({
         </div>
         {isReview ? (
           // The review stays mounted, as Changes does, so drafts in progress survive.
-          <div {...panel('review')} ref={tab === 'review' ? openPanel : undefined}>
-            {reviewOpened && (
-              <ReviewView
-                sessionId={session.id}
-                visible={tab === 'review'}
-                focus={focus}
-                onFocusHandled={onFocusHandled}
-              />
-            )}
-          </div>
+          <>
+            <div {...panel('review')} ref={tab === 'review' ? openPanel : undefined}>
+              {reviewOpened && (
+                <ReviewView
+                  sessionId={session.id}
+                  agent={titleCase(session.agent)}
+                  onOpenReviews={() => onTab('reviews')}
+                  visible={tab === 'review'}
+                  focus={focus}
+                  onFocusHandled={onFocusHandled}
+                />
+              )}
+            </div>
+            <div {...panel('reviews')} ref={tab === 'reviews' ? openPanel : undefined}>
+              {reviewsOpened && (
+                <ReviewsView
+                  sessionId={session.id}
+                  agent={titleCase(session.agent)}
+                  visible={tab === 'reviews'}
+                  onOpenFile={(path, line) => onOpenFile?.(path, line)}
+                />
+              )}
+            </div>
+          </>
         ) : (
           <>
             {/* Changes stays mounted too, so comment drafts, the selected file and the scroll position survive. */}

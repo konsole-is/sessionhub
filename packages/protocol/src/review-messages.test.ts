@@ -103,6 +103,35 @@ describe('review messages', () => {
     expect(message).toContain('propose_review_comments');
   });
 
+  it('propose message lists the comments of the review and the rejected ones apart', () => {
+    const comment = {
+      id: 1,
+      path: 'src/upload.ts',
+      fromLine: null,
+      toLine: 4,
+      replyTo: null,
+      body: 'Name the limit.\nIt is not clear.',
+      origin: 'agent' as const,
+      state: 'proposed' as const,
+      outdated: false,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const message = reviewProposeMessage(
+      pr,
+      [],
+      [
+        comment,
+        { ...comment, id: 2, toLine: 9, body: 'Use a constant.', state: 'rejected' },
+        { ...comment, id: 3, toLine: 12, body: 'Sent before.', state: 'submitted' },
+      ],
+    );
+    expect(message).toMatch(
+      /already in the review.*\n {2}src\/upload\.ts:4: Name the limit\.\n[^]*rejected.*\n {2}src\/upload\.ts:9: Use a constant\.$/,
+    );
+    expect(message).not.toContain('Sent before.');
+  });
+
   it('propose message names a host thread without a current line by its path', () => {
     const message = reviewProposeMessage(pr, [thread({ line: null, outdated: true })]);
     expect(message).toContain('src/upload.ts by octocat: Why retry three times?');

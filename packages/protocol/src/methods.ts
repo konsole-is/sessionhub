@@ -400,19 +400,20 @@ export interface Methods {
     result: ReviewComment;
   };
   /**
-   * Accepts a proposal as a draft, rejects it, deletes a draft, or edits the body or the lines
-   * of a comment. Returns null after a delete. An edit of the lines needs `head`, the
+   * Accepts a proposal as a draft, rejects a comment, takes the rejection back, deletes a draft,
+   * or edits the body or the lines of a comment. Returns null after a delete. An edit of the lines needs `head`, the
    * `ReviewView.head` that they were picked at. The daemon refuses it with the code `outdated`
    * when `head` is not the pinned head, and with the code `invalid` when `head` is missing.
-   * `accept` and `reject` take only a proposal, `delete` only a draft, and `edit` a proposal or
-   * a draft, which stays a draft. Any other action, and any action on a `submitted` comment,
+   * `accept` takes only a proposal, `delete` only a draft, `reject` and `edit` a proposal or a
+   * draft, and an edited comment is a draft. `undo` takes a comment that was rejected since the
+   * last Submit, and gives it the state from before. Any other action, and any action on a `submitted` comment,
    * fails with the code `invalid`.
    */
   'reviews.updateComment': {
     params: {
       sessionId: string;
       id: number;
-      action: 'accept' | 'reject' | 'delete' | 'edit';
+      action: 'accept' | 'reject' | 'undo' | 'delete' | 'edit';
       body?: string;
       fromLine?: number | null;
       toLine?: number;
@@ -425,6 +426,22 @@ export interface Methods {
    * agent does not run.
    */
   'reviews.propose': { params: { sessionId: string }; result: boolean };
+  /**
+   * Keeps `body` as the overall comment of the review, or removes the overall comment when `body`
+   * is blank. `proposal` is the `at` of the proposed overall comment that the owner changed: that
+   * proposal then goes away. A newer proposal stays beside the text of the owner. `head` and
+   * `base` are those of the `ReviewView` that the owner wrote the text at, and the pinned ones
+   * without them.
+   */
+  'reviews.setOverall': {
+    params: { sessionId: string; body: string; head?: string; base?: string; proposal?: number };
+    result: null;
+  };
+  /**
+   * Makes the proposed overall comment the one of the owner. `proposal` is its `at`. Fails with
+   * the code `outdated` when the review session proposed another one since, or the diff changed.
+   */
+  'reviews.useProposedOverall': { params: { sessionId: string; proposal: number }; result: null };
   /**
    * Sends one GitHub review with every draft that is not outdated, and returns how many went
    * out. Fails with the code `pending_review` while the owner has a review on GitHub that is

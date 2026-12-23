@@ -116,6 +116,8 @@ export function reviewRecord(patch: Partial<ReviewRecord> = {}): ReviewRecord {
     pendingReview: false,
     hostThreads: [],
     proposedReview: null,
+    overall: null,
+    suggestions: null,
     createdAt: 5,
     ...patch,
   };

@@ -1,6 +1,6 @@
 .review {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
   height: 100%;
 }
 
@@ -26,44 +26,6 @@
 
 .title a {
   color: var(--accent);
-}
-
-.headerActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  align-items: center;
-}
-
-.headerActions select,
-.reviewText {
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-  color: var(--text);
-  font: inherit;
-  font-size: var(--text-sm);
-}
-
-.reviewText {
-  width: 220px;
-  resize: vertical;
-}
-
-.reviewText[data-proposed] {
-  width: min(480px, 100%);
-  border-color: var(--accent-line);
-}
-
-.header > p {
-  flex-basis: 100%;
-  margin: 0;
-}
-
-.notice {
-  color: var(--attention);
-  font-size: var(--text-sm);
 }
 
 .body {
@@ -225,4 +187,21 @@
 .lost,
 .aboutAll {
   border-top: 1px solid var(--border);
+}
+
+.end {
+  margin-left: auto;
+}
+
+.cancelSpeech {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--border-strong);
+  color: var(--text-muted);
+  cursor: pointer;
 }

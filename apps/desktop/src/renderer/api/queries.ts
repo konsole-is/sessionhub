@@ -275,7 +275,11 @@ export const useReview = (sessionId: string, active = true) =>
   useQuery({
     queryKey: keys.review(sessionId),
     gcTime: 0,
-    queryFn: () => request('reviews.get', { sessionId }),
+    queryFn: async () => {
+      const view = await request('reviews.get', { sessionId });
+      // An older daemon leaves this out.
+      return { ...view, suggestions: view.suggestions ?? null };
+    },
     enabled: active,
   });
 
