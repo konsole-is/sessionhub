@@ -281,9 +281,25 @@ it('checks for exit after the final wait before reporting a timeout', async () =
 
 it('rejects a partial macOS process list after ps fails', async () => {
   Object.defineProperty(process, 'platform', { value: 'darwin' });
+  const read = vi.spyOn(processList, 'readProcesses');
   await expect(trackSessionPrograms('own', [], new ProcessFamily())).rejects.toThrow(
     'Could not list processes',
   );
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it('discards an incomplete macOS scan and tracks only the fresh result', async () => {
+  Object.defineProperty(process, 'platform', { value: 'darwin' });
+  const self = { ...daemon, pgid: 1, tpgid: 1 };
+  const stale = { ...launcher, pgid: 2, tpgid: 2 };
+  const child = { ...stale, pid: 102 };
+  programs.push(child);
+  vi.spyOn(processList, 'readProcesses')
+    .mockResolvedValueOnce([stale])
+    .mockResolvedValueOnce([self, child]);
+  const family = new ProcessFamily();
+  await trackSessionPrograms('own', [], family);
+  expect([...family.known]).toEqual([[child.pid, child.started]]);
 });
 
 it('rechecks an empty Unix scan when the parent exits as its child starts', async () => {

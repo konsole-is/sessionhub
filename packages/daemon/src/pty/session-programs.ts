@@ -36,9 +36,12 @@ async function processesAtStop(): Promise<Program[]> {
 }
 
 async function scan() {
-  const rows = await processesAtStop();
-  if (!rows.some((row) => row.pid === process.pid))
-    throw new RpcError('Could not list processes.', 'unavailable');
+  let rows = await processesAtStop();
+  const isDaemon = (row: Program) => row.pid === process.pid;
+  if (!rows.some(isDaemon)) {
+    if (process.platform === 'darwin') rows = await processesAtStop();
+    if (!rows.some(isDaemon)) throw new RpcError('Could not list processes.', 'unavailable');
+  }
   return rows.flatMap((row) => {
     const { pid, ppid, started } = row;
     if (
