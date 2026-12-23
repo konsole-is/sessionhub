@@ -99,7 +99,8 @@ const paths = {
     </>
   ),
   comment: <path d="M3 3.5h10v7H7l-3 2.5v-2.5H3z" />,
-  send: <path d="M4 3l9 5-9 5z" fill="currentColor" />,
+  // One unit right of its bounds: a triangle looks centered on its corners, not on its box.
+  send: <path d="M5 3l9 5-9 5z" fill="currentColor" />,
   plus: <path d="M8 3v10M3 8h10" />,
   list: <path d="M3 4.5h10M3 8h10M3 11.5h6" />,
   project: (
