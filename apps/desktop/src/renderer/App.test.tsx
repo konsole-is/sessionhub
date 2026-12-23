@@ -2782,6 +2782,26 @@ describe('App alerts', () => {
       'true',
     );
   });
+  it.each([
+    ['reads', ['other'], true],
+    ['leaves unread', ['b'], false],
+  ])('%s a review notice that opens while %j is new', async (_, ids, read) => {
+    const review = { slug: 'acme/api', number: 7, title: 'Renew', author: 'sam' };
+    const { alerts, request } = setup([session({ id: 's2', title: 'Review Renew', review })], {
+      'reviews.get': ({ sessionId }) => reviewView({ sessionId }),
+      'reviews.newComments': () => [{ sessionId: 's2', ids }],
+    });
+    await screen.findByRole('heading', { name: 'Review Renew' });
+    const others = { kind: 'others' as const };
+    const comments = [
+      { id: 'a', entry: others },
+      { id: 'b', entry: others },
+    ];
+    act(() => alerts.open({ kind: 'review', sessionId: 's2', comments }, 'notice-1'));
+    await waitFor(() => expect(callsOf(request, 'reviews.newComments')).toHaveLength(1));
+    await act(async () => {});
+    expect(alerts.mark.mock.calls).toEqual(read ? [[['notice-1'], true]] : []);
+  });
 });
 
 describe('session repositories', () => {

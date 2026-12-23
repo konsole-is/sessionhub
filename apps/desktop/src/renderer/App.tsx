@@ -371,8 +371,17 @@ export function App() {
         setReviewTarget({
           sessionId: source.sessionId,
           entry: { ...source.comments[0]!.entry },
-          // The notice gets read once the owner saw all of its comments.
-          onOpened: () => setReviewTarget(null),
+          onOpened: () => {
+            setReviewTarget(null);
+            // The daemon says when the owner saw the last comment, but not again for a notice
+            // that the owner marked as unread after that.
+            request('reviews.newComments', { sessionIds: [source.sessionId] })
+              .then(([review]) => {
+                if (review && !source.comments.some(({ id }) => review.ids.includes(id)))
+                  bridge().alerts.mark([noticeId], true);
+              })
+              .catch(() => {});
+          },
         });
       } else {
         setTab('git');

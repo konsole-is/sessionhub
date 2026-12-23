@@ -78,6 +78,7 @@ export const RENDERER_METHODS: ReadonlySet<string> = new Set<MethodName>([
   'reviews.readFile',
   'reviews.readCommitFile',
   'reviews.reply',
+  'reviews.newComments',
   'reviews.markSeen',
   'reviews.addDraft',
   'reviews.updateComment',
