@@ -187,7 +187,6 @@ The triangle in the send button was off center in every message field. The corre
 
 - The app stops its reads of a pull request after the merge, except for one read after a restart. A later answer can arrive late or never.
 - GitHub reads arrive with a delay, so a notification can come up to one interval late.
-- The app reads the last 100 comments and the last 100 reviews of a pull request. Older ones do not show. It reads all threads, so an old thread of the owner can lack its review. Such a thread shows in Other comments.
 - A stored review from before this change has no other comments. The next read of GitHub adds it.
 
 ## Left to the builder

@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type Ref } from 'react';
-import type { Session } from '@sessionhub/protocol';
+import type { ReviewEntry, Session } from '@sessionhub/protocol';
 import { IconButton } from '../../components/Button.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { Badge } from '../../components/Badge.tsx';
@@ -12,7 +12,6 @@ import type { GitTarget, OpenGit } from '../git/target.ts';
 import { waitingCount } from '../git/git.ts';
 import type { ThreadFocus } from '../changes/focus.ts';
 import { toDecide } from '../reviews/review.ts';
-import type { ReviewEntry } from '../reviews/review.ts';
 import { ReviewsView } from '../reviews/ReviewsView.tsx';
 import { ReviewView } from '../reviews/ReviewView.tsx';
 import { plural } from '../../components/format.ts';
@@ -26,6 +25,12 @@ import type { ShortcutId } from '../../keys/shortcuts-map.ts';
 import styles from './Session.module.css';
 
 export type Tab = 'terminal' | 'overview' | 'changes' | 'git' | 'review' | 'reviews';
+
+/** An entry of the Reviews tab to open. `onOpened` runs once it shows. */
+export interface ReviewTarget {
+  entry: ReviewEntry;
+  onOpened: () => void;
+}
 
 export const tabs: Array<{ id: Tab; label: string; shortcut: ShortcutId }> = [
   { id: 'terminal', label: 'Terminal', shortcut: 'tab1' },
@@ -57,6 +62,8 @@ const titleCase = (agent: string) => agent.charAt(0).toUpperCase() + agent.slice
 
 interface SessionViewProps {
   session: Session;
+  /** False while another page covers the session. */
+  visible?: boolean;
   autoFocusAgent?: boolean;
   childCount: number;
   /** The number of live sessions below this one, at every level. */
@@ -67,6 +74,8 @@ interface SessionViewProps {
   onFocusHandled: () => void;
   /** An entry for the Git tab to open. */
   gitTarget?: GitTarget | null;
+  /** An entry for the Reviews tab to open. */
+  reviewTarget?: ReviewTarget | null;
   onOverviewResult?: ((loaded: boolean) => void) | undefined;
   onShowSession: (sessionId: string) => void;
   /** Opens the Changes tab at the review threads of `prUrl`, or at one of them. */
@@ -98,6 +107,7 @@ interface SessionViewProps {
 /** One session: its header, and its terminal, overview and changes as tabs. */
 export function SessionView({
   session,
+  visible = true,
   autoFocusAgent = true,
   childCount,
   runningBelow,
@@ -106,6 +116,7 @@ export function SessionView({
   focus,
   onFocusHandled,
   gitTarget = null,
+  reviewTarget = null,
   onOverviewResult,
   onShowSession,
   onOpenThreads,
@@ -140,6 +151,11 @@ export function SessionView({
   if (tab === 'review' && !reviewOpened) setReviewOpened(true);
   const [reviewsOpened, setReviewsOpened] = useState(tab === 'reviews');
   const [askedReview, setAskedReview] = useState<ReviewEntry | null>(null);
+  const [takenTarget, setTakenTarget] = useState<ReviewTarget | null>(null);
+  if (reviewTarget && reviewTarget !== takenTarget) {
+    setTakenTarget(reviewTarget);
+    setAskedReview(reviewTarget.entry);
+  }
   if (tab === 'reviews' && !reviewsOpened) setReviewsOpened(true);
 
   // The tab that Tab reaches in the tab row: the one that has the focus, else the open tab.
@@ -154,6 +170,7 @@ export function SessionView({
   const waiting = waitingCount(items);
   const review = useReview(session.id, isReview).data;
   const suggestions = review ? toDecide(review).length : 0;
+  const newComments = review?.newComments?.length ?? 0;
   const overview = useOverview(session.id).data;
   const hiddenRequest =
     minimized &&
@@ -211,9 +228,15 @@ export function SessionView({
               onFocus={() => setRovingTab(item.id)}
             >
               {item.label}
-              {item.id === 'reviews' && suggestions > 0 && (
-                <Badge tone="attention" label={`${plural(suggestions, 'suggestion')} to decide`}>
-                  {suggestions}
+              {item.id === 'reviews' && suggestions + newComments > 0 && (
+                <Badge
+                  tone="attention"
+                  label={[
+                    ...(suggestions > 0 ? [`${plural(suggestions, 'suggestion')} to decide`] : []),
+                    ...(newComments > 0 ? [plural(newComments, 'new comment')] : []),
+                  ].join(', ')}
+                >
+                  {suggestions + newComments}
                 </Badge>
               )}
               {item.id === 'git' && waiting > 0 && (
@@ -296,8 +319,9 @@ export function SessionView({
                 <ReviewsView
                   sessionId={session.id}
                   agent={titleCase(session.agent)}
-                  visible={tab === 'reviews'}
+                  visible={visible && tab === 'reviews'}
                   asked={askedReview}
+                  onAskedShown={reviewTarget?.onOpened}
                   onOpenFile={(path, line) => onOpenFile?.(path, line)}
                 />
               )}

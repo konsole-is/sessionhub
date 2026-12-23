@@ -190,6 +190,12 @@ export interface ReviewRecord {
   overall: ReviewOverall | null;
   suggestions: SuggestionRequest | null;
   hostData: ReviewHostData;
+  /** Comments on the host from before this time, in milliseconds, are not new to the owner. */
+  newSince: number;
+  /** The ids of the comments on the host that the owner saw. */
+  seenComments: string[];
+  /** The ids of the comments on the host that a notification covered. */
+  notifiedComments: string[];
   createdAt: number;
 }
 
@@ -230,6 +236,9 @@ const reviewColumns: Record<keyof Omit<ReviewRecord, 'sessionId'>, string> = {
   pendingReview: 'pending_review',
   hostThreads: 'host_threads',
   hostData: 'host_data',
+  newSince: 'new_since',
+  seenComments: 'seen_comments',
+  notifiedComments: 'notified_comments',
   proposedReview: 'proposed_review',
   overall: 'overall',
   suggestions: 'suggestions',
@@ -276,6 +285,9 @@ function toReview(row: Row): ReviewRecord {
     pendingReview: row.pending_review === 1,
     hostThreads: json<HostReviewThread[]>(row.host_threads, []),
     hostData: json<ReviewHostData>(row.host_data, NO_HOST_DATA),
+    newSince: row.new_since as number,
+    seenComments: json<string[]>(row.seen_comments, []),
+    notifiedComments: json<string[]>(row.notified_comments, []),
     proposedReview: json<ProposedReview | null>(row.proposed_review, null),
     overall: json<ReviewOverall | null>(row.overall, null),
     suggestions: json<SuggestionRequest | null>(row.suggestions, null),

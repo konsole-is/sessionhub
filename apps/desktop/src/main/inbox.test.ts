@@ -309,3 +309,43 @@ it('skips damaged rows without losing the other destinations', ({ onTestFinished
   writeFileSync(file, JSON.stringify([null, ...inbox.list(), { source: {} }]));
   expect(new Inbox(file, vi.fn()).list()).toEqual(inbox.list());
 });
+
+it('keeps in a notice only the comments that are still new, and reads it after the last', async ({
+  onTestFinished,
+}) => {
+  const folder = mkdtempSync(join(tmpdir(), 'inbox-'));
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  const file = join(folder, 'notifications.json');
+  const inbox = new Inbox(file, () => {});
+  const a = { id: 'a', entry: { kind: 'sent' as const, id: 'R_1' } };
+  const b = { id: 'b', entry: { kind: 'others' as const } };
+  const receive = (sessionId: string, comments: Array<typeof a | typeof b>) =>
+    inbox.receive({
+      sessionId,
+      title: 'acme/w #1: 2 new comments',
+      body: '',
+      review: { comments },
+    });
+  receive('s', [a, b]);
+  const late = { id: 'late', entry: b.entry };
+  await inbox.syncReviews(async (sessionIds) => {
+    expect(sessionIds).toEqual(['s']);
+    receive('s', [late]);
+    return [{ sessionId: 's', ids: ['b', 'other'] }];
+  });
+  const restored = new Inbox(file, () => {});
+  expect(restored.list()).toMatchObject([
+    { read: false, source: { comments: [late] } },
+    {
+      read: false,
+      title: 'acme/w #1: 1 new comment',
+      body: 'In the Reviews tab.',
+      source: { kind: 'review', sessionId: 's', comments: [b] },
+    },
+  ]);
+  await restored.syncReviews(async () => [{ sessionId: 's', ids: [] }]);
+  expect(restored.list()).toMatchObject([
+    { read: true },
+    { read: true, source: { comments: [b] } },
+  ]);
+});

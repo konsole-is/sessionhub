@@ -420,6 +420,16 @@ export interface Methods {
     result: null;
   };
   /**
+   * The ids of the comments that are new to the owner in each review session of `sessionIds`:
+   * none for a session that is gone.
+   */
+  'reviews.newComments': {
+    params: { sessionIds: string[] };
+    result: Array<{ sessionId: string; ids: string[] }>;
+  };
+  /** Records that the owner saw the new comments `ids`, which `ReviewView.newComments` names. */
+  'reviews.markSeen': { params: { sessionId: string; ids: string[] }; result: null };
+  /**
    * Adds a draft: a line comment, or with `replyTo` a reply to that host thread, whose path and
    * lines the daemon copies. `head` is the `ReviewView.head` that the lines were picked at. The
    * daemon refuses a line comment with the code `outdated` when `head` is not the pinned head.

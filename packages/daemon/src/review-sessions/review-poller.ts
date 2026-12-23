@@ -1,5 +1,5 @@
 import { reviewNewHeadMessage } from '@sessionhub/protocol';
-import type { Config, HostReviewThread, ReviewHostData } from '@sessionhub/protocol';
+import type { Config, HostReviewThread, ReviewHostData, SessionAlert } from '@sessionhub/protocol';
 import { fetchCommits, isCommitId, mergeBase, tryGit } from '../git/git.ts';
 import {
   itemKey,
@@ -11,6 +11,7 @@ import type { HostRegistry } from '../hosts/registry.ts';
 import type { Notifier } from '../notifier.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { ReviewRecord, Store } from '../store/store.ts';
+import { commentAlert, newComments } from './new-comments.ts';
 import { pinnedDiffChanges, reviewRefs } from './pinned-diff.ts';
 import {
   pullRequestOf,
@@ -33,6 +34,8 @@ export interface ReviewPollerDeps {
   hosts: HostRegistry;
   reviews: ReviewSessionService;
   config: () => Config;
+  /** Hands an alert to the connected apps. */
+  alert: (alert: SessionAlert) => void;
   fetchTimeoutMs?: number;
   /** How long `read` waits for the host at most. */
   readWaitMs?: number;
@@ -51,6 +54,7 @@ export class ReviewPoller {
   private readonly hosts: HostRegistry;
   private readonly reviews: ReviewSessionService;
   private readonly config: () => Config;
+  private readonly alert: (alert: SessionAlert) => void;
   private readonly fetchTimeoutMs: number;
   private readonly readWaitMs: number;
   private readonly log: (line: string) => void;
@@ -76,6 +80,7 @@ export class ReviewPoller {
     this.hosts = options.hosts;
     this.reviews = options.reviews;
     this.config = options.config;
+    this.alert = options.alert;
     this.fetchTimeoutMs = options.fetchTimeoutMs ?? REVIEW_FETCH_TIMEOUT_MS;
     this.readWaitMs = options.readWaitMs ?? READ_WAIT_MS;
     this.log = options.log ?? ((line) => process.stderr.write(`${line}\n`));
@@ -178,8 +183,10 @@ export class ReviewPoller {
         try {
           if (read instanceof RateLimitError) this.limitedUntil.set(hostId, read.until);
           if (read instanceof Error) throw read;
-          if (read && read !== 'missing' && read.kind === 'pr')
+          if (read && read !== 'missing' && read.kind === 'pr') {
             await this.follow(review, read, starts.get(review.sessionId)!, host.viewer());
+            this.announce(review.sessionId);
+          }
           await this.reviews.moveToHead(review.sessionId);
         } catch (error) {
           this.log(`review poll of ${review.url} failed: ${(error as Error).message}`);
@@ -191,6 +198,22 @@ export class ReviewPoller {
         }
       }
     }
+  }
+
+  /**
+   * Sends one notification about the new comments that no notification covered yet. While
+   * notifications are off, it only records them, so none arrives late.
+   */
+  private announce(sessionId: string): void {
+    const review = this.store.review(sessionId);
+    if (!review || this.store.getSession(sessionId)?.state === 'archived') return;
+    const covered = new Set(review.notifiedComments);
+    const due = newComments(review).filter(({ id, notifies }) => notifies && !covered.has(id));
+    const alert = commentAlert(review, due);
+    if (!alert) return;
+    const notifiedComments = [...review.notifiedComments, ...due.map(({ id }) => id)];
+    this.store.updateReview(sessionId, { notifiedComments });
+    if (this.config().reviews.notifications.enabled) this.alert(alert);
   }
 
   /**

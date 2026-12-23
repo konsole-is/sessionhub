@@ -6,12 +6,14 @@ import type {
   Notifications,
   ParamsOf,
   ResultOf,
+  SessionAlert,
   SpeechModelId,
 } from '@sessionhub/protocol';
 
 export type NoticeSource =
   | ({ kind: 'git' } & Pick<GitAlert, 'sessionId' | 'key' | 'entry' | 'entries'>)
-  | { kind: 'session'; sessionId: string };
+  | { kind: 'session'; sessionId: string }
+  | ({ kind: 'review'; sessionId: string } & Required<SessionAlert>['review']);
 
 export interface Notice {
   id: string;

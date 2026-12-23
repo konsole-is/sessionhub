@@ -119,6 +119,9 @@ export function reviewRecord(patch: Partial<ReviewRecord> = {}): ReviewRecord {
     overall: null,
     suggestions: null,
     hostData: NO_HOST_DATA,
+    newSince: 5,
+    seenComments: [],
+    notifiedComments: [],
     createdAt: 5,
     ...patch,
   };

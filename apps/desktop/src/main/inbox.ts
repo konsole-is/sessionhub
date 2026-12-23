@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
-import type { GitAlert, ParamsOf, ResultOf, SessionAlert } from '@sessionhub/protocol';
+import type { GitAlert, ParamsOf, ResultOf, ReviewEntry, SessionAlert } from '@sessionhub/protocol';
 import type { Notice, NoticeSource } from '../shared/bridge.ts';
 
 export function noticeSource(alert: GitAlert | SessionAlert): NoticeSource {
   const { sessionId } = alert;
+  if (alert.review) return { kind: 'review', sessionId, ...alert.review };
   return 'entry' in alert
     ? {
         kind: 'git',
@@ -36,11 +37,25 @@ function validEntry(entry: GitAlert['entry']): boolean {
   );
 }
 
+function validReviewEntry(entry: ReviewEntry): boolean {
+  return (
+    entry?.kind === 'yours' ||
+    entry?.kind === 'others' ||
+    (entry?.kind === 'sent' && typeof entry.id === 'string')
+  );
+}
+
 function valid(n: Notice): boolean {
   const source = n?.source;
   if (typeof source?.sessionId !== 'string') return false;
   const destination =
     source.kind === 'session' ||
+    (source.kind === 'review' &&
+      Array.isArray(source.comments) &&
+      source.comments.length > 0 &&
+      source.comments.every(
+        (each) => typeof each?.id === 'string' && validReviewEntry(each.entry),
+      )) ||
     (source.kind === 'git' &&
       typeof source.key === 'string' &&
       validEntry(source.entry) &&
@@ -145,6 +160,38 @@ export class Inbox {
   mark(ids: string[], read: boolean) {
     const chosen = new Set(ids);
     this.save(this.items.map((n) => (chosen.has(n.id) ? { ...n, read } : n)));
+  }
+
+  /** Takes the comments that are no longer new out of the unread notices of review sessions. */
+  async syncReviews(read: (sessionIds: string[]) => Promise<ResultOf<'reviews.newComments'>>) {
+    const before = new Set<string>();
+    const sessionIds = new Set<string>();
+    for (const { id, source, read: isRead } of this.items) {
+      if (isRead || source.kind !== 'review') continue;
+      before.add(id);
+      sessionIds.add(source.sessionId);
+    }
+    if (!before.size) return;
+    const found = await read([...sessionIds]);
+    const stillNew = new Map(found.map(({ sessionId, ids }) => [sessionId, new Set(ids)]));
+    const updated = this.items.map((notice) => {
+      const { source } = notice;
+      if (notice.read || !before.has(notice.id) || source.kind !== 'review') return notice;
+      const ids = stillNew.get(source.sessionId);
+      if (!ids) return notice;
+      const comments = source.comments.filter(({ id }) => ids.has(id));
+      if (comments.length === source.comments.length) return notice;
+      if (comments.length === 0) return { ...notice, read: true };
+      const [label] = notice.title.split(': ');
+      const count = comments.length === 1 ? '1 new comment' : `${comments.length} new comments`;
+      return {
+        ...notice,
+        title: `${label}: ${count}`,
+        body: 'In the Reviews tab.',
+        source: { ...source, comments },
+      };
+    });
+    if (updated.some((n, i) => n !== this.items[i])) this.save(updated);
   }
 
   /** Reconcile only the unread notices present at the start of this read. */

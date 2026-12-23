@@ -44,6 +44,7 @@ const bridgeFor = (view: View): StoryBridgeOptions => ({
   handlers: {
     'reviews.get': () => view,
     'reviews.readCommitFile': () => ({ content: fileContent, gone: false }),
+    'reviews.markSeen': () => null,
   },
 });
 
@@ -194,4 +195,10 @@ export const Sent: Story = {
 export const Others: Story = {
   args: { asked: { kind: 'others' } },
   parameters: { bridge: bridgeFor(answered) },
+};
+
+/** Comments that arrived since the last visit: the counts in the list, and the marks. */
+export const NewComments: Story = {
+  args: { asked: { kind: 'others' } },
+  parameters: { bridge: bridgeFor({ ...answered, newComments: ['c2', 'IC_1'] }) },
 };

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ReviewEntry } from '@sessionhub/protocol';
 import { useReview } from '../../api/queries.ts';
 import { Badge } from '../../components/Badge.tsx';
 import { plural, when } from '../../components/format.ts';
@@ -8,14 +9,16 @@ import { OtherComments } from './OtherComments.tsx';
 import type { OpenFile } from './Place.tsx';
 import { ReviewContext, type ReviewState } from './reviewState.ts';
 import {
+  entryKey,
+  newIn,
   otherItems,
   overallOf,
   sendable,
   sentThreads,
   toDecide,
-  type ReviewEntry,
 } from './review.ts';
 import { SentReview, verdictLabels } from './SentReview.tsx';
+import { useNewComments } from './useNewComments.ts';
 import { SubmitBar } from './SubmitBar.tsx';
 import { YourReview } from './YourReview.tsx';
 import styles from './ReviewsView.module.css';
@@ -23,7 +26,9 @@ import styles from './ReviewsView.module.css';
 const LIST_WIDTH: WidthBounds = { min: 200, max: 480, default: 240 };
 
 const YOURS: ReviewEntry = { kind: 'yours' };
-const keyOf = (entry: ReviewEntry) => (entry.kind === 'sent' ? `sent ${entry.id}` : entry.kind);
+
+const NewCount = ({ count }: { count: number }) =>
+  count > 0 ? <Badge tone="attention">{count} new</Badge> : null;
 
 /** The Reviews tab of a review session: a list of reviews, and the selected one as a page. */
 export function ReviewsView({
@@ -31,6 +36,7 @@ export function ReviewsView({
   agent,
   visible = true,
   asked = null,
+  onAskedShown,
   onOpenFile,
 }: {
   sessionId: string;
@@ -40,6 +46,8 @@ export function ReviewsView({
   visible?: boolean;
   /** An entry to open. A new object asks again. */
   asked?: ReviewEntry | null;
+  /** Called once the entry `asked` shows. */
+  onAskedShown?: (() => void) | undefined;
   onOpenFile: OpenFile;
 }) {
   const { data: view, error } = useReview(sessionId, visible);
@@ -52,17 +60,24 @@ export function ReviewsView({
   const body = useRef<HTMLDivElement>(null);
   const pane = useRef<HTMLDivElement>(null);
   useParts(body);
-  const shown = keyOf(entry);
+  const shown = entryKey(entry);
   useEffect(() => {
     if (pane.current) pane.current.scrollTop = 0;
   }, [shown]);
+  const loaded = view !== undefined;
+  useEffect(() => {
+    if (asked && loaded && visible) onAskedShown?.();
+  }, [asked, loaded, visible, onAskedShown]);
+  const fresh = useNewComments(view, visible ? entry : null);
   const state: ReviewState | null = useMemo(
-    () => (view ? { view, agent, editing, setEditing } : null),
-    [view, agent, editing],
+    () => (view ? { view, agent, editing, setEditing, fresh } : null),
+    [view, agent, editing, fresh],
   );
   const open = (next: ReviewEntry) => {
     setEntry(next);
-    setOpened((now) => (now.some((each) => keyOf(each) === keyOf(next)) ? now : [...now, next]));
+    setOpened((now) =>
+      now.some((each) => entryKey(each) === entryKey(next)) ? now : [...now, next],
+    );
   };
   if (asked && asked !== handled) {
     setHandled(asked);
@@ -75,7 +90,7 @@ export function ReviewsView({
   const others = otherItems(view).length;
   const link = (to: ReviewEntry) => ({
     type: 'button' as const,
-    'aria-current': shown === keyOf(to),
+    'aria-current': shown === entryKey(to),
     onClick: () => open(to),
   });
   return (
@@ -102,7 +117,10 @@ export function ReviewsView({
               const resolved = threads.filter((thread) => thread.resolved).length;
               return (
                 <button key={review.id} {...link({ kind: 'sent', id: review.id })}>
-                  <span className={styles.indexHead}>{verdictLabels[review.state]}</span>
+                  <span className={styles.indexHead}>
+                    {verdictLabels[review.state]}
+                    <NewCount count={newIn(view, { kind: 'sent', id: review.id }).length} />
+                  </span>
                   <span className={styles.dim}>
                     {when(review.submittedAt)}
                     {threads.length > 0 &&
@@ -113,7 +131,10 @@ export function ReviewsView({
             })}
             <h3>From everyone else</h3>
             <button {...link({ kind: 'others' })}>
-              <span className={styles.indexHead}>Other comments</span>
+              <span className={styles.indexHead}>
+                Other comments
+                <NewCount count={newIn(view, { kind: 'others' }).length} />
+              </span>
               <span className={styles.dim}>
                 {others === 0 ? 'Nothing yet' : plural(others, 'conversation')}
               </span>
@@ -135,7 +156,7 @@ export function ReviewsView({
             data-part-self
           >
             {opened.map((each) => (
-              <div key={keyOf(each)} hidden={keyOf(each) !== shown}>
+              <div key={entryKey(each)} hidden={entryKey(each) !== shown}>
                 {each.kind === 'yours' ? (
                   <YourReview onOpenFile={onOpenFile} />
                 ) : each.kind === 'others' ? (

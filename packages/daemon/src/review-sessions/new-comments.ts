@@ -1,0 +1,87 @@
+import type { HostComment, ReviewEntry, SessionAlert } from '@sessionhub/protocol';
+import { firstLine } from '../review/alerts.ts';
+import type { ReviewRecord } from '../store/store.ts';
+
+/** A comment of someone else on the pull request that the owner did not see yet. */
+export interface NewComment {
+  id: string;
+  author: string;
+  body: string;
+  at: number;
+  /** The entry of the Reviews tab that shows it. */
+  entry: ReviewEntry;
+  /** What its author did, such as "commented". */
+  did: string;
+  /** True for a person's answer to the owner, and for each comment of the author. */
+  notifies: boolean;
+}
+
+/** When others could first see `comment`. */
+const shownAt = (comment: Pick<HostComment, 'createdAt' | 'publishedAt'>) =>
+  comment.publishedAt ?? comment.createdAt;
+
+/**
+ * The comments of `review` that are new to the owner, oldest first. None is from a bot or from
+ * before `newSince`. An answer that the owner wrote on the host clears what came before it in
+ * its thread. A reply from sessionhub is in `seenComments`, with what the owner could see then.
+ */
+export function newComments(review: ReviewRecord): NewComment[] {
+  const { viewer, comments, reviews, sentReviews } = review.hostData;
+  // Without the login, the comments of the owner look like those of someone else.
+  if (viewer === null) return [];
+  const seen = new Set(review.seenComments);
+  const own = new Set(sentReviews.map((sent) => sent.id));
+  const found: NewComment[] = [];
+  const add = (
+    comment: Pick<HostComment, 'id' | 'author' | 'body' | 'createdAt' | 'publishedAt'>,
+    place: Pick<NewComment, 'entry' | 'did'>,
+    toOwner = false,
+  ) => {
+    const { login, bot } = comment.author;
+    if (login === viewer || bot || seen.has(comment.id)) return;
+    const at = shownAt(comment);
+    if (at < review.newSince) return;
+    found.push({
+      id: comment.id,
+      author: login,
+      body: comment.body,
+      at,
+      ...place,
+      notifies: toOwner || login === review.author,
+    });
+  };
+  for (const comment of comments) add(comment, { entry: { kind: 'others' }, did: 'commented' });
+  for (const sent of reviews)
+    add({ ...sent, createdAt: sent.submittedAt }, { entry: { kind: 'others' }, did: 'reviewed' });
+  for (const thread of review.hostThreads) {
+    const { reviewId } = thread;
+    const entry: ReviewEntry =
+      reviewId && own.has(reviewId) ? { kind: 'sent', id: reviewId } : { kind: 'others' };
+    const owners = thread.comments[0]?.author.login === viewer;
+    const shown = thread.comments
+      .filter(({ pending }) => !pending)
+      .sort((a, b) => shownAt(a) - shownAt(b));
+    const answered = shown.findLastIndex(
+      ({ id, author }) => author.login === viewer && !seen.has(id),
+    );
+    for (const comment of shown.slice(answered + 1))
+      add(comment, { entry, did: `${owners ? 'answered' : 'wrote'} on ${thread.path}` }, owners);
+  }
+  return found.sort((a, b) => a.at - b.at);
+}
+
+/** One notification about the comments `due` of `review`, oldest first. */
+export function commentAlert(review: ReviewRecord, due: NewComment[]): SessionAlert | null {
+  const [oldest] = due;
+  if (!oldest) return null;
+  const label = `${review.slug} #${review.number}`;
+  const { sessionId } = review;
+  const names = [...new Set(due.map(({ author }) => author))];
+  return {
+    sessionId,
+    review: { comments: due.map(({ id, entry }) => ({ id, entry })) },
+    ...(due.length === 1
+      ? { title: `${label}: ${oldest.author} ${oldest.did}`, body: firstLine(oldest.body) }
+      : { title: `${label}: ${due.length} new comments`, body: `From ${names.join(', ')}.` }),
+  };
+}

@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import type { ReviewEntry } from '@sessionhub/protocol';
 import { useQueryClient } from '@tanstack/react-query';
 import { RpcError, type ReviewEvent, type ReviewView } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
@@ -10,14 +11,7 @@ import { ErrorText } from '../../components/ErrorText.tsx';
 import { plural } from '../../components/format.ts';
 import { menuStep } from '../../components/menuKeys.ts';
 import { Markdown } from '../overview/Markdown.tsx';
-import {
-  afterSubmit,
-  isCurrent,
-  overallOf,
-  sendable,
-  toDecide,
-  type ReviewEntry,
-} from './review.ts';
+import { afterSubmit, isCurrent, overallOf, sendable, toDecide } from './review.ts';
 import { useHasUnsaved, useSubmitHeld } from './unsaved.ts';
 import styles from './SubmitBar.module.css';
 

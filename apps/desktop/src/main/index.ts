@@ -497,15 +497,26 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
           // The next connection or Git change retries unread notices.
         });
     };
+    const syncReviews = () => {
+      void inbox
+        .syncReviews((sessionIds) => connection.request('reviews.newComments', { sessionIds }, 0))
+        .catch(() => {
+          // The next connection or change of a review retries unread notices.
+        });
+    };
     connection.on('state', (state) => {
       broadcast(channels.connection, state);
-      if (state === 'connected') syncGit();
+      if (state === 'connected') {
+        syncGit();
+        syncReviews();
+      }
     });
     connection.on('notification', (name, params) => {
       broadcast(channels.notification, name, params);
       if (name === 'changed') {
         const { topic } = params as Notifications['changed'];
         if (topic === 'git') syncGit();
+        if (topic === 'reviews') syncReviews();
       }
       if (name === 'git.alert' || name === 'session.alert')
         void showAlert(connection, params as GitAlert | SessionAlert, inbox);
