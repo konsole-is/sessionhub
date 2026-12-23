@@ -761,28 +761,39 @@ export class ReviewSessionService {
     if (!review.hostData.sentReviews.some((sent) => sent.commitOid === commit))
       throw new RpcError(`${commit} is not the commit of a sent review`, 'invalid');
     // A commit id of the host goes into a git command line.
-    if (!isCommitId(commit) || !(await this.ensureCommit(review, commit)))
-      return { content: null, gone: true };
+    if (!isCommitId(commit)) return { content: null, gone: true };
+    if (!(await this.ensureCommit(review, commit))) {
+      const ref = this.hosts.parseUrl(review.url);
+      const host = ref ? this.hosts.get(ref) : null;
+      const there =
+        ref && (await host?.hasCommit({ ...ref, kind: 'pr' }, commit).catch(() => null));
+      if (there === false) return { content: null, gone: true };
+      // The next read tries the fetch again at once.
+      this.missing.delete(`${sessionId} ${commit}`);
+      throw new RpcError('sessionhub could not fetch the commit of this review', 'unavailable');
+    }
     return { content: await fileAt(review.mainCheckout, commit, path), gone: false };
   }
 
   /**
-   * Posts with `post`. The host can take a comment and lose its answer, so after a failure for
-   * the same `key`, `find` first looks for it. `held` has the ids of the comments known now.
+   * Posts `text` with `post`. The host can take a comment and lose its answer, so a retry for the
+   * same `key` first looks with `find`, then sends the first text. `held` has the known comment ids.
    */
   private async postOnce(
     key: string,
+    text: string,
     held: Set<string>,
     find: (first: FirstPost) => Promise<string | null>,
-    post: () => Promise<string>,
-  ): Promise<string> {
+    post: (text: string) => Promise<string>,
+  ): Promise<{ id: string; sent: string }> {
     const first = this.unsure.get(key);
     const earlier = first ? await find(first) : null;
-    const started = { since: Date.now(), held };
+    const started = { since: Date.now(), held, sent: text };
+    const { sent } = first ?? started;
     try {
-      const id = earlier ?? (await post());
+      const id = earlier ?? (await post(sent));
       this.unsure.delete(key);
-      return id;
+      return { id, sent };
     } catch (error) {
       this.unsure.set(key, first ?? started);
       throw error;
@@ -803,20 +814,22 @@ export class ReviewSessionService {
       if (!ref || !host)
         throw new RpcError(`sessionhub cannot reach the host of ${review.url}`, 'unavailable');
       const { hostData, hostThreads } = review;
-      const posted = (id: string, sent: string): HostComment => ({
+      const posted = ({ id, sent }: { id: string; sent: string }): HostComment => ({
         id,
         author: { login: hostData.viewer ?? host.viewer() ?? '', bot: false },
         body: sent,
         createdAt: Date.now(),
         editedAt: null,
       });
-      const once = (
+      const once = async (
+        sent: string,
         comments: HostComment[],
         find: (first: FirstPost) => Promise<string | null>,
-        post: () => Promise<string>,
+        post: (sent: string) => Promise<string>,
       ) => {
         const held = new Set(comments.map(({ id }) => id));
-        return this.postOnce(JSON.stringify([sessionId, target, text]), held, find, post);
+        const key = JSON.stringify([sessionId, target, text]);
+        return posted(await this.postOnce(key, sent, held, find, post));
       };
       try {
         if (target.kind === 'thread') {
@@ -826,12 +839,12 @@ export class ReviewSessionService {
           // GitHub adds a thread reply to the pending review of the owner, where nobody else sees it.
           if (review.pendingReview || (await host.hasPendingReview({ ...ref, kind: 'pr' })))
             throw new RpcError(PENDING_REVIEW_TEXT, 'pending_review');
-          const id = await once(
+          const comment = await once(
+            text,
             thread.comments,
-            ({ since, held }) => host.findOwnReply(thread.id, text, since, held),
-            () => host.reply(thread.id, text),
+            ({ sent, since, held }) => host.findOwnReply(thread.id, sent, since, held),
+            (sent) => host.reply(thread.id, sent),
           );
-          const comment = posted(id, text);
           this.store.updateReview(sessionId, {
             hostThreads: hostThreads.map((each) =>
               each === thread ? { ...each, comments: withComment(each.comments, comment) } : each,
@@ -846,14 +859,13 @@ export class ReviewSessionService {
               : null;
           if (answered === undefined)
             throw new RpcError('the review does not have this comment', 'invalid');
-          const sent = answered ? quoteStart(answered.author.login, answered.body, text) : text;
           const item = { ...ref, kind: 'pr' } as const;
-          const id = await once(
+          const comment = await once(
+            answered ? quoteStart(answered.author.login, answered.body, text) : text,
             hostData.comments,
-            ({ since, held }) => host.findOwnComment(item, sent, since, held),
-            () => host.addComment(item, sent),
+            ({ sent, since, held }) => host.findOwnComment(item, sent, since, held),
+            (sent) => host.addComment(item, sent),
           );
-          const comment = posted(id, sent);
           this.store.updateReview(sessionId, {
             hostData: { ...hostData, comments: withComment(hostData.comments, comment) },
           });
@@ -1409,8 +1421,9 @@ function movedThread(
   return mapPlace(files, { path: thread.path, fromLine: thread.fromLine, toLine: thread.toLine });
 }
 
-/** A post on the host that can have arrived: its start, and the comments known at that time. */
+/** A post on the host that can have arrived: its text, its start, and the comments known then. */
 interface FirstPost {
+  sent: string;
   since: number;
   held: Set<string>;
 }

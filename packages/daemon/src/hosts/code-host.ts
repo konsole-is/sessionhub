@@ -204,12 +204,12 @@ export interface HostLinks {
  */
 export interface CodeHost extends HostLinks {
   /**
-   * Reads the full state of the pull requests and issues `refs`, by `itemKey`, in as few
-   * requests as the host allows. A ref of unknown kind reads as what the host holds.
-   * Rejects with `HostUnavailableError` or `RateLimitError` when the host cannot be read
-   * now, and with another error only when no item could be read at all.
+   * Reads the full state of the pull requests and issues `refs`, by `itemKey`, in as few requests as
+   * the host allows, with the older comments and reviews only when `older` is true. A ref of unknown
+   * kind reads as what the host holds. Rejects with `HostUnavailableError` or `RateLimitError` when
+   * the host cannot be read now, and with another error only when no item could be read at all.
    */
-  fetchItems(refs: ItemRef[]): Promise<Map<string, ItemRead>>;
+  fetchItems(refs: ItemRef[], older?: boolean): Promise<Map<string, ItemRead>>;
   /**
    * The state and head commit of each pull request `refs`, by `itemKey`, without its reviews, comments and
    * checks. A pull request that the host does not find gives no entry. Rejects when the host
@@ -255,6 +255,8 @@ export interface CodeHost extends HostLinks {
     since: number,
     held: Set<string>,
   ): Promise<string | null>;
+  /** True when the repository of `ref` has the commit `commit`. Rejects when it cannot be read. */
+  hasCommit(ref: ItemRef, commit: string): Promise<boolean>;
   /** True while the owner has a review on the pull request `ref` that is not submitted. */
   hasPendingReview(ref: ItemRef): Promise<boolean>;
   /**

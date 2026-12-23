@@ -387,9 +387,9 @@ export interface Methods {
     result: { content: string | null };
   };
   /**
-   * The file at `path` in the commit `commit` of a review that the owner sent. `content` is null
-   * when that commit has no such file, and `gone` is true when the commit is not on the host any
-   * more. Fails with the code `invalid` for another commit.
+   * The file at `path` in the commit `commit` of a review that the owner sent. `content` is null when
+   * that commit has no such file, and `gone` is true when the commit is not on the host any more.
+   * Fails with `invalid` for another commit, and with `unavailable` when no fetch of it works now.
    */
   'reviews.readCommitFile': {
     params: { sessionId: string; path: string; commit: string };

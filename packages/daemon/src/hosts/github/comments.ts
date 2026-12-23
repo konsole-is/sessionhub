@@ -2,8 +2,9 @@ import type { HostComment, HostItemLink, HostUser } from '@sessionhub/protocol';
 
 export const userFields = 'author { login __typename }';
 export const commentFields = `id url body createdAt lastEditedAt ${userFields}`;
+export const pageBefore = 'pageInfo { hasPreviousPage startCursor }';
 /** The last comments of an issue or a pull request, and how many it has. */
-export const conversationFields = `comments(last: 100) { totalCount nodes { ${commentFields} } }`;
+export const conversationFields = `comments(last: 100) { totalCount nodes { ${commentFields} } ${pageBefore} }`;
 /** A pull request or an issue that another item names. */
 export const linkFields = 'number url title repository { nameWithOwner }';
 
@@ -23,8 +24,14 @@ export interface CommentNode {
   author: UserNode | null;
 }
 
+export interface PageInfoBefore {
+  hasPreviousPage: boolean;
+  startCursor: string | null;
+}
+
 export interface ConversationNode {
   totalCount?: number;
+  pageInfo?: PageInfoBefore;
   nodes: CommentNode[];
 }
 

@@ -104,6 +104,12 @@ export class FakeCodeHost implements CodeHost {
   ): Promise<string | null> {
     return this.findPost(`comment ${itemKey(ref)}: ${body}`, held);
   }
+  /** Whether the host has a commit that git cannot fetch, or the error of the question. */
+  commitThere: boolean | Error = false;
+  async hasCommit(): Promise<boolean> {
+    if (this.commitThere instanceof Error) throw this.commitThere;
+    return this.commitThere;
+  }
   pendingReview = false;
   async hasPendingReview(): Promise<boolean> {
     return this.pendingReview;

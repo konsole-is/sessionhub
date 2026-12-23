@@ -164,7 +164,10 @@ export class ReviewPoller {
       );
       let reads;
       try {
-        reads = await host.fetchItems(entries.map((entry) => entry.ref));
+        reads = await host.fetchItems(
+          entries.map((entry) => entry.ref),
+          true,
+        );
       } catch (error) {
         if (error instanceof RateLimitError) this.limitedUntil.set(hostId, error.until);
         this.log(`review poll of ${host.displayName} failed: ${(error as Error).message}`);

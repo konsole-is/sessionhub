@@ -141,8 +141,8 @@ export function SubmitBar({
       .then((ok) => {
         setSent(ok);
         const { reviewId } = result;
-        // An older daemon gives no id.
-        if (!ok || reviewId === undefined) return;
+        // An older daemon gives no id. Without the bar, the owner went to another entry.
+        if (!ok || reviewId === undefined || !root.current) return;
         onSent?.(reviewId === null ? { kind: 'others' } : { kind: 'sent', id: reviewId });
       });
   };

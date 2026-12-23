@@ -155,6 +155,10 @@ describe('a review that went out', manyGitCommands, () => {
     expect(await read(head, 'none.txt')).toEqual({ content: null, gone: false });
     expect(await read(gone)).toEqual({ content: null, gone: true });
     await expect(read(mergeBase)).rejects.toMatchObject({ code: 'invalid' });
+    for (const answered of [true, new Error('timeout')]) {
+      env.host.commitThere = answered;
+      await expect(read(gone)).rejects.toMatchObject({ code: 'unavailable' });
+    }
   });
 
   it('gives the id of the sent review with its threads, and none for replies alone', async () => {
@@ -382,6 +386,25 @@ describe('a review that went out', manyGitCommands, () => {
     const { hostThreads, host } = await view();
     const shown = target.kind === 'thread' ? hostThreads[0]!.comments : host!.comments;
     expect(shown.filter(({ body }) => body === 'Fixed?')).toHaveLength(1);
+  });
+
+  it('finds a lost answer after an edit of the comment that it quotes', async () => {
+    const asked = (body: string, ...more: ReturnType<typeof comment>[]) =>
+      answer({ comments: { totalCount: 1, nodes: [comment('IC_1', 'mona', body), ...more] } });
+    asked('Split it?');
+    await poll();
+    env.host.loseAnswer = true;
+    const target = { kind: 'comment', commentId: 'IC_1' } as const;
+    await expect(reply(target, 'Yes.')).rejects.toThrow('timeout');
+    const posted = '> @mona: Split it?\n\nYes.';
+    asked('Split it in two?', comment('IC_posted', 'owner', posted));
+    await poll();
+    await reply(target, 'Yes.');
+    expect(env.host.writes).toHaveLength(1);
+    expect((await view()).host!.comments.map(({ body }) => body)).toEqual([
+      'Split it in two?',
+      posted,
+    ]);
   });
 
   it('tells the agent when the lines of a thread are on the old side', async () => {

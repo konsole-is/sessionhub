@@ -265,6 +265,31 @@ describe('Other comments', () => {
   });
 });
 
+it('stays at the entry that the owner opened while Submit ran, with its text', async () => {
+  let view = reviewView({ comments: [reviewComment()], host: host({ sentReviews: [] }) });
+  let finish!: () => void;
+  const gate = new Promise<void>((resolve) => (finish = resolve));
+  const { user } = show(view, {
+    'reviews.get': () => view,
+    'reviews.submit': async () => {
+      await gate;
+      view = reviewView({ host: host(), hostThreads: [mine()] });
+      return { submitted: 1, reviewId: 'PRR_1' };
+    },
+  });
+  await user.click(await screen.findByRole('button', { name: 'Submit review…' }));
+  await user.click(screen.getByRole('menuitem', { name: /^Request changes/ }));
+  await user.click(await entry(/^Other comments/));
+  const field = screen.getAllByRole('textbox').at(-1)!;
+  await user.type(field, 'Thanks');
+  finish();
+  await entry(/^Changes requested/);
+  expect(field).toBeVisible();
+  expect(field).toHaveValue('Thanks');
+  expect(field).toHaveFocus();
+  expect(await entry(/^Other comments/)).toHaveAttribute('aria-current', 'true');
+});
+
 it('opens the review that went out, and hides Submit there', async () => {
   let view = reviewView({ comments: [reviewComment()] });
   const { user } = show(view, {

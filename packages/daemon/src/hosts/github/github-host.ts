@@ -34,6 +34,7 @@ import { pullRequestStates } from './pull-request-states.ts';
 import { submitReview } from './submit-review.ts';
 import {
   itemsQuery,
+  fetchOlderPages,
   fetchRemainingPages,
   GraphqlError,
   stateOf,
@@ -146,7 +147,7 @@ export class GithubHost implements CodeHost {
     this.graphql = graphql;
   }
 
-  async fetchItems(refs: ItemRef[]): Promise<Map<string, ItemRead>> {
+  async fetchItems(refs: ItemRef[], older = false): Promise<Map<string, ItemRead>> {
     const reads = new Map<string, ItemRead>();
     for (let start = 0; start < refs.length; start += BATCH) {
       const batch = refs.slice(start, start + BATCH);
@@ -184,7 +185,8 @@ export class GithubHost implements CodeHost {
             reads.set(itemKey(ref), toIssueSnapshot(node as IssueNode));
           } else {
             const pr = node as PullRequestNode;
-            await fetchRemainingPages(pr, this.graphql, this.login);
+            await fetchRemainingPages(pr, this.graphql);
+            if (older) await fetchOlderPages(pr, this.graphql);
             reads.set(itemKey(ref), toSnapshot(pr, Date.now(), ref));
           }
         } catch (error) {
@@ -253,6 +255,14 @@ export class GithubHost implements CodeHost {
       `query { repository(owner: ${JSON.stringify(ref.owner)}, name: ${JSON.stringify(ref.repo)}) { pullRequest(number: ${ref.number}) { reviews(first: 1, states: [PENDING]) { totalCount } } } }`,
     )) as { repository: { pullRequest: { reviews: { totalCount: number } } | null } | null };
     return (data.repository?.pullRequest?.reviews.totalCount ?? 0) > 0;
+  }
+
+  async hasCommit(ref: ItemRef, commit: string): Promise<boolean> {
+    const data = (await this.graphql(
+      `query { repository(owner: ${JSON.stringify(ref.owner)}, name: ${JSON.stringify(ref.repo)}) { object(oid: ${JSON.stringify(commit)}) { oid } } }`,
+    )) as { repository: { object: { oid: string } | null } | null };
+    if (!data.repository) throw new Error(`GitHub does not show ${ref.owner}/${ref.repo}`);
+    return data.repository.object !== null;
   }
 
   async setResolved(threadId: string, resolved: boolean): Promise<void> {

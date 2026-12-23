@@ -62,7 +62,7 @@ export function ReviewsView({
   );
   const open = (next: ReviewEntry) => {
     setEntry(next);
-    if (!opened.some((each) => keyOf(each) === keyOf(next))) setOpened([...opened, next]);
+    setOpened((now) => (now.some((each) => keyOf(each) === keyOf(next)) ? now : [...now, next]));
   };
   if (asked && asked !== handled) {
     setHandled(asked);

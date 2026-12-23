@@ -74,41 +74,60 @@ describe('GithubHost.fetchItems', () => {
     expect(calls[1]!.query).not.toContain('mona');
   });
 
-  it('reads each review of the owner, also when many replies push it off the page', async () => {
-    const own = (id: string, body: string) => ({
-      id,
+  it('reads the older comments and reviews only when asked', async () => {
+    const at = '2026-12-13T10:00:00Z';
+    const author = { login: 'mona', __typename: 'User' };
+    const said = (id: string) => ({ id, body: id, createdAt: at, author });
+    const reviewed = (id: string) => ({
+      ...said(id),
       state: 'COMMENTED',
-      body,
-      submittedAt: '2026-12-13T10:00:00Z',
-      createdAt: '2026-12-13T10:00:00Z',
-      author: { login: 'mona', __typename: 'User' as const },
+      submittedAt: at,
       viewerDidAuthor: true,
     });
-    const before: Array<string | undefined> = [];
-    const more = { hasPreviousPage: true, startCursor: 'page2' };
+    const more = (startCursor: string) => ({ hasPreviousPage: true, startCursor });
+    const calls: string[] = [];
     const host = new GithubHost(async (query, variables) => {
-      if (query.includes('$before')) {
-        before.push(variables?.before);
-        const ownReviews = variables?.before
-          ? { pageInfo: { hasPreviousPage: false, startCursor: 'page1' }, nodes: [own('R_1', 'A')] }
-          : { pageInfo: more, nodes: [own('R_2', 'B')] };
-        return { node: { ownReviews } };
-      }
-      const reviews = { pageInfo: more, nodes: [] };
-      const ownReviews = variables ? { pageInfo: more, nodes: [own('R_2', 'B')] } : undefined;
-      return {
-        viewer: { login: 'mona' },
-        pr0: { pullRequest: { ...prNode(), id: 'PR_5', reviews, ownReviews } },
-      };
+      const before = variables?.before;
+      if (!before)
+        return {
+          viewer: { login: 'mona' },
+          pr0: {
+            pullRequest: {
+              ...prNode(),
+              id: 'PR_5',
+              comments: { totalCount: 3, nodes: [said('C_3')], pageInfo: more('c3') },
+              reviews: { nodes: [reviewed('R_2')], pageInfo: more('r2') },
+            },
+          },
+        };
+      calls.push(before);
+      const ofComments = query.includes('older: comments(last: 100');
+      const pageInfo = before === 'c3' ? more('c2') : { hasPreviousPage: false, startCursor: 'x' };
+      const nodes = ofComments ? [said(before === 'c3' ? 'C_2' : 'C_1')] : [reviewed('R_1')];
+      return { node: { older: { nodes, pageInfo } } };
     });
-    // The first read does not know the login of the owner.
-    for (const pages of [[undefined, 'page2'], ['page2']]) {
-      before.length = 0;
-      const read = (await host.fetchItems([ref(5, 'pr')])).get('github:acme/widgets#5');
-      const sent = (read as PullRequestSnapshot).detail.viewerReviews;
-      expect(sent?.map(({ id }) => id)).toEqual(['R_1', 'R_2']);
-      expect(before).toEqual(pages);
-    }
+    const read = async (older?: boolean) => {
+      const reads = await host.fetchItems([ref(5, 'pr')], older);
+      const { detail } = reads.get('github:acme/widgets#5') as PullRequestSnapshot;
+      const ids = (items: Array<{ id: string }> = []) => items.map(({ id }) => id);
+      return [ids(detail.comments), ids(detail.reviews), ids(detail.viewerReviews)];
+    };
+    expect(await read()).toEqual([['C_3'], ['R_2'], ['R_2']]);
+    expect(calls).toEqual([]);
+    const reviews = ['R_1', 'R_2'];
+    expect(await read(true)).toEqual([['C_1', 'C_2', 'C_3'], reviews, reviews]);
+    expect(calls).toEqual(['c3', 'c2', 'r2']);
+  });
+
+  it('tells whether GitHub has a commit, and rejects when it cannot tell', async () => {
+    let repository: unknown = { object: { oid: 'a'.repeat(40) } };
+    const host = new GithubHost(async () => ({ repository }));
+    const has = () => host.hasCommit(ref(5, 'pr'), 'a'.repeat(40));
+    expect(await has()).toBe(true);
+    repository = { object: null };
+    expect(await has()).toBe(false);
+    repository = null;
+    await expect(has()).rejects.toThrow('acme/widgets');
   });
 
   it('passes no login with a batch of issues alone, also after a read gave it', async () => {
