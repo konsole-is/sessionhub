@@ -1381,6 +1381,7 @@ describe('TerminalView side column', () => {
 
     it.each([
       ['pending', 'Activity'],
+      ['pending after reconnect', 'Activity'],
       ['cleared', 'Artifacts'],
     ] as const)(
       'waits for Git to confirm a remembered question is %s before choosing %s',
@@ -1405,8 +1406,18 @@ describe('TerminalView side column', () => {
         arrives(client, asks(1), reviewQuestion);
         await screen.findByRole('tab', { name: /Activity/ });
         expect(await sideTab(/Artifacts/)).toHaveAttribute('aria-selected', 'true');
-        reload.resolve(status === 'pending' ? git : { ...git, items: [] });
-        await act(() => loading);
+        if (status === 'pending after reconnect') {
+          reload.reject(new Error('Offline'));
+          await act(() => loading);
+          await waitFor(() => expect(client.getQueryState(keys.git('s1'))?.status).toBe('error'));
+          expect(await sideTab(/Artifacts/)).toHaveAttribute('aria-selected', 'true');
+          act(() => {
+            client.setQueryData(keys.git('s1'), git);
+          });
+        } else {
+          reload.resolve(status === 'pending' ? git : { ...git, items: [] });
+          await act(() => loading);
+        }
         await waitFor(() =>
           expect(screen.getByRole('tab', { name: new RegExp(side) })).toHaveAttribute(
             'aria-selected',
