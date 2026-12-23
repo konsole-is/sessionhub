@@ -67,7 +67,7 @@ export interface KeyInput {
 export type ShortcutMap = ReadonlyMap<ShortcutId, { text: string; key: ParsedKey }>;
 
 /**
- * Single keys are off by default (null). The launcher uses `Mod+K` on macOS to leave Ctrl+Space free.
+ * Single keys are off by default (null). The launcher is `Mod+K` on macOS, which keeps Ctrl+Space.
  */
 export function defaultShortcuts(platform: Platform): Record<ShortcutId, string | null> {
   return {

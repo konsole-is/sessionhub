@@ -540,6 +540,17 @@ describe('App session actions', () => {
     expect(item(/Settings/)).toHaveTextContent('Ctrl ,');
   });
 
+  it('keeps the More menu open and the session running on plain S by default', async () => {
+    const { request } = setup([session({ state: 'idle' })]);
+    await screen.findByRole('heading', { name: 'Add retries' });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'More' }));
+    expect(screen.getByRole('menuitem', { name: /Stop/ })).toHaveTextContent(/^Stop\s*Alt S$/);
+    await user.keyboard('s');
+    expect(screen.getByRole('menu')).toBeVisible();
+    expect(callsOf(request, 'sessions.stop')).toHaveLength(0);
+  });
+
   it('uses the keys that the configuration gives, and none for a shortcut set to null', async () => {
     setup([session({ state: 'idle' })], {
       'config.get': () => ({ ...defaultConfig(), shortcuts: { rename: 'Alt+N', archive: null } }),
