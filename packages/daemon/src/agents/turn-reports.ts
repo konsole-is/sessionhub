@@ -138,6 +138,11 @@ export class TurnReports {
     );
   }
 
+  startedAfter(sessionId: string, at: number): boolean {
+    const turn = this.turns.get(sessionId);
+    return !!turn && turn.startedAt > at;
+  }
+
   /** Notes a tool that the agent ran, with its input. */
   noteTool(sessionId: string, toolName: string | undefined, input: unknown): void {
     const turn = this.turns.get(sessionId);

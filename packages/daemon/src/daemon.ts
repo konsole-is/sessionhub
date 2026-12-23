@@ -587,6 +587,8 @@ export class Daemon {
     if (!session || session.outside) return null;
     const agentRun = () => this.sessions.agentTerminal(session.id)?.id;
     if (event.event !== 'Stop') {
+      if (event.event === 'PostToolUse' && this.turns.startedAfter(session.id, event.at))
+        return null;
       const run = event.event === 'PostToolUse' ? agentRun() : undefined;
       if (run) this.pendingToolReplies.set(session.id, event);
       // An edit that the agent makes before the first snapshot would not warn.
