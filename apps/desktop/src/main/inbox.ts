@@ -56,6 +56,19 @@ function valid(n: Notice): boolean {
   );
 }
 
+// Before askedAt, only the saved notification text identified a question.
+function legacyQuestion(notice: Notice): boolean {
+  const { source, title, body } = notice;
+  return (
+    source.kind === 'git' &&
+    !source.entries &&
+    source.entry.askedAt === undefined &&
+    (title.endsWith(': the session asks you') ||
+      (title.endsWith(' new entries wait for you') &&
+        /^\d+ with a question of the session\.$/.test(body)))
+  );
+}
+
 function supersede(
   notice: Notice,
   source: Extract<NoticeSource, { kind: 'git' }>,
@@ -150,14 +163,16 @@ export class Inbox {
       if (notice.read || !before.has(notice.id) || source.kind !== 'git') return notice;
       const item = items.get(source.key);
       if (!item) return notice;
+      const legacy = legacyQuestion(notice);
       return supersede(notice, source, (entry) => {
         // Before the first host read the daemon only knows local questions and discussions.
-        if (item.offline && entry.askedAt === undefined) return true;
-        return item.waiting.some(
-          (pending) =>
-            (pending.threadId ?? pending.id) === (entry.threadId ?? entry.id) &&
-            (entry.askedAt === undefined || entry.askedAt === pending.askedAt),
-        );
+        if (item.offline && entry.askedAt === undefined && !legacy) return true;
+        return item.waiting.some((pending) => {
+          if ((pending.threadId ?? pending.id) !== (entry.threadId ?? entry.id)) return false;
+          if (legacy) return pending.askedAt !== undefined;
+          if (entry.askedAt !== undefined) return entry.askedAt === pending.askedAt;
+          return entry.id === pending.id;
+        });
       });
     });
     if (updated.some((n, i) => n !== this.items[i])) this.save(updated);
@@ -173,13 +188,12 @@ export class Inbox {
       const { source } = notice;
       if (notice.read || !unread.has(notice.id) || source.kind !== 'git' || source.key !== key)
         return notice;
-      return supersede(
-        notice,
-        source,
-        (entry) =>
-          (entry.threadId ?? entry.id) !== ref ||
-          (askedAt !== undefined && entry.askedAt !== undefined && entry.askedAt !== askedAt),
-      );
+      return supersede(notice, source, (entry) => {
+        if ((entry.threadId ?? entry.id) !== ref) return true;
+        if (askedAt === undefined) return false;
+        if (entry.askedAt !== undefined) return entry.askedAt !== askedAt;
+        return askedAt !== null && !legacyQuestion(notice);
+      });
     });
     if (updated.some((n, i) => n !== this.items[i])) this.save(updated);
   }
