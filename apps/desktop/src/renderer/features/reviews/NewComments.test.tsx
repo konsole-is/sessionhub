@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import type { ReviewEntry, ReviewView as View } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
@@ -98,6 +98,24 @@ it('waits for the focus of the window before it takes a comment as seen', async 
   focused = true;
   fireEvent.focus(window);
   await waitFor(() => expect(marked()).toHaveLength(1));
+});
+
+it.each([
+  ['a dialog', { role: 'dialog', 'aria-modal': 'true' }],
+  ['the inbox', { 'data-inbox-open': '' }],
+])('takes comments as seen only after %s closes, and only in the open entry', async (_, attrs) => {
+  const { user, marked } = show();
+  await entry(/^Other comments.*2 new/);
+  const cover = document.createElement('div');
+  for (const [name, value] of Object.entries(attrs)) cover.setAttribute(name, value);
+  document.body.append(cover);
+  onTestFinished(() => cover.remove());
+  await user.click(await entry(/^Changes requested/));
+  expect(screen.getByText('New')).toBeVisible();
+  await user.click(await entry(/^Other comments/));
+  expect(marked()).toEqual([]);
+  cover.remove();
+  await waitFor(() => expect(marked()).toEqual([{ sessionId: 's1', ids: ['IC_1', 'wrote'] }]));
 });
 
 it('opens the entry of a notification, and says that it shows', async () => {

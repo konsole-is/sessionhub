@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { ReviewEntry, ReviewView } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
+import { afterDialogs } from '../../components/Dialog.tsx';
 import { entryKey, newIn } from './review.ts';
 
 const onFocusChange = (listener: () => void) => {
@@ -14,8 +15,8 @@ const onFocusChange = (listener: () => void) => {
 
 /**
  * The ids of the comments to mark as new in the entry `entry`, or in none when it is null. The
- * daemon hears that the owner saw them while the window has the focus. The marks stay until the
- * owner leaves the entry.
+ * daemon hears that the owner saw them once no dialog or inbox covers the focused window. The
+ * marks stay until the owner leaves the entry.
  */
 export function useNewComments(
   view: ReviewView | undefined,
@@ -36,7 +37,9 @@ export function useNewComments(
   useEffect(() => {
     if (!sessionId || !ids || !focused) return;
     // After a failure the comments stay new, and the next visit sends them again.
-    request('reviews.markSeen', { sessionId, ids: ids.split('\n') }).catch(() => {});
+    return afterDialogs(() => {
+      request('reviews.markSeen', { sessionId, ids: ids.split('\n') }).catch(() => {});
+    });
   }, [sessionId, ids, focused]);
   return marks.ids;
 }
