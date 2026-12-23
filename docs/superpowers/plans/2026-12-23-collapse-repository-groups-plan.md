@@ -11,4 +11,4 @@ Follow the repository row pattern for keyboard focus, chevrons and expanded stat
 - [x] In `apps/desktop/src/renderer/features/settings/RepositoriesSection.test.tsx`, exercise two groups and reopen a folder with an expanded row. Run the tests and confirm that the folder button is missing.
 - [x] In `RepositoriesSection.tsx`, give each folder a button and hide its rows when collapsed. Keep single repositories visible.
 - [x] In `Settings.module.css`, share the repository disclosure styles and keep the folder heading distinct.
-- [ ] Run the settings tests with coverage, then run project checks and review the diff before opening one PR.
+- [x] Run the settings tests with coverage, then run project checks and review the diff before opening one PR.
