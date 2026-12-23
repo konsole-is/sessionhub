@@ -155,7 +155,6 @@ export class Daemon {
   /** Looks once a minute for waits on outside work that ran out. */
   private waitTimer: NodeJS.Timeout | null = null;
   private readonly pendingStops = new Map<string, HookEventParams>();
-  private readonly pendingArtifactFollowUps = new Set<string>();
   /** Ids of recent hook events, oldest first. */
   private readonly handledHooks = new Set<string>();
   private markStopped: () => void = () => {};
@@ -507,7 +506,7 @@ export class Daemon {
     const artifacts = this.store.artifactsOf([sessionId, ...below]);
     const artifactRequest = this.store.artifactRequest(sessionId);
     if (artifactRequest)
-      artifactRequest.canPairWithQuestion = this.pendingArtifactFollowUps.has(sessionId);
+      artifactRequest.canPairWithQuestion = this.mcp.canPairWithQuestion(sessionId);
     resolveOverviewLinks(
       session.cwd,
       status?.phases ?? [],
@@ -598,7 +597,7 @@ export class Daemon {
                 : null,
             )
           : null;
-      if (note) this.pendingArtifactFollowUps.delete(session.id);
+      if (note) this.mcp.clearArtifactFollowUp(session.id);
       // An edit that the agent makes before the first snapshot would not warn.
       await Promise.race([
         this.checkoutWatch.see(session),
@@ -655,7 +654,7 @@ export class Daemon {
         'stop',
         endedWithWait(this.store.getSession(session.id)),
       );
-      if (ci) this.pendingArtifactFollowUps.delete(session.id);
+      if (ci) this.mcp.clearArtifactFollowUp(session.id);
       if (!reminder && !warning && !ci) {
         this.projects.discussionEnded(session.id);
         this.checkoutWatch.turnEnded(session.id);
@@ -735,8 +734,8 @@ export class Daemon {
         this.handledHooks.delete(this.handledHooks.values().next().value!);
     }
     const session = this.claude.handle(event, spooled, recovering);
-    if (session && ['UserPromptSubmit', 'Interrupt', 'SessionEnd'].includes(event.event))
-      this.pendingArtifactFollowUps.delete(session.id);
+    if (spooled && session && ['UserPromptSubmit', 'Interrupt', 'SessionEnd'].includes(event.event))
+      this.mcp.clearArtifactFollowUp(session.id);
     if (session?.state === 'ended') this.sessions.revokeMcp(session.id);
     if (session && (event.event === 'Interrupt' || (spooled && event.event === 'Stop')))
       this.projects.discussionEnded(session.id);
@@ -1054,7 +1053,6 @@ export class Daemon {
     }
     const text = await this.mcp.call(caller, tool, args);
     if (!session) return { text };
-    if (tool === 'show_artifacts') this.pendingArtifactFollowUps.add(session.id);
     this.turns.noteCall(session.id, tool, args);
     const warning = await this.checkoutWatch.check(session, this.reminderTimeoutMs);
     return { text: warning ? `${text}\n\n${warning}` : text };

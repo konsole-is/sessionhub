@@ -163,6 +163,7 @@ export class McpTools {
   private readonly storeProposals: McpToolsOptions['storeProposals'];
   /** The number of the last end_turn call of each session, to drop a call that a later one replaced. */
   private readonly endTurns = new Map<string, number>();
+  private readonly pendingArtifactFollowUps = new Set<string>();
 
   constructor(options: McpToolsOptions) {
     this.store = options.store;
@@ -249,7 +250,22 @@ export class McpTools {
    * check then stores no report and clears none.
    */
   newTurn(sessionId: string): void {
+    this.clearArtifactFollowUp(sessionId);
     this.endTurns.set(sessionId, (this.endTurns.get(sessionId) ?? 0) + 1);
+  }
+
+  clearArtifactFollowUp(sessionId: string): void {
+    this.pendingArtifactFollowUps.delete(sessionId);
+  }
+
+  canPairWithQuestion(sessionId: string): boolean {
+    return this.pendingArtifactFollowUps.has(sessionId);
+  }
+
+  private takeProjectNote(sessionId: string): string | null {
+    const note = this.projects.takeNote(sessionId, Date.now());
+    if (note) this.clearArtifactFollowUp(sessionId);
+    return note;
   }
 
   /** The agent terminal of the session, which a reopen replaces, or null. */
@@ -450,7 +466,7 @@ export class McpTools {
       const note =
         name === 'read_change' || name === 'publish_project'
           ? null
-          : this.projects.takeNote(session.id, Date.now());
+          : this.takeProjectNote(session.id);
       const wire = wireKeys(data);
       return JSON.stringify(note ? { ...(wire as object), notice: note } : wire, null, 2);
     }
@@ -461,7 +477,7 @@ export class McpTools {
     );
     // read_project reads the change itself, and clears the mark.
     if (name === 'read_project') return result;
-    const note = this.projects.takeNote(session.id, Date.now());
+    const note = this.takeProjectNote(session.id);
     return note === null ? result : `${result}\n${note}`;
   }
 
@@ -889,6 +905,7 @@ export class McpTools {
       );
     const ids = new Set(args.artifacts.map((name) => find(name)!.id));
     this.store.setArtifactRequest(session.id, [...ids], args.note ?? null);
+    this.pendingArtifactFollowUps.add(session.id);
     this.notifier.changed('overview', session.id);
     return 'The artifacts stay marked until the owner marks the request as read or you replace it.';
   }

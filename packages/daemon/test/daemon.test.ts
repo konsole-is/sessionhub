@@ -889,13 +889,46 @@ describe('daemon over its socket', () => {
         sessionId: a.id,
       });
       await waitFor(() => daemon.sessions.agentRunning(b.id));
-      return { a, b };
+      return { a, b, projectId };
     };
     const afterTool = (sessionId: string) =>
       client.request(
         'hooks.event',
         hookEvent('PostToolUse', { tool_name: 'Bash', tool_input: {} }, { sessionEnv: sessionId }),
       );
+
+    it.each(['show_artifacts', 'read_status', 'PostToolUse'])(
+      'separates a review from a project update delivered through %s',
+      async (delivery) => {
+        const { a, b, projectId } = await projectChangeByA();
+        const sessionId = b.id;
+        const call = (tool: string, args = {}) =>
+          client.request('mcp.call', {
+            caller: { sessionEnv: sessionId, parentPid: 0 },
+            tool,
+            args,
+          });
+        const url = 'https://example.com/preview';
+        daemon.store.addArtifact(sessionId, { kind: 'other', title: 'Preview', url });
+        if (delivery !== 'show_artifacts') await call('read_project');
+        const shown = await call('show_artifacts', { artifacts: [url] });
+        if (delivery === 'show_artifacts') expect(shown.text).toContain(PROJECT_CHANGED_NOTE);
+        else {
+          await client.request('projects.changePlan', {
+            projectId,
+            changes: [{ kind: 'summary', text: 'Export CSV' }],
+            sessionId: a.id,
+          });
+          const note =
+            delivery === 'read_status'
+              ? (await call('read_status')).text
+              : (await afterTool(sessionId))?.stdout;
+          expect(note).toContain(PROJECT_CHANGED_NOTE);
+        }
+        const { artifactRequest } = await client.request('overview.get', { sessionId });
+        expect(artifactRequest?.canPairWithQuestion).toBe(false);
+      },
+    );
 
     it('adds the project change note to the next answer after a tool, once', async () => {
       ciNotes(null);
