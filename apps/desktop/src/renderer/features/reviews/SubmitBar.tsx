@@ -24,7 +24,8 @@ const verdicts: Array<{ event: ReviewEvent; label: string; hint: string }> = [
   },
 ];
 
-const outdatedMessage = 'New commits arrived on the pull request. Look at them, then submit again.';
+const outdatedMessage =
+  'New commits or a new overall comment arrived. Look at them, then submit again.';
 const pendingMessage =
   'You have a pending review on this pull request on GitHub. Submit or discard it there first.';
 const emptyHint = 'Write an overall comment or a line comment first.';
@@ -112,6 +113,8 @@ export function SubmitBar({
             body: overall?.body ?? '',
             head: view.head,
             base: view.base,
+            overall: view.overall?.at ?? null,
+            proposal: view.proposedReview?.at ?? null,
           });
         } catch (failure) {
           if (!(failure instanceof RpcError) || failure.code !== 'outdated') throw failure;

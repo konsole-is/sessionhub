@@ -411,8 +411,8 @@ export interface Methods {
    * or edits the body or the lines of a comment. Returns null after a delete. An edit of the
    * lines needs `head`, the `ReviewView.head` that they were picked at. The daemon refuses it
    * with the code `outdated` when `head` is not the pinned head, and with the code `invalid`
-   * when `head` is missing. An accept or an edit of the body fails with the code `outdated`
-   * when `replaces` is not the body that the comment has now.
+   * when `head` is missing. An accept, a restore or an edit of the body fails with the code
+   * `outdated` when `replaces` is not the body that the comment has now.
    * `accept` takes only a proposal, `delete` only a draft, `reject` and `edit` a proposal or a
    * draft, and an edited comment is a draft. `undo` takes a comment that was rejected since the
    * last Submit, and gives it the state from before. `restore` takes a proposal or a draft with
@@ -471,8 +471,21 @@ export interface Methods {
    * Submit of the review runs. A failure leaves every draft a draft.
    */
   'reviews.submit': {
-    /** `head` and `base` are the pins of the diff that the owner reviewed. */
-    params: { sessionId: string; event: ReviewEvent; body: string; head: string; base?: string };
+    /**
+     * `head` and `base` are the pins of the diff that the owner reviewed. `overall` and `proposal`
+     * are the `at` of the overall comment and of the proposed one that the owner saw, or null for
+     * none. When the review has another one now, the daemon sends nothing and fails with the code
+     * `outdated`.
+     */
+    params: {
+      sessionId: string;
+      event: ReviewEvent;
+      body: string;
+      head: string;
+      base?: string;
+      overall?: number | null;
+      proposal?: number | null;
+    };
     result: { submitted: number };
   };
   'projects.review': {

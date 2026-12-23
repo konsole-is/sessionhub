@@ -140,6 +140,11 @@ function OverallComment() {
               )}
             </div>
           )}
+          {view.overall !== undefined && !view.discussions && (
+            <p className={styles.dim}>
+              This version of the daemon cannot discuss a comment. {restartHint}
+            </p>
+          )}
         </>
       )}
       {overall && (

@@ -229,6 +229,19 @@ describe('ReviewsView submit', () => {
     });
   });
 
+  it('rejects a text of the agent for a comment of the owner', async () => {
+    const { user, request } = show(
+      reviewView({ comments: [suggestion({ origin: 'you', previous: 'Mine.' })] }),
+      { 'reviews.updateComment': () => suggestion({ origin: 'you', state: 'rejected' }) },
+    );
+    await user.click(await screen.findByRole('button', { name: 'Reject' }));
+    expect(request).toHaveBeenCalledWith('reviews.updateComment', {
+      sessionId: 's1',
+      id: 2,
+      action: 'reject',
+    });
+  });
+
   it('offers no Undo on an older daemon, which cannot take a rejection back', async () => {
     const { overall: _none, ...older } = reviewView({ comments: [suggestion()] });
     const { user } = show(older, {
@@ -405,6 +418,7 @@ describe('ReviewsView overall comment', () => {
       comments: [suggestion()],
     });
     delete older.overall;
+    delete older.discussions;
     show(older);
     const section = await screen.findByRole('region', { name: 'Overall comment' });
     expect(section).toHaveTextContent('Too slow.');
@@ -412,6 +426,19 @@ describe('ReviewsView overall comment', () => {
       /cannot keep an overall comment\. Run sessionhub daemon stop/,
     );
     expect(within(section).queryByRole('button')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Discuss' })).toBeNull();
+  });
+
+  it('says to restart a daemon that cannot discuss a comment', async () => {
+    const older = reviewView({
+      overall: { body: 'Mine.', event: null, by: 'you', at: 1, head, base },
+      comments: [suggestion()],
+    });
+    delete older.discussions;
+    show(older);
+    expect(
+      await screen.findByText(/cannot discuss a comment\. Run sessionhub daemon stop/),
+    ).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Discuss' })).toBeNull();
   });
 
@@ -612,6 +639,7 @@ describe('ReviewsView discussions', () => {
       sessionId: 's1',
       id: 2,
       action: 'restore',
+      replaces: updated.body,
     });
     await waitFor(() => expect(article.queryByText(/^Updated by Claude/)).toBeNull());
     expect(document.activeElement).not.toBe(document.body);

@@ -152,6 +152,42 @@ describe('a discussion about a comment of the review', manyGitCommands, () => {
     await expect(agent(thread.id, 'Name it MAX.')).rejects.toMatchObject({ code: 'outdated' });
   });
 
+  it('refuses to restore the text before an update that the owner did not see', async () => {
+    const { id } = comment();
+    const thread = await discuss({ kind: 'comment', id });
+    await agent(thread.id, 'Name it LIMIT.');
+    await update({ id, action: 'accept' });
+    await agent(thread.id, 'Name it MAX.');
+    await expect(
+      update({ id, action: 'restore', replaces: 'Name it LIMIT.' }),
+    ).rejects.toMatchObject({ code: 'outdated' });
+    expect(stored(id)).toMatchObject({ body: 'Name it MAX.', previous: 'Name it LIMIT.' });
+  });
+
+  it('sends nothing when the overall comment or a proposal changed since the owner saw it', async () => {
+    await setOverall('My concerns.');
+    const { at } = (await view()).overall!;
+    const thread = await discuss({ kind: 'overall' });
+    await agent(thread.id, 'One concern.');
+    const submit = (seen: { overall: number | null; proposal: number | null }) =>
+      env.client.request('reviews.submit', {
+        sessionId: session.id,
+        event: 'comment',
+        body: 'My concerns.',
+        head: env.repo.head,
+        ...seen,
+      });
+    await expect(submit({ overall: at, proposal: null })).rejects.toMatchObject({
+      code: 'outdated',
+    });
+    const now = (await view()).overall!;
+    await expect(submit({ overall: now.at, proposal: 1 })).rejects.toMatchObject({
+      code: 'outdated',
+    });
+    expect((await view()).overall).toMatchObject({ body: 'One concern.' });
+    await expect(submit({ overall: now.at, proposal: null })).resolves.toBeTruthy();
+  });
+
   it('keeps a text that the owner wrote after their last message, and tells the agent', async () => {
     const { id } = comment();
     const thread = await discuss({ kind: 'comment', id });

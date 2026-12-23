@@ -392,6 +392,7 @@ export class ReviewSessionService {
       pendingReview: review.pendingReview,
       proposedReview: this.proposedNow(review),
       overall: review.overall,
+      discussions: true,
       suggestions: this.sessions.agentRunning(sessionId)
         ? review.suggestions
         : stoppedRequest(review.suggestions),
@@ -825,6 +826,7 @@ export class ReviewSessionService {
       case 'restore':
         if ((comment.state !== 'proposed' && comment.state !== 'draft') || !comment.previous)
           refuse();
+        checkReplaces(params.replaces, comment.body);
         patch = { body: comment.previous!, previous: null };
         break;
       case 'delete':
@@ -923,6 +925,8 @@ export class ReviewSessionService {
     body,
     head,
     base,
+    overall,
+    proposal,
   }: ParamsOf<'reviews.submit'>): Promise<ResultOf<'reviews.submit'>> {
     const review = this.reviewOf(sessionId);
     // A draft written at an earlier head goes out only at the lines of the same code now.
@@ -931,6 +935,12 @@ export class ReviewSessionService {
       throw new RpcError(`the pinned head is ${review.head}, not ${head}`, 'outdated');
     if (base !== undefined && base !== review.base)
       throw new RpcError(`the pinned base is ${review.base}, not ${base}`, 'outdated');
+    // The body is the text that the owner saw, and a Submit clears both texts.
+    if (
+      (overall !== undefined && overall !== (review.overall?.at ?? null)) ||
+      (proposal !== undefined && proposal !== (this.proposedNow(review)?.at ?? null))
+    )
+      throw new RpcError('the overall comment changed since the owner read it', 'outdated');
     if (review.isOwn && event !== 'comment')
       throw new RpcError('on your own pull request, GitHub takes only a Comment review', 'invalid');
     if (review.state === 'merged' || review.state === 'closed')

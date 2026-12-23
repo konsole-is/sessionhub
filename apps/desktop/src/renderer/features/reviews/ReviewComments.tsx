@@ -167,7 +167,7 @@ export function CommentContent({ comment }: { comment: ReviewComment }) {
   const about = { kind: 'comment', id: comment.id } as const;
   const proposed = comment.state === 'proposed';
   // An older daemon, which sends no overall comment, rejects only a suggestion.
-  const rejects = comment.origin === 'agent' && (proposed || view.overall !== undefined);
+  const rejects = proposed || (comment.origin === 'agent' && view.overall !== undefined);
   const run = (action: CommentAction) => {
     const seen = action === 'accept' ? { replaces: comment.body } : undefined;
     void act
@@ -191,7 +191,7 @@ export function CommentContent({ comment }: { comment: ReviewComment }) {
           {comment.previous && (
             <UpdatedNote
               previous={comment.previous}
-              onRestore={() => update(comment.id, 'restore')}
+              onRestore={() => update(comment.id, 'restore', { replaces: comment.body })}
             />
           )}
           <div className={styles.actions}>

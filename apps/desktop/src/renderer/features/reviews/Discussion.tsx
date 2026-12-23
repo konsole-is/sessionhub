@@ -28,8 +28,7 @@ export function DiscussButton({
 }) {
   const { view } = useReviewState();
   const count = discussionOf(view, about)?.messages.length ?? 0;
-  // A daemon from before the discussions leaves `overall` out.
-  if (view.overall === undefined) return null;
+  if (!view.discussions) return null;
   return (
     <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => onOpen(!open)}>
       Discuss{count > 0 && ` (${count})`}

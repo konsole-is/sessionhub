@@ -64,6 +64,8 @@ describe('SubmitBar', () => {
       body: 'Two concerns.',
       head: '0123456789abcdef',
       base: 'fedcba9876543210',
+      overall: overall.at,
+      proposal: null,
     });
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
@@ -85,7 +87,7 @@ describe('SubmitBar', () => {
     );
     expect(request).toHaveBeenCalledWith(
       'reviews.submit',
-      expect.objectContaining({ event: 'approve', body: 'Looks good.' }),
+      expect.objectContaining({ body: 'Looks good.', overall: null, proposal: 1 }),
     );
   });
 
@@ -146,7 +148,7 @@ describe('SubmitBar', () => {
   it.each([
     [
       new RpcError('The head moved.', 'outdated'),
-      'New commits arrived on the pull request. Look at them, then submit again.',
+      'New commits or a new overall comment arrived. Look at them, then submit again.',
     ],
     [new RpcError('GitHub is down.', 'unavailable'), 'GitHub is down.'],
   ])('shows why a Submit failed: %s', async (failure, message) => {

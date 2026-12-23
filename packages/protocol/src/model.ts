@@ -1109,6 +1109,8 @@ export interface ReviewView {
    * it out, and cannot store one.
    */
   overall?: ReviewOverall | null;
+  /** True when the daemon keeps discussions about comments. An older daemon leaves it out. */
+  discussions?: true;
   /** The newest request for comments of the review session, or null when none is open or answered. */
   suggestions: SuggestionRequest | null;
 }
