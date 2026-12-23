@@ -512,7 +512,10 @@ export class ThreadService {
         body: question,
         quoteId: quote?.id,
       });
-      const at = Math.max(Date.now(), (previous?.askedAt ?? 0) + 1);
+      // A terminal answer deletes the question, but its timestamp can still be on a card.
+      const last = Number(this.store.value('lastHostQuestionAt'));
+      const at = Math.max(Date.now(), last + 1, (previous?.askedAt ?? 0) + 1);
+      this.store.setValue('lastHostQuestionAt', String(at));
       this.store.openDiscussion(key, ref, at);
       this.store.setHostQuestion(key, ref, question, at, { sessionId, commentId });
       if (commentId > 0) {

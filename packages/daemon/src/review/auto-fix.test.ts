@@ -582,6 +582,27 @@ describe('AutoFix', () => {
       expect(waiting().find((e) => e.question)?.question).toBe('Keep the old name?');
     });
 
+    it.each(['Git', 'terminal'])(
+      'protects a question re-asked in the same millisecond after resolution in %s',
+      async (from) => {
+        const { threads, store, reviews, key } = await asking();
+        const { commentId, askedAt, question } = store.pendingQuestions('A')[0]!;
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(askedAt);
+        try {
+          if (from === 'Git') reviews.resolveDiscussion(key, 'IC_ask', askedAt);
+          else threads.resolveOwnerQuestion('A', commentId, askedAt);
+          threads.askOwner('A', commentId, question);
+          expect(() => reviews.resolveDiscussion(key, 'IC_ask', askedAt)).toThrow('changed');
+          expect(() => threads.resolveOwnerQuestion('A', commentId, askedAt)).toThrow(
+            'No matching',
+          );
+          expect(store.pendingQuestions('A')[0]!.askedAt).toBeGreaterThan(askedAt);
+        } finally {
+          clock.mockRestore();
+        }
+      },
+    );
+
     it('rejects Go ahead for a question replaced before the daemon reads it', async () => {
       const { threads, store, waiting, key } = await asking();
       const { commentId, askedAt } = store.pendingQuestions('A')[0]!;

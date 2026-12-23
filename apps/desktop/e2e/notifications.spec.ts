@@ -103,7 +103,7 @@ test('resolving a discussion from Git clears its unread count without opening th
   }
 });
 
-for (const from of ['terminal', 'bell'] as const)
+for (const from of ['terminal', 'bell', 'terminal after an upgrade'] as const)
   test(`resolving from the ${from} clears Overview, the bell and Git together`, async () => {
     const daemon = await startTestDaemon();
     let app: TestApp | undefined;
@@ -137,11 +137,21 @@ for (const from of ['terminal', 'bell'] as const)
         const { pending_questions } = JSON.parse(await agent.call('read_status', {}));
         const { asked_at } = pending_questions[0];
         const profile = mkdtempSync(join(daemon.home, 'inbox-'));
+        const legacy = from === 'terminal after an upgrade';
+        if (legacy) {
+          const items = await daemon.client.request('git.waiting', { keys: [key] });
+          expect(items[0]?.offline).toBe(true);
+        }
         new Inbox(join(profile, 'notifications.json'), () => {}).receive({
           sessionId: session.id,
           key,
-          entry: { kind: 'thread', id: 'C1', threadId: 'T1', askedAt: asked_at },
-          title: 'Review widgets',
+          entry: {
+            kind: 'thread',
+            id: 'C1',
+            threadId: 'T1',
+            ...(legacy ? {} : { askedAt: asked_at }),
+          },
+          title: 'acme/widgets #5: the session asks you',
           body: question,
         });
         app = await launchApp(daemon, profile);
@@ -150,8 +160,7 @@ for (const from of ['terminal', 'bell'] as const)
         const request = page.getByRole('region', { name: 'Needs you' });
         await expect(request.getByText(question)).toBeVisible();
         await expect(page.getByRole('button', { name: 'Notifications, 1 unread' })).toBeVisible();
-        if (from === 'terminal')
-          await agent.call('resolve_owner_question', { comment_id, asked_at });
+        if (from !== 'bell') await agent.call('resolve_owner_question', { comment_id, asked_at });
         else {
           await page.getByRole('button', { name: 'Notifications, 1 unread' }).click();
           const panel = page.getByRole('dialog', { name: 'Notifications' });
