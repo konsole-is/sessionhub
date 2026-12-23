@@ -1346,14 +1346,85 @@ describe('TerminalView side column', () => {
       note: 'Read option 2.',
       at: 1000,
     });
-    const arrives = (client: QueryClient, request: ArtifactRequest | null) =>
+    const arrives = (client: QueryClient, request: ArtifactRequest | null, current = session()) =>
       act(() =>
         client.setQueryData(keys.overview('s1'), {
           ...withPhases(twoPhases, [plan])['overview.get'](),
           artifactRequest: request,
+          session: current,
         }),
       );
     const agentAsks = { name: 'The agent asks you to look' };
+
+    const reviewQuestion = session({
+      state: 'needs_you',
+      attentionKind: 'question',
+      attention: 'Do you approve the plan?',
+      attentionOptions: ['Approve', 'Revise'],
+      updatedAt: 1200,
+    });
+
+    it('keeps Artifacts open when the turn ends with a review question', async () => {
+      const { client } = setupArtifacts(twoPhases);
+      await phasesRegion();
+      const request = { ...asks(1), at: 1100 };
+      arrives(client, request);
+      await screen.findByText('Read option 2.');
+      arrives(client, request, reviewQuestion);
+      const activity = await sideTab(/Activity/);
+      expect(await within(activity).findByRole('img', agentAsks)).toBeVisible();
+      expect(await sideTab(/Artifacts/)).toHaveAttribute('aria-selected', 'true');
+      await userEvent.click(activity);
+      expect(screen.getByRole('button', { name: 'Approve' })).toBeVisible();
+    });
+
+    it('opens Activity for a Git question alongside the review question', async () => {
+      const { client } = setupArtifacts(twoPhases);
+      await phasesRegion();
+      arrives(client, asks(1), reviewQuestion);
+      await screen.findByText('Read option 2.');
+      act(() => {
+        client.setQueryData(keys.git('s1'), {
+          items: [
+            prItem(7, { waiting: [{ ...waitingComment(), question: 'Retry?', askedAt: 1300 }] }),
+          ],
+          hosts: [],
+          threads: [],
+        });
+      });
+      expect(await screen.findByText('Retry?')).toBeVisible();
+    });
+
+    it.each([
+      {
+        kind: 'permission',
+        reviewAt: 1100,
+        attention: 'Allow running tests?',
+        when: 'during review',
+      },
+      {
+        kind: 'question',
+        reviewAt: 900,
+        attention: 'Retry the build?',
+        when: 'after the owner replies',
+      },
+    ] as const)(
+      'opens Activity for a $kind prompt $when',
+      async ({ kind, reviewAt, attention }) => {
+        const { client } = setupArtifacts(twoPhases);
+        await phasesRegion();
+        const request = { ...asks(1), at: reviewAt };
+        arrives(client, request);
+        await screen.findByText('Read option 2.');
+        arrives(
+          client,
+          request,
+          session({ state: 'needs_you', attentionKind: kind, attention, updatedAt: 1200 }),
+        );
+        expect(await screen.findByText(attention)).toBeVisible();
+        expect(await sideTab(/Activity/)).toHaveAttribute('aria-selected', 'true');
+      },
+    );
 
     it('keeps mixed review requests reachable when only one tab fits', async () => {
       fitSideTabs(1);

@@ -230,6 +230,7 @@ export interface SideActions {
  * Terminal and Overview share one column to their right. The parent keeps the placement
  * of the shells and the side that the owner chose, so they stay when the session view
  * closes. onPlacement and onSide get each new one. A new prompt can select Activity in Terminal.
+ * If Artifacts shows a review, a lone question at the end of that turn leaves the files in view.
  */
 export function TerminalView({
   session,
@@ -353,7 +354,8 @@ export function TerminalView({
     : allArtifacts.filter((a) => a.kind === 'pr' || a.kind === 'issue');
   const gitIds = new Set(gitArtifacts.map((a) => a.id));
   const artifacts = allArtifacts.filter((a) => !gitIds.has(a.id));
-  const firstRequested = overview.data?.artifactRequest?.artifactIds[0];
+  const artifactRequest = overview.data?.artifactRequest;
+  const firstRequested = artifactRequest?.artifactIds[0];
   const requestedSide =
     firstRequested !== undefined && gitIds.has(firstRequested) ? 'repositories' : 'artifacts';
   const sides = sidesOf({
@@ -364,7 +366,19 @@ export function TerminalView({
   });
   const sideShown = shownSide(choice?.side ?? null, sides);
   const reading = !!useContext(SharedFileContext)?.file;
-  const asked = overview.data?.artifactRequest?.id;
+  const asked = artifactRequest?.id;
+  const activity = overview.data?.activity ?? [];
+  const latestMessage = activity.find(
+    (entry) => entry.kind === 'message' && entry.sessionId === session.id,
+  );
+  // The review can outlive the turn. Only pair it with the question until the owner replies.
+  const reviewQuestion =
+    sideShown === 'artifacts' &&
+    requestedSide === 'artifacts' &&
+    current?.attentionKind === 'question' &&
+    requests.length === 1 &&
+    !!artifactRequest &&
+    (!latestMessage || latestMessage.at <= artifactRequest.at);
   // Until the overview loads, the request that was open before the view closed stays known.
   const opened = asked ?? choice?.request ?? null;
   const choose = useCallback(
@@ -484,7 +498,7 @@ export function TerminalView({
       ?.contains(document.activeElement);
     const busy = reading || minimized || marked || inColumn || (visible && dialogOrInboxOpen());
     if (!busy && artifact) choose(requestedSide);
-    else if (!busy && added && visible && !overviewPanel) choose('activity');
+    else if (!busy && added && visible && !overviewPanel && !reviewQuestion) choose('activity');
     else choose(sideShown);
   }, [
     sideShown,
@@ -496,6 +510,7 @@ export function TerminalView({
     reading,
     marked,
     requestedSide,
+    reviewQuestion,
     prompts,
     overviewPanel,
   ]);
@@ -531,11 +546,7 @@ export function TerminalView({
     if (total > 0) setHeights(moveHandle(start, handle, delta, total, MIN_ROW_HEIGHT));
   };
 
-  const activity = overview.data?.activity ?? [];
-  // A message to a session below this one does not move this terminal.
-  const lastMessage = activity.find(
-    (entry) => entry.kind === 'message' && entry.sessionId === session.id,
-  )?.id;
+  const lastMessage = latestMessage?.id;
   // A new message of the owner moves the agent to its latest text, which ends the jump.
   const jumped =
     lastJump?.terminalId === agent?.id && lastJump?.lastMessage === lastMessage ? lastJump : null;
@@ -716,9 +727,7 @@ export function TerminalView({
             key="panel"
             hasQuestions={requests.length > 0}
             agentRequest={
-              !overviewPanel &&
-              overview.data &&
-              (requests.length > 0 || overview.data.artifactRequest) ? (
+              !overviewPanel && overview.data && (requests.length > 0 || artifactRequest) ? (
                 <AgentRequest
                   overview={overview.data}
                   requests={requests}
@@ -739,7 +748,7 @@ export function TerminalView({
             onShowSession={onShowSession}
             links={phaseLinkContext(overview.data?.artifacts ?? [], gitItems ?? [], {
               cwd: session.cwd,
-              asked: overview.data?.artifactRequest,
+              asked: artifactRequest,
               onOpenGitItem: onOpenGit && ((url) => onOpenGit({ url })),
               onOpenFile,
               onShowArtifact: showArtifact,
