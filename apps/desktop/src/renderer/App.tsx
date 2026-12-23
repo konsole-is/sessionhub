@@ -12,7 +12,12 @@ import type { ThreadFocus } from './features/changes/focus.ts';
 import { TitleBar } from './features/frame/TitleBar.tsx';
 import { Launcher } from './features/launcher/Launcher.tsx';
 import { StartReview } from './features/reviews/StartReview.tsx';
-import { isStartKey, useStarts, type StartRequest } from './features/launcher/starts.ts';
+import {
+  isStartKey,
+  sameReview,
+  useStarts,
+  type StartRequest,
+} from './features/launcher/starts.ts';
 import { DeleteProjectDialog } from './features/projects/ProjectDialogs.tsx';
 import { ProjectView } from './features/projects/ProjectView.tsx';
 import { RestartDialog } from './features/restart/RestartDialog.tsx';
@@ -95,7 +100,25 @@ export function App() {
   const { data: sessions = noSessions, isFetching: loadingSessions } = useSessions();
   const projects = useProjects();
   const config = useConfig();
-  const grouped = useMemo(() => groupSessions(sessions, projects), [sessions, projects]);
+  const starts = useStarts();
+  // A start leaves when the sessions list holds its session, so the session never shows twice.
+  const shownStarts = useMemo(
+    () =>
+      starts.list.filter(
+        (start) => !start.sessionId || !sessions.some((session) => session.id === start.sessionId),
+      ),
+    [starts.list, sessions],
+  );
+  const grouped = useMemo(() => {
+    const groups = groupSessions(sessions, projects);
+    const pending = shownStarts.filter((start) => start.review && start.error === null);
+    if (!pending.length) return groups;
+    const reviews = groups.reviews.filter(
+      (session) =>
+        !pending.some((start) => sameReview(start, session.review, session.repository?.path)),
+    );
+    return { ...groups, reviews };
+  }, [sessions, projects, shownStarts]);
   // A daemon without projects leaves projectId out of each session.
   const projectsSupported =
     projects.length > 0 ||
@@ -163,17 +186,8 @@ export function App() {
     [runShell],
   );
 
-  const starts = useStarts();
   // The session whose prompt bar is open. Another session shows its bar closed.
   const [promptsFor, setPromptsFor] = useState<string | null>(null);
-  // A start leaves when the sessions list holds its session, so the session never shows twice.
-  const shownStarts = useMemo(
-    () =>
-      starts.list.filter(
-        (start) => !start.sessionId || !sessions.some((session) => session.id === start.sessionId),
-      ),
-    [starts.list, sessions],
-  );
   // Only the visible start waits for the sunglasses. The sidebar can show the real session now.
   const selectedStart = starts.list.find((start) => start.key === selectedId);
   const ready = selectedStart?.sessionId

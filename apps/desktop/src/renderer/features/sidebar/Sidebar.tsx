@@ -10,7 +10,7 @@ import { StateDot } from '../../components/StateDot.tsx';
 import { isDone, statusText } from '../../components/sessionState.ts';
 import { InstallNotice } from '../install/InstallNotice.tsx';
 import { VersionNotice } from '../install/VersionNotice.tsx';
-import { sameReview, type Start } from '../launcher/starts.ts';
+import type { Start } from '../launcher/starts.ts';
 import { awaitsClear, type GroupedSessions, type ProjectGroup } from './grouping.ts';
 import { useProjectFolds } from './folds.ts';
 import { NewProjectDialog } from '../projects/ProjectDialogs.tsx';
@@ -368,13 +368,7 @@ export function Sidebar({
   });
   const sessionStarts = starts.filter((start) => !start.review);
   const reviewStarts = starts.filter((start) => start.review);
-  const reviews = grouped.reviews.filter(
-    (session) =>
-      !reviewStarts.some(
-        (start) =>
-          start.error === null && sameReview(start, session.review, session.repository?.path),
-      ),
-  );
+  const { reviews } = grouped;
   const shown = [
     ...sessionStarts.map((start) => start.key),
     ...[

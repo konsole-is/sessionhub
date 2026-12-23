@@ -4770,6 +4770,15 @@ describe('App: starting a session', () => {
     },
   );
 
+  it('skips the hidden review row when switching sessions during startup', async () => {
+    const { user } = await pickReview(() => new Promise(() => {}), true, [session(), reviewed]);
+    await user.keyboard('{Control>}{Shift>}{Tab}{/Shift}');
+    const row = screen.getByRole('button', { name: /Add retries/ });
+    expect(row).toHaveAttribute('data-switch-target', 'true');
+    await user.keyboard('{/Control}');
+    expect(row).toHaveAttribute('aria-current', 'true');
+  });
+
   it('keeps the session selected while a review starts in the background', async () => {
     const pending = Promise.withResolvers<Session>();
     const { user } = await pickReview(() => pending.promise);
