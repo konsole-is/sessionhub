@@ -11,7 +11,13 @@ import { isLive, liveBelow } from './components/sessionState.ts';
 import type { ThreadFocus } from './features/changes/focus.ts';
 import { TitleBar } from './features/frame/TitleBar.tsx';
 import { Launcher } from './features/launcher/Launcher.tsx';
-import { isStartKey, useStarts } from './features/launcher/starts.ts';
+import { StartReview } from './features/reviews/StartReview.tsx';
+import {
+  isStartKey,
+  sameReview,
+  useStarts,
+  type StartRequest,
+} from './features/launcher/starts.ts';
 import { DeleteProjectDialog } from './features/projects/ProjectDialogs.tsx';
 import { ProjectView } from './features/projects/ProjectView.tsx';
 import { RestartDialog } from './features/restart/RestartDialog.tsx';
@@ -94,7 +100,25 @@ export function App() {
   const { data: sessions = noSessions, isFetching: loadingSessions } = useSessions();
   const projects = useProjects();
   const config = useConfig();
-  const grouped = useMemo(() => groupSessions(sessions, projects), [sessions, projects]);
+  const starts = useStarts();
+  // A start leaves when the sessions list holds its session, so the session never shows twice.
+  const shownStarts = useMemo(
+    () =>
+      starts.list.filter(
+        (start) => !start.sessionId || !sessions.some((session) => session.id === start.sessionId),
+      ),
+    [starts.list, sessions],
+  );
+  const grouped = useMemo(() => {
+    const groups = groupSessions(sessions, projects);
+    const pending = shownStarts.filter((start) => start.review && start.error === null);
+    if (!pending.length) return groups;
+    const reviews = groups.reviews.filter(
+      (session) =>
+        !pending.some((start) => sameReview(start, session.review, session.repository?.path)),
+    );
+    return { ...groups, reviews };
+  }, [sessions, projects, shownStarts]);
   // A daemon without projects leaves projectId out of each session.
   const projectsSupported =
     projects.length > 0 ||
@@ -107,13 +131,13 @@ export function App() {
   const [selectedId, setSelectedId] = useState<string | null>(() =>
     localStorage.getItem(LAST_SESSION),
   );
-  const [tab, setTab] = useState<Tab>('terminal');
+  const [requestedTab, setTab] = useState<Tab | null>(null);
   const [view, setView] = useState<'session' | 'settings' | 'project'>('session');
   // The project that the project view shows.
   const [projectId, setProjectId] = useState<string | null>(null);
   const sessionActions = useRef<SessionActions>(null);
   const [deleting, setDeleting] = useState<Project | null>(null);
-  const [launcherOpen, setLauncherOpen] = useState(false);
+  const [launcher, setLauncher] = useState<'session' | 'review' | null>(null);
   const [restartOpen, setRestartOpen] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useSidebarWidth();
   // Kept with its session, so a request that a session did not use does not reach another one.
@@ -155,24 +179,15 @@ export function App() {
   const openShell = useCallback(
     (sessionId: string) =>
       void runShell(sessionId, () => {
-        setTab((current) => (current === 'overview' ? current : 'terminal'));
+        setTab((current) => (current === null || current === 'overview' ? current : 'terminal'));
         setMinimized((all) => (all[sessionId] ? { ...all, [sessionId]: false } : all));
         return request('terminals.openShell', { sessionId });
       }),
     [runShell],
   );
 
-  const starts = useStarts();
   // The session whose prompt bar is open. Another session shows its bar closed.
   const [promptsFor, setPromptsFor] = useState<string | null>(null);
-  // A start leaves when the sessions list holds its session, so the session never shows twice.
-  const shownStarts = useMemo(
-    () =>
-      starts.list.filter(
-        (start) => !start.sessionId || !sessions.some((session) => session.id === start.sessionId),
-      ),
-    [starts.list, sessions],
-  );
   // Only the visible start waits for the sunglasses. The sidebar can show the real session now.
   const selectedStart = starts.list.find((start) => start.key === selectedId);
   const ready = selectedStart?.sessionId
@@ -180,14 +195,6 @@ export function App() {
     : null;
   const readyId = ready?.id ?? null;
   const selection = readyId ?? selectedId;
-  const finishing = ready && isLive(ready) && view === 'session' && tab === 'terminal';
-  const handedOver = starts.list.find(
-    (start) => !shownStarts.includes(start) && (start !== selectedStart || !finishing),
-  );
-  if (handedOver) {
-    starts.remove(handedOver.key);
-    if (selectedStart === handedOver) setSelectedId(handedOver.sessionId);
-  }
   const selected = selectedStart
     ? (ready ?? null)
     : (sessions.find((session) => session.id === selectedId) ??
@@ -195,8 +202,27 @@ export function App() {
       null);
   // A bar that a switch to another session unmounted stays closed when the session shows again.
   const [shownSession, setShownSession] = useState(selected?.id ?? null);
-  if ((selected?.id ?? null) !== shownSession) {
-    setShownSession(selected?.id ?? null);
+  // A review can fail or return the current session. Keep unsent comments until the handoff.
+  const pageSession = !selectedStart
+    ? selected
+    : selectedStart.review
+      ? sessions.find((session) => session.id === shownSession)
+      : null;
+  // A failed review start returns to the previous tab. Only a ready review resets it.
+  if (ready && selectedStart?.review && requestedTab !== null) setTab(null);
+  const defaultTab = (selected ?? pageSession)?.review ? 'overview' : 'terminal';
+  const tab = requestedTab ?? defaultTab;
+  const finishing =
+    ready && isLive(ready) && view === 'session' && (tab === 'terminal' || selectedStart?.review);
+  const handedOver = starts.list.find(
+    (start) => !shownStarts.includes(start) && (start !== selectedStart || !finishing),
+  );
+  if (handedOver) {
+    starts.remove(handedOver.key);
+    if (selectedStart === handedOver) setSelectedId(handedOver.sessionId);
+  }
+  if ((pageSession?.id ?? null) !== shownSession) {
+    setShownSession(pageSession?.id ?? null);
     setPromptsFor(null);
   }
   const childCount = selected
@@ -225,11 +251,18 @@ export function App() {
   const select = useCallback(
     (sessionId: string) => {
       remember(sessionId);
+      if (sessionId !== currentId && !isStartKey(sessionId) && requestedTab === 'terminal')
+        setTab(null);
       setView('session');
       setSelectedId(sessionId);
     },
-    [remember],
+    [remember, currentId, requestedTab],
   );
+  const startSession = (start: StartRequest) => {
+    setLauncher(null);
+    if (!start.review) setTab(null);
+    select(starts.begin(start));
+  };
   const openProject = (id: string) => {
     if (view !== 'project' || projectId !== id) remember();
     setProjectId(id);
@@ -257,7 +290,8 @@ export function App() {
   useEffect(() => bridge().alerts.onPlaySound(playAlertSound), []);
   const [missing, setMissing] = useState(false);
   const [pendingNotice, setPendingNotice] = useState<{
-    recordOrigin: () => void;
+    // Back returns to the page behind the dialog, so capture its position once the dialog closes.
+    recordOrigin: (() => void) | null;
     source: NoticeSource;
     noticeId: string;
     fromSession: string | null;
@@ -266,42 +300,50 @@ export function App() {
     nonce: number;
   } | null>(null);
   const [openedNotice, setOpenedNotice] = useState<typeof pendingNotice>(null);
-  const cancelOpen = useRef<(() => void) | undefined>(undefined);
   const openNotice = useCallback(
     (source: NoticeSource, noticeId: string) => {
-      cancelOpen.current?.();
       setGitTarget(null);
-      setPendingNotice(null);
       setOpenedNotice(null);
-      cancelOpen.current = afterDialogs(() => {
-        setPendingNotice({
-          recordOrigin: captureOrigin(),
-          source,
-          noticeId,
-          nonce: Date.now(),
-          fromSession: selection,
-          fromView: view,
-          fromTab: tab,
-        });
+      setPendingNotice({
+        recordOrigin: dialogOrInboxOpen() ? null : captureOrigin(),
+        source,
+        noticeId,
+        nonce: Date.now(),
+        fromSession: selection,
+        fromView: view,
+        fromTab: tab,
       });
     },
     [selection, view, tab, captureOrigin],
   );
+  useEffect(() => bridge().alerts.onOpen(openNotice), [openNotice]);
   useEffect(() => {
-    const off = bridge().alerts.onOpen(openNotice);
-    return () => {
-      off();
-      cancelOpen.current?.();
-    };
-  }, [openNotice]);
+    if (!pendingNotice || pendingNotice.recordOrigin) return;
+    return afterDialogs(() => {
+      const recordOrigin = captureOrigin();
+      setPendingNotice((current) => current && { ...current, recordOrigin });
+    });
+  }, [pendingNotice, captureOrigin]);
   if (
+    pendingNotice &&
+    selectedStart &&
+    readyId &&
+    pendingNotice.fromSession === selectedStart.key
+  ) {
+    // The session ID changes during startup. Only a review also switches tabs automatically.
+    setPendingNotice({
+      ...pendingNotice,
+      fromSession: readyId,
+      fromTab: selectedStart.review ? defaultTab : pendingNotice.fromTab,
+    });
+  } else if (
     pendingNotice &&
     ((pendingNotice.fromSession !== selectedId && pendingNotice.fromSession !== selection) ||
       pendingNotice.fromView !== view ||
       pendingNotice.fromTab !== tab)
   ) {
     setPendingNotice(null);
-  } else if (pendingNotice && !loadingSessions) {
+  } else if (pendingNotice?.recordOrigin && !loadingSessions) {
     const { source, noticeId } = pendingNotice;
     setPendingNotice(null);
     const available = sessions.some((s) => s.id === source.sessionId && s.state !== 'archived');
@@ -330,7 +372,7 @@ export function App() {
   }
 
   useLayoutEffect(() => {
-    openedNotice?.recordOrigin();
+    openedNotice?.recordOrigin?.();
   }, [openedNotice]);
   if (
     openedNotice?.source.kind === 'session' &&
@@ -342,22 +384,32 @@ export function App() {
   // Finishing a launch must not interrupt someone already navigating the sidebar.
   const [keepSidebarFor, setKeepSidebarFor] = useState<string | null>(null);
   if (keepSidebarFor && (shownId !== keepSidebarFor || tab !== 'terminal')) setKeepSidebarFor(null);
+  const pendingZone = useRef<Zone | null>(null);
   const finishStart = useCallback(
     (sessionId: string) => {
       if (zones.zoneOf(document.activeElement)?.kind === 'sessions') setKeepSidebarFor(sessionId);
+      else if (tab === 'overview') pendingZone.current = panelZone;
+      else if (pageSession?.id === sessionId && tab === 'terminal') pendingZone.current = agentZone;
       setSelectedId(sessionId);
     },
-    [zones],
+    [zones, pageSession?.id, tab],
   );
   // A terminal zone in a hidden tab gets the focus once its tab shows.
-  const pendingZone = useRef<Zone | null>(null);
   useEffect(() => {
     const zone = pendingZone.current;
     if (!zone) return;
-    if (zone.kind === 'panel') focusMainScrollerWhenReady(zones.elementOf(zone));
-    else zones.focusZone(zone);
     pendingZone.current = null;
-  }, [tab, zones]);
+    const focusZone = () => {
+      if (zone.kind === 'panel') focusMainScrollerWhenReady(zones.elementOf(zone));
+      else zones.focusZone(zone);
+    };
+    if (dialogOrInboxOpen()) {
+      return afterDialogs(() => {
+        if (document.activeElement === document.body) focusZone();
+      });
+    }
+    focusZone();
+  }, [tab, zones, shownId]);
   // Whether the focus went to the zone, or will once the Terminal tab shows.
   const goToZone = useCallback(
     (zone: Zone): boolean => {
@@ -414,6 +466,11 @@ export function App() {
   );
 
   useEffect(() => {
+    const openReadyTerminal = (id: string) => {
+      pendingZone.current = agentZone;
+      setTab('terminal');
+      setSelectedId(id);
+    };
     const onKeyDown = (event: KeyboardEvent) => {
       // A dialog takes the keyboard while it is open, and so does a shortcut being recorded.
       if (dialogOrInboxOpen()) return;
@@ -511,7 +568,7 @@ export function App() {
       if (readyId && (action === 'tab1' || letter === 'letterTerminal')) {
         event.preventDefault();
         event.stopPropagation();
-        setSelectedId(readyId);
+        openReadyTerminal(readyId);
         return;
       }
       const rowAction = letter && target?.getAttribute('aria-current') === 'true';
@@ -548,7 +605,7 @@ export function App() {
       event.preventDefault();
       event.stopPropagation();
       header?.closeMenu();
-      if (action === 'launcher') setLauncherOpen(true);
+      if (action === 'launcher') setLauncher('session');
       else if (action === 'settings') {
         if (view !== 'settings') remember();
         setSettingsSection('general');
@@ -613,7 +670,7 @@ export function App() {
         return;
       }
       if (readyId) {
-        setSelectedId(readyId);
+        openReadyTerminal(readyId);
         event.preventDefault();
       } else if (view === 'session' && goToZone(agentZone)) event.preventDefault();
     };
@@ -733,8 +790,10 @@ export function App() {
             hidden={!!reader.file}
             inert={!!reader.file}
             className={styles.body}
-            onClickCapture={pendingNotice ? () => setPendingNotice(null) : undefined}
-            onKeyDownCapture={pendingNotice ? () => setPendingNotice(null) : undefined}
+            onClickCapture={pendingNotice?.recordOrigin ? () => setPendingNotice(null) : undefined}
+            onKeyDownCapture={
+              pendingNotice?.recordOrigin ? () => setPendingNotice(null) : undefined
+            }
           >
             <Sidebar
               grouped={grouped}
@@ -747,7 +806,7 @@ export function App() {
               onDeleteProject={setDeleting}
               projectsSupported={projectsSupported}
               onOpenNotice={(notice) => openNotice(notice.source, notice.id)}
-              onOpenLauncher={() => setLauncherOpen(true)}
+              onOpenLauncher={setLauncher}
               onOpenRestart={() => setRestartOpen(true)}
               onOpenSettings={openSettings}
               width={sidebarWidth}
@@ -780,78 +839,92 @@ export function App() {
                 readyId={readyId}
                 onOpen={finishStart}
                 onRetry={() => starts.retry(selectedStart.key)}
-                onDismiss={() => starts.remove(selectedStart.key)}
+                onDismiss={() => {
+                  starts.remove(selectedStart.key);
+                  if (pageSession) finishStart(pageSession.id);
+                }}
               />
-            ) : selected ? (
-              <SessionView
-                key={selected.id}
-                session={selected}
-                autoFocusAgent={keepSidebarFor !== selected.id}
-                childCount={childCount}
-                runningBelow={runningBelow}
-                tab={tab}
-                onTab={(next) => {
-                  if (next !== shownTabOf(tab, Boolean(selected.review))) remember();
-                  setTab(next);
-                }}
-                focus={focus?.sessionId === selected.id ? focus.focus : null}
-                onFocusHandled={clearFocus}
-                gitTarget={gitTarget?.sessionId === selected.id ? gitTarget : null}
-                onOverviewResult={
-                  openedNotice?.source.kind === 'session'
-                    ? (loaded) => {
-                        if (loaded) bridge().alerts.mark([openedNotice.noticeId], true);
-                        setOpenedNotice(null);
-                      }
-                    : undefined
-                }
-                onShowSession={select}
-                onOpenThreads={(prUrl, hostThreadId) => {
-                  remember();
-                  setTab('changes');
-                  setFocus({
-                    sessionId: selected.id,
-                    focus: {
-                      prUrl,
-                      ...(hostThreadId ? { hostThreadId } : {}),
-                      nonce: Date.now(),
-                    },
-                  });
-                }}
-                onOpenGit={(target) => {
-                  remember();
-                  setTab('git');
-                  setGitTarget({ sessionId: selected.id, ...target, nonce: Date.now() });
-                }}
-                onOpenFile={(path, line) => {
-                  remember();
-                  setTab('changes');
-                  setFocus({
-                    sessionId: selected.id,
-                    focus: { path, ...(line !== undefined ? { line } : {}), nonce: Date.now() },
-                  });
-                }}
-                connectionEpoch={connection.epoch}
-                shell={{ ...shell.get(selected.id), open: () => openShell(selected.id) }}
-                actions={sessionActions}
-                onOpenSettings={openSettings}
-                shellPlacement={placements[selected.id] ?? noPlacement}
-                onShellPlacement={placeShellsOf(selected.id)}
-                side={sides[selected.id] ?? null}
-                onSide={sideOf(selected.id)}
-                sideActions={sideActions}
-                minimized={minimized[selected.id] ?? false}
-                onMinimized={(value) =>
-                  setMinimized((all) =>
-                    !!all[selected.id] === value ? all : { ...all, [selected.id]: value },
-                  )
-                }
-                promptsOpen={promptsFor === selected.id}
-                onPrompts={onPrompts(selected.id)}
-                onOpenPromptSettings={openPromptSettings}
-              />
-            ) : (
+            ) : !selected ? (
               <EmptyView launcherKeys={launcherKeys} onOpenSettings={openSettings} />
+            ) : null}
+            {view === 'session' && pageSession && (
+              <FocusZonesProvider value={selectedStart ? null : zones}>
+                <div
+                  hidden={!!selectedStart}
+                  inert={!!selectedStart}
+                  style={{ display: selectedStart ? 'none' : 'contents' }}
+                >
+                  <SessionView
+                    key={pageSession.id}
+                    session={pageSession}
+                    autoFocusAgent={
+                      !selectedStart && tab === 'terminal' && keepSidebarFor !== pageSession.id
+                    }
+                    childCount={childCount}
+                    runningBelow={runningBelow}
+                    tab={tab}
+                    onTab={(next) => {
+                      if (next !== shownTabOf(tab, Boolean(pageSession.review))) remember();
+                      setTab(next);
+                    }}
+                    focus={focus?.sessionId === pageSession.id ? focus.focus : null}
+                    onFocusHandled={clearFocus}
+                    gitTarget={gitTarget?.sessionId === pageSession.id ? gitTarget : null}
+                    onOverviewResult={
+                      openedNotice?.source.kind === 'session'
+                        ? (loaded) => {
+                            if (loaded) bridge().alerts.mark([openedNotice.noticeId], true);
+                            setOpenedNotice(null);
+                          }
+                        : undefined
+                    }
+                    onShowSession={select}
+                    onOpenThreads={(prUrl, hostThreadId) => {
+                      remember();
+                      setTab('changes');
+                      setFocus({
+                        sessionId: pageSession.id,
+                        focus: {
+                          prUrl,
+                          ...(hostThreadId ? { hostThreadId } : {}),
+                          nonce: Date.now(),
+                        },
+                      });
+                    }}
+                    onOpenGit={(target) => {
+                      remember();
+                      setTab('git');
+                      setGitTarget({ sessionId: pageSession.id, ...target, nonce: Date.now() });
+                    }}
+                    onOpenFile={(path, line) => {
+                      remember();
+                      setTab('changes');
+                      setFocus({
+                        sessionId: pageSession.id,
+                        focus: { path, ...(line !== undefined ? { line } : {}), nonce: Date.now() },
+                      });
+                    }}
+                    connectionEpoch={connection.epoch}
+                    shell={{ ...shell.get(pageSession.id), open: () => openShell(pageSession.id) }}
+                    actions={selectedStart ? null : sessionActions}
+                    onOpenSettings={openSettings}
+                    shellPlacement={placements[pageSession.id] ?? noPlacement}
+                    onShellPlacement={placeShellsOf(pageSession.id)}
+                    side={sides[pageSession.id] ?? null}
+                    onSide={sideOf(pageSession.id)}
+                    sideActions={selectedStart ? null : sideActions}
+                    minimized={minimized[pageSession.id] ?? false}
+                    onMinimized={(value) =>
+                      setMinimized((all) =>
+                        !!all[pageSession.id] === value ? all : { ...all, [pageSession.id]: value },
+                      )
+                    }
+                    promptsOpen={promptsFor === pageSession.id}
+                    onPrompts={onPrompts(pageSession.id)}
+                    onOpenPromptSettings={openPromptSettings}
+                  />
+                </div>
+              </FocusZonesProvider>
             )}
           </div>
           {reader.file && selected && (
@@ -873,7 +946,10 @@ export function App() {
               }}
             />
           )}
-          {launcherOpen && (
+          {launcher === 'review' && (
+            <StartReview onClose={() => setLauncher(null)} onStart={startSession} />
+          )}
+          {launcher === 'session' && (
             <Launcher
               initialProjectId={
                 view === 'project'
@@ -882,12 +958,8 @@ export function App() {
                     ? (selected?.projectId ?? selectedStart?.projectId ?? null)
                     : null
               }
-              onClose={() => setLauncherOpen(false)}
-              onStart={(start) => {
-                setLauncherOpen(false);
-                setTab('terminal');
-                select(starts.begin(start));
-              }}
+              onClose={() => setLauncher(null)}
+              onStart={startSession}
             />
           )}
           {restartOpen && <RestartDialog onClose={() => setRestartOpen(false)} />}
@@ -896,7 +968,7 @@ export function App() {
     </FocusZonesProvider>
   );
   return (
-    <NavigationContext value={navigation}>
+    <NavigationContext value={view === 'session' && selectedStart ? null : navigation}>
       <SharedFileContext value={view === 'session' ? reader : null}>{content}</SharedFileContext>
     </NavigationContext>
   );

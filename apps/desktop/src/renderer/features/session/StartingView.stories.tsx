@@ -135,3 +135,13 @@ export const Failed: Story = {
     },
   },
 };
+
+export const Review: Story = {
+  args: {
+    start: {
+      ...meta.args.start,
+      name: '#412 Renew the lease',
+      review: { slug: 'acme/widgets-api', number: 412 },
+    },
+  },
+};

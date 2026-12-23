@@ -1,10 +1,8 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import type { ReviewCandidate, Session } from '@sessionhub/protocol';
-import { keys } from '../../api/queries.ts';
+import type { ReviewCandidate } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
-import { session } from '../../test/fixtures.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { StartReview } from './StartReview.tsx';
 
@@ -32,12 +30,6 @@ const parser = candidate({
   repoPath: null,
 });
 
-const started: Session = session({
-  id: 'r1',
-  title: 'Review #14',
-  review: { slug: 'acme/api', number: 14, title: 'Fix the cache', author: 'sam' },
-});
-
 type Handlers = Parameters<typeof installBridge>[0];
 
 const show = (handlers: Handlers = {}) => {
@@ -48,15 +40,14 @@ const show = (handlers: Handlers = {}) => {
     ],
     'reviews.openPullRequests': () => [lease, cache],
     'reviews.requested': () => ({ pullRequests: [cache, parser], incomplete: null }),
-    'reviews.start': () => started,
     ...handlers,
   });
-  const onStarted = vi.fn();
+  const onStart = vi.fn();
   const onClose = vi.fn();
   return {
-    ...renderWithQueries(<StartReview onClose={onClose} onStarted={onStarted} />),
+    ...renderWithQueries(<StartReview onClose={onClose} onStart={onStart} />),
     request,
-    onStarted,
+    onStart,
     onClose,
     user: userEvent.setup(),
     calls: (name: string) => request.mock.calls.filter(([method]) => method === name),
@@ -89,38 +80,28 @@ describe('StartReview', () => {
   });
 
   it('starts a review with the keyboard: a repository, a filter, a pull request', async () => {
-    const { user, request, client, onStarted, onClose } = show();
-    const other = session({ id: 's1' });
-    client.setQueryData(keys.sessions, [other]);
+    const { user, request, onStart } = show();
     await openApi(user);
     expect(request).toHaveBeenCalledWith('reviews.openPullRequests', { repo: '/work/api' });
     expect(field()).toHaveValue('');
-    await user.keyboard('cache{Enter}');
-    await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(request).toHaveBeenCalledWith('reviews.start', { repo: '/work/api', number: 14 });
-    expect(onStarted).toHaveBeenCalledWith(started);
-    // The sidebar lists the session before the daemon's change notice comes.
-    expect(client.getQueryData<Session[]>(keys.sessions)).toEqual([other, started]);
+    await user.keyboard('cache{Enter}{Enter}');
+    expect(onStart).toHaveBeenCalledExactlyOnceWith({
+      cwd: '/work/api',
+      name: '#14 Fix the cache',
+      review: { slug: 'acme/api', number: 14 },
+    });
   });
 
   it('starts a review with clicks', async () => {
-    const { user, request, onStarted } = show();
+    const { user, onStart } = show();
     await user.click(await screen.findByRole('option', { name: /^api/ }));
     expect(field()).toHaveFocus();
     await user.click(await screen.findByRole('option', { name: /#12/ }));
-    await waitFor(() => expect(onStarted).toHaveBeenCalled());
-    expect(request).toHaveBeenCalledWith('reviews.start', { repo: '/work/api', number: 12 });
-  });
-
-  it('reads the sessions again after a start when it holds no list of them', async () => {
-    const { user, client, onStarted } = show();
-    const invalidate = vi.spyOn(client, 'invalidateQueries');
-    await openApi(user);
-    await user.keyboard('{Enter}');
-    await waitFor(() => expect(onStarted).toHaveBeenCalled());
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: keys.sessions });
-    // A list of the new session alone would hide every other session until the next read.
-    expect(client.getQueryData(keys.sessions)).toBeUndefined();
+    expect(onStart).toHaveBeenCalledExactlyOnceWith({
+      cwd: '/work/api',
+      name: '#12 Renew the lease',
+      review: { slug: 'acme/api', number: 12 },
+    });
   });
 
   it('moves the mark with the arrows and stops at the ends', async () => {
@@ -171,7 +152,7 @@ describe('StartReview', () => {
   });
 
   it('does not start a pull request whose repository has no clone, and says why', async () => {
-    const { user, calls } = show();
+    const { user, onStart } = show();
     await screen.findByRole('option', { name: /^api/ });
     await user.keyboard('{Enter}');
     const row = await screen.findByRole('option', { name: /#3/ });
@@ -179,7 +160,7 @@ describe('StartReview', () => {
     expect(row).toHaveTextContent('Clone other/lib on this machine to review it');
     await user.click(row);
     await user.keyboard('parser{Enter}');
-    expect(calls('reviews.start')).toEqual([]);
+    expect(onStart).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -187,7 +168,7 @@ describe('StartReview', () => {
     ['after a repository', true],
   ])('shows the pull request of a pasted link %s, and starts it', async (_step, inRepository) => {
     const url = 'https://github.com/acme/api/pull/9/files';
-    const { user, request } = show({
+    const { user, request, onStart } = show({
       'reviews.resolveLink': () => candidate({ number: 9, title: 'Old export', state: 'merged' }),
     });
     await screen.findByRole('option', { name: /^api/ });
@@ -198,11 +179,15 @@ describe('StartReview', () => {
     expect(within(row).getByText('Merged')).toBeInTheDocument();
     expect(request).toHaveBeenCalledWith('reviews.resolveLink', { url });
     await user.keyboard('{Enter}');
-    expect(request).toHaveBeenCalledWith('reviews.start', { repo: '/work/api', number: 9 });
+    expect(onStart).toHaveBeenCalledExactlyOnceWith({
+      cwd: '/work/api',
+      name: '#9 Old export',
+      review: { slug: 'acme/api', number: 9 },
+    });
   });
 
   it('reads a link only after the typing stops, and drops the old result at once', async () => {
-    const { user, calls } = show({
+    const { user, calls, onStart } = show({
       'reviews.resolveLink': ({ url }) => candidate({ number: Number(url.split('/').at(-1)) }),
     });
     await user.click(field());
@@ -214,7 +199,7 @@ describe('StartReview', () => {
     expect(screen.queryByRole('option')).not.toBeInTheDocument();
     await screen.findByRole('option', { name: /#123/ });
     expect(calls('reviews.resolveLink')).toHaveLength(2);
-    expect(calls('reviews.start')).toEqual([]);
+    expect(onStart).not.toHaveBeenCalled();
   });
 
   it('scrolls back to the first row with a new filter and a new step', async () => {
@@ -284,36 +269,6 @@ describe('StartReview', () => {
     await screen.findByRole('option', { name: /^api/ });
     await user.keyboard('api{Enter}');
     expect(await screen.findByRole('alert')).toHaveTextContent('gh is not logged in');
-  });
-
-  it('starts one review and stays open while it starts', async () => {
-    let finish: (session: Session) => void = () => {};
-    const { user, calls, onClose } = show({
-      'reviews.start': () => new Promise<Session>((resolve) => (finish = resolve)),
-    });
-    await openApi(user);
-    await user.keyboard('{Enter}{Enter}{Escape}');
-    await user.click(screen.getByRole('option', { name: /#14/ }));
-    expect(calls('reviews.start')).toHaveLength(1);
-    expect(screen.getByRole('status')).toHaveTextContent('Starting the review of #12');
-    expect(onClose).not.toHaveBeenCalled();
-    finish(started);
-    await waitFor(() => expect(onClose).toHaveBeenCalled());
-  });
-
-  it('shows a failed start until the owner types, and stays open', async () => {
-    const { user, onStarted, onClose } = show({
-      'reviews.start': () => {
-        throw new Error('could not fetch pull request #12');
-      },
-    });
-    await openApi(user);
-    await user.keyboard('{Enter}');
-    expect(await screen.findByRole('alert')).toHaveTextContent('could not fetch');
-    expect(onStarted).not.toHaveBeenCalled();
-    expect(onClose).not.toHaveBeenCalled();
-    await user.keyboard('c');
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('closes on Escape', async () => {

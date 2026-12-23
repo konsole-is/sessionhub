@@ -18,7 +18,6 @@ import { focusFirstInOrder, useFocusZone } from '../../keys/FocusZones.tsx';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { sessionPlace } from './place.ts';
 import { ClearEndedDialog } from './ClearEndedDialog.tsx';
-import { StartReview } from '../reviews/StartReview.tsx';
 import type { Notice } from '../../../shared/bridge.ts';
 import { Notifications } from '../alerts/Notifications.tsx';
 import logoUrl from '../../assets/logo.svg';
@@ -26,7 +25,7 @@ import styles from './Sidebar.module.css';
 
 interface SidebarProps {
   grouped: GroupedSessions;
-  /** The sessions that start and that the daemon did not store yet, shown first. */
+  /** Pending and failed starts come first in their section. */
   starts?: Start[];
   /** The selected session, or the key of the selected start. */
   selectedId: string | null;
@@ -40,7 +39,7 @@ interface SidebarProps {
   /** False for a daemon without projects, which hides the Projects section. */
   projectsSupported?: boolean;
   onOpenNotice?: (notice: Notice) => void;
-  onOpenLauncher: () => void;
+  onOpenLauncher: (kind: 'session' | 'review') => void;
   onOpenRestart: () => void;
   onOpenSettings: () => void;
   width: number;
@@ -280,7 +279,10 @@ function StartLink({
       <StateDot state={failed ? 'ended' : 'starting'} />
       <span className={styles.text}>
         <span className={styles.title}>{start.name}</span>
-        <span className={styles.meta}>{failed ? 'Could not start' : 'Starting'}</span>
+        <span className={styles.meta}>
+          {start.review && `${start.review.slug} · `}
+          {failed ? 'Could not start' : 'Starting'}
+        </span>
       </span>
     </button>
   );
@@ -310,7 +312,6 @@ export function Sidebar({
   const clearDone = useAction();
   // The ended sessions that the dialog asked about, so a session that ends while it is open stays.
   const [clearing, setClearing] = useState<string[] | null>(null);
-  const [startingReview, setStartingReview] = useState(false);
   const restart = useRestartStatus().data;
   const shortcuts = useShortcuts();
   // The zone is the whole sidebar: the arrow keys step from the buttons at the top, through
@@ -365,8 +366,11 @@ export function Sidebar({
       }
     }
   });
+  const sessionStarts = starts.filter((start) => !start.review);
+  const reviewStarts = starts.filter((start) => start.review);
+  const { reviews } = grouped;
   const shown = [
-    ...starts.map((start) => start.key),
+    ...sessionStarts.map((start) => start.key),
     ...[
       ...grouped.projects.flatMap(({ project, active, stopped }) =>
         folds.projectFolded(project.id)
@@ -379,10 +383,21 @@ export function Sidebar({
       ...grouped.active.flatMap(({ session, children }) => [session, ...children]),
       ...(showDone ? grouped.done : []),
       ...(showEnded ? grouped.ended : []),
-      ...grouped.reviews,
     ].map((session) => session.id),
+    ...reviewStarts.map((start) => start.key),
+    ...reviews.map((session) => session.id),
   ];
   const tabStopId = [focusedId, selectedId].find((id) => id && shown.includes(id)) ?? shown[0];
+  const startRow = (start: Start) => (
+    <StartLink
+      key={start.key}
+      start={start}
+      selected={start.key === selectedId}
+      onSelect={() => onSelect(start.key)}
+      tabStop={start.key === tabStopId}
+      onFocus={() => setFocusedId(start.key)}
+    />
+  );
   const row = (session: Session) => ({
     session,
     selected: session.id === selectedId,
@@ -426,7 +441,7 @@ export function Sidebar({
           <Icon name="panel" size={14} />
         </button>
       </div>
-      <button type="button" className={styles.launch} onClick={onOpenLauncher}>
+      <button type="button" className={styles.launch} onClick={() => onOpenLauncher('session')}>
         <Icon name="search" size={15} />
         Open a repo
         {shortcuts.label('launcher') && (
@@ -516,17 +531,8 @@ export function Sidebar({
             );
           })}
           <div className={styles.section}>Active</div>
-          {starts.map((start) => (
-            <StartLink
-              key={start.key}
-              start={start}
-              selected={start.key === selectedId}
-              onSelect={() => onSelect(start.key)}
-              tabStop={start.key === tabStopId}
-              onFocus={() => setFocusedId(start.key)}
-            />
-          ))}
-          {grouped.active.length === 0 && starts.length === 0 && (
+          {sessionStarts.map(startRow)}
+          {grouped.active.length === 0 && sessionStarts.length === 0 && (
             <p className={styles.empty}>No sessions. Open a repo to start one.</p>
           )}
           {grouped.active.map(({ session, children }) => (
@@ -624,13 +630,16 @@ export function Sidebar({
               className={styles.add}
               aria-label="Start a review"
               title="Start a review"
-              onClick={() => setStartingReview(true)}
+              onClick={() => onOpenLauncher('review')}
             >
               <Icon name="plus" size={12} />
             </button>
           </div>
           <ul className={styles.reviews} aria-label="Reviews">
-            {grouped.reviews.map((session) => (
+            {reviewStarts.map((start) => (
+              <li key={start.key}>{startRow(start)}</li>
+            ))}
+            {reviews.map((session) => (
               <li key={session.id}>
                 <SessionLink {...row(session)} />
               </li>
@@ -665,12 +674,6 @@ export function Sidebar({
       </div>
       {creatingProject && <NewProjectDialog onClose={() => setCreatingProject(false)} />}
       {clearing && <ClearEndedDialog sessionIds={clearing} onClose={() => setClearing(null)} />}
-      {startingReview && (
-        <StartReview
-          onClose={() => setStartingReview(false)}
-          onStarted={(session) => onSelect(session.id)}
-        />
-      )}
     </nav>
   );
 }
