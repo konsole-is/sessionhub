@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   isWindowsPath,
   normalizeAbsolutePath,
@@ -110,36 +110,51 @@ export function RepositoriesSection({ config, save, errors }: SectionProps) {
           const parent = parentFolder(siblings[0]!.path);
           const label = siblings[0]!.parentLabel ?? parent;
           return (
-            <div
-              key={key}
-              className={styles.card}
-              role={grouped ? 'group' : undefined}
-              aria-label={grouped ? label : undefined}
-            >
-              {grouped && (
-                <h4 className={styles.repositoryFolder} title={parent}>
-                  <Icon name="folder" size={15} />
-                  {label}
-                </h4>
-              )}
-              <div className={grouped ? styles.siblings : undefined}>
-                {siblings.map((row) => (
-                  <Repository
-                    key={row.path}
-                    row={row}
-                    grouped={grouped}
-                    entry={worktrees.repositories[row.path]}
-                    globalOn={worktrees.startSessionsInWorktree}
-                    errors={errors}
-                    setEntry={(field, change) => setEntry(row.path, field, change)}
-                  />
-                ))}
-              </div>
-            </div>
+            <RepositoryFolder key={key} parent={parent} label={grouped ? label : undefined}>
+              {siblings.map((row) => (
+                <Repository
+                  key={row.path}
+                  row={row}
+                  grouped={grouped}
+                  entry={worktrees.repositories[row.path]}
+                  globalOn={worktrees.startSessionsInWorktree}
+                  errors={errors}
+                  setEntry={(field, change) => setEntry(row.path, field, change)}
+                />
+              ))}
+            </RepositoryFolder>
           );
         })}
       </SettingsGroup>
     </>
+  );
+}
+
+function RepositoryFolder({
+  parent,
+  label,
+  children,
+}: {
+  parent: string;
+  label: string | undefined;
+  children: ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(true);
+  const grouped = label !== undefined;
+  return (
+    <div className={styles.card} role={grouped ? 'group' : undefined} aria-label={label}>
+      {grouped && (
+        <h4 className={styles.repositoryFolder} title={parent}>
+          <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+            <Icon name="folder" size={15} />
+            {label}
+          </button>
+        </h4>
+      )}
+      <div className={grouped ? styles.siblings : undefined} hidden={grouped && !expanded}>
+        {children}
+      </div>
+    </div>
   );
 }
 

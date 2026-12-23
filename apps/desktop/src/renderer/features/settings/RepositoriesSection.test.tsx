@@ -44,6 +44,29 @@ const openRow = async (user: ReturnType<typeof userEvent.setup>, name: string) =
 };
 
 describe('RepositoriesSection', () => {
+  it('collapses only the selected folder without changing saved settings', async () => {
+    const { user, saveConfig } = await setup(config({ [notes]: { copyFiles: ['.env'] } }));
+    const toggle = await screen.findByRole('button', { name: '/work', expanded: true });
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('group', { name: 'api' })).toBeNull();
+    expect(screen.getByRole('group', { name: 'widgets' })).toBeVisible();
+    expect(saveConfig).not.toHaveBeenCalled();
+  });
+
+  it('restores open repository controls when the keyboard reopens a folder', async () => {
+    const { user } = await setup();
+    await openRow(user, 'api');
+    const toggle = screen.getByRole('button', { name: '/work' });
+    toggle.focus();
+    await user.keyboard('{Enter}');
+    expect(screen.queryByRole('combobox', { name: 'New sessions in a worktree' })).toBeNull();
+    expect(screen.getByText(widgets)).toBeVisible();
+    await user.keyboard(' ');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(within(await row('api')).getByRole('combobox')).toBeVisible();
+  });
+
   it('groups only immediate siblings and saves a same-named checkout by full path', async () => {
     const { user, saved } = await setup(config(), [
       { name: 'api', path: '/work/api', found: true },
