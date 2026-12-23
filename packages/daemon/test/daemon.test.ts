@@ -765,10 +765,10 @@ describe('daemon over its socket', () => {
       await stop();
       expect(daemon.sessions.get(session.id).state).toBe('idle');
       await finish();
+      await waitFor(() => daemon.store.ciResult('github:acme/widgets#5')?.status === 'sent');
       await waitFor(() => output().includes('All 2 checks passed.'));
       await daemon['ciSender'].run();
       expect(output().match(/got: CI results/g)).toHaveLength(1);
-      expect(daemon.store.ciResult('github:acme/widgets#5')?.status).toBe('sent');
     });
 
     it('delivers a pass during the review turn even if the agent never renews the wait', async () => {

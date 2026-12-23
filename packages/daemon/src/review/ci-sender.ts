@@ -66,11 +66,13 @@ export interface CiSenderOptions {
 export class CiSender {
   private readonly options: CiSenderOptions;
   private scheduled = false;
+  private stopped = false;
   private running = false;
   private again = false;
   private readonly ready = new Map<string, ReadyResult>();
   private readonly held = new Set<string>();
-  private readonly pending = new WeakSet<Promise<unknown>>();
+  private readonly sending = new Set<string>();
+  private readonly queued = new Set<string>();
   /** The merged and closed pull requests that their sessions were not told about yet. */
   private ended: EndedPullRequest[] = [];
   /** Those of `ended` whose message is on its way. */
@@ -88,8 +90,12 @@ export class CiSender {
     this.schedule();
   }
 
+  stop(): void {
+    this.stopped = true;
+  }
+
   private schedule(): void {
-    if (this.scheduled) return;
+    if (this.stopped || this.scheduled) return;
     this.scheduled = true;
     setImmediate(() => {
       this.scheduled = false;
@@ -114,6 +120,7 @@ export class CiSender {
 
   /** Sends what is due now. A call while a run is busy makes that run look once more. */
   async run(): Promise<void> {
+    if (this.stopped) return;
     if (this.running) {
       this.again = true;
       return;
@@ -123,7 +130,7 @@ export class CiSender {
       do {
         this.again = false;
         await this.sendDue();
-      } while (this.again);
+      } while (this.again && !this.stopped);
     } finally {
       this.running = false;
     }
@@ -146,6 +153,7 @@ export class CiSender {
       return;
     }
     if (this.ended.length > 0) await this.sendEnded();
+    if (this.stopped) return;
     const due = reviews.ciDue();
     for (const [key, ready] of this.ready)
       if (!due.some((entry) => entry.key === key && this.matches(ready, entry)))
@@ -153,6 +161,7 @@ export class CiSender {
     if (due.length === 0) return;
     await sessions.refreshAgents();
     for (const [sessionId, results] of Map.groupBy(due, (entry) => entry.sessionId)) {
+      if (this.stopped) return;
       // The state of a held session is not final yet, so its results stay as they are.
       if (this.held.has(sessionId)) continue;
       const session = store.getSession(sessionId);
@@ -173,6 +182,7 @@ export class CiSender {
           send.push(entry);
       }
       for (const entry of prepare) this.keepReady(entry, await this.blockOf(session!, entry));
+      if (this.stopped) return;
       const now = prepare.length > 0 ? store.getSession(sessionId) : session;
       if (!now || now.state === 'archived')
         for (const { key, ref } of prepare) {
@@ -188,6 +198,7 @@ export class CiSender {
     const { store, sessions, notifier, config } = this.options;
     await sessions.refreshAgents();
     const deliveryOf = (sessionId: string) => {
+      if (this.stopped) return 'drop';
       const session = store.getSession(sessionId);
       if (!session || session.outside || isReviewSession(store, sessionId)) return 'drop';
       if (!expectsTurnHooks(sessions, session)) return 'drop';
@@ -217,7 +228,7 @@ export class CiSender {
         })
         .then((sent) => {
           for (const entry of all) this.telling.delete(entry);
-          if (!sent) return;
+          if (!sent || this.stopped) return;
           this.ended = this.ended.filter((entry) => !all.includes(entry));
           for (const { ref, state } of all)
             store.addActivity(sessionId, `Told the agent: #${ref.number} was ${state}`);
@@ -231,25 +242,25 @@ export class CiSender {
 
   /** Gives the next tool or stop hook the ready results and marks them sent. */
   take(sessionId: string): string | null {
-    const { store, reviews, notifier, config } = this.options;
+    const { store, reviews, config } = this.options;
     const settings = config().reviews;
     // A late hook of an agent that stopped must not take what it never reads.
     if (!settings.ciResults || !this.options.sessions.agentRunning(sessionId)) return null;
     const taken = reviews.ciDue().filter((entry) => {
       const ready = this.ready.get(entry.key);
-      return entry.sessionId === sessionId && !!ready && this.matches(ready, entry);
+      return (
+        entry.sessionId === sessionId &&
+        !this.sending.has(entry.key) &&
+        !!ready &&
+        this.matches(ready, entry)
+      );
     });
     if (taken.length === 0) return null;
     const items: AutoFixItem[] = taken.map(({ key, ref }) => ({
       label: labelOf(ref),
       blocks: [this.ready.get(key)!.block],
     }));
-    for (const { key, record } of taken) {
-      store.setCiResultStatus(key, 'sent', record);
-      this.ready.delete(key);
-    }
-    this.noteSent(sessionId, taken);
-    overviewChanged(notifier, store, sessionId);
+    this.markSent(sessionId, taken);
     const session = store.getSession(sessionId)!;
     return ciMessages(items, withOpenQuestion(settings.ciInstructions, session)).join('\n\n');
   }
@@ -303,78 +314,106 @@ export class CiSender {
     results: DueCiResult[],
     settings: Config['reviews'],
   ): Promise<void> {
-    const { store, sessions, notifier } = this.options;
-    if (!sessions.takesMessage(session.id, CI_PURPOSE)) return;
+    const { store, sessions } = this.options;
+    if (this.queued.has(session.id) || !sessions.takesMessage(session.id, CI_PURPOSE)) return;
     const blocks = new Map<string, string>();
     for (const entry of results) blocks.set(entry.key, await this.blockOf(session, entry));
-    // During a slow download, the session, the due results and the setting can all change.
     await sessions.refreshAgents();
+    if (this.stopped) return;
     const now = store.getSession(session.id);
     if (!now || now.state === 'archived') {
       for (const { ref } of results) this.removeLogs(session.id, ref, null);
       return;
     }
+    const due = this.stillDue(results);
+    if (due.length === 0 || !this.options.config().reviews.ciResults) return;
+    for (const entry of due) this.keepReady(entry, blocks.get(entry.key)!);
     if (
-      !this.options.config().reviews.ciResults ||
-      !sessions.agentRunning(session.id) ||
       this.held.has(session.id) ||
-      ciDelivery(now, settings.sendWhen) !== 'send'
+      ciDelivery(now, settings.sendWhen) !== 'send' ||
+      !sessions.agentRunning(session.id) ||
+      this.viaHook(now) ||
+      !sessions.takesMessage(session.id, CI_PURPOSE)
     )
       return;
-    const current = new Map(this.options.reviews.ciDue().map((entry) => [entry.key, entry]));
-    const due = results.filter((entry) => {
-      const still = current.get(entry.key);
-      return (
-        still?.sessionId === session.id &&
-        still.record.commit === entry.record.commit &&
-        still.record.outcome === entry.record.outcome &&
-        JSON.stringify(still.result) === JSON.stringify(entry.result)
-      );
-    });
-    if (due.length === 0) return;
-    for (const entry of due) this.keepReady(entry, blocks.get(entry.key)!);
-    if (this.viaHook(now) || !sessions.takesMessage(session.id, CI_PURPOSE)) return;
-    // Review feedback ahead of us can start a turn and lead to another push.
-    const pending = sessions.pendingInput(session.id);
-    if (pending) {
-      if (!this.pending.has(pending)) {
-        this.pending.add(pending);
-        void pending.then(
-          () => this.schedule(),
-          () => this.schedule(),
-        );
-      }
-      return;
-    }
     const items: AutoFixItem[] = due.map(({ key, ref }) => ({
       label: labelOf(ref),
       blocks: [blocks.get(key)!],
     }));
     const first = splitBlocks(items, AUTO_FIX_MESSAGE_LIMIT)[0]!;
-    const sent = due.slice(0, first.length);
-    // Recorded before the typing, so that a crash in between sends nothing twice.
-    for (const { key, record } of sent) store.setCiResultStatus(key, 'sent', record);
-    for (const { key } of sent) this.ready.delete(key);
-    const [text] = ciMessages(first, withOpenQuestion(settings.ciInstructions, now));
-    sessions.sendToAgent(session.id, text!, {
-      label: { from: 'sessionhub', purpose: CI_PURPOSE },
-    });
-    if (sent.length < due.length) this.schedule();
-    this.noteSent(session.id, sent);
-    overviewChanged(notifier, store, session.id);
+    const batch = due.slice(0, first.length);
+    const instructions = withOpenQuestion(settings.ciInstructions, now);
+    const [text] = ciMessages(first, instructions);
+    // A draft or a failed inbox can delay typing until after a new turn or push.
+    const currentBatch = () => {
+      if (this.stopped) return false;
+      const latest = store.getSession(session.id);
+      const config = this.options.config().reviews;
+      return (
+        !!latest &&
+        config.ciResults &&
+        !this.held.has(session.id) &&
+        ciDelivery(latest, config.sendWhen) === 'send' &&
+        !this.viaHook(latest) &&
+        withOpenQuestion(config.ciInstructions, latest) === instructions &&
+        this.stillDue(batch).length === batch.length
+      );
+    };
+    this.queued.add(session.id);
+    let submitted = false;
+    void sessions
+      .deliverToAgent(session.id, text!, {
+        label: { from: 'sessionhub', purpose: CI_PURPOSE },
+        ready: () => {
+          if (!currentBatch()) return false;
+          for (const entry of batch) this.sending.add(entry.key);
+          return true;
+        },
+        canSubmit: () => {
+          if (!currentBatch()) return false;
+          this.markSent(session.id, batch);
+          submitted = true;
+          return true;
+        },
+      })
+      .then((delivered) => {
+        for (const entry of batch) this.sending.delete(entry.key);
+        this.queued.delete(session.id);
+        if (this.stopped) return;
+        if (delivered && !submitted) this.markSent(session.id, this.stillDue(batch));
+        if (delivered || !currentBatch()) this.schedule();
+      })
+      .catch((error: Error) => {
+        process.stderr.write(`cannot record CI results: ${error.message}\n`);
+      });
   }
 
-  /** Writes one line for each result told to the agent to the activity log of the session. */
-  private noteSent(sessionId: string, sent: DueCiResult[]): void {
-    for (const { ref, result } of sent) {
+  private stillDue(results: DueCiResult[]): DueCiResult[] {
+    const current = new Map(this.options.reviews.ciDue().map((entry) => [entry.key, entry]));
+    return results.filter((entry) => {
+      const latest = current.get(entry.key);
+      return (
+        latest?.sessionId === entry.sessionId &&
+        latest.record.foundAt === entry.record.foundAt &&
+        JSON.stringify(latest.result) === JSON.stringify(entry.result)
+      );
+    });
+  }
+
+  private markSent(sessionId: string, sent: DueCiResult[]): void {
+    const { store, notifier } = this.options;
+    for (const { key, record, ref, result } of sent) {
+      store.setCiResultStatus(key, 'sent', record);
+      this.ready.delete(key);
       const count = result.failed.length;
-      this.options.store.addActivity(
+      store.addActivity(
         sessionId,
         result.outcome === 'failed'
           ? `Told the agent: ${count} ${count === 1 ? 'check' : 'checks'} failed on #${ref.number}`
           : `Told the agent: checks passed on #${ref.number}`,
       );
     }
+    overviewChanged(notifier, store, sessionId);
   }
 
   /** Removes the saved logs of the pull request `ref` in the folder of the session, but those of `keep`. */

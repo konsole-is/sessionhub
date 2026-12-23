@@ -478,6 +478,7 @@ export class Daemon {
         if (this.spoolTimer) clearInterval(this.spoolTimer);
         if (this.waitTimer) clearInterval(this.waitTimer);
         this.changeNotes.stop();
+        this.ciSender.stop();
         this.reviews.stop();
         const polling = this.reviewPoller.stop();
         this.sessions.beginStop();

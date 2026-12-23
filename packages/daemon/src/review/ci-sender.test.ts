@@ -159,7 +159,7 @@ describe('CiSender', () => {
     expect(
       readFileSync(join(cwd, '.sessionhub/ci-logs/acme/widgets/5-3f2a9c1/lint.log'), 'utf8'),
     ).toBe('error: lint\n');
-    expect(store.ciResult(key(5))?.status).toBe('sent');
+    await vi.waitFor(() => expect(store.ciResult(key(5))?.status).toBe('sent'), 3000);
     expect(activity()).toContain('Told the agent: 1 check failed on #5');
   });
 
@@ -219,7 +219,7 @@ describe('CiSender', () => {
       await sender.run();
       await sender.run();
       expect(typed().match(/CI results:/g)).toHaveLength(1);
-      expect(store.ciResult(key(5))?.status).toBe('sent');
+      await vi.waitFor(() => expect(store.ciResult(key(5))?.status).toBe('sent'), 3000);
     },
   );
 
@@ -304,9 +304,10 @@ describe('CiSender', () => {
   });
 
   it('sends a rerun that ends the same way as the result before it', async () => {
-    const { sender, settle, typed } = await setup();
+    const { sender, settle, typed, store } = await setup();
     await settle({ 5: ciRead(failing) });
     await sender.run();
+    await vi.waitFor(() => expect(store.ciResult(key(5))?.status).toBe('sent'), 3000);
     const before = typed().length;
     await settle({ 5: ciRead([run('lint', null)]) });
     await settle({ 5: ciRead(failing) });
@@ -318,6 +319,7 @@ describe('CiSender', () => {
     const { store, sender, settle, typed, code, reviews } = await setup();
     await settle({ 5: ciRead(failing) });
     await sender.run();
+    await vi.waitFor(() => expect(store.ciResult(key(5))?.status).toBe('sent'), 3000);
     const before = typed().length;
     const rerun = ciRead([run('lint', 'FAILURE', 'lint-2'), run('test', 'SUCCESS')]);
     code.answer = (ref) => (ref.kind === 'pr' ? rerun : issueRead());
@@ -459,6 +461,59 @@ describe('CiSender', () => {
     expect(typed().match(/sessionhub checks · acme\/widgets #6/g)).toHaveLength(1);
   });
 
+  it('records an inbox delivery once and leaves a rejected delivery due', async () => {
+    const { sessions, sender, settle, typed, store } = await setup();
+    const send = vi.fn(async (_text: string) => true);
+    sessions.setInbox('A', { open: async () => ({ send, close: () => {} }) });
+    vi.spyOn(sessions, 'deliverToAgent').mockResolvedValueOnce(false);
+    await settle({ 5: ciRead(passing) });
+    await sender.run();
+    expect(store.ciResult(key(5))?.status).toBe('due');
+    await sender.run();
+    await vi.waitFor(() => expect(store.ciResult(key(5))?.status).toBe('sent'));
+    await sender.run();
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('All 2 checks passed.'));
+    expect(typed()).toBe('');
+  });
+
+  it('leaves a queued pass due when the daemon stops before delivery', async () => {
+    const { sessions, sender, settle, typed, store } = await setup();
+    await settle({ 5: ciRead(passing) });
+    const feedback = sessions.deliverToAgent('A', 'Review feedback.', {
+      label: { from: 'sessionhub', purpose: 'test' },
+    });
+    await sender.run();
+    sender.stop();
+    await feedback;
+    await sessions.deliverToAgent('A', 'Next message.', {
+      label: { from: 'sessionhub', purpose: 'test' },
+    });
+    expect(store.ciResult(key(5))?.status).toBe('due');
+    expect(typed()).not.toContain('All 2 checks passed.');
+  });
+
+  it.each(['open', 'send'])(
+    'rechecks a pass after inbox %s fails while the owner has a draft',
+    async (failure) => {
+      const { sessions, sender, settle, typed, activity, store } = await setup();
+      sessions.setInbox('A', {
+        open: async () =>
+          failure === 'open' ? null : { send: async () => false, close: () => {} },
+      });
+      sessions.ownerTypes('term-A', 'draft');
+      await settle({ 5: ciRead(passing) });
+      await sender.run();
+      await vi.waitFor(() => expect(activity().join()).toContain('waits until'));
+      await settle({ 5: ciRead(passing, 'aaaaaaa000') });
+      sessions.ownerTypes('term-A', '\x03');
+      await sender.run();
+      await vi.waitFor(() => expect(store.ciResult(key(5))?.status).toBe('sent'), 3000);
+      expect(typed()).not.toContain('3f2a9c1');
+      expect(typed()).toContain('aaaaaaa');
+      expect(typed().match(/All 2 checks passed/g)).toHaveLength(1);
+    },
+  );
+
   it('keeps a failure while the owner writes a draft, and sends the result of that time', async () => {
     const { sessions, sender, settle, typed, activity } = await setup();
     sessions.ownerTypes('term-A', 'half a thought');
@@ -557,7 +612,7 @@ describe('CiSender', () => {
     await sender.run();
     await sender.run();
     expect(typed().match(/All 2 checks passed/g)).toHaveLength(1);
-    expect(store.ciResult(key(5))?.status).toBe('sent');
+    await vi.waitFor(() => expect(store.ciResult(key(5))?.status).toBe('sent'), 3000);
   });
 
   it('sends a pass to a session that waits on outside work', async () => {
@@ -570,7 +625,7 @@ describe('CiSender', () => {
     expect(typed()).toContain(
       '[sessionhub checks · acme/widgets #5 · 3f2a9c1] All 2 checks passed.',
     );
-    expect(store.ciResult(key(5))?.status).toBe('sent');
+    await vi.waitFor(() => expect(store.ciResult(key(5))?.status).toBe('sent'), 3000);
     expect(activity()).toContain('Told the agent: checks passed on #5');
   });
 
@@ -692,7 +747,7 @@ describe('CiSender hook notes', () => {
     store.updateSession('A', { state: 'idle' });
     await sender.run();
     expect(typed()).toContain('1 of 2 checks failed');
-    expect(store.ciResult(key(5))?.status).toBe('sent');
+    await vi.waitFor(() => expect(store.ciResult(key(5))?.status).toBe('sent'), 3000);
     expect(sender.take('A')).toBeNull();
   });
 
@@ -763,7 +818,7 @@ describe('CiSender hook notes', () => {
     expect(store.ciResult(key(5))?.status).toBe('due');
     sender.release('A');
     await sender.run();
-    expect(store.ciResult(key(5))?.status).toBe('sent');
+    await vi.waitFor(() => expect(store.ciResult(key(5))?.status).toBe('sent'), 3000);
   });
 
   it('gives nothing to the hook while CI results are off', async () => {
