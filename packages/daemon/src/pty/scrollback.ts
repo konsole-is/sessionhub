@@ -224,6 +224,7 @@ export class Scrollback {
   async pagedReplay(): Promise<{
     pages: IterableIterator<string>;
     length: number;
+    prefixLength: number;
     sizes?: ReplaySize[];
   }> {
     // Only the discarded prefix becomes a screen. Recent output can also
@@ -232,8 +233,12 @@ export class Scrollback {
     const skip = this.skip;
     const modes = this.cut.prefix();
     const size = this.size;
-    if (!this.screen && !this.resizes.length)
-      return { pages: replayPages(modes, blocks, skip), length: modes.length + size };
+    const snapshot = (prefix: string) => ({
+      pages: replayPages(prefix, blocks, skip),
+      length: prefix.length + size,
+      prefixLength: prefix.length,
+    });
+    if (!this.screen && !this.resizes.length) return snapshot(modes);
     const start = this.end - this.size;
     const resizes = this.resizes.slice();
     const { cols, rows } = this;
@@ -243,7 +248,7 @@ export class Scrollback {
     const prefix = screen ? screen.content + screen.cursor + modes : modes;
     for (const { offset, cols, rows } of resizes)
       sizes.push({ offset: prefix.length + offset - start, cols, rows });
-    return { pages: replayPages(prefix, blocks, skip), length: prefix.length + size, sizes };
+    return { ...snapshot(prefix), sizes };
   }
 
   text(): string {

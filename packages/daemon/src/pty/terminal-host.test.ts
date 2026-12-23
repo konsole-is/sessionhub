@@ -276,6 +276,21 @@ describe('TerminalHost', () => {
     expect(next.replayStart! + next.replyFrom!).toBe(first.end);
   });
 
+  it('skips restored focus tracking even when the last reply predates retained output', async () => {
+    const host = new TerminalHost();
+    host.spawn({ id: 'shell', shell: '/bin/sh', args: [], cwd: '/', env: {} });
+    const child = ptys.at(-1)!;
+    child.output('\x1b[?1004h');
+    const first = await host.snapshot('shell');
+    host.acknowledge('shell', { generation: first.generation!, end: first.end! });
+    child.output('redraw\r'.repeat(100));
+    const retained = '\x1b[6n' + 'x'.repeat(1_999_950) + '\x1b[?1004l';
+    child.output(retained);
+    const next = await host.snapshot('shell');
+    expect(next.buffer.slice(0, next.replyFrom)).toContain('\x1b[?1004h');
+    expect(next.buffer.slice(next.replyFrom)).toBe(retained);
+  });
+
   it('gives the current size of the terminal with its snapshot', async () => {
     const host = new TerminalHost();
     host.spawn({ id: 'shell-3', shell: '/bin/sh', args: [], cwd: '/', env: {} });

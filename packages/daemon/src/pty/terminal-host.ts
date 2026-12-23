@@ -283,8 +283,9 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     const pages = scrollback.pagedReplay();
     const page = replays ? await replays.start(id, pages) : await scrollback.replay(pages);
     // The snapshot can start with a shorter version of the discarded screen.
-    const replayStart = end - (await pages).length;
-    const replyFrom = Math.max(0, parsed - replayStart);
+    const { length, prefixLength } = await pages;
+    const replayStart = end - length;
+    const replyFrom = Math.max(prefixLength, parsed - replayStart);
     return { ...page, end, generation, replayStart, replyFrom, cols, rows };
   }
 
