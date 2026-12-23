@@ -1140,8 +1140,9 @@ function publicComment(record: ReviewCommentRecord): ReviewComment {
   return comment;
 }
 
-/** What is left of a request that the agent did not finish: its suggestions, if it made any. */
+/** The request once the agent stopped. One that it did not finish stays only with suggestions. */
 function stoppedRequest(request: SuggestionRequest | null): SuggestionRequest | null {
+  if (request?.state === 'done') return request;
   return request && request.found > 0 ? { ...request, state: 'done' } : null;
 }
 

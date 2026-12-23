@@ -226,6 +226,9 @@ export function CommentBlock({ comment }: { comment: ReviewComment }) {
 export function HostThreadBlock({ thread }: { thread: HostReviewThread }) {
   const { view } = useReviewState();
   const [replying, setReplying] = useState(false);
+  const [reply, setReply] = useState('');
+  const [dictating, setDictating] = useState(false);
+  useUnsavedField(view.sessionId, replying && (dictating || reply.trim() !== ''));
   const replies = view.comments.filter(
     (comment) => comment.replyTo === thread.id && comment.state === 'draft',
   );
@@ -281,7 +284,13 @@ export function HostThreadBlock({ thread }: { thread: HostReviewThread }) {
             <Composer
               autoFocus
               placeholder={`Reply to ${last?.author.login ?? 'the thread'}`}
-              onCancel={() => setReplying(false)}
+              value={reply}
+              onChange={setReply}
+              onDictating={setDictating}
+              onCancel={() => {
+                setReply('');
+                setReplying(false);
+              }}
               onSend={async (body) => {
                 await request('reviews.addDraft', {
                   sessionId: view.sessionId,
@@ -289,6 +298,7 @@ export function HostThreadBlock({ thread }: { thread: HostReviewThread }) {
                   body,
                   origin: 'you',
                 });
+                setReply('');
                 setReplying(false);
               }}
             />

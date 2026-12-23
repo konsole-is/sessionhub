@@ -47,6 +47,7 @@ import {
 } from './ReviewComments.tsx';
 import { ReviewHeader } from './ReviewHeader.tsx';
 import { SubmitBar } from './SubmitBar.tsx';
+import { useUnsavedField } from './unsaved.ts';
 import styles from './ReviewView.module.css';
 
 const lineKey = (path: string, line: number) => `${path}:${line}`;
@@ -207,6 +208,7 @@ function LineForm({
   const addDraft = useAddDraft(view);
   const createThread = use(CreateThreadContext);
   const empty = body.trim() === '';
+  useUnsavedField(view.sessionId, !empty);
   const run = (perform: () => Promise<unknown>) => {
     if (empty) return;
     void action.run(perform).then((ok) => ok && close());

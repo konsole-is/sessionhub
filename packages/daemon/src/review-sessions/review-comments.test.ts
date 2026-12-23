@@ -353,6 +353,12 @@ describe('drafts and comment actions', manyGitCommands, () => {
       expect(await requested()).toBeNull();
     });
 
+    it('still says that it found nothing after the session stops', async () => {
+      env.daemon.reviewSessions.turnEnded(session.id, false);
+      await env.client.request('sessions.stop', { sessionId: session.id });
+      expect(await requested()).toMatchObject({ state: 'done', found: 0 });
+    });
+
     it('is gone when the session stops before the agent proposes', async () => {
       await env.client.request('sessions.stop', { sessionId: session.id });
       expect(await requested()).toBeNull();

@@ -23,17 +23,21 @@ export function commentsInOrder(view: ReviewView): ReviewComment[] {
     ...view.workspace.changes.flatMap((change) => change.files.map((file) => file.path)),
     ...view.workspace.diff.map((diff) => diff.path),
   ];
+  const threads = new Map(view.hostThreads.map((thread) => [thread.id, thread]));
   const place = (comment: ReviewComment) => {
-    const index = paths.indexOf(comment.path);
-    return index < 0 ? paths.length : index;
+    // A push moves a thread, but not the lines that its draft reply was written at.
+    const thread = comment.replyTo === null ? undefined : threads.get(comment.replyTo);
+    const { path } = thread ?? comment;
+    const index = paths.indexOf(path);
+    const line = (thread ? thread.line : comment.toLine) ?? 0;
+    return { file: index < 0 ? paths.length : index, path, line, id: comment.id };
   };
   return view.comments
     .filter((comment) => comment.state !== 'submitted')
+    .map((comment) => ({ comment, at: place(comment) }))
     .sort(
-      (a, b) =>
-        place(a) - place(b) ||
-        a.path.localeCompare(b.path) ||
-        (a.toLine ?? 0) - (b.toLine ?? 0) ||
-        a.id - b.id,
-    );
+      ({ at: a }, { at: b }) =>
+        a.file - b.file || a.path.localeCompare(b.path) || a.line - b.line || a.id - b.id,
+    )
+    .map(({ comment }) => comment);
 }

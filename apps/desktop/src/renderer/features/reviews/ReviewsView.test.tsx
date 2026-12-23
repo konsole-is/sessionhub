@@ -108,6 +108,21 @@ describe('ReviewsView comments', () => {
     expect(within(article).getByText(/^Your reply to/)).toBeVisible();
     expect(article.querySelectorAll('tr[data-comment-kind="review"]')).toHaveLength(1);
   });
+
+  it('puts a draft reply where its thread is now', async () => {
+    show(
+      reviewView({
+        hostThreads: [hostThread({ line: 20 })],
+        comments: [
+          reviewComment({ id: 1, replyTo: 'PRRT_1', toLine: 6 }),
+          reviewComment({ id: 2, toLine: 10 }),
+        ],
+      }),
+    );
+    const names = (await screen.findAllByRole('article')).map((each) => each.textContent);
+    expect(names[0]).toMatch(/line 10/i);
+    expect(names[1]).toMatch(/line 20/i);
+  });
 });
 
 describe('ReviewsView submit', () => {
@@ -127,6 +142,41 @@ describe('ReviewsView submit', () => {
 
 describe('ReviewsView overall comment', () => {
   const setOverall = { 'reviews.setOverall': () => null };
+
+  it.each([
+    ['a save', 'reviews.setOverall', 'Save'],
+    ['the use of a newer text', 'reviews.useProposedOverall', 'Use this text'],
+  ])('keeps Submit off after %s until the review shows the text', async (_, method, button) => {
+    const before = reviewView({
+      overall: { body: 'Mine.', event: null, by: 'you', at: 1, head },
+      proposedReview: proposal('All good.', 8),
+    });
+    let saved = false;
+    let read!: () => void;
+    const reading = new Promise<void>((resolve) => (read = resolve));
+    const { user } = show(before, {
+      'reviews.get': async () => {
+        if (!saved) return before;
+        await reading;
+        return { ...before, overall: { ...before.overall!, body: 'New.' }, proposedReview: null };
+      },
+      [method]: () => {
+        saved = true;
+        return null;
+      },
+    });
+    const submit = await screen.findByRole('button', { name: 'Submit review…' });
+    if (button === 'Save') {
+      await user.click(screen.getByRole('button', { name: 'Edit' }));
+      await user.type(screen.getByRole('textbox', { name: 'Overall comment' }), ' More.');
+    }
+    await user.click(screen.getByRole('button', { name: button }));
+    await waitFor(() => expect(saved).toBe(true));
+    expect(submit).toHaveAttribute('aria-disabled', 'true');
+    read();
+    await waitFor(() => expect(submit).toHaveAttribute('aria-disabled', 'false'));
+    expect(screen.getByText('New.')).toBeVisible();
+  });
 
   it('edits the text of the agent, and names the proposal that it started from', async () => {
     const { user, request, client } = show(

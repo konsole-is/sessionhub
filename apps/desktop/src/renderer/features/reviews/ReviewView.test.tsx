@@ -363,6 +363,24 @@ describe('ReviewView comments', () => {
     });
   });
 
+  it('keeps Submit off while a new comment or a reply holds a text that is not added', async () => {
+    bridge(reviewView({ hostThreads: [hostThread()] }));
+    show();
+    const user = userEvent.setup();
+    const submit = await screen.findByRole('button', { name: 'Submit review…' });
+    await user.click(await screen.findByRole('button', { name: 'Select line 5' }));
+    await user.type(screen.getByRole('textbox', { name: 'Comment on line 5' }), 'Too short');
+    expect(submit).toHaveAttribute('aria-disabled', 'true');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(submit).toHaveAttribute('aria-disabled', 'false');
+    await user.click(screen.getByRole('button', { name: 'Reply' }));
+    expect(submit).toHaveAttribute('aria-disabled', 'false');
+    await user.type(screen.getByRole('textbox', { name: 'Reply to lee' }), 'It is the default.');
+    expect(submit).toHaveAttribute('aria-disabled', 'true');
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    expect(submit).toHaveAttribute('aria-disabled', 'false');
+  });
+
   it('offers a draft comment on context lines of a hunk, and no note', async () => {
     bridge(reviewView());
     show();

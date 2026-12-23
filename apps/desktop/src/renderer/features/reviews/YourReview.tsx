@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import type { ReviewComment } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
+import { keys } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
 import { Button } from '../../components/Button.tsx';
@@ -18,6 +20,7 @@ import {
   useUpdateComment,
 } from './ReviewComments.tsx';
 import { commentsInOrder, overallOf, sendable, toDecide } from './review.ts';
+import { useUnsavedField } from './unsaved.ts';
 import styles from './ReviewsView.module.css';
 
 /** Opens a file in Changes, at a line when it has one. */
@@ -33,7 +36,17 @@ function OverallComment() {
     head: string;
     proposal: number | undefined;
   } | null>(null);
+  const queryClient = useQueryClient();
   const use = useAction();
+  useUnsavedField(view.sessionId, use.busy);
+  // Submit sends the text of the view, so a change ends only when the view has it.
+  const change = async (send: () => Promise<unknown>) => {
+    await send();
+    await queryClient.refetchQueries(
+      { queryKey: keys.review(view.sessionId) },
+      { throwOnError: true },
+    );
+  };
   const root = useRef<HTMLElement>(null);
   const overall = overallOf(view);
   const newer = view.overall ? (view.proposedReview ?? null) : null;
@@ -53,12 +66,14 @@ function OverallComment() {
           value={editing.body}
           allowEmpty
           onSave={(body) =>
-            request('reviews.setOverall', {
-              sessionId: view.sessionId,
-              body,
-              head: editing.head,
-              ...(editing.proposal !== undefined ? { proposal: editing.proposal } : {}),
-            })
+            change(() =>
+              request('reviews.setOverall', {
+                sessionId: view.sessionId,
+                body,
+                head: editing.head,
+                ...(editing.proposal !== undefined ? { proposal: editing.proposal } : {}),
+              }),
+            )
           }
           onClose={() => setEditing(null)}
         />
@@ -101,10 +116,12 @@ function OverallComment() {
               onClick={() =>
                 void use
                   .run(() =>
-                    request('reviews.useProposedOverall', {
-                      sessionId: view.sessionId,
-                      proposal: newer.at,
-                    }),
+                    change(() =>
+                      request('reviews.useProposedOverall', {
+                        sessionId: view.sessionId,
+                        proposal: newer.at,
+                      }),
+                    ),
                   )
                   .then((ok) => {
                     if (!ok) return;
