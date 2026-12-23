@@ -5,13 +5,19 @@ import { geminiPreparer } from './gemini-trust.ts';
 /** What one agent needs in a new session worktree before it starts there. */
 export interface WorktreePreparer {
   /**
-   * Marks the folder `worktree` as trusted in the agent's own trust record when the folder
-   * `mainCheckout` is trusted there already. Leaves the record alone otherwise, and also
-   * when the record does not exist or does not parse. `configDir` is the session's agent
-   * configuration folder, or null for the agent's default. Both folders must be real
-   * paths. Rejects when the record cannot be written.
+   * Trusts `worktree` only if the agent's existing trust record parses and trusts
+   * `mainCheckout`. Both paths must be real. Pass the session's agent configuration
+   * folder as `configDir`, or null for the agent's default.
+   * Checks `afterWait` after lock waits and `mayTrust` before writing. False skips the write.
+   * Rejects if the write fails.
    */
-  trust(mainCheckout: string, worktree: string, configDir: string | null): Promise<void>;
+  trust(
+    mainCheckout: string,
+    worktree: string,
+    configDir: string | null,
+    mayTrust?: () => boolean,
+    afterWait?: () => Promise<boolean>,
+  ): Promise<void>;
   /**
    * Patterns, relative to the repository root, of files that the agent keeps for each
    * folder and that sessionhub copies into a new session worktree.

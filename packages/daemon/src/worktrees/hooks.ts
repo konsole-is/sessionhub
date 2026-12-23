@@ -1,12 +1,30 @@
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readRegularFile } from '../fs/regular-file.ts';
 import { SESSION_BRANCH_PREFIX } from './session-worktree-names.ts';
 
 /**
- * The file in the private git folder of a worktree (`<common git dir>/worktrees/<name>/`)
+ * The marker in the private git folder of a worktree (`<common git dir>/worktrees/<name>/`)
  * that names the session that made the worktree.
  */
 export const MARKER_FILE = 'sessionhub-session';
+
+/** Without hard links, both writers publish a directory containing the complete owner file. */
+export function markerOwnerPath(marker: string): string {
+  return lstatSync(marker, { throwIfNoEntry: false })?.isDirectory()
+    ? join(marker, 'owner')
+    : marker;
+}
+
+export function readMarker(marker: string): string | null {
+  try {
+    const file = readRegularFile(markerOwnerPath(marker), 4096);
+    if (!file || file.truncated) return null;
+    return file.bytes.toString('utf8').trim() || null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * The hooks that git documents in githooks(5) and runs from `core.hooksPath`, less
@@ -63,7 +81,19 @@ if [ "$name" = post-checkout ] && [ -n "$SESSIONHUB_SESSION" ] && [ "$3" = 1 ]; 
       gitdir=$(git rev-parse --absolute-git-dir 2>/dev/null)
       common=$(cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P)
       if [ -n "$gitdir" ] && [ -n "$common" ] && [ "$(cd "$gitdir" && pwd -P)" != "$common" ]; then
-        printf '%s\\n' "$SESSIONHUB_SESSION" > "$gitdir/${MARKER_FILE}" 2>/dev/null || :
+        marker="$gitdir/${MARKER_FILE}"
+        if [ ! -e "$marker" ] && [ ! -L "$marker" ] && stage=$(mktemp -d "$marker.XXXXXXXX"); then
+          claim="$stage/${MARKER_FILE}"
+          if mkdir "$claim"; then
+            owner="$claim/owner"
+            if (umask 077; printf '%s\\n' "$SESSIONHUB_SESSION" > "$owner") && ! ln -n "$owner" "$marker" 2>/dev/null; then
+              mv -n "$claim" "$gitdir/" 2>/dev/null || :
+            fi
+            rm -f "$owner"
+            rmdir "$claim" 2>/dev/null || :
+          fi
+          rmdir "$stage" 2>/dev/null || :
+        fi
       fi
       ;;
   esac

@@ -1,4 +1,4 @@
-import { mkdirSync, rmdirSync } from 'node:fs';
+import { existsSync, mkdirSync, rmdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -63,19 +63,26 @@ const LOCK_RETRY_MS = 50;
 /**
  * Runs `work` while it holds the lock that Gemini takes before it changes the file `file`:
  * a folder `<real path>.lock`, as the proper-lockfile package makes it. Returns false, and
- * does not run `work`, when another process holds the lock for the whole wait. Throws when
- * it cannot make the lock folder for another reason.
+ * skips `work`, if the wait times out or `afterWait` refuses. Other lock errors throw.
  */
-async function withGeminiLock(file: string, work: () => void): Promise<boolean> {
+async function withGeminiLock(
+  file: string,
+  work: () => void,
+  afterWait?: () => Promise<boolean>,
+): Promise<boolean> {
   const lock = `${realPath(file)}.lock`;
   for (let attempt = 1; ; attempt++) {
+    if (attempt > 1) {
+      await sleep(LOCK_RETRY_MS);
+      if (attempt < LOCK_ATTEMPTS && existsSync(lock)) continue;
+      if (afterWait && !(await afterWait())) return false;
+    }
     try {
       mkdirSync(lock);
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
       if (attempt === LOCK_ATTEMPTS) return false;
-      await sleep(LOCK_RETRY_MS);
     }
   }
   try {
@@ -94,19 +101,23 @@ async function withGeminiLock(file: string, work: () => void): Promise<boolean> 
  */
 export const geminiPreparer: WorktreePreparer = {
   extraCopyFiles: [],
-  async trust(mainCheckout, worktree, configDir) {
+  async trust(mainCheckout, worktree, configDir, mayTrust, afterWait) {
     const file = configDir
       ? join(configDir, 'trustedFolders.json')
       : (envValue('GEMINI_CLI_TRUSTED_FOLDERS_PATH') ??
         join(envValue('GEMINI_CLI_HOME') ?? homedir(), '.gemini', 'trustedFolders.json'));
     if (readTrustRecord(file) === null) return;
-    await withGeminiLock(file, () => {
-      const text = readTrustRecord(file);
-      const rules = text === null ? null : parseRules(text);
-      if (!rules || trustOf(rules, mainCheckout) !== true || trustOf(rules, worktree) !== null)
-        return;
-      rules[normalize(worktree)] = 'TRUST_FOLDER';
-      replaceTrustRecord(file, JSON.stringify(rules, null, 2));
-    });
+    await withGeminiLock(
+      file,
+      () => {
+        const text = readTrustRecord(file);
+        const rules = text === null ? null : parseRules(text);
+        if (!rules || trustOf(rules, mainCheckout) !== true || trustOf(rules, worktree) !== null)
+          return;
+        rules[normalize(worktree)] = 'TRUST_FOLDER';
+        replaceTrustRecord(file, JSON.stringify(rules, null, 2), mayTrust);
+      },
+      afterWait,
+    );
   },
 };

@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -8,6 +8,7 @@ import {
   readlinkSync,
   statSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
@@ -15,15 +16,21 @@ import { describe, expect, it, vi } from 'vitest';
 import { slashed, windowsLacks } from '../../../../test/platform.ts';
 import type { RepositoryWorktreeSettings } from '@sessionhub/protocol';
 import type { WorktreePreparer } from '../agents/worktree-preparers.ts';
-import { copyIgnoredFiles } from './copy-ignored-files.ts';
+import * as gitCommands from '../git/git.ts';
+import { prepareIgnoredFiles } from './copy-ignored-files.ts';
+import { worktreeMaker } from './git-worktrees.ts';
 import { MARKER_FILE } from './hooks.ts';
 import {
+  captureCheckout,
   createSessionWorktree,
   rollBackSessionWorktree,
   sessionMarker,
+  sessionMarkerFile,
   writeSessionMarker,
 } from './session-worktree.ts';
 import { gitTestEnv, gitThatCannotListConfig, testRepo } from './test-repo.ts';
+
+vi.mock(import('node:fs'), async (original) => ({ ...(await original()) }));
 
 const sessionId = '3f9a2c1d-7b4e-4c2a-9d1f-0a1b2c3d4e5f';
 
@@ -80,6 +87,253 @@ function addOrigin(repo: Repo): string {
 const failsWith = (code: string) => expect.objectContaining({ code });
 
 describe('createSessionWorktree', () => {
+  it('recovers a locked registration when worktree add reports failure after creating it', async () => {
+    const repo = testRepo();
+    const git = gitCommands.git;
+    const spy = vi.spyOn(gitCommands, 'git').mockImplementation(async (cwd, args, ...rest) => {
+      const result = await git(cwd, args, ...rest);
+      if (args[0] === 'worktree' && args[1] === 'add') throw new Error('registration timed out');
+      return result;
+    });
+    try {
+      await expect(create(repo)).rejects.toEqual(failsWith('worktree_failed'));
+    } finally {
+      spy.mockRestore();
+    }
+    expect(existsSync(join(repo.home, 'widgets-3f9a2c1d'))).toBe(false);
+    expect(repo.git(repo.dir, 'worktree', 'list', '--porcelain')).toContain('prunable');
+    expect(repo.git(repo.dir, 'branch', '--list', 'session/*', '--format=%(refname:short)')).toBe(
+      'session/3f9a2c1d',
+    );
+  });
+
+  it.each(['write failure', 'new lock', 'new owner'])(
+    'releases only its registration lock after a marker failure (%s)',
+    async (failure) => {
+      const repo = testRepo();
+      const fs = await import('node:fs');
+      const path = join(repo.home, 'widgets-3f9a2c1d');
+      const link = vi.spyOn(fs, 'linkSync').mockImplementationOnce((_, marker) => {
+        const gitDir = dirname(String(marker));
+        if (failure === 'new lock') writeFileSync(join(gitDir, 'locked'), 'another lock\n');
+        if (failure === 'new owner') writeFileSync(marker, 'another owner\n');
+        throw new Error('marker publication failed');
+      });
+      try {
+        await expect(create(repo)).rejects.toEqual(failsWith('worktree_failed'));
+      } finally {
+        link.mockRestore();
+      }
+      const list = repo.git(repo.dir, 'worktree', 'list', '--porcelain');
+      expect(list).not.toContain('locked sessionhub registration');
+      if (failure === 'new lock') expect(list).toContain('locked another lock');
+      if (failure === 'new owner') expect(await sessionMarker(path)).toBe('another owner');
+      if (failure === 'write failure') expect(existsSync(path)).toBe(false);
+    },
+  );
+
+  it('blocks a competing staged deletion while populating the checkout', async () => {
+    const repo = testRepo();
+    const git = gitCommands.git;
+    let failure = '';
+    const spy = vi.spyOn(gitCommands, 'git').mockImplementation(async (cwd, args, ...rest) => {
+      if (args[0] === 'checkout-index') {
+        failure = spawnSync('git', ['read-tree', '--empty'], {
+          cwd,
+          env: gitTestEnv,
+          encoding: 'utf8',
+        }).stderr;
+      }
+      return git(cwd, args, ...rest);
+    });
+    try {
+      const { cwd } = await create(repo);
+      expect(readFileSync(join(cwd, 'base.txt'), 'utf8')).toBe('base\n');
+      expect(failure).toContain('index.lock');
+      expect(repo.git(cwd, 'status', '--porcelain')).toBe('');
+      repo.git(cwd, 'update-index', '--force-remove', 'base.txt');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it.each(['staged change', 'index lock'])(
+    'preserves a competing %s during initial index creation',
+    async (kind) => {
+      const repo = testRepo();
+      const git = gitCommands.git;
+      let path = '';
+      let lock = '';
+      const spy = vi.spyOn(gitCommands, 'git').mockImplementation(async (cwd, args, ...rest) => {
+        if (args[0] === 'read-tree') {
+          path = cwd;
+          lock = join(repo.git(path, 'rev-parse', '--absolute-git-dir'), 'index.lock');
+          if (kind === 'index lock') writeFileSync(lock, 'other writer', { flag: 'wx' });
+          else {
+            const file = join(path, 'base.txt');
+            writeFileSync(file, 'staged only\n');
+            repo.git(path, 'add', 'base.txt');
+            unlinkSync(file);
+          }
+        }
+        return git(cwd, args, ...rest);
+      });
+      try {
+        await expect(create(repo)).rejects.toMatchObject({ code: 'worktree_failed' });
+      } finally {
+        spy.mockRestore();
+      }
+      if (kind === 'index lock') expect(readFileSync(lock, 'utf8')).toBe('other writer');
+      else {
+        expect(repo.git(path, 'show', ':base.txt')).toBe('staged only');
+        expect(existsSync(lock)).toBe(false);
+      }
+    },
+  );
+
+  it('resolves the branch of a reftable checkout and detects a later switch', async ({ skip }) => {
+    const repo = testRepo();
+    const dir = join(repo.home, 'tables');
+    const help = spawnSync('git', ['init', '-h'], { encoding: 'utf8' });
+    if (!(help.stdout + help.stderr).includes('--ref-format')) skip('Git lacks reftable support');
+    repo.git(repo.home, 'init', '-q', '--ref-format=reftable', '-b', 'main', dir);
+    const tables = { ...repo, dir };
+    commit(tables, { 'file.txt': 'base\n' });
+    const { checkout } = await create(tables);
+    expect(checkout.unchanged()).toBe(true);
+    expect(repo.git(checkout.path, 'symbolic-ref', 'HEAD')).toBe('refs/heads/' + checkout.branch);
+    expect(readFileSync(join(checkout.path, 'file.txt'), 'utf8')).toBe('base\n');
+    repo.git(checkout.path, 'switch', '-q', '-c', 'other');
+    expect(checkout.unchanged()).toBe(false);
+  });
+
+  it('creates its marker when the filesystem cannot make hard links', async () => {
+    const repo = testRepo();
+    const fs = await import('node:fs');
+    const spy = vi.spyOn(fs, 'linkSync').mockImplementation(() => {
+      throw Object.assign(new Error('unsupported'), { code: 'ENOTSUP' });
+    });
+    try {
+      const { checkout } = await create(repo);
+      expect(await sessionMarker(checkout.path)).toBe(sessionId);
+      const marker = (await sessionMarkerFile(checkout.path))!;
+      expect(marker.replace(null, 'other')).toBe(false);
+      expect(marker.read()).toBe(sessionId);
+      expect(marker.replace(sessionId, 'next')).toBe(true);
+      expect(await worktreeMaker(checkout.path)).toBe('next');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('retries a failed marker publication without hard links', async () => {
+    const repo = testRepo();
+    const path = join(repo.home, 'manual');
+    repo.git(repo.dir, 'worktree', 'add', '-q', '-b', 'manual', path);
+    const file = join(repo.git(path, 'rev-parse', '--absolute-git-dir'), MARKER_FILE);
+    const marker = (await sessionMarkerFile(path))!;
+    const fs = await import('node:fs');
+    const link = vi.spyOn(fs, 'linkSync').mockImplementation(() => {
+      throw Object.assign(new Error('unsupported'), { code: 'ENOTSUP' });
+    });
+    const write = fs.writeFileSync;
+    const failed = vi.spyOn(fs, 'writeFileSync').mockImplementation((target, ...rest) => {
+      if (target !== file) return write(target, ...rest);
+      write(target, 'partial');
+      throw new Error('disk full');
+    });
+    const rename = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
+      throw new Error('disk full');
+    });
+    try {
+      expect(marker.replace(null, sessionId)).toBe(false);
+      expect(existsSync(file)).toBe(false);
+      failed.mockRestore();
+      rename.mockRestore();
+      expect(marker.replace(null, sessionId)).toBe(true);
+      expect(marker.read()).toBe(sessionId);
+    } finally {
+      failed.mockRestore();
+      rename.mockRestore();
+      link.mockRestore();
+    }
+  });
+
+  it('checks the owner again inside the deferred trust write', async () => {
+    const repo = testRepo();
+    const trust = vi.fn<WorktreePreparer['trust']>(async (_, path, _config, mayTrust) => {
+      await writeSessionMarker(path, 'new-owner');
+      expect(mayTrust?.()).toBe(false);
+    });
+    const worktree = await create(repo, { preparerFor: () => ({ trust, extraCopyFiles: [] }) });
+    expect(await worktree.trust()).toBeNull();
+    expect(trust).toHaveBeenCalledOnce();
+  });
+
+  it('preserves a file saved at a tracked path during registration', async () => {
+    const repo = testRepo();
+    const folder = join(repo.home, 'widgets-3f9a2c1d');
+    const file = join(folder, 'base.txt');
+    const git = gitCommands.git;
+    const spy = vi.spyOn(gitCommands, 'git').mockImplementation(async (cwd, args, ...rest) => {
+      const result = await git(cwd, args, ...rest);
+      if (args[1] === 'add') writeFileSync(file, 'local notes\n');
+      return result;
+    });
+    try {
+      await expect(create(repo)).rejects.toEqual(failsWith('worktree_failed'));
+      expect(readFileSync(file, 'utf8')).toBe('local notes\n');
+      expect(repo.git(folder, 'branch', '--show-current')).toBe('session/3f9a2c1d');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it.each(['worktree', 'read-tree', 'checkout-index'])(
+    'refuses a session branch that advances during %s',
+    async (step) => {
+      const repo = testRepo();
+      const base = repo.git(repo.dir, 'rev-parse', 'HEAD');
+      commit(repo, { 'base.txt': 'new tip\n' });
+      const tip = repo.git(repo.dir, 'rev-parse', 'HEAD');
+      const branch = 'refs/heads/session/3f9a2c1d';
+      const folder = join(repo.home, 'widgets-3f9a2c1d');
+      const git = gitCommands.git;
+      const spy = vi.spyOn(gitCommands, 'git').mockImplementation(async (cwd, args, ...rest) => {
+        const result = await git(cwd, args, ...rest);
+        if (args[0] === step && (step !== 'worktree' || args[1] === 'add'))
+          repo.git(repo.dir, 'update-ref', branch, tip, base);
+        return result;
+      });
+      try {
+        await expect(create(repo, { startAt: base })).rejects.toEqual(failsWith('worktree_failed'));
+      } finally {
+        spy.mockRestore();
+      }
+      expect(repo.git(repo.dir, 'rev-parse', branch)).toBe(tip);
+      expect(repo.git(folder, 'rev-parse', 'HEAD')).toBe(tip);
+      if (step !== 'checkout-index') {
+        const gitDir = repo.git(folder, 'rev-parse', '--absolute-git-dir');
+        expect(existsSync(join(gitDir, 'index'))).toBe(false);
+        expect(existsSync(join(folder, 'base.txt'))).toBe(false);
+      }
+    },
+  );
+
+  it.each(['--sparse-index', '--no-sparse-index'])(
+    'respects sparse checkout rules with %s',
+    async (mode) => {
+      const repo = testRepo();
+      commit(repo, { 'inside/a.txt': 'included\n', 'outside/b.txt': 'excluded\n' });
+      repo.git(repo.dir, 'sparse-checkout', 'set', '--cone', mode, 'inside');
+      const { cwd } = await create(repo);
+      expect(readFileSync(join(cwd, 'inside/a.txt'), 'utf8')).toBe('included\n');
+      expect(existsSync(join(cwd, 'outside/b.txt'))).toBe(false);
+      expect(repo.git(cwd, 'ls-files', '-t', '--', 'outside/b.txt')).toBe('S outside/b.txt');
+      expect(repo.git(cwd, 'status', '--porcelain')).toBe('');
+    },
+  );
+
   it('creates <repo>-<id> on session/<id> from origin/<default branch>, without upstream', async () => {
     const repo = testRepo();
     const remoteTip = addOrigin(repo);
@@ -332,7 +586,7 @@ describe('createSessionWorktree', () => {
     ).rejects.toEqual(failsWith('worktree_failed'));
   });
 
-  it('calls the preparer of the agent and copies its extra files', async () => {
+  it('copies extra files immediately and defers trust until admission', async () => {
     const repo = testRepo();
     commit(repo, { '.gitignore': '.tool/\n' });
     mkdirSync(join(repo.dir, '.tool'));
@@ -349,7 +603,12 @@ describe('createSessionWorktree', () => {
       preparerFor: (agent) => (agent === 'tool' ? preparer : null),
     });
     expect(result.copied).toEqual(['.tool/settings.local.json']);
-    expect(calls).toEqual([[repo.dir, result.created.path, '/config/tool']]);
+    expect(calls).toEqual([]);
+    const afterWait = async () => true;
+    expect(await result.trust(undefined, afterWait)).toBeNull();
+    expect(calls).toEqual([
+      [repo.dir, result.created.path, '/config/tool', expect.any(Function), afterWait],
+    ]);
   });
 
   it('lets no preparer trust a worktree for untrusted code', async () => {
@@ -360,15 +619,15 @@ describe('createSessionWorktree', () => {
       trust: async (...args) => void calls.push(args),
     };
     const result = await create(repo, { untrustedCode: true, preparerFor: () => preparer });
+    expect(await result.trust()).toBeNull();
     expect(calls).toEqual([]);
-    expect(result.trustError).toBeNull();
     expect(result.created.untrustedCode).toBe(true);
     expect((await create(testRepo())).created.untrustedCode).toBeUndefined();
   });
 
   // root reads a file of mode 000.
   it.skipIf(process.getuid?.() === 0 || windowsLacks('file modes'))(
-    'removes the worktree and its branch when a later step fails',
+    'keeps the completed worktree and branch when a later step fails',
     async () => {
       const repo = testRepo();
       commit(repo, { '.gitignore': '.env\n' });
@@ -376,11 +635,11 @@ describe('createSessionWorktree', () => {
       // The copy cannot read the file.
       chmodSync(join(repo.dir, '.env'), 0o000);
       await expect(create(repo)).rejects.toEqual(failsWith('worktree_failed'));
-      expect(existsSync(join(repo.home, 'widgets-3f9a2c1d'))).toBe(false);
-      expect(repo.git(repo.dir, 'branch', '--list', 'session/*')).toBe('');
-      expect(repo.git(repo.dir, 'worktree', 'list', '--porcelain')).not.toContain(
-        'widgets-3f9a2c1d',
+      expect(existsSync(join(repo.home, 'widgets-3f9a2c1d'))).toBe(true);
+      expect(repo.git(repo.dir, 'branch', '--list', 'session/*', '--format=%(refname:short)')).toBe(
+        'session/3f9a2c1d',
       );
+      expect(repo.git(repo.dir, 'worktree', 'list', '--porcelain')).toContain('widgets-3f9a2c1d');
     },
   );
 
@@ -391,13 +650,14 @@ describe('createSessionWorktree', () => {
       trust: () => Promise.reject(new Error('no trust record')),
     };
     const result = await create(repo, { preparerFor: () => preparer });
-    expect(result.trustError).toContain('no trust record');
+    expect(await result.trust()).toContain('no trust record');
     expect(existsSync(result.created.path)).toBe(true);
   });
 
-  it('reports no trust error when the trust succeeds or the agent has no preparer', async () => {
+  it('reports no trust error when the agent has no preparer', async () => {
     const repo = testRepo();
-    expect((await create(repo)).trustError).toBeNull();
+    const result = await create(repo);
+    expect(await result.trust()).toBeNull();
   });
 
   it('runs no filter program of the repository while it checks out the worktree', async () => {
@@ -426,7 +686,9 @@ describe('createSessionWorktree', () => {
     }
     expect(existsSync(marker)).toBe(false);
     expect(existsSync(join(repo.home, 'widgets-3f9a2c1d'))).toBe(false);
-    expect(repo.git(repo.dir, 'branch', '--list', 'session/*')).toBe('');
+    expect(repo.git(repo.dir, 'branch', '--list', 'session/*', '--format=%(refname:short)')).toBe(
+      'session/3f9a2c1d',
+    );
   });
 
   it(
@@ -656,6 +918,44 @@ describe('sessionMarker', () => {
     expect(await sessionMarker(linked)).toBe(sessionId);
   });
 
+  it.each([null, 'previous'])('preserves a marker changed after reading %s', async (initial) => {
+    const { linked, markerPath } = linkedWorktree();
+    if (initial) writeFileSync(markerPath, initial);
+    const marker = (await sessionMarkerFile(linked))!;
+    const expected = marker.read();
+    expect(expected).toBe(initial);
+    writeFileSync(markerPath, 'new-owner');
+    expect(marker.replace(expected, sessionId)).toBe(false);
+    expect(readFileSync(markerPath, 'utf8')).toBe('new-owner');
+  });
+
+  it('can transfer a marker after a writer dies with its temporary file', async () => {
+    const { linked, markerPath } = linkedWorktree();
+    writeFileSync(markerPath, 'previous');
+    const marker = (await sessionMarkerFile(linked))!;
+    mkdirSync(markerPath + '.lock');
+    writeFileSync(join(markerPath + '.lock', 'owner'), 'unfinished');
+    expect(marker.replace('previous', sessionId)).toBe(true);
+    expect(marker.read()).toBe(sessionId);
+  });
+
+  it('keeps a hook claim made while the daemon publishes its first marker', async () => {
+    const { linked, markerPath } = linkedWorktree();
+    const marker = (await sessionMarkerFile(linked))!;
+    const fs = await import('node:fs');
+    const link = fs.linkSync;
+    const spy = vi.spyOn(fs, 'linkSync').mockImplementationOnce((source, dest) => {
+      writeFileSync(markerPath, 'hook-owner');
+      link(source, dest);
+    });
+    try {
+      expect(marker.replace(null, sessionId)).toBe(false);
+      expect(marker.read()).toBe('hook-owner');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('returns null at once for a marker longer than a session id can be', async () => {
     const { linked, markerPath } = linkedWorktree();
     writeFileSync(markerPath, `${sessionId}${' '.repeat(8192)}`);
@@ -678,17 +978,196 @@ describe('sessionMarker', () => {
 });
 
 describe('rollBackSessionWorktree', () => {
+  async function unpopulatedCheckout(repo: Repo) {
+    const path = join(repo.home, 'widgets-3f9a2c1d');
+    const branch = 'session/3f9a2c1d';
+    const baseCommit = repo.git(repo.dir, 'rev-parse', 'main');
+    repo.git(repo.dir, 'worktree', 'add', '-q', '--no-checkout', '-b', branch, path, baseCommit);
+    return { ...(await captureCheckout({ path, branch, baseCommit })), folderExisted: false };
+  }
+
+  it('leaves the registration of an empty partial checkout for Git to prune', async () => {
+    const repo = testRepo();
+    const checkout = await unpopulatedCheckout(repo);
+    await rollBackSessionWorktree(repo.dir, checkout);
+    expect(existsSync(checkout.path)).toBe(false);
+    expect(existsSync(checkout.gitDir!)).toBe(true);
+    repo.git(repo.dir, 'worktree', 'prune', '--expire', 'now');
+    expect(existsSync(checkout.gitDir!)).toBe(false);
+    expect(repo.git(repo.dir, 'rev-parse', checkout.branch)).toBe(checkout.baseCommit);
+  });
+
+  it('keeps a replacement and its ignored files when the empty folder disappears', async () => {
+    const repo = testRepo();
+    commit(repo, { '.gitignore': '.env\n' });
+    const checkout = await unpopulatedCheckout(repo);
+    const file = join(checkout.path, '.env');
+    const fs = await import('node:fs');
+    const remove = fs.rmdirSync;
+    const spy = vi.spyOn(fs, 'rmdirSync').mockImplementation((path) => {
+      remove(path);
+      if (path !== checkout.path) return;
+      repo.git(repo.dir, 'worktree', 'prune', '--expire', 'now');
+      repo.git(repo.dir, 'worktree', 'add', '-q', '-b', 'replacement', checkout.path);
+      writeFileSync(file, 'local settings\n');
+    });
+    try {
+      await rollBackSessionWorktree(repo.dir, checkout);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(readFileSync(file, 'utf8')).toBe('local settings\n');
+    expect(repo.git(checkout.path, 'branch', '--show-current')).toBe('replacement');
+  });
+
+  it('leaves a locked partial checkout registered', async () => {
+    const repo = testRepo();
+    const checkout = await unpopulatedCheckout(repo);
+    repo.git(repo.dir, 'worktree', 'lock', checkout.path);
+    await rollBackSessionWorktree(repo.dir, checkout);
+    expect(repo.git(checkout.path, 'branch', '--show-current')).toBe(checkout.branch);
+    expect(repo.git(repo.dir, 'worktree', 'list', '--porcelain')).toContain('locked');
+  });
+
+  it('keeps a file that arrives during empty-folder removal and restores the Git link', async () => {
+    const repo = testRepo();
+    const checkout = await unpopulatedCheckout(repo);
+    const file = join(checkout.path, 'notes.txt');
+    const fs = await import('node:fs');
+    const remove = fs.rmdirSync;
+    const spy = vi.spyOn(fs, 'rmdirSync').mockImplementation((path) => {
+      if (path === checkout.path) writeFileSync(file, 'late change\n');
+      remove(path);
+    });
+    try {
+      await rollBackSessionWorktree(repo.dir, checkout);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(readFileSync(file, 'utf8')).toBe('late change\n');
+    expect(repo.git(checkout.path, 'branch', '--show-current')).toBe(checkout.branch);
+  });
+
+  it.each(['untracked', 'ignored', 'edited'])(
+    'keeps an %s file saved during a failed checkout and its branch',
+    async (kind) => {
+      const repo = testRepo();
+      const path = join(repo.home, 'widgets-3f9a2c1d');
+      const branch = 'session/3f9a2c1d';
+      const file = join(path, kind === 'edited' ? 'base.txt' : 'notes.txt');
+      if (kind === 'ignored') commit(repo, { '.gitignore': 'notes.txt\n' });
+      const git = gitCommands.git;
+      const spy = vi.spyOn(gitCommands, 'git').mockImplementation(async (cwd, args, ...rest) => {
+        if (args[0] !== 'checkout-index') return git(cwd, args, ...rest);
+        if (kind !== 'untracked') await git(cwd, args, ...rest);
+        writeFileSync(file, 'work in progress\n');
+        throw new Error('checkout interrupted');
+      });
+      try {
+        await expect(create(repo)).rejects.toThrow('checkout interrupted');
+      } finally {
+        spy.mockRestore();
+      }
+      expect(readFileSync(file, 'utf8')).toBe('work in progress\n');
+      expect(repo.git(path, 'branch', '--show-current')).toBe(branch);
+      expect(repo.git(repo.dir, 'rev-parse', branch)).toBe(repo.git(repo.dir, 'rev-parse', 'main'));
+    },
+  );
+
+  it('keeps edits and the branch when Git refuses to remove a completed checkout', async () => {
+    const repo = testRepo();
+    const { checkout: created } = await create(repo);
+    const file = join(created.path, 'base.txt');
+    writeFileSync(file, 'work in progress\n');
+    await rollBackSessionWorktree(repo.dir, created, async () => true);
+    expect(readFileSync(file, 'utf8')).toBe('work in progress\n');
+    expect(repo.git(created.path, 'branch', '--show-current')).toBe(created.branch);
+    expect(repo.git(repo.dir, 'rev-parse', created.branch)).toBe(created.baseCommit);
+  });
+
+  it('keeps ignored files saved before admission fails, even after the writer exits', async () => {
+    const repo = testRepo();
+    commit(repo, { '.gitignore': 'private/\n' });
+    const { checkout } = await create(repo);
+    const dir = join(checkout.path, 'private');
+    const file = join(dir, 'notes.txt');
+    mkdirSync(dir);
+    writeFileSync(file, 'work in progress\n');
+    await rollBackSessionWorktree(repo.dir, checkout);
+    expect(readFileSync(file, 'utf8')).toBe('work in progress\n');
+    expect(repo.git(checkout.path, 'branch', '--show-current')).toBe(checkout.branch);
+  });
+
+  it('keeps the completed checkout for a writer still using the directory', async () => {
+    const repo = testRepo();
+    commit(repo, { '.gitignore': '.env\n' });
+    const { checkout } = await create(repo);
+    const { tryGit } = gitCommands;
+    const spy = vi.spyOn(gitCommands, 'tryGit').mockImplementation(async (dir, args, env) => {
+      if (args[0] === 'worktree' && args[1] === 'remove')
+        writeFileSync(join(args[2]!, '.env'), 'LOCAL=1\n');
+      return tryGit(dir, args, env);
+    });
+    try {
+      await rollBackSessionWorktree(repo.dir, checkout);
+      expect(repo.git(checkout.path, 'branch', '--show-current')).toBe(checkout.branch);
+      expect(
+        spy.mock.calls.some(
+          ([, args]) => args[0] === 'worktree' && ['move', 'remove'].includes(args[1]!),
+        ),
+      ).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it.each(['complete', 'partial'])(
+    'keeps a replacement during rollback of a %s checkout',
+    async (stage) => {
+      const repo = testRepo();
+      const created =
+        stage === 'partial' ? await unpopulatedCheckout(repo) : (await create(repo)).checkout;
+      const moved = join(repo.home, 'moved');
+      repo.git(repo.dir, 'worktree', 'move', created.path, moved);
+      repo.git(repo.dir, 'worktree', 'add', '-q', created.path, '-b', 'replacement');
+      await rollBackSessionWorktree(repo.dir, created);
+      expect(repo.git(created.path, 'branch', '--show-current')).toBe('replacement');
+      expect(repo.git(moved, 'rev-parse', 'HEAD')).toBe(created.baseCommit);
+    },
+  );
+
+  it('keeps a replacement checkout when Git reuses the private directory name', async () => {
+    const repo = testRepo();
+    const { checkout: created } = await create(repo);
+    repo.git(repo.dir, 'worktree', 'remove', created.path);
+    repo.git(repo.dir, 'worktree', 'add', '-q', created.path, '-b', 'replacement');
+    await rollBackSessionWorktree(repo.dir, created);
+    expect(repo.git(created.path, 'branch', '--show-current')).toBe('replacement');
+  });
+
+  it('keeps the branch of a moved worktree when the original path is gone', async () => {
+    const repo = testRepo();
+    const { checkout: created } = await create(repo);
+    const moved = join(repo.home, 'moved');
+    repo.git(repo.dir, 'worktree', 'move', created.path, moved);
+    await rollBackSessionWorktree(repo.dir, { ...created, folderExisted: false });
+    expect(repo.git(moved, 'rev-parse', 'HEAD')).toBe(created.baseCommit);
+  });
+
   it('keeps a folder that is a worktree of another repository', async () => {
     const one = testRepo('one');
     const two = testRepo('two');
     const folder = join(one.home, 'session-3f9a2c1d');
     one.git(one.dir, 'worktree', 'add', '-q', folder, '-b', 'session/3f9a2c1d');
     const baseCommit = two.git(two.dir, 'rev-parse', 'HEAD');
-    await rollBackSessionWorktree(two.dir, {
-      path: folder,
-      branch: 'session/3f9a2c1d',
-      baseCommit,
-    });
+    await rollBackSessionWorktree(
+      two.dir,
+      await captureCheckout({
+        path: folder,
+        branch: 'session/3f9a2c1d',
+        baseCommit,
+      }),
+    );
     expect(one.git(folder, 'rev-parse', '--show-toplevel')).toBe(slashed(folder));
   });
 
@@ -698,8 +1177,155 @@ describe('rollBackSessionWorktree', () => {
     symlinkSync(folder, folder);
     const baseCommit = repo.git(repo.dir, 'rev-parse', 'HEAD');
     await expect(
-      rollBackSessionWorktree(repo.dir, { path: folder, branch: 'session/3f9a2c1d', baseCommit }),
+      rollBackSessionWorktree(
+        repo.dir,
+        await captureCheckout({ path: folder, branch: 'session/3f9a2c1d', baseCommit }),
+      ),
     ).resolves.toBeUndefined();
+  });
+
+  it('keeps a competing checkout when Git refuses the addition', async () => {
+    const repo = testRepo();
+    const branch = 'session/3f9a2c1d';
+    const path = join(repo.home, 'widgets-3f9a2c1d');
+    await expect(
+      create(repo, {
+        reservePath: (destination) => {
+          repo.git(repo.dir, 'worktree', 'add', '-q', destination, '-b', branch);
+        },
+      }),
+    ).rejects.toEqual(failsWith('worktree_failed'));
+    expect(repo.git(path, 'branch', '--show-current')).toBe(branch);
+  });
+
+  it('keeps a competing branch created at the same commit before the addition', async () => {
+    const repo = testRepo();
+    const branch = 'session/3f9a2c1d';
+    const base = repo.git(repo.dir, 'rev-parse', 'HEAD');
+    await expect(
+      create(repo, {
+        reservePath: () => {
+          repo.git(repo.dir, 'branch', branch, base);
+        },
+      }),
+    ).rejects.toEqual(failsWith('worktree_failed'));
+    expect(repo.git(repo.dir, 'rev-parse', branch)).toBe(base);
+  });
+
+  it.each([false, true])(
+    'keeps the published branch after failed add (replaced: %s)',
+    async (replace) => {
+      const repo = testRepo();
+      const branch = 'session/3f9a2c1d';
+      const git = gitCommands.git;
+      const spy = vi.spyOn(gitCommands, 'git').mockImplementation(async (cwd, args, ...rest) => {
+        if (args[1] !== 'add') return git(cwd, args, ...rest);
+        if (replace) {
+          repo.git(cwd, 'branch', '-D', branch);
+          repo.git(cwd, 'branch', branch);
+        }
+        throw new Error('registration failed');
+      });
+      try {
+        await expect(create(repo)).rejects.toThrow('registration failed');
+        expect(repo.git(repo.dir, 'branch', '--list', branch).trim()).toBe(branch);
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
+
+  it('creates no branch if another process already occupies the destination', async () => {
+    const repo = testRepo();
+    const folder = join(repo.home, 'widgets-3f9a2c1d');
+    await expect(
+      create(repo, {
+        reservePath: (path) => {
+          mkdirSync(path);
+          writeFileSync(join(path, 'notes.txt'), 'notes\n');
+        },
+      }),
+    ).rejects.toEqual(failsWith('worktree_failed'));
+    expect(readFileSync(join(folder, 'notes.txt'), 'utf8')).toBe('notes\n');
+    expect(repo.git(repo.dir, 'branch', '--list', 'session/*')).toBe('');
+  });
+
+  it.each([
+    ['complete', 'same'],
+    ['partial', 'same'],
+    ['complete', 'other'],
+    ['partial', 'other'],
+  ])('keeps ignored nested work in a %s checkout (%s repository)', async (stage, source) => {
+    const repo = testRepo();
+    const origin = source === 'same' ? repo : testRepo('other');
+    commit(repo, { '.gitignore': 'nested/\n' });
+    const checkout =
+      stage === 'partial' ? await unpopulatedCheckout(repo) : (await create(repo)).checkout;
+    const nested = join(checkout.path, 'nested', 'project');
+    const file = join(nested, 'base.txt');
+    origin.git(origin.dir, 'worktree', 'add', '-q', '-b', 'nested', nested, 'main');
+    writeFileSync(file, 'work in progress\n');
+    await rollBackSessionWorktree(repo.dir, checkout);
+    expect(readFileSync(file, 'utf8')).toBe('work in progress\n');
+    expect(repo.git(nested, 'branch', '--show-current')).toBe('nested');
+    expect(repo.git(checkout.path, 'branch', '--show-current')).toBe(checkout.branch);
+  });
+
+  it.skipIf(process.getuid?.() === 0 || windowsLacks('file modes'))(
+    'keeps the checkout when a nested directory cannot be inspected',
+    async () => {
+      const repo = testRepo();
+      const { checkout } = await create(repo);
+      const dir = join(checkout.path, 'unreadable');
+      mkdirSync(dir, { mode: 0o000 });
+      try {
+        await rollBackSessionWorktree(repo.dir, checkout);
+        expect(existsSync(dir)).toBe(true);
+        expect(repo.git(checkout.path, 'branch', '--show-current')).toBe(checkout.branch);
+      } finally {
+        if (existsSync(dir)) chmodSync(dir, 0o755);
+      }
+    },
+  );
+
+  it.each(['complete', 'partial'])(
+    'keeps a %s checkout when Git cannot list worktrees',
+    async (stage) => {
+      const repo = testRepo();
+      const checkout =
+        stage === 'partial' ? await unpopulatedCheckout(repo) : (await create(repo)).checkout;
+      const tryGit = gitCommands.tryGit;
+      const spy = vi.spyOn(gitCommands, 'tryGit').mockImplementation(async (cwd, args, env) => {
+        if (args[0] === 'worktree' && args[1] === 'list') return null;
+        return tryGit(cwd, args, env);
+      });
+      try {
+        await rollBackSessionWorktree(repo.dir, checkout);
+        expect(repo.git(checkout.path, 'branch', '--show-current')).toBe(checkout.branch);
+        expect(repo.git(repo.dir, 'rev-parse', checkout.branch)).toBe(checkout.baseCommit);
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
+
+  it('keeps a checkout claimed while Git lists worktrees for rollback', async () => {
+    const repo = testRepo();
+    const checkout = await unpopulatedCheckout(repo);
+    const marker = join(checkout.gitDir!, MARKER_FILE);
+    const tryGit = gitCommands.tryGit;
+    const spy = vi.spyOn(gitCommands, 'tryGit').mockImplementation(async (cwd, args, env) => {
+      const result = await tryGit(cwd, args, env);
+      if (args[0] === 'worktree' && args[1] === 'list') writeFileSync(marker, 'new-owner');
+      return result;
+    });
+    try {
+      await rollBackSessionWorktree(repo.dir, checkout);
+      expect(readFileSync(marker, 'utf8')).toBe('new-owner');
+      expect(repo.git(checkout.path, 'branch', '--show-current')).toBe(checkout.branch);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('keeps a folder that existed before the attempt', async () => {
@@ -709,27 +1335,218 @@ describe('rollBackSessionWorktree', () => {
     writeFileSync(join(folder, 'notes.txt'), 'notes\n');
     const baseCommit = repo.git(repo.dir, 'rev-parse', 'HEAD');
     await rollBackSessionWorktree(repo.dir, {
-      path: folder,
-      branch: 'session/3f9a2c1d',
-      baseCommit,
+      ...(await captureCheckout({ path: folder, branch: 'session/3f9a2c1d', baseCommit })),
       folderExisted: true,
     });
     expect(readFileSync(join(folder, 'notes.txt'), 'utf8')).toBe('notes\n');
   });
 });
 
-describe('copyIgnoredFiles', () => {
-  it.skipIf(process.getuid?.() === 0)('throws when git cannot list the ignored files', async () => {
+describe('prepareIgnoredFiles', () => {
+  it.each(['', 'config/'])('excludes %s.gitignore from a deferred copy', async (prefix) => {
+    const repo = testRepo();
+    writeFileSync(join(repo.dir, '.git/info/exclude'), '.gitignore\n.env\n');
+    const rules = join(repo.dir, prefix, '.gitignore');
+    mkdirSync(dirname(rules), { recursive: true });
+    writeFileSync(rules, '.env\n');
+    writeFileSync(join(repo.dir, prefix, '.env'), 'LOCAL=1\n');
+    const made = await create(repo, {
+      deferCopy: true,
+      settings: settings({ copyFiles: ['.gitignore', '.env'] }),
+    });
+    const selection = await made.checkDestination!();
+    writeFileSync(rules, '!.env\n');
+    expect(selection.copy()).toEqual([prefix + '.env']);
+    expect(existsSync(join(made.cwd, prefix, '.gitignore'))).toBe(false);
+    expect(repo.git(made.cwd, 'check-ignore', '--', prefix + '.env')).toBe(prefix + '.env');
+  });
+
+  it('tracks a system config reported only by older Git through its origin', async () => {
+    const repo = testRepo();
+    commit(repo, { '.gitignore': '.env\n' });
+    writeFileSync(join(repo.dir, '.env'), 'LOCAL=1\n');
+    const made = await create(repo, { deferCopy: true });
+    const config = join(repo.home, 'system config');
+    writeFileSync(config, '[core]\n  autocrlf = false\n');
+    const tryGit = gitCommands.tryGit;
+    const spy = vi
+      .spyOn(gitCommands, 'tryGit')
+      .mockImplementation(async (dir, args, env) =>
+        args[0] === 'var' && args[1] === 'GIT_CONFIG_SYSTEM'
+          ? null
+          : tryGit(dir, args, { ...process.env, ...env, GIT_CONFIG_SYSTEM: config }),
+      );
+    vi.stubEnv('GIT_CONFIG_SYSTEM', undefined);
+    vi.stubEnv('GIT_CONFIG_NOSYSTEM', '0');
+    try {
+      const selection = await made.checkDestination!();
+      expect(selection.hasFiles).toBe(true);
+      writeFileSync(config, '[core]\n  excludesFile = other\n');
+      expect(() => selection.copy()).toThrow(/ignore rules/);
+      expect(existsSync(join(made.created.path, '.env'))).toBe(false);
+      vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+      expect((await made.checkDestination!()).copy()).toEqual(['.env']);
+    } finally {
+      spy.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each(['missing', 'empty'])(
+    'checks an initially %s system config before copying',
+    async (initial) => {
+      const repo = testRepo();
+      const config = join(repo.home, 'system');
+      if (initial === 'empty') writeFileSync(config, '');
+      const excludes = join(repo.home, 'git', 'ignore');
+      mkdirSync(dirname(excludes));
+      writeFileSync(excludes, '.env\n');
+      writeFileSync(join(repo.dir, '.env'), 'LOCAL=1\n');
+      vi.stubEnv('GIT_CONFIG_NOSYSTEM', '0');
+      vi.stubEnv('GIT_CONFIG_SYSTEM', config);
+      vi.stubEnv('GIT_CONFIG_GLOBAL', join(repo.home, 'global'));
+      vi.stubEnv('XDG_CONFIG_HOME', repo.home);
+      try {
+        const made = await create(repo, { deferCopy: true });
+        const selection = await made.checkDestination!();
+        expect(selection.hasFiles).toBe(true);
+        writeFileSync(config, `[core]\n excludesFile = ${slashed(join(repo.home, 'other'))}\n`);
+        expect(() => selection.copy()).toThrow(/ignore rules/);
+        expect(existsSync(join(made.created.path, '.env'))).toBe(false);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
+  it.each(['include', 'excludesFile'])(
+    'permits a dangling %s when Git can still read the ignore rules',
+    async (kind) => {
+      const repo = testRepo();
+      commit(repo, { '.gitignore': '.env\n' });
+      writeFileSync(join(repo.dir, '.env'), 'LOCAL=1\n');
+      const target = join(repo.home, 'missing');
+      const link = join(repo.home, 'link');
+      const made = await create(repo, { deferCopy: true });
+      symlinkSync(target, link, 'file');
+      repo.git(
+        repo.dir,
+        'config',
+        kind === 'include' ? 'include.path' : 'core.excludesFile',
+        slashed(link),
+      );
+      const probe = spawnSync('git', ['check-ignore', '.env'], {
+        cwd: made.created.path,
+        env: gitTestEnv,
+      });
+      if (probe.status === 128) {
+        await expect(made.checkDestination!()).rejects.toThrow();
+        expect(existsSync(join(made.created.path, '.env'))).toBe(false);
+        writeFileSync(target, '# new rules\n');
+        expect((await made.checkDestination!()).copy()).toEqual(['.env']);
+        return;
+      }
+      expect(probe.status).toBe(0);
+      const selection = await made.checkDestination!();
+      expect(selection.hasFiles).toBe(true);
+      writeFileSync(target, '# new rules\n');
+      expect(() => selection.copy()).toThrow(/ignore rules/);
+      expect(existsSync(join(made.created.path, '.env'))).toBe(false);
+      expect((await made.checkDestination!()).copy()).toEqual(['.env']);
+    },
+  );
+
+  it.each(['global', 'default', 'included', 'empty include', 'symlink'])(
+    'refuses a deferred copy when the %s ignore source changes',
+    async (source) => {
+      const repo = testRepo();
+      const config = join(repo.home, 'gitconfig');
+      const include = join(repo.home, 'other config');
+      const excludes = join(repo.home, 'git', 'ignore');
+      mkdirSync(dirname(excludes));
+      const target = join(repo.home, 'rules');
+      writeFileSync(source === 'symlink' ? target : excludes, '.env\n');
+      if (source === 'symlink') symlinkSync(target, excludes);
+      writeFileSync(join(repo.dir, '.env'), 'LOCAL=1\n');
+      writeFileSync(config, '[include]\n path = other config\n');
+      writeFileSync(
+        include,
+        source === 'default' || source === 'empty include'
+          ? ''
+          : `[core]\n excludesFile = ${slashed(excludes)}\n`,
+      );
+      vi.stubEnv('GIT_CONFIG_GLOBAL', config);
+      vi.stubEnv('XDG_CONFIG_HOME', repo.home);
+      try {
+        const made = await create(repo, { deferCopy: true });
+        const selection = await made.checkDestination!();
+        expect(selection.hasFiles).toBe(true);
+        if (source === 'included' || source === 'empty include') {
+          const other = join(repo.home, 'other-rules');
+          writeFileSync(other, '!.env\n');
+          writeFileSync(include, `[core]\n excludesFile = ${slashed(other)}\n`);
+        } else writeFileSync(excludes, '!.env\n');
+        expect(() => selection.copy()).toThrow(/ignore rules/);
+        expect(existsSync(join(made.created.path, '.env'))).toBe(false);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
+  it('refuses a deferred copy if Git cannot verify the configuration origins', async () => {
+    const repo = testRepo();
+    commit(repo, { '.gitignore': '.env\n' });
+    writeFileSync(join(repo.dir, '.env'), 'LOCAL=1\n');
+    const made = await create(repo, { deferCopy: true });
+    const git = gitCommands.git;
+    const spy = vi
+      .spyOn(gitCommands, 'git')
+      .mockImplementation(async (root, args) =>
+        args.includes('--show-origin') ? 'incomplete' : git(root, args),
+      );
+    try {
+      await expect(made.checkDestination!()).rejects.toThrow(/configuration origins/);
+      expect(existsSync(join(made.created.path, '.env'))).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('copies no secrets into a checkout replaced during the ignore check', async () => {
+    const repo = testRepo();
+    commit(repo, { '.gitignore': 'private/.env\n' });
+    mkdirSync(join(repo.dir, 'private'));
+    writeFileSync(join(repo.dir, 'private/.env'), 'A=1\n');
+    const ignoredIn = gitCommands.ignoredIn;
+    let replaced = '';
+    const spy = vi.spyOn(gitCommands, 'ignoredIn').mockImplementationOnce(async (path, paths) => {
+      const ignored = await ignoredIn(path, paths);
+      const branch = repo.git(path, 'branch', '--show-current');
+      repo.git(repo.dir, 'worktree', 'remove', path);
+      repo.git(repo.dir, 'worktree', 'add', '-q', path, branch);
+      replaced = path;
+      return ignored;
+    });
+    try {
+      await expect(
+        create(repo, { settings: settings({ copyFiles: ['private/.env'] }) }),
+      ).rejects.toEqual(failsWith('worktree_failed'));
+      expect(replaced).toBe(join(repo.home, 'widgets-3f9a2c1d'));
+      expect(existsSync(join(replaced, 'private'))).toBe(false);
+      expect(existsSync(join(replaced, '.git'))).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('throws when git cannot list the ignored files', async () => {
     const repo = testRepo();
     commit(repo, { '.gitignore': '.env\n' });
     writeFileSync(join(repo.dir, '.env'), 'A=1\n');
     const to = join(repo.home, 'to');
     mkdirSync(to);
-    chmodSync(join(repo.dir, '.git/index'), 0o000);
-    try {
-      await expect(copyIgnoredFiles(repo.dir, to, ['.env'])).rejects.toThrow();
-    } finally {
-      chmodSync(join(repo.dir, '.git/index'), 0o644);
-    }
+    writeFileSync(join(repo.dir, '.git/index'), 'invalid index');
+    await expect(prepareIgnoredFiles(repo.dir, to, ['.env'], () => true)).rejects.toThrow(/index/);
   });
 });

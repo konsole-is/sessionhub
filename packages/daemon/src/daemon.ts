@@ -323,6 +323,7 @@ export class Daemon {
       store: this.store,
       notifier: this.notifier,
       savedCopiesDir: this.paths.savedCopies,
+      hasIndependentSlot: (origin) => this.sessions.hasIndependentSlot(origin),
       agentProcessRunning: (id) => this.sessions.agentProcessRunning(id),
       isCodex: (agent) => this.sessions.isCodex(agent),
       agentShellPid: (id) => this.sessions.agentShellPid(id),

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { ChildProcess } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { createHash } from 'node:crypto';
@@ -52,6 +53,13 @@ export class GitTimeout extends Error {}
 /** How long a git call may run before it is killed: a FIFO in the configuration blocks it. */
 const GIT_TIMEOUT = 120_000;
 
+const gitSignal = new AsyncLocalStorage<AbortSignal>();
+
+/** Supplies the default abort signal for `runGit` calls within `work`. */
+export function withGitSignal<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T> {
+  return gitSignal.run(signal, work);
+}
+
 /**
  * Starts git. After `timeout` ms, git is killed with every helper that it started, such as
  * git-remote-https. A helper that outlives git is killed too, but not on Windows.
@@ -105,7 +113,8 @@ function runGit(
     keepRecord?: (record: string) => boolean;
   } = {},
 ): Promise<string> {
-  const { env = gitEnv(), maxBuffer = 64 * 1024 * 1024, timeout, input, signal } = options;
+  const { env = gitEnv(), maxBuffer = 64 * 1024 * 1024, timeout, input } = options;
+  const signal = options.signal ?? gitSignal.getStore();
   const keep = options.keepRecord;
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new Error(`git ${args.join(' ')} was stopped`));

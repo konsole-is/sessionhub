@@ -135,6 +135,7 @@ export interface ClaudeAdapterOptions {
   notifier: Notifier;
   savedCopiesDir: string;
   isCodex?: (agent: string) => boolean;
+  hasIndependentSlot?: (origin: string) => boolean;
   /** SessionService.agentProcessRunning. */
   agentProcessRunning: (sessionId: string) => boolean;
   /** SessionService.agentShellPid. */
@@ -159,6 +160,12 @@ const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh', 'fish', 'powershell'
 interface HookClaude {
   pid: number;
   index: number;
+  restart?: {
+    id: string;
+    at: number;
+    transcriptPath: string | null;
+    previousPid: number | undefined;
+  };
 }
 
 /**
@@ -236,6 +243,7 @@ export class ClaudeAdapter {
   private readonly store: Store;
   private readonly notifier: Notifier;
   private readonly savedCopiesDir: string;
+  private readonly hasIndependentSlot: ClaudeAdapterOptions['hasIndependentSlot'];
   private readonly agentProcessRunning: (sessionId: string) => boolean;
   private readonly agentShellPid: (sessionId: string) => number | null;
   private readonly inboxOf: InboxOf;
@@ -267,6 +275,7 @@ export class ClaudeAdapter {
     this.store = options.store;
     this.notifier = options.notifier;
     this.savedCopiesDir = options.savedCopiesDir;
+    this.hasIndependentSlot = options.hasIndependentSlot;
     this.agentProcessRunning = options.agentProcessRunning;
     this.agentShellPid = options.agentShellPid;
     this.inboxOf = options.inboxOf ?? (() => undefined);
@@ -386,13 +395,64 @@ export class ClaudeAdapter {
       event.event === 'UserPromptSubmit' && typeof payload.turn_id === 'string'
         ? payload.turn_id
         : undefined;
+    const recorded = this.agentClaudes.get(session.id);
+    const restart = session.state === 'ended' && session.independentOrigin && recorded?.restart;
+    if (
+      spooled &&
+      event.event === 'SessionStart' &&
+      session.state === 'ended' &&
+      session.independentOrigin
+    ) {
+      const own = hookClaude(event);
+      if (
+        event.at <= this.startedAt() ||
+        event.at < (session.endedAt ?? 0) ||
+        (restart && event.at < restart.at) ||
+        !own ||
+        !isAlive(own.pid) ||
+        !this.live(session) ||
+        !this.startedInAgentTerminal(session.id, event, own)
+      )
+        return null;
+    }
+    if (restart && event.event !== 'SessionStart') {
+      const own = hookClaude(event);
+      if (
+        event.event === 'PostToolUse' &&
+        event.at < restart.at &&
+        payload.session_id &&
+        payload.session_id === session.agentSessionId &&
+        own &&
+        own.pid === restart.previousPid &&
+        this.startedInAgentTerminal(session.id, event, own)
+      ) {
+        this.collectArtifacts(session, payload, 'artifacts-only');
+        this.notifier.changed('sessions', session.id);
+        overviewChanged(this.notifier, this.store, session.id);
+        return session;
+      }
+      if (
+        (spooled && (this.stale || event.at <= this.startedAt() || event.at < restart.at)) ||
+        payload.session_id !== restart.id ||
+        !own ||
+        own.pid !== recorded.pid ||
+        !this.startedInAgentTerminal(session.id, event, own)
+      )
+        return null;
+      if (event.event === 'SessionEnd') delete recorded.restart;
+      if (event.event !== 'UserPromptSubmit' || !this.live(session)) return null;
+    }
     if (codex) {
       if (this.stale || session.state === 'archived') return null;
       const active = this.recovering ? saved?.codexTurnId : this.codexTurns.get(session.id);
       if (active && payload.turn_id && payload.turn_id !== active && !turnBoundary) return null;
       if (!session.outside) {
         if (!this.agentProcessRunning(session.id) && !spooled) return null;
-        if (event.event !== 'SessionStart' && payload.session_id !== session.agentSessionId)
+        if (
+          !restart &&
+          event.event !== 'SessionStart' &&
+          payload.session_id !== session.agentSessionId
+        )
           return null;
       }
     }
@@ -404,9 +464,47 @@ export class ClaudeAdapter {
       if (this.agentShellPid(session.id) !== null) return null;
       if (codex && session.state === 'starting' && event.event !== 'SessionStart') return null;
     }
-    const accepted = session.outside || this.fromRecordedAgent(session, event, payload, spooled);
+    const attaching = restart && event.event === 'UserPromptSubmit';
+    const accepted =
+      session.outside || attaching || this.fromRecordedAgent(session, event, payload, spooled);
     if (!session.outside) this.noteHookClaude(session.id, event);
     if (!accepted) return null;
+    if (session.state === 'ended' && session.independentOrigin) {
+      if (!this.hasIndependentSlot?.(session.independentOrigin)) {
+        if (event.event === 'PostToolUse') {
+          this.collectArtifacts(session, payload, event.at);
+          this.notifier.changed('sessions', session.id);
+          overviewChanged(this.notifier, this.store, session.id);
+          return this.store.getSession(session.id);
+        }
+        const own = hookClaude(event);
+        if (
+          event.event === 'SessionStart' &&
+          payload.session_id &&
+          own &&
+          this.live(session) &&
+          this.startedInAgentTerminal(session.id, event, own)
+        ) {
+          this.agentClaudes.set(session.id, {
+            ...own,
+            restart: {
+              id: payload.session_id,
+              at: event.at,
+              previousPid: restart ? restart.previousPid : recorded?.pid,
+              transcriptPath: payload.transcript_path ?? null,
+            },
+          });
+          this.store.addActivity(
+            session.id,
+            'The independent session limit is full. Sessionhub is not tracking this agent. Once a slot opens, send a prompt in this terminal to reconnect.',
+            'attention',
+          );
+          overviewChanged(this.notifier, this.store, session.id);
+        }
+        return null;
+      }
+      if (recorded) delete recorded.restart;
+    }
     // A Stop can be newer than the prompt that invalidated a completion report.
     if (
       event.event === 'UserPromptSubmit' &&
@@ -488,6 +586,7 @@ export class ClaudeAdapter {
         this.pendingTools.set(session.id, new Map(saved.pending));
       if (!delayed) {
         if (payload.session_id) patch.agentSessionId = payload.session_id;
+        if (attaching && restart) patch.transcriptPath = restart.transcriptPath;
         if (payload.transcript_path) patch.transcriptPath = payload.transcript_path;
         if (event.configDir) patch.configDir = event.configDir;
       }
@@ -996,7 +1095,7 @@ export class ClaudeAdapter {
       !recorded &&
       !replay &&
       (fork || payload.source === 'resume');
-    if (!resuming && (!ended || spooled)) return false;
+    if (!resuming && (!ended || (spooled && !session.independentOrigin))) return false;
     if (!own || (recorded && isAlive(recorded.pid))) return false;
     if (!this.startedInAgentTerminal(session.id, event, own)) return false;
     record();
@@ -1131,14 +1230,19 @@ export class ClaudeAdapter {
    * Links new issues, pull requests and eligible Markdown files.
    * The agent can register Claude artifacts and existing issues or pull requests with add_artifact.
    */
-  private collectArtifacts(session: SessionRecord, payload: Payload, replayedAt?: number): void {
-    this.turns?.noteTool(session.id, payload.tool_name, payload.tool_input);
+  private collectArtifacts(
+    session: SessionRecord,
+    payload: Payload,
+    replayedAt?: number | 'artifacts-only',
+  ): void {
+    const artifactsOnly = replayedAt === 'artifacts-only';
+    if (!artifactsOnly) this.turns?.noteTool(session.id, payload.tool_name, payload.tool_input);
     const links = createdItems(payload.tool_name, payload.tool_input, payload.tool_response);
     let addedPullRequest = false;
     for (const link of links) {
       // The pull request of a review session is never the session's own work.
       if (link.kind === 'pr' && isReviewSession(this.store, session.id)) continue;
-      if (link.kind === 'pr') this.turns?.notePullRequest(session.id, link.url);
+      if (!artifactsOnly && link.kind === 'pr') this.turns?.notePullRequest(session.id, link.url);
       const { created } = this.store.addArtifact(session.id, {
         kind: link.kind,
         title: link.title,
@@ -1152,6 +1256,7 @@ export class ClaudeAdapter {
     }
     if (
       addedPullRequest &&
+      !artifactsOnly &&
       (replayedAt === undefined || !session.done || replayedAt > session.done.at)
     )
       endDoneForPullRequest(this.store, session.id, (id) => this.turns?.dropDone(id));

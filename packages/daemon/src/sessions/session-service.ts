@@ -1,8 +1,9 @@
 import { hookEnv } from '../worktrees/hooks.ts';
 import { randomUUID } from 'node:crypto';
-import { existsSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { existsSync, lstatSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import type {
   Config,
   CreatedWorktree,
@@ -26,13 +27,20 @@ import {
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
 import { codexLaunchPrompt } from '../agents/codex-events.ts';
 import { terminalHistoryOf } from '../agents/terminal-history.ts';
+import { preparerFor } from '../agents/worktree-preparers.ts';
 import type { AgentLaunch } from '../agents/inbox-of.ts';
 import { instructionsFor, isDirectClaude } from '../agents/launch-instructions.ts';
 import { PROJECT_LAUNCH_RULE } from '../agents/project-skill.ts';
 import { checkedModel, modelArgs } from '../agents/model-args.ts';
 import { removeAllCiLogs } from '../review/ci-logs.ts';
 import { expandHome, fillTemplate, literalFolder } from '../config.ts';
-import { gitEntryAbove, isSeparateMainCheckout, repository, unpinCommits } from '../git/git.ts';
+import {
+  gitEntryAbove,
+  isSeparateMainCheckout,
+  repository,
+  unpinCommits,
+  withGitSignal,
+} from '../git/git.ts';
 import { reviewRefs } from '../review-sessions/pinned-diff.ts';
 import {
   changesChanged,
@@ -49,7 +57,7 @@ import {
 } from '../pty/background-commands.ts';
 import type { ProjectService } from '../projects/project-service.ts';
 import { findGitBash } from '../pty/git-bash.ts';
-import { excludePrompt, shellStateFiles } from '../pty/shell-state.ts';
+import { excludePrompt, readShellState, shellStateFiles } from '../pty/shell-state.ts';
 import type { SpawnOptions, TerminalHost } from '../pty/terminal-host.ts';
 import type { SessionRecord, Store, TerminalRecord } from '../store/store.ts';
 import { childEnv, spawnDetached } from './child-process.ts';
@@ -67,13 +75,21 @@ import {
 import { codexLaunchArgs } from '../agents/codex-launch.ts';
 import { labelled, messageRule, type MessageLabel } from '../agents/message-label.ts';
 import {
+  captureFolder,
+  captureLinkedCheckout,
   createSessionWorktree,
-  rollBackSessionWorktree,
-  sessionMarker,
-  writeSessionMarker,
+  recoverRegistration,
+  registrationLockFolder,
+  type SessionWorktree,
+  type WorktreeRegistration,
+  sessionMarkerFile,
+  siblingCheckoutIdentity,
+  trustIdentity,
+  worktreeTrust,
 } from '../worktrees/session-worktree.ts';
 import { isHeldOpen, processFolders, sessionUsesFolder } from '../worktrees/folders-in-use.ts';
 import { removeUnusedWorktree } from '../worktrees/remove-unused.ts';
+import type { IgnoredFileSelection } from '../worktrees/copy-ignored-files.ts';
 import { isWithin, realPath, realPathOrSame } from '../fs/folders.ts';
 
 export interface SessionServiceOptions {
@@ -121,17 +137,32 @@ export interface SessionServiceOptions {
   unpinReview?: (sessionId: string) => Promise<void>;
 }
 
-/**
- * How long a stop of the daemon waits for the starts that place their session. A start
- * fetches for at most 10 seconds before it creates the worktree.
- */
-const SETTLE_STARTS_MS = 15_000;
+/** Leave time for terminal teardown before the CLI's ten-second stop timeout. */
+const SETTLE_STARTS_MS = 4000;
 
 /** How long one list of processes answers restart checks. Reading /proc costs milliseconds. */
 const PROCESSES_FRESH_MS = 2000;
 
+const pendingLaunchKey = (id: string) => `pendingSiblingLaunch:${id}`;
+const siblingCheckoutKey = (id: string) => `pendingSiblingCheckout:${id}`;
+const pendingTrustKey = (id: string) => `pendingWorktreeTrust:${id}`;
+const untrustedWorktreeKey = (path: string) => `untrustedWorktree:${path}`;
+
 /** The largest start prompt, in bytes. Linux refuses a larger variable at exec. */
 export const PROMPT_LIMIT_BYTES = 100 * 1024;
+
+function copyFailure(error: unknown): never {
+  const message = error instanceof Error ? error.message : String(error);
+  throw new RpcError(`Could not copy ignored files: ${message}`, 'worktree_failed');
+}
+
+function noteCopies(notes: string[], copied: string[], notIgnored: string[]): void {
+  if (copied.length) notes.push(`Copied from the main checkout: ${copied.join(', ')}`);
+  if (notIgnored.length)
+    notes.push(
+      `Did not copy, because the session worktree does not ignore them: ${notIgnored.join(', ')}`,
+    );
+}
 
 /** Throws when text holds a control character, a line feed or a tab included. */
 function rejectControlCharacters(text: string, what: string): void {
@@ -165,7 +196,7 @@ const TERMINAL_EXIT_MS = 2000;
 /** Windows gives a program 5 seconds to end after its terminal closed. */
 const PROGRAM_EXIT_MS = 5000;
 
-/** The most levels of sessions that agents can start below a session that the owner started. */
+/** The most levels of sessions that agents can start below a top-level session. */
 export const MAX_NESTING = 3;
 /** The most child sessions of one session that run at the same time. */
 export const MAX_LIVE_CHILDREN = 10;
@@ -179,6 +210,7 @@ function programName(path: string): string {
 export function publicSession(record: SessionRecord): Session {
   const {
     ancestors: _ancestors,
+    independentOrigin: _independentOrigin,
     titleBy: _titleBy,
     createdWorktree: _createdWorktree,
     ...session
@@ -188,6 +220,9 @@ export function publicSession(record: SessionRecord): Session {
 
 /** Options of a session start that only the daemon gives, not a client. */
 export interface InternalCreateOptions {
+  /** Caller of spawn_sibling_session. With no parent the start counts against its original tree. */
+  siblingOf?: string;
+  copyWarnings?: string[];
   /** The commit at which the new session worktree starts, in place of the default branch. */
   worktreeAt?: string;
   /**
@@ -213,6 +248,53 @@ export interface SendOptions {
   /** Tells, just before each try to send the message, if it still has to go out. */
   ready?: () => boolean;
   canSubmit?: () => boolean;
+}
+
+interface StartingSibling {
+  createdWorktree: CreatedWorktree | null;
+  worktrees: { path: string; marked: string | null }[];
+  unchanged: () => boolean;
+  claim: (() => false | (() => void)) | undefined;
+}
+
+function claimAtLaunch(
+  path: string,
+  marker: NonNullable<Awaited<ReturnType<typeof sessionMarkerFile>>>,
+  marked: string | null,
+  id: string,
+): StartingSibling['claim'] {
+  return () => {
+    const checkout = captureLinkedCheckout(path);
+    if (!marker.replace(marked, id)) return false;
+    return () => {
+      if (checkout.unchanged()) marker.replace(id, marked);
+    };
+  };
+}
+
+function gitLayout(folder: string) {
+  const entries = [];
+  try {
+    for (let root = folder; ; root = dirname(root)) {
+      const entry = lstatSync(join(root, '.git'), { bigint: true, throwIfNoEntry: false });
+      if (entry) {
+        const { dev, ino, birthtimeNs } = entry;
+        const fileChangedAt = entry.isDirectory() ? null : entry.ctimeNs.toString();
+        entries.push({ root, identity: [dev, ino, birthtimeNs].join(':'), fileChangedAt });
+      }
+      if (dirname(root) === root) return entries;
+    }
+  } catch {
+    return null;
+  }
+}
+
+function siblingIdentity(cwd: string, worktrees: string[]) {
+  const layout = gitLayout(cwd);
+  if (!layout) return null;
+  const roots = layout.filter((entry) => entry.fileChangedAt !== null).map((entry) => entry.root);
+  const checkout = siblingCheckoutIdentity(cwd, roots);
+  return checkout && { ...checkout, layout, worktrees };
 }
 
 /** How long sendToAgent waits after the text before it presses Enter, and after the Enter. */
@@ -265,14 +347,18 @@ export class SessionService {
   private loggedUnreadableProcesses = false;
   private readonly queues = new Map<string, Promise<unknown>>();
   private readonly archiving = new Set<string>();
-  /** The number of children of each session that are starting and not yet stored. */
-  private readonly startingChildren = new Map<string, number>();
+  /** Reservations for launches that await placement. Children and independent starts have separate limits. */
+  private readonly pendingStarts = new Map<string, number>();
+  private readonly reopening = new Map<string, string>();
   /** The starts that have not launched their agent, failed or given up yet. */
   private readonly placings = new Set<Promise<unknown>>();
-  /** The starts whose session is stored and whose agent is not launched yet, by session. */
+  /** Reopening a session waits for its first launch, including worktree placement. */
   private readonly starts = new Map<string, Promise<void>>();
+  private readonly startingSiblings = new Map<string, StartingSibling>();
   /** The last admission to each linked worktree, by its real path. */
   private readonly admissions = new Map<string, Promise<unknown>>();
+  private readonly creatingWorktrees = new Map<string, string>();
+  private readonly registrations = new Map<string, WorktreeRegistration>();
   /**
    * The session worktrees that an archive checks and removes now, by real path, each with
    * the end of that work. A new session in one of them waits for that end.
@@ -280,7 +366,7 @@ export class SessionService {
   private readonly cleaning = new Map<string, Promise<void>>();
   /** The folders that withFolderInUse holds now, by real path, with the number of holders. */
   private readonly reserved = new Map<string, number>();
-  private readonly processFolders: () => Promise<string[]>;
+  private readonly processFolders: typeof processFolders;
   private readonly claimWorktrees: (session: SessionRecord) => Promise<void>;
   private readonly unpinReviewOf: ((sessionId: string) => Promise<void>) | null;
   /** True once the daemon stops. The agents that it kills then do not end their sessions. */
@@ -289,6 +375,11 @@ export class SessionService {
   private projects: ProjectService | null = null;
   /** Aborts at beginStop, to stop the creation of session worktrees. */
   private readonly stopSignal = new AbortController();
+  private readonly startDeadline = new AbortController();
+
+  private get startsClosed(): boolean {
+    return this.startDeadline.signal.aborted;
+  }
 
   constructor(options: SessionServiceOptions) {
     this.recordPermissionAnswer =
@@ -370,10 +461,20 @@ export class SessionService {
    * Starts a session. `titleBy` says who chose `params.title`: the owner, unless an agent
    * started the session. Without a title, the session has the name of its folder.
    */
-  async create(
+  create(
     params: CreateSessionParams,
     titleBy: 'owner' | 'agent' = 'owner',
     internal: InternalCreateOptions = {},
+  ): Promise<Session> {
+    return withGitSignal(this.startDeadline.signal, () =>
+      this.createNow(params, titleBy, internal),
+    );
+  }
+
+  private async createNow(
+    params: CreateSessionParams,
+    titleBy: 'owner' | 'agent',
+    internal: InternalCreateOptions,
   ): Promise<Session> {
     rejectControlCharacters(params.cwd, 'folder');
     const title = params.title?.trim();
@@ -397,12 +498,26 @@ export class SessionService {
         /(^|\s)--\s+(["']?)\{prompt\}\2/.test(agentConfig.prompt ?? ''),
       );
     if (this.stopping) throw new RpcError('sessionhub is stopping', 'unavailable');
-    for (let wait = this.cleanupOf(params); wait; wait = this.cleanupOf(params)) await wait;
     const parentId = params.parentId ?? null;
+    const { siblingOf } = internal;
+    const callerId = siblingOf ?? parentId;
+    for (
+      let wait = this.cleanupOf(params.cwd, callerId);
+      wait;
+      wait = this.cleanupOf(params.cwd, callerId)
+    ) {
+      await wait;
+      this.startDeadline.signal.throwIfAborted();
+    }
+    const invalidSibling = siblingOf && this.siblingRefusal(siblingOf, params);
+    if (invalidSibling) throw invalidSibling;
     if (parentId) this.checkParent(parentId);
+    const origin = siblingOf && !parentId ? this.independentOrigin(siblingOf) : null;
+    const key = origin ? this.checkIndependentStart(origin) : parentId;
     if (params.projectId !== undefined && !this.store.project(params.projectId))
       throw new RpcError(`no project ${params.projectId}`, 'not_found');
-    const folder = this.absoluteFolder(params.cwd, parentId);
+    const folder = this.absoluteFolder(params.cwd, callerId);
+    this.rejectReservedWorktree(folder);
     if (internal.untrustedCode || this.inUntrustedCode(folder))
       this.requireIsolatedLaunch(
         agent,
@@ -421,75 +536,211 @@ export class SessionService {
       }
     }
     const id = randomUUID();
-    // Holds a place among the parent's children while the start awaits, so that
-    // starts at the same time cannot pass the limit together.
-    if (parentId) this.startingChildren.set(parentId, this.startingCount(parentId) + 1);
-    let placeHeld = parentId !== null;
-    const releasePlace = () => {
-      if (!placeHeld || !parentId) return;
-      placeHeld = false;
-      const count = this.startingCount(parentId) - 1;
-      if (count > 0) this.startingChildren.set(parentId, count);
-      else this.startingChildren.delete(parentId);
-    };
-    let firstSnapshot: Promise<void> | undefined;
+    const releasePlace = this.reserveStart(key);
+    let insertStarted = false;
     const placing = (async () => {
+      const originalFolder = siblingOf ? captureFolder(folder) : undefined;
+      const originalLayout = siblingOf ? gitLayout(folder) : null;
       const repo = await this.repositoryOf(folder);
       const linked = repo?.worktree ? realPath(repo.worktree) : null;
-      // From the check of the linked worktree's holders until the insert, one start at a time.
+      // A sibling reserves the checkout at insertion and transfers the marker at launch.
       return this.inAdmission(linked, async () => {
+        this.startDeadline.signal.throwIfAborted();
+        if (parentId) this.requireUnarchivedParent(parentId);
+        // A queued start's Git lookup can hold the folder open during the sibling's Windows launch.
+        this.rejectReservedWorktree(folder);
         const placed = await this.placeSession(id, folder, repo, agent, params, internal);
-        // From the last wait to the insert, nothing awaits, so a cleanup that starts later
-        // sees the new session.
-        await this.waitForCleanup(realPathOrSame(placed.cwd));
-        const refusal = this.stopping
-          ? new RpcError('sessionhub is stopping', 'unavailable')
-          : parentId && (this.archiving.has(parentId) || this.get(parentId).state === 'archived')
-            ? new RpcError('the parent session is archived', 'invalid')
-            : params.projectId !== undefined && !this.store.project(params.projectId)
-              ? new RpcError(`no project ${params.projectId}`, 'not_found')
-              : !existsSync(placed.cwd)
-                ? new RpcError(`${placed.cwd} is not a folder`, 'invalid')
-                : null;
-        if (refusal) {
-          if (placed.createdWorktree)
-            await rollBackSessionWorktree(realPath(repo!.main), placed.createdWorktree);
-          throw refusal;
+        let claim: StartingSibling['claim'];
+        let identity: ReturnType<typeof siblingIdentity> = null;
+        const checks = placed.checkout ? [placed.checkout.unchanged] : [];
+        if (originalFolder && !placed.createdWorktree) checks.push(originalFolder);
+        const unchanged = () => checks.every((check) => check());
+        const worktrees = linked ? [linked] : [];
+        const admitted: StartingSibling['worktrees'] = [];
+        try {
+          if (siblingOf || placed.createdWorktree) {
+            const layout = placed.createdWorktree ? gitLayout(placed.cwd) : originalLayout;
+            const root =
+              placed.createdWorktree?.path ?? linked ?? (repo && realPathOrSame(repo.main));
+            if (!layout || (layout[0]?.root ?? null) !== root)
+              throw new RpcError('The worktree changed during setup', 'worktree_in_use');
+            checks.push(() => isDeepStrictEqual(gitLayout(placed.cwd), layout));
+            if (placed.createdWorktree && placed.cwd !== placed.createdWorktree.path)
+              checks.push(captureFolder(placed.cwd));
+            if (placed.createdWorktree) worktrees.push(placed.createdWorktree.path);
+            if (siblingOf) worktrees.push(...(await this.enclosingWorktrees(layout.slice(1))));
+            for (const path of worktrees) {
+              if (path !== placed.createdWorktree?.path)
+                checks.push(captureLinkedCheckout(path).unchanged);
+            }
+          }
+          const cwd = realPathOrSame(placed.cwd);
+          let markers: Awaited<ReturnType<typeof sessionMarkerFile>>[];
+          let processes: string[];
+          let selection: IgnoredFileSelection | undefined;
+          do {
+            await this.waitForCleanup(cwd);
+            processes = siblingOf && worktrees.length ? await this.processFolders() : [];
+            markers = await Promise.all(worktrees.map(sessionMarkerFile));
+            if (placed.checkDestination) {
+              selection = await placed.checkDestination().catch(copyFailure);
+              if (selection.hasFiles) processes = processes.concat(await this.processFolders());
+            }
+          } while (this.cleanupHolding(cwd));
+          // A cleanup can leave the folder in use. Check holders and insert without yielding.
+          const refusal = this.stopping
+            ? new RpcError('sessionhub is stopping', 'unavailable')
+            : parentId && (this.archiving.has(parentId) || this.get(parentId).state === 'archived')
+              ? new RpcError('the parent session is archived', 'invalid')
+              : params.projectId !== undefined && !this.store.project(params.projectId)
+                ? new RpcError(`no project ${params.projectId}`, 'not_found')
+                : !existsSync(placed.cwd)
+                  ? new RpcError(`${placed.cwd} is not a folder`, 'invalid')
+                  : null;
+          const error = refusal ?? (siblingOf && this.siblingRefusal(siblingOf, params));
+          if (error) throw error;
+          this.rejectReservedWorktree(realPathOrSame(placed.cwd), id);
+          if (siblingOf) identity = siblingIdentity(placed.cwd, worktrees);
+          if (!unchanged())
+            throw new RpcError('The worktree changed during setup', 'worktree_in_use');
+          for (const [index, path] of worktrees.entries()) {
+            const marker = markers[index];
+            if (siblingOf && marker === undefined)
+              throw new RpcError(`Git cannot read the worktree at ${path}`, 'worktree_failed');
+            const marked = marker?.read() ?? null;
+            if (path === placed.createdWorktree?.path && marked !== id)
+              throw new RpcError(`The owner of ${path} changed during setup`, 'worktree_in_use');
+            const holders = this.liveHolders(path, marked);
+            if ((siblingOf || params.warnIfWorktreeInUse) && holders.length > 0)
+              throw new RpcError(
+                `${holders.map((holder) => `"${holder.title}"`).join(', ')} already works in ${path}`,
+                'worktree_in_use',
+              );
+            if (marker && (siblingOf || path === placed.createdWorktree?.path))
+              checks.push(() => marker.read() === marked);
+            if (siblingOf) {
+              this.checkSiblingWorktree(path, marked, processes, parentId ? null : siblingOf);
+              admitted.push({ path, marked });
+            }
+            if (path === linked && holders.length === 0 && marker)
+              claim = claimAtLaunch(path, marker, marked, id);
+          }
+          if (selection) {
+            try {
+              noteCopies(placed.notes, selection.copy(), selection.notIgnored);
+              placed.notes.push(...selection.skipped);
+              internal.copyWarnings?.push(...selection.skipped);
+            } catch (error) {
+              copyFailure(error);
+            }
+          }
+        } catch (error) {
+          if (placed.checkout && error instanceof Error)
+            error.message += ` Kept the worktree at ${placed.checkout.path} for manual cleanup.`;
+          throw error;
         }
-        const inserted = this.insertNewSession(
-          id,
-          folder,
-          title,
-          titleBy,
-          agent,
-          usesCodex,
-          model,
-          parentId,
-          placed,
-        );
+        insertStarted = true;
+        const inserted = this.store.transaction(() => {
+          if (this.registrations.has(id)) this.saveRegistrations(id);
+          if (siblingOf) {
+            this.store.setValue(pendingLaunchKey(id), '1');
+            this.store.setValue(siblingCheckoutKey(id), identity && JSON.stringify(identity));
+          } else if (placed.createdWorktree)
+            this.store.setValue(pendingTrustKey(id), trustIdentity(placed.createdWorktree, id));
+          return this.insertNewSession(
+            id,
+            folder,
+            title,
+            titleBy,
+            agent,
+            usesCodex,
+            model,
+            parentId,
+            origin,
+            placed,
+          );
+        });
+        this.registrations.delete(id);
+        if (siblingOf)
+          this.startingSiblings.set(id, {
+            createdWorktree: placed.createdWorktree,
+            worktrees: admitted,
+            unchanged,
+            claim,
+          });
         if (params.projectId !== undefined) this.projects?.addSession(params.projectId, id);
-        if (placed.createdWorktree) firstSnapshot = this.seeMainCheckout?.(inserted);
         releasePlace();
-        return inserted;
+        const firstSnapshot = placed.createdWorktree ? this.seeMainCheckout?.(inserted) : undefined;
+        if (!siblingOf) claim?.();
+        return { record: inserted, firstSnapshot, trust: placed.trust, unchanged };
       });
-    })();
-    const launch = async (record: SessionRecord): Promise<Session> => {
+    })().finally(async () => {
+      try {
+        const registration = this.registrations.get(id);
+        if (!insertStarted && registration && !this.startsClosed) {
+          if (this.stopping) await this.reconcileRegistration(registration);
+          else this.forgetRegistration(id);
+        }
+      } finally {
+        this.creatingWorktrees.delete(id);
+      }
+    });
+    const launch = async ({
+      record,
+      firstSnapshot,
+      trust,
+      unchanged,
+    }: Awaited<typeof placing>): Promise<Session> => {
       await firstSnapshot;
+      this.startDeadline.signal.throwIfAborted();
       const { beforeLaunch } = internal;
       if (beforeLaunch) {
         try {
           await this.inTurn(record.id, async () => {
+            this.startDeadline.signal.throwIfAborted();
             if (this.archiving.has(record.id) || this.get(record.id).state === 'archived') return;
             await beforeLaunch(this.get(record.id));
           });
         } catch (error) {
-          await this.archive(record.id, 'archive');
+          if (!this.startsClosed) await this.archive(record.id, 'archive');
           throw error;
         }
       }
+      this.startDeadline.signal.throwIfAborted();
       const now = this.get(record.id);
-      // The parent can be archived, or the daemon stopped, while the start waited.
-      if (!this.mayLaunch(record.id)) return publicSession(now);
+      const sibling = this.startingSiblings.get(record.id);
+      const projectId = params.projectId ?? null;
+      // Archiving a parent with "keep" leaves even an unlaunched sibling in starting.
+      const mayStart = () => {
+        if (!this.mayLaunch(record.id)) return false;
+        if (!sibling) return unchanged();
+        if (
+          parentId &&
+          (!this.mayLaunch(parentId) || this.store.projectOfSession(parentId) !== projectId)
+        )
+          return false;
+        return (
+          sibling.unchanged() &&
+          this.store.projectOfSession(record.id) === projectId &&
+          this.noOtherHolders(sibling, record.id)
+        );
+      };
+      const cancelled = async () => {
+        if (siblingOf && this.mayLaunch(record.id)) await this.archive(record.id, 'archive');
+        if (siblingOf) throw new RpcError('The sibling launch was cancelled.', 'invalid');
+        if (record.createdWorktree && this.mayLaunch(record.id) && !unchanged()) {
+          this.endPendingLaunch(record.id);
+          await this.archive(record.id, 'archive');
+          throw new RpcError(
+            'The launch was cancelled because the worktree changed.',
+            'worktree_in_use',
+          );
+        }
+        return publicSession(this.get(record.id));
+      };
+      if (!mayStart()) return cancelled();
+      if (firstSnapshot && sibling && (!(await this.noOtherProcesses(sibling)) || !mayStart()))
+        return cancelled();
       // The shell expands the variable, so no character of the prompt reaches the
       // shell's line editor or its history.
       const promptArgs = (agentConfig.prompt ?? '{prompt}').replaceAll(
@@ -502,28 +753,40 @@ export class SessionService {
         model !== null && template !== undefined ? modelArgs(template) : '',
         prompt ? ` ${promptArgs}` : '',
       );
-      await this.startAgentTerminal(now, command, {
-        ...(prompt ? this.promptEnv(prompt) : {}),
-        ...(model !== null ? { SESSIONHUB_MODEL: model } : {}),
-      });
+      const launched = await this.startAgentTerminal(
+        now,
+        command,
+        {
+          ...(prompt ? this.promptEnv(prompt) : {}),
+          ...(model !== null ? { SESSIONHUB_MODEL: model } : {}),
+        },
+        mayStart,
+        trust,
+      );
       this.notifier.changed('sessions');
+      if (!launched) return cancelled();
       return publicSession(this.get(record.id));
     };
     // The start stays tracked until its agent launched, so that a stop waits for it.
     const starting = (async () => {
-      let record: SessionRecord;
+      let started!: () => void;
+      this.starts.set(id, new Promise<void>((resolve) => (started = resolve)));
       try {
-        record = await placing;
+        return await launch(await placing);
       } finally {
         releasePlace();
-      }
-      let started!: () => void;
-      this.starts.set(record.id, new Promise<void>((resolve) => (started = resolve)));
-      try {
-        return await launch(record);
-      } finally {
-        this.starts.delete(record.id);
-        started();
+        try {
+          const sibling = this.startingSiblings.get(id);
+          this.startingSiblings.delete(id);
+          if (sibling && !this.stopping) {
+            this.endPendingLaunch(id);
+            if (!this.archiving.has(id) && this.get(id).state !== 'archived')
+              await this.removeCreatedWorktree(id, [id], sibling);
+          }
+        } finally {
+          this.starts.delete(id);
+          started();
+        }
       }
     })();
     this.placings.add(starting);
@@ -544,6 +807,7 @@ export class SessionService {
     usesCodex: boolean,
     model: string | null,
     parentId: string | null,
+    origin: string | null,
     placed: { cwd: string; createdWorktree: CreatedWorktree | null; notes: string[] },
   ): SessionRecord {
     const { cwd, createdWorktree, notes } = placed;
@@ -558,6 +822,7 @@ export class SessionService {
       state: 'starting',
       outside: false,
       parentId,
+      ...(origin ? { independentOrigin: origin } : {}),
       agentSessionId: null,
       configDir: this.codexHome(agent),
       transcriptPath: null,
@@ -583,9 +848,57 @@ export class SessionService {
     return record;
   }
 
-  /** The children of the session `parentId` that are starting and not yet stored. */
-  private startingCount(parentId: string): number {
-    return this.startingChildren.get(parentId) ?? 0;
+  private startingCount(key: string): number {
+    return this.pendingStarts.get(key) ?? 0;
+  }
+
+  private reserveStart(key: string | null): () => void {
+    if (key) this.pendingStarts.set(key, this.startingCount(key) + 1);
+    let placeHeld = key !== null;
+    return () => {
+      if (!placeHeld || !key) return;
+      placeHeld = false;
+      const count = this.startingCount(key) - 1;
+      if (count > 0) this.pendingStarts.set(key, count);
+      else this.pendingStarts.delete(key);
+    };
+  }
+
+  hasIndependentSlot(origin: string): boolean {
+    let used = this.store.liveIndependentCount(origin) + this.startingCount(`root:${origin}`);
+    for (const [id, tree] of this.reopening) {
+      if (tree === origin && this.get(id).state === 'ended') used++;
+    }
+    return used < MAX_LIVE_CHILDREN;
+  }
+
+  private checkIndependentStart(origin: string): string {
+    if (!this.hasIndependentSlot(origin))
+      throw new RpcError(
+        `The original session tree can run at most ${MAX_LIVE_CHILDREN} independent sessions at a time. Wait for one to end.`,
+        'invalid',
+      );
+    return `root:${origin}`;
+  }
+
+  private independentOrigin(callerId: string): string {
+    const root = this.get(this.store.ancestorsOf(callerId).at(-1) ?? callerId);
+    return root.independentOrigin ?? root.id;
+  }
+
+  // A session can stop or change projects while Git prepares the new worktree.
+  private siblingRefusal(callerId: string, params: CreateSessionParams): RpcError | null {
+    if (!this.mayLaunch(callerId))
+      return new RpcError('The calling session has stopped.', 'invalid');
+    if (!params.parentId) return null;
+    if (!this.mayLaunch(params.parentId))
+      return new RpcError('No live parent. Use root only for independent work.', 'invalid');
+    if (this.get(params.parentId).projectId !== (params.projectId ?? null))
+      return new RpcError(
+        'The parent changed projects. Check read_status and try again.',
+        'invalid',
+      );
+    return null;
   }
 
   /**
@@ -638,10 +951,19 @@ export class SessionService {
     return this.inTurn(sessionId, () => this.stopNow(sessionId));
   }
 
-  private async stopNow(sessionId: string): Promise<void> {
+  private endPendingLaunch(id: string): void {
+    this.store.transaction(() => {
+      this.markStopped(id);
+      // A later archive cannot prove that the path still holds the interrupted checkout.
+      if (!this.get(id).createdWorktree?.untrustedCode)
+        this.store.updateSession(id, { createdWorktree: null });
+      this.store.setValue(pendingTrustKey(id), null);
+      this.store.setValue(pendingLaunchKey(id), 'cancelled');
+    });
+  }
+
+  private markStopped(sessionId: string): void {
     const session = this.get(sessionId);
-    const terminals = this.store.terminalsOf(sessionId);
-    for (const terminal of terminals) this.host.kill(terminal.id);
     if (session.state !== 'ended' && session.state !== 'archived') {
       this.store.updateSession(sessionId, {
         state: 'ended',
@@ -652,9 +974,15 @@ export class SessionService {
       this.projects?.discussionEnded(sessionId, true);
       this.store.addActivity(sessionId, 'Stopped', 'done');
     }
+  }
+
+  private async stopNow(sessionId: string): Promise<void> {
+    const terminals = this.store.terminalsOf(sessionId);
+    for (const terminal of terminals) this.host.kill(terminal.id);
+    this.markStopped(sessionId);
     // A stop moves a done session from the Done group to Ended, and keeps its report.
-    const { done } = this.get(sessionId);
-    if (done && done.clearedAt === null && session.state !== 'archived')
+    const { done, state } = this.get(sessionId);
+    if (done && done.clearedAt === null && state !== 'archived')
       this.store.updateSession(sessionId, { done: { ...done, clearedAt: Date.now() } });
     this.notifier.changed('sessions');
     await Promise.all(
@@ -668,6 +996,7 @@ export class SessionService {
    * that still runs is not changed, and its activity names the parent that was archived.
    */
   async archive(sessionId: string, running: 'keep' | 'archive'): Promise<void> {
+    const starting = new Map(this.startingSiblings);
     const ids = [sessionId, ...this.store.descendantsOf(sessionId).map((session) => session.id)];
     // With 'keep', a stop or a reopen that was sent before the archive can still change
     // whether a session below is ended. So each of them gets the mark only in its turn, when
@@ -681,11 +1010,13 @@ export class SessionService {
       await Promise.all(
         ids.map((id) =>
           this.inTurn(id, async () => {
+            if (this.startsClosed) return;
             const before = this.get(id).state;
             if (running === 'keep' && id !== sessionId && before !== 'ended') return;
             if (!this.archiving.has(id)) marked.push(id);
             this.archiving.add(id);
             await this.stopNow(id);
+            if (this.startsClosed) return;
             this.store.updateSession(id, { state: 'archived', needsReopen: false });
             if (this.projects) projectAnswers.push(this.projects.sessionArchived(id));
             this.forgetMainCheckout?.(id);
@@ -698,13 +1029,26 @@ export class SessionService {
     } finally {
       for (const id of marked) this.archiving.delete(id);
     }
-    if (running === 'keep') this.tellKeptSessions(parents);
-    this.notifier.changed('sessions');
+    if (!this.startsClosed) {
+      if (running === 'keep') this.tellKeptSessions(parents);
+      this.notifier.changed('sessions');
+    }
     await Promise.all(projectAnswers);
-    for (const id of archived) this.removeCiLogs(id);
-    for (const id of archived) await this.unpinReview(id);
+    await this.cleanArchivedSessions(archived, starting);
+  }
+
+  private async cleanArchivedSessions(
+    archived: string[],
+    starting: Map<string, StartingSibling>,
+  ): Promise<void> {
+    if (this.startsClosed) return;
+    for (const id of archived) if (!this.store.value(pendingLaunchKey(id))) this.removeCiLogs(id);
+    for (const id of archived) {
+      if (this.startsClosed) return;
+      await this.unpinReview(id);
+    }
     // After every session of the archive stopped, none of them works in a worktree any more.
-    for (const id of archived) await this.removeCreatedWorktree(id, archived);
+    for (const id of archived) await this.removeCreatedWorktree(id, archived, starting.get(id));
   }
 
   /** Writes, in the activity of each live session that a session of `parents` started, that its parent was archived. */
@@ -753,10 +1097,10 @@ export class SessionService {
   }
 
   /** The end of the cleanup of the worktree that holds the folder of a new session, or null. */
-  private cleanupOf(params: CreateSessionParams): Promise<void> | null {
+  private cleanupOf(path: string, callerId: string | null): Promise<void> | null {
     if (this.cleaning.size === 0) return null;
     try {
-      return this.cleanupHolding(this.absoluteFolder(params.cwd, params.parentId));
+      return this.cleanupHolding(this.absoluteFolder(path, callerId));
     } catch {
       return null;
     }
@@ -782,7 +1126,7 @@ export class SessionService {
   /**
    * Runs `work` with the real path of the folder at `path`, once no worktree cleanup holds
    * the folder. A cleanup that starts while `work` runs keeps the worktree of the folder.
-   * Throws when the folder is not there after the wait.
+   * Throws if the folder is missing or a launch still reserves its worktree.
    */
   async withFolderInUse<T>(path: string, work: (real: string) => T | Promise<T>): Promise<T> {
     const held = realPathOrSame(path);
@@ -793,6 +1137,7 @@ export class SessionService {
     if (!existsSync(path) || !statSync(path).isDirectory())
       throw new RpcError(`${path} is not a folder`, 'invalid');
     const real = realPath(path);
+    this.rejectReservedWorktree(real);
     this.reserved.set(real, (this.reserved.get(real) ?? 0) + 1);
     try {
       return await work(real);
@@ -819,19 +1164,35 @@ export class SessionService {
    * left it unused and no session outside `archived` that is not archived, and no process,
    * works in it. Logs the result in the session's activity.
    */
-  private async removeCreatedWorktree(sessionId: string, archived: string[]): Promise<void> {
-    const created = this.get(sessionId).createdWorktree;
+  private async removeCreatedWorktree(
+    sessionId: string,
+    archived: string[],
+    sibling?: StartingSibling,
+  ): Promise<void> {
+    if (
+      this.startsClosed ||
+      sibling?.createdWorktree?.untrustedCode ||
+      (!sibling && this.store.value(pendingLaunchKey(sessionId)))
+    )
+      return;
+    const created = sibling ? sibling.createdWorktree : this.get(sessionId).createdWorktree;
     if (!created) return;
+    const unchanged = sibling?.unchanged;
+    if (unchanged && !unchanged()) {
+      this.store.updateSession(sessionId, { createdWorktree: null });
+      worktreesChanged(this.notifier, this.store, sessionId);
+      return;
+    }
     const folder = realPathOrSame(created.path);
     const earlier = this.cleaning.get(folder);
     if (earlier) {
       await earlier;
-      return this.removeCreatedWorktree(sessionId, archived);
+      return this.removeCreatedWorktree(sessionId, archived, sibling);
     }
     let finish!: () => void;
     this.cleaning.set(folder, new Promise((resolve) => (finish = resolve)));
     try {
-      await this.cleanWorktree(sessionId, created, folder, archived);
+      await this.cleanWorktree(sessionId, created, folder, archived, !!sibling);
     } finally {
       this.cleaning.delete(folder);
       finish();
@@ -856,14 +1217,20 @@ export class SessionService {
     created: CreatedWorktree,
     folder: string,
     archived: string[],
+    cancelled: boolean,
   ): Promise<void> {
-    const reserved = () => [...this.reserved.keys()].some((dir) => isWithin(folder, dir));
+    const reserved = () =>
+      [...this.reserved.keys(), ...this.creatingWorktrees.values()].some((dir) =>
+        isWithin(folder, dir),
+      );
     // An editor can start and end its reservation while the process scan runs, and the
     // scan can miss the editor, so a reservation at either moment counts.
     const reservedBefore = reserved();
     // After the removal, no folder of the session leads to its other marked worktrees.
     await this.claimWorktrees(this.get(sessionId));
+    if (this.startsClosed) return;
     const folders = await this.foldersAfterStop(folder);
+    if (this.startsClosed) return;
     const sessionUses = this.store
       .listSessions()
       .some(
@@ -879,14 +1246,22 @@ export class SessionService {
     const result = await removeUnusedWorktree(
       created,
       sessionUses || reservedUses || processUses || folders === null,
+      cancelled,
     );
+    if (this.startsClosed) return;
     const what = `worktree ${created.path} and its branch ${created.branch}`;
     const removed = result === 'removed' || result === 'branch-kept';
-    if (removed) {
+    if (removed && created.untrustedCode) {
+      const key = untrustedWorktreeKey(created.path);
+      if (this.store.value(key) === sessionId) this.store.setValue(key, null);
+    }
+    if (removed || cancelled) {
       this.store.updateSession(sessionId, { createdWorktree: null });
       worktreesChanged(this.notifier, this.store, sessionId);
     }
-    if (result === 'removed') this.store.addActivity(sessionId, `Removed the unused ${what}`);
+    if (cancelled)
+      this.store.addActivity(sessionId, `Kept the ${what} for manual cleanup after cancellation`);
+    else if (result === 'removed') this.store.addActivity(sessionId, `Removed the unused ${what}`);
     else if (result === 'branch-kept')
       this.store.addActivity(
         sessionId,
@@ -956,6 +1331,7 @@ export class SessionService {
    * that sessionhub created for an archived session when nothing was done in it.
    */
   async archiveEnded(sessionIds: string[]): Promise<number> {
+    const starting = new Map(this.startingSiblings);
     const ids = [...new Set(sessionIds)].filter((id) => !this.archiving.has(id));
     for (const id of ids) this.archiving.add(id);
     const archived: string[] = [];
@@ -979,9 +1355,7 @@ export class SessionService {
     }
     this.notifier.changed('sessions');
     await Promise.all(projectAnswers);
-    for (const id of archived) this.removeCiLogs(id);
-    for (const id of archived) await this.unpinReview(id);
-    for (const id of archived) await this.removeCreatedWorktree(id, archived);
+    await this.cleanArchivedSessions(archived, starting);
     return archived.length;
   }
 
@@ -1002,9 +1376,9 @@ export class SessionService {
 
   /**
    * Starts the agent again with its resume command, and reopens the shell tabs empty.
-   * An agent terminal whose agent no longer runs is replaced. Throws for a session that
-   * is archived or being archived, and, when its agent must start again, for a session
-   * with a model that the configuration of its agent can no longer pass.
+   * Replaces the agent terminal if its agent exited. Throws during or after archive,
+   * for a missing folder or a worktree reserved by a launch, or if restarting would
+   * exceed the independent session limit or need a model the agent can no longer pass.
    */
   async reopen(sessionId: string, interrupted?: string): Promise<Session> {
     if (this.archiving.has(sessionId))
@@ -1012,13 +1386,39 @@ export class SessionService {
     const starting = this.starts.get(sessionId);
     // The start launches the agent, and the reopen then finds it running.
     if (starting) await starting;
-    return this.inTurn(sessionId, () => this.reopenNow(sessionId, interrupted));
+    return this.inTurn(sessionId, () => {
+      const session = this.get(sessionId);
+      if (session.state === 'archived') throw new RpcError('the session is archived', 'invalid');
+      return this.withFolderInUse(session.cwd, () => this.reopenNow(sessionId, interrupted));
+    });
   }
 
   private async reopenNow(sessionId: string, interrupted?: string): Promise<Session> {
-    await this.waitForCleanup(this.get(sessionId).cwd);
     const session = this.get(sessionId);
-    if (session.state === 'archived') throw new RpcError('the session is archived', 'invalid');
+    const cancelled = this.store.value(pendingLaunchKey(sessionId)) === 'cancelled';
+    const saved = cancelled && this.store.value(siblingCheckoutKey(sessionId));
+    const original: ReturnType<typeof siblingIdentity> = saved ? JSON.parse(saved) : null;
+    const sibling: StartingSibling | undefined = original?.worktrees
+      ? {
+          createdWorktree: null,
+          worktrees: original.checkouts
+            .filter(({ root }) => original.worktrees.includes(root))
+            .map(({ root, owner }) => ({ path: root, marked: owner })),
+          unchanged: () =>
+            isDeepStrictEqual(siblingIdentity(session.cwd, original.worktrees), original),
+          claim: undefined,
+        }
+      : undefined;
+    const verifyCheckout = () => {
+      if (cancelled && !sibling?.unchanged())
+        throw new RpcError(
+          'Cannot verify the original checkout of the cancelled session.',
+          'worktree_in_use',
+        );
+      if (sibling && !this.noOtherHolders(sibling, sessionId))
+        throw new RpcError('Another session is using the checkout.', 'worktree_in_use');
+    };
+    verifyCheckout();
     const agentConfig = this.agentConfig(session.agent);
     const agentSessionId = session.agentSessionId;
     const resume =
@@ -1050,32 +1450,70 @@ export class SessionService {
           `the session started with the model ${model}, but the configuration of the agent ${session.agent} has no "model" arguments now, such as "--model {model}"`,
           'invalid',
         );
-      if (agentTerminal) {
-        // The shell of an agent that exited stays open.
-        this.host.kill(agentTerminal.id);
-        await this.host.waitForExit(agentTerminal.id, TERMINAL_EXIT_MS);
-        this.store.deleteTerminal(agentTerminal.id);
+      const current = this.get(sessionId);
+      const origin = current.independentOrigin;
+      if (origin && current.state === 'ended') this.checkIndependentStart(origin);
+      if (origin) this.reopening.set(sessionId, origin);
+      try {
+        if (agentTerminal) {
+          // The shell of an agent that exited stays open.
+          this.host.kill(agentTerminal.id);
+          await this.host.waitForExit(agentTerminal.id, TERMINAL_EXIT_MS);
+        }
+        if (sibling?.worktrees.length) {
+          const direct = sibling.worktrees[0]!;
+          if (original && direct.path === original.layout[0]?.root && direct.marked !== sessionId) {
+            const marker = await sessionMarkerFile(direct.path);
+            if (marker === undefined)
+              throw new RpcError('Cannot verify the worktree owner.', 'worktree_in_use');
+            if (marker)
+              sibling.claim = claimAtLaunch(direct.path, marker, direct.marked, sessionId);
+          }
+          const processes = await this.processFolders().catch(() => null);
+          if (!processes)
+            throw new RpcError('Cannot confirm the worktree is free.', 'worktree_in_use');
+          const held = realPathOrSame(session.cwd);
+          this.rejectReservedWorktree(held);
+          for (const { path, marked } of sibling.worktrees)
+            this.checkSiblingWorktree(path, marked, processes, origin ?? null, held);
+        }
+        verifyCheckout();
+        if (this.stopping) throw new RpcError('sessionhub is stopping', 'unavailable');
+        if (agentTerminal) this.store.deleteTerminal(agentTerminal.id);
+        this.store.updateSession(sessionId, {
+          outside: false,
+          usesCodex: codex,
+          hooksSeen: false,
+          ...(!agentConfig?.resume ? { agentSessionId: null, transcriptPath: null } : {}),
+          ...(session.needsReopen && this.get(sessionId).state !== 'ended'
+            ? {}
+            : { state: 'starting' as const }),
+          endedAt: null,
+        });
+      } finally {
+        this.reopening.delete(sessionId);
       }
-      this.store.updateSession(sessionId, {
-        outside: false,
-        usesCodex: codex,
-        hooksSeen: false,
-        ...(!agentConfig?.resume ? { agentSessionId: null, transcriptPath: null } : {}),
-        ...(session.needsReopen ? {} : { state: 'starting' as const }),
-        endedAt: null,
-      });
-      await this.startAgentTerminal(
-        this.get(sessionId),
-        this.launchCommand(
-          sessionId,
-          resume,
-          model !== null && template !== undefined ? modelArgs(template) : '',
-        ),
-        {
-          ...(model !== null ? { SESSIONHUB_MODEL: model } : {}),
-          ...(codex && session.configDir ? { CODEX_HOME: session.configDir } : {}),
-        },
-      );
+      if (sibling) this.startingSiblings.set(sessionId, sibling);
+      try {
+        await this.startAgentTerminal(
+          this.get(sessionId),
+          this.launchCommand(
+            sessionId,
+            resume,
+            model !== null && template !== undefined ? modelArgs(template) : '',
+          ),
+          {
+            ...(model !== null ? { SESSIONHUB_MODEL: model } : {}),
+            ...(codex && session.configDir ? { CODEX_HOME: session.configDir } : {}),
+          },
+          () => {
+            verifyCheckout();
+            return this.mayLaunch(sessionId);
+          },
+        );
+      } finally {
+        if (sibling) this.startingSiblings.delete(sessionId);
+      }
     }
     for (const terminal of terminals) {
       if (terminal.kind === 'shell' && !this.host.isAlive(terminal.id)) this.spawnShell(terminal);
@@ -1127,23 +1565,64 @@ export class SessionService {
    */
   beginStop(): void {
     this.stopping = true;
+    // Recovery cannot replay a sibling's initial prompt if the command never reached the shell.
+    for (const id of this.startingSiblings.keys()) this.endPendingLaunch(id);
     this.stopSignal.abort();
     for (const { launch } of this.mcpCallers.values()) launch.remove();
     this.mcpCallers.clear();
   }
 
-  /**
-   * Waits up to `limitMs` for the starts that have not launched their agent, such as one
-   * that creates its worktree. After beginStop, each of them launches no agent, one that
-   * creates its worktree stops the git command that runs, and one that did not store its
-   * session yet stores nothing and removes the worktree that it created. Call it after
-   * beginStop and before the store closes.
-   */
+  /** After beginStop, wait up to `limitMs` for starts. Restart handles unfinished registrations. */
   async settleStarts(limitMs = SETTLE_STARTS_MS): Promise<void> {
+    if (this.startsClosed) return;
     let timer: NodeJS.Timeout | undefined;
     const limit = new Promise<void>((resolve) => (timer = setTimeout(resolve, limitMs)));
     await Promise.race([Promise.allSettled([...this.placings]), limit]);
     clearTimeout(timer);
+    this.startDeadline.abort(new RpcError('Launch cancelled by shutdown.', 'unavailable'));
+  }
+
+  private saveRegistrations(omit?: string): void {
+    const pending = [...this.registrations.values()].filter(({ sessionId }) => sessionId !== omit);
+    this.store.setValue('pendingWorktrees', pending.length ? JSON.stringify(pending) : null);
+  }
+
+  private forgetRegistration(id: string): void {
+    const registration = this.registrations.get(id);
+    if (this.startsClosed || !registration || registrationLockFolder(registration)) return;
+    this.saveRegistrations(id);
+    this.registrations.delete(id);
+  }
+
+  private async reconcileRegistration(registration: WorktreeRegistration): Promise<void> {
+    const { sessionId, path } = registration;
+    try {
+      await recoverRegistration(registration, (folder) => this.canRollBack(folder, sessionId));
+      this.forgetRegistration(sessionId);
+    } catch (error) {
+      if (!this.startsClosed)
+        process.stderr.write(`Cannot recover worktree ${path}: ${String(error)}\n`);
+    }
+  }
+
+  private recoverRegistrations(): void {
+    const pending: WorktreeRegistration[] = JSON.parse(
+      this.store.value('pendingWorktrees') ?? '[]',
+    );
+    for (const registration of pending) {
+      const { sessionId, path } = registration;
+      this.registrations.set(sessionId, registration);
+      this.creatingWorktrees.set(sessionId, path);
+      const recovery = withGitSignal(this.startDeadline.signal, () =>
+        this.reconcileRegistration(registration),
+      ).finally(() => {
+        this.creatingWorktrees.delete(sessionId);
+        this.cleaning.delete(path);
+        this.placings.delete(recovery);
+      });
+      this.cleaning.set(path, recovery);
+      this.placings.add(recovery);
+    }
   }
 
   /**
@@ -1181,10 +1660,10 @@ export class SessionService {
     });
   }
 
-  /** Throws for a session that is archived or being archived. */
+  /** Throws during or after archive, or if the folder is missing or reserved for a launch. */
   async openShell(sessionId: string): Promise<Terminal> {
     await this.waitToOpen(sessionId);
-    const session = this.get(sessionId);
+    const session = this.folderSession(sessionId);
     const count = this.store
       .terminalsOf(sessionId)
       .filter((terminal) => terminal.kind === 'shell').length;
@@ -1210,7 +1689,7 @@ export class SessionService {
     terminalsChanged(this.notifier, this.store, terminal.sessionId);
   }
 
-  /** Throws for a session that is archived or being archived. */
+  /** Throws during or after archive, or if the folder is missing or reserved for a launch. */
   async openExternal(sessionId: string): Promise<void> {
     await this.waitToOpen(sessionId);
     const session = this.folderSession(sessionId);
@@ -1219,7 +1698,7 @@ export class SessionService {
     await spawnDetached(command, args, session.cwd, this.env);
   }
 
-  /** Throws for a session that is archived or being archived. */
+  /** Throws during or after archive, or if the folder is missing or reserved for a launch. */
   async openInEditor(sessionId: string): Promise<void> {
     await this.waitToOpen(sessionId);
     const session = this.folderSession(sessionId);
@@ -1232,11 +1711,12 @@ export class SessionService {
     await spawnDetached(command, args, session.cwd, this.env);
   }
 
-  /** The session, after a check that its folder still exists, so a program can start in it. */
+  /** The session if its folder exists and no launch reserves it. */
   private folderSession(sessionId: string): SessionRecord {
     const session = this.get(sessionId);
     if (!existsSync(session.cwd) || !statSync(session.cwd).isDirectory())
       throw new RpcError(`${session.cwd} is not a folder`, 'invalid');
+    this.rejectReservedWorktree(realPath(session.cwd));
     return session;
   }
 
@@ -1791,8 +2271,13 @@ export class SessionService {
    */
   recoverAfterStart(): Map<string, string> {
     removeOldMcpLaunches(this.shellStateDir);
+    this.recoverRegistrations();
     const interrupted = new Map<string, string>();
     for (const session of this.store.listSessions()) {
+      if (this.store.value(pendingLaunchKey(session.id)) === '1') {
+        this.endPendingLaunch(session.id);
+        continue;
+      }
       if (session.outside || session.state === 'ended' || session.state === 'archived') {
         if (session.needsReopen) this.store.updateSession(session.id, { needsReopen: false });
         continue;
@@ -1879,30 +2364,31 @@ export class SessionService {
   }
 
   /**
-   * Gives the real path of a folder. A relative path of a session that another session
-   * starts is relative to the folder of that session; any other path must be absolute.
+   * Gives the real path of a folder. Only a session with a caller can use a relative
+   * path, which starts at the caller's folder.
    */
-  private absoluteFolder(path: string, parentId: string | null | undefined): string {
-    let folder = expandHome(path);
+  private absoluteFolder(path: string, callerId: string | null): string {
+    let folder =
+      process.platform !== 'win32' && path.startsWith('~/')
+        ? homedir() + path.slice(1)
+        : expandHome(path);
     if (!isAbsolute(folder)) {
-      if (!parentId) throw new RpcError(`the folder ${path} is not an absolute path`, 'invalid');
-      folder = resolve(this.get(parentId).cwd, folder);
+      if (!callerId) throw new RpcError(`the folder ${path} is not an absolute path`, 'invalid');
+      const base = this.get(callerId).cwd;
+      folder = process.platform === 'win32' ? resolve(base, folder) : `${base}/${folder}`;
     }
     if (!existsSync(folder) || !statSync(folder).isDirectory())
       throw new RpcError(`${folder} is not a folder`, 'invalid');
-    return realPath(folder);
+    return realpathSync.native(folder);
   }
 
   /**
    * The folder that a new session starts in, for the real path `folder` that it was started
    * in, and the lines for its activity log. In a main checkout whose repository starts
    * sessions in a session worktree, it creates one, unless `params.inMainCheckout` is set.
-   * In a linked worktree, it marks the worktree as the session's when no live session holds
-   * it. Throws `worktree_failed` when the creation fails, and `worktree_in_use` when
-   * `params.warnIfWorktreeInUse` is set and a live session works in the linked worktree.
-   * Also throws `worktree_failed`, unless `params.inMainCheckout` is set, when git cannot
-   * read the repository that holds `folder` and that repository starts sessions in a
-   * session worktree.
+   * Throws `worktree_failed` when creation fails.
+   * Unless `params.inMainCheckout` is set, an unreadable repository causes `worktree_failed`
+   * for sibling launches and for repositories that start sessions in a worktree.
    */
   private async placeSession(
     sessionId: string,
@@ -1911,7 +2397,14 @@ export class SessionService {
     agent: string,
     params: CreateSessionParams,
     internal: InternalCreateOptions = {},
-  ): Promise<{ cwd: string; createdWorktree: CreatedWorktree | null; notes: string[] }> {
+  ): Promise<{
+    cwd: string;
+    createdWorktree: CreatedWorktree | null;
+    notes: string[];
+    checkout?: SessionWorktree['checkout'];
+    checkDestination?: SessionWorktree['checkDestination'];
+    trust?: SessionWorktree['trust'];
+  }> {
     const inPlace = { cwd: folder, createdWorktree: null, notes: [] };
     if (internal.alwaysWorktree && (!repo || repo.worktree))
       throw new RpcError(
@@ -1922,30 +2415,46 @@ export class SessionService {
       if (params.inMainCheckout === true) return inPlace;
       // Git fails, for example on a broken configuration, in a folder of a repository.
       const unread = gitEntryAbove(folder);
-      if (unread && resolveWorktreeSettings(this.config(), unread).startSessionsInWorktree)
+      if (
+        unread &&
+        (internal.siblingOf ||
+          resolveWorktreeSettings(this.config(), unread).startSessionsInWorktree)
+      )
         throw new RpcError(
           `could not create a worktree for the session: git cannot read the repository at ${unread}`,
           'worktree_failed',
         );
       return inPlace;
     }
-    if (repo.worktree) {
-      const worktree = realPath(repo.worktree);
-      const holders = await this.liveHolders(worktree);
-      if (params.warnIfWorktreeInUse === true && holders.length > 0)
-        throw new RpcError(
-          `${holders.map((holder) => `"${holder.title}"`).join(', ')} already works in ${worktree}`,
-          'worktree_in_use',
-        );
-      if (holders.length === 0) await writeSessionMarker(worktree, sessionId).catch(() => false);
-      return inPlace;
-    }
+    if (repo.worktree) return inPlace;
     if (params.inMainCheckout === true && !internal.alwaysWorktree) return inPlace;
     const mainCheckout = realPath(repo.main);
     const settings = resolveWorktreeSettings(this.config(), mainCheckout);
     if (!settings.startSessionsInWorktree && !internal.alwaysWorktree) return inPlace;
     const configDir = this.codexHome(agent);
     const made = await createSessionWorktree({
+      reservePath: async (path) => {
+        for (;;) {
+          const enclosing = [...this.cleaning].find(([folder]) => isWithin(folder, path));
+          if (!enclosing) break;
+          const [folder, done] = enclosing;
+          const unchanged = captureFolder(folder);
+          await done;
+          if (!unchanged())
+            throw new Error(`The enclosing worktree at ${folder} changed during cleanup`);
+        }
+        this.stopSignal.signal.throwIfAborted();
+        this.rejectReservedWorktree(path);
+        if (internal.untrustedCode) this.store.setValue(untrustedWorktreeKey(path), sessionId);
+        this.creatingWorktrees.set(sessionId, path);
+      },
+      recordRegistration: (registration) => {
+        this.stopSignal.signal.throwIfAborted();
+        this.registrations.set(sessionId, registration);
+        this.saveRegistrations();
+      },
+      deferCopy: !!internal.siblingOf,
+      canRollBack: (path) => this.canRollBack(path, sessionId),
       ...(internal.worktreeAt ? { startAt: internal.worktreeAt } : {}),
       ...(internal.untrustedCode ? { untrustedCode: true } : {}),
       sessionId,
@@ -1959,50 +2468,164 @@ export class SessionService {
     });
     const { path, branch } = made.created;
     const notes = [`Created the worktree ${path} on the branch ${branch} from ${made.baseNote}`];
-    if (made.copied.length > 0)
-      notes.push(`Copied from the main checkout: ${made.copied.join(', ')}`);
-    if (made.notIgnored.length > 0)
-      notes.push(
-        `Did not copy, because the session worktree does not ignore them: ${made.notIgnored.join(', ')}`,
-      );
-    if (made.trustError)
-      notes.push(`Could not mark the worktree as trusted for ${agent}: ${made.trustError}`);
+    noteCopies(notes, made.copied, made.notIgnored);
     if (made.cwd === path && folder !== mainCheckout)
       notes.push(
         `The folder ${relative(mainCheckout, folder)} does not exist on the base, so the session starts at the root of the worktree`,
       );
-    return { cwd: made.cwd, createdWorktree: made.created, notes };
+    return {
+      cwd: made.cwd,
+      createdWorktree: made.created,
+      checkout: made.checkout,
+      ...(made.checkDestination ? { checkDestination: made.checkDestination } : {}),
+      notes,
+      trust: made.trust,
+    };
+  }
+
+  private rejectReservedWorktree(folder: string, sessionId?: string): void {
+    for (const registration of this.registrations.values()) {
+      if (
+        registration.sessionId !== sessionId &&
+        isWithin(realPathOrSame(registration.path), folder) &&
+        registrationLockFolder(registration)
+      )
+        throw new RpcError(
+          `Git still holds the registration lock at ${registration.path}`,
+          'worktree_in_use',
+        );
+    }
+    for (const [owner, path] of this.creatingWorktrees) {
+      if (owner !== sessionId && isWithin(realPathOrSame(path), folder))
+        throw new RpcError(`Another session is creating a worktree at ${path}`, 'worktree_in_use');
+    }
+    for (const { worktrees } of this.startingSiblings.values()) {
+      const path = worktrees.find((root) => isWithin(root.path, folder))?.path;
+      if (path) throw new RpcError(`Another session is starting in ${path}`, 'worktree_in_use');
+    }
+  }
+
+  private async canRollBack(path: string, sessionId: string): Promise<boolean> {
+    if (this.startsClosed) return false;
+    if (!existsSync(path)) return true;
+    const folder = realPathOrSame(path);
+    const processes = await this.processFolders().catch(() => null);
+    const marker = await sessionMarkerFile(folder);
+    if (!marker) return false;
+    const marked = marker.read();
+    return (
+      !this.startsClosed &&
+      (marked === null || marked === sessionId) &&
+      processes !== null &&
+      !processes.some((cwd) => isWithin(folder, cwd)) &&
+      ![...this.reserved.keys()].some((cwd) => isWithin(folder, cwd)) &&
+      !this.store
+        .listSessions()
+        .some(
+          (session) =>
+            session.state !== 'archived' &&
+            (session.id === marked || sessionUsesFolder(session, folder)),
+        ) &&
+      !isHeldOpen(folder)
+    );
+  }
+
+  private async enclosingWorktrees(entries: { root: string }[]): Promise<string[]> {
+    const worktrees: string[] = [];
+    for (const { root: enclosing } of entries) {
+      const repo = await this.repositoryOf(enclosing);
+      if (!repo)
+        throw new RpcError(
+          `Git cannot read the enclosing repository at ${enclosing}`,
+          'worktree_failed',
+        );
+      if (repo.worktree) worktrees.push(realPath(repo.worktree));
+    }
+    return worktrees;
+  }
+
+  private noOtherHolders(sibling: StartingSibling, sessionId: string): boolean {
+    return sibling.worktrees.every(({ path, marked }) =>
+      this.liveHolders(path, marked).every((holder) => holder.id === sessionId),
+    );
+  }
+
+  private async noOtherProcesses(sibling: StartingSibling, shellPid?: number): Promise<boolean> {
+    const folders = await this.processFolders(shellPid).catch(() => null);
+    return (
+      folders !== null &&
+      sibling.unchanged() &&
+      sibling.worktrees.every(
+        ({ path }) => !folders.some((cwd) => isWithin(path, cwd)) && !isHeldOpen(path),
+      )
+    );
+  }
+
+  private checkSiblingWorktree(
+    worktree: string,
+    marked: string | null,
+    processes: string[],
+    independentCaller: string | null,
+    held?: string,
+  ): void {
+    if (
+      [...this.reserved].some(
+        ([folder, count]) => isWithin(worktree, folder) && (folder !== held || count > 1),
+      )
+    )
+      throw new RpcError(`Another session is opening ${worktree}`, 'worktree_in_use');
+    if (processes.some((path) => isWithin(worktree, path)) || isHeldOpen(worktree))
+      throw new RpcError(
+        `A process works in ${worktree}. Use a fresh worktree.`,
+        'worktree_in_use',
+      );
+    if (!independentCaller) return;
+    const root = this.get(this.store.ancestorsOf(independentCaller).at(-1) ?? independentCaller);
+    const tracked = [root, ...this.store.descendantsOf(root.id)];
+    if (root.independentOrigin) {
+      const original = this.store.getSession(root.independentOrigin);
+      if (original) tracked.push(original);
+      tracked.push(...this.store.descendantsOf(root.independentOrigin));
+    }
+    if (tracked.some((session) => session.id === marked || sessionUsesFolder(session, worktree)))
+      throw new RpcError(
+        `Your session tree still tracks ${worktree}. Use a fresh worktree.`,
+        'worktree_in_use',
+      );
   }
 
   /**
-   * The live sessions that work in the linked worktree `worktree`, a real path: those whose
-   * folder or a declared workspace is in it, and the session that its marker names.
+   * Sessions that hold the linked worktree, including ended sessions with a live terminal
+   * there. `marked` is the session ID from the worktree marker, if any.
    */
-  private async liveHolders(worktree: string): Promise<SessionRecord[]> {
-    const marked = await sessionMarker(worktree);
-    const inside = (path: string) => path === worktree || path.startsWith(worktree + sep);
-    return this.store
-      .listSessions()
-      .filter((session) => session.state !== 'ended' && session.state !== 'archived')
-      .filter(
-        (session) =>
-          session.id === marked ||
-          inside(session.cwd) ||
-          session.workspaces.some((workspace) => inside(realPathOrSame(workspace))),
-      );
+  private liveHolders(worktree: string, marked: string | null): SessionRecord[] {
+    return this.store.listSessions().filter((session) => {
+      if (session.state === 'archived') return false;
+      if (session.state === 'ended')
+        return (
+          isWithin(worktree, session.cwd) &&
+          this.store.terminalsOf(session.id).some((terminal) => this.host.isAlive(terminal.id))
+        );
+      return session.id === marked || sessionUsesFolder(session, worktree);
+    });
+  }
+
+  private requireUnarchivedParent(parentId: string): SessionRecord {
+    const parent = this.get(parentId);
+    if (parent.state === 'archived' || this.archiving.has(parentId))
+      throw new RpcError('the parent session is archived', 'invalid');
+    return parent;
   }
 
   /** Throws when a session cannot start a child session now. */
   private checkParent(parentId: string): void {
-    const parent = this.get(parentId);
-    if (parent.state === 'archived' || this.archiving.has(parentId))
-      throw new RpcError('the parent session is archived', 'invalid');
+    const parent = this.requireUnarchivedParent(parentId);
     let depth = 0;
     for (let up = parent.parentId; up && depth < MAX_NESTING; depth++)
       up = this.store.getSession(up)?.parentId ?? null;
     if (depth >= MAX_NESTING)
       throw new RpcError(
-        `sessions can nest at most ${MAX_NESTING} levels below a session that you started`,
+        `sessions can nest at most ${MAX_NESTING} levels below a top-level session`,
         'invalid',
       );
     const live = this.store
@@ -2122,12 +2745,13 @@ export class SessionService {
       );
   }
 
-  /**
-   * True when the folder of the session is in a worktree that a session created for code
-   * that the owner does not trust, also when another session created it.
-   */
+  /** Includes retained review checkouts whose setup failed before a session was stored. */
   private inUntrustedCode(folder: string): boolean {
     const cwd = realPathOrSame(folder);
+    for (let path = cwd; ; path = dirname(path)) {
+      if (this.store.value(untrustedWorktreeKey(path))) return true;
+      if (dirname(path) === path) break;
+    }
     return this.store
       .listSessions()
       .some(
@@ -2153,10 +2777,13 @@ export class SessionService {
   }
 
   /** How to start the owner's shell in the terminal `terminalId`: on Windows, Git Bash. */
-  private shellCommand(terminalId: string): Pick<SpawnOptions, 'shell' | 'args' | 'stateFile'> {
+  private shellCommand(
+    terminalId: string,
+    checkout?: string,
+  ): Pick<SpawnOptions, 'shell' | 'args' | 'stateFile'> {
     if (process.platform !== 'win32') return { shell: this.ownShell(), args: ['-i'] };
     const shell = findGitBash(this.env);
-    const { rcFile, stateFile } = shellStateFiles(this.shellStateDir, terminalId);
+    const { rcFile, stateFile } = shellStateFiles(this.shellStateDir, terminalId, checkout);
     return { shell, args: ['--rcfile', rcFile.replaceAll('\\', '/'), '-i'], stateFile };
   }
 
@@ -2201,9 +2828,11 @@ export class SessionService {
 
   private async startAgentTerminal(
     session: SessionRecord,
-    { command, hosted }: { command: string; hosted: HostedLaunch | undefined },
+    launch: { command: string; hosted: HostedLaunch | undefined },
     extraEnv: Record<string, string> = {},
-  ): Promise<void> {
+    mayStart = () => this.mayLaunch(session.id),
+    trust?: SessionWorktree['trust'],
+  ): Promise<boolean> {
     const record: TerminalRecord = {
       id: randomUUID(),
       sessionId: session.id,
@@ -2211,43 +2840,158 @@ export class SessionService {
       title: session.agent,
       cwd: session.cwd,
     };
-    const shell = this.shellCommand(record.id);
+    let launched: boolean;
+    try {
+      launched = await this.launchInShell(record, launch, extraEnv, mayStart, trust);
+      this.startDeadline.signal.throwIfAborted();
+      if (
+        !launched &&
+        !this.stopping &&
+        this.store.value(pendingLaunchKey(session.id)) === 'cancelled'
+      )
+        throw new RpcError('Cannot confirm the worktree is free.', 'worktree_in_use');
+    } catch (error) {
+      if (this.host.isAlive(record.id)) {
+        this.host.kill(record.id);
+        await this.host.waitForExit(record.id, TERMINAL_EXIT_MS);
+      }
+      if (this.startsClosed) throw error;
+      this.store.deleteTerminal(record.id);
+      this.onTerminalExit(record.id, record);
+      throw error;
+    }
+    terminalsChanged(this.notifier, this.store, session.id);
+    // A running agent takes replies to review threads, which changes their firstReply.
+    changesChanged(this.notifier, this.store, session.id);
+    return launched;
+  }
+
+  private pendingTrust(id: string): SessionWorktree['trust'] | undefined {
+    const identity = this.store.value(pendingTrustKey(id));
+    if (!identity) return;
+    const session = this.get(id);
+    const created = session.createdWorktree;
+    if (!created?.mainCheckout || this.inUntrustedCode(session.cwd)) return;
+    const codex = this.isCodex(session.agent);
+    if (codex && (!session.configDir || this.codexHome(session.agent) !== session.configDir))
+      return;
+    return worktreeTrust(
+      preparerFor(codex ? 'codex' : session.agent),
+      created.mainCheckout,
+      created.path,
+      session.configDir,
+      () => trustIdentity(created, id) === identity,
+    );
+  }
+
+  private async launchInShell(
+    record: TerminalRecord,
+    { command, hosted }: { command: string; hosted: HostedLaunch | undefined },
+    extraEnv: Record<string, string>,
+    mayStart: () => boolean,
+    trust?: SessionWorktree['trust'],
+  ): Promise<boolean> {
+    const sibling = this.startingSiblings.get(record.sessionId);
+    if (sibling) rejectControlCharacters(record.cwd, 'folder');
+    const cwd = process.platform === 'win32' ? record.cwd.replaceAll('\\', '/') : record.cwd;
+    // The Windows launcher can keep its initial folder locked even after Bash leaves it.
+    const enterAfterCheck = process.platform === 'win32' && !!sibling?.worktrees.length;
+    if (enterAfterCheck && sibling.worktrees.some(({ path }) => isHeldOpen(path))) return false;
+    const shell = this.shellCommand(record.id, enterAfterCheck ? record.cwd : undefined);
     this.store.insertTerminal(record);
     this.launches.set(record.id, {
       command,
       shell: this.shellName(),
-      hasMessageRule: this.messageCodes.has(session.id),
+      hasMessageRule: this.messageCodes.has(record.sessionId),
     });
     const history = terminalHistoryOf(command);
     if (history) this.histories.set(record.id, history);
     this.host.spawn({
       id: record.id,
       ...shell,
-      cwd: session.cwd,
+      cwd: enterAfterCheck ? this.shellStateDir : record.cwd,
       env: {
-        ...this.terminalEnv(session.id),
+        ...this.terminalEnv(record.sessionId),
         ...extraEnv,
+        ...(sibling && { SESSIONHUB_LAUNCH_CWD: cwd }),
       },
     });
     // Typing the command into the user's own shell applies the shell profile,
     // direnv and shell functions that choose the agent's configuration.
-    await this.host.waitForOutput(record.id, 3000);
+    await this.host.waitForOutput(record.id, enterAfterCheck ? 20_000 : 3000);
+    if (enterAfterCheck && (!shell.stateFile || readShellState(shell.stateFile) !== 'idle'))
+      return false;
     // Keep exec in a foreground job so that the terminal can still tell it from an idle shell.
     const { foreground } = codexCommand(command, basename(shell.shell));
     if (foreground) {
       // Evaluate the quoted profile inside the existing shell, including its local variables.
       command = basename(shell.shell) === 'fish' ? foreground : `( eval ${shellQuote(command)} )`;
     }
+    let available = true;
+    const canLaunch = () =>
+      !this.startsClosed && available && mayStart() && this.host.isAlive(record.id);
+    const checkOccupancy = async () => {
+      if (!canLaunch()) return false;
+      if (!sibling?.worktrees.length) return true;
+      const shellPid = this.host.pid(record.id);
+      available = false;
+      available = shellPid !== null && (await this.noOtherProcesses(sibling, shellPid));
+      return canLaunch();
+    };
+    if (!canLaunch()) return false;
+    if (sibling?.worktrees.length && process.platform !== 'win32') {
+      if (!(await this.host.confirmShellReady(record.id, 20_000)) || !canLaunch()) return false;
+    }
+    const prepare = trust ?? this.pendingTrust(record.sessionId);
+    if (prepare) {
+      if (!(await checkOccupancy())) return false;
+      const trustError = await prepare(canLaunch, checkOccupancy);
+      if (this.startsClosed) return false;
+      if (trustError)
+        this.store.addActivity(
+          record.sessionId,
+          `Could not mark the worktree as trusted for ${record.title}: ${trustError}`,
+        );
+    } else if (sibling && !(await checkOccupancy())) return false;
     // The normal stop or archive closes the shell.
-    if (this.mayLaunch(session.id) && this.host.isAlive(record.id)) {
+    if (canLaunch()) {
       const launch =
         hosted && prepareMcpLaunch(hosted, command, this.shellStateDir, record.id, shell.stateFile);
+      const undoClaim = sibling?.claim?.();
+      if (undoClaim === false) {
+        launch?.remove();
+        return false;
+      }
       if (launch) this.mcpCallers.set(launch.token, { record, launch });
-      this.host.write(record.id, (launch?.command ?? command) + '\r');
+      let input = launch?.command ?? command;
+      if (sibling) {
+        const name = this.shellName();
+        if (['csh', 'tcsh', 'bsd-csh'].includes(name)) {
+          const folder = shellQuote(cwd).replaceAll('!', '\\!');
+          input = `unalias cd\rcd ${folder} && ( ${input} )`;
+        } else {
+          const cd = ['bash', 'zsh', 'fish'].includes(name) ? 'builtin cd' : 'command cd';
+          const folder = shellQuote(name === 'fish' ? cwd.replaceAll('\\', '\\\\') : cwd);
+          input = `${cd} ${folder} || exit 1; ${input}`;
+        }
+      }
+      try {
+        this.host.write(record.id, input + '\r');
+      } catch (error) {
+        undoClaim?.();
+        throw error;
+      }
+      if (
+        this.startingSiblings.delete(record.sessionId) ||
+        this.store.value(pendingLaunchKey(record.sessionId)) === 'cancelled'
+      ) {
+        this.store.setValue(pendingLaunchKey(record.sessionId), null);
+        this.store.setValue(siblingCheckoutKey(record.sessionId), null);
+      } else if (trust || this.store.value(pendingTrustKey(record.sessionId)))
+        this.store.setValue(pendingTrustKey(record.sessionId), null);
+      return true;
     }
-    terminalsChanged(this.notifier, this.store, session.id);
-    // A running agent takes replies to review threads, which changes their firstReply.
-    changesChanged(this.notifier, this.store, session.id);
+    return false;
   }
 
   private spawnShell(record: TerminalRecord): void {
@@ -2259,7 +3003,7 @@ export class SessionService {
     });
   }
 
-  private onTerminalExit(terminalId: string): void {
+  private onTerminalExit(terminalId: string, failedStart?: TerminalRecord): void {
     for (const [token, { record, launch }] of this.mcpCallers)
       if (record.id === terminalId) {
         launch.remove();
@@ -2274,13 +3018,18 @@ export class SessionService {
     this.waitsForDraft.delete(terminalId);
     let terminal: TerminalRecord;
     try {
-      terminal = this.findTerminal(terminalId);
+      terminal = failedStart ?? this.findTerminal(terminalId);
     } catch {
       return;
     }
     if (terminal.kind === 'agent') {
       const session = this.store.getSession(terminal.sessionId);
-      if (!this.stopping && session && session.state !== 'archived' && session.state !== 'ended') {
+      if (
+        (!this.stopping || failedStart) &&
+        session &&
+        session.state !== 'archived' &&
+        session.state !== 'ended'
+      ) {
         this.store.updateSession(session.id, {
           state: 'ended',
           endedAt: Date.now(),

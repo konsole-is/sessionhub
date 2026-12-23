@@ -272,6 +272,41 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     for (const programs of closing) finishClosing(programs);
   }
 
+  confirmShellReady(id: string, timeoutMs: number): Promise<boolean> {
+    const entry = this.running.get(id);
+    if (!entry) return Promise.resolve(false);
+    const token = randomUUID();
+    const marker = `sessionhub-${token}`;
+    return new Promise((resolve) => {
+      let tail = '';
+      const finish = (ready: boolean) => {
+        clearTimeout(timer);
+        this.off('data', onData);
+        this.off('exit', onExit);
+        resolve(ready);
+      };
+      const onData = (terminalId: string, data: string) => {
+        if (terminalId !== id) return;
+        if (this.running.get(id) !== entry) return finish(false);
+        tail += data;
+        if (tail.includes(marker)) return finish(true);
+        tail = tail.slice(1 - marker.length);
+      };
+      const onExit = (terminalId: string) => {
+        if (terminalId === id) finish(false);
+      };
+      const timer = setTimeout(() => finish(false), timeoutMs);
+      this.on('data', onData);
+      this.on('exit', onExit);
+      try {
+        // Only the shell joins the two parts. The terminal can echo input during startup.
+        entry.process.write(` 'echo' 'sessionhub-'${token}\r`);
+      } catch {
+        finish(false);
+      }
+    });
+  }
+
   /**
    * Resolves once the terminal prints its first output, or after the timeout. A shell with a
    * state file must show its first prompt: Windows itself prints to a new terminal.

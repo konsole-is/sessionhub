@@ -162,6 +162,26 @@ const briefing = z.object({
   open_questions: briefingPoints('What is wrong, risky or unknown.'),
 });
 
+const spawnSession = z.object({
+  cwd: z
+    .string()
+    .describe(
+      'The folder of the new session. Pass your own worktree to let the child work on your branch. Pass the main checkout of the repository to give the child a session worktree on a separate branch, when the setting of the repository is on.',
+    ),
+  prompt: z
+    .string()
+    .describe(
+      'The first message for the new session. It must not be a single lowercase word, must be at most 100 KB, and must not start with "-" unless the agent has a prompt template with "--".',
+    ),
+  title: z.string().optional().describe('A short task name, not a branch name.'),
+  model: z
+    .string()
+    .optional()
+    .describe(
+      'The model of the new session, in the form that its agent takes, such as "sonnet" or a full model id. Leave it out to use the model that the configuration of the agent chooses.',
+    ),
+});
+
 export const toolSchemas = {
   read_status: z.object({}),
   report_status: z.object({
@@ -366,23 +386,17 @@ export const toolSchemas = {
       .refine((id) => id !== 0),
     question: z.string().min(1).describe('What you need the owner to decide or tell you.'),
   }),
-  spawn_session: z.object({
+  spawn_session: spawnSession,
+  spawn_sibling_session: spawnSession.extend({
+    placement: z
+      .enum(['parent', 'root'])
+      .describe(
+        'Use parent for another part of your live parent’s task, or root for independent work outside the project.',
+      ),
     cwd: z
       .string()
       .describe(
-        'The folder of the new session. Pass your own worktree to let the child work on your branch. Pass the main checkout of the repository to give the child a session worktree on a separate branch, when the setting of the repository is on.',
-      ),
-    prompt: z
-      .string()
-      .describe(
-        'The first message for the new session. It must not be a single lowercase word, must be at most 100 KB, and must not start with "-" unless the agent has a prompt template with "--".',
-      ),
-    title: z.string().optional().describe('A short task name, not a branch name.'),
-    model: z
-      .string()
-      .optional()
-      .describe(
-        'The model of the child session, in the form that its agent takes, such as "sonnet" or a full model id. Leave it out to use the model that the configuration of the agent chooses.',
+        'An absolute folder or one relative to your session. Pass the main checkout for a separate branch when session worktrees are enabled. A linked worktree in use is refused.',
       ),
   }),
   send_to_session: z.object({
@@ -520,7 +534,9 @@ export const toolDescriptions: Record<ToolName, string> = {
   ask_owner:
     'Hand review feedback from a pull request or issue back to the owner with a question, when it needs their decision. It waits for the owner in the Git tab.',
   spawn_session:
-    'Start a child session in the folder cwd. To let the child work on your branch, pass the folder of your own worktree. To give the child a separate branch, pass the main checkout of the repository. sessionhub then creates a session worktree for the child when the setting of the repository is on. Sessions nest at most 3 levels below a session that the owner started, and a session runs at most 10 child sessions at a time.',
+    'Start a child session for part of your task in the folder cwd. For other tasks use spawn_sibling_session. To let the child work on your branch, pass the folder of your own worktree. To give the child a separate branch, pass the main checkout of the repository. sessionhub then creates a session worktree for the child when the setting of the repository is on. Sessions nest at most 3 levels below a top-level session, and a session runs at most 10 child sessions at a time.',
+  spawn_sibling_session:
+    'Start a separate session. For another part of your parent’s task, use parent to share that live parent and its project. For an independent topic, use root to start outside the session tree and project. For your own subtasks use spawn_session. Give a self-contained prompt. You cannot message a sibling. Each original tree can have at most 10 independent sessions running at once.',
   send_to_session:
     'Send a message to your parent session or to one of your direct child sessions. sessionhub hands it to the agent of that session. read_status lists your parent and children with their ids.',
   declare_workspace: 'Tell sessionhub about another folder this session changes.',

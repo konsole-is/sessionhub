@@ -541,6 +541,7 @@ export class McpTools {
       case 'ask_owner':
         return this.askOwner(session, args);
       case 'spawn_session':
+      case 'spawn_sibling_session':
         return this.spawnSession(session, args);
       case 'send_to_session':
         return this.sendToSession(session, args);
@@ -880,22 +881,34 @@ export class McpTools {
 
   private async spawnSession(
     session: SessionRecord,
-    args: z.infer<typeof toolSchemas.spawn_session>,
+    args:
+      z.infer<typeof toolSchemas.spawn_session> | z.infer<typeof toolSchemas.spawn_sibling_session>,
   ): Promise<string> {
-    const child = await this.sessions.create(
+    const placement = 'placement' in args ? args.placement : 'child';
+    const parent =
+      placement === 'child'
+        ? session
+        : placement === 'parent'
+          ? familyOf(this.store, session).parent
+          : null;
+    if (placement === 'parent' && !parent)
+      throw new RpcError('No live parent. Use root only for independent work.', 'invalid');
+    const copyWarnings: string[] = [];
+    const started = await this.sessions.create(
       {
         cwd: args.cwd,
         prompt: args.prompt,
-        parentId: session.id,
-        // A child of a project session works on the same project.
-        ...(session.projectId ? { projectId: session.projectId } : {}),
+        ...(parent ? { parentId: parent.id } : {}),
+        ...(parent?.projectId ? { projectId: parent.projectId } : {}),
         ...(args.title ? { title: args.title } : {}),
         ...(args.model !== undefined ? { model: args.model } : {}),
+        warnIfWorktreeInUse: placement !== 'child',
       },
       'agent',
+      placement === 'child' ? {} : { siblingOf: session.id, copyWarnings },
     );
-    const model = child.model ? ` with the model ${child.model}` : '';
-    return `Started session ${child.id} in ${child.cwd}${model}.`;
+    const model = started.model ? ` with the model ${started.model}` : '';
+    return [`Started session ${started.id} in ${started.cwd}${model}.`, ...copyWarnings].join('\n');
   }
 
   private async sendToSession(

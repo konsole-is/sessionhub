@@ -46,6 +46,8 @@ type Row = Record<string, unknown>;
 export type TitleBy = 'folder' | 'agent' | 'owner';
 
 export interface SessionRecord extends Session {
+  /** Original tree counted against the independent launch limit. Confers no parent rights. */
+  independentOrigin?: string;
   ancestors: number[];
   titleBy: TitleBy;
   /** The worktree that sessionhub created for the session when it started, if it did. */
@@ -292,6 +294,9 @@ function toSession(row: Row): SessionRecord {
     state: row.state as SessionState,
     outside: row.outside === 1,
     parentId: str(row.parent_id),
+    ...(typeof row.independent_origin === 'string'
+      ? { independentOrigin: row.independent_origin }
+      : {}),
     agentSessionId: str(row.agent_session_id),
     configDir: str(row.config_dir),
     transcriptPath: str(row.transcript_path),
@@ -339,6 +344,7 @@ const sessionColumns: Record<keyof StoredSession, string> = {
   state: 'state',
   outside: 'outside',
   parentId: 'parent_id',
+  independentOrigin: 'independent_origin',
   agentSessionId: 'agent_session_id',
   configDir: 'config_dir',
   transcriptPath: 'transcript_path',
@@ -510,6 +516,15 @@ export class Store {
       .prepare(`${SESSION_ROWS} WHERE s.state = 'needs_you' AND s.attention_kind IS NOT 'review'`)
       .all() as Row[];
     return rows.map(toSession);
+  }
+
+  liveIndependentCount(origin: string): number {
+    const row = this.db
+      .prepare(
+        "SELECT count(*) AS total FROM sessions WHERE independent_origin = ? AND state NOT IN ('ended', 'archived')",
+      )
+      .get(origin);
+    return row!.total as number;
   }
 
   childrenOf(parentId: string): SessionRecord[] {
