@@ -10,6 +10,7 @@ export type ActionId =
   | 'shell'
   | 'closeShell'
   | 'phases'
+  | 'switchPanel'
   | 'back'
   | 'prevSession'
   | 'nextSession'
@@ -77,6 +78,7 @@ export function defaultShortcuts(platform: Platform): Record<ShortcutId, string>
     shell: 'Ctrl+`',
     closeShell: 'Mod+Shift+W',
     phases: 'Mod+Shift+P',
+    switchPanel: 'Ctrl+P',
     back: 'Shift+Backspace',
     prevSession: 'Alt+ArrowUp',
     nextSession: 'Alt+ArrowDown',
@@ -188,7 +190,8 @@ function isShortcutId(name: string): name is ShortcutId {
 const moves = new Set<ShortcutId>(['moveLeft', 'moveRight', 'moveUp', 'moveDown']);
 
 /** Why a key cannot be the key of an action. */
-export type KeyRefusal = 'unreadable' | 'escape' | 'reserved' | 'moveModifier' | 'modifier';
+export type KeyRefusal =
+  'unreadable' | 'escape' | 'reserved' | 'sessionSwitcher' | 'moveModifier' | 'modifier';
 
 const reservedCodes = new Set(['Enter', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 
@@ -196,6 +199,8 @@ const reservedCodes = new Set(['Enter', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLef
 // and the plain arrows act on the focused item, so no single key can take them.
 function keyRefusal(id: ShortcutId, key: ParsedKey): KeyRefusal | null {
   if (key.code === 'Escape') return 'escape';
+  if (id === 'switchPanel' && key.code === 'Tab' && key.ctrl && !key.mod && !key.alt)
+    return 'sessionSwitcher';
   if (id === 'back' && key.shift && key.code === 'Backspace') return null;
   if (id.startsWith('letter')) {
     const plain = !key.mod && !key.ctrl && !key.alt && !key.shift;
@@ -223,13 +228,19 @@ export function buildShortcutMap(
     if (text === null) texts[name] = null;
     else if (typeof text === 'string') {
       const key = parseKey(text);
-      if (key && !keyRefusal(name, key)) texts[name] = text;
+      if (key && !keyRefusal(name, platformKey(key, platform))) texts[name] = text;
     }
   }
   const map = new Map<ShortcutId, { text: string; key: ParsedKey }>();
   for (const [id, text] of Object.entries(texts) as Array<[ShortcutId, string | null]>) {
     const key = text === null ? null : parseKey(text);
     if (text !== null && key) map.set(id, { text, key: platformKey(key, platform) });
+  }
+  const panel = map.get('switchPanel');
+  if (panel && !Object.hasOwn(overrides, 'switchPanel')) {
+    for (const [id, entry] of map) {
+      if (id !== 'switchPanel' && sameParsedKey(entry.key, panel.key)) map.delete('switchPanel');
+    }
   }
   return map;
 }
@@ -250,7 +261,7 @@ export function checkShortcut(
 ): { refused: KeyRefusal } | { taken: ShortcutId } | null {
   const parsed = parseKey(text);
   if (!parsed) return { refused: 'unreadable' };
-  const refusal = keyRefusal(id, parsed);
+  const refusal = keyRefusal(id, platformKey(parsed, platform));
   if (refusal) return { refused: refusal };
   const key = platformKey(parsed, platform);
   for (const [other, entry] of buildShortcutMap(overrides, platform))

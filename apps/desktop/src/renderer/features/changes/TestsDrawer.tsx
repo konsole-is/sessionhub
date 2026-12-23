@@ -33,6 +33,10 @@ function describeRanges(ranges: Array<[number, number]>): string {
   return ranges.map(([from, to]) => (from === to ? `${from}` : `${from}-${to}`)).join(', ');
 }
 
+export function uncoveredLineCount(file: ChangeFile) {
+  return (file.uncovered ?? []).reduce((sum, [from, to]) => sum + to - from + 1, 0);
+}
+
 /** The tests of a changed file, as the agent described them, with what coverage says. */
 export function TestsDrawer({
   workspace,
@@ -48,7 +52,7 @@ export function TestsDrawer({
   useArrowList(drawer, { items: '[data-test-row]' });
   if (file.role === 'test' || file.role === 'generated') return null;
   const uncovered = file.uncovered;
-  const lineCount = (uncovered ?? []).reduce((sum, [from, to]) => sum + to - from + 1, 0);
+  const lineCount = uncoveredLineCount(file);
   return (
     <section ref={drawer} className={styles.tests} aria-label="Tests" data-part>
       <h3 className={styles.testsTitle}>Tests</h3>
@@ -78,7 +82,7 @@ export function TestsDrawer({
           </div>
         );
       })}
-      {workspace.coverageAt !== null && uncovered === null && (
+      {!workspace.detailsPending && workspace.coverageAt !== null && uncovered === null && (
         <p className={styles.muted}>The latest coverage report does not include this file.</p>
       )}
       {workspace.coverageAt !== null && uncovered !== null && (

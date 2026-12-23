@@ -48,6 +48,13 @@ const daemon = (patch: StoryBridgeOptions = {}): StoryBridgeOptions => ({
   ...patch,
   handlers: {
     'config.get': config,
+    'agents.models': ({ agent }) =>
+      agent === 'claude'
+        ? [
+            { value: 'sonnet', label: 'Sonnet' },
+            { value: 'opus', label: 'Opus' },
+          ]
+        : [{ value: 'codex-example', label: 'Codex example' }],
     'repositories.list': () => repositories,
     ...integrationAnswers([claudeConnected, codexConnected]),
     ...patch.handlers,

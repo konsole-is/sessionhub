@@ -3,10 +3,12 @@ import type { Change, ChangeFile, DiffFile, Thread, Workspace } from '@sessionhu
 import { bridge } from '../../api/bridge.ts';
 import { Badge } from '../../components/Badge.tsx';
 import { Icon } from '../../components/Icon.tsx';
-import { basename } from '../../components/format.ts';
+import { basename, plural } from '../../components/format.ts';
+import { useArrowList } from '../../keys/useArrowList.ts';
 import { useOwnMoves } from '../../keys/FocusZones.tsx';
 import { DiffStat } from './DiffStat.tsx';
-import { fileKey } from './threads.ts';
+import { rangeLabel } from './ThreadBlock.tsx';
+import { fileKey, waitingForSession } from './threads.ts';
 import styles from './Changes.module.css';
 
 const prStateLabel: Record<NonNullable<Workspace['pullRequest']>['state'], string> = {
@@ -26,6 +28,7 @@ interface FileNavProps {
   threads: Thread[];
   selected: FileRef | null;
   onSelect: (file: FileRef) => void;
+  onOpenThread?: (thread: Thread) => void;
   /** More marks on the row of a file, after its thread count. */
   fileBadge?: (file: FileRef) => ReactNode;
   /** True when the list is a column of its own among the parts of the view. */
@@ -100,7 +103,12 @@ function FileRow({
             {hiddenTests} {hiddenTests === 1 ? 'test' : 'tests'}
           </span>
         )}
-        {open > 0 && <Badge tone="attention">{open}</Badge>}
+        {open > 0 && (
+          <Badge tone="attention" title={plural(open, 'open comment')}>
+            <Icon name="comment" size={12} />
+            {open}
+          </Badge>
+        )}
         {badge}
         {diff && <DiffStat additions={diff.additions} deletions={diff.deletions} />}
       </button>
@@ -402,24 +410,90 @@ function MergedGroup(props: GroupProps) {
   );
 }
 
+function OpenComments({
+  threads,
+  showRoot,
+  onOpen,
+}: {
+  threads: Thread[];
+  showRoot: boolean;
+  onOpen: (thread: Thread) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const list = useRef<HTMLUListElement>(null);
+  useArrowList(list, { items: 'button' });
+  return (
+    <div className={styles.openComments}>
+      <button
+        type="button"
+        className={styles.navFile}
+        aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}
+      >
+        <Icon name="comment" size={14} />
+        {plural(threads.length, 'open comment')}
+        <Icon name={expanded ? 'up' : 'down'} size={12} />
+      </button>
+      {expanded && (
+        <ul ref={list}>
+          {threads.map((thread) => {
+            const path = showRoot ? `${basename(thread.root)}/${thread.path}` : thread.path;
+            const latest = thread.messages.at(-1);
+            return (
+              <li key={thread.id}>
+                <button
+                  type="button"
+                  className={styles.commentLink}
+                  data-comment-link={thread.id}
+                  title={path}
+                  onClick={() => onOpen(thread)}
+                >
+                  <span className={styles.navPath}>{path}</span>
+                  <span className={styles.navCount}>{rangeLabel(thread)}</span>
+                  {latest && (
+                    <span className={styles.commentPreview}>
+                      {waitingForSession(thread) && <span>Waiting for session · </span>}
+                      {latest.body}
+                    </span>
+                  )}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /** The changes of each folder of the session, each a group with its files. */
 export function FileNav({
   workspaces,
   threads,
   selected,
   onSelect,
+  onOpenThread,
   fileBadge,
   column = false,
 }: FileNavProps) {
-  const openThreads = useMemo(() => {
-    const counts = new Map<string, number>();
+  const open = useMemo(() => {
+    const ready: Thread[] = [];
+    const waiting: Thread[] = [];
     for (const thread of threads) {
       if (thread.resolved) continue;
+      if (waitingForSession(thread)) waiting.push(thread);
+      else ready.push(thread);
+    }
+    return [...ready, ...waiting];
+  }, [threads]);
+  const openThreads = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const thread of open) {
       const key = fileKey(thread.root, thread.path);
       counts.set(key, (counts.get(key) ?? 0) + 1);
     }
     return counts;
-  }, [threads]);
+  }, [open]);
   const diffsByRoot = useMemo(
     () =>
       new Map(
@@ -484,49 +558,53 @@ export function FileNav({
       ref={nav}
       className={styles.nav}
       aria-label="Changed files"
-      data-list-scroller
       tabIndex={-1}
       onKeyDown={onKeyDown}
       data-part
       data-part-start
       data-part-column={column || undefined}
     >
-      {workspaces.map((workspace) => {
-        const group: GroupProps = {
-          workspace,
-          showName,
-          diffs: diffsByRoot.get(workspace.root)!,
-          openThreads,
-          selected,
-          onSelect,
-          onEnter,
-          ...(fileBadge ? { fileBadge } : {}),
-        };
-        return (
-          <section key={workspace.root}>
-            {workspace.changes.length === 0 ? (
-              <>
-                <BranchLine workspace={workspace} showName={showName} />
-                <p className={styles.muted}>
-                  {workspace.isGit
-                    ? 'No changes against the base branch.'
-                    : 'Not a git repository.'}
-                </p>
-              </>
-            ) : (
-              <ul>
-                {isMergedOnMain(workspace) ? (
-                  <MergedGroup {...group} />
-                ) : (
-                  workspace.changes.map((change) => (
-                    <ChangeGroup key={change.id} change={change} {...group} />
-                  ))
-                )}
-              </ul>
-            )}
-          </section>
-        );
-      })}
+      {onOpenThread && open.length > 0 && (
+        <OpenComments threads={open} showRoot={showName} onOpen={onOpenThread} />
+      )}
+      <div className={styles.navFiles} data-list-scroller>
+        {workspaces.map((workspace) => {
+          const group: GroupProps = {
+            workspace,
+            showName,
+            diffs: diffsByRoot.get(workspace.root)!,
+            openThreads,
+            selected,
+            onSelect,
+            onEnter,
+            ...(fileBadge ? { fileBadge } : {}),
+          };
+          return (
+            <section key={workspace.root}>
+              {workspace.changes.length === 0 ? (
+                <>
+                  <BranchLine workspace={workspace} showName={showName} />
+                  <p className={styles.muted}>
+                    {workspace.isGit
+                      ? 'No changes against the base branch.'
+                      : 'Not a git repository.'}
+                  </p>
+                </>
+              ) : (
+                <ul>
+                  {isMergedOnMain(workspace) ? (
+                    <MergedGroup {...group} />
+                  ) : (
+                    workspace.changes.map((change) => (
+                      <ChangeGroup key={change.id} change={change} {...group} />
+                    ))
+                  )}
+                </ul>
+              )}
+            </section>
+          );
+        })}
+      </div>
     </nav>
   );
 }

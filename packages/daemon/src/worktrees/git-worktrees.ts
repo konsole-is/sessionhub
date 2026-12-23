@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { git } from '../git/git.ts';
-import { MARKER_FILE } from './hooks.ts';
+import { MARKER_FILE, readMarker } from './hooks.ts';
 import { pathFromGit, realPathOrNull } from '../fs/folders.ts';
 
 /** A linked worktree of a repository, as git lists it. */
@@ -57,7 +57,7 @@ export async function linkedWorktrees(
       path,
       branch: branch?.startsWith('refs/heads/') ? branch.slice('refs/heads/'.length) : null,
       head: value('HEAD') ?? null,
-      madeBy: folder ? readMarker(folder) : null,
+      madeBy: folder ? readMarker(join(folder, MARKER_FILE)) : null,
       createdAt: folder ? createdAt(folder) : 0,
       locked: value('locked') !== undefined,
     });
@@ -92,15 +92,7 @@ function adminFolders(common: string): Map<string, string> {
 export async function worktreeMaker(root: string): Promise<string | null> {
   try {
     const gitDir = (await git(root, ['rev-parse', '--path-format=absolute', '--git-dir'])).trim();
-    return readMarker(gitDir);
-  } catch {
-    return null;
-  }
-}
-
-function readMarker(folder: string): string | null {
-  try {
-    return readFileSync(join(folder, MARKER_FILE), 'utf8').trim() || null;
+    return readMarker(join(gitDir, MARKER_FILE));
   } catch {
     return null;
   }

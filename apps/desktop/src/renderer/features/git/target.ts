@@ -13,6 +13,8 @@ export interface GitTarget {
   nonce: number;
 }
 
+export type OpenGit = (target: Omit<GitTarget, 'nonce'>) => void;
+
 /** The id of the conversation entry that shows `entry`: a thread's id, or the entry's own. */
 export function conversationEntryId(entry: GitAlert['entry']): string {
   return entry.kind === 'thread' ? (entry.threadId ?? entry.id) : entry.id;

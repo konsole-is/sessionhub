@@ -201,7 +201,7 @@ describe('Conversation', () => {
     expect(within(entry('erin commented')).queryByText('bot')).not.toBeInTheDocument();
   });
 
-  it('shows the question with which the session handed an entry back', async () => {
+  it('shows the question in its own paragraph when the chat lacks the agent message', async () => {
     show(
       item({
         waiting: [
@@ -218,9 +218,11 @@ describe('Conversation', () => {
     );
     await openConversation();
     const replies = entry('src/export.ts lines 10-12');
-    expect(within(replies).getByRole('region', { name: /^With the session/ })).toHaveTextContent(
-      'the session asks you Rename it in the public API too?',
-    );
+    const chat = within(replies).getByRole('region', { name: /^With the session/ });
+    expect(within(chat).getByText(/^the session asks you$/i)).toBeVisible();
+    const question = within(chat).getByText('Rename it in the public API too?');
+    expect(question).toHaveRole('paragraph');
+    expect(question).toHaveTextContent(/^Rename it in the public API too\?$/);
     expect(entry('erin commented')).not.toHaveTextContent('Rename it in the public API too?');
   });
 

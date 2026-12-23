@@ -1,5 +1,5 @@
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { shellQuote } from '@sessionhub/protocol/node';
 import { makePrivateDir } from '../private-dir.ts';
 
@@ -41,13 +41,24 @@ export function allowShellStartup(file: string, mark: string, attach: (pid: numb
   return true;
 }
 
+const releaseAfterPrompt = (folder: string) => `__sessionhub_release() {
+  builtin cd -- ${inBash(folder)} || exit 1
+  PROMPT_COMMAND[-1]=__sessionhub_idle
+  __sessionhub_idle
+}
+PROMPT_COMMAND+=(__sessionhub_release)`;
+
 /**
  * The start file of a bash that reports its state. Windows does not tell which program of a
  * terminal runs in the foreground, so bash does: PS0 expands before each command, and
  * PROMPT_COMMAND runs before each prompt. The owner's own start files run first, as in a
  * window of Git Bash, and sessionhub does not change them.
  */
-const rcText = (stateFile: string) => `# sessionhub writes this file for each terminal.
+const rcText = (
+  stateFile: string,
+  checkout?: string,
+) => `# sessionhub writes this file for each terminal.
+${checkout ? `builtin cd -- ${inBash(checkout)} || exit 1` : ''}
 CHERE_INVOKING=1
 [ -f /etc/profile ] && . /etc/profile
 if [ -f ~/.bash_profile ]; then . ~/.bash_profile
@@ -59,13 +70,18 @@ unset CHERE_INVOKING
 __sessionhub_state=${inBash(stateFile)}
 __sessionhub_idle() { local status=$?; printf idle >| "$__sessionhub_state"; return $status; }
 PS0='$(printf busy >| "$__sessionhub_state")'"\${PS0-}"
-PROMPT_COMMAND="__sessionhub_idle\${PROMPT_COMMAND:+; $PROMPT_COMMAND}"
+${checkout ? releaseAfterPrompt(dirname(stateFile)) : 'PROMPT_COMMAND="__sessionhub_idle${PROMPT_COMMAND:+; $PROMPT_COMMAND}"'}
 `;
 
-/** Makes private shell files. With `trackJob`, Bash waits for allowShellStartup before loading profiles. */
+/**
+ * With trackJob, Bash waits for allowShellStartup before loading profiles.
+ * With a checkout, Bash enters it before profiles and returns to the state
+ * folder after the first prompt hooks.
+ */
 export function shellStateFiles(
   dir: string,
   terminalId: string,
+  checkout?: string,
   trackJob = false,
 ): ShellStateFiles {
   makePrivateDir(dir);
@@ -75,7 +91,7 @@ export function shellStateFiles(
   };
   rmSync(files.stateFile, { force: true });
   const startup = trackJob ? waitForJob(files.stateFile) : '';
-  writeFileSync(files.rcFile, startup + rcText(files.stateFile), { mode: 0o600 });
+  writeFileSync(files.rcFile, startup + rcText(files.stateFile, checkout), { mode: 0o600 });
   return files;
 }
 

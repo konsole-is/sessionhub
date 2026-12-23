@@ -23,6 +23,7 @@ import {
 } from '@sessionhub/protocol';
 import { ClaudeAdapter, collectTranscriptReplies } from './agents/claude-adapter.ts';
 import { inboxOf } from './agents/inbox-of.ts';
+import { listAgentModels } from './agents/agent-models.ts';
 import { HostedMcp } from './agents/hosted-mcp.ts';
 import { McpTools } from './agents/mcp-tools.ts';
 import { resolveOverviewLinks } from './agents/phase-links.ts';
@@ -322,6 +323,7 @@ export class Daemon {
       store: this.store,
       notifier: this.notifier,
       savedCopiesDir: this.paths.savedCopies,
+      hasIndependentSlot: (origin) => this.sessions.hasIndependentSlot(origin),
       agentProcessRunning: (id) => this.sessions.agentProcessRunning(id),
       shutdown: (id, event) => {
         const reason = this.sessions.stopReason(id);
@@ -832,7 +834,9 @@ export class Daemon {
       ),
       'worktrees.remove': ({ sessionId, path }) =>
         this.worktrees.remove(this.sessions.get(sessionId), path),
-      'changes.get': ({ sessionId }) => this.changes.view(this.sessions.get(sessionId)),
+      'changes.get': ({ sessionId, mode }) => this.changes.view(this.sessions.get(sessionId), mode),
+      'changes.patch': ({ sessionId, root, path, version }) =>
+        this.changes.patch(this.sessions.get(sessionId), root, path, version),
       'git.get': ({ sessionId }) => this.reviews.gitView(sessionId),
       'git.reply': async ({ key, target, body }) => {
         await this.reviews.reply(key, target, body);
@@ -859,8 +863,14 @@ export class Daemon {
         this.reviews.markRead(key, ids);
         return null;
       },
-      'files.read': async ({ sessionId, root, path, requireUtf8 }) => ({
-        content: await this.changes.readFile(this.sessions.get(sessionId), root, path, requireUtf8),
+      'files.read': async ({ sessionId, root, path, requireUtf8, version }) => ({
+        content: await this.changes.readFile(
+          this.sessions.get(sessionId),
+          root,
+          path,
+          requireUtf8,
+          version,
+        ),
       }),
       'files.locate': async (params) => {
         if ('sessionId' in params) {
@@ -931,6 +941,16 @@ export class Daemon {
       'restart.status': () => this.sessions.restartStatus(),
       'launcher.search': ({ query }) => this.launcher.search(query),
       'repositories.list': () => this.launcher.settingsRepositories(),
+      'agents.models': ({ agent }) => {
+        if (agent !== 'claude' && agent !== 'codex')
+          throw new RpcError('Unknown model provider', 'invalid');
+        const settings = this.config.agents[agent];
+        if (!settings) throw new RpcError('Unknown agent', 'invalid');
+        return listAgentModels(agent, this.env, {
+          command: settings.command,
+          shell: this.sessions.shellName(),
+        });
+      },
       'config.get': () => this.config,
       'config.set': ({ config }) => {
         this.config = saveConfig(this.paths.config, config);

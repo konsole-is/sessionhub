@@ -72,6 +72,18 @@ describe('ThreadBlock', () => {
       expect(waiting()).not.toBeInTheDocument();
     });
 
+    it('keeps waiting for a public fix after a private answer', () => {
+      const messages = [
+        message(1, 'you'),
+        { ...message(2, 'you'), privateReplyPending: false },
+        { ...message(3, 'agent'), privateReplyPending: false },
+      ];
+      const { rerender } = render(<ThreadBlock thread={review(messages)} />);
+      expect(waiting()).toBeVisible();
+      rerender(<ThreadBlock thread={review([...messages, message(4, 'agent')])} />);
+      expect(waiting()).toBeNull();
+    });
+
     it('shows a pending private reply when the owner expands a resolved review', () => {
       const resolved = review([
         { ...message(1, 'you'), privateReplyPending: true },

@@ -83,6 +83,20 @@ describe('useFileLinks', () => {
     expect((await source.find('t1', 'docs/notes.md'))[0]!.link.changed).toBe(true);
   });
 
+  it('requests only the file list for resolved links and skips it when no file exists', async () => {
+    const { request } = installBridge({
+      'files.locate': locate,
+      'changes.get': () => changesView(),
+    });
+    renderWithQueries(<Harness />);
+    await source.find('t1', 'gone.ts');
+    expect(request.mock.calls.map(([method]) => method)).toEqual(['files.locate']);
+    expect((await source.find('t1', 'retry.go'))[0]!.link.changed).toBe(true);
+    expect(request.mock.calls.filter(([method]) => method.startsWith('changes.'))).toEqual([
+      ['changes.get', { sessionId: 's1', mode: 'summary' }],
+    ]);
+  });
+
   it('links nothing when the daemon cannot locate the paths', async () => {
     locate.mockRejectedValue(new Error('no terminal t1'));
     renderWithQueries(<Harness />);

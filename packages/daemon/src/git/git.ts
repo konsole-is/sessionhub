@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { ChildProcess } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { createHash } from 'node:crypto';
@@ -13,6 +14,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
+import type { DiffFile } from '@sessionhub/protocol';
 import { shellQuote } from '@sessionhub/protocol/node';
 import { makePrivateDir } from '../private-dir.ts';
 import { matchFetchUrl } from '../hosts/links.ts';
@@ -50,6 +52,13 @@ export class GitTimeout extends Error {}
 
 /** How long a git call may run before it is killed: a FIFO in the configuration blocks it. */
 const GIT_TIMEOUT = 120_000;
+
+const gitSignal = new AsyncLocalStorage<AbortSignal>();
+
+/** Supplies the default abort signal for `runGit` calls within `work`. */
+export function withGitSignal<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T> {
+  return gitSignal.run(signal, work);
+}
 
 /**
  * Starts git. After `timeout` ms, git is killed with every helper that it started, such as
@@ -104,7 +113,8 @@ function runGit(
     keepRecord?: (record: string) => boolean;
   } = {},
 ): Promise<string> {
-  const { env = gitEnv(), maxBuffer = 64 * 1024 * 1024, timeout, input, signal } = options;
+  const { env = gitEnv(), maxBuffer = 64 * 1024 * 1024, timeout, input } = options;
+  const signal = options.signal ?? gitSignal.getStore();
   const keep = options.keepRecord;
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new Error(`git ${args.join(' ')} was stopped`));
@@ -435,6 +445,85 @@ export async function resolveBase(
   };
 }
 
+const DIFF_ARGS = [
+  '--literal-pathspecs',
+  'diff',
+  '--no-color',
+  '--no-ext-diff',
+  '--no-textconv',
+  '--submodule=short',
+  '--ignore-submodules=dirty',
+  '--src-prefix=a/',
+  '--dst-prefix=b/',
+  '--find-renames',
+];
+
+export interface ChangedPath {
+  path: string;
+  oldPath: string | null;
+  status: DiffFile['status'];
+  /** The modes and object IDs on both sides. Git uses zero for an unstaged edit. */
+  raw: string;
+  unstagedGitlink?: boolean;
+}
+
+/** All tracked edits against the base. Restricting the paths here would lose rename sources. */
+export async function changedPaths(
+  root: string,
+  base: string,
+  env: NodeJS.ProcessEnv,
+): Promise<ChangedPath[]> {
+  const fields = (
+    await git(root, [...DIFF_ARGS, '--raw', '--no-abbrev', '-z', base, '--'], undefined, env)
+  ).split('\0');
+  const files: ChangedPath[] = [];
+  for (let i = 0; i + 1 < fields.length;) {
+    const raw = fields[i++]!;
+    const kind = raw.slice(raw.lastIndexOf(' ') + 1)[0];
+    const oldPath = kind === 'R' ? fields[i++]! : null;
+    const path = fields[i++]!;
+    const status =
+      kind === 'R' ? 'renamed' : kind === 'D' ? 'deleted' : kind === 'A' ? 'added' : 'modified';
+    const file: ChangedPath = { path, oldPath, status, raw };
+    if (/^:\d{6} 160000 [0-9a-f]+ 0+ /.test(raw)) file.unstagedGitlink = true;
+    files.push(file);
+  }
+  return files;
+}
+
+export type DiffCounts = Pick<DiffFile, 'additions' | 'deletions' | 'binary'>;
+
+/** Counts for literal paths from changedPaths. Include both sides of each rename. */
+export async function diffCounts(
+  root: string,
+  base: string,
+  paths: string[],
+  env: NodeJS.ProcessEnv,
+): Promise<Map<string, DiffCounts>> {
+  const fields = (
+    await git(root, [...DIFF_ARGS, '--numstat', '-z', base, '--', ...paths], undefined, env)
+  ).split('\0');
+  const counts = new Map<string, DiffCounts>();
+  for (let i = 0; i < fields.length - 1; i++) {
+    const row = fields[i]!;
+    const first = row.indexOf('\t');
+    const second = row.indexOf('\t', first + 1);
+    // A rename has two NUL-delimited paths after an empty name.
+    let path = row.slice(second + 1);
+    if (!path) {
+      i += 2;
+      path = fields[i]!;
+    }
+    const binary = row.startsWith('-');
+    counts.set(path, {
+      binary,
+      additions: binary ? 0 : Number(row.slice(0, first)),
+      deletions: binary ? 0 : Number(row.slice(first + 1, second)),
+    });
+  }
+  return counts;
+}
+
 /** The most text of one file's diff that the Changes view shows. */
 export const MAX_FILE_DIFF = 8 * 1024 * 1024;
 const MAX_DIFF = 64 * 1024 * 1024;
@@ -450,8 +539,9 @@ const MAX_DIFF = 64 * 1024 * 1024;
 export function diffText(
   root: string,
   commit: string,
+  paths?: string[],
 ): Promise<{ text: string; tooLarge: number[] }> {
-  return diffRevisions(root, [commit]);
+  return diffRevisions(root, [commit], paths ? { paths } : {});
 }
 
 /**
@@ -500,7 +590,7 @@ export function takesAttrSource(version: string): boolean {
 async function diffRevisions(
   root: string,
   revisions: string[],
-  context: { args?: string[]; env?: Record<string, string>; cwd?: string } = {},
+  context: { args?: string[]; env?: Record<string, string>; cwd?: string; paths?: string[] } = {},
 ): Promise<{ text: string; tooLarge: number[] }> {
   const args = [
     ...NO_REPO_COMMANDS,
@@ -509,18 +599,11 @@ async function diffRevisions(
     'core.quotePath=false',
     '-c',
     'diff.suppressBlankEmpty=false',
-    'diff',
-    '--no-color',
-    '--no-ext-diff',
-    '--no-textconv',
-    '--submodule=short',
-    '--ignore-submodules=dirty',
-    '--src-prefix=a/',
-    '--dst-prefix=b/',
-    '--find-renames',
+    ...DIFF_ARGS,
     '-U3',
     ...revisions,
     '--',
+    ...(context.paths ?? []),
   ];
   const env = { ...(await withoutRepoFilters(root)), ...context.env };
   const parts: string[] = [];
@@ -925,8 +1008,8 @@ async function treeEntries(
 }
 
 /**
- * Files with the same mode and content on `ref`, or absent there for deletions. Empty when
- * git cannot read `ref`. With `since`, a state in later first-parent history also counts,
+ * Files matching `ref` in mode and content, or absent for deletions. An unreadable target
+ * gives an empty set unless `requireTarget`. With `since`, later first-parent states count,
  * including partial text matches for committed edits with the same path and mode.
  * For a clean checkout, `committed` reads modes and object IDs from HEAD, including gitlinks.
  * When comparing work after a squash merge, pass the merged PR head as `afterSquash`.
@@ -941,7 +1024,8 @@ export async function filesOnRef(
   {
     committed = false,
     afterSquash = null,
-  }: { committed?: boolean; afterSquash?: string | null } = {},
+    requireTarget = false,
+  }: { committed?: boolean; afterSquash?: string | null; requireTarget?: boolean } = {},
 ): Promise<Set<string>> {
   const landed = new Set<string>();
   if (files.length === 0) return landed;
@@ -964,7 +1048,10 @@ export async function filesOnRef(
     ref,
     paths,
     mirror ? mirrorEnv(mirror) : undefined,
-  ).catch(() => null);
+  ).catch((error) => {
+    if (requireTarget) throw error;
+    return null;
+  });
   if (!target) return landed;
   const { hashes: onRef, modes: modeOnRef } = target;
   const { hashes: working, modes: modeHere } = committed
@@ -1047,7 +1134,7 @@ export async function filesOnRef(
     if (same) landed.add(file.path);
     else if (file.status === 'deleted' || working.has(file.path)) pending.push(file);
   }
-  if (since && pending.length > 0) {
+  if (since && pending.length > 0 && (afterSquash || since !== ref)) {
     const history = await statesSince(mirror ?? root, since, ref, pending, mirror);
     const atMerge =
       afterSquash && since !== ref
@@ -1078,6 +1165,16 @@ export async function filesOnRef(
           readEnv,
         )
       : null;
+    // If the target still has the original blob, merging a different edit cannot
+    // leave its text unchanged. Look up all originals in one tree read.
+    const original =
+      tracked ??
+      (await treeEntries(
+        root,
+        since,
+        pending.filter((file) => file.status === 'modified').map((file) => file.path),
+        readEnv,
+      ));
     const candidates: { file: LandedCandidate; hash: string }[] = [];
     const historical: typeof candidates = [];
     for (const file of pending) {
@@ -1094,13 +1191,19 @@ export async function filesOnRef(
       for (const tree of [target, atMerge]) {
         if (tree?.modes.get(file.path) !== mode) continue;
         const hash = tree.hashes.get(file.path);
-        if (hash) hashes.add(hash);
+        if (hash && hash !== original.hashes.get(file.path)) hashes.add(hash);
       }
       for (const hash of hashes) candidates.push({ file, hash });
       if (!committed) continue;
       for (const state of history.get(file.path) ?? []) {
         const [pastMode, hash] = state.split(' ');
-        if (pastMode === mode && hash && !hashes.has(hash)) historical.push({ file, hash });
+        if (
+          pastMode === mode &&
+          hash &&
+          !hashes.has(hash) &&
+          hash !== original.hashes.get(file.path)
+        )
+          historical.push({ file, hash });
       }
     }
     for (const batch of [candidates, historical]) {
@@ -1606,6 +1709,38 @@ export async function repoFiles(root: string): Promise<string[]> {
   return (
     (await gitEntries(root, ['ls-files', '--cached', '--others', '--exclude-standard', '-z'])) ?? []
   );
+}
+
+export async function diffAttributes(
+  root: string,
+  paths: string[],
+): Promise<Map<string, Map<string, string>>> {
+  const values = new Map<string, Map<string, string>>();
+  if (!paths.length) return values;
+  const raw = await gitWithInput(
+    root,
+    [
+      'check-attr',
+      '-z',
+      '--stdin',
+      'diff',
+      'text',
+      'eol',
+      'filter',
+      'working-tree-encoding',
+      'ident',
+      'linguist-generated',
+    ],
+    paths.join('\0') + '\0',
+  );
+  const fields = raw.split('\0');
+  for (let i = 0; i + 2 < fields.length; i += 3) {
+    const path = fields[i]!;
+    const attrs = values.get(path) ?? new Map<string, string>();
+    attrs.set(fields[i + 1]!, fields[i + 2]!);
+    values.set(path, attrs);
+  }
+  return values;
 }
 
 /** Paths that `.gitattributes` marks as generated. */

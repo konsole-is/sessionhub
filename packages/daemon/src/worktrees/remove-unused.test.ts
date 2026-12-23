@@ -36,6 +36,13 @@ describe('removeUnusedWorktree', () => {
     expect(branchExists()).toBe(false);
   });
 
+  it('keeps a clean checkout and its branch when cancelling a launch', async () => {
+    const { created, branchExists } = sessionWorktree();
+    expect(await removeUnusedWorktree(created, false, true)).toBe('kept');
+    expect(existsSync(created.path)).toBe(true);
+    expect(branchExists()).toBe(true);
+  });
+
   it('keeps the worktree when git cannot list the filters of the worktree', async () => {
     const { created, home, branchExists } = sessionWorktree();
     vi.stubEnv(
@@ -117,17 +124,22 @@ describe('removeUnusedWorktree', () => {
     expect(branchExists()).toBe(true);
   });
 
-  it('an ignored .env alone does not keep it', async () => {
-    const { created, git, dir } = sessionWorktree();
-    writeFileSync(join(dir, '.gitignore'), '.env\n');
-    git(dir, 'add', '.gitignore');
-    git(dir, 'commit', '-q', '-m', 'ignore .env');
-    git(created.path, 'merge', '-q', '--ff-only', 'main');
-    const atMain = { ...created, baseCommit: git(dir, 'rev-parse', 'main') };
-    writeFileSync(join(created.path, '.env'), 'TOKEN=1\n');
-    expect(await removeUnusedWorktree(atMain, false)).toBe('removed');
-    expect(existsSync(created.path)).toBe(false);
-  });
+  it.each([true, false])(
+    'keeps an ignored .env only during launch cancellation (starting %s)',
+    async (starting) => {
+      const { created, git, dir } = sessionWorktree();
+      writeFileSync(join(dir, '.gitignore'), '.env\n');
+      git(dir, 'add', '.gitignore');
+      git(dir, 'commit', '-q', '-m', 'ignore .env');
+      git(created.path, 'merge', '-q', '--ff-only', 'main');
+      const atMain = { ...created, baseCommit: git(dir, 'rev-parse', 'main') };
+      writeFileSync(join(created.path, '.env'), 'TOKEN=1\n');
+      const result = await removeUnusedWorktree(atMain, false, starting);
+      expect(result).toBe(starting ? 'kept' : 'removed');
+      expect(existsSync(created.path)).toBe(starting);
+      expect(existsSync(join(created.path, '.env'))).toBe(starting);
+    },
+  );
 
   it('keeps one that holds another worktree with uncommitted work', async () => {
     const { created, git, dir, branchExists } = sessionWorktree();

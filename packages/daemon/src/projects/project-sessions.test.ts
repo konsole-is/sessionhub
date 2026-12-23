@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PendingPlanChange, Phase, RpcClient, Session } from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths, type Paths } from '@sessionhub/protocol/node';
 import { Daemon } from '../daemon.ts';
+import { sessionMarker } from '../worktrees/session-worktree.ts';
 import { fakeAgentCommand } from '../../test/helpers.ts';
 import { waitFor } from '../../test/review-daemon.ts';
 
@@ -135,6 +136,82 @@ describe('sessions in a project', () => {
       parent.id,
       childId,
     ]);
+  });
+
+  it('starts a sibling in the parent’s project and resolves folders from the caller', async () => {
+    const project = daemon.projects.create({ name: 'Export' });
+    const parent = await daemon.sessions.create({ cwd: repo, projectId: project.id });
+    const cwd = join(repo, 'parser');
+    mkdirSync(cwd);
+    const child = await daemon.sessions.create({ cwd, parentId: parent.id });
+    const caller = { sessionEnv: child.id, parentPid: 0 };
+    const reply = await daemon.mcp.call(caller, 'spawn_sibling_session', {
+      placement: 'parent',
+      cwd: '.',
+      prompt: 'Write the export guide',
+      title: 'Export guide',
+    });
+    const sibling = await listed(/Started session (\S+) /.exec(reply)![1]!);
+    expect(sibling).toMatchObject({
+      parentId: parent.id,
+      projectId: project.id,
+      cwd,
+      title: 'Export guide',
+    });
+    await expect(
+      daemon.mcp.call(caller, 'send_to_session', {
+        session_id: sibling.id,
+        text: 'Hello',
+      }),
+    ).rejects.toThrow(/not your parent/);
+  });
+
+  it('cancels the sibling launch if the parent changes projects during startup', async () => {
+    const linked = join(realpathSync(home), 'linked');
+    execFileSync('git', ['worktree', 'add', '-q', linked, '-b', 'linked'], { cwd: repo });
+    const previous = await daemon.sessions.create({ cwd: linked });
+    await client.request('sessions.stop', { sessionId: previous.id });
+    expect(await sessionMarker(linked)).toBe(previous.id);
+    const parent = await daemon.sessions.create({ cwd: repo });
+    const child = await daemon.sessions.create({ cwd: repo, parentId: parent.id });
+    const project = daemon.projects.create({ name: 'Export' });
+    const starting = daemon.mcp.call(
+      { sessionEnv: child.id, parentPid: 0 },
+      'spawn_sibling_session',
+      {
+        placement: 'parent',
+        cwd: linked,
+        prompt: 'Write the export guide',
+      },
+    );
+    daemon.projects.addSession(project.id, parent.id);
+    await expect(starting).rejects.toThrow(/parent changed projects/);
+    expect(daemon.store.childrenOf(parent.id).map((s) => s.id)).toEqual([child.id]);
+    expect(await sessionMarker(linked)).toBe(previous.id);
+  });
+
+  it('keeps an independent session outside the project of a nested caller', async () => {
+    const project = daemon.projects.create({ name: 'Export' });
+    const parent = await daemon.sessions.create({ cwd: repo, projectId: project.id });
+    const child = await daemon.sessions.create({
+      cwd: repo,
+      parentId: parent.id,
+      projectId: project.id,
+    });
+    const reply = await daemon.mcp.call(
+      { sessionEnv: child.id, parentPid: 0 },
+      'spawn_sibling_session',
+      {
+        placement: 'root',
+        cwd: '.',
+        prompt: 'Improve keyboard shortcuts',
+      },
+    );
+    expect(await listed(/Started session (\S+) /.exec(reply)![1]!)).toMatchObject({
+      parentId: null,
+      projectId: null,
+      cwd: repo,
+    });
   });
 
   it('adds a session to a project, and refuses one that is in another project', async () => {

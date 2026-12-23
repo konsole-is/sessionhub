@@ -12,3 +12,6 @@ export const manyGitCommands = { timeout: windows ? 90_000 : 30_000 };
 
 /** How long a test waits for something that another program does, such as a shell or a git hook. */
 export const waitTimeout = windows ? 30_000 : 8000;
+
+/** On Windows CI, a single installed Codex hook can take over ten seconds in PowerShell. */
+export const codexHookTimeout = Math.max(10_000, waitTimeout);

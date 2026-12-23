@@ -58,7 +58,7 @@ function newKey(projects: Projects, folder: string): string {
  */
 export const claudePreparer: WorktreePreparer = {
   extraCopyFiles: ['.claude/settings.local.json'],
-  async trust(mainCheckout, worktree, configDir) {
+  async trust(mainCheckout, worktree, configDir, mayTrust) {
     const file = claudeJsonFile(
       configDir ?? envValue('CLAUDE_CONFIG_DIR') ?? join(homedir(), '.claude'),
     );
@@ -76,6 +76,6 @@ export const claudePreparer: WorktreePreparer = {
     const key = keyOf(projects, worktree) ?? newKey(projects, worktree);
     const entry = projects[key];
     projects[key] = { ...(isObject(entry) ? entry : {}), hasTrustDialogAccepted: true };
-    replaceTrustRecord(file, JSON.stringify(data, null, 2));
+    replaceTrustRecord(file, JSON.stringify(data, null, 2), mayTrust);
   },
 };

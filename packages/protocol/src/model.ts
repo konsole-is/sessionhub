@@ -17,7 +17,7 @@ export interface Session {
   title: string;
   cwd: string;
   agent: string;
-  /** The model that the session started with, or null for the default of the agent. An older daemon leaves it out. */
+  /** The model passed at launch, or null when the agent chose. An older daemon leaves it out. */
   model?: string | null;
   state: SessionState;
   /** True for a session that started in a terminal outside sessionhub. */
@@ -766,6 +766,10 @@ export type FileStatus = 'added' | 'modified' | 'deleted' | 'renamed';
 export type FileRole = 'core' | 'generated' | 'mechanical' | 'test';
 
 export interface DiffFile {
+  /** A summary has empty hunks. Pass this version to changes.patch to read them. */
+  patchVersion?: string;
+  /** A symlink's patch version does not cover the target that files.read returns. */
+  symlink?: boolean;
   path: string;
   oldPath: string | null;
   status: FileStatus;
@@ -824,6 +828,8 @@ export interface Change {
 }
 
 export interface Workspace {
+  /** Roles, coverage and the landed group may change when the background checks finish. */
+  detailsPending?: boolean;
   /** The session that works in this folder. Comments on it go to that session. */
   sessionId: string;
   root: string;

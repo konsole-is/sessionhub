@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { slashed } from '../../../../test/platform.ts';
+import { isHeldOpen } from '../worktrees/folders-in-use.ts';
 import { findGitBash } from './git-bash.ts';
 import {
   allowShellStartup,
@@ -16,7 +17,7 @@ const windows = process.platform === 'win32';
 const newFolder = (name = 'sessionhub-shell-') => mkdtempSync(join(tmpdir(), name));
 
 it('waits for the current launch and confirmed job membership before releasing Bash', () => {
-  const { stateFile } = shellStateFiles(newFolder(), 't', true);
+  const { stateFile } = shellStateFiles(newFolder(), 't', undefined, true);
   const attach = vi.fn(() => false);
   const release = () => allowShellStartup(stateFile, 'current', attach);
   expect(release()).toBe(false);
@@ -88,17 +89,22 @@ describe.skipIf(process.platform === 'darwin')(
     });
 
     /** Starts a bash whose owner has the start file `bashrc`, and waits for its first prompt. */
-    async function start(bashrc = '', env: Record<string, string> = {}, cwd = newFolder()) {
+    async function start(
+      bashrc = '',
+      env: Record<string, string> = {},
+      cwd = newFolder(),
+      releaseFolder = false,
+    ) {
       const home = newFolder();
       writeFileSync(join(home, '.bashrc'), bashrc);
       const states = join(newFolder(), 'shells');
-      const { rcFile, stateFile } = shellStateFiles(states, 't');
+      const { rcFile, stateFile } = shellStateFiles(states, 't', releaseFolder ? cwd : undefined);
       host = new TerminalHost();
       host.spawn({
         id: 't',
         shell: windows ? findGitBash() : '/bin/bash',
         args: ['--rcfile', slashed(rcFile), '-i'],
-        cwd,
+        cwd: releaseFolder ? states : cwd,
         env: { ...(process.env as Record<string, string>), HOME: home, ...env },
         stateFile,
       });
@@ -128,8 +134,9 @@ describe.skipIf(process.platform === 'darwin')(
 
     it('does not pass the hosted MCP job marker to the next foreground job', async () => {
       const { host, stateFile } = await start();
-      host.write('t', 'printf mcp >| "$__sessionhub_state"; sleep 30\r');
-      await vi.waitFor(() => expect(readFileSync(stateFile, 'utf8')).toBe('mcp'));
+      host.write('t', `printf mcp >| "$__sessionhub_state"; ${agent}\r`);
+      await vi.waitFor(() => expect(host.buffer('t')).toContain('agent runs'), { timeout: 15_000 });
+      expect(readFileSync(stateFile, 'utf8')).toBe('mcp');
       expect(host.runsJob('t')).toBe(true);
       host.write('t', '\x03');
       await becomes(host, false);
@@ -193,6 +200,26 @@ describe.skipIf(process.platform === 'darwin')(
       await vi.waitFor(() => expect(existsSync(join(cwd, 'found.txt'))).toBe(true), {
         timeout: 15_000,
       });
+    });
+
+    it('releases the checkout once, after the profile and first prompt hooks run there', async () => {
+      const cwd = newFolder("owner's project ");
+      writeFileSync(join(cwd, 'project.txt'), 'project');
+      const { host, states } = await start(
+        `[ -f project.txt ] && loaded=yes
+PROMPT_COMMAND=(true 'if [[ $loaded == yes && -f project.txt ]]; then export PROJECT_READY=yes; fi')`,
+        {},
+        cwd,
+        true,
+      );
+      expect(isHeldOpen(cwd)).toBe(false);
+      host.write('t', 'echo "$PROJECT_READY" > ready.txt\r');
+      await vi.waitFor(() =>
+        expect(readFileSync(join(states, 'ready.txt'), 'utf8').trim()).toBe('yes'),
+      );
+      host.write('t', `builtin cd -- "${slashed(cwd)}"\r`);
+      host.write('t', 'echo here > found.txt\r');
+      await vi.waitFor(() => expect(existsSync(join(cwd, 'found.txt'))).toBe(true));
     });
 
     it('removes its files when it ends', async () => {

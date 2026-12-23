@@ -22,7 +22,7 @@ export function isGitItemUrl(url: string) {
   return /\/(?:pull|issues|merge_requests)\/\d+\/?$/.test(url);
 }
 
-function linkKey(url: string) {
+export function linkKey(url: string) {
   const parsed = URL.parse(url);
   return parsed?.hostname === 'github.com' &&
     /^\/[^/]+\/[^/]+\/(pull|issues)\/\d+\/?$/.test(parsed.pathname)

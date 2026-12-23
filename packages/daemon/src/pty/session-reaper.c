@@ -43,6 +43,8 @@ int main(int argc, char **argv) {
         fail(argv[1]);
     }
 
+    // The worktree check can count the reaper as a process using the checkout.
+    if (chdir("/") != 0) perror("chdir");
     report("shell", shell);
     int result = 0;
     for (;;) {
@@ -68,7 +70,6 @@ int main(int argc, char **argv) {
             close(STDIN_FILENO);
             close(STDOUT_FILENO);
             close(STDERR_FILENO);
-            if (chdir("/") != 0) perror("chdir");
         }
     }
 }

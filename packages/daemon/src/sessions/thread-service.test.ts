@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { tmpdir } from 'node:os';
 import { describe, expect, it, vi } from 'vitest';
 import { defaultConfig } from '@sessionhub/protocol';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
@@ -87,8 +88,9 @@ class FakeHost extends EventEmitter {
 function setup(sessions: Array<{ id: string; parentId?: string }>, copies: string[]) {
   const store = memoryStore();
   for (const { id, parentId = null } of sessions) {
-    store.insertSession(sessionRecord({ id, parentId, state: 'idle', needsReopen: true }));
-    store.insertTerminal({ id: `term-${id}`, sessionId: id, kind: 'agent', title: '', cwd: '/r' });
+    const cwd = tmpdir();
+    store.insertSession(sessionRecord({ id, parentId, cwd, state: 'idle', needsReopen: true }));
+    store.insertTerminal({ id: `term-${id}`, sessionId: id, kind: 'agent', title: '', cwd });
   }
   const host = new FakeHost();
   const notifier = quietNotifier();

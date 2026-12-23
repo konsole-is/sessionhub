@@ -61,6 +61,11 @@
 }
 
 .attention {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  justify-items: start;
+  overflow-wrap: anywhere;
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--attention-line);
   border-radius: var(--radius-lg);
@@ -68,7 +73,47 @@
   color: var(--attention);
 }
 
+.activityPane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.pinned {
+  flex: none;
+  max-height: 55%;
+  overflow: auto;
+  padding-bottom: var(--space-3);
+}
+
+.activityPane .activity {
+  margin-inline: calc(-1 * var(--space-2));
+  padding-inline: var(--space-2);
+  overflow: auto;
+}
+
+.attention > * {
+  max-width: 100%;
+}
+
+.attention button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.requestLabel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
 .attention p {
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.55;
   margin: 0;
 }
 
@@ -85,6 +130,7 @@
 }
 
 .actions {
+  flex-wrap: wrap;
   display: flex;
   gap: var(--space-2);
   margin-top: var(--space-2);

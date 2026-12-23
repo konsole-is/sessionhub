@@ -6,9 +6,14 @@ import { it, expect } from 'vitest';
 import { shellQuote } from '@sessionhub/protocol/node';
 import { fakeCodex } from '../../packages/daemon/test/helpers.ts';
 import { slashed } from '../platform.ts';
+import { codexHookTimeout } from '../timeouts.ts';
 import { agentScript, startTestDaemon, waitFor } from './harness.ts';
 
-it('runs installed Codex hooks and applies an MCP question at Stop', async () => {
+const startTimeout = 2 * codexHookTimeout + 5_000;
+const stopTimeout = codexHookTimeout + 5_000;
+const timeout = startTimeout + stopTimeout + 20_000;
+
+it('runs installed Codex hooks and applies an MCP question at Stop', { timeout }, async () => {
   const daemon = await startTestDaemon();
   const { client, home } = daemon;
   try {
@@ -19,7 +24,13 @@ it('runs installed Codex hooks and applies an MCP question at Stop', async () =>
     const command = [fakeCodex(home), slashed(script)].map(shellQuote).join(' ');
     const config = await client.request('config.get', {});
     await client.request('config.set', {
-      config: { ...config, agents: { ...config.agents, codex: { command, resume: null } } },
+      config: {
+        ...config,
+        agents: {
+          ...config.agents,
+          codex: { command, resume: null, model: '--model {model}', defaultModel: 'test-model' },
+        },
+      },
     });
     const { id: sessionId } = await client.request('sessions.create', {
       agent: 'codex',
@@ -41,7 +52,7 @@ it('runs installed Codex hooks and applies an MCP question at Stop', async () =>
           async () =>
             (await session()).state === state && (await output()).includes(`Sent ${event}`),
           `Codex did not finish ${event} and reach ${state}`,
-          state === 'working' ? 25_000 : 15_000,
+          state === 'working' ? startTimeout : stopTimeout,
         );
       } catch (error) {
         const buffer = await output();
@@ -53,6 +64,7 @@ it('runs installed Codex hooks and applies an MCP question at Stop', async () =>
       }
     };
     await waitForState('working');
+    expect(await output()).toContain('Model received: test-model');
     expect((await session()).agentSessionId).toBe('thread');
     const { mcp_servers } = parse(readFileSync(join(configDir, 'config.toml'), 'utf8')) as {
       mcp_servers: {

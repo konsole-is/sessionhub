@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
-import { checkedModel, modelArgs, modelTemplate } from './model-args.ts';
+import { modelTemplate } from '@sessionhub/protocol';
+import { checkedModel, modelArgs } from './model-args.ts';
 
 describe('modelTemplate', () => {
   it('is the model arguments of the agent configuration', () => {

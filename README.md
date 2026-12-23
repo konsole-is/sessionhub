@@ -78,6 +78,14 @@ To choose a target directly, use one of these commands. Plain `sessionhub instal
 
 Before the launcher or an interactive `sessionhub open` starts a session, it checks the selected profile. If setup is missing or incomplete, you can install or repair it, skip setup for this session, or cancel. Skipping can leave session activity and reports unavailable. To start new sessions with Codex by default, select `codex` under **Default agent** in Settings.
 
+### Choose a default model
+
+Open **Settings** > **Agents** > **Providers**. Expand `claude` or `codex` and choose a **Default model** from the list that the installed CLI reports. Each agent has its own setting. If a model is missing or the list fails to load, choose **Custom model…**, enter the model name or ID, and select **Save**.
+
+New sessions use that default unless they request a specific model. Reopened sessions keep their original choice. To clear a default, choose **Use agent default**.
+
+The built-in commands already include **Model arguments**. If you use a custom command, make sure its model arguments include `{model}`, as in `--model {model}`. Use **Custom model…** if the command selects a remote server or profile that Sessionhub cannot query.
+
 ### Approve Codex hooks
 
 On Windows, Codex runs the hooks in PowerShell even when the session starts in Git Bash. The installed hooks and MCP server set `ELECTRON_RUN_AS_NODE=1` to run the CLI inside `sessionhub.exe`. Use the native `codex.exe` for queued messages. Windows batch launchers cannot forward messages that span multiple lines.
