@@ -107,7 +107,7 @@
   padding: 0;
   border: 0;
   background: none;
-  color: var(--text-muted);
+  color: var(--text-dim);
   font: inherit;
   font-size: var(--text-sm);
   text-align: left;
@@ -131,7 +131,7 @@
   display: flex;
   gap: var(--space-2);
   align-items: center;
-  color: var(--text-muted);
+  color: var(--text-dim);
   font-size: var(--text-sm);
 }
 
@@ -155,6 +155,18 @@
   gap: var(--space-2);
   align-items: center;
   margin-top: var(--space-2);
+}
+
+.changedText {
+  max-width: 760px;
+  padding-left: var(--space-3);
+  margin-bottom: var(--space-2);
+  border-left: 2px solid var(--agent);
+}
+
+.changedText > p {
+  margin: 0 0 var(--space-1);
+  color: var(--text-dim);
 }
 
 .editField textarea,
@@ -202,6 +214,6 @@
   border: 0;
   border-radius: 50%;
   background: var(--border-strong);
-  color: var(--text-muted);
+  color: var(--text-dim);
   cursor: pointer;
 }

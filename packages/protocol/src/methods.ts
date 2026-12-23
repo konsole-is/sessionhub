@@ -25,6 +25,7 @@ import type {
   SessionAlert,
   Terminal,
   Thread,
+  ThreadAbout,
   Worktree,
   WorktreeRemoval,
 } from './model.ts';
@@ -119,6 +120,12 @@ export interface CreateThreadParams {
    * ignored.
    */
   head?: string;
+  /**
+   * Only in a review session: makes the message part of the private discussion about this
+   * comment. The daemon then takes the path and the lines of the comment. It refuses a comment
+   * that is no longer in the review with the code `invalid`.
+   */
+  about?: Extract<ThreadAbout, { kind: 'comment' | 'overall' }>;
 }
 
 export interface ReadFileParams {
@@ -400,21 +407,25 @@ export interface Methods {
     result: ReviewComment;
   };
   /**
-   * Accepts a proposal as a draft, rejects a comment, takes the rejection back, deletes a draft,
-   * or edits the body or the lines of a comment. Returns null after a delete. An edit of the lines needs `head`, the
-   * `ReviewView.head` that they were picked at. The daemon refuses it with the code `outdated`
-   * when `head` is not the pinned head, and with the code `invalid` when `head` is missing.
-   * `accept` takes only a proposal, `delete` only a draft, `reject` and `edit` a proposal or a
-   * draft, and an edited comment is a draft. `undo` takes a comment that was rejected since the
-   * last Submit, and gives it the state from before. Any other action, and any action on a `submitted` comment,
-   * fails with the code `invalid`.
+   * Accepts a proposal as a draft, rejects a comment, takes the rejection back, deletes a draft, or
+   * edits the body or the lines of a comment. Returns null after a delete. An edit of the lines
+   * needs `head`, the `ReviewView.head` that they were picked at. The daemon refuses it with the
+   * code `outdated` when `head` is not the pinned head, and with the code `invalid` when `head` is
+   * missing. When `replaces` is given, every action but `undo` and an edit without `body` fails
+   * with the code `outdated` if it is not the body that the comment has now. `accept` takes only a
+   * proposal, `delete` only a draft, `reject` and `edit` a proposal or a draft, and an edited
+   * comment is a draft. `undo` takes a comment that was rejected since the last Submit, and gives
+   * it the state from before. `restore` takes a proposal or a draft with `previous`, and gives it
+   * that text back. Any other action, and any action on a `submitted` comment, fails with the code
+   * `invalid`.
    */
   'reviews.updateComment': {
     params: {
       sessionId: string;
       id: number;
-      action: 'accept' | 'reject' | 'undo' | 'delete' | 'edit';
+      action: 'accept' | 'reject' | 'undo' | 'restore' | 'delete' | 'edit';
       body?: string;
+      replaces?: string;
       fromLine?: number | null;
       toLine?: number;
       head?: string;
@@ -429,19 +440,32 @@ export interface Methods {
   /**
    * Keeps `body` as the overall comment of the review, or removes the overall comment when `body`
    * is blank. `proposal` is the `at` of the proposed overall comment that the owner changed: that
-   * proposal then goes away. A newer proposal stays beside the text of the owner. `head` and
-   * `base` are those of the `ReviewView` that the owner wrote the text at, and the pinned ones
-   * without them.
+   * proposal then goes away. A newer proposal stays beside the text of the owner. `head` and `base`
+   * are those of the `ReviewView` that the owner wrote the text at, and the pinned ones without
+   * them. When `replaces` is given, fails with the code `outdated` if it is not the overall comment
+   * now, empty for none. With `proposal`, it has no effect while a proposal waits and
+   * `ReviewView.overall` is null.
    */
   'reviews.setOverall': {
-    params: { sessionId: string; body: string; head?: string; base?: string; proposal?: number };
+    params: {
+      sessionId: string;
+      body: string;
+      head?: string;
+      base?: string;
+      proposal?: number;
+      replaces?: string;
+    };
     result: null;
   };
   /**
    * Makes the proposed overall comment the one of the owner. `proposal` is its `at`. Fails with
-   * the code `outdated` when the review session proposed another one since, or the diff changed.
+   * the code `outdated` when the review session proposed another one since, the diff changed, or
+   * `replaces` is given and is not the overall comment now, empty for none.
    */
-  'reviews.useProposedOverall': { params: { sessionId: string; proposal: number }; result: null };
+  'reviews.useProposedOverall': {
+    params: { sessionId: string; proposal: number; replaces?: string };
+    result: null;
+  };
   /**
    * Sends one GitHub review with every draft that is not outdated, and returns how many went
    * out. Fails with the code `pending_review` while the owner has a review on GitHub that is
@@ -452,8 +476,22 @@ export interface Methods {
    * Submit of the review runs. A failure leaves every draft a draft.
    */
   'reviews.submit': {
-    /** `head` and `base` are the pins of the diff that the owner reviewed. */
-    params: { sessionId: string; event: ReviewEvent; body: string; head: string; base?: string };
+    /**
+     * `head` and `base` are the pins of the diff that the owner reviewed. `overall` and `proposal`
+     * are the texts of the overall comment and of the proposed one that the owner saw, or null for
+     * none. `comments` are the comments that the owner saw as ready to send. When the review has
+     * others now, or another text, the daemon sends nothing and fails with the code `outdated`.
+     */
+    params: {
+      sessionId: string;
+      event: ReviewEvent;
+      body: string;
+      head: string;
+      base?: string;
+      overall?: string | null;
+      proposal?: string | null;
+      comments?: Array<Pick<ReviewComment, 'id' | 'body'>>;
+    };
     result: { submitted: number };
   };
   'projects.review': {

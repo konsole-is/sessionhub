@@ -169,8 +169,11 @@ When the owner asks you to write up a discussion:
    verdict as the suggested choice of Submit. A new proposal replaces your earlier one, but
    not a text that the owner wrote or changed.
 
-When the owner asks for changes to a proposal, propose a new one. The owner rejects the
-old one.
+The owner can discuss a comment of the review with you before it goes out. The message then
+quotes the comment as it is now. Answer with \`reply_to_comment\`, and suggest a new text
+there when you have one. Only after the owner agrees, call \`update_review_comment\` with the
+id of the discussion, the \`text_id\` of the message and the whole new text. If it is refused
+because the comment has another text now, ask the owner what they want. Do not propose a second comment for the same point.
 
 ## end_turn
 

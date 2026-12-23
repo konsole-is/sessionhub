@@ -347,9 +347,10 @@ export class ChangesService {
     for (const ref of await this.roots(session)) workspaces.push(await this.workspace(ref, mode));
     // Folders whose work is finished go last, so the open work stays at the top.
     workspaces.sort((a, b) => Number(finished(a)) - Number(finished(b)));
-    // A comment, review text or conflict that the owner sent from the Git tab is not on code.
+    // What the owner sent from the Git tab as a comment, review text or conflict is not on code,
+    // and a discussion about a comment of a review shows with that comment.
     const all = [session, ...this.store.descendantsOf(session.id)].flatMap((owner) =>
-      this.store.threadsOf(owner.id).filter((thread) => !thread.host?.entry),
+      this.store.threadsOf(owner.id).filter((thread) => !thread.host?.entry && !thread.about),
     );
     return {
       sessionId: session.id,

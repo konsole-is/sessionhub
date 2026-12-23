@@ -83,6 +83,23 @@ describe('ReviewView files', () => {
     ).toBeVisible();
   });
 
+  it('shows a discussion with its comment, and not as a thread on the lines', async () => {
+    bridge(
+      reviewView({
+        comments: [reviewComment({ id: 4, toLine: 5 })],
+        threads: [
+          thread({ id: 9, fromLine: 5, toLine: 5, about: { kind: 'comment', id: 4 } }),
+          thread({ id: 10, path: '', fromLine: null, toLine: null, about: { kind: 'overall' } }),
+        ],
+      }),
+    );
+    show();
+    const comment = await screen.findByRole('group', { name: 'Comment in your review, Line 5' });
+    expect(within(comment).getByRole('button', { name: 'Discuss' })).toBeVisible();
+    expect(screen.queryByRole('region', { name: /^Private to you/ })).toBeNull();
+    expect(screen.queryByText('Private to you')).toBeNull();
+  });
+
   it('keeps the width of the file list for the next time', async () => {
     bridge(reviewView());
     const { unmount } = show();
@@ -257,6 +274,7 @@ describe('ReviewView comments', () => {
       sessionId: 's1',
       id: 7,
       action: 'accept',
+      replaces: reviewComment().body,
     });
   });
 
@@ -276,6 +294,7 @@ describe('ReviewView comments', () => {
       sessionId: 's1',
       id: 7,
       action: 'reject',
+      replaces: 'Use a constant.',
     });
   });
 
@@ -314,7 +333,10 @@ describe('ReviewView comments', () => {
     await user.click(screen.getByRole('button', { name: 'Save and accept' }));
     const updates = request.mock.calls.filter(([method]) => method === 'reviews.updateComment');
     expect(updates).toEqual([
-      ['reviews.updateComment', { sessionId: 's1', id: 7, action: 'edit', body: 'New' }],
+      [
+        'reviews.updateComment',
+        { sessionId: 's1', id: 7, action: 'edit', body: 'New', replaces: 'Old' },
+      ],
     ]);
   });
 
@@ -328,6 +350,7 @@ describe('ReviewView comments', () => {
       sessionId: 's1',
       id: 3,
       action: 'delete',
+      replaces: reviewComment({ id: 3 }).body,
     });
   });
 
@@ -835,6 +858,7 @@ describe('ReviewView comments on code that changed', () => {
       sessionId: 's1',
       id: 5,
       action: 'delete',
+      replaces: 'Keep this?',
     });
   });
 

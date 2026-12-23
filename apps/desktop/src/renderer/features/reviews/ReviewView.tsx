@@ -42,10 +42,10 @@ import {
   CommentBlock,
   HostThreadBlock,
   lineComments,
-  ReviewContext,
-  type ReviewState,
 } from './ReviewComments.tsx';
+import { ReviewContext, type ReviewState } from './reviewState.ts';
 import { ReviewHeader } from './ReviewHeader.tsx';
+import { codeThreads } from './review.ts';
 import { SubmitBar } from './SubmitBar.tsx';
 import { useUnsavedField } from './unsaved.ts';
 import styles from './ReviewView.module.css';
@@ -115,7 +115,7 @@ function marksByFile(view: View) {
   };
   for (const thread of view.hostThreads)
     if (!thread.resolved) mark(thread.path, thread.startLine, thread.line, 'host');
-  for (const thread of view.threads)
+  for (const thread of codeThreads(view))
     if (!thread.resolved && !thread.outdated)
       mark(thread.path, thread.fromLine, thread.toLine, 'private');
   const hosts = new Map(view.hostThreads.map((thread) => [thread.id, thread]));
@@ -405,8 +405,10 @@ export function ReviewView({
   const isQuestion = (thread: Thread) => thread.path === firstPath && thread.toLine === null;
   const fileThreads = useMemo(
     () =>
-      (view?.threads ?? []).filter((thread) => thread.path !== firstPath || thread.toLine !== null),
-    [view?.threads, firstPath],
+      view
+        ? codeThreads(view).filter((thread) => thread.path !== firstPath || thread.toLine !== null)
+        : [],
+    [view, firstPath],
   );
   /** A question about the whole pull request, or a thread on a file that shows no lines. */
   const isAboutAll = (thread: Thread) => isQuestion(thread) || !openable.has(thread.path);
@@ -526,7 +528,7 @@ export function ReviewView({
   if (focus && handledFocus !== focus.nonce && (!isStale || error) && !isFetching) {
     setHandledFocus(focus.nonce);
     const root = view.workspace.root;
-    const thread = focus.path ? null : findFocusedThread(view.threads, focus);
+    const thread = focus.path ? null : findFocusedThread(codeThreads(view), focus);
     const target = focus.path
       ? focus.path.startsWith(`${root}/`)
         ? focus.path.slice(root.length + 1)
@@ -561,10 +563,12 @@ export function ReviewView({
   const marks = located ? lineMarks.get(located.file.path) : undefined;
   const testMarks = testLink ? lineMarks.get(testLink.testPath) : undefined;
   const threadsOf = (filePath: string) => {
-    const list = view.threads.filter((thread) => thread.path === filePath && !isAboutAll(thread));
+    const list = codeThreads(view).filter(
+      (thread) => thread.path === filePath && !isAboutAll(thread),
+    );
     return list.length > 0 ? list : noThreads;
   };
-  const aboutAll = view.threads.filter(isAboutAll);
+  const aboutAll = codeThreads(view).filter(isAboutAll);
   // A thread on a binary file shows in the list of comments on code that changed.
   const openBinary = view.workspace.diff.some((diff) => diff.path === path && diff.binary);
   const lineless = view.hostThreads.filter(

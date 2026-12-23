@@ -284,8 +284,9 @@ export interface CodeHost extends HostLinks {
    */
   reviewRequested(): Promise<{ rows: HostPullRequestRow[]; incomplete: string | null }>;
   /**
-   * Sends one review of the owner, with its threads and replies. Unless it rejects with
-   * `MAY_HAVE_PUBLISHED_TEXT`, a rejection means that the host did not publish the review.
+   * Sends one review of the owner, with its threads and replies, and resolves with its id.
+   * Unless it rejects with `MAY_HAVE_PUBLISHED_TEXT`, a rejection means that the host did not
+   * publish the review.
    * Rejects with an `RpcError` of the code `pending_review` and the text `PENDING_REVIEW_TEXT`
    * while the owner has a review on the pull request that is not submitted. It resolves when
    * the answer of the host was lost but the host has the review. It rejects with the code
@@ -294,5 +295,5 @@ export interface CodeHost extends HostLinks {
    * check for or remove a pending review that this call may have made, unless it rejects with
    * `MAY_HAVE_PUBLISHED_TEXT`.
    */
-  submitReview(input: SubmitReviewInput): Promise<void>;
+  submitReview(input: SubmitReviewInput): Promise<string>;
 }

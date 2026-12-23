@@ -5,6 +5,7 @@ import {
   type CreateThreadParams,
   type HostItem,
   type Thread,
+  type ThreadAbout,
   RpcError,
 } from '@sessionhub/protocol';
 
@@ -15,6 +16,7 @@ import { changesChanged, gitChanged, type Notifier } from '../notifier.ts';
 import type { Store } from '../store/store.ts';
 import type { SessionService } from './session-service.ts';
 import { formatComment } from './terminal-input.ts';
+import { textId } from './text-id.ts';
 
 /** What a block of a review and its threads tells the agent, before the first reference. */
 const REVIEW_GUIDE = [
@@ -86,6 +88,9 @@ export const AUTO_FIX_PURPOSE = 'new review feedback to handle';
 const PRIVATE_DISCUSSION =
   'Private discussion only. Use reply_to_comment with the exact negative comment id above. Do not change code, push, post or resolve anything.';
 
+const discussionRule = (threadId: number, text: string, outdated: boolean) =>
+  `${outdated ? 'The code changed since this comment, so its lines are those of an earlier commit. ' : ''}Private discussion about this comment of the review, which is not sent yet. Answer with reply_to_comment. Only when the owner agrees on a new text, replace the comment with update_review_comment, comment_id ${threadId} and text_id ${textId(text)}.`;
+
 const NO_TRACKING_SESSION =
   'no running session tracks this pull request; reopen one to answer here';
 
@@ -134,12 +139,14 @@ export class ThreadService {
   /**
    * Starts a thread of the owner and types its first message into the session. Rejects with
    * `invalid` for an empty body, and in a review session with `outdated` for a `head` that is
-   * not the pinned head.
+   * not the pinned head. With `about`, the message goes to the discussion about that comment,
+   * which starts with the first one.
    */
   async create(params: CreateThreadParams): Promise<Thread> {
     if (!params.body.trim()) throw new RpcError('the comment is empty', 'invalid');
     this.sessions.get(params.sessionId);
     await this.sessions.refreshAgents();
+    if (params.about) return this.discuss(params.sessionId, params.about, params.body);
     // A new head can move the pins during the await above, so the check comes after it.
     const review = this.store.review(params.sessionId);
     if (review && params.head !== undefined && params.head !== review.head)
@@ -172,6 +179,7 @@ export class ThreadService {
     this.checkReply(thread, body);
     const host = thread.host;
     const key = host && this.reviews.keyOf(host.prUrl);
+    if (thread.about) return this.discuss(thread.sessionId, thread.about, body);
     return this.store.transaction(() => {
       if (!host) return this.addAndSend(target, body);
       if (key) this.store.openDiscussion(key, host.threadId, Date.now());
@@ -179,6 +187,62 @@ export class ThreadService {
       if (key) this.reviews.touch(key);
       return reply;
     });
+  }
+
+  /**
+   * Adds the owner's message to the discussion about a comment of the review in progress, and
+   * types it into the session with the text of the comment as it is now.
+   */
+  private discuss(sessionId: string, about: ThreadAbout, body: string): Thread {
+    return this.store.transaction(() => {
+      const { by, text, outdated = false, ...place } = this.discussed(sessionId, about);
+      const threadId =
+        this.store.discussionAbout(sessionId, about)?.id ??
+        this.store.createThread({
+          sessionId,
+          root: this.sessions.get(sessionId).cwd,
+          ...place,
+          about,
+        });
+      this.store.updateThread(threadId, place);
+      return this.addAndSend(threadId, body, discussionRule(threadId, text, outdated), 'local', {
+        author: by === 'agent' ? 'you' : 'the owner',
+        text,
+      });
+    });
+  }
+
+  /** The comment that a discussion is about. Rejects with `invalid` when it left the review. */
+  private discussed(sessionId: string, about: ThreadAbout) {
+    const review = this.store.review(sessionId);
+    if (!review) throw new RpcError(`session ${sessionId} is no review session`, 'invalid');
+    if (about.kind === 'comment') {
+      const comment = this.store.reviewComment(about.id);
+      if (
+        comment?.sessionId !== sessionId ||
+        comment.replyTo !== null ||
+        (comment.state !== 'draft' && comment.state !== 'proposed')
+      )
+        throw new RpcError('this comment is no longer in the review', 'invalid');
+      const { path, toLine, body: text, origin: by, outdated } = comment;
+      return { path, fromLine: comment.fromLine ?? toLine, toLine, text, by, outdated };
+    }
+    const place = { path: '', fromLine: null, toLine: null };
+    if (about.kind === 'overall') {
+      const { overall } = review;
+      if (overall?.body) return { ...place, text: overall.body, by: overall.by };
+      const proposed = overall ? null : review.proposedReview;
+      if (proposed?.head === review.head && proposed.base === review.base) {
+        // A push removes a proposed overall comment. One that the owner discusses stays.
+        const { body, event, at, head, base } = proposed;
+        this.store.updateReview(sessionId, {
+          overall: { body, event, by: 'agent', at, head, base },
+          proposedReview: null,
+        });
+        return { ...place, text: body, by: 'agent' as const };
+      }
+    }
+    throw new RpcError('this comment is no longer in the review', 'invalid');
   }
 
   private replyTarget(threadId: number, viewerArg: unknown): number {
@@ -610,6 +674,7 @@ export class ThreadService {
     body: string,
     instruction?: string,
     mode: 'private' | 'fix' | 'local' = 'local',
+    comment?: { author: string; text: string },
   ): Thread {
     const thread = this.get(threadId);
     const edits = thread.host?.entry === 'comment' || thread.host?.entry === 'review';
@@ -631,7 +696,7 @@ export class ThreadService {
     const text = formatComment(
       privateReply ? { ...thread, id: -messageId } : thread,
       body,
-      reviewer ? { author: reviewer.authorName, text: reviewer.body } : undefined,
+      reviewer ? { author: reviewer.authorName, text: reviewer.body } : comment,
       instruction,
     );
     const resolved =
@@ -685,7 +750,9 @@ export class ThreadService {
       return 'Reply recorded.';
     }
     let answer = 'Reply recorded.';
-    if (resolve && (!host || entry)) this.store.updateThread(threadId, { resolved: true });
+    // A discussion about a comment ends with the comment.
+    if (resolve && (!host || entry) && !thread.about)
+      this.store.updateThread(threadId, { resolved: true });
     if (resolve && key) {
       // markRead and touch settle the session, so the question goes first.
       if (!discussing) this.store.clearHostQuestion(key, ref!);

@@ -1,4 +1,10 @@
-import type { ReviewComment, ReviewOverall, ReviewView } from '@sessionhub/protocol';
+import type {
+  ReviewComment,
+  ReviewOverall,
+  ReviewView,
+  Thread,
+  ThreadAbout,
+} from '@sessionhub/protocol';
 
 /** The suggestions of the agent that the owner can still accept. */
 export const toDecide = (view: ReviewView) =>
@@ -40,6 +46,20 @@ export function afterSubmit(now: ReviewView, sent: ReviewView): ReviewView {
     comments: now.comments.filter((comment) => !gone.has(comment.id)),
   };
 }
+
+/** What the owner can discuss with the agent before it goes out. */
+export type Discussed = Extract<ThreadAbout, { kind: 'comment' | 'overall' }>;
+
+/** The private discussion about `about`, once the owner started it. */
+export const discussionOf = (view: ReviewView, about: Discussed): Thread | undefined =>
+  view.threads.find(
+    ({ about: other }) =>
+      other?.kind === about.kind &&
+      (about.kind === 'overall' || (other.kind === 'comment' && other.id === about.id)),
+  );
+
+/** The private threads on lines and files, without the discussions about a comment. */
+export const codeThreads = (view: ReviewView) => view.threads.filter((thread) => !thread.about);
 
 /** The comments of the review in progress, in the order of the files in Changes and their lines. */
 export function commentsInOrder(view: ReviewView): ReviewComment[] {

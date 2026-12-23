@@ -159,9 +159,10 @@ export class FakeCodeHost implements CodeHost {
   submitFail: Error | null = null;
   /** What `submitReview` waits for before it answers, or null. */
   submitGate: Promise<void> | null = null;
-  async submitReview(input: SubmitReviewInput): Promise<void> {
+  async submitReview(input: SubmitReviewInput): Promise<string> {
     await this.submitGate;
     if (this.submitFail) throw this.submitFail;
     this.submitted.push(input);
+    return `PRR_${this.submitted.length}`;
   }
 }

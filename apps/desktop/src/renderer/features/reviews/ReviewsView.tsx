@@ -3,7 +3,7 @@ import { useReview } from '../../api/queries.ts';
 import { Badge } from '../../components/Badge.tsx';
 import { useStoredWidth, WidthResizer, type WidthBounds } from '../../components/WidthResizer.tsx';
 import { useParts } from '../../keys/useParts.ts';
-import { ReviewContext, type ReviewState } from './ReviewComments.tsx';
+import { ReviewContext, type ReviewState } from './reviewState.ts';
 import { overallOf, sendable, toDecide } from './review.ts';
 import { SubmitBar } from './SubmitBar.tsx';
 import { YourReview, type OpenFile } from './YourReview.tsx';

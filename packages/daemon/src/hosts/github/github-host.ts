@@ -390,7 +390,7 @@ export class GithubHost implements CodeHost {
     return reviewRequested(this.graphql);
   }
 
-  submitReview(input: SubmitReviewInput): Promise<void> {
+  submitReview(input: SubmitReviewInput): Promise<string> {
     return submitReview(this.graphql, input);
   }
 }

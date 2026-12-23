@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { ReviewComment } from '@sessionhub/protocol';
+import { RpcError, type ReviewComment } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { keys } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
@@ -11,15 +11,10 @@ import { when } from '../../components/format.ts';
 import { LoadingDots } from '../../components/LoadingDots.tsx';
 import { Markdown } from '../overview/Markdown.tsx';
 import { useRestartHint } from '../restart/hint.ts';
+import { Discussion, DiscussButton, UpdatedNote } from './Discussion.tsx';
 import { Excerpt } from './Excerpt.tsx';
-import {
-  CommentContent,
-  EditField,
-  focusBlock,
-  lineLabel,
-  useReviewState,
-  useUpdateComment,
-} from './ReviewComments.tsx';
+import { CommentContent, EditField, lineLabel, useUpdateComment } from './ReviewComments.tsx';
+import { focusBlock, useReviewState } from './reviewState.ts';
 import { commentsInOrder, isCurrent, overallOf, sendable, toDecide } from './review.ts';
 import { holdingSubmit, useUnsavedField } from './unsaved.ts';
 import styles from './ReviewsView.module.css';
@@ -39,20 +34,32 @@ function OverallComment() {
     proposal: number | undefined;
   } | null>(null);
   const queryClient = useQueryClient();
+  const [discussing, setDiscussing] = useState(false);
   const use = useAction();
-  useUnsavedField(view.sessionId, use.busy);
+  const [changing, setChanging] = useState(false);
+  useUnsavedField(view.sessionId, changing);
   // Submit sends the text of the view, so a change ends only when the view has it.
   const change = async (send: () => Promise<unknown>) => {
-    await send();
-    await queryClient.refetchQueries(
-      { queryKey: keys.review(view.sessionId) },
-      { throwOnError: true },
-    );
+    setChanging(true);
+    try {
+      await send();
+      await queryClient.refetchQueries(
+        { queryKey: keys.review(view.sessionId) },
+        { throwOnError: true },
+      );
+    } catch (failure) {
+      if (failure instanceof RpcError && failure.code === 'outdated')
+        void queryClient.invalidateQueries({ queryKey: keys.review(view.sessionId) });
+      throw failure;
+    } finally {
+      setChanging(false);
+    }
   };
   const restartHint = useRestartHint();
   const root = useRef<HTMLElement>(null);
   const overall = overallOf(view);
   const newer = view.overall ? (view.proposedReview ?? null) : null;
+  const waits = editing?.proposal !== undefined && !!view.proposedReview;
   return (
     <section ref={root} aria-label="Overall comment" tabIndex={-1}>
       <div className={styles.sectionHead}>
@@ -66,13 +73,14 @@ function OverallComment() {
       {editing ? (
         <EditField
           label="Overall comment"
-          value={editing.body}
+          value={view.overall?.body ?? (waits ? editing.body : '')}
           allowEmpty
-          onSave={(body) =>
+          onSave={(body, replaces) =>
             change(() =>
               request('reviews.setOverall', {
                 sessionId: view.sessionId,
                 body,
+                replaces,
                 head: editing.head,
                 base: editing.base,
                 ...(editing.proposal !== undefined ? { proposal: editing.proposal } : {}),
@@ -87,6 +95,22 @@ function OverallComment() {
             <Markdown breaks className={styles.prose!} text={overall.body} />
           ) : (
             <p className={styles.dim}>No overall comment yet.</p>
+          )}
+          {overall?.previous && (
+            <UpdatedNote
+              previous={overall.previous.body}
+              onRestore={() =>
+                change(() =>
+                  request('reviews.setOverall', {
+                    sessionId: view.sessionId,
+                    body: overall.previous!.body,
+                    replaces: overall.body,
+                    head: overall.head,
+                    base: overall.base,
+                  }),
+                )
+              }
+            />
           )}
           {overall && !isCurrent(view, overall) && (
             <p className={styles.warn}>The pull request changed since this text was written.</p>
@@ -112,9 +136,29 @@ function OverallComment() {
               >
                 {overall ? 'Edit' : 'Write one'}
               </Button>
+              {overall && (
+                <DiscussButton
+                  about={{ kind: 'overall' }}
+                  open={discussing}
+                  onOpen={setDiscussing}
+                />
+              )}
             </div>
           )}
+          {view.overall !== undefined && !view.discussions && (
+            <p className={styles.dim}>
+              This version of the daemon cannot discuss a comment. {restartHint}
+            </p>
+          )}
         </>
+      )}
+      {overall && (
+        <Discussion
+          about={{ kind: 'overall' }}
+          open={discussing}
+          updated={!!overall.previous}
+          onClose={() => setDiscussing(false)}
+        />
       )}
       {newer && (
         <div className={styles.newer} role="group" aria-label={`Newer text by ${agent}`}>
@@ -135,6 +179,7 @@ function OverallComment() {
                       request('reviews.useProposedOverall', {
                         sessionId: view.sessionId,
                         proposal: newer.at,
+                        replaces: view.overall?.body ?? '',
                       }),
                     ),
                   )
@@ -340,7 +385,7 @@ function AcceptAll({ comments }: { comments: ReviewComment[] }) {
             focusBlock(button);
             void act.run(() =>
               holdingSubmit(view.sessionId, async () => {
-                for (const { id } of comments) await update(id, 'accept');
+                for (const { id, body } of comments) await update(id, 'accept', { replaces: body });
               }),
             );
           }}

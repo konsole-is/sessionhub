@@ -21,13 +21,25 @@ describe('the review skill', () => {
 
   it('names only tools, briefing sections and arguments that exist', () => {
     const tools = new Set(Object.keys(toolSchemas));
-    const known = new Set([...briefingFields, 'from_line', 'waiting_for', 'request_changes']);
+    const known = new Set([
+      ...briefingFields,
+      'from_line',
+      'waiting_for',
+      'request_changes',
+      'text_id',
+    ]);
     // Every tool name has an underscore, so a word without one is a value, such as `doing`.
     const named = [...REVIEW_SKILL_MARKDOWN.matchAll(/`([a-z]+_[a-z_]+)`/g)].map(
       (match) => match[1]!,
     );
     expect(named.filter((name) => !tools.has(name) && !known.has(name))).toEqual([]);
-    for (const tool of ['report_status', 'explain_changes', 'propose_review_comments', 'end_turn'])
+    for (const tool of [
+      'report_status',
+      'explain_changes',
+      'propose_review_comments',
+      'update_review_comment',
+      'end_turn',
+    ])
       expect(named).toContain(tool);
   });
 

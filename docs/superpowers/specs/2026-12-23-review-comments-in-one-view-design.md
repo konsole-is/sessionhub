@@ -101,7 +101,7 @@ A new tool lets the agent replace the text of a comment. These rules apply:
 - The agent calls it only after the owner agrees. The "Update the comment" button sends that request, and the owner can also say it in words.
 - An update never changes the lines. An accepted comment is a proposal again after an update, so the owner accepts the words that go out.
 - The comment then says "Updated by Claude after your discussion". The owner can show the old text and restore it.
-- If the owner edits the text at the same time, the update is refused and the agent hears why.
+- If the owner changed the text since the agent read it, the update is refused and the agent hears why. If the owner has the text open for an edit when the update arrives, the new text shows beside the field, and the owner chooses.
 
 The discussion stays private. After Submit it stays with the sent comment, on the private side of its thread.
 

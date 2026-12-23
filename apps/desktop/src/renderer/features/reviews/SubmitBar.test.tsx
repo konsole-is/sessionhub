@@ -49,7 +49,8 @@ describe('SubmitBar', () => {
   });
 
   it('shows the overall comment before the choice, then sends it with the verdict', async () => {
-    const { request, user } = show(reviewView({ overall }));
+    const draft = reviewComment({ id: 4, body: 'Rename it.' });
+    const { request, user } = show(reviewView({ overall, comments: [draft] }));
     const menu = await openMenu(user);
     expect(screen.getByRole('region', { name: 'Overall comment to send' })).toHaveTextContent(
       'Two concerns.',
@@ -64,6 +65,9 @@ describe('SubmitBar', () => {
       body: 'Two concerns.',
       head: '0123456789abcdef',
       base: 'fedcba9876543210',
+      overall: 'Two concerns.',
+      proposal: null,
+      comments: [{ id: 4, body: 'Rename it.' }],
     });
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
@@ -85,7 +89,7 @@ describe('SubmitBar', () => {
     );
     expect(request).toHaveBeenCalledWith(
       'reviews.submit',
-      expect.objectContaining({ event: 'approve', body: 'Looks good.' }),
+      expect.objectContaining({ body: 'Looks good.', overall: null, proposal: 'Looks good.' }),
     );
   });
 
@@ -146,7 +150,7 @@ describe('SubmitBar', () => {
   it.each([
     [
       new RpcError('The head moved.', 'outdated'),
-      'New commits arrived on the pull request. Look at them, then submit again.',
+      'The review changed: new commits or a new text arrived. Look at it, then submit again.',
     ],
     [new RpcError('GitHub is down.', 'unavailable'), 'GitHub is down.'],
   ])('shows why a Submit failed: %s', async (failure, message) => {

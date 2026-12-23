@@ -915,6 +915,15 @@ export interface HostThreadRef {
   entry?: 'comment' | 'review' | 'conflict';
 }
 
+/** What a private discussion of a review session is about. */
+export type ThreadAbout =
+  /** The review comment `id` of the session. */
+  | { kind: 'comment'; id: number }
+  /** The overall comment of the review in progress. */
+  | { kind: 'overall' }
+  /** The review `id` on the code host. */
+  | { kind: 'hostReview'; id: string };
+
 export interface Thread {
   id: number;
   sessionId: string;
@@ -945,6 +954,10 @@ export interface Thread {
    * pinned head. Its lines are those of an earlier head.
    */
   outdated?: boolean;
+  /** Set on a discussion of a review session about a comment. The comment then has the lines. */
+  about?: ThreadAbout;
+  /** When the agent last updated the comment that the discussion is about. */
+  appliedAt?: number;
 }
 
 export interface LauncherEntry {
@@ -1029,6 +1042,8 @@ export interface ReviewComment {
   replyTo: string | null;
   /** Markdown source. */
   body: string;
+  /** The text from before the agent updated the comment after a discussion. */
+  previous?: string | null;
   origin: ReviewCommentOrigin;
   state: ReviewCommentState;
   /** True when a push changed or removed its lines. Submit does not send it. */
@@ -1094,6 +1109,8 @@ export interface ReviewView {
    * it out, and cannot store one.
    */
   overall?: ReviewOverall | null;
+  /** True when the daemon keeps discussions about comments. An older daemon leaves it out. */
+  discussions?: true;
   /** The newest request for comments of the review session, or null when none is open or answered. */
   suggestions: SuggestionRequest | null;
 }
@@ -1102,6 +1119,8 @@ export interface ReviewView {
 export interface ReviewOverall {
   /** Markdown. */
   body: string;
+  /** The text from before the agent updated it after a discussion, with its author. */
+  previous?: { body: string; by: 'you' | 'agent' };
   /** The verdict that the review session proposed with the text, or null. */
   event: ReviewEvent | null;
   /** Who wrote the text as it is now. */
