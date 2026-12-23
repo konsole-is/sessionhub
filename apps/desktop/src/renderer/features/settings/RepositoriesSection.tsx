@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   isWindowsPath,
   normalizeAbsolutePath,
@@ -27,6 +27,13 @@ const patternsList = (text: string) =>
     .split('\n')
     .map((pattern) => pattern.trim())
     .filter(Boolean);
+
+function hasSaveError(errors: SectionProps['errors'], path: string) {
+  const id = `worktrees.repositories.${path}`;
+  return Boolean(
+    errors[`${id}.entry`] || errors[`${id}.copyFiles`] || errors[`${id}.startSessionsInWorktree`],
+  );
+}
 
 function parentFolder(path: string) {
   const { parent } = splitPath(path);
@@ -110,36 +117,63 @@ export function RepositoriesSection({ config, save, errors }: SectionProps) {
           const parent = parentFolder(siblings[0]!.path);
           const label = siblings[0]!.parentLabel ?? parent;
           return (
-            <div
+            <RepositoryFolder
               key={key}
-              className={styles.card}
-              role={grouped ? 'group' : undefined}
-              aria-label={grouped ? label : undefined}
+              parent={parent}
+              label={grouped ? label : undefined}
+              saveFailed={siblings.some(({ path }) => hasSaveError(errors, path))}
             >
-              {grouped && (
-                <h4 className={styles.repositoryFolder} title={parent}>
-                  <Icon name="folder" size={15} />
-                  {label}
-                </h4>
-              )}
-              <div className={grouped ? styles.siblings : undefined}>
-                {siblings.map((row) => (
-                  <Repository
-                    key={row.path}
-                    row={row}
-                    grouped={grouped}
-                    entry={worktrees.repositories[row.path]}
-                    globalOn={worktrees.startSessionsInWorktree}
-                    errors={errors}
-                    setEntry={(field, change) => setEntry(row.path, field, change)}
-                  />
-                ))}
-              </div>
-            </div>
+              {siblings.map((row) => (
+                <Repository
+                  key={row.path}
+                  row={row}
+                  grouped={grouped}
+                  entry={worktrees.repositories[row.path]}
+                  globalOn={worktrees.startSessionsInWorktree}
+                  errors={errors}
+                  setEntry={(field, change) => setEntry(row.path, field, change)}
+                />
+              ))}
+            </RepositoryFolder>
           );
         })}
       </SettingsGroup>
     </>
+  );
+}
+
+function RepositoryFolder({
+  parent,
+  label,
+  saveFailed,
+  children,
+}: {
+  parent: string;
+  label: string | undefined;
+  saveFailed: boolean;
+  children: ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(true);
+  const grouped = label !== undefined;
+  return (
+    <div className={styles.card} role={grouped ? 'group' : undefined} aria-label={label}>
+      {grouped && (
+        <h4 className={styles.repositoryFolder} title={parent}>
+          <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+            <Icon name="folder" size={15} />
+            {label}
+          </button>
+        </h4>
+      )}
+      <div className={grouped ? styles.siblings : undefined} hidden={grouped && !expanded}>
+        {children}
+      </div>
+      {grouped && !expanded && saveFailed && (
+        <div className={`${styles.cardNote} ${styles.error}`} role="alert">
+          Save failed
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -224,9 +258,7 @@ function Repository({
               +{count} {count === 1 ? 'pattern' : 'patterns'}
             </span>
           )}
-          {(error('entry') || error('copyFiles') || error('startSessionsInWorktree')) && (
-            <span className={styles.error}>Save failed</span>
-          )}
+          {hasSaveError(errors, row.path) && <span className={styles.error}>Save failed</span>}
         </span>
       </button>
       <div className={styles.repository} hidden={!expanded}>

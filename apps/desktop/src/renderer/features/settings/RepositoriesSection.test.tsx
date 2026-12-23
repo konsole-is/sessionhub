@@ -44,6 +44,46 @@ const openRow = async (user: ReturnType<typeof userEvent.setup>, name: string) =
 };
 
 describe('RepositoriesSection', () => {
+  it('collapses only the selected folder without changing saved settings', async () => {
+    const { user, saveConfig } = await setup(config({ [notes]: { copyFiles: ['.env'] } }));
+    const toggle = await screen.findByRole('button', { name: '/work', expanded: true });
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('group', { name: 'api' })).toBeNull();
+    expect(screen.getByRole('group', { name: 'widgets' })).toBeVisible();
+    expect(saveConfig).not.toHaveBeenCalled();
+  });
+
+  it('restores open repository controls when the keyboard reopens a folder', async () => {
+    const { user } = await setup();
+    await openRow(user, 'api');
+    const toggle = screen.getByRole('button', { name: '/work' });
+    toggle.focus();
+    await user.keyboard('{Enter}');
+    expect(screen.queryByRole('combobox', { name: 'New sessions in a worktree' })).toBeNull();
+    expect(screen.getByText(widgets)).toBeVisible();
+    await user.keyboard(' ');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(within(await row('api')).getByRole('combobox')).toBeVisible();
+  });
+
+  it('shows a save failure that arrives after the folder closes', async () => {
+    const { user, saveConfig } = await setup();
+    const save = Promise.withResolvers<never>();
+    saveConfig.mockReturnValueOnce(save.promise);
+    const api = await openRow(user, 'api');
+    await user.type(within(api).getByRole('textbox', { name: 'More files to copy' }), '.env');
+    const toggle = screen.getByRole('button', { name: '/work' });
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    save.reject(new Error('Cannot write the configuration file.'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Save failed');
+    await user.click(toggle);
+    expect(within(api).getByRole('alert')).toHaveTextContent(
+      'Cannot write the configuration file.',
+    );
+  });
+
   it('groups only immediate siblings and saves a same-named checkout by full path', async () => {
     const { user, saved } = await setup(config(), [
       { name: 'api', path: '/work/api', found: true },
