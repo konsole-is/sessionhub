@@ -189,6 +189,8 @@ export interface Methods {
     result: {
       buffer: string;
       end?: number;
+      /** Before the first client input, a startup program can still be waiting for a terminal reply. */
+      hasClientInput?: boolean;
       /** Increases when a new process takes over the same terminal id. */
       generation?: number;
       cols?: number;

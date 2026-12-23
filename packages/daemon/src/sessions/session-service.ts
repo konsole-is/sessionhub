@@ -2053,7 +2053,7 @@ export class SessionService {
       if (this.drafts.typed(terminalId, data)) this.continuations.delete(terminalId);
       if (!this.drafts.has(terminalId)) this.draftGone(session.id, terminalId);
     }
-    this.host.write(terminalId, data);
+    this.host.write(terminalId, data, 'client');
   }
 
   /**

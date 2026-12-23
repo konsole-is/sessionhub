@@ -390,6 +390,33 @@ describe('TerminalPane', () => {
       return (reply: ResultOf<'terminals.attach'>) => act(async () => attach(reply));
     };
 
+    it('answers a shell startup query that arrived before the first client input', async () => {
+      const sent: string[] = [];
+      const reply = attachWith(undefined, sent);
+      const term = terminals.at(-1)!;
+      vi.spyOn(term, 'write').mockImplementation((data, done) => term.xterm.write(data, done));
+      await reply({ buffer: 'start\x1b[6n', hasClientInput: false });
+      await vi.waitFor(() => expect(sent).toEqual(['\x1b[1;6R']));
+    });
+
+    it('restores a color set in the same command as a saved color query', async () => {
+      const sent: string[] = [];
+      const reply = attachWith(undefined, sent);
+      const term = terminals.at(-1)!;
+      const { xterm } = term;
+      let foreground = '';
+      xterm.parser.registerOscHandler(10, (data) => {
+        foreground = data.split(';')[0]!;
+        xterm.input('\x1b]11;rgb:0e0e/0e0e/1010\x1b\\', false);
+        return true;
+      });
+      vi.spyOn(term, 'write').mockImplementation((data, done) => xterm.write(data, done));
+      await reply({ buffer: '\x1b]10;#ff0000;?\x07', hasClientInput: true });
+      await new Promise<void>((done) => xterm.write('', done));
+      expect(foreground).toBe('#ff0000');
+      expect(sent).toEqual([]);
+    });
+
     it('answers only live queries and accepts typing while it replays saved output', async () => {
       const query = '\x1b]11;?\x07\x1b[6n';
       const sent: string[] = [];

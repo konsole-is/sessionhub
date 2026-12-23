@@ -241,6 +241,20 @@ describe('TerminalHost', () => {
     expect(await host.snapshot('shell-2')).toMatchObject({ buffer: 'abcde', end: 5 });
   });
 
+  it('distinguishes unanswered startup queries from history for each shell process', async () => {
+    const host = new TerminalHost();
+    const shell = { id: 'shell', shell: '/bin/sh', args: [], cwd: '/', env: {} };
+    host.spawn(shell);
+    host.write('shell', 'start\r');
+    ptys.at(-1)!.output('\x1b[6n');
+    expect((await host.snapshot('shell')).hasClientInput).toBe(false);
+    host.write('shell', '\x1b[1;1R', 'client');
+    expect((await host.snapshot('shell')).hasClientInput).toBe(true);
+    ptys.at(-1)!.exit(0);
+    host.spawn(shell);
+    expect((await host.snapshot('shell')).hasClientInput).toBe(false);
+  });
+
   it('gives the current size of the terminal with its snapshot', async () => {
     const host = new TerminalHost();
     host.spawn({ id: 'shell-3', shell: '/bin/sh', args: [], cwd: '/', env: {} });

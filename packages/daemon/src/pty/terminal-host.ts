@@ -39,6 +39,7 @@ export interface SpawnOptions {
 
 interface Running {
   generation: number;
+  hasClientInput: boolean;
   process: pty.IPty;
   supervised: boolean;
   started: string | undefined;
@@ -156,6 +157,7 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     const exited = new Promise<void>((resolve) => (markExited = resolve));
     const entry: Running = {
       generation: ++this.generation,
+      hasClientInput: false,
       process: child,
       supervised,
       started,
@@ -241,8 +243,11 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     return this.running.has(id);
   }
 
-  write(id: string, data: string): void {
-    this.running.get(id)?.process.write(data);
+  write(id: string, data: string, source: 'daemon' | 'client' = 'daemon'): void {
+    const entry = this.running.get(id);
+    if (!entry || !data) return;
+    entry.process.write(data);
+    if (source === 'client') entry.hasClientInput = true;
   }
 
   resize(id: string, cols: number, rows: number): void {
@@ -266,9 +271,9 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
   async snapshot(id: string, replays?: TerminalReplays): Promise<ResultOf<'terminals.attach'>> {
     const entry = this.running.get(id);
     if (!entry) return { buffer: '', end: 0 };
-    const { scrollback } = entry;
+    const { scrollback, generation, hasClientInput } = entry;
     const { cols, rows } = scrollback.currentSize;
-    const snapshot = { end: scrollback.end, generation: entry.generation, cols, rows };
+    const snapshot = { end: scrollback.end, generation, hasClientInput, cols, rows };
     if (!replays) return { ...snapshot, ...(await scrollback.replay()) };
     return { ...snapshot, ...(await replays.start(id, scrollback.pagedReplay())) };
   }

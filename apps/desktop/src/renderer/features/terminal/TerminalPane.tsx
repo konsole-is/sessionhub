@@ -172,7 +172,6 @@ function ignoreSavedQueries({ parser }: Terminal) {
     parser.registerCsiHandler({ intermediates: '$', final: 'p' }, ignore),
     parser.registerCsiHandler({ prefix: '?', intermediates: '$', final: 'p' }, ignore),
     parser.registerDcsHandler({ intermediates: '$', final: 'q' }, ignore),
-    ...[4, 10, 11, 12].map((id) => parser.registerOscHandler(id, (data) => data.includes('?'))),
   ];
   return () => handlers.forEach((handler) => handler.dispose());
 }
@@ -460,7 +459,16 @@ export function TerminalPane({
       fitPane();
     };
     void request('terminals.attach', { terminalId, paged: true })
-      .then(({ buffer, end, generation: attachedGeneration, cols, rows, sizes, replayId }) => {
+      .then((snapshot) => {
+        const {
+          buffer,
+          end,
+          generation: attachedGeneration,
+          cols,
+          rows,
+          sizes,
+          replayId,
+        } = snapshot;
         currentReplay = replayId;
         if (disposed) return cancelReplay();
         attachedEnd = end;
@@ -476,7 +484,8 @@ export function TerminalPane({
         } else if (element.clientWidth && element.clientHeight) fit.fit();
         let position = 0;
         let resize = 1;
-        if (buffer || replayId) resumeReplies = ignoreSavedQueries(term);
+        if (snapshot.hasClientInput !== false && (buffer || replayId))
+          resumeReplies = ignoreSavedQueries(term);
         const finishReplay = (last: string) => {
           if (disposed) return;
           // xterm parses writes in order, even when live output is already queued.
@@ -530,8 +539,12 @@ export function TerminalPane({
     term.buffer.onBufferChange(markScreen);
     markScreen();
     term.onData((data) => {
-      // Restoring focus tracking also makes xterm report its current focus.
-      if (resumeReplies && (data === '\x1b[I' || data === '\x1b[O')) return;
+      if (resumeReplies) {
+        // Restoring focus tracking also makes xterm report its current focus.
+        if (data === '\x1b[I' || data === '\x1b[O') return;
+        // One OSC command can both change a color and ask for another.
+        if (data.startsWith('\x1b]') && data.includes(';rgb:') && data.endsWith('\x1b\\')) return;
+      }
       write(data);
     });
     term.onResize(resizeShell);
