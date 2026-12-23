@@ -572,8 +572,18 @@ section > .navBranch {
   --kind: var(--private);
 }
 
-.line[data-comment-kind] > :first-child {
-  box-shadow: inset 3px 0 0 var(--kind);
+.line[data-comment-kind] > :nth-child(2),
+.line[data-comment-kind] > :nth-child(3) {
+  background: color-mix(in srgb, var(--kind) 12%, transparent);
+}
+
+.line[data-comment-kind] > :nth-child(2) {
+  color: var(--kind);
+}
+
+/* The rail meets the block of the comment, which starts at the code column. */
+.line[data-comment-kind] > :nth-child(3) {
+  box-shadow: inset -3px 0 var(--kind);
 }
 
 .coverageKey {
