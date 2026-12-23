@@ -20,6 +20,7 @@ const key = (number: number) => `github:acme/widgets#${number}`;
 class FakeTerminals extends EventEmitter {
   readonly alive = new Set<string>(['term-A']);
   readonly written: string[] = [];
+  readonly killAll = vi.fn(async () => this.alive.clear());
   isAlive(id: string): boolean {
     return this.alive.has(id);
   }
@@ -53,7 +54,7 @@ const passing = [run('lint', 'SUCCESS'), run('test', 'SUCCESS')];
 const ciRead = (
   checks: Array<ReturnType<typeof run>>,
   oid = '3f2a9c1d0e',
-  state: 'OPEN' | 'MERGED' = 'OPEN',
+  state: 'OPEN' | 'MERGED' | 'CLOSED' = 'OPEN',
 ) =>
   prRead({
     state,
@@ -120,45 +121,25 @@ describe('ciDelivery', () => {
     attentionKind: SessionRecord['attentionKind'] = null,
   ) => sessionRecord({ state, attentionKind, hooksSeen: true });
 
-  it('sends a failure to a session that takes input', () => {
-    expect(ciDelivery(session('idle'), 'failed', 'idle')).toBe('send');
-    expect(ciDelivery(session('waiting'), 'failed', 'idle')).toBe('send');
-    expect(ciDelivery(session('needs_you', 'review'), 'failed', 'idle')).toBe('send');
-    expect(ciDelivery(session('needs_you', 'overdue'), 'failed', 'idle')).toBe('send');
-    expect(ciDelivery(session('needs_you', 'question'), 'failed', 'idle')).toBe('send');
-    expect(ciDelivery(session('needs_you', 'checkout'), 'failed', 'idle')).toBe('send');
-    expect(ciDelivery(session('working'), 'failed', 'now')).toBe('send');
+  it('sends an update to a session that takes input', () => {
+    expect(ciDelivery(session('idle'), 'idle')).toBe('send');
+    expect(ciDelivery(session('waiting'), 'idle')).toBe('send');
+    expect(ciDelivery(session('needs_you', 'review'), 'idle')).toBe('send');
+    expect(ciDelivery(session('needs_you', 'overdue'), 'idle')).toBe('send');
+    expect(ciDelivery(session('needs_you', 'question'), 'idle')).toBe('send');
+    expect(ciDelivery(session('needs_you', 'checkout'), 'idle')).toBe('send');
+    expect(ciDelivery(session('working'), 'now')).toBe('send');
   });
 
-  it('keeps a failure for a session that works or shows a dialog', () => {
-    expect(ciDelivery(session('working'), 'failed', 'idle')).toBe('keep');
-    expect(ciDelivery(session('needs_you', 'permission'), 'failed', 'idle')).toBe('keep');
-    expect(ciDelivery(session('needs_you', null), 'failed', 'now')).toBe('keep');
+  it('keeps an update for a session that works or shows a dialog', () => {
+    expect(ciDelivery(session('working'), 'idle')).toBe('keep');
+    expect(ciDelivery(session('needs_you', 'permission'), 'idle')).toBe('keep');
+    expect(ciDelivery(session('needs_you', null), 'now')).toBe('keep');
   });
 
-  it('sends a pass to a session that waits on outside work or on an answer', () => {
-    expect(ciDelivery(session('waiting'), 'passed', 'idle')).toBe('send');
-    expect(ciDelivery(session('needs_you', 'overdue'), 'passed', 'now')).toBe('send');
-    expect(ciDelivery(session('needs_you', 'question'), 'passed', 'idle')).toBe('send');
-  });
-
-  it('keeps a pass until the turn that runs ends', () => {
-    expect(ciDelivery(session('working'), 'passed', 'now')).toBe('keep');
-    expect(ciDelivery(session('needs_you', 'permission'), 'passed', 'idle')).toBe('keep');
-    expect(ciDelivery(session('needs_you', null), 'passed', 'idle')).toBe('keep');
-    expect(ciDelivery(session('needs_you', 'checkout'), 'passed', 'idle')).toBe('keep');
-  });
-
-  it('drops a pass for a session that waits for nothing', () => {
-    expect(ciDelivery(session('idle'), 'passed', 'idle')).toBe('drop');
-    expect(ciDelivery(session('needs_you', 'review'), 'passed', 'idle')).toBe('drop');
-  });
-
-  it('drops every result for an ended or archived session', () => {
-    for (const outcome of ['passed', 'failed'] as const) {
-      expect(ciDelivery(session('ended'), outcome, 'now')).toBe('drop');
-      expect(ciDelivery(session('archived'), outcome, 'now')).toBe('drop');
-    }
+  it('drops updates for ended and archived sessions', () => {
+    expect(ciDelivery(session('ended'), 'now')).toBe('drop');
+    expect(ciDelivery(session('archived'), 'now')).toBe('drop');
   });
 });
 
@@ -179,7 +160,7 @@ describe('CiSender', () => {
     expect(
       readFileSync(join(cwd, '.sessionhub/ci-logs/acme/widgets/5-3f2a9c1/lint.log'), 'utf8'),
     ).toBe('error: lint\n');
-    expect(store.ciResult(key(5))?.status).toBe('sent');
+    await vi.waitFor(() => expect(store.ciResult(key(5))?.status).toBe('sent'), 3000);
     expect(activity()).toContain('Told the agent: 1 check failed on #5');
   });
 
@@ -239,7 +220,7 @@ describe('CiSender', () => {
       await sender.run();
       await sender.run();
       expect(typed().match(/CI results:/g)).toHaveLength(1);
-      expect(store.ciResult(key(5))?.status).toBe('sent');
+      await vi.waitFor(() => expect(store.ciResult(key(5))?.status).toBe('sent'), 3000);
     },
   );
 
@@ -324,9 +305,10 @@ describe('CiSender', () => {
   });
 
   it('sends a rerun that ends the same way as the result before it', async () => {
-    const { sender, settle, typed } = await setup();
+    const { sender, settle, typed, store } = await setup();
     await settle({ 5: ciRead(failing) });
     await sender.run();
+    await vi.waitFor(() => expect(store.ciResult(key(5))?.status).toBe('sent'), 3000);
     const before = typed().length;
     await settle({ 5: ciRead([run('lint', null)]) });
     await settle({ 5: ciRead(failing) });
@@ -338,6 +320,7 @@ describe('CiSender', () => {
     const { store, sender, settle, typed, code, reviews } = await setup();
     await settle({ 5: ciRead(failing) });
     await sender.run();
+    await vi.waitFor(() => expect(store.ciResult(key(5))?.status).toBe('sent'), 3000);
     const before = typed().length;
     const rerun = ciRead([run('lint', 'FAILURE', 'lint-2'), run('test', 'SUCCESS')]);
     code.answer = (ref) => (ref.kind === 'pr' ? rerun : issueRead());
@@ -370,11 +353,11 @@ describe('CiSender', () => {
     await settle({ 5: ciRead(passing, '3f2a9c1d0e', 'MERGED') });
     await sender.run();
     await sender.run();
-    expect(typed().match(/acme\/widgets #5 was merged\./g)).toHaveLength(1);
     await vi.waitFor(() => expect(activity()).toContain('Told the agent: #5 was merged'), 3000);
+    expect(typed().match(/acme\/widgets #5 was merged\./g)).toHaveLength(1);
   });
 
-  it('tells a working session about a merge only when its turn ends with a wait', async () => {
+  it('keeps a merge until the working agent can take input', async () => {
     const { store, sender, settle, typed } = await setup();
     await settle({ 5: ciRead(passing) });
     store.updateSession('A', { state: 'working' });
@@ -385,6 +368,29 @@ describe('CiSender', () => {
     await sender.run();
     expect(typed()).toContain('acme/widgets #5 was merged.');
   });
+
+  it.each(['working', 'idle'] as const)(
+    'keeps a question asked while a merge waits in a %s session',
+    async (state) => {
+      const { store, sessions, sender, settle, typed, settings } = await setup([5], { state });
+      settings.reviews.sendWhen = 'now';
+      await settle({ 5: ciRead(passing) });
+      await settle({ 5: ciRead(passing, '3f2a9c1d0e', 'MERGED') });
+      sessions.sendToAgent('A', 'Review feedback.', {
+        label: { from: 'sessionhub', purpose: 'test' },
+      });
+      await sender.run();
+      store.updateSession('A', {
+        state: 'needs_you',
+        attention: 'Ship it?',
+        attentionKind: 'question',
+      });
+      await sender.run();
+      await vi.waitFor(() => expect(typed()).toContain('was merged.'), 3000);
+      expect(typed()).toContain('still waits for an answer: "Ship it?"');
+      expect(typed().match(/was merged/g)).toHaveLength(1);
+    },
+  );
 
   it('tells a waiting session about a merge once its process groups can be read again', async () => {
     const { store, terminals, sender, settle, typed } = await setup();
@@ -439,6 +445,203 @@ describe('CiSender', () => {
     expect(deliver).toHaveBeenCalledTimes(2);
   });
 
+  it('rechecks the head before sending a pass behind review feedback', async () => {
+    const { sessions, sender, settle, typed, store } = await setup();
+    await settle({ 5: ciRead(passing) });
+    sessions.sendToAgent('A', 'Review feedback.', {
+      label: { from: 'sessionhub', purpose: 'test' },
+    });
+    await sender.run();
+    expect(store.ciResult(key(5))?.status).toBe('due');
+    await settle({ 5: ciRead(passing, 'aaaaaaa000') });
+    await sender.run();
+    await vi.waitFor(() => expect(typed()).toContain('aaaaaaa'), 3000);
+    expect(typed()).not.toContain('3f2a9c1');
+    expect(typed().match(/All 2 checks passed/g)).toHaveLength(1);
+  });
+
+  it('lets a new turn take a pass that was waiting behind review feedback', async () => {
+    const { sessions, sender, settle, typed, store } = await setup();
+    await settle({ 5: ciRead(passing) });
+    const feedback = sessions.deliverToAgent('A', 'Review feedback.', {
+      label: { from: 'sessionhub', purpose: 'test' },
+    });
+    await sender.run();
+    store.updateSession('A', { state: 'working' });
+    await sender.run();
+    expect(sender.take('A')).toContain('All 2 checks passed.');
+    await feedback;
+    await sender.run();
+    expect(typed()).not.toContain('CI results');
+  });
+
+  it('delivers each part of a large CI update once', async () => {
+    const { sender, settle, typed } = await setup([5, 6]);
+    const large = [run('lint', 'FAILURE', 'x'.repeat(8000))];
+    await settle({ 5: ciRead(large), 6: ciRead(passing, 'aaaaaaa000') });
+    await sender.run();
+    await vi.waitFor(() => expect(typed().match(/CI results:/g)).toHaveLength(2), 3000);
+    expect(typed().match(/sessionhub checks · acme\/widgets #5/g)).toHaveLength(1);
+    expect(typed().match(/sessionhub checks · acme\/widgets #6/g)).toHaveLength(1);
+  });
+
+  it('finishes a multiline message when a turn starts after typing begins', async () => {
+    const { store, sender, settle, typed } = await setup();
+    await settle({ 5: ciRead(passing) });
+    await sender.run();
+    expect(typed()).toContain('All 2 checks passed.');
+    store.updateSession('A', { state: 'working' });
+    expect(sender.take('A')).toBeNull();
+    await vi.waitFor(() => expect(typed()).toMatch(/\r$/), 3000);
+    expect(typed()).not.toContain('\x15');
+    expect(sender.take('A')).toBeNull();
+  });
+
+  it('cancels Enter when shutdown starts after typing a result', async () => {
+    const { store, sender, settle, terminals } = await setup();
+    await settle({ 5: ciRead(passing) });
+    await sender.run();
+    expect(terminals.written[0]).toContain('All 2 checks passed.');
+    sender.stop();
+    await vi.waitFor(() => expect(terminals.written).toHaveLength(2), 3000);
+    expect(terminals.written[1]).toBe('\x15');
+    expect(store.ciResult(key(5))?.status).toBe('due');
+  });
+
+  it('records the result before shutdown just after Enter', async () => {
+    const { store, sender, settle, typed } = await setup();
+    await settle({ 5: ciRead(passing) });
+    await sender.run();
+    await vi.waitFor(() => expect(typed()).toMatch(/\r$/), 3000);
+    sender.stop();
+    expect(store.ciResult(key(5))?.status).toBe('sent');
+  });
+
+  it('delivers a same-commit rerun that finished while the previous pass was going out', async () => {
+    const { sender, settle, typed } = await setup();
+    await settle({ 5: ciRead(passing) });
+    await sender.run();
+    expect(typed()).toContain('All 2 checks passed.');
+    await settle({ 5: ciRead([run('lint', 'SUCCESS', 'lint-2'), run('test', 'SUCCESS')]) });
+    await sender.run();
+    await vi.waitFor(() => expect(typed().match(/All 2 checks passed/g)).toHaveLength(2), 3000);
+  });
+
+  it('records one delivery when failed checks change order before the inbox replies', async () => {
+    const { sessions, sender, settle, store } = await setup();
+    const ack = Promise.withResolvers<boolean>();
+    const send = vi.fn((_text: string) => ack.promise);
+    sessions.setInbox('A', { open: async () => ({ send, close: () => {} }) });
+    const checks = [run('test', 'FAILURE', 'windows'), run('test', 'FAILURE', 'ubuntu')];
+    await settle({ 5: ciRead(checks) });
+    await sender.run();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    await settle({ 5: ciRead(checks.toReversed()) });
+    ack.resolve(true);
+    await vi.waitFor(() => expect(store.ciResult(key(5))?.status).toBe('sent'));
+    await sender.run();
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(/job\/windows.*job\/ubuntu/s),
+    );
+  });
+
+  it.each([true, false])(
+    'settles a pending inbox send before shutdown when the inbox returns %s',
+    async (accepted) => {
+      const { sessions, sender, settle, store, terminals, typed } = await setup();
+      const ack = Promise.withResolvers<boolean>();
+      const send = vi.fn(() => ack.promise);
+      sessions.setInbox('A', { open: async () => ({ send, close: () => {} }) });
+      sessions.ownerTypes('term-A', 'draft');
+      await settle({ 5: ciRead(passing) });
+      await sender.run();
+      await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+      sender.stop();
+      sessions.beginStop();
+      const shutdown = sessions.shutdownTerminals();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(terminals.killAll).not.toHaveBeenCalled();
+      ack.resolve(accepted);
+      await shutdown;
+      expect(terminals.killAll).toHaveBeenCalledOnce();
+      expect(store.ciResult(key(5))?.status).toBe(accepted ? 'sent' : 'due');
+      expect(typed()).toBe('draft');
+    },
+  );
+
+  it('records an inbox delivery once and leaves a rejected delivery due', async () => {
+    const { sessions, sender, settle, typed, store } = await setup();
+    const send = vi.fn(async (_text: string) => true);
+    sessions.setInbox('A', { open: async () => ({ send, close: () => {} }) });
+    vi.spyOn(sessions, 'deliverToAgent').mockResolvedValueOnce(false);
+    await settle({ 5: ciRead(passing) });
+    await sender.run();
+    expect(store.ciResult(key(5))?.status).toBe('due');
+    await sender.run();
+    await vi.waitFor(() => expect(store.ciResult(key(5))?.status).toBe('sent'));
+    await sender.run();
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('All 2 checks passed.'));
+    expect(typed()).toBe('');
+  });
+
+  it('leaves a queued pass due when the daemon stops before delivery', async () => {
+    const { sessions, sender, settle, typed, store } = await setup();
+    await settle({ 5: ciRead(passing) });
+    const feedback = sessions.deliverToAgent('A', 'Review feedback.', {
+      label: { from: 'sessionhub', purpose: 'test' },
+    });
+    await sender.run();
+    sender.stop();
+    await feedback;
+    await sessions.deliverToAgent('A', 'Next message.', {
+      label: { from: 'sessionhub', purpose: 'test' },
+    });
+    expect(store.ciResult(key(5))?.status).toBe('due');
+    expect(typed()).not.toContain('All 2 checks passed.');
+  });
+
+  it('lets a hook take the result while a rejected inbox waits for a draft', async () => {
+    const { sessions, sender, settle, typed, activity, store } = await setup();
+    sessions.setInbox('A', {
+      open: async () => ({ send: async () => false, close: () => {} }),
+    });
+    sessions.ownerTypes('term-A', 'draft');
+    await settle({ 5: ciRead(passing) });
+    await sender.run();
+    await vi.waitFor(() => expect(activity().join()).toContain('waits until'));
+    store.updateSession('A', { state: 'working' });
+    expect(sender.take('A')).toContain('All 2 checks passed.');
+    expect(sender.take('A')).toBeNull();
+    sessions.ownerTypes('term-A', '\x03');
+    await sessions.deliverToAgent('A', 'Next message.', {
+      label: { from: 'sessionhub', purpose: 'test' },
+    });
+    expect(typed()).not.toContain('All 2 checks passed.');
+    expect(store.ciResult(key(5))?.status).toBe('sent');
+  });
+
+  it.each(['open', 'send'])(
+    'rechecks a pass after inbox %s fails while the owner has a draft',
+    async (failure) => {
+      const { sessions, sender, settle, typed, activity, store } = await setup();
+      sessions.setInbox('A', {
+        open: async () =>
+          failure === 'open' ? null : { send: async () => false, close: () => {} },
+      });
+      sessions.ownerTypes('term-A', 'draft');
+      await settle({ 5: ciRead(passing) });
+      await sender.run();
+      await vi.waitFor(() => expect(activity().join()).toContain('waits until'));
+      await settle({ 5: ciRead(passing, 'aaaaaaa000') });
+      sessions.ownerTypes('term-A', '\x03');
+      await sender.run();
+      await vi.waitFor(() => expect(store.ciResult(key(5))?.status).toBe('sent'), 3000);
+      expect(typed()).not.toContain('3f2a9c1');
+      expect(typed()).toContain('aaaaaaa');
+      expect(typed().match(/All 2 checks passed/g)).toHaveLength(1);
+    },
+  );
+
   it('keeps a failure while the owner writes a draft, and sends the result of that time', async () => {
     const { sessions, sender, settle, typed, activity } = await setup();
     sessions.ownerTypes('term-A', 'half a thought');
@@ -465,15 +668,19 @@ describe('CiSender', () => {
     expect(typed()).toContain('acme/widgets #5 was merged.');
   });
 
-  it('does not wake an idle session about a merge', async () => {
-    const { store, sender, settle, typed } = await setup();
-    await settle({ 5: ciRead(passing) });
-    await settle({ 5: ciRead(passing, '3f2a9c1d0e', 'MERGED') });
-    await sender.run();
-    store.updateSession('A', { state: 'waiting', attention: 'something else' });
-    await sender.run();
-    expect(typed()).toBe('');
-  });
+  it.each(['MERGED', 'CLOSED'] as const)(
+    'tells an idle session once when a PR is %s',
+    async (state) => {
+      const { sender, settle, typed } = await setup();
+      await settle({ 5: ciRead(passing) });
+      await settle({ 5: ciRead(passing, '3f2a9c1d0e', state) });
+      await sender.run();
+      await sender.run();
+      expect(typed().match(/#5 was (merged|closed)\./g)).toEqual([
+        `#5 was ${state.toLowerCase()}.`,
+      ]);
+    },
+  );
 
   it('removes the saved logs of older commits of the pull request when it saves new ones', async () => {
     const { cwd, sender, settle } = await setup();
@@ -484,7 +691,7 @@ describe('CiSender', () => {
     expect(existsSync(join(cwd, '.sessionhub/ci-logs/acme/widgets/5-3f2a9c1'))).toBe(true);
   });
 
-  it('removes the logs of older commits when it drops a pass on a newer one', async () => {
+  it('removes the logs of older commits when a newer commit passes', async () => {
     const { cwd, sender, settle } = await setup();
     mkdirSync(join(cwd, '.sessionhub/ci-logs/acme/widgets/5-0000000'), { recursive: true });
     await settle({ 5: ciRead(passing) });
@@ -519,12 +726,21 @@ describe('CiSender', () => {
     expect(store.ciResult(key(5))?.status).toBe('due');
   });
 
-  it('drops a pass for an idle session without typing it', async () => {
-    const { store, sender, settle, typed } = await setup();
+  it('keeps a pass through a permission prompt and sends it once with a review reminder', async () => {
+    const { store, sender, settle, typed } = await setup([5], {
+      state: 'needs_you',
+      attention: 'Allow?',
+      attentionKind: 'permission',
+    });
     await settle({ 5: ciRead(passing) });
     await sender.run();
     expect(typed()).toBe('');
-    expect(store.ciResult(key(5))?.status).toBe('dropped');
+    expect(store.ciResult(key(5))?.status).toBe('due');
+    store.updateSession('A', { attention: 'New comment on #5', attentionKind: 'review' });
+    await sender.run();
+    await sender.run();
+    expect(typed().match(/All 2 checks passed/g)).toHaveLength(1);
+    await vi.waitFor(() => expect(store.ciResult(key(5))?.status).toBe('sent'), 3000);
   });
 
   it('sends a pass to a session that waits on outside work', async () => {
@@ -537,7 +753,7 @@ describe('CiSender', () => {
     expect(typed()).toContain(
       '[sessionhub checks · acme/widgets #5 · 3f2a9c1] All 2 checks passed.',
     );
-    expect(store.ciResult(key(5))?.status).toBe('sent');
+    await vi.waitFor(() => expect(store.ciResult(key(5))?.status).toBe('sent'), 3000);
     expect(activity()).toContain('Told the agent: checks passed on #5');
   });
 
@@ -593,13 +809,13 @@ describe('CiSender hook notes', () => {
     await settle({ 5: ciRead(failing) });
     await sender.run();
     expect(typed()).toBe('');
-    const note = sender.take('A', 'tool', false);
+    const note = sender.take('A');
     expect(note).toContain('[sessionhub checks · acme/widgets #5 · 3f2a9c1] 1 of 2 checks failed:');
     expect(note).toContain('log: .sessionhub/ci-logs/acme/widgets/5-3f2a9c1/lint.log (12 B)');
     expect(note).toMatch(/The owner's instructions:\W+Grep the log\.\W*$/);
     expect(store.ciResult(key(5))?.status).toBe('sent');
     expect(activity()).toContain('Told the agent: 1 check failed on #5');
-    expect(sender.take('A', 'tool', false)).toBeNull();
+    expect(sender.take('A')).toBeNull();
   });
 
   it('gives a failure to the hook and does not type it while the owner wants results at once', async () => {
@@ -608,17 +824,18 @@ describe('CiSender hook notes', () => {
     await settle({ 5: ciRead(failing) });
     await sender.run();
     expect(typed()).toBe('');
-    expect(sender.take('A', 'tool', false)).toContain('1 of 2 checks failed');
+    expect(sender.take('A')).toContain('1 of 2 checks failed');
   });
 
-  it('gives a pass only at the end of a turn that waits on outside work', async () => {
-    const { store, sender, settle } = await working();
+  it('gives a pass to the next hook without typing it again after the turn', async () => {
+    const { store, sender, settle, typed } = await working();
     await settle({ 5: ciRead(passing) });
     await sender.run();
-    expect(sender.take('A', 'tool', false)).toBeNull();
-    expect(sender.take('A', 'stop', false)).toBeNull();
-    expect(store.ciResult(key(5))?.status).toBe('due');
-    expect(sender.take('A', 'stop', true)).toContain('All 2 checks passed.');
+    expect(sender.take('A')).toContain('All 2 checks passed.');
+    expect(sender.take('A')).toBeNull();
+    store.updateSession('A', { state: 'idle' });
+    await sender.run();
+    expect(typed()).toBe('');
     expect(store.ciResult(key(5))?.status).toBe('sent');
   });
 
@@ -631,7 +848,7 @@ describe('CiSender hook notes', () => {
       attention: 'Merge it?',
       attentionKind: 'question',
     });
-    const note = sender.take('A', 'stop', true);
+    const note = sender.take('A');
     expect(note).toContain('All 2 checks passed.');
     expect(note).toContain('still waits for an answer: "Merge it?"');
   });
@@ -639,7 +856,7 @@ describe('CiSender hook notes', () => {
   it('gives nothing to the hook before the logs of the result are saved', async () => {
     const { store, sender, settle } = await working();
     await settle({ 5: ciRead(failing) });
-    expect(sender.take('A', 'tool', false)).toBeNull();
+    expect(sender.take('A')).toBeNull();
     expect(store.ciResult(key(5))?.status).toBe('due');
   });
 
@@ -648,7 +865,7 @@ describe('CiSender hook notes', () => {
     await settle({ 5: ciRead(failing) });
     await sender.run();
     await settle({ 5: ciRead(failing, 'beefcafe00') });
-    expect(sender.take('A', 'tool', false)).toBeNull();
+    expect(sender.take('A')).toBeNull();
   });
 
   it('types a failure that no hook took once the turn ends', async () => {
@@ -658,8 +875,8 @@ describe('CiSender hook notes', () => {
     store.updateSession('A', { state: 'idle' });
     await sender.run();
     expect(typed()).toContain('1 of 2 checks failed');
-    expect(store.ciResult(key(5))?.status).toBe('sent');
-    expect(sender.take('A', 'tool', false)).toBeNull();
+    await vi.waitFor(() => expect(store.ciResult(key(5))?.status).toBe('sent'), 3000);
+    expect(sender.take('A')).toBeNull();
   });
 
   it('removes the logs that a download for the hook saved after the session was archived', async () => {
@@ -671,7 +888,7 @@ describe('CiSender hook notes', () => {
     };
     await sender.run();
     expect(existsSync(join(cwd, '.sessionhub/ci-logs/acme/widgets/5-3f2a9c1'))).toBe(false);
-    expect(sender.take('A', 'tool', false)).toBeNull();
+    expect(sender.take('A')).toBeNull();
   });
 
   it('prepares the message again when a rerun on the same commit fails other checks', async () => {
@@ -679,9 +896,9 @@ describe('CiSender hook notes', () => {
     await settle({ 5: ciRead(failing) });
     await sender.run();
     await settle({ 5: ciRead([run('lint', 'SUCCESS'), run('test', 'FAILURE')]) });
-    expect(sender.take('A', 'tool', false)).toBeNull();
+    expect(sender.take('A')).toBeNull();
     await sender.run();
-    const note = sender.take('A', 'tool', false);
+    const note = sender.take('A');
     expect(note).toContain('  test  https://github.com/acme/widgets/actions/runs/1/job/test');
     expect(note).not.toContain('job/lint');
   });
@@ -697,7 +914,7 @@ describe('CiSender hook notes', () => {
     await sender.run();
     expect(typed()).toBe('');
     expect(store.ciResult(key(5))?.status).toBe('due');
-    expect(sender.take('A', 'tool', false)).toContain('1 of 2 checks failed');
+    expect(sender.take('A')).toContain('1 of 2 checks failed');
   });
 
   it('gives nothing to a late hook of an agent that stopped, and keeps the result due', async () => {
@@ -705,7 +922,7 @@ describe('CiSender hook notes', () => {
     await settle({ 5: ciRead(failing) });
     await sender.run();
     terminals.alive.delete('term-A');
-    expect(sender.take('A', 'stop', false)).toBeNull();
+    expect(sender.take('A')).toBeNull();
     expect(store.ciResult(key(5))?.status).toBe('due');
   });
 
@@ -729,7 +946,7 @@ describe('CiSender hook notes', () => {
     expect(store.ciResult(key(5))?.status).toBe('due');
     sender.release('A');
     await sender.run();
-    expect(store.ciResult(key(5))?.status).toBe('dropped');
+    await vi.waitFor(() => expect(store.ciResult(key(5))?.status).toBe('sent'), 3000);
   });
 
   it('gives nothing to the hook while CI results are off', async () => {
@@ -737,6 +954,6 @@ describe('CiSender hook notes', () => {
     await settle({ 5: ciRead(failing) });
     await sender.run();
     settings.reviews.ciResults = false;
-    expect(sender.take('A', 'tool', false)).toBeNull();
+    expect(sender.take('A')).toBeNull();
   });
 });

@@ -207,8 +207,8 @@ export interface AgentScript {
   /** Calls a sessionhub tool and returns the text of its answer. Fails when the tool fails. */
   call(tool: string, args: unknown): Promise<string>;
   /**
-   * Sends the hook event that an agent sends after a tool call, through `sessionhub hook`,
-   * and returns what the hook prints for the agent to read.
+   * Sends both hooks for one tool call through `sessionhub hook` and returns the
+   * answer the agent reads after the call.
    */
   toolUsed(tool: string): Promise<string>;
   close(): Promise<void>;

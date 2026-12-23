@@ -61,7 +61,6 @@ import { launchEditor } from './sessions/editor.ts';
 import { publicSession, SessionService } from './sessions/session-service.ts';
 import { Alerts } from './review/alerts.ts';
 import { AutoFix, takesAutoFix } from './review/auto-fix.ts';
-import { endedWithWait } from './review/takes-input.ts';
 import { CiSender } from './review/ci-sender.ts';
 import { ThreadService } from './sessions/thread-service.ts';
 import { hookEventSchema } from './hook-event.ts';
@@ -156,6 +155,7 @@ export class Daemon {
   /** Looks once a minute for waits on outside work that ran out. */
   private waitTimer: NodeJS.Timeout | null = null;
   private readonly pendingStops = new Map<string, HookEventParams>();
+  private readonly toolTurns = new Map<string, { id?: string; tools: Set<string> }>();
   /** Ids of recent hook events, oldest first. */
   private readonly handledHooks = new Set<string>();
   private markStopped: () => void = () => {};
@@ -483,6 +483,7 @@ export class Daemon {
         if (this.spoolTimer) clearInterval(this.spoolTimer);
         if (this.waitTimer) clearInterval(this.waitTimer);
         this.changeNotes.stop();
+        this.ciSender.stop();
         this.reviews.stop();
         const polling = this.reviewPoller.stop();
         this.sessions.beginStop();
@@ -590,18 +591,16 @@ export class Daemon {
     }
     // A session outside sessionhub, such as a scripted `claude -p` run, gets no reminder.
     if (!session || session.outside) return null;
+    const agentRun = () => this.sessions.agentTerminal(session.id)?.id;
+    const turn = this.toolTurns.get(session.id);
     if (event.event !== 'Stop') {
-      const note =
-        event.event === 'PostToolUse'
-          ? joinNotes(
-              this.ciSender.take(session.id, 'tool', false),
-              // A late hook of an agent that stopped must not take a note that it never reads.
-              this.sessions.agentRunning(session.id)
-                ? this.projects.takeNote(session.id, Date.now())
-                : null,
-            )
-          : null;
-      if (note) this.mcp.interruptArtifactFollowUp(session.id);
+      if (event.event === 'PostToolUse') {
+        const { turn_id, tool_use_id } = event.payload;
+        const started = typeof tool_use_id === 'string' && turn?.tools.delete(tool_use_id);
+        const current = turn?.id && turn_id ? turn.id === turn_id : started;
+        if (!current) return null;
+      }
+      const run = event.event === 'PostToolUse' ? agentRun() : undefined;
       // An edit that the agent makes before the first snapshot would not warn.
       await Promise.race([
         this.checkoutWatch.see(session),
@@ -620,7 +619,18 @@ export class Daemon {
             }
           : null;
       }
+      // An interrupted tool never reads its reply, even if a new turn is already working.
+      if (!run || this.toolTurns.get(session.id) !== turn) return null;
+      if (this.stopping || agentRun() !== run || !this.sessions.agentRunning(session.id))
+        return null;
+      const note = joinNotes(
+        session.state === 'working' && this.store.getSession(session.id)?.state === 'working'
+          ? this.ciSender.take(session.id)
+          : null,
+        this.projects.takeNote(session.id, Date.now()),
+      );
       if (!note) return null;
+      this.mcp.interruptArtifactFollowUp(session.id);
       // The form that Claude Code reads from the output of a PostToolUse hook.
       return {
         stdout: JSON.stringify({
@@ -632,8 +642,7 @@ export class Daemon {
     // with the turn, and the sender must not type into it meanwhile.
     this.ciSender.hold(session.id);
     this.changeNotes.hold(session.id);
-    const agentRun = () =>
-      this.store.terminalsOf(session.id).find((terminal) => terminal.kind === 'agent')?.id ?? null;
+    this.toolTurns.delete(session.id);
     const run = agentRun();
     this.pendingStops.set(session.id, event);
     try {
@@ -653,11 +662,7 @@ export class Daemon {
       )
         return null;
       // Taking a result marks it sent, so a stale Stop must leave it for the next turn.
-      const ci = this.ciSender.take(
-        session.id,
-        'stop',
-        endedWithWait(this.store.getSession(session.id)),
-      );
+      const ci = this.ciSender.take(session.id);
       if (ci || warning) this.mcp.interruptArtifactFollowUp(session.id);
       if (!reminder && !warning && !ci) {
         this.projects.discussionEnded(session.id);
@@ -675,6 +680,7 @@ export class Daemon {
         if (this.turns.dropDone(session.id))
           redo = `sessionhub: When you are done, call end_turn again: ${END_TURN_CHOICES}`;
         this.claude.recordBlockedStop(session.id, event.at);
+        if (turn?.id) this.toolTurns.set(session.id, { id: turn.id, tools: new Set() });
         this.store.updateSession(session.id, { state: 'working', attention: null, done: null });
         this.notifier.changed('sessions');
         overviewChanged(this.notifier, this.store, session.id);
@@ -744,6 +750,29 @@ export class Daemon {
         this.handledHooks.delete(this.handledHooks.values().next().value!);
     }
     const session = this.claude.handle(event, spooled, recovering);
+    if (session && !session.outside) {
+      const { turn_id, tool_use_id } = event.payload;
+      if (event.event === 'UserPromptSubmit') {
+        this.toolTurns.set(session.id, {
+          id: typeof turn_id === 'string' ? turn_id : undefined,
+          tools: new Set(),
+        });
+      } else if (
+        ['SessionStart', 'Interrupt', 'SessionEnd'].includes(event.event) ||
+        (spooled && event.event === 'Stop')
+      ) {
+        this.toolTurns.delete(session.id);
+      } else if (
+        !spooled &&
+        event.event === 'PreToolUse' &&
+        typeof tool_use_id === 'string' &&
+        tool_use_id
+      ) {
+        const turn = this.toolTurns.get(session.id) ?? { tools: new Set<string>() };
+        turn.tools.add(tool_use_id);
+        this.toolTurns.set(session.id, turn);
+      }
+    }
     if (session && event.event === 'UserPromptSubmit')
       this.reviewSessions.promptStarted(session.id, event.payload.prompt);
     if (
