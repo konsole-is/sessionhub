@@ -32,7 +32,29 @@ describe('ShortcutsSection', () => {
     const letters = screen.getByRole('table', { name: /Single keys/ });
     expect(
       within(letters).getByRole('row', { name: /^Back to the agent terminal/ }),
-    ).toHaveTextContent('T');
+    ).toHaveTextContent('Off');
+  });
+
+  it('lets the owner assign a single key and reset it to Off', async () => {
+    const { user, saveConfig } = await setup();
+    const letters = screen.getByRole('table', { name: /Single keys/ });
+    const stop = within(letters).getByRole('row', { name: /^Stop or reopen/ });
+    await user.click(within(stop).getByRole('button', { name: 'Change' }));
+    press({ code: 'KeyS', key: 's' });
+    await waitFor(() =>
+      expect(saveConfig.mock.calls.at(-1)?.[0].shortcuts).toEqual({ letterStop: 'S' }),
+    );
+    await user.click(await within(stop).findByRole('button', { name: 'Reset' }));
+    await waitFor(() => expect(stop).toHaveTextContent('Off'));
+    expect(saveConfig.mock.calls.at(-1)![0].shortcuts).toEqual({});
+  });
+
+  it('removes the saved key when turning off a single shortcut', async () => {
+    const { user, saveConfig } = await setup({ letterStop: 'S', rename: 'Alt+N' });
+    const letters = screen.getByRole('table', { name: /Single keys/ });
+    const stop = within(letters).getByRole('row', { name: /^Stop or reopen/ });
+    await user.click(within(stop).getByRole('button', { name: 'Turn off' }));
+    expect(saveConfig.mock.calls.at(-1)![0].shortcuts).toEqual({ rename: 'Alt+N' });
   });
 
   it('warns that the terminal does not get the keys of the actions', async () => {
