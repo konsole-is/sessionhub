@@ -1,5 +1,6 @@
 import type { DesignCommand, ProjectFile } from './project-design.ts';
 import type { Config } from './config.ts';
+import type { Theme } from './themes/theme.ts';
 import type {
   ChangesView,
   DiffFile,
@@ -600,6 +601,8 @@ export interface Methods {
   };
   'install.remove': Methods['install.run'];
   'hooks.event': { params: HookEventParams; result: HookAnswer | null };
+  /** What the app says about the look of a proposal. Rejects for a proposal that ended. */
+  'theme.answer': { params: { proposalId: string; answer: ThemeAnswer }; result: null };
   'mcp.call': { params: McpCallParams; result: { text: string } };
   'daemon.stop': { params: Record<string, never>; result: null };
 }
@@ -612,6 +615,22 @@ export type ResultOf<M extends MethodName> = Methods[M]['result'];
 export type Topic =
   'sessions' | 'overview' | 'changes' | 'terminals' | 'worktrees' | 'git' | 'reviews' | 'projects';
 
+/** A look that an agent proposes. The app shows it, and the owner keeps it or not. */
+export interface ThemeProposal {
+  id: string;
+  /** The title of the session that proposes it. */
+  session: string;
+  theme: Theme;
+  /** How long the owner has to keep it. */
+  seconds: number;
+}
+
+/**
+ * `shown` starts the time of the owner, and each other answer ends the proposal. `hidden` is for a
+ * look that the owner cannot see now.
+ */
+export type ThemeAnswer = 'shown' | 'hidden' | 'keep' | 'change-back' | 'no-answer';
+
 export interface Notifications {
   changed: { topic: Topic; sessionId: string | null };
   /** `start` is the position of `data` in all the output of the terminal, in UTF-16 code units. */
@@ -621,6 +640,8 @@ export interface Notifications {
   'git.alert': GitAlert;
   /** One alert per new or changed prompt while a session needs the owner outside Git. */
   'session.alert': SessionAlert;
+  'theme.proposed': ThemeProposal;
+  'theme.ended': { proposalId: string };
 }
 
 export type NotificationName = keyof Notifications;

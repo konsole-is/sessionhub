@@ -1,5 +1,6 @@
 import {
   builtInThemes,
+  KEPT_THEME,
   themeInUse,
   type Theme,
   type ThemeSettings,
@@ -74,6 +75,12 @@ export function ThemesSection({ config, save, errors }: SectionProps) {
             );
           })}
         </ul>
+        {used.id === KEPT_THEME && (
+          <p className={styles.description}>
+            sessionhub uses “{used.name}”, a look that you kept from an agent. Apply a theme to
+            replace it.
+          </p>
+        )}
         <ErrorText error={errors.theme ?? null} />
       </SettingsGroup>
       <SettingsGroup id="theme-animations">

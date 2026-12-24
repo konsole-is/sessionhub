@@ -79,6 +79,7 @@ const bridge: Bridge = {
     void (ipcRenderer.invoke(channels.connectionState) as Promise<ConnectionState>).then(listener);
     return subscribe(channels.connection, listener);
   },
+  onThemeTrial: (listener) => subscribe(channels.themeTrial, listener),
   daemonInfo: () => ipcRenderer.invoke(channels.daemonInfo),
   restartDaemon: () => ipcRenderer.invoke(channels.restartDaemon),
   clipboard: {

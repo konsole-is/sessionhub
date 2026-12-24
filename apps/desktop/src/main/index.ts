@@ -17,6 +17,7 @@ import {
 } from 'electron';
 import {
   RpcError,
+  type ThemeProposal,
   speechModelIds,
   type GitAlert,
   type Notifications,
@@ -37,6 +38,8 @@ import { checkRendererMethod } from './renderer-methods.ts';
 import { restartDaemon } from './restart-daemon.ts';
 import { confirmCommands } from './confirm-commands.ts';
 import { saveConfig } from './save-config.ts';
+import { ThemeTrials } from './theme-trial.ts';
+import { openThemeWindow } from './theme-window.ts';
 import { needsX11Restart, readX11Setting, X11_SWITCH } from './x11-setting.ts';
 import { createMainWindow, createPanelWindow, isAppPage } from './windows.ts';
 import { toggleMaximize } from './window-frame.ts';
@@ -507,14 +510,27 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
           // The next connection or change of a review retries unread notices.
         });
     };
+    const trials = new ThemeTrials({
+      canShow: () => !!mainWindow?.isVisible() && !mainWindow.isMinimized(),
+      open: (proposal) => openThemeWindow(mainWindow!, proposal),
+      look: (theme, kept) => {
+        broadcast(channels.themeTrial, theme, kept);
+        if (kept) mainWindow?.setBackgroundColor(windowBackground());
+      },
+      send: (proposalId, answer) => connection.request('theme.answer', { proposalId, answer }, 0),
+    });
     connection.on('state', (state) => {
       broadcast(channels.connection, state);
+      if (state !== 'connected') trials.end();
       if (state === 'connected') {
         syncGit();
         syncReviews();
       }
     });
     connection.on('notification', (name, params) => {
+      if (name === 'theme.proposed') return void trials.propose(params as ThemeProposal);
+      if (name === 'theme.ended')
+        return trials.end((params as Notifications['theme.ended']).proposalId);
       broadcast(channels.notification, name, params);
       if (name === 'changed') {
         const { topic } = params as Notifications['changed'];

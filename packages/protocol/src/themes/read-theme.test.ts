@@ -109,4 +109,15 @@ describe('readTheme', () => {
     ]);
     expect(read([{ ...drawing, sections: ['terminals'] }]).theme.scenes).toEqual([]);
   });
+
+  it('takes away the own look of a section that is null', () => {
+    const fallback = {
+      ...midnight,
+      sections: { git: { accent: '#ff0000' }, sidebar: { accent: '#00ff00' } },
+    };
+    const { theme, problems } = readTheme({ sections: { git: null } }, fallback);
+    expect(theme.sections).toEqual({ sidebar: { accent: '#00ff00' } });
+    expect(fallback.sections).toHaveProperty('git');
+    expect(problems).toEqual([]);
+  });
 });

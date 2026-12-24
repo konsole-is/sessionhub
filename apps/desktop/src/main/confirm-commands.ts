@@ -1,13 +1,9 @@
 import { join } from 'node:path';
 import { BrowserWindow } from 'electron';
+import { escapeHtml } from './escape-html.ts';
 import type { CommandChange } from './save-config.ts';
 
-function text(value: string | null): string {
-  return (value ?? '(none)')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;');
-}
+const text = (value: string | null) => escapeHtml(value ?? '(none)');
 
 function confirmationPage(changes: CommandChange[]) {
   const title =

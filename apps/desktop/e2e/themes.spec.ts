@@ -3,7 +3,13 @@ import { mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, test, type Page } from '@playwright/test';
-import { cliBin, startTestDaemon } from '../../../test/e2e/harness.ts';
+import {
+  agentScript,
+  cliBin,
+  gitRepo,
+  startScriptSession,
+  startTestDaemon,
+} from '../../../test/e2e/harness.ts';
 import { launchApp, type TestApp } from './app.ts';
 
 const background = (page: Page) =>
@@ -32,6 +38,49 @@ test('a theme stays after a restart, and one command brings the default look bac
 
     await promisify(execFile)(process.execPath, [cliBin, 'theme', 'reset'], { env: daemon.env });
     await expect.poll(() => background(page)).toBe('#0e0e10');
+  } finally {
+    await app?.close();
+    await daemon.stop();
+  }
+});
+
+test('a look of an agent goes away by itself, and stays after Keep', async () => {
+  const daemon = await startTestDaemon();
+  let app: TestApp | undefined;
+  try {
+    const session = await startScriptSession(daemon, {
+      cwd: gitRepo(daemon, 'widgets'),
+      title: 'Restyle',
+    });
+    app = await launchApp(daemon);
+    const page = app.window;
+    await expect(page.getByRole('heading', { name: 'Restyle' })).toBeVisible();
+    const agent = await agentScript(daemon, session.id);
+    const changes = { name: 'Deep water', base: { background: '#061826', panel: '#0a2236' } };
+    const propose = async () => {
+      const opened = page.context().waitForEvent('page');
+      const outcome = agent.call('propose_theme', { changes });
+      const ask = await opened;
+      await expect(ask.getByText('From the session “Restyle”')).toBeVisible();
+      await expect.poll(() => background(page)).toBe('#061826');
+      return { ask, outcome };
+    };
+    try {
+      const ignored = await propose();
+      await expect(ignored.ask.getByText('8 seconds')).toBeVisible();
+      expect(await ignored.outcome).toContain('did not press "Keep"');
+      await expect.poll(() => background(page)).toBe('#0e0e10');
+
+      const kept = await propose();
+      await kept.ask.getByRole('button', { name: 'Keep', exact: true }).click();
+      expect(await kept.outcome).toContain('kept the look');
+      await expect
+        .poll(async () => (await daemon.client.request('config.get', {})).theme.use)
+        .toBe('kept');
+      expect(await background(page)).toBe('#061826');
+    } finally {
+      await agent.close();
+    }
   } finally {
     await app?.close();
     await daemon.stop();
