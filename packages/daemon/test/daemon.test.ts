@@ -1699,6 +1699,29 @@ describe('daemon over its socket', () => {
     },
   );
 
+  it('keeps Bash aliases for Codex out of Gemini setup', async () => {
+    await restartDaemon(undefined, { env: { ...daemonEnv(), PATH: home, SHELL: '/bin/bash' } });
+    const command = 'alias agy=codex\nagy';
+    await setConfig({
+      agents: {
+        codex: { command, resume: null },
+        custom: { command, resume: null },
+        conditional: {
+          command: 'alias agy=codex\ntest -n "$RUN" && unalias agy\nagy',
+          resume: null,
+        },
+        native: { command: 'alias agy=codex\ncommand agy --server', resume: null },
+      },
+    });
+    const check = (profile: string) => client.request('install.status', { profile });
+    expect(await check('codex')).toMatchObject([{ agent: 'codex' }]);
+    expect(await check('custom')).toEqual([]);
+    expect(await check('conditional')).toMatchObject([
+      { configDir: '', problem: expect.stringContaining('--config-dir') },
+    ]);
+    expect(await check('native')).toMatchObject([{ agent: 'gemini' }]);
+  });
+
   it('keeps Gemini callbacks on the running daemon when the profile changes home', async () => {
     const work = join(home, 'work home');
     const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';

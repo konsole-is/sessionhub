@@ -772,6 +772,37 @@ it('checks whether a local home reaches a child launched in a subshell', () => {
   expect(agyCommand('run() { typeset HOME=/work; }; (run; agy)', 'ksh')).toEqual({ home: '/work' });
 });
 
+it('follows a Bash alias that replaces agy with another program', () => {
+  const alias = 'alias agy=codex\n';
+  expect(agyCommand(alias + 'agy')).toBeUndefined();
+  expect(agyCommand(alias + 'HOME=/work agy --profile agy')).toBeUndefined();
+  expect(agyCommand('alias agy=start\nalias start=codex\nagy')).toBeUndefined();
+  expect(agyCommand(alias + 'agy; HOME=/real command agy')).toEqual({ home: '/real' });
+  expect(isAgyCommand(alias + '"agy"')).toBe(true);
+  expect(isAgyCommand(alias + 'unalias agy\nagy')).toBe(true);
+  expect(isAgyCommand('alias agy=codex; agy')).toBe(true);
+  expect(isAgyCommand('false && alias agy=codex\nagy')).toBe(true);
+  expect(agyCommand(alias + 'test -n "$RUN" && unalias agy\nagy')).toEqual({ home: null });
+});
+
+it('uses the aliases in effect when Bash reads a function or group', () => {
+  const alias = 'alias agy=codex\n';
+  expect(isAgyCommand('run() { agy; }\n' + alias + 'run')).toBe(true);
+  expect(isAgyCommand(alias + 'run() { agy; }\nunalias agy\nrun')).toBe(false);
+  expect(isAgyCommand('alias agy=codex; (agy)')).toBe(true);
+  expect(isAgyCommand('(alias agy=codex\nagy)')).toBe(true);
+  expect(isAgyCommand(alias + '(agy)')).toBe(false);
+});
+
+it('respects disabled Bash alias expansion in a launch profile', () => {
+  const script = 'alias agy=codex\nagy';
+  expect(isAgyCommand('shopt -u expand_aliases\n' + script)).toBe(true);
+  expect(isAgyCommand("bash -c '" + script + "'")).toBe(true);
+  expect(isAgyCommand("bash -O expand_aliases -c '" + script + "'")).toBe(false);
+  expect(isAgyCommand("bash --posix -c '" + script + "'")).toBe(false);
+  expect(isAgyCommand("bash -c 'shopt -s expand_aliases\n" + script + "'")).toBe(false);
+});
+
 it('does not assume a cleared home or expand a quoted tilde', () => {
   expect(agyCommand('HOME=/work exec -c agy')).toEqual({ home: null });
   expect(agyCommand('exec -cl env HOME=/other agy')).toEqual({ home: '/other' });

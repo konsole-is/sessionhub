@@ -132,9 +132,11 @@ export function agyCommand(
 ): { home: string | null | undefined } | undefined {
   type Home = string | null | undefined;
   type Binding = ShellGroup | 'external';
+  type Aliases = Map<string, { value: string; conditional: boolean }>;
   type Scope = {
     functions: Map<string, Binding[]>;
-    aliases: Map<string, string>;
+    aliases: Aliases;
+    expandAliases?: boolean | null;
     home: Home;
     attributed?: boolean;
     inFunction?: boolean;
@@ -152,6 +154,7 @@ export function agyCommand(
     posix: scope.posix,
     functions: new Map(scope.functions),
     aliases: new Map(scope.aliases),
+    expandAliases: scope.expandAliases,
   });
   const active = new Set<ShellGroup>();
   const visited = new Map<ShellGroup, Map<Home, Home>>();
@@ -161,10 +164,23 @@ export function agyCommand(
   const expanding = new Set<string>();
   let expansions = 0;
   let evalDepth = 0;
-  const visitList = (calls: ShellCall[], scope: Scope, conditionalCall = false) => {
-    let aliases = new Map(scope.aliases);
+  const definitionAliases = new Map<ShellGroup, Aliases>();
+  const visibleAliases = (scope: Scope): Aliases => {
+    if (scope.expandAliases === false) return new Map();
+    const aliases = new Map(scope.aliases);
+    if (scope.expandAliases === null)
+      for (const [name, alias] of aliases) aliases.set(name, { ...alias, conditional: true });
+    return aliases;
+  };
+  const visitList = (
+    calls: ShellCall[],
+    scope: Scope,
+    conditionalCall = false,
+    initial?: Aliases,
+  ) => {
+    let aliases = initial ?? visibleAliases(scope);
     for (let i = 0; i < calls.length;) {
-      if (i && calls[i - 1]!.separator === '\n') aliases = new Map(scope.aliases);
+      if (!initial && i && calls[i - 1]!.separator === '\n') aliases = visibleAliases(scope);
       let end = i;
       while (
         end + 1 < calls.length &&
@@ -181,12 +197,7 @@ export function agyCommand(
       if (background) visited.clear();
     }
   };
-  const visit = (
-    parsed: ShellCall,
-    scope: Scope,
-    conditionalCall: boolean,
-    aliases: ReadonlyMap<string, string>,
-  ) => {
+  const visit = (parsed: ShellCall, scope: Scope, conditionalCall: boolean, aliases: Aliases) => {
     const { words, group, command } = parsed;
     if (parsed.pipeline) {
       visited.clear();
@@ -196,7 +207,7 @@ export function agyCommand(
     }
     if (loopBinds(command, parsed, variable)) scope.home = null;
     if (group && !group.name && !group.subshell) {
-      visitList(group.calls, scope, conditionalCall);
+      visitList(group.calls, scope, conditionalCall, aliases);
       return;
     }
     const define = (name: string, body: Binding, uncertain = false) => {
@@ -209,6 +220,7 @@ export function agyCommand(
       visited.clear();
     };
     if (group?.name) {
+      definitionAliases.set(group, aliases);
       define(group.name, group);
       return;
     }
@@ -243,11 +255,20 @@ export function agyCommand(
       if (++expansions <= 64) {
         const prefix = command.slice(parsed.spans[0]!.start, span.start);
         const args = command.slice(span.end, parsed.end);
+        const previousLaunch = launch;
         expanding.add(name);
-        visitList(parse(prefix + alias + args), scope, true);
+        visitList(parse(prefix + alias.value + args), scope, true, aliases);
         expanding.delete(name);
+        if (scope.home !== previous) scope.home = null;
+        const originalHome = assigned === undefined ? previous : assigned;
+        if (
+          launch &&
+          launch !== previousLaunch &&
+          (alias.conditional || (name === 'agy' && launch.home !== originalHome))
+        )
+          launch.home = null;
+        if (!alias.conditional) return;
       } else scope.home = null;
-      if (scope.home !== previous) scope.home = null;
     }
     const bodies = group ? [group] : name && scope.functions.get(name);
     if (bodies) {
@@ -266,13 +287,20 @@ export function agyCommand(
             attributed: scope.attributed,
             functions: body.subshell ? new Map(scope.functions) : scope.functions,
             aliases: body.subshell ? new Map(scope.aliases) : scope.aliases,
+            expandAliases: scope.expandAliases,
           };
           if (!body.subshell) child.parent = scope;
           if (assigned !== undefined) child.saved = scope.home;
-          visitList(body.calls, child, conditionalCall || parsed.conditional || bodies.length > 1);
+          visitList(
+            body.calls,
+            child,
+            conditionalCall || parsed.conditional || bodies.length > 1,
+            definitionAliases.get(body) ?? aliases,
+          );
           active.delete(body);
           if (body.subshell) visited.clear();
           else {
+            scope.expandAliases = child.expandAliases;
             if (scope.posix !== child.posix) {
               scope.posix = child.posix;
               visited.clear();
@@ -330,15 +358,32 @@ export function agyCommand(
     )
       scope.posix = conditionalCall || parsed.conditional ? null : program === 'setopt';
     if (previousMode !== scope.posix) visited.clear();
+    if (
+      shell === 'bash' &&
+      program === 'shopt' &&
+      (option === '-u' || option === '-s') &&
+      words.slice(index + 2).includes('expand_aliases')
+    ) {
+      scope.expandAliases = conditionalCall || parsed.conditional ? null : option === '-s';
+      visited.clear();
+      return;
+    }
     if (shell === 'bash' && (program === 'alias' || program === 'unalias')) {
+      const conditional = conditionalCall || !!parsed.conditional;
       for (const word of words.slice(index + 1)) {
         if (program === 'unalias') {
-          if (conditionalCall || parsed.conditional) continue;
-          if (word === '-a') scope.aliases.clear();
-          else scope.aliases.delete(word);
+          for (const key of word === '-a' ? scope.aliases.keys() : [word]) {
+            const binding = scope.aliases.get(key);
+            if (conditional && binding) scope.aliases.set(key, { ...binding, conditional });
+            else scope.aliases.delete(key);
+          }
         } else {
           const equals = word.indexOf('=');
-          if (equals > 0) scope.aliases.set(word.slice(0, equals), word.slice(equals + 1));
+          if (equals > 0)
+            scope.aliases.set(word.slice(0, equals), {
+              value: word.slice(equals + 1),
+              conditional,
+            });
         }
       }
       visited.clear();
@@ -389,7 +434,7 @@ export function agyCommand(
     if (result.matches) {
       let home = result.home === undefined ? scope.home : result.home;
       if (result.home?.startsWith('~') && scope.home !== undefined) home = null;
-      if (scope.attributed && assigned !== undefined) home = null;
+      if (alias?.conditional || (scope.attributed && assigned !== undefined)) home = null;
       launch = { home: launch && launch.home !== home ? null : home };
     } else if (
       ['export', 'unset', 'set', 'declare', 'typeset', 'local', 'readonly'].includes(program)
@@ -1003,12 +1048,20 @@ const commandShells = new Set([...blockShells, 'zsh', 'csh', 'tcsh', 'fish']);
 function shellScript(shell: string, words: string[], index: number) {
   const scripts: string[] = [];
   let commandString = false;
+  let expandAliases = false;
   while (words[index]?.startsWith('-')) {
     const option = words[index++]!;
     if (option === '--') break;
     if (option === '--help' || option === '--version') return;
-    if (shell === 'bash' && (option === '--posix' || (option === '-o' && words[index] === 'posix')))
+    if (
+      shell === 'bash' &&
+      (option === '--posix' || (option === '-o' && words[index] === 'posix'))
+    ) {
       scripts.push('set -o posix');
+      expandAliases = true;
+    }
+    if (shell === 'bash' && option === '-O' && words[index] === 'expand_aliases')
+      expandAliases = true;
     if (shell === 'fish') {
       if (option === '--no-execute' || /^-[Nil]*n/.test(option)) return;
       const flag = /^(?:-[Nil]*[cC]|--(?:init-)?command(?:=|$))/.exec(option)?.[0];
@@ -1028,7 +1081,10 @@ function shellScript(shell: string, words: string[], index: number) {
     if (option.includes('c')) commandString = true;
   }
   const script = words[index];
-  if (commandString && script) scripts.push(script);
+  if (commandString && script) {
+    if (shell === 'bash' && !expandAliases) scripts.push('shopt -u expand_aliases');
+    scripts.push(script);
+  }
   return scripts.join('\n');
 }
 
