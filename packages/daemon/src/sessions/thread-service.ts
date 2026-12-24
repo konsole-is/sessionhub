@@ -30,7 +30,7 @@ const REVIEW_GUIDE = [
 
 type ReviewBlock = {
   block: string;
-  target?: { key: string; id: string };
+  target?: { key: string; id: string; acceptsAnswer?: () => boolean };
   comment?: { text: string; at: number };
   record?: () => void;
 };
@@ -505,8 +505,15 @@ export class ThreadService {
               ? this.store.findHostThread(sessionId, entry.threadId!)
               : this.entryThread(item, sessionId, { kind: entry.kind, id: entry.id });
           if (threadId === null) continue;
-          const target = { key: item.key, id: entry.id };
           const { answer } = entry;
+          const target = {
+            key: item.key,
+            id: entry.id,
+            ...(answer && {
+              acceptsAnswer: () =>
+                this.store.acceptsHostAnswer(item.key, entry.threadId!, answer.askedAt, entry.at),
+            }),
+          };
           if (answer?.privateId) {
             parts.push({
               entry,
@@ -589,6 +596,10 @@ export class ThreadService {
         return ordered.slice(start, offset);
       });
       const current = () => {
+        if (parts[0]!.some(({ target }) => target?.acceptsAnswer?.() === false)) {
+          gitChanged(this.notifier, this.store, sessionId);
+          return false;
+        }
         if (!parts[0]!.some(({ comment }) => comment)) return true;
         const items = this.store.hostItems();
         return parts[0]!.every(({ target, comment }) => {
@@ -608,7 +619,7 @@ export class ThreadService {
             const { key, id } = target;
             this.store.finishHostSend(key, id, attempt, accepted);
             if (!accepted) continue;
-            record?.();
+            if (target.acceptsAnswer?.() !== false) record?.();
             sent.set(key, [...(sent.get(key) ?? []), id]);
           }
         });

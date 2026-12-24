@@ -251,6 +251,7 @@ export interface InternalCreateOptions {
 
 export interface SendOptions {
   label: MessageLabel;
+  signal?: AbortSignal;
   /** Tells, just before each try to send the message, if it still has to go out. */
   ready?: () => boolean;
   canSubmit?: () => boolean;
@@ -331,7 +332,7 @@ export class SessionService {
   /** What waits for the draft in each agent terminal, as the activity log names it. */
   private readonly waitsForDraft = new Map<string, Set<string>>();
   /** Wakes each message that waits, when a session changes. */
-  private readonly wakes: (() => void)[] = [];
+  private readonly wakes = new Set<() => void>();
   /** The code that the agent of each session knows the messages of sessionhub by. */
   private readonly messageCodes = new Map<string, string>();
   private readonly continuations = new Map<string, { conversation: string; queued: boolean }>();
@@ -409,7 +410,7 @@ export class SessionService {
     this.host = options.host;
     this.notifier = options.notifier;
     this.notifier.on('changed', ({ topic }) => {
-      if (topic === 'sessions') for (const wake of this.wakes.splice(0)) wake();
+      if (topic === 'sessions') for (const wake of this.wakes) wake();
     });
     this.config = options.config;
     this.env = options.env ?? process.env;
@@ -2181,9 +2182,17 @@ export class SessionService {
     return session?.state === 'needs_you' && !takesInput(session, 'now');
   }
 
-  /** Resolves at the next change of a session. */
-  private nextChange(): Promise<void> {
-    return new Promise((resolve) => this.wakes.push(resolve));
+  /** Waits for a session change or cancellation. */
+  private nextChange(signal?: AbortSignal): Promise<void> {
+    return new Promise((resolve) => {
+      const wake = () => {
+        this.wakes.delete(wake);
+        signal?.removeEventListener('abort', wake);
+        resolve();
+      };
+      this.wakes.add(wake);
+      signal?.addEventListener('abort', wake, { once: true });
+    });
   }
 
   /**
@@ -2254,12 +2263,13 @@ export class SessionService {
     sessionId: string,
     terminalId: string,
     text: string,
-    { label, ready, canSubmit, beforeSubmit, onInboxRejected, onSubmitted }: SendOptions,
+    { label, signal, ready, canSubmit, beforeSubmit, onInboxRejected, onSubmitted }: SendOptions,
     atOnce = false,
   ): Promise<boolean> {
-    const due = ready ?? (() => true);
+    const due = () => !signal?.aborted && (ready?.() ?? true);
     let failed: AgentInbox | undefined;
     for (;;) {
+      if (signal?.aborted) return false;
       const inbox = this.inboxes.get(terminalId);
       const open = inbox && inbox !== failed ? await inbox.open() : null;
       if (!atOnce && !(await this.stillRuns(sessionId, terminalId))) {
@@ -2301,7 +2311,8 @@ export class SessionService {
       const waits = () => this.drafts.has(terminalId) || this.dialogOpen(sessionId);
       if (waits()) {
         if (this.drafts.has(terminalId)) this.noteWait(sessionId, terminalId, label.purpose);
-        await this.nextChange();
+        if (signal?.aborted) return false;
+        await this.nextChange(signal);
         continue;
       }
       let held = false;
@@ -2313,7 +2324,7 @@ export class SessionService {
           held = waits() || this.inboxes.get(terminalId) !== inbox;
           return !held && due();
         },
-        canSubmit,
+        () => !signal?.aborted && (canSubmit?.() ?? true),
         beforeSubmit,
         onSubmitted,
       );

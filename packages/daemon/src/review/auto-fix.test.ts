@@ -1070,6 +1070,73 @@ describe('AutoFix', () => {
       return { ...context, threadId, reply, got, waits };
     };
 
+    it.each(['before submission', 'during submission', 'during private submission'])(
+      'preserves a replacement question when an answer waits %s',
+      async (stage) => {
+        const { reply, store, sessions, threadId, threads, reviews } = await asked();
+        if (stage === 'during private submission') {
+          const { messages } = await threads.reply(threadId, 'What would the metric cost?');
+          threads.askOwner(
+            'A',
+            -messages.findLast((m) => m.privateReplyPending)!.id,
+            'Is 1 ms fine?',
+          );
+        }
+        const pause = Promise.withResolvers<void>();
+        const waiting = Promise.withResolvers<void>();
+        const block = async () => {
+          waiting.resolve();
+          await pause.promise;
+        };
+        const before = stage === 'before submission';
+        const send = vi.fn(async () => {
+          if (!before) await block();
+          return true;
+        });
+        sessions.setInbox('A', {
+          open: async () => {
+            if (before) await block();
+            return { send, close: vi.fn() };
+          },
+        });
+        const now = Date.now();
+        const delivery = reply([own('C_old', 'Log only.', now + 1000)]);
+        await waiting.promise;
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 5000);
+        try {
+          reviews.resolveDiscussion(KEY, 'T_a');
+          threads.askOwner('A', threadId, 'What about sampling?');
+        } finally {
+          clock.mockRestore();
+          pause.resolve();
+        }
+        await delivery;
+        expect(send).toHaveBeenCalledTimes(before ? 0 : 1);
+        expect(store.hostSends(true).get(KEY)?.has('C_old')).toBe(!before);
+        expect(store.openHostQuestion(KEY, 'T_a')?.question).toBe('What about sampling?');
+        expect(store.getThread(threadId)?.fix).toBe(false);
+      },
+    );
+
+    it('withholds Enter if the question closes before the host reply cutoff', async () => {
+      const { reply, store, terminals, reviews, typed } = await asked();
+      const pause = Promise.withResolvers<void>();
+      const waiting = Promise.withResolvers<void>();
+      vi.spyOn(terminals, 'refreshForeground').mockImplementation(async () => {
+        if (typed().includes('Log only.')) {
+          waiting.resolve();
+          await pause.promise;
+        }
+      });
+      const delivery = reply([own('C_old', 'Log only.', Date.now() + 60_000)]);
+      await waiting.promise;
+      reviews.resolveDiscussion(KEY, 'T_a');
+      pause.resolve();
+      await delivery;
+      expect(terminals.written.at(-1)).toBe('\x15');
+      expect(store.hostSends(true).get(KEY) ?? new Set()).not.toContain('C_old');
+    });
+
     it('keeps a reviewer reply that arrived after the question shown on a card', async () => {
       const { reply, store, settings, reviews, waiting } = await asked();
       settings.reviews.autoFix = false;

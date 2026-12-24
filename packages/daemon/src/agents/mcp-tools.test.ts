@@ -43,7 +43,8 @@ function setup(options: Pick<McpToolsOptions, 'pullRequestStates'> = {}, stateDi
   const store = memoryStore();
   const notifier = quietNotifier();
   const config = () => defaultConfig();
-  const sessions = new SessionService({ store, host: new TerminalHost(), notifier, config });
+  const host = new TerminalHost();
+  const sessions = new SessionService({ store, host, notifier, config });
   const reviews = new ReviewService({
     store,
     notifier,
@@ -66,7 +67,7 @@ function setup(options: Pick<McpToolsOptions, 'pullRequestStates'> = {}, stateDi
     projects,
     ...options,
   });
-  return { store, tools, notifier, sessions, projects };
+  return { store, tools, notifier, sessions, projects, host };
 }
 
 describe('McpTools.resolveCaller', () => {
@@ -955,7 +956,9 @@ describe('McpTools send_to_session', () => {
     return { ...context, send };
   }
   const as = (id: string) => ({ sessionEnv: id, parentPid: 0 });
-  const fromSession = { label: expect.objectContaining({ from: 'session' }) as unknown };
+  const fromSession = expect.objectContaining({
+    label: expect.objectContaining({ from: 'session' }) as unknown,
+  }) as unknown;
 
   it('sends to the parent when no session_id is given', async () => {
     const { tools, send } = family();
@@ -1053,6 +1056,62 @@ describe('McpTools send_to_session', () => {
     delivery.resolve(false);
     await expect(call).rejects.toMatchObject({ code: 'invalid' });
     expect(store.activityOf(['c', 'p'])).toEqual([]);
+  });
+
+  function runningParent() {
+    const { host, sessions, store, tools, send } = family();
+    send.mockRestore();
+    store.insertTerminal({ id: 'tp', sessionId: 'p', kind: 'agent', title: '', cwd: tmpdir() });
+    vi.spyOn(host, 'isAlive').mockReturnValue(true);
+    vi.spyOn(host, 'runsJob').mockReturnValue(true);
+    const write = vi.spyOn(host, 'write').mockImplementation(() => {});
+    return { sessions, store, tools, write };
+  }
+
+  it('expires a message behind a draft before the MCP timeout and sends only the retry', async () => {
+    const { sessions, store, tools, write } = runningParent();
+    vi.useFakeTimers();
+    try {
+      sessions.ownerTypes('tp', 'draft');
+      const message = () => tools.call(as('c'), 'send_to_session', { text: 'Done.' });
+      const first = message().catch((error: Error) => error.message);
+      await vi.advanceTimersByTimeAsync(119_000);
+      expect(await Promise.race([first, 'still waiting'])).toMatch(/expired/i);
+      expect(store.activityOf(['c'])).toEqual([]);
+      sessions.ownerTypes('tp', '\r');
+      const retry = message();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(await retry).toMatch(/Sent the message/);
+      expect(write.mock.calls.map(([, data]) => data)).toEqual([
+        'draft',
+        '\r',
+        expect.stringContaining('Done.'),
+        '\r',
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('warns against retrying an unconfirmed inbox send and never falls back after expiry', async () => {
+    const { sessions, store, tools, write } = runningParent();
+    const accepted = Promise.withResolvers<boolean>();
+    const submit = vi.fn(() => accepted.promise);
+    sessions.setInbox('p', { open: async () => ({ send: submit, close: vi.fn() }) });
+    vi.useFakeTimers();
+    try {
+      const message = tools.call(as('c'), 'send_to_session', { text: 'Done.' });
+      const failure = expect(message).rejects.toThrow(/Check the target before retrying/);
+      await vi.advanceTimersByTimeAsync(119_000);
+      await failure;
+      expect(submit).toHaveBeenCalledOnce();
+      accepted.resolve(false);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(write).not.toHaveBeenCalled();
+      expect(store.activityOf(['c', 'p'])).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('adds an activity line to both sessions', async () => {

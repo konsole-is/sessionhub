@@ -71,6 +71,7 @@ export interface HostFix {
 
 /** A question of a session that a reply of the owner on the code host can answer. */
 export interface AnswerableQuestion {
+  askedAt: number;
   text: string;
   sessionId: string;
   /** The id of the private message that the session asked about, negative, or null. */
@@ -1202,6 +1203,7 @@ export class Store {
       const item = questions.get(key) ?? new Map<string, AnswerableQuestion>();
       item.set(row.ref as string, {
         text: row.question as string,
+        askedAt: row.asked_at as number,
         sessionId: row.session_id as string,
         privateId: (row.comment_id as number) < 0 ? (row.comment_id as number) : null,
         from: (row.answers_from ?? row.asked_at) as number,
@@ -1210,6 +1212,15 @@ export class Store {
       questions.set(key, item);
     }
     return questions;
+  }
+
+  acceptsHostAnswer(key: string, ref: string, askedAt: number, answeredAt: number): boolean {
+    return !!this.db
+      .prepare(
+        `SELECT 1 FROM host_questions WHERE key = ?1 AND ref = ?2 AND asked_at = ?3
+       AND COALESCE(answers_from, asked_at) <= ?4 AND (closed_at IS NULL OR closed_at >= ?4)`,
+      )
+      .get(key, ref, askedAt, answeredAt);
   }
 
   clearHostQuestion(key: string, ref: string): void {

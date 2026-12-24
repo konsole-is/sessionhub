@@ -154,6 +154,7 @@ function repoPath(root: string, path: string): string {
  * gives up on a call after 120 seconds.
  */
 const DONE_CHECK_MS = 90_000;
+const MESSAGE_TIMEOUT_MS = 100_000;
 /** How long that check waits for the code hosts before it uses the stored states. */
 const STATES_MS = 20_000;
 const TOO_LONG = 'the check of the work took too long. Call end_turn again';
@@ -1019,18 +1020,48 @@ export class McpTools {
         : 'this session has no parent that runs';
       throw new RpcError(`${reason}. Sessions you can reach: ${list}.`, 'invalid');
     }
-    await this.sessions.refreshAgents();
-    if (
-      !(await this.sessions.deliverToAgent(
+    const deadline = Date.now() + MESSAGE_TIMEOUT_MS;
+    const controller = new AbortController();
+    const ready = () => !controller.signal.aborted && Date.now() < deadline;
+    const result = Promise.withResolvers<boolean>();
+    let submitting = false;
+    const timer = setTimeout(() => {
+      controller.abort();
+      result.resolve(false);
+    }, MESSAGE_TIMEOUT_MS).unref();
+    const deliver = async () => {
+      await this.sessions.refreshAgents();
+      if (!ready()) return false;
+      return this.sessions.deliverToAgent(
         target.id,
         `[sessionhub message from session ${sessionLabel(session)}]\n${args.text}`,
-        { label: { from: 'session', purpose: 'a message between sessions' } },
-      ))
-    )
-      throw new RpcError(
-        `Could not confirm delivery to session ${sessionLabel(target)}.`,
-        'invalid',
+        {
+          label: { from: 'session', purpose: 'a message between sessions' },
+          signal: controller.signal,
+          ready,
+          canSubmit: ready,
+          beforeSubmit: () => {
+            submitting = true;
+          },
+          onInboxRejected: () => {
+            submitting = false;
+          },
+          onSubmitted: () => result.resolve(true),
+        },
       );
+    };
+    try {
+      if (!(await Promise.race([deliver(), result.promise]))) {
+        if (!submitting && !ready())
+          throw new RpcError('The message expired before delivery. You can retry.', 'invalid');
+        throw new RpcError(
+          `Could not confirm delivery to session ${sessionLabel(target)}. Check the target before retrying.`,
+          'invalid',
+        );
+      }
+    } finally {
+      clearTimeout(timer);
+    }
     this.store.addActivity(session.id, `Sent a message to "${plainTitle(target)}"`);
     this.store.addActivity(target.id, `Message from "${plainTitle(session)}"`);
     overviewChanged(this.notifier, this.store, session.id);
