@@ -622,12 +622,9 @@ function scanAgy(
         conditionalCall || parsed.conditional || (variable !== 'PATH' && scope.home === null)
           ? null
           : assigned;
-    const unconditional =
-      !parsed.conditional &&
-      !conditionalCall &&
-      !bodies &&
-      !parsed.redirects.length &&
-      !scope.debugTrap;
+    const unconditionalHere =
+      !parsed.conditional && !bodies && !parsed.redirects.length && !scope.debugTrap;
+    const unconditional = unconditionalHere && !conditionalCall;
     const exits =
       program === 'exit' &&
       (words.length === index + 1 ||
@@ -647,7 +644,8 @@ function scanAgy(
       if (exits) return;
     }
     if (program === 'return' && scope.inFunction) {
-      scope.returned = unconditional ? 'always' : 'possibly';
+      const conditionalExpansion = conditionalCall && (evalDepth > 0 || expanding.size > 0);
+      scope.returned = unconditionalHere && !conditionalExpansion ? 'always' : 'possibly';
       return;
     }
     const previousMode = scope.posix;
@@ -784,6 +782,15 @@ function scanAgy(
       scope.home = null;
     if (program === 'printf' && bashOrZsh(shell)) {
       if (printfAssigns(words, index + 1, shell, assigns)) scope.home = null;
+      return;
+    }
+    if (program === 'getopts' && (blockShells.has(shell) || shell === 'zsh')) {
+      const destination = words[index + (shell === 'bash' && option === '--' ? 3 : 2)];
+      if (
+        destination &&
+        (assigns(destination, false) || assigns('OPTARG', false) || scope.nameRefs.has('OPTIND'))
+      )
+        scope.home = null;
       return;
     }
     if (program === 'read') {

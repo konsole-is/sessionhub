@@ -1753,6 +1753,8 @@ describe('daemon over its socket', () => {
           command: `exec "${process.execPath.replaceAll('\\', '/')}" -v; agy`,
           resume: null,
         },
+        conditionalCall: { command: 'run() { return; agy; }; true && run', resume: null },
+        options: { command: `getopts a ${variable} -a; agy`, resume: null },
         fallback: { command: `exec /missing; ${variable}="${work}" agy --server`, resume: null },
         replaced: {
           command: `${variable}="${work}" exec agy; ${variable}=/wrong agy`,
@@ -1808,7 +1810,8 @@ describe('daemon over its socket', () => {
     expect(await check('afterSubshell')).toMatchObject([
       { agent: 'gemini', configDir: join(home, '.gemini', 'config'), hooks: false },
     ]);
-    for (const profile of ['debugTrap', 'append']) {
+    expect(await check('conditionalCall')).toEqual([]);
+    for (const profile of ['debugTrap', 'append', 'options']) {
       expect(await check(profile)).toMatchObject([
         { agent: 'gemini', configDir: '', problem: expect.stringContaining('--config-dir') },
       ]);

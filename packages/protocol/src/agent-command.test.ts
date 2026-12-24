@@ -981,6 +981,37 @@ it('accounts for Bash DEBUG traps before launch and exit', () => {
   ).toBe(true);
 });
 
+it('stops at a return inside a function even when the caller might skip the call', () => {
+  const helper = 'run() { return 0; declare -gx HOME=/wrong; agy; }; ';
+  for (const call of ['true && run', 'if run; then :; fi', 'if true; then run; fi']) {
+    expect(agyCommand(helper + call + '; codex')).toBeUndefined();
+    expect(agyCommand(helper + call + '; agy')).toEqual({ home: undefined });
+  }
+  expect(agyCommand('run() { test -n "$MODE" && return; return; agy; }; run')).toBeUndefined();
+});
+
+it('keeps a possible launch after a return in a conditional expression', () => {
+  for (const step of ['false && return', 'false && eval return', 'if false; then return; fi'])
+    expect(isAgyCommand(`run() { ${step}; agy; }; true && run`)).toBe(true);
+});
+
+it('accounts for getopts writes to the Gemini environment', () => {
+  expect(agyCommand('getopts a HOME -a; agy')?.home).toBeNull();
+  expect(agyCommand('builtin getopts -- a HOME -a; agy')?.home).toBeNull();
+  expect(agyCommand('declare -n ref=HOME; getopts a ref -a; agy')?.home).toBeNull();
+  expect(agyCommand('declare -n OPTARG=HOME; getopts a: opt -a /work; agy')?.home).toBeNull();
+  expect(agyCommand('declare -n OPTIND=HOME; getopts a opt -a; agy')?.home).toBeNull();
+  expect(agyCommand('getopts a "$destination" -a; agy')?.home).toBeNull();
+  expect(agyCommand('getopts a HOME -a; agy', 'dash')?.home).toBeNull();
+  expect(agyCommand('getopts a PATH -a; agy')?.searchPath).toBeNull();
+  expect(agyCommand('getopts a HOME -a; HOME=/work agy')?.home).toBe('/work');
+  expect(agyCommand('getopts a opt -a HOME; agy')).toEqual({ home: undefined });
+  expect(agyCommand('run() { local HOME; getopts a HOME -a; }; run; agy')).toEqual({
+    home: undefined,
+  });
+  expect(agyCommand('(getopts a HOME -a); agy')).toEqual({ home: undefined });
+});
+
 it('keeps changes made before a function returns and resumes its caller', () => {
   const helper = 'setup() { declare -gx HOME=/work; return; declare -gx HOME=/wrong; }; ';
   expect(agyCommand(helper + 'run() { setup; agy; }; run')?.home).toBe('/work');
