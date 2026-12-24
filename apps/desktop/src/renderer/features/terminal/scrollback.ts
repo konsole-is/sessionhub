@@ -4,7 +4,7 @@ import { request } from '../../api/bridge.ts';
 import { countCellsAsAgents } from './cell-widths.ts';
 
 type Page = ResultOf<'terminals.older'>;
-type PageResult = number | 'end' | 'failed';
+type PageResult = number | 'end' | 'stopped';
 export type HistoryNotice = 'expired' | 'failed' | null;
 
 // xterm 6 has no public API to insert parsed lines before the screen. Its
@@ -163,11 +163,11 @@ export function openScrollback(
     if (shown !== value) notify(value);
     shown = value;
   };
+  const sameHistory = () => !first.isDisposed && normalBuffer(term) === normal;
   const current = () =>
     !!before &&
-    !first.isDisposed &&
+    sameHistory() &&
     term.buffer.active.type === 'normal' &&
-    normalBuffer(term) === normal &&
     normal.lines.length < normal.lines.maxLength;
 
   async function read(cursor: string): Promise<PageResult> {
@@ -197,14 +197,16 @@ export function openScrollback(
       return added;
     } catch {
       if (current()) notice('failed');
-      return 'failed';
+      return 'stopped';
     } finally {
       reading = undefined;
     }
   }
-  function load(): Promise<PageResult> {
-    if (!before || !current()) return Promise.resolve('end');
-    return (reading ??= read(before));
+  async function load(): Promise<PageResult> {
+    if (!before || !current()) return 'end';
+    const result = await (reading ??= read(before));
+    // At the end of history a jump can use an earlier match only if those rows still exist.
+    return sameHistory() ? result : 'stopped';
   }
   const scroll = term.onScroll((position) => {
     const upward = position < previous;

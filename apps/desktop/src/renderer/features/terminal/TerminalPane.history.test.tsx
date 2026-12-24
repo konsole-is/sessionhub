@@ -407,6 +407,28 @@ describe('terminal history on demand', () => {
     expect(reads()).toHaveLength(1);
   });
 
+  it.each([
+    ['a reset', '\x1bc'],
+    ['clearing scrollback', '\x1b[2J\x1b[3J\x1b[H'],
+  ])('stops a pending launch-task jump after %s', async (_, reset) => {
+    const page = Promise.withResolvers<Page>();
+    const { term, pane, live, reads } = await open(
+      () => page.promise,
+      '› Rules\r\n  Task:\r\n  Original\r\n',
+    );
+    const moving = pane.jumpTo(launch, 'Original', 0);
+    expect(reads()).toHaveLength(1);
+    await live(reset + '› Rules\r\n  Task:\r\n  Fresh\r\n\r\nnewest\r\nprompt');
+    const top = () => text(term, term.buffer.normal.viewportY);
+    expect(top()).toBe('newest');
+    page.resolve({ cols: 12, rows: 1, buffer: 'stale' });
+    expect(await moving).toBe('stopped');
+    expect(top()).toBe('newest');
+    expect(await pane.jumpTo(launch, 'Fresh', 0)).toBe('found');
+    expect(top()).toBe('› Rules');
+    expect(reads()).toHaveLength(1);
+  });
+
   it('keeps the top row in view on resize after a terminal reset', async () => {
     const { term, live, reads } = await open(() => ({ cols: 12, rows: 1, buffer: 'stale' }));
     await live('\x1bcabcdefghijkl\r\nstart\r\nreading\r\nbelow\r\nlatest\r\nprompt');

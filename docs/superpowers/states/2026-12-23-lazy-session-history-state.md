@@ -47,3 +47,5 @@ Reopening a session during a control string could expose its remaining text when
 When trimming split a string terminator between ESC and the backslash, replay for older clients lost the command. The saved prefix now includes the command and ESC. Before dropping an oversized command, the daemon removes redundant leading zeroes and control bytes that xterm ignores. The current snapshot keeps the color or unanswered reply that xterm produces at ESC, so reopening does not answer a query twice.
 
 If a program sent a backspace between ESC and the next part of a command, reopening could print the rest of the command as text. The daemon now preserves the unfinished command and applies the cursor move once.
+
+A reset or scrollback clear during a history read could leave a launch-task jump pointing at the old screen. The desktop now stops that jump and lets a new one search the replacement screen.

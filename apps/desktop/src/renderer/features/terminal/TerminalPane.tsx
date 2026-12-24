@@ -108,7 +108,7 @@ async function jumpInScrollback(
     line = search.scan(Array.from({ length }, (_, y) => screenRow(term, y)));
     if (line !== undefined) break;
     const result = await pages?.load();
-    if (signal.aborted || hasAgent(term) || result === 'failed') return 'stopped';
+    if (signal.aborted || hasAgent(term) || result === 'stopped') return 'stopped';
     if (typeof result !== 'number') {
       line = search.finish();
       break;
