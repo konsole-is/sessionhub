@@ -327,6 +327,22 @@ describe('the theme editor', () => {
     expect(saveConfig).toHaveBeenCalledTimes(1);
   });
 
+  it('does not change the look of the app when the edited theme came into use', async () => {
+    const saved = [own('ocean')];
+    const { press, saveConfig, user } = setup(withTheme({ saved }));
+    const end = holdSave(saveConfig);
+    await press('Notifications');
+    await user.click(await screen.findByRole('switch', { name: 'Play a sound' }));
+    await press('Themes');
+    await press('Edit ocean');
+    setColor('Accent', '#00ff00');
+    await press('Save');
+    end({ saved: true, config: withTheme({ use: 'ocean', saved }) });
+    expect(await screen.findByText(/The app uses “ocean” now/)).toBeVisible();
+    expect(screen.getByLabelText('Accent')).toHaveValue('#00ff00');
+    expect(saveConfig).toHaveBeenCalledTimes(1);
+  });
+
   it('shows the shade that code gets in Changes', async () => {
     const { press } = setup(withTheme({}));
     await press('Customize Midnight');
