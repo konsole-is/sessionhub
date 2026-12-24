@@ -321,4 +321,60 @@ describe('useParts', () => {
     expect(move('right')).toBe(true);
     expect(button('Header')).toHaveFocus();
   });
+
+  describe('with a header above the columns', () => {
+    function WithHeader() {
+      const ref = useRef<HTMLDivElement>(null);
+      useParts(ref);
+      return (
+        <div ref={ref}>
+          <div data-part data-part-header>
+            <button type="button">Folder 1</button>
+            <button type="button" aria-current="true">
+              Folder 2
+            </button>
+            <button type="button">Folder 3</button>
+          </div>
+          <nav data-part data-part-column>
+            <button type="button">File</button>
+          </nav>
+          <div data-part data-part-column>
+            <button type="button">Line</button>
+          </div>
+        </div>
+      );
+    }
+
+    it.each(['File', 'Line'])('moves up from %s to the current item of the header', (name) => {
+      render(<WithHeader />);
+      focus(button(name));
+      expect(move('up')).toBe(true);
+      expect(button('Folder 2')).toHaveFocus();
+    });
+
+    it('moves down from the header to the first column', () => {
+      render(<WithHeader />);
+      focus(button('Folder 3'));
+      expect(move('down')).toBe(true);
+      expect(button('File')).toHaveFocus();
+    });
+
+    it('steps through the items of the header, and leaves the view past the last one', () => {
+      render(<WithHeader />);
+      focus(button('Folder 2'));
+      expect(move('left')).toBe(true);
+      expect(button('Folder 1')).toHaveFocus();
+      expect(move('left')).toBe(false);
+      focus(button('Folder 2'));
+      expect(move('right')).toBe(true);
+      expect(button('Folder 3')).toHaveFocus();
+      expect(move('right')).toBe(false);
+    });
+
+    it('leaves a move up from the header to the window', () => {
+      render(<WithHeader />);
+      focus(button('Folder 1'));
+      expect(move('up')).toBe(false);
+    });
+  });
 });

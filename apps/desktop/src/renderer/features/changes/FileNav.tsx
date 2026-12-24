@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import type { Change, ChangeFile, DiffFile, Thread, Workspace } from '@sessionhub/protocol';
 import { bridge } from '../../api/bridge.ts';
 import { Badge, type Tone } from '../../components/Badge.tsx';
@@ -52,6 +60,31 @@ const folded = (file: ChangeFile) => file.role === 'generated' || file.role === 
 /** The first file of a group that is not reviewed, or its first file when all are. */
 export function firstToReview(change: Change): ChangeFile | undefined {
   return change.files.find((file) => !file.reviewed) ?? change.files[0];
+}
+
+/**
+ * The file to read next in a folder: its first file that is not reviewed, without the files that
+ * the base branch already has. Its first file when nothing waits for a review.
+ */
+export function nextInFolder(workspace: Workspace): ChangeFile | undefined {
+  return (
+    workspace.changes
+      .filter((change) => change.kind !== 'landed')
+      .flatMap((change) => change.files)
+      .find((file) => !file.reviewed) ?? workspace.changes[0]?.files[0]
+  );
+}
+
+/** Gives a function that scrolls the file list inside the element of `view` to the selected file. */
+export function useRevealSelected(view: RefObject<HTMLElement | null>): () => void {
+  const [request, setRequest] = useState(0);
+  useEffect(() => {
+    if (request === 0) return;
+    view.current
+      ?.querySelector('[data-file-key][aria-current="true"]')
+      ?.scrollIntoView({ block: 'nearest' });
+  }, [request, view]);
+  return () => setRequest((count) => count + 1);
 }
 
 /** A merged folder whose files main has: nothing in it waits for a review. */

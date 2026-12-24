@@ -5,7 +5,7 @@ import { RpcError, type ReviewView as View } from '@sessionhub/protocol';
 import type { Move } from '../../keys/focus-map.ts';
 import { claimMove } from '../../keys/FocusZones.tsx';
 import { installBridge } from '../../test/bridge.ts';
-import { diffFile, fileContent, thread, workspace } from '../../test/changes.ts';
+import { changeFile, diffFile, fileContent, thread, workspace } from '../../test/changes.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { hostThread, reviewComment, reviewView } from '../../test/reviews.ts';
 import { ReviewView } from './ReviewView.tsx';
@@ -248,6 +248,33 @@ describe('ReviewView files', () => {
       .click(screen.getByRole('button', { name: 'Changed since your review (1)' }));
     expect(within(nav).queryByText('retry.go')).not.toBeInTheDocument();
     expect(within(nav).getByText('clock.go')).toBeInTheDocument();
+  });
+});
+
+describe('ReviewView totals', () => {
+  it('shows the lines of the whole pull request, also when the filter hides files', async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    const base = reviewView();
+    const files = ['retry.go', 'clock.go'].map((path) => changeFile({ path }));
+    bridge(
+      reviewView({
+        reviewedHead: 'aaaa',
+        changedSinceReview: ['clock.go'],
+        workspace: {
+          ...base.workspace,
+          diff: files.map(({ path }) => diffFile({ path, additions: 10, deletions: 4 })),
+          changes: [{ ...base.workspace.changes[0]!, files }],
+        },
+      }),
+    );
+    show();
+    const totals = await screen.findByRole('list', { name: 'Total changes' });
+    expect(within(totals).getByRole('button')).toHaveTextContent('+20 -8');
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Changed since your review (1)' }));
+    expect(within(totals).getByRole('button')).toHaveTextContent('+20 -8');
+    await user.click(within(totals).getByRole('button'));
+    expect(await screen.findByText('clock.go', { selector: 'code' })).toBeInTheDocument();
   });
 });
 

@@ -2067,7 +2067,7 @@ describe('App thread focus', () => {
     expect(await screen.findByText(/Shell: The first shell failed/)).toBeInTheDocument();
   });
 
-  it('moves between the review groups of the Changes tab with Shift and an arrow, and on to the tab row', async () => {
+  it('moves between the review groups of the Changes tab with Shift and an arrow, and on to the totals and the tab row', async () => {
     const two = changesView({
       workspaces: [
         workspace({
@@ -2089,7 +2089,14 @@ describe('App thread focus', () => {
     await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
     expect(screen.getByRole('button', { name: 'Backoff' })).toHaveFocus();
     await user.keyboard('{Shift>}{ArrowUp}{ArrowUp}{/Shift}');
+    const totals = within(screen.getByRole('list', { name: 'Total changes' })).getByRole('button');
+    expect(totals).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
     expect(screen.getByRole('tab', { name: /Changes/ })).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
+    expect(totals).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
+    expect(screen.getByTitle('retry.go')).toHaveFocus();
   });
 
   it('leaves Alt+Down to a comment field instead of moving to the next session', async () => {

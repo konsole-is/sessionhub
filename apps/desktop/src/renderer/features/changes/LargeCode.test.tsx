@@ -73,7 +73,9 @@ describe('large code views', () => {
   it('keeps offscreen diff text searchable with a bounded number of interactive lines and token spans', async () => {
     setup();
     await waitFor(() => expect(highlights()).toBeGreaterThan(0), { timeout: 10000 });
-    expect(document.querySelector('table')).toHaveTextContent('const value1178 = 42;');
+    expect(document.querySelector('[data-main-scroller] table')).toHaveTextContent(
+      'const value1178 = 42;',
+    );
     expect(rendered()).toBeLessThan(300);
     expect(highlights()).toBeLessThan(2400);
   });
@@ -81,7 +83,7 @@ describe('large code views', () => {
   it('moves the controls on scroll without dropping text selected in the previous window', async () => {
     setup();
     await waitFor(() => expect(highlights()).toBeGreaterThan(0), { timeout: 10000 });
-    const table = document.querySelector('table')!;
+    const table = document.querySelector('[data-main-scroller] table')!;
     const scroller = table.closest<HTMLElement>('[data-main-scroller]')!;
     const selection = document.getSelection()!;
     const cell = line(25)!.closest('tr')!.lastElementChild!;
@@ -98,7 +100,7 @@ describe('large code views', () => {
   it('preserves a native find match when the distant lines gain their controls', async () => {
     setup();
     await waitFor(() => expect(highlights()).toBeGreaterThan(0), { timeout: 10000 });
-    const table = document.querySelector('table')!;
+    const table = document.querySelector('[data-main-scroller] table')!;
     const scroller = table.closest<HTMLElement>('[data-main-scroller]')!;
     const text = Array.from(table.querySelectorAll('td')).find((cell) =>
       cell.textContent?.includes('value719'),
@@ -167,7 +169,9 @@ describe('large code views', () => {
     rerender(review(false));
     expect(rendered()).toBe(0);
     expect(highlights()).toBe(0);
-    expect(document.querySelector('table')).not.toHaveTextContent('const value1178 = 42;');
+    expect(document.querySelector('[data-main-scroller] table')).not.toHaveTextContent(
+      'const value1178 = 42;',
+    );
     scroller.scrollTop = 0;
     rerender(review(true));
     expect(scroller.scrollTop).toBe(340);
@@ -213,7 +217,9 @@ describe('large code views', () => {
     await waitFor(() => expect(highlights()).toBeGreaterThan(0), { timeout: 10000 });
     expect(screen.getByText('Test 100')).toBeInTheDocument();
     expect(screen.getByText('Review detail')).toBeInTheDocument();
-    expect(document.querySelector('table')).toHaveTextContent('const value6400 = 42;');
+    expect(document.querySelector('[data-main-scroller] table')).toHaveTextContent(
+      'const value6400 = 42;',
+    );
     expect(rendered()).toBeLessThan(160);
     expect(highlights()).toBeLessThan(1200);
     for (const number of [701, 702, 703, 6400]) expect(line(number)).toBeNull();

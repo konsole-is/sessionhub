@@ -21,7 +21,8 @@ import { Composer } from '../../components/chat/Composer.tsx';
 import { ReplySides, type ReplySide } from '../../components/chat/ReplySides.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import type { LineRange } from '../changes/CodeView.tsx';
-import { FileNav, type FileRef } from '../changes/FileNav.tsx';
+import { ChangeTotals } from '../changes/ChangeTotals.tsx';
+import { FileNav, nextInFolder, useRevealSelected, type FileRef } from '../changes/FileNav.tsx';
 import { findFocusedThread, type ThreadFocus } from '../changes/focus.ts';
 import { FileView, TestFileView, type ViewMode } from '../changes/FileView.tsx';
 import { basename, plural } from '../../components/format.ts';
@@ -332,8 +333,9 @@ export function ReviewView({
   );
   const mainScroller = useRef<HTMLDivElement>(null);
   // Shift and an arrow move between the file list and the parts of the open file.
-  const body = useRef<HTMLDivElement>(null);
-  useParts(body);
+  const page = useRef<HTMLDivElement>(null);
+  useParts(page);
+  const revealSelected = useRevealSelected(page);
 
   useEffect(() => {
     if (handledFocus !== null) onFocusHandled?.();
@@ -557,6 +559,13 @@ export function ReviewView({
     (thread) => thread.line === null && thread.path === path && !openBinary,
   );
 
+  const selectFile = (next: string) => {
+    if (next !== path || testPath) remember?.();
+    setSelected(next);
+    setTestPath(null);
+    setFocusedThread(null);
+  };
+
   const renderLineExtras = (filePath: string, line: number): ReactNode => {
     const comments = byLine.comments.get(lineKey(filePath, line));
     const hosts = byLine.hosts.get(lineKey(filePath, line));
@@ -580,10 +589,21 @@ export function ReviewView({
           <FileSourceContext value={fileSource}>
             <CreateThreadContext value={createThread}>
               <SetReviewedContext value={setReviewed}>
-                <div className={styles.review}>
-                  <ReviewHeader view={view} />
+                <div ref={page} className={styles.review}>
+                  <div>
+                    <ReviewHeader view={view} />
+                    <ChangeTotals
+                      workspaces={[view.workspace]}
+                      current={shown.root}
+                      onOpen={() => {
+                        const next = nextInFolder(shown);
+                        if (!next) return;
+                        selectFile(next.path);
+                        revealSelected();
+                      }}
+                    />
+                  </div>
                   <div
-                    ref={body}
                     className={styles.body}
                     style={{ gridTemplateColumns: `${fileListWidth}px auto minmax(0, 1fr)` }}
                   >
@@ -609,12 +629,7 @@ export function ReviewView({
                         workspaces={[shown]}
                         threads={fileThreads}
                         selected={path ? { root: shown.root, path } : null}
-                        onSelect={(file: FileRef) => {
-                          if (file.path !== path || testPath) remember?.();
-                          setSelected(file.path);
-                          setTestPath(null);
-                          setFocusedThread(null);
-                        }}
+                        onSelect={(file: FileRef) => selectFile(file.path)}
                         fileBadge={(file) => {
                           const count = counts.get(file.path);
                           return count ? <FileCounts {...count} /> : null;

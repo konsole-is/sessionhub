@@ -113,6 +113,9 @@ function middle(fill: Fill): Rgb {
 export const fillCss = (fill: Fill): string =>
   typeof fill === 'string' ? fill : `linear-gradient(${fill.angle}deg, ${fill.stops.join(', ')})`;
 
+/** Marks the lines of tests, before the shift for contrast. A theme does not set it. */
+const TEST_LINES = '#c2549a';
+
 /** How see-through the tint and the line of each color are. */
 const tints = {
   accent: [0.1, 0.24],
@@ -266,6 +269,7 @@ function resolveLook(theme: Theme, look: Look, place: Place) {
     'text-faint': shade('text-faint', 0),
     accent: look.accent,
     focus: hex(readable(accent, plain, extreme, 3)),
+    'test-lines': hex(readable(rgb(TEST_LINES), plain, extreme, 3)),
     'accent-hover': hex(accentHover),
     attention: look.attention,
     done: look.success,
