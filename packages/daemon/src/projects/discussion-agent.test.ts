@@ -162,6 +162,7 @@ describe('decision questions', () => {
       deliverToAgent,
       refreshAgents: async () => {},
       takesMessage: () => true,
+      queueOpen: () => false,
     } as unknown as SessionService;
     const service = new ProjectService({
       store,

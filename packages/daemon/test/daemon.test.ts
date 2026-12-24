@@ -7314,6 +7314,109 @@ describe('daemon over its socket', () => {
     expect(daemon.host.buffer(terminal!.id)).not.toContain('Fix it');
   });
 
+  // Codex runs its first hook when a turn starts, so these resumed agents never check in alone.
+  describe('a resumed Codex before its first hook', () => {
+    const threadId = '01a289eb-65e1-7433-8a5f-46b2d51483c5';
+    const label = { from: 'sessionhub', purpose: 'test' } as const;
+    const checkIn = (sessionId: string, searchPath?: string) =>
+      client.request('hooks.event', {
+        ...hookEvent(
+          'SessionStart',
+          { session_id: threadId, source: 'resume' },
+          { agent: 'codex', sessionEnv: sessionId },
+        ),
+        ...(searchPath ? { searchPath } : {}),
+      });
+    const queued = () => {
+      const log = join(home, 'queue.log');
+      return existsSync(log) ? readFileSync(log, 'utf8') : '';
+    };
+    const output = (sessionId: string) =>
+      daemon.host.buffer(daemon.sessions.agentTerminal(sessionId)!.id);
+    const deliver = async (sessionId: string, text: string) => {
+      await daemon.sessions.refreshAgents();
+      return daemon.sessions.deliverToAgent(sessionId, text, { label });
+    };
+    const start = async ({ searchPath = process.env.PATH } = {}) => {
+      writeFileSync(
+        join(repo, 'queue'),
+        `const fs = require('node:fs');
+        if (fs.existsSync(${JSON.stringify(join(home, 'queue-fails'))})) process.exit(1);
+        fs.appendFileSync(${JSON.stringify(join(home, 'queue.log'))}, process.argv.slice(2).join(' ') + '\\n');`,
+      );
+      const command = `${fakeCodex(home)} ${fakeAgent}`;
+      await setConfig({
+        agents: { codex: { command, resume: `${command} --resume {id} --edit-input` } },
+      });
+      const session = await client.request('sessions.create', { cwd: repo, agent: 'codex' });
+      await waitFor(() => output(session.id).includes('fake agent ready'));
+      await checkIn(session.id, searchPath);
+      return session.id;
+    };
+    const restart = async (id: string, state: 'waiting' | 'working') => {
+      daemon.store.updateSession(id, {
+        state,
+        ...(state === 'waiting' ? { attention: 'CI on #5', waitingSince: Date.now() } : {}),
+      });
+      await restartDaemon();
+      await waitFor(() => output(id).includes('fake agent ready'));
+    };
+
+    it('takes a message in its queue after a restart, and keeps its wait', async () => {
+      const id = await start();
+      await restart(id, 'waiting');
+      await waitFor(() => daemon.sessions.tracksTurns(id));
+      expect(daemon.sessions.get(id)).toMatchObject({ state: 'waiting', hooksSeen: false });
+      expect(await deliver(id, 'Rename it.')).toBe(true);
+      expect(queued()).toContain(`--thread=${threadId} --message=Rename it.`);
+      expect(output(id)).not.toContain('Rename it.');
+    });
+
+    it('continues an interrupted turn once', async () => {
+      const id = await start();
+      await restart(id, 'working');
+      await waitFor(() => queued().includes('[sessionhub restart]'));
+      await checkIn(id, process.env.PATH);
+      expect(await deliver(id, 'marker')).toBe(true);
+      expect(queued().match(/\[sessionhub restart\]/g)).toHaveLength(1);
+      expect(output(id)).not.toContain('[sessionhub restart]');
+    });
+
+    it('is idle and takes messages when the owner reopens it', async () => {
+      const id = await start();
+      await client.request('sessions.stop', { sessionId: id });
+      await client.request('sessions.reopen', { sessionId: id });
+      await waitFor(() => daemon.sessions.get(id).state === 'idle');
+      expect(await deliver(id, 'Rename it.')).toBe(true);
+      expect(queued()).toContain('--message=Rename it.');
+    });
+
+    it('never gets a message as typed text when its queue fails', async () => {
+      const id = await start();
+      await restart(id, 'waiting');
+      await waitFor(() => daemon.sessions.tracksTurns(id));
+      writeFileSync(join(home, 'queue-fails'), '');
+      const errors = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+      const sent = deliver(id, 'Rename it.');
+      await waitFor(() => errors.mock.calls.some(([text]) => String(text).includes('codex queue')));
+      errors.mockRestore();
+      rmSync(join(home, 'queue-fails'));
+      expect(output(id)).not.toContain('Rename it.');
+      await checkIn(id, process.env.PATH);
+      expect(await sent).toBe(true);
+      expect(queued()).toContain('--message=Rename it.');
+      expect(output(id)).not.toContain('Rename it.');
+    });
+
+    it('stays out of reach when no earlier hook gave its PATH', async () => {
+      const id = await start({ searchPath: '' });
+      await restart(id, 'waiting');
+      await waitFor(() => daemon.sessions.agentRunning(id));
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      expect(daemon.sessions.tracksTurns(id)).toBe(false);
+    });
+  });
+
   describe('agent instructions', () => {
     let claude: string;
     const instructionsFile = (sessionId: string) =>
