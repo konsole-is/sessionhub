@@ -364,15 +364,16 @@ function SideTabs<T extends Panel>({
     }
   }, [side, open]);
   useLayoutEffect(() => {
+    if (!expanded || menu.current?.contains(document.activeElement)) return;
+    menu.current?.querySelector('button')?.focus();
+  }, [expanded, overflow]);
+  // Last, because the list is still on the page while it closes and can take the focus above.
+  useLayoutEffect(() => {
     if (focusTab.current) {
       list.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
       focusTab.current = false;
     }
   });
-  useLayoutEffect(() => {
-    if (!expanded || menu.current?.contains(document.activeElement)) return;
-    menu.current?.querySelector('button')?.focus();
-  }, [expanded, overflow]);
 
   function select(item: T) {
     focusTab.current = true;

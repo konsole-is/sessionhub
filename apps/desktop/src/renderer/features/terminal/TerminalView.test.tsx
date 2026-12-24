@@ -682,6 +682,18 @@ describe('TerminalView side column', () => {
       more: screen.getByRole('button', { name: 'More' }),
     });
 
+    it('takes the focus as a new shell from the list of hidden side tabs, which closes', async () => {
+      fitSideTabs(1);
+      const { list } = await setupBeside(null);
+      await list([terminal({})]);
+      const more = screen.getByRole('button', { name: 'More tabs' });
+      await userEvent.click(more);
+      await list([terminal({}), shell(1)]);
+      expect(await sideTab(/Shells/)).toHaveAttribute('aria-selected', 'true');
+      expect(more).toHaveAttribute('aria-expanded', 'false');
+      expect(visibleTextarea((await rows())[0]!)).toHaveFocus();
+    });
+
     it('takes the focus from a button', async () => {
       const { more, list } = await setupBesideMenu();
       act(() => more.focus());
