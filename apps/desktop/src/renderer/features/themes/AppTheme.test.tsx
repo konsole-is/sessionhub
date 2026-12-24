@@ -81,6 +81,6 @@ describe('a look to try', () => {
         false,
       ),
     );
-    expect(document.head.innerHTML + document.body.innerHTML).not.toContain('image/svg+xml');
+    expect(document.head.innerHTML + document.body.innerHTML).not.toContain('background:url(');
   });
 });

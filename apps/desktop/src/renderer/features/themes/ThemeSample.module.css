@@ -63,7 +63,7 @@
   padding: 5px 10px;
   border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius);
-  background: var(--bg);
+  background: var(--panel-fill);
   color: var(--text-muted);
 }
 
