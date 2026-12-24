@@ -147,6 +147,34 @@ it('saves a picked folder and shows its count', async () => {
   expect(saveConfig.mock.calls.at(-1)![0].roots).toEqual(['~/Documents', '/work']);
 });
 
+it('counts a folder that the user picked while the first count ran', async () => {
+  let finishFirst = () => {};
+  let calls = 0;
+  const { bridge, user } = open(
+    'folders',
+    {
+      'setup.folders': async () => {
+        const { roots } = (await window.sessionhub!.request('config.get', {}))!;
+        if (++calls === 1) await new Promise<void>((resolve) => void (finishFirst = resolve));
+        return roots.map((path) => ({
+          path,
+          configured: true,
+          exists: true,
+          repositories: 2,
+          added: 2,
+        }));
+      },
+    },
+    { roots: ['~/Documents'] },
+  );
+  bridge.pickFolder = async () => '/work';
+  await waitFor(() => expect(calls).toBe(1));
+  await user.click(await button('Choose a folder'));
+  await row('/work');
+  finishFirst();
+  expect(await screen.findByText('4 repositories in total')).toBeVisible();
+});
+
 it('counts a repository of two folders once in the total', async () => {
   open(
     'folders',

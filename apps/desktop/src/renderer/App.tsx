@@ -289,8 +289,8 @@ export function App({
     leaveSettings,
   } = useNavigation({
     view,
-    // The session behind setup can be one that the app picked. A return must not open it.
-    sessionId: view === 'setup' ? selectedId : currentId,
+    // The app can pick the session behind a waiting setup. A return must not open it.
+    sessionId: setupAt !== null && view !== 'session' ? selectedId : currentId,
     projectId: view === 'project' ? projectId : null,
     tab,
     visibleTab: shownTabOf(tab, Boolean(selected?.review)),
@@ -849,6 +849,8 @@ export function App({
   }, [leaveSettings, settingsOverSetup]);
   const openSetup = () => {
     remember();
+    // Reads that finish later must not start setup again.
+    setLaunchDecided(true);
     setSetupAt((at) => at ?? 'agents');
     setView('setup');
   };

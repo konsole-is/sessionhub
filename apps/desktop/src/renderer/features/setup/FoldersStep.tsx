@@ -31,7 +31,10 @@ export function FoldersStep({ config, save, errors }: SectionProps) {
 
   const change = async (edit: (roots: string[]) => string[]) => {
     const outcome = await save('roots', (current) => ({ ...current, roots: edit(current.roots) }));
-    if (outcome === 'saved') await client.invalidateQueries({ queryKey: keys.setupFolders });
+    if (outcome !== 'saved') return;
+    // An invalidation reuses a first count that still runs, and that one misses the change.
+    await client.cancelQueries({ queryKey: keys.setupFolders });
+    await client.invalidateQueries({ queryKey: keys.setupFolders });
   };
   const add = (path: string) => change((current) => [...new Set([...current, path])]);
   const pick = async () => {

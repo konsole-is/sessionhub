@@ -311,6 +311,32 @@ describe('App setup', () => {
     expect(localStorage.getItem('sessionhub.lastSession')).toBeNull();
   });
 
+  it('stays unfinished after the back shortcut goes through the tabs of Settings', async () => {
+    const { user } = firstLaunch([outside]);
+    await welcome();
+    fireEvent.keyDown(window, { key: ',', code: 'Comma', ctrlKey: true });
+    await user.click(await button('Git'));
+    fireEvent.keyDown(window, { key: 'Backspace', code: 'Backspace', shiftKey: true });
+    expect(await screen.findByRole('heading', { name: 'General', level: 2 })).toBeVisible();
+    fireEvent.keyDown(window, { key: 'Backspace', code: 'Backspace', shiftKey: true });
+    expect(await welcome()).toBeVisible();
+    expect(localStorage.getItem('sessionhub.lastSession')).toBeNull();
+  });
+
+  it('does not come back when the projects load after the owner skipped it', async () => {
+    let answer = (_projects: never[]) => {};
+    const { user } = firstLaunch(
+      [],
+      { 'projects.list': () => new Promise((resolve) => void (answer = resolve)) },
+      <App openAt={{ settings: 'general' }} />,
+    );
+    await user.click(await button('Run setup again'));
+    await user.click(await button('Skip setup'));
+    await act(async () => answer([]));
+    expect(await screen.findByText('No session is open.')).toBeVisible();
+    expect(screen.queryByRole('main', { name: 'Setup' })).toBeNull();
+  });
+
   it('goes on at the same step after the owner opened Settings', async () => {
     const { user } = firstLaunch();
     await user.click(await button('Set up sessionhub'));
