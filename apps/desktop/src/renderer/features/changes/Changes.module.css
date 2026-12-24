@@ -222,6 +222,82 @@
   white-space: nowrap;
 }
 
+/* A heading for each pull request, which stays at the top while its groups scroll. */
+.navFiles[data-headings] {
+  padding-top: 0;
+  /* A row that takes the focus must not stop under the heading. */
+  scroll-padding-top: 56px;
+}
+
+.navSection + .navSection {
+  margin-top: var(--space-3);
+}
+
+.navSection > .navGroupHead {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  gap: 6px;
+  margin: 0 calc(-1 * var(--space-2));
+  padding: var(--space-2) var(--space-4) var(--space-2) var(--space-2);
+  border-bottom: var(--border-width) var(--border-style) var(--border);
+  background: var(--surface);
+}
+
+.navSection + .navSection > .navGroupHead {
+  border-top: var(--border-width) var(--border-style) var(--border);
+}
+
+.navSection > .navGroupHead .navGroupText {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) 1fr;
+}
+
+.navSection > .navGroupHead .navChangeTitle {
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.navSection > .navGroupHead a {
+  font-size: var(--text-sm);
+}
+
+.navSectionIcon {
+  display: inline-grid;
+  flex: none;
+  height: 20px;
+  place-items: center;
+  color: var(--text-faint);
+}
+
+.navSection[data-pr-state='open'] .navSectionIcon {
+  color: var(--done-text);
+}
+
+.navSection[data-pr-state='merged'] .navSectionIcon {
+  color: var(--accent-text);
+}
+
+.navSectionLine {
+  grid-column: 1 / -1;
+  /* Takes the width of the row without making the columns wider. */
+  width: 0;
+  min-width: 100%;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.navSectionBody {
+  padding: var(--space-2) 0 0 var(--space-3);
+}
+
 /* The branch line of a folder with no changes sits on its own. */
 section > .navBranch {
   padding: var(--space-1) var(--space-2);

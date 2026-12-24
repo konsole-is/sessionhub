@@ -896,7 +896,13 @@ export interface Workspace {
    * The pull request of the session for the branch of this folder. Null when there is
    * none or pull request polling is off; missing from an older daemon.
    */
-  pullRequest?: { number: number; url: string; state: PullRequestStatus['state'] } | null;
+  pullRequest?: {
+    number: number;
+    url: string;
+    state: PullRequestStatus['state'];
+    /** Missing from an older daemon and in a review session. */
+    title?: string;
+  } | null;
 }
 
 /** A file in a folder of a session: the folder's root, as the Changes view lists it, and the path in it. */

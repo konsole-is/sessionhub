@@ -30,7 +30,7 @@ The headings show when at least one folder of the session has a pull request. Ea
 
 The heading of a pull request holds its title, its number as a link, its state, `branch → base branch`, and how many of its files are reviewed. The heading of a folder without a pull request says "No pull request yet" and adds the folder name, because several folders can be in this state.
 
-Open and draft pull requests come first, by number. Folders without a pull request follow. Finished folders are last: a merged or closed pull request, or a folder whose files are all on the base branch. The Changes tab opens at the first file of this order.
+Open and draft pull requests come first, by number. Folders without a pull request follow. Merged and closed pull requests are last. The Changes tab opens at the first file of this order.
 
 A section starts folded when nothing in it waits for a review: every file is reviewed or already on the base branch. It opens when the selection moves into it. A merged section shows its files directly, without a group between.
 

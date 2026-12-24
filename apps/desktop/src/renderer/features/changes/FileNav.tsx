@@ -7,6 +7,7 @@ import { basename, plural } from '../../components/format.ts';
 import { useArrowList } from '../../keys/useArrowList.ts';
 import { useOwnMoves } from '../../keys/FocusZones.tsx';
 import { DiffStat } from './DiffStat.tsx';
+import { hasPullRequests, inReviewOrder } from './review-order.ts';
 import { rangeLabel } from './ThreadBlock.tsx';
 import { fileKey, waitingForSession } from './threads.ts';
 import styles from './Changes.module.css';
@@ -43,6 +44,8 @@ interface FileNavProps {
   threadBadge?: ThreadBadge;
   /** More marks on the row of a file, after its thread count. */
   fileBadge?: (file: FileRef) => ReactNode;
+  /** Puts the groups under a heading for each pull request, once a folder has one. */
+  byPullRequest?: boolean;
   /** True when the list is a column of its own among the parts of the view. */
   column?: boolean;
 }
@@ -131,6 +134,20 @@ function FileRow({
   );
 }
 
+function PullRequestLink({ pr }: { pr: NonNullable<Workspace['pullRequest']> }) {
+  return (
+    <a
+      href={pr.url}
+      onClick={(event) => {
+        event.preventDefault();
+        void bridge().openUrl(pr.url);
+      }}
+    >
+      #{pr.number}
+    </a>
+  );
+}
+
 /**
  * The small line under a group name: the folder when the view has several, its branch, and
  * its pull request or the branch that it is compared against.
@@ -143,16 +160,7 @@ function BranchLine({ workspace, showName }: { workspace: Workspace; showName: b
   if (pr)
     parts.push(
       <>
-        <a
-          href={pr.url}
-          onClick={(event) => {
-            event.preventDefault();
-            void bridge().openUrl(pr.url);
-          }}
-        >
-          #{pr.number}
-        </a>{' '}
-        {prStateLabel[pr.state]}
+        <PullRequestLink pr={pr} /> {prStateLabel[pr.state]}
       </>,
     );
   else if (workspace.baseRef)
@@ -200,6 +208,7 @@ function GroupHead({
   onToggle,
   onTitle,
   onEnter,
+  icon,
   badge,
   count,
   children,
@@ -212,6 +221,8 @@ function GroupHead({
   onTitle: () => void;
   /** Opens the group at the file to read next, and moves the focus there. */
   onEnter: () => void;
+  /** Stands before the name. */
+  icon?: ReactNode;
   badge?: ReactNode;
   count: string;
   children?: ReactNode;
@@ -227,6 +238,7 @@ function GroupHead({
       >
         <Icon name="chevron" size={12} />
       </button>
+      {icon}
       <div className={styles.navGroupText}>
         <button
           type="button"
@@ -255,6 +267,8 @@ function GroupHead({
 
 interface GroupProps {
   workspace: Workspace;
+  /** The groups sit under a heading that names the branch and the pull request. */
+  underHeading?: boolean;
   showName: boolean;
   diffs: Map<string, DiffFile>;
   openThreads: Map<string, number>;
@@ -371,7 +385,7 @@ function ChangeGroup(props: GroupProps & { change: Change }) {
         {landed ? (
           <p className={styles.navNote}>{change.summary}</p>
         ) : (
-          <BranchLine workspace={workspace} showName={showName} />
+          !props.underHeading && <BranchLine workspace={workspace} showName={showName} />
         )}
       </GroupHead>
       {open && <ul>{rowsOf(props, main)}</ul>}
@@ -423,6 +437,88 @@ function MergedGroup(props: GroupProps) {
       </GroupHead>
       {open && <ul>{rowsOf(props, files)}</ul>}
     </li>
+  );
+}
+
+/** One folder under a heading that stays in view: its pull request, or its branch without one. */
+function PullRequestSection(props: GroupProps) {
+  const { workspace, showName, selected, onSelect } = props;
+  const pr = workspace.pullRequest;
+  const files = workspace.changes.flatMap((change) => change.files);
+  const toReview = workspace.changes
+    .filter((change) => change.kind !== 'landed')
+    .flatMap((change) => change.files);
+  const reviewedCount = toReview.filter((file) => file.reviewed).length;
+  const done = toReview.length > 0 && reviewedCount === toReview.length;
+  const current = holds(selected, workspace, files);
+  const [open, setOpen] = useGroupOpen(toReview.length > 0, done, current);
+  const next = toReview.find((file) => !file.reviewed) ?? files[0];
+  const onTitle = () => {
+    if (open) return setOpen(false);
+    setOpen(true);
+    if (next) onSelect({ root: workspace.root, path: next.path });
+  };
+  const onEnter = () => {
+    setOpen(true);
+    if (next) props.onEnter({ root: workspace.root, path: next.path });
+  };
+  const base = workspace.baseRef?.replace(/^origin\//, '');
+  const branches = [workspace.branch, base].filter(Boolean).join(' → ');
+  const line = [
+    pr && prStateLabel[pr.state],
+    // Several folders can be without a pull request, so their headings need the name.
+    !pr && showName && workspace.name,
+    branches,
+  ].filter(Boolean);
+  let content: ReactNode;
+  if (files.length === 0)
+    content = (
+      <p className={styles.muted}>
+        {workspace.isGit ? 'No changes against the base branch.' : 'Not a git repository.'}
+      </p>
+    );
+  else if (isMergedOnMain(workspace)) content = <ul>{rowsOf(props, files)}</ul>;
+  else
+    content = (
+      <ul>
+        {workspace.changes.map((change) => (
+          <ChangeGroup key={change.id} change={change} {...props} underHeading />
+        ))}
+      </ul>
+    );
+  return (
+    <section className={styles.navSection} data-group data-pr-state={pr?.state}>
+      <GroupHead
+        title={pr ? (pr.title ?? 'Pull request') : 'No pull request yet'}
+        open={open}
+        current={current}
+        onToggle={() => setOpen(!open)}
+        onTitle={onTitle}
+        onEnter={onEnter}
+        icon={
+          <span className={styles.navSectionIcon}>
+            <Icon name={pr ? 'pullRequest' : 'branch'} size={14} />
+          </span>
+        }
+        badge={pr && <PullRequestLink pr={pr} />}
+        count={
+          files.length === 0
+            ? 'no changes'
+            : toReview.length === 0
+              ? fileCount(files.length)
+              : done
+                ? 'reviewed'
+                : `${reviewedCount} of ${toReview.length}`
+        }
+      >
+        {line.length > 0 && (
+          <p className={styles.navSectionLine} title={workspace.root}>
+            {line.join(' · ')}
+          </p>
+        )}
+      </GroupHead>
+      {open && <div className={styles.navSectionBody}>{content}</div>}
+    </section>
   );
 }
 
@@ -491,6 +587,7 @@ export function FileNav({
   onOpenThread,
   threadBadge = openComments,
   fileBadge,
+  byPullRequest = false,
   column = false,
 }: FileNavProps) {
   const open = useMemo(() => {
@@ -522,6 +619,7 @@ export function FileNav({
     [workspaces],
   );
   const showName = workspaces.length > 1;
+  const headings = byPullRequest && hasPullRequests(workspaces);
   const nav = useRef<HTMLElement>(null);
   // The row to focus once it renders, after the keyboard opened a group at it.
   const focusRow = useRef<string | null>(null);
@@ -584,8 +682,8 @@ export function FileNav({
       {onOpenThread && open.length > 0 && (
         <OpenComments threads={open} showRoot={showName} onOpen={onOpenThread} />
       )}
-      <div className={styles.navFiles} data-list-scroller>
-        {workspaces.map((workspace) => {
+      <div className={styles.navFiles} data-headings={headings || undefined} data-list-scroller>
+        {(headings ? inReviewOrder(workspaces) : workspaces).map((workspace) => {
           const group: GroupProps = {
             workspace,
             showName,
@@ -597,6 +695,7 @@ export function FileNav({
             onEnter,
             ...(fileBadge ? { fileBadge } : {}),
           };
+          if (headings) return <PullRequestSection key={workspace.root} {...group} />;
           return (
             <section key={workspace.root}>
               {workspace.changes.length === 0 ? (
