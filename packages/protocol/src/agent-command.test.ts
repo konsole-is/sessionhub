@@ -158,6 +158,34 @@ it.each([
   expect(isAgyCommand(definition + '; launch')).toBe(true);
 });
 
+it('keeps nested function braces inside the outer definition', () => {
+  const helper = 'outer() { { inner() { agy --server; }; }; inner; }; ';
+  expect(isAgyCommand(helper + 'outer')).toBe(true);
+  expect(isAgyCommand(helper + 'codex')).toBe(false);
+  const unused = 'outer() { { inner() { codex; }; }; agy --server; }; ';
+  expect(isAgyCommand(unused + 'codex')).toBe(false);
+  expect(isAgyCommand(unused + 'outer')).toBe(true);
+  expect(isAgyCommand('outer() { { inner() { codex; }; }; agy() { codex; }; }; agy')).toBe(true);
+});
+
+it('checks the script in literal shell wrappers and ignores other arguments', () => {
+  expect(isAgyCommand("env FLAG=1 /bin/bash -lc 'exec agy --server'")).toBe(true);
+  expect(isAgyCommand("command sh -c 'exec agy --server'")).toBe(true);
+  expect(isAgyCommand("bash --norc -c -- 'launch() { agy; }; launch'")).toBe(true);
+  expect(isAgyCommand("zsh -fc 'noglob agy'")).toBe(true);
+  expect(isAgyCommand("fish --no-config -c 'command -q agy; and codex'")).toBe(false);
+  expect(isAgyCommand("fish --no-config -c 'command agy --server'")).toBe(true);
+  expect(isAgyCommand("fish -Nc 'agy --server'")).toBe(true);
+  expect(isAgyCommand("fish -c 'echo ok' --command='agy'")).toBe(true);
+  expect(isAgyCommand("fish -c 'agy' -n; codex")).toBe(false);
+  expect(isAgyCommand("bash -c 'exec codex' agy")).toBe(false);
+  expect(isAgyCommand("bash -c 'echo agy; codex'")).toBe(false);
+  expect(isAgyCommand("bash -n -c 'agy'; codex")).toBe(false);
+  expect(isAgyCommand('sh script.sh -c agy')).toBe(false);
+  expect(isAgyCommand("echo sh -c 'exec agy'")).toBe(false);
+  expect(isAgyCommand("agy() { codex; }; sh -c 'agy'")).toBe(true);
+});
+
 it('keeps shell functions in the scope that defined them', () => {
   expect(isAgyCommand('(codex() { agy; }); codex')).toBe(false);
   expect(isAgyCommand('(agy() { codex; }); agy --server')).toBe(true);

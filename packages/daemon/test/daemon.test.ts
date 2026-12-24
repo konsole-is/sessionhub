@@ -3692,6 +3692,8 @@ describe('daemon over its socket', () => {
         .map((dir) => join(dir, 'zsh'))
         .find(existsSync);
       const bashCommands = [
+        "env sh -c 'exec agy --server'",
+        'outer() { { inner() { agy --server; }; }; inner; }; outer',
         'builtin command agy --server',
         '(builtin exec agy --server)',
         'launch() { agy --server; }; time -p launch',
@@ -3786,6 +3788,8 @@ describe('daemon over its socket', () => {
       });
 
       it.each([
+        "sh -c 'exec codex' agy",
+        'outer() { { inner() { codex; }; }; agy --server; }; codex',
         'CODEX_HOME=~/agy codex',
         '(builtin exec -a agy codex)',
         'command -v agy >/dev/null && codex',

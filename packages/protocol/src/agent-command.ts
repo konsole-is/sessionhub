@@ -371,6 +371,8 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
       if (!fish && first && cases.at(-1) !== 'pattern') {
         const header = functionHeader.exec(command.slice(first.start));
         if (header) {
+          const parent = groups.at(-1);
+          if (parent) parent.depth += parsed.depth;
           groups.push({
             name: header[1] ?? header[2]!,
             conditional,
@@ -514,6 +516,39 @@ function shellWords(
   return { shell, words, spans, end: insertion, stop: i, redirects, heredocs, depth, branchStarts };
 }
 
+const commandShells = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh', 'csh', 'tcsh', 'fish']);
+
+function shellRunsAgy(shell: string, words: string[], index: number): boolean {
+  if (!commandShells.has(shell)) return false;
+  const scripts: string[] = [];
+  let commandString = false;
+  while (words[index]?.startsWith('-')) {
+    const option = words[index++]!;
+    if (option === '--') break;
+    if (option === '--help' || option === '--version') return false;
+    if (shell === 'fish') {
+      if (option === '--no-execute' || /^-[Nil]*n/.test(option)) return false;
+      const flag = /^(?:-[Nil]*[cC]|--(?:init-)?command(?:=|$))/.exec(option)?.[0];
+      if (flag) {
+        const script =
+          flag === option && !flag.endsWith('=') ? words[index++] : option.slice(flag.length);
+        if (script) scripts.push(script);
+      }
+      continue;
+    }
+    if (['-o', '-O', '--rcfile', '--init-file'].includes(option)) {
+      index++;
+      continue;
+    }
+    if (!/^-[a-zA-Z]+$/.test(option)) continue;
+    if (option.includes('n')) return false;
+    if (option.includes('c')) commandString = true;
+  }
+  const script = words[index];
+  if (commandString && script) scripts.push(script);
+  return scripts.some((script) => isAgyCommand(script, shell));
+}
+
 function agentCommand(
   command: string,
   agent: string,
@@ -573,7 +608,11 @@ function agentCommand(
       .split(/[\\/]/)
       .at(-1)!
       .replace(/\.(exe|cmd)$/i, '');
-    if (program === agent || (agent === 'agy' && program.toLowerCase() === agent))
+    if (
+      program === agent ||
+      (agent === 'agy' &&
+        (program.toLowerCase() === agent || shellRunsAgy(program, words, index + 1)))
+    )
       return {
         matches: true,
         program: word,
