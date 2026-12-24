@@ -1,0 +1,41 @@
+---
+feature: first-run-walkthrough
+spec: docs/superpowers/specs/2026-12-24-first-run-walkthrough-design.md
+plan: docs/superpowers/plans/2026-12-24-first-run-walkthrough-plan.md
+tracking_issue: 435
+sub_pr_target: main
+sub_pr_approval: manual
+status: in-progress
+---
+
+# First-run walkthrough: setup and three tours
+
+## Phases
+
+- Phase 1, the first version: #436, #437, #438, #439, #440
+- Phase 2, the reviews tour: #441
+- Phase 3, the projects tour: #442. On hold until the owner finishes the evaluation of projects
+
+## PRs / worktrees
+
+| Issue | Plan steps | Branch                     | Worktree               | PR   | Status      |
+| ----- | ---------- | -------------------------- | ---------------------- | ---- | ----------- |
+| #436  | 1          | feat/first-run-walkthrough | ../sessionhub-0c0ab331 | #455 | in review   |
+| #437  | 2, 3       | feat/first-run-walkthrough | ../sessionhub-0c0ab331 | #455 | in review   |
+| #438  | 4          |                            |                        |      | not-started |
+| #439  | 5, 6       |                            |                        |      | not-started |
+| #440  | 7          |                            |                        |      | not-started |
+| #441  | 8, 9       |                            |                        |      | not-started |
+| #442  | 10, 11     |                            |                        |      | on hold     |
+
+The PR of #436 and #437 also carries the design, the plan and this file.
+
+## Pending snapshot
+
+1. The owner approved the sessions tour in Storybook on 2026-12-24.
+2. The branch `feat/first-run-walkthrough` holds steps 1 to 3 and ships #436 and #437 in #455. The owner approves the merge.
+3. After the merge: #438 (setup requests) and the stories of #439 (setup) can start at the same time.
+
+## Local review
+
+Round 1, over the whole branch: one finding. A tour left entries in the history, so the back button of a mouse changed the address under a page that stays. `setAddress` in `load-page.ts` now replaces the address. Nothing was declined.

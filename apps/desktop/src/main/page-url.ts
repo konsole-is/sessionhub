@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import { readAddress } from '../shared/page-address.ts';
 
 /**
  * Whether `url` shows the page at `pagePath`, or, when `devUrl` is set, any page of the
@@ -15,4 +16,9 @@ export function isPageUrl(url: string, pagePath: string, devUrl?: string): boole
   } catch {
     return false;
   }
+}
+
+/** Whether the window at `url` runs a tour, which shows no session of the user. */
+export function isTourUrl(url: string): boolean {
+  return URL.canParse(url) && readAddress(new URL(url).hash).page === 'tour';
 }

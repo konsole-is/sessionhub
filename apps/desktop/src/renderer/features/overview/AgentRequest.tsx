@@ -200,6 +200,7 @@ export function AgentRequest({
       className={styles.attention}
       aria-label="Needs you"
       data-agent-request
+      data-tour="session-question"
       tabIndex={-1}
     >
       {visible.map(({ id, text, review, at }, index) => {
