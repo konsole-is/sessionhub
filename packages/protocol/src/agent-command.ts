@@ -130,9 +130,18 @@ export function agyCommand(
   shell = 'bash',
   variable: 'HOME' | 'USERPROFILE' = 'HOME',
 ): { home: string | null | undefined } | undefined {
+  return scanAgy(command, shell, variable, false);
+}
+
+function scanAgy(
+  command: string,
+  shell: string,
+  variable: 'HOME' | 'USERPROFILE',
+  singleInput: boolean,
+): { home: string | null | undefined } | undefined {
   type Home = string | null | undefined;
   type Binding = ShellGroup | 'external';
-  type Aliases = Map<string, { value: string; conditional: boolean }>;
+  type Aliases = Map<string, { value: string; conditional: boolean; global: boolean }>;
   type Scope = {
     functions: Map<string, Binding[]>;
     aliases: Aliases;
@@ -246,25 +255,38 @@ export function agyCommand(
       if (word.startsWith(variable + '=')) assigned = scope.attributed ? null : value(index);
       index++;
     }
-    if (shell === 'zsh') while (zshPrefixes.has(words[index] ?? '')) index++;
+    let allowAlias = true;
+    if (shell === 'zsh')
+      while (zshPrefixes.has(words[index] ?? '')) {
+        if (words[index] === 'noglob') allowAlias = false;
+        index++;
+      }
     const name = words[index];
-    const span = parsed.spans[index];
-    const alias = span && aliases.get(command.slice(span.start, span.end));
-    if (span && name && alias !== undefined && !expanding.has(name)) {
+    const span = aliases.size
+      ? parsed.spans.find(({ start, end }, i) => {
+          const key = command.slice(start, end);
+          const binding = aliases.get(key);
+          return binding && !expanding.has(key) && (binding.global || (allowAlias && i === index));
+        })
+      : undefined;
+    const key = span && command.slice(span.start, span.end);
+    const alias = key && aliases.get(key);
+    if (span && key && alias) {
       const previous = scope.home;
       if (++expansions <= 64) {
         const prefix = command.slice(parsed.spans[0]!.start, span.start);
         const args = command.slice(span.end, parsed.end);
         const previousLaunch = launch;
-        expanding.add(name);
+        expanding.add(key);
         visitList(parse(prefix + alias.value + args), scope, true, aliases);
-        expanding.delete(name);
+        expanding.delete(key);
         if (scope.home !== previous) scope.home = null;
         const originalHome = assigned === undefined ? previous : assigned;
         if (
           launch &&
           launch !== previousLaunch &&
-          (alias.conditional || (name === 'agy' && launch.home !== originalHome))
+          (alias.conditional ||
+            (shell === 'bash' && name === 'agy' && launch.home !== originalHome))
         )
           launch.home = null;
         if (!alias.conditional) return;
@@ -368,8 +390,24 @@ export function agyCommand(
       visited.clear();
       return;
     }
-    if (shell === 'bash' && (program === 'alias' || program === 'unalias')) {
+    if (
+      shell === 'zsh' &&
+      (program === 'setopt' ||
+        program === 'unsetopt' ||
+        (program === 'set' && (option === '-o' || option === '+o')))
+    ) {
+      for (const flag of words.slice(index + 1)) {
+        if (!/^(no_?)?aliases$/i.test(flag)) continue;
+        const enabled = program === 'setopt' || (program === 'set' && option === '-o');
+        scope.expandAliases =
+          conditionalCall || parsed.conditional ? null : enabled !== /^no/i.test(flag);
+        visited.clear();
+      }
+    }
+    if (bashOrZsh(shell) && (program === 'alias' || program === 'unalias')) {
       const conditional = conditionalCall || !!parsed.conditional;
+      const global = shell === 'zsh' && option === '-g';
+      if (shell === 'zsh' && option === '-s') return;
       for (const word of words.slice(index + 1)) {
         if (program === 'unalias') {
           for (const key of word === '-a' ? scope.aliases.keys() : [word]) {
@@ -383,6 +421,7 @@ export function agyCommand(
             scope.aliases.set(word.slice(0, equals), {
               value: word.slice(equals + 1),
               conditional,
+              global,
             });
         }
       }
@@ -434,7 +473,7 @@ export function agyCommand(
     if (result.matches) {
       let home = result.home === undefined ? scope.home : result.home;
       if (result.home?.startsWith('~') && scope.home !== undefined) home = null;
-      if (alias?.conditional || (scope.attributed && assigned !== undefined)) home = null;
+      if ((alias && alias.conditional) || (scope.attributed && assigned !== undefined)) home = null;
       launch = { home: launch && launch.home !== home ? null : home };
     } else if (
       ['export', 'unset', 'set', 'declare', 'typeset', 'local', 'readonly'].includes(program)
@@ -499,7 +538,7 @@ export function agyCommand(
     }
   };
   const root: Scope = { functions: new Map(), aliases: new Map(), home: undefined };
-  visitList(parse(command), root);
+  visitList(parse(command), root, false, singleInput ? new Map() : undefined);
   return launch;
 }
 
@@ -1166,7 +1205,7 @@ function agentCommand(
       commandShells.has(program);
     if (wrapper) {
       const script = shellScript(program, words, index + 1);
-      const inner = script && agyCommand(script, program, variable);
+      const inner = script && scanAgy(script, program, variable, program === 'zsh');
       if (!inner) break;
       if (inner.home !== undefined)
         home = inner.home?.startsWith('~') && home !== undefined ? null : inner.home;

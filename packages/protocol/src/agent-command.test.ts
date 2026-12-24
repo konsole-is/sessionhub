@@ -816,6 +816,38 @@ it('honours explicit alias settings over the interactive Bash default', () => {
   expect(isAgyCommand('bash --noprofile -c ' + script)).toBe(true);
 });
 
+it('follows Zsh aliases to the launched program and its home', () => {
+  const scan = (command: string) => agyCommand(command, 'zsh');
+  const alias = 'alias agy=codex\n';
+  expect(scan(alias + 'agy')).toBeUndefined();
+  expect(scan(alias + 'nocorrect agy')).toBeUndefined();
+  expect(scan("alias agy='HOME=/work agy'\nagy --server")).toEqual({ home: '/work' });
+  expect(scan("alias run='HOME=/work agy'\nalias start=run\nstart")).toEqual({ home: '/work' });
+  expect(scan(alias + "eval 'agy'")).toBeUndefined();
+  for (const call of [
+    '"agy"',
+    'command agy',
+    'exec agy',
+    'noglob agy',
+    'env agy',
+    'unalias agy\nagy',
+  ])
+    expect(scan(alias + call)).toEqual({ home: undefined });
+  expect(scan('alias agy=codex; agy')).toEqual({ home: undefined });
+  expect(scan("zsh -c 'alias agy=codex\nagy'")).toEqual({ home: undefined });
+});
+
+it('checks Zsh alias options and distinguishes global and suffix aliases', () => {
+  const scan = (command: string) => agyCommand(command, 'zsh');
+  for (const option of ['unsetopt aliases', 'setopt no_aliases', 'set +o aliases'])
+    expect(scan('alias agy=codex\n' + option + '\nagy')).toEqual({ home: undefined });
+  expect(scan('alias agy=codex\nunsetopt aliases\nsetopt aliases\nagy')).toBeUndefined();
+  expect(scan('alias -s agy=codex\nagy')).toEqual({ home: undefined });
+  expect(scan('alias -g agy=codex\ncommand agy')).toBeUndefined();
+  expect(scan('alias -g run=agy\nexec run')).toEqual({ home: undefined });
+  expect(scan('alias -g user=HOME=/work\nenv user agy')).toEqual({ home: '/work' });
+});
+
 it('does not assume a cleared home or expand a quoted tilde', () => {
   expect(agyCommand('HOME=/work exec -c agy')).toEqual({ home: null });
   expect(agyCommand('exec -cl env HOME=/other agy')).toEqual({ home: '/other' });

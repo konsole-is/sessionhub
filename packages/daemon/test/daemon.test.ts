@@ -1633,6 +1633,26 @@ describe('daemon over its socket', () => {
     },
   );
 
+  it.skipIf(process.platform === 'win32')(
+    'chooses Gemini setup in Zsh after alias expansion',
+    async () => {
+      await restartDaemon(undefined, { env: { ...daemonEnv(), PATH: home, SHELL: '/bin/zsh' } });
+      const work = join(home, 'work home');
+      await setConfig({
+        agents: {
+          codex: { command: 'alias agy=codex\nagy', resume: null },
+          work: { command: `alias agy='HOME="${work}" agy'\nagy --server`, resume: null },
+        },
+      });
+      expect(await client.request('install.status', { profile: 'codex' })).toMatchObject([
+        { agent: 'codex' },
+      ]);
+      expect(await client.request('install.status', { profile: 'work' })).toMatchObject([
+        { agent: 'gemini', configDir: join(work, '.gemini', 'config') },
+      ]);
+    },
+  );
+
   it('connects Gemini in the profile home and refuses to guess a dynamic home', async () => {
     const work = join(home, 'work home');
     const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
