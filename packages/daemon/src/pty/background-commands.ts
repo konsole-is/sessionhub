@@ -43,6 +43,31 @@ function runsShellBelowAgent(rows: ProcessRow[], shellPid: number): boolean {
   return false;
 }
 
+/** Null when the terminal job cannot be identified. */
+export function runsAntigravity(
+  rows: ProcessRow[],
+  shellPid: number,
+  platform: NodeJS.Platform = process.platform,
+): boolean | null {
+  const shell = rows.find((row) => row.pid === shellPid);
+  if (!shell) return null;
+  const agents = rows.filter((row) => !row.zombie && /^agy(?:\.exe)?$/i.test(row.name ?? ''));
+  if (platform !== 'win32') {
+    if (shell.tpgid <= 0 || shell.tpgid === shell.pgid) return null;
+    return agents.some((row) => row.pgid === shell.tpgid);
+  }
+  const parents = new Map(rows.map((row) => [row.pid, row.ppid]));
+  return agents.some(({ ppid }) => {
+    const seen = new Set<number>();
+    while (ppid && !seen.has(ppid)) {
+      if (ppid === shellPid) return true;
+      seen.add(ppid);
+      ppid = parents.get(ppid) ?? 0;
+    }
+    return false;
+  });
+}
+
 /**
  * Whether the foreground job of a terminal shell, such as an agent, still runs commands
  * that it started: processes below the job in a process group of their own. Claude Code

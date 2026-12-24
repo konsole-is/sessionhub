@@ -362,6 +362,24 @@ describe('SessionService with a draft or an inbox', () => {
     expect(host.written.map(([, data]) => data)).toEqual(['one', '\r', 'half a']);
   });
 
+  it('withholds Enter when Antigravity takes over after the message text', async () => {
+    const { host, sessionService } = running();
+    const sent = sessionService.deliverToAgent('A', 'one', { label });
+    vi.spyOn(host, 'foreground').mockReturnValue('/opt/bin/agy');
+    expect(await sent).toBe(false);
+    expect(host.written).toEqual([['term-A', 'one']]);
+  });
+
+  it('drops a waiting message when Antigravity takes over during a draft', async () => {
+    const { host, sessionService } = running();
+    sessionService.ownerTypes('term-A', 'draft');
+    const sent = sessionService.deliverToAgent('A', 'one', { label });
+    vi.spyOn(host, 'foreground').mockReturnValue('/opt/bin/agy');
+    sessionService.ownerTypes('term-A', '\r');
+    expect(await sent).toBe(false);
+    expect(host.written.map(([, data]) => data)).toEqual(['draft', '\r']);
+  });
+
   it('drops a held message when the agent terminal ends', async () => {
     const { host, sessionService } = running();
     sessionService.ownerTypes('term-A', 'half a');

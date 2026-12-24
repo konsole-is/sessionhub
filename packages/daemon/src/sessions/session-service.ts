@@ -56,6 +56,7 @@ import {
 import { makePrivateDir } from '../private-dir.ts';
 import {
   readProcesses,
+  runsAntigravity,
   runsBackgroundCommands,
   type ProcessRow,
 } from '../pty/background-commands.ts';
@@ -2179,23 +2180,15 @@ export class SessionService {
     }
     const id = this.agentTerminal(sessionId)!.id;
     const launch = this.launches.get(id);
-    if (launch && isAgyCommand(launch.command, launch.shell)) return null;
+    if ((launch && isAgyCommand(launch.command, launch.shell)) || this.agyInForeground(id))
+      return null;
     const before = this.messages.get(id);
     const mustWait =
       before || this.typing.has(id) || this.drafts.has(id) || this.dialogOpen(sessionId);
-    const atOnce =
-      !mustWait && !this.inboxes.has(id)
-        ? this.queueTyping(
-            sessionId,
-            text,
-            true,
-            options.ready ?? (() => true),
-            options.canSubmit,
-            options.onSubmitted,
-          )
-        : null;
     const sent = (
-      atOnce ?? (before ?? Promise.resolve()).then(() => this.deliver(sessionId, id, text, options))
+      !mustWait && !this.inboxes.has(id)
+        ? this.deliver(sessionId, id, text, options, true)
+        : (before ?? Promise.resolve()).then(() => this.deliver(sessionId, id, text, options))
     ).catch((error: Error) => {
       process.stderr.write(`a message to session ${sessionId} failed: ${error.message}\n`);
       return false;
@@ -2212,16 +2205,18 @@ export class SessionService {
     terminalId: string,
     text: string,
     { label, ready, canSubmit, onInboxRejected, onSubmitted }: SendOptions,
+    atOnce = false,
   ): Promise<boolean> {
     const due = ready ?? (() => true);
     let failed: AgentInbox | undefined;
     for (;;) {
       const inbox = this.inboxes.get(terminalId);
       const open = inbox && inbox !== failed ? await inbox.open() : null;
-      if (!(await this.stillRuns(sessionId, terminalId))) {
+      if (!atOnce && !(await this.stillRuns(sessionId, terminalId))) {
         open?.close();
         return false;
       }
+      atOnce = false;
       // A hook can change where the agent takes messages during the waits.
       if (this.inboxes.get(terminalId) !== inbox) {
         open?.close();
@@ -2259,7 +2254,7 @@ export class SessionService {
         text,
         true,
         () => {
-          held = waits();
+          held = waits() || this.inboxes.get(terminalId) !== inbox;
           return !held && due();
         },
         canSubmit,
@@ -2267,6 +2262,10 @@ export class SessionService {
       );
       if (!held) return typed === true;
     }
+  }
+
+  private agyInForeground(id: string): boolean {
+    return /(?:^|[\\/])agy(?:\.exe|\.cmd)?$/i.test(this.host.foreground(id) ?? '');
   }
 
   /** True when the agent still runs in the same terminal, from a fresh read. */
@@ -2292,13 +2291,21 @@ export class SessionService {
       return null;
     }
     const id = this.agentTerminal(sessionId)!.id;
+    const checkJob = ready && this.launches.has(id);
+    const canWrite = async () => {
+      if (checkJob) {
+        const pid = this.host.pid(id);
+        if (!pid || runsAntigravity(await this.readProcesses(), pid) !== false) return false;
+      }
+      return this.stillRuns(sessionId, id);
+    };
     // Claude Code takes text and an Enter that arrive in one write as a paste, and does not
     // submit it. A separate write a moment later is a key press. A message waits for the one
     // before it, so that two messages do not run together. The agent can exit during a wait,
     // and the shell that stays must not get the text, so a write after a wait checks it again.
     const type = async (waited: boolean): Promise<boolean> => {
-      if (waited && !(await this.stillRuns(sessionId, id))) return false;
-      if (ready && !ready()) return false;
+      if ((waited || checkJob) && !(await canWrite())) return false;
+      if (ready && (this.agyInForeground(id) || !ready())) return false;
       const input = toInputText(text);
       this.host.write(id, input);
       if (!submit) {
@@ -2309,7 +2316,7 @@ export class SessionService {
       this.heldKeys.set(id, []);
       await pause(SUBMIT_DELAY_MS);
       for (;;) {
-        if (!(await this.stillRuns(sessionId, id))) return false;
+        if (!(await canWrite()) || (ready && this.agyInForeground(id))) return false;
         // No wait can come between this look and the Enter, which would answer a dialog.
         if (!ready || !this.dialogOpen(sessionId)) break;
         await this.nextChange();

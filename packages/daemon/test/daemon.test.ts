@@ -3751,6 +3751,27 @@ describe('daemon over its socket', () => {
         expect(existsSync(join(home, 'starts'))).toBe(command === 'agy --server');
       });
 
+      it.runIf(process.platform === 'linux').each(['exec ', ''])(
+        'blocks automatic input when a script starts Antigravity indirectly with "%sagy"',
+        async (prefix) => {
+          await useGemini();
+          writeProgram(home, 'agy', 'echo indirect-ready\nread -r line');
+          writeProgram(home, 'start-custom', prefix + 'agy --server\nexit 0');
+          await setConfig({ agents: { custom: { command: 'start-custom', resume: null } } });
+          const { id } = await daemon.sessions.create({ cwd: repo, agent: 'custom' });
+          const [agent] = daemon.sessions.terminals(id);
+          await waitFor(() => daemon.host.buffer(agent!.id).includes('indirect-ready'));
+          await daemon.sessions.refreshAgents();
+          expect(daemon.sessions.agentRunning(id)).toBe(true);
+          const write = vi.spyOn(daemon.host, 'write');
+          const sent = await daemon.sessions.deliverToAgent(id, 'message from a parent', {
+            label: { from: 'session', purpose: 'a message between sessions' },
+          });
+          expect(sent).toBe(false);
+          expect(write).not.toHaveBeenCalled();
+        },
+      );
+
       const expectParentMessage = async (id: string) => {
         await launchArgs(id);
         await daemon.sessions.refreshAgents();
@@ -4327,6 +4348,22 @@ describe('daemon over its socket', () => {
 
     await daemon.sessions.stop(session.id);
     expect(await send('run the review loop', true)).toBe(false);
+  });
+
+  it('waits for a draft started during the foreground job check before typing a message', async () => {
+    const { session, terminal } = await startSession();
+    await daemon.sessions.refreshAgents();
+    const sent = daemon.sessions.deliverToAgent(session.id, 'queued comment', {
+      label: { from: 'sessionhub', purpose: 'test' },
+    });
+    daemon.sessions.ownerTypes(terminal.id, 'draft');
+    await waitFor(() =>
+      daemon.store.activityOf([session.id]).some((entry) => entry.text.includes('draft: test')),
+    );
+    expect(daemon.host.buffer(terminal.id)).not.toContain('queued comment');
+    daemon.sessions.ownerTypes(terminal.id, '\r');
+    expect(await sent).toBe(true);
+    await waitFor(() => daemon.host.buffer(terminal.id).includes('got: queued comment'));
   });
 
   it('answers a saved prompt only after the message queued before it and the prompt are typed', async () => {
