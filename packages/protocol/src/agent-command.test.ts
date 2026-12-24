@@ -617,6 +617,27 @@ it.each([
   expect(isAgyCommand(command)).toBe(false);
 });
 
+it.each(['bash', 'zsh'])('treats a sourced script as an unknown home in its %s scope', (shell) => {
+  const scan = (command: string) => agyCommand(command, shell);
+  expect(scan('source ./profile && agy --server')).toEqual({ home: null });
+  expect(scan('builtin . "$PROFILE"; agy')).toEqual({ home: null });
+  expect(scan('typeset -gx HOME=/work; . ./profile; agy')).toEqual({ home: null });
+  expect(scan('source ./profile; HOME=/fixed agy')).toEqual({ home: '/fixed' });
+  expect(scan('(source ./profile); agy')).toEqual({ home: undefined });
+  expect(scan('. ./profile | cat; agy')).toEqual({ home: undefined });
+  expect(scan('echo source ./profile; agy')).toEqual({ home: undefined });
+  expect(scan('source agy; codex')).toBeUndefined();
+});
+
+it('distinguishes the Fish source builtin from an external command', () => {
+  expect(agyCommand('builtin source ./profile; agy', 'fish')).toEqual({ home: null });
+  expect(agyCommand('command source ./profile; agy', 'fish')).toEqual({ home: undefined });
+});
+
+it('treats the Windows profile folder as unknown after sourcing a script', () => {
+  expect(agyCommand('command . ./profile; agy', 'bash', 'USERPROFILE')).toEqual({ home: null });
+});
+
 it('distinguishes Bash builtin command launches from lookups', () => {
   expect(isAgyCommand('builtin command agy --server')).toBe(true);
   expect(isAgyCommand('builtin command -v agy && codex')).toBe(false);

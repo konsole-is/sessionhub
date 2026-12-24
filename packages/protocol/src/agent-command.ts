@@ -221,9 +221,9 @@ export function agyCommand(
       }
       if (!bodies.includes('external')) return;
     }
-    if (shell === 'zsh') {
+    if (shell === 'zsh' || shell === 'fish') {
       while (words[index] === 'builtin') index++;
-    } else if (shell !== 'fish') {
+    } else {
       while (words[index] === 'command' || (shell === 'bash' && words[index] === 'builtin')) {
         if (words[index++] === 'command') {
           while (/^-p+$/.test(words[index] ?? '')) index++;
@@ -234,6 +234,10 @@ export function agyCommand(
     const program = words[index];
     if (program === undefined) {
       if (assigned !== undefined) scope.home = null;
+      return;
+    }
+    if (program === 'source' || program === '.') {
+      scope.home = null;
       return;
     }
     if (program === 'eval' && index + 1 < words.length) {
