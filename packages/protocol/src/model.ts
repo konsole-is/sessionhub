@@ -1019,9 +1019,11 @@ export function integrationConfigured(status: InstallStatus): boolean {
 export function geminiSignInHint(status: InstallStatus): string | undefined {
   if (status.agent !== 'gemini') return;
   if (status.available === false) return 'Antigravity CLI (agy) is not on your PATH.';
-  if (status.auth === 'signed-out') return 'Run agy login to sign in to Google.';
+  const home = status.loginHome;
+  const where = home ? ` in a shell with ${home.variable} set to “${home.path}”` : '';
+  if (status.auth === 'signed-out') return `Run agy login${where} to sign in to Google.`;
   if (status.auth === 'unknown')
-    return 'Google sign-in status is unknown. Run agy login --status to check.';
+    return `Google sign-in status is unknown. Run agy login --status${where} to check.`;
   if (status.auth === 'signed-in') return 'Signed in to Google.';
 }
 
@@ -1030,6 +1032,7 @@ export interface InstallStatus {
   available?: boolean;
   agent?: 'claude' | 'codex' | 'gemini';
   auth?: 'signed-in' | 'signed-out' | 'unknown';
+  loginHome?: { variable: 'HOME' | 'USERPROFILE'; path: string };
   skills?: boolean;
   problem?: string;
   configDir: string;

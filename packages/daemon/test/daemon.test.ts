@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  geminiSignInHint,
   PROJECT_CHANGED_NOTE,
   PROJECT_RULE,
   type Config,
@@ -1473,7 +1474,12 @@ describe('daemon over its socket', () => {
     });
     const target = { agent: 'gemini', configDir: join(work, '.gemini', 'config') } as const;
     const expected = { ...target, auth: 'signed-out' };
-    expect(await client.request('install.status', { profile: 'work' })).toMatchObject([expected]);
+    const [status] = await client.request('install.status', { profile: 'work' });
+    expect(status).toMatchObject(expected);
+    expect(geminiSignInHint(status!)).toContain(`${variable} set to “${work}”`);
+    const unknown = geminiSignInHint({ ...status!, auth: 'unknown' });
+    expect(unknown).toContain('agy login --status');
+    expect(unknown).toContain(`${variable} set to “${work}”`);
     expect(await client.request('install.status', { agent: 'gemini' })).toContainEqual(
       expect.objectContaining(expected),
     );
@@ -1515,6 +1521,7 @@ describe('daemon over its socket', () => {
       agents: {
         codex: { command: '(codex() { agy; }); codex', resume: null },
         claude: { command: 'agents=(agy); (( agy + 1 )); claude', resume: null },
+        background: { command: `declare -gx ${variable}="${work}" & wait; agy`, resume: null },
         pipeline: { command: `declare -gx ${variable}="${work}" | cat; agy`, resume: null },
         wrapped: { command: `sh -c '${variable}="${work}" exec agy --server'`, resume: null },
         skipped: { command: 'if false; then agy() { codex; }; fi; agy', resume: null },
@@ -1532,6 +1539,9 @@ describe('daemon over its socket', () => {
       { agent: 'gemini', configDir: join(work, '.gemini', 'config') },
     ]);
     expect(await check('claude')).toMatchObject([{ agent: 'claude' }]);
+    expect(await check('background')).toMatchObject([
+      { agent: 'gemini', configDir: join(home, '.gemini', 'config') },
+    ]);
     expect(await check('pipeline')).toMatchObject([
       { agent: 'gemini', configDir: join(home, '.gemini', 'config') },
     ]);

@@ -102,27 +102,52 @@ export function agyCommand(
 ): { home: string | null | undefined } | undefined {
   type Home = string | null | undefined;
   type Binding = ShellGroup | 'external';
-  type Scope = { functions: Map<string, Binding[]>; home: Home; saved?: Home; parent?: Scope };
+  type Scope = {
+    functions: Map<string, Binding[]>;
+    home: Home;
+    attributed?: boolean;
+    saved?: Home;
+    parent?: Scope;
+  };
   const arithmeticWrite = new RegExp(
     `(?:\\b${variable}\\s*(?:(?:[+*/%&|^-]|<<|>>)?=(?!=)|[+][+]|--)|(?:[+][+]|--)\\s*${variable}\\b)`,
   );
+  const fork = (scope: Scope): Scope => ({
+    home: scope.home,
+    attributed: scope.attributed,
+    functions: new Map(scope.functions),
+  });
   const active = new Set<ShellGroup>();
   const visited = new Map<ShellGroup, Map<Home, Home>>();
   let launch: { home: Home } | undefined;
+  const visitList = (calls: ShellCall[], scope: Scope, conditionalCall = false) => {
+    for (let i = 0; i < calls.length;) {
+      let end = i;
+      while (
+        end + 1 < calls.length &&
+        ['&&', '||', '|', '|&'].includes(calls[end]!.separator ?? '')
+      )
+        end++;
+      const background = calls[end]!.separator === '&';
+      const job = background ? fork(scope) : scope;
+      if (background) visited.clear();
+      for (; i <= end; i++) {
+        if (scope === root) visited.clear();
+        visit(calls[i]!, job, conditionalCall);
+      }
+      if (background) visited.clear();
+    }
+  };
   const visit = (parsed: ShellCall, scope: Scope, conditionalCall = false) => {
     const { words, group } = parsed;
     if (parsed.pipeline) {
       visited.clear();
-      visit(
-        { ...parsed, pipeline: false },
-        { functions: new Map(scope.functions), home: scope.home },
-        conditionalCall,
-      );
+      visit({ ...parsed, pipeline: false }, fork(scope), conditionalCall);
       visited.clear();
       return;
     }
     if (group && !group.name && !group.subshell) {
-      for (const call of group.calls) visit(call, scope, conditionalCall);
+      visitList(group.calls, scope, conditionalCall);
       return;
     }
     const define = (name: string, body: Binding, uncertain = false) => {
@@ -157,7 +182,7 @@ export function agyCommand(
       const update = shell === 'bash' && bashUpdate.exec(word)?.[1];
       if (!update && !assignment.test(word)) break;
       if (update === variable) assigned = null;
-      if (word.startsWith(variable + '=')) assigned = value(index);
+      if (word.startsWith(variable + '=')) assigned = scope.attributed ? null : value(index);
       index++;
     }
     if (shell === 'zsh') while (zshPrefixes.has(words[index] ?? '')) index++;
@@ -174,14 +199,15 @@ export function agyCommand(
           active.add(body);
           const child: Scope = {
             home: start,
+            attributed: scope.attributed,
             functions: body.subshell ? new Map(scope.functions) : scope.functions,
           };
           if (!body.subshell) child.parent = scope;
           if (assigned !== undefined) child.saved = scope.home;
-          for (const call of body.calls)
-            visit(call, child, conditionalCall || parsed.conditional || bodies.length > 1);
+          visitList(body.calls, child, conditionalCall || parsed.conditional || bodies.length > 1);
           active.delete(body);
           if (body.subshell) visited.clear();
+          else if (!('saved' in child) && child.attributed) scope.attributed = true;
           restored = 'saved' in child ? child.saved : child.home;
           if (assigned === undefined) homes.set(start, restored);
         }
@@ -222,8 +248,11 @@ export function agyCommand(
     if (result.matches) {
       let home = result.home === undefined ? scope.home : result.home;
       if (result.home?.startsWith('~') && scope.home !== undefined) home = null;
+      if (scope.attributed && assigned !== undefined) home = null;
       launch = { home: launch && launch.home !== home ? null : home };
-    } else if (['export', 'unset', 'set', 'declare', 'typeset', 'local'].includes(program)) {
+    } else if (
+      ['export', 'unset', 'set', 'declare', 'typeset', 'local', 'readonly'].includes(program)
+    ) {
       if (
         shell === 'bash' &&
         words.slice(index + 1).some((word) => bashUpdate.exec(word)?.[1] === variable)
@@ -231,19 +260,32 @@ export function agyCommand(
         scope.home = null;
         return;
       }
-      const key = words.findIndex(
+      const key = words.findLastIndex(
         (word, i) => i > index && (word === variable || word.startsWith(variable + '=')),
       );
       if (key < 0) return;
-      if (!['local', 'declare', 'typeset'].includes(program)) {
+      if (!['local', 'declare', 'typeset', 'readonly'].includes(program)) {
         scope.home = null;
         return;
       }
       let global = false;
-      for (let i = index + 1; i < key && /^-[a-zA-Z]+$/.test(words[i]!); i++) {
-        if (words[i]!.includes('g')) global = true;
+      let literal = true;
+      let readOnly = program === 'readonly';
+      for (let i = index + 1; i < key && /^[-+][a-zA-Z]+$/.test(words[i]!); i++) {
+        const flags = words[i]!;
+        if (!/^-[gxrt]+$/.test(flags)) literal = false;
+        if (flags.includes('r')) readOnly = true;
+        if (flags.includes('g')) global = true;
       }
-      const uncertain = parsed.conditional || (global && conditionalCall);
+      const repeated =
+        readOnly && words.slice(index + 1, key).some((word) => word.startsWith(variable + '='));
+      const uncertain =
+        scope.attributed ||
+        repeated ||
+        !literal ||
+        parsed.conditional ||
+        ((global || program === 'readonly') && conditionalCall);
+      if (readOnly || !literal) scope.attributed = true;
       const home = uncertain || words[key] === variable ? null : value(key);
       if (global) {
         visited.clear();
@@ -255,15 +297,16 @@ export function agyCommand(
           shadow.saved = home;
           return;
         }
-      } else if (!('saved' in scope)) scope.saved = scope.home;
+      } else if (scope.parent && program !== 'readonly' && !('saved' in scope))
+        scope.saved = scope.home;
       scope.home = home;
     }
   };
-  const scope: Scope = { functions: new Map(), home: undefined };
-  for (const { parsed } of shellCommands(command, shell, 'compound')) {
-    visited.clear();
-    visit(parsed, scope);
-  }
+  const root: Scope = { functions: new Map(), home: undefined };
+  visitList(
+    Array.from(shellCommands(command, shell, 'compound'), ({ parsed }) => parsed),
+    root,
+  );
   return launch;
 }
 
@@ -428,6 +471,7 @@ interface Heredoc {
 }
 
 type ShellCall = ReturnType<typeof shellWords> & {
+  separator?: string;
   group?: ShellGroup;
   conditional?: boolean;
   pipeline?: boolean;
@@ -483,6 +527,7 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
       pair === '||' || pair === '&&' || (bash && pair === '|&') ? pair : (command[end] ?? '');
     let executable = words.length > 0;
     if (mode === 'compound') {
+      parsed.separator = separator;
       const fish = shell === 'fish';
       const first = parsed.spans[0];
       const keyword = first && command.slice(first.start, first.end);

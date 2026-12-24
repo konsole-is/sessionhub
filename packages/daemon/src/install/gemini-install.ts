@@ -287,10 +287,14 @@ export function geminiSetup(
 export async function geminiAvailability(
   env: NodeJS.ProcessEnv,
   configDir?: string,
-): Promise<Pick<InstallStatus, 'available' | 'auth'>> {
+): Promise<Pick<InstallStatus, 'available' | 'auth' | 'loginHome'>> {
   const root = configDir && geminiRoot(configDir);
-  if (root)
-    env = { ...env, [process.platform === 'win32' ? 'USERPROFILE' : 'HOME']: dirname(root) };
+  const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
+  let loginHome: InstallStatus['loginHome'];
+  if (root && dirname(root) !== env[variable]) {
+    loginHome = { variable, path: dirname(root) };
+    env = { ...env, [variable]: loginHome.path };
+  }
   if (!availableAgents(env).includes('gemini')) return { available: false };
   try {
     await run('agy', ['login', '--status'], { env, timeout: 3000, killSignal: 'SIGKILL' });
@@ -299,6 +303,7 @@ export async function geminiAvailability(
     return {
       available: true,
       auth: (error as { code?: number }).code === 1 ? 'signed-out' : 'unknown',
+      loginHome,
     };
   }
 }

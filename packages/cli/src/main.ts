@@ -107,7 +107,12 @@ async function setup(command: 'install' | 'uninstall', args: string[]): Promise<
           if (values.status) return current;
           if (agent === 'gemini' && command === 'install') {
             const result = await client.request('install.run', params);
-            return { ...result, auth: current.auth, available: current.available };
+            return {
+              ...result,
+              auth: current.auth,
+              available: current.available,
+              loginHome: current.loginHome,
+            };
           }
         }
         return client.request(command === 'install' ? 'install.run' : 'install.remove', params);

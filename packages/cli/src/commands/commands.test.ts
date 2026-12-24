@@ -504,6 +504,11 @@ describe('sessionhub daemon', () => {
     const install = (...args: string[]) => cli('install', '--agent', 'gemini', ...args);
     try {
       expect(install()).toMatchObject({ status: 0, stdout: expect.stringContaining('agy login') });
+      const work = join(env.HOME!, 'work home');
+      const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
+      const other = install('--config-dir', join(work, '.gemini', 'config'));
+      expect(other.status).toBe(0);
+      expect(other.stdout).toContain(`${variable} set to “${work}”`);
       const hooks = join(dir, 'hooks.json');
       writeFileSync(hooks, '{}');
       expect(install('--status')).toMatchObject({

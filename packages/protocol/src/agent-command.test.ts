@@ -236,6 +236,35 @@ it('keeps Bash pipeline changes in the stage that made them', () => {
   expect(agyCommand('{ declare -gx HOME=/work; }; agy')).toEqual({ home: '/work' });
 });
 
+it('keeps a background list in its own shell scope', () => {
+  const inherited = { home: undefined };
+  expect(agyCommand('declare -gx HOME=/work & wait; agy')).toEqual(inherited);
+  expect(agyCommand('declare -gx HOME=/work && echo ok & wait; agy')).toEqual(inherited);
+  expect(agyCommand('{ declare -gx HOME=/work; } & agy')).toEqual(inherited);
+  expect(agyCommand('setup() { declare -gx HOME=/work; }; setup & agy')).toEqual(inherited);
+  expect(agyCommand('run() { declare -gx HOME=/work & agy; }; run')).toEqual(inherited);
+  expect(agyCommand('declare -gx HOME=/work && agy & wait')).toEqual({ home: '/work' });
+  expect(agyCommand('agy() { codex; }; unset -f agy & agy')).toBeUndefined();
+  expect(agyCommand('declare -gx HOME=/work &>/dev/null; agy')).toEqual({ home: '/work' });
+});
+
+it('checks declaration attributes and the last assignment before choosing a home', () => {
+  expect(agyCommand('declare -gx HOME=/a HOME=/b; agy')).toEqual({ home: '/b' });
+  expect(agyCommand('readonly HOME=/work; agy')).toEqual({ home: '/work' });
+  expect(agyCommand('readonly HOME=/first; HOME=/second agy')).toEqual({ home: null });
+  expect(agyCommand('declare -r HOME=/first HOME=/second; agy')).toEqual({ home: null });
+  expect(agyCommand('declare -r HOME=/first; declare -x HOME=/second; agy')).toEqual({
+    home: null,
+  });
+  expect(agyCommand('declare +x HOME=/first; declare HOME=/second; agy')).toEqual({ home: null });
+  expect(agyCommand('declare -a HOME=/work; agy')).toEqual({ home: null });
+  expect(agyCommand('declare -ux HOME=/work; agy')).toEqual({ home: null });
+  expect(agyCommand('declare +x HOME=/work; agy')).toEqual({ home: null });
+  expect(agyCommand('declare -gx HOME=/work; declare -gx HOME=/other; agy')).toEqual({
+    home: '/other',
+  });
+});
+
 it('distinguishes explicit, inherited and uncertain Antigravity homes', () => {
   expect(agyCommand('env HOME="/work home" agy --server')).toEqual({ home: '/work home' });
   expect(agyCommand('agy --server')).toEqual({ home: undefined });
