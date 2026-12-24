@@ -4,6 +4,7 @@ import { bridge, request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
 import { useRestartStatus } from '../../api/queries.ts';
 import { restartLabel } from '../restart/label.ts';
+import { AlphaBadge } from '../../components/AlphaBadge.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { StateDot } from '../../components/StateDot.tsx';
@@ -460,7 +461,9 @@ export function Sidebar({
         >
           {projectsSupported && (
             <div className={styles.sectionHeader}>
-              <div className={styles.section}>Projects</div>
+              <div className={styles.section}>
+                Projects <AlphaBadge small />
+              </div>
               <button
                 type="button"
                 className={styles.add}
