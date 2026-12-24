@@ -13,6 +13,15 @@ export interface TrialWindow {
   close(): void;
 }
 
+interface Trial {
+  id: string;
+  /** Whether the daemon ended it, so that the next look can come. */
+  ended: boolean;
+  /** Resolves when the old look is back and the next trial can start. */
+  done: Promise<void>;
+  cancel(): void;
+}
+
 export interface ThemeTrialsOptions {
   /** Whether the owner can see the main window. */
   canShow(): boolean;
@@ -29,7 +38,7 @@ export interface ThemeTrialsOptions {
  */
 export class ThemeTrials {
   private readonly options: ThemeTrialsOptions;
-  private current: { id: string; cancel(): void } | null = null;
+  private current: Trial | null = null;
 
   constructor(options: ThemeTrialsOptions) {
     this.options = options;
@@ -38,10 +47,17 @@ export class ThemeTrials {
   async propose(proposal: ThemeProposal): Promise<void> {
     const { canShow, open, look } = this.options;
     const { id, theme, seconds } = proposal;
+    while (this.current?.ended) await this.current.done;
     if (this.current || !canShow()) return void (await this.answer(id, 'hidden'));
 
     const cancelled = Promise.withResolvers<null>();
-    this.current = { id, cancel: () => cancelled.resolve(null) };
+    const done = Promise.withResolvers<void>();
+    this.current = {
+      id,
+      ended: false,
+      done: done.promise,
+      cancel: () => cancelled.resolve(null),
+    };
     let window: TrialWindow | undefined;
     let timer: NodeJS.Timeout | undefined;
     let answer: ThemeAnswer | null = 'hidden';
@@ -71,6 +87,7 @@ export class ThemeTrials {
         if (answer) await this.answer(id, answer);
       }
       this.current = null;
+      done.resolve();
     }
   }
 
@@ -89,6 +106,9 @@ export class ThemeTrials {
 
   /** Ends the trial that waits: the one of `proposalId`, or any when the daemon is gone. */
   end(proposalId?: string): void {
-    if (proposalId === undefined || this.current?.id === proposalId) this.current?.cancel();
+    const { current } = this;
+    if (!current || (proposalId !== undefined && current.id !== proposalId)) return;
+    current.ended = true;
+    current.cancel();
   }
 }
