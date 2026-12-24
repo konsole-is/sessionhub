@@ -148,5 +148,10 @@ export const cartWorkspace: Workspace = {
   ],
   coverageAt: null,
   coverageStale: false,
-  pullRequest: { number: 214, url: PULL_REQUEST.url, state: 'open' },
+  pullRequest: {
+    number: 214,
+    url: PULL_REQUEST.url,
+    state: 'open',
+    title: 'Keep the cart after sign-in',
+  },
 };

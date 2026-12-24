@@ -247,6 +247,8 @@ A squash merge of an earlier pull request does not move the merge base, because 
 
 It folds (collapses) a file only when it can check a fact about the file: a lockfile name, `linguist-generated` in `.gitattributes`, a "Code generated ... DO NOT EDIT" header, a pure rename, or a change that only edits relative imports, where each import keeps its imported names and still names the same existing file, at its old place or where a rename that git found in the same diff moved it (in JavaScript, TypeScript, Solidity and Python files). Files that the agent did not explain appear first, under "Not explained".
 
+Once a folder of the session has a pull request, the file list shows a heading for each folder (`FileNav.tsx`), with the groups of the folder under it. `inReviewOrder` (`review-order.ts`) puts open pull requests first by number, then folders without a pull request, then merged and closed ones. The tab opens at the first file of that order. A review session shows its one pull request without a heading.
+
 ## Review sessions
 
 A review session is a session for one GitHub pull request of another person. The owner reviews the pull request in it, and its agent groups the files, answers questions and proposes comments. The daemon code is in `packages/daemon/src/review-sessions/`. The `packages/daemon/src/review/` folder is a different feature: the review feedback on the owner's own pull requests.

@@ -902,12 +902,13 @@ export class Store {
     id: number;
     sessionId: string;
     url: string;
+    title: string;
     pr: PullRequestStatus | null;
   }> {
     return (
       this.db
         .prepare(
-          `SELECT a.id, a.session_id, a.url, a.pr FROM artifacts a JOIN sessions s ON s.id = a.session_id
+          `SELECT a.id, a.session_id, a.url, a.title, a.pr FROM artifacts a JOIN sessions s ON s.id = a.session_id
            WHERE a.kind = 'pr' AND a.url IS NOT NULL AND s.state != 'archived'`,
         )
         .all() as Row[]
@@ -915,6 +916,7 @@ export class Store {
       id: row.id as number,
       sessionId: row.session_id as string,
       url: row.url as string,
+      title: row.title as string,
       pr: pullRequestStatus(row.pr),
     }));
   }
