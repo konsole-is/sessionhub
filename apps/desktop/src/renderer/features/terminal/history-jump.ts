@@ -154,23 +154,11 @@ function conversation(rows: ScreenRow[], history: TerminalHistory): ScreenRow[] 
 }
 
 /** The rows, from the top, where a message that matches starts. */
-function matches(
-  rows: ScreenRow[],
-  history: TerminalHistory,
-  wanted: Wanted,
-  includeLaunch = false,
-): number[] {
+function matches(rows: ScreenRow[], history: TerminalHistory, wanted: Wanted): number[] {
   const found: number[] = [];
   for (const [y, row] of rows.entries()) {
     if (!row.text.startsWith(history.messageMark)) continue;
     if (fits(messageAt(rows, y, history.messageMark).text, wanted)) found.push(y);
-    if (includeLaunch && startsLaunch(rows, y, history)) {
-      const heading = scrollbackTask(rows, y, history);
-      if (heading < 0) continue;
-      includeLaunch = false;
-      const task = launchMessageAt(rows, heading, history);
-      if (task && fits(task.text, wanted)) found.push(heading);
-    }
   }
   return found;
 }
@@ -182,8 +170,48 @@ export function scrollbackLine(
   text: string,
   newer: number,
 ): number | undefined {
-  const row = matches(conversation(rows, history), history, wantedOf(text), true).at(-1 - newer);
-  return row === undefined ? undefined : Math.max(0, row - NEAR_TOP);
+  const search = scrollbackSearch(history, text, newer);
+  return search.scan(rows) ?? search.finish();
+}
+
+/** Scan from newest to oldest. Only finish at the start of available history. */
+export function scrollbackSearch(history: TerminalHistory, text: string, newer: number) {
+  const wanted = wantedOf(text);
+  let latest = true;
+  let launch: number | undefined;
+  const continuation: ScreenRow[][] = [];
+  function scan(page: ScreenRow[]) {
+    if (launch !== undefined) launch += page.length;
+    const rows = latest ? conversation(page, history) : page;
+    latest = false;
+    const first = rows.findIndex((row) => row.text.startsWith(history.messageMark));
+    if (first < 0) {
+      continuation.push(rows);
+      return;
+    }
+    const complete = continuation.length ? rows.concat(...continuation.reverse()) : rows;
+    continuation.length = 0;
+    if (first > 0) continuation.push(rows.slice(0, first));
+    const found = matches(complete, history, wanted);
+    const row = found.at(-1 - newer);
+    if (row !== undefined) return Math.max(0, row - NEAR_TOP);
+    newer -= found.length;
+    // Later prompts can quote the launch task. Only the oldest wrapper counts.
+    if (newer || !history.launchTask) return;
+    for (let y = first; y < rows.length; y++) {
+      if (!rows[y]!.text.startsWith(history.messageMark) || !startsLaunch(complete, y, history))
+        continue;
+      const heading = scrollbackTask(complete, y, history);
+      if (heading < 0) continue;
+      const task = launchMessageAt(complete, heading, history);
+      launch = task && fits(task.text, wanted) ? heading : undefined;
+      break;
+    }
+  }
+  return {
+    scan,
+    finish: () => (launch === undefined ? undefined : Math.max(0, launch - NEAR_TOP)),
+  };
 }
 
 /** How many rows the text moved down from one screen to the next. */
