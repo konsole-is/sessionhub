@@ -61,9 +61,23 @@ export function claudeCommand(command: string, shell = 'bash') {
   return agentCommand(command, 'claude', shellWords(command, shell), 'CLAUDE_CONFIG_DIR');
 }
 
-/** Checks each simple command, including launches through env, command or exec. */
+const shellPrefixes = new Set([
+  'if',
+  'then',
+  'elif',
+  'else',
+  'while',
+  'until',
+  'do',
+  '{',
+  '!',
+  'time',
+]);
+const fishPrefixes = new Set(['if', 'else', 'while', 'and', 'or', 'not', 'time']);
+
+/** Recognizes literal agy launches in shell branches and groups, including through env, command or exec. */
 export function isAgyCommand(command: string, shell = 'bash'): boolean {
-  for (const { parsed } of shellCommands(command, shell)) {
+  for (const { parsed } of shellCommands(command, shell, 'compound')) {
     if (agentCommand(command, 'agy', parsed).matches) return true;
   }
   return false;
@@ -125,7 +139,7 @@ function startsRedirect(line: string, i: number, shell: string) {
 }
 
 /** A shell word with outer quotes removed and nested expansions left unevaluated. */
-function shellWord(line: string, start: number, shell: string) {
+function shellWord(line: string, start: number, shell: string, splitGroups: boolean) {
   const closers: string[] = [];
   let word = '';
   let position: 'command' | 'argument' | 'inside' = 'command';
@@ -135,6 +149,7 @@ function shellWord(line: string, start: number, shell: string) {
     const next = line[i + 1];
     const close = closers.at(-1);
     if (!close && (/[ \t\n;|&]/.test(c) || startsRedirect(line, i, shell))) break;
+    if (!close && splitGroups && (c === '(' || c === ')')) break;
     if (close === ')' || close === 'esac' || close === '`') {
       if (c === '#' && position !== 'inside') {
         const end = line.indexOf('\n', i);
@@ -209,15 +224,11 @@ export function bashCommands(command: string) {
   }));
 }
 
-function* shellCommands(command: string, shell: string) {
+function* shellCommands(command: string, shell: string, mode: 'simple' | 'compound' = 'simple') {
   let start = 0;
   while (start < command.length) {
-    const parsed = shellWords(command, shell, undefined, start);
-    const { words, spans, stop } = parsed;
-    if (shell === 'fish' && (words[0] === 'and' || words[0] === 'or')) {
-      words.shift();
-      spans.shift();
-    }
+    const parsed = shellWords(command, shell, undefined, start, mode);
+    const { words, stop } = parsed;
     const end = command[stop] === '#' ? command.indexOf('\n', stop) : stop;
     const pair = command.slice(end, end + 2);
     const separator = pair === '||' || pair === '&&' ? pair : (command[end] ?? '');
@@ -228,7 +239,14 @@ function* shellCommands(command: string, shell: string) {
 }
 
 /** Shell words without redirects. After the executable, `--` ends the options. */
-function shellWords(command: string, shell: string, argumentsAt?: number, start?: number) {
+function shellWords(
+  command: string,
+  shell: string,
+  argumentsAt?: number,
+  start?: number,
+  mode: 'simple' | 'compound' = 'simple',
+) {
+  const prefixes = shell === 'fish' ? fishPrefixes : shellPrefixes;
   const words: string[] = [];
   const spans: Span[] = [];
   const redirects: string[] = [];
@@ -258,12 +276,14 @@ function shellWords(command: string, shell: string, argumentsAt?: number, start?
       continue;
     }
     const start = i;
-    const { word, end } = shellWord(command, start, shell);
+    const { word, end } = shellWord(command, start, shell, mode === 'compound');
+    if (end === start) break;
     i = end;
     const descriptor =
       /^\d+$/.test(command.slice(start, end)) && startsRedirect(command, end, shell);
     if (descriptor) fd = word;
     if (!target && !descriptor) {
+      if (mode === 'compound' && !words.length && prefixes.has(command.slice(start, end))) continue;
       if (argumentsAt !== undefined && word === '--') break;
       spans.push({ start, end });
       words.push(word);

@@ -55,6 +55,7 @@ it('recognizes agy after Fish assignments and skips the name passed to exec', ()
     true,
   );
   expect(isAgyCommand('exec -a agy codex')).toBe(false);
+  expect(isAgyCommand('if test -n "$RUN"; exec agy --server; end', 'fish')).toBe(true);
 });
 
 it('recognizes agy after shell setup without matching quoted text or comments', () => {
@@ -64,6 +65,30 @@ it('recognizes agy after shell setup without matching quoted text or comments', 
   expect(isAgyCommand('export FLAG=1 # setup\nexec agy --server')).toBe(true);
   expect(isAgyCommand('echo "ready && agy"; codex # ; agy --server')).toBe(false);
   expect(isAgyCommand('cd /work && exec -a agy codex')).toBe(false);
+});
+
+it.each([
+  'if true; then agy --server; fi',
+  'if false; then echo skip; else env NO_COLOR=1 agy --server; fi',
+  'if agy --server; then echo done; fi',
+  'case "$MODE" in local) agy --server ;; esac',
+  '{ command "/opt/agent tools/agy" --server; }',
+  'cd /work && (export FLAG=1; (exec agy --server))',
+  'if true; then(agy); fi',
+])('recognizes agy in a conditional or group in %s', (command) => {
+  expect(isAgyCommand(command)).toBe(true);
+});
+
+it.each([
+  'if true; then echo agy; fi',
+  'echo "(agy --server)"',
+  '(exec -a agy codex)',
+  '{ codex --profile agy; }',
+  'echo ready # (agy --server)',
+  'echo "$(printf \'(agy)\')"',
+  'if true; then "then" agy; fi',
+])('ignores agy outside the program position in %s', (command) => {
+  expect(isAgyCommand(command)).toBe(false);
 });
 
 it('stops at the program that env runs', () => {
