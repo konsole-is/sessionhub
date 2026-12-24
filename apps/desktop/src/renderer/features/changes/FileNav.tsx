@@ -188,10 +188,11 @@ function BranchLine({ workspace, showName }: { workspace: Workspace; showName: b
 /**
  * Whether a group is open. A group starts open unless it waits for nothing: the files that
  * main already has, or a group whose files are all reviewed. It folds when its last file is
- * marked reviewed, and opens when the selection moves into it.
+ * marked reviewed, and opens when the selection moves into it. With `reveal`, a group that
+ * holds the selection when it mounts starts open.
  */
-function useGroupOpen(startsOpen: boolean, done: boolean, holdsSelection: boolean) {
-  const [open, setOpen] = useState<boolean | null>(null);
+function useGroupOpen(startsOpen: boolean, done: boolean, holdsSelection: boolean, reveal = false) {
+  const [open, setOpen] = useState<boolean | null>(reveal && holdsSelection ? true : null);
   const [seen, setSeen] = useState({ done, holdsSelection });
   if (seen.done !== done || seen.holdsSelection !== holdsSelection) {
     setSeen({ done, holdsSelection });
@@ -269,6 +270,8 @@ interface GroupProps {
   workspace: Workspace;
   /** The groups sit under a heading that names the branch and the pull request. */
   underHeading?: boolean;
+  /** The groups mount because their heading was unfolded, so the file on screen must show. */
+  revealSelection?: boolean;
   showName: boolean;
   diffs: Map<string, DiffFile>;
   openThreads: Map<string, number>;
@@ -347,7 +350,7 @@ function ChangeGroup(props: GroupProps & { change: Change }) {
   const reviewedCount = change.files.filter((file) => file.reviewed).length;
   const done = !landed && reviewedCount === change.files.length;
   const current = holds(selected, workspace, change.files);
-  const [open, setOpen] = useGroupOpen(!landed, done, current);
+  const [open, setOpen] = useGroupOpen(!landed, done, current, props.revealSelection);
   const main = change.files.filter((file) => !folded(file));
   const rest = change.files.filter(folded);
   const foldedSelection = holds(selected, workspace, rest);
@@ -452,6 +455,8 @@ function PullRequestSection(props: GroupProps) {
   const done = toReview.length > 0 && reviewedCount === toReview.length;
   const current = holds(selected, workspace, files);
   const [open, setOpen] = useGroupOpen(toReview.length > 0, done, current);
+  const [wasFolded, setWasFolded] = useState(!open);
+  if (!open && !wasFolded) setWasFolded(true);
   const next = toReview.find((file) => !file.reviewed) ?? files[0];
   const onTitle = () => {
     if (open) return setOpen(false);
@@ -485,7 +490,13 @@ function PullRequestSection(props: GroupProps) {
     content = (
       <ul>
         {workspace.changes.map((change) => (
-          <ChangeGroup key={change.id} change={change} {...props} underHeading />
+          <ChangeGroup
+            key={change.id}
+            change={change}
+            {...props}
+            underHeading
+            revealSelection={wasFolded}
+          />
         ))}
       </ul>
     );

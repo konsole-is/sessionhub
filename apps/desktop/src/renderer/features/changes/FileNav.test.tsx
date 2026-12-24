@@ -522,6 +522,41 @@ describe('FileNav', () => {
       expect(fileButton('clock\\.go')).toHaveAttribute('aria-current', 'true');
     });
 
+    describe('a fully reviewed pull request', () => {
+      const done = () =>
+        retries({ changes: [group('c1', 'Retry restores', [reviewed('retry.go')])] });
+
+      it('shows the file that a click on its heading opens', async () => {
+        render(<List workspaces={[done()]} />);
+        await userEvent
+          .setup()
+          .click(screen.getByRole('button', { name: 'Retry failed restores' }));
+        expect(fileButton('retry\\.go')).toHaveAttribute('aria-current', 'true');
+      });
+
+      it('moves the focus to that file with Enter', async () => {
+        render(<List workspaces={[done()]} />);
+        act(() => screen.getByRole('button', { name: 'Retry failed restores' }).focus());
+        await userEvent.setup().keyboard('{Enter}');
+        expect(fileButton('retry\\.go')).toHaveFocus();
+      });
+
+      it('shows a file that is opened from elsewhere', () => {
+        const list = (selected: FileRef | null) => (
+          <FileNav
+            byPullRequest
+            workspaces={[done()]}
+            threads={[]}
+            selected={selected}
+            onSelect={vi.fn()}
+          />
+        );
+        const { rerender } = render(list(null));
+        rerender(list({ root: '/repo', path: 'retry.go' }));
+        expect(fileButton('retry\\.go')).toHaveAttribute('aria-current', 'true');
+      });
+    });
+
     it('moves with Shift and an arrow between the headings and the group names', () => {
       render(<List workspaces={[retries()]} />);
       const title = (name: string) => screen.getByRole('button', { name });
