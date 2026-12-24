@@ -259,6 +259,55 @@ describe('Scrollback', () => {
     },
   );
 
+  it.each([
+    ['\x1b]', '\x1bP'],
+    ['\x9d', '\x90'],
+  ])(
+    'restores the color and answers once when a string terminator splits (case %#)',
+    async (osc, dcs) => {
+      const history = new Scrollback();
+      history.append(osc + '11;#112233');
+      history.append('\x1b');
+      const restored = new Scrollback();
+      restored.append((await history.latest()).buffer + '\\' + osc + '11;?\x07');
+      expect((await restored.latest()).pendingReplies).toEqual([
+        '\x1b]11;rgb:1111/2222/3333\x1b\\',
+      ]);
+
+      history.append('\\' + dcs + '$qm\x1b');
+      const snapshot = await history.latest();
+      expect(snapshot.pendingReplies).toEqual(['\x1bP1$r0m\x1b\\']);
+      const parsed = history.end;
+      history.append('\\ok');
+      expect((await history.latest(parsed)).pendingReplies).toEqual([]);
+      const term = new xterm.Terminal({ cols: 120, rows: 32, allowProposedApi: true });
+      const reply = vi.fn();
+      term.onData(reply);
+      await new Promise<void>((done) => term.write(snapshot.buffer + '\\ok', done));
+      expect(reply).not.toHaveBeenCalled();
+      expect(term.buffer.normal.getLine(0)?.translateToString(true)).toBe('ok');
+      term.dispose();
+    },
+  );
+
+  it.each(['\x1b]11;#112233', '\x9d11;#112233', '\x1bP$qm', '\x90$qm'])(
+    'keeps the command in the saved prefix when eviction splits a string terminator (case %#)',
+    async (command) => {
+      const history = new Scrollback(3);
+      history.append(command);
+      history.append('\x1b');
+      history.append('\\ok');
+      const { pages, prefixLength } = await history.pagedReplay();
+      const buffer = Array.from(pages).join('');
+      expect(buffer.slice(0, prefixLength)).toBe(command + '\x1b');
+      expect(buffer.slice(prefixLength)).toBe('\\ok');
+      history.append('!');
+      const term = await replay(history, 120);
+      expect(term.buffer.normal.getLine(0)?.translateToString(true)).toBe('  !');
+      term.dispose();
+    },
+  );
+
   it('finishes a C1 color query only when its terminator arrives', async () => {
     const history = new Scrollback();
     history.append('\x9d11;#112233\x9c\x9d11;?');

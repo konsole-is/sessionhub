@@ -43,3 +43,5 @@ Further review found two differences from a live terminal. Repeating the current
 Resizing while reading a wrapped line could move the viewport by a row. The desktop now excludes the empty cell that xterm leaves when a wide character wraps. Tests cover narrower and wider panes with live output arriving during a history read.
 
 Reopening a session during a control string could expose its remaining text when the program used a single C1 character to start it. The daemon now recognizes both forms. It also applies controls such as backspace immediately inside an unfinished cursor command and keeps them out of the replay.
+
+When trimming split a string terminator between ESC and the backslash, replay for older clients lost the command. The saved prefix now includes the command and ESC. The current snapshot keeps the color or unanswered reply that xterm produces at ESC, so reopening does not answer a query twice.

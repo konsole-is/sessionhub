@@ -61,6 +61,7 @@ export class Scrollback {
   private packing?: Promise<number>;
   private size = 0;
   private readonly cut = new TerminalModes();
+  private cutEscape = '';
   private readonly resizes: ReplaySize[] = [];
   private cols: number;
   private rows: number;
@@ -172,7 +173,11 @@ export class Scrollback {
 
   private trackScreen(data: string): void {
     if (!data) return;
-    const input = this.cut.update(data);
+    // xterm finishes OSC and DCS at ESC. Legacy replay still needs the command
+    // when the retained text starts with the terminator's backslash.
+    const raw = this.cutEscape + data;
+    this.cutEscape = raw.endsWith('\x1b') ? '\x1b' : '';
+    const input = this.cut.update(this.cutEscape ? raw.slice(0, -1) : raw);
     if (!input) return;
     // Switching to the alternate screen inherits the cursor from the normal buffer.
     this.screen ??= new TerminalScreen(this.cols, this.rows);
@@ -290,7 +295,7 @@ export class Scrollback {
     // contain shell history and links that a screen alone cannot reproduce.
     const blocks = this.blocks.map((block) => block.data);
     const skip = this.skip;
-    const modes = this.cut.prefix();
+    const modes = this.cut.prefix() + this.cutEscape;
     const size = this.size;
     const snapshot = (prefix: string) => ({
       pages: replayPages(prefix, blocks, skip),
