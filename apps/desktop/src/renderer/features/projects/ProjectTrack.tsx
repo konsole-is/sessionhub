@@ -156,13 +156,20 @@ export function ProjectTrack({
           role="group"
           aria-label="Steps of the project"
           onMouseLeave={() => setHovered(null)}
+          onKeyDown={() => setHovered(null)}
         >
           {stops.map((stop, index) => {
             const { step, number, mine, phase } = stop;
             const common = {
               'data-stop': step.id,
               'data-starts': (index > 0 && stops[index - 1]!.phase !== phase) || undefined,
-              'aria-label': `Step ${number}, ${step.title}, ${stateLabel[step.state]}, ${holderOf(stop)}`,
+              'aria-label': [
+                `Step ${number}`,
+                step.title,
+                stateLabel[step.state],
+                holderOf(stop),
+                ...(phase ? [phase.title, phasePlace(phase, view)] : []),
+              ].join(', '),
               ...point(stop),
             };
             return mine ? (
@@ -222,6 +229,11 @@ function currentStop(stops: TrackStop[]): TrackStop | undefined {
   return first('waiting') ?? first('doing') ?? first('next') ?? mine.at(-1);
 }
 
+function phasePlace(phase: DesignPhase, view: ProjectView): string {
+  const plan = view.design!.phases;
+  return `phase ${plan.indexOf(phase) + 1} of ${plan.length}`;
+}
+
 function PlaceInPlan({
   stop: { phase, number },
   view,
@@ -232,11 +244,10 @@ function PlaceInPlan({
   steps: number;
 }) {
   if (!phase) return <span className={styles.place}>{`Step ${number} of ${steps}`}</span>;
-  const plan = view.design!.phases;
   return (
     <span className={styles.place} title={phase.title}>
       <span>{phase.title}</span>
-      <span>{`, phase ${plan.indexOf(phase) + 1} of ${plan.length}`}</span>
+      <span>{`, ${phasePlace(phase, view)}`}</span>
     </span>
   );
 }

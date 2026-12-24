@@ -134,6 +134,9 @@ describe('SessionPhases', () => {
       'File format',
     ]);
     expect(await area()).toHaveTextContent('Build, phase 2 of 2');
+    expect(await own('Export button')).toHaveAccessibleName(
+      'Step 3, Export button, Doing, This session, Build, phase 2 of 2',
+    );
   });
 
   it('goes by the plan for the session of a step, also when an older report still names it', async () => {
@@ -318,6 +321,18 @@ describe('SessionPhases', () => {
     await user.keyboard('{ArrowRight}');
     expect(await area()).toHaveTextContent('Release notes');
     fireEvent.mouseMove(clicked);
+    expect(await area()).toHaveTextContent('Export button');
+    expect(await area()).not.toHaveTextContent('Release notes');
+  });
+
+  it('names the step under the focus after a key that moves no focus, also under a resting pointer', async () => {
+    setup([drawButton]);
+    const user = userEvent.setup();
+    const here = await own('Export button');
+    act(() => here.focus());
+    await user.hover(within(await track()).getByRole('img', { name: /Release notes/ }));
+    await user.keyboard('{Enter}');
+    expect(here).toHaveAttribute('aria-pressed', 'true');
     expect(await area()).toHaveTextContent('Export button');
     expect(await area()).not.toHaveTextContent('Release notes');
   });
