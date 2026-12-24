@@ -1,4 +1,9 @@
-import { integrationConfigured, type RpcClient } from '@sessionhub/protocol';
+import {
+  geminiSignInHint,
+  integrationConfigured,
+  type InstallStatus,
+  type RpcClient,
+} from '@sessionhub/protocol';
 import { availableAgents } from '@sessionhub/protocol/node';
 
 export function interactive(): boolean {
@@ -19,23 +24,30 @@ async function ask(message: string): Promise<string> {
   }
 }
 
-export async function chooseInstall(): Promise<'claude' | 'codex' | 'both' | undefined> {
+type Agent = NonNullable<InstallStatus['agent']>;
+export const agentNames = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' };
+
+export async function chooseInstall(): Promise<Agent | 'both' | undefined> {
   const agents = availableAgents(process.env);
   if (!agents.length)
     throw new Error(
-      'No agents detected. Run sessionhub install --agent claude or sessionhub install --agent codex to choose manually.',
+      'No agents detected. Run sessionhub install --agent with claude, codex or gemini to choose manually.',
     );
   if (agents.length === 1) {
-    const name = agents[0] === 'codex' ? 'Codex' : 'Claude';
+    const name = agentNames[agents[0]!];
     const answer = await ask(
       `Detected ${name}. Install SessionHub hooks, MCP server and skills for ${name}? [y/N]`,
     );
     return answer === 'yes' || answer === 'y' ? agents[0] : undefined;
   }
+  const choices: (Agent | 'both')[] = [...agents];
+  if (agents.includes('claude') && agents.includes('codex')) choices.push('both');
+  const both = choices.includes('both') ? ' Both means Claude and Codex.' : '';
+  const names = agents.map((agent) => agentNames[agent]).join(', ');
   const answer = await ask(
-    'Detected Claude and Codex. Install SessionHub hooks, MCP server and skills for which agents? [claude/codex/both/Cancel]',
+    `Detected ${names}. Install SessionHub hooks, MCP server and skills for which agents?${both} [${choices.join('/')}/Cancel]`,
   );
-  return answer === 'claude' || answer === 'codex' || answer === 'both' ? answer : undefined;
+  return choices.find((choice) => choice === answer);
 }
 
 export const codexReminder = 'Review SessionHub hooks in Codex with /hooks and restart Codex.\n';
@@ -44,9 +56,12 @@ export async function prepareSession(client: RpcClient, profile: string): Promis
   const statuses = await client.request('install.status', { profile });
   const status = statuses[0];
   // Older daemons ignore profile and return unlabelled Claude homes.
-  if (statuses.length !== 1 || !status?.agent || integrationConfigured(status)) return true;
+  if (statuses.length !== 1 || !status?.agent) return true;
+  const hint = geminiSignInHint(status);
+  if (hint && status.auth !== 'signed-in') process.stderr.write(hint + '\n');
+  if (integrationConfigured(status)) return true;
   const { agent, configDir } = status;
-  const name = agent === 'codex' ? 'Codex' : 'Claude';
+  const name = agentNames[agent];
   if (status.problem) process.stderr.write(`${name}: ${status.problem}\n`);
   if (!configDir) {
     return (

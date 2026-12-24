@@ -1009,14 +1009,27 @@ export interface RestartStatus {
 
 export function integrationConfigured(status: InstallStatus): boolean {
   return (
-    !status.problem && status.hooks && status.mcp && (status.skills ?? status.agent !== 'codex')
+    !status.problem &&
+    status.hooks &&
+    status.mcp &&
+    (status.skills ?? (status.agent === undefined || status.agent === 'claude'))
   );
+}
+
+export function geminiSignInHint(status: InstallStatus): string | undefined {
+  if (status.agent !== 'gemini') return;
+  if (status.available === false) return 'Antigravity CLI (agy) is not on your PATH.';
+  if (status.auth === 'signed-out') return 'Run agy login to sign in to Google.';
+  if (status.auth === 'unknown')
+    return 'Google sign-in status is unknown. Run agy login --status to check.';
+  if (status.auth === 'signed-in') return 'Signed in to Google.';
 }
 
 export interface InstallStatus {
   managed?: boolean;
   available?: boolean;
-  agent?: 'claude' | 'codex';
+  agent?: 'claude' | 'codex' | 'gemini';
+  auth?: 'signed-in' | 'signed-out' | 'unknown';
   skills?: boolean;
   problem?: string;
   configDir: string;

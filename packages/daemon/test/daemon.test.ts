@@ -1382,6 +1382,37 @@ describe('daemon over its socket', () => {
     },
   );
 
+  it('offers setup for native Gemini profiles and reports missing agy separately', async () => {
+    await restartDaemon(undefined, { env: { ...daemonEnv(), PATH: home } });
+    await setConfig({
+      agents: {
+        gemini: { command: 'agy --server', resume: null },
+        other: { command: 'gemini', resume: null },
+      },
+    });
+    const target = { agent: 'gemini', configDir: join(home, '.gemini', 'config') } as const;
+    expect(await client.request('install.status', { profile: 'gemini' })).toMatchObject([
+      { ...target, available: false, hooks: false },
+    ]);
+    expect(await client.request('install.status', { profile: 'other' })).toEqual([]);
+    expect(await client.request('install.status', { agent: 'both' })).not.toContainEqual(
+      expect.objectContaining({ agent: 'gemini' }),
+    );
+    expect(await client.request('install.run', target)).toMatchObject({
+      ...target,
+      hooks: true,
+      mcp: true,
+      skills: true,
+    });
+    expect(await client.request('install.status', { agent: 'gemini' })).toMatchObject([
+      { ...target, hooks: true, available: false },
+    ]);
+    expect(await client.request('install.remove', target)).toMatchObject({
+      ...target,
+      managed: false,
+    });
+  });
+
   it('checks the chosen profile before launch without guessing a dynamic home', async () => {
     const dir = join(home, 'work');
     await setConfig({

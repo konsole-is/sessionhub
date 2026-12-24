@@ -19,13 +19,13 @@ import { requireProof } from './server-proof.ts';
 export { answerChallenge, requireProof } from './server-proof.ts';
 export { macProcessInfo, macProcessVariable, watchMacForks } from './macos.ts';
 
-export function availableAgents(env: NodeJS.ProcessEnv): ('claude' | 'codex')[] {
+export function availableAgents(env: NodeJS.ProcessEnv): ('claude' | 'codex' | 'gemini')[] {
   const extensions = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', '.com'] : [''];
   const dirs = (env.PATH ?? env.Path ?? '').split(delimiter).filter(Boolean);
-  return (['claude', 'codex'] as const).filter((name) =>
+  return (['claude', 'codex', 'gemini'] as const).filter((name) =>
     dirs.some((dir) =>
       extensions.some((extension) => {
-        const file = join(dir, name + extension);
+        const file = join(dir, (name === 'gemini' ? 'agy' : name) + extension);
         try {
           accessSync(file, constants.X_OK);
           return statSync(file).isFile();

@@ -50,6 +50,7 @@ import {
   managedCodexHomes,
   uninstallCodex,
 } from './install/codex-install.ts';
+import { geminiAvailability, geminiSetup } from './install/gemini-install.ts';
 import { install, installStatus, uninstall } from './install/claude-install.ts';
 import { Launcher } from './launcher/launcher.ts';
 import { changesChanged, Notifier, overviewChanged } from './notifier.ts';
@@ -1047,6 +1048,7 @@ export class Daemon {
       },
       'install.status': ({ configDir, agent, profile }) => {
         if (profile !== undefined) return this.profileStatus(profile || this.config.defaultAgent);
+        if (agent === 'gemini') return this.geminiStatus(configDir);
         const dirs = configDir ? [configDir] : this.knownConfigDirs();
         const statuses =
           agent === 'codex' ? [] : dirs.map((dir) => installStatus(dir, this.cliCommand));
@@ -1083,11 +1085,16 @@ export class Daemon {
           available: found.includes(status.agent ?? 'claude'),
         }));
       },
-      'install.run': ({ configDir, agent }) =>
-        agent === 'codex'
+      'install.run': ({ configDir, agent }) => {
+        if (agent === 'gemini')
+          return geminiSetup(expandHome(configDir, this.env.HOME), this.cliCommand, 'install');
+        return agent === 'codex'
           ? installCodex(expandHome(configDir, this.env.HOME), this.cliCommand, this.env.HOME)
-          : install(configDir, this.cliCommand),
+          : install(configDir, this.cliCommand);
+      },
       'install.remove': async ({ configDir, agent }) => {
+        if (agent === 'gemini')
+          return geminiSetup(expandHome(configDir, this.env.HOME), this.cliCommand, 'remove');
         if (agent === 'codex')
           return uninstallCodex(
             expandHome(configDir, this.env.HOME),
@@ -1130,9 +1137,20 @@ export class Daemon {
     return literalFolder(home ?? (this.env.CLAUDE_CONFIG_DIR || '~/.claude'), this.env.HOME);
   }
 
-  private profileStatus(profile: string): InstallStatus[] {
+  private async geminiStatus(dir = '~/.gemini/config'): Promise<InstallStatus[]> {
+    const availability = await geminiAvailability(this.env);
+    return [
+      {
+        ...geminiSetup(expandHome(dir, this.env.HOME), this.cliCommand, 'status'),
+        ...availability,
+      },
+    ];
+  }
+
+  private async profileStatus(profile: string): Promise<InstallStatus[]> {
     const agents = this.config.agents;
     if (!Object.hasOwn(agents, profile)) return [];
+    if (agents[profile]!.command === 'agy --server') return this.geminiStatus();
     const codex = this.sessions.isCodex(profile);
     const claude = claudeCommand(agents[profile]!.command, this.sessions.shellName());
     if (!codex && !claude.matches && profile !== 'claude') return [];

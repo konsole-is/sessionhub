@@ -492,6 +492,38 @@ describe('sessionhub daemon', () => {
     }
   });
 
+  it('connects, checks, repairs and removes Gemini with a separate sign-in hint', () => {
+    const env = isolatedEnv();
+    const dir = join(env.HOME!, '.gemini', 'config');
+    const fakeBin = join(env.HOME!, 'bin');
+    mkdirSync(fakeBin);
+    writeProgram(fakeBin, 'agy', 'exit 1');
+    env.PATH = fakeBin + delimiter + env.PATH;
+    const cli = (...args: string[]) =>
+      spawnSync(process.execPath, [bin, ...args], { env, encoding: 'utf8', timeout: 20_000 });
+    const install = (...args: string[]) => cli('install', '--agent', 'gemini', ...args);
+    try {
+      expect(install()).toMatchObject({ status: 0, stdout: expect.stringContaining('agy login') });
+      const hooks = join(dir, 'hooks.json');
+      writeFileSync(hooks, '{}');
+      expect(install('--status')).toMatchObject({
+        status: 1,
+        stdout: expect.stringContaining('hooks no'),
+      });
+      expect(install().status).toBe(0);
+      expect(install('--status')).toMatchObject({
+        status: 0,
+        stdout: expect.stringContaining('Gemini ' + dir),
+      });
+      expect(cli('uninstall', '--agent', 'gemini').status).toBe(0);
+      expect(JSON.parse(readFileSync(hooks, 'utf8'))).toEqual({});
+      expect(existsSync(join(env.HOME!, '.claude'))).toBe(false);
+      expect(existsSync(join(env.HOME!, '.agents'))).toBe(false);
+    } finally {
+      cli('daemon', 'stop');
+    }
+  });
+
   it('checks both homes independently without installing anything', () => {
     const env = isolatedEnv();
     env.CODEX_HOME = join(env.HOME!, 'codex-home');
@@ -503,6 +535,7 @@ describe('sessionhub daemon', () => {
       expect(result.status).toBe(1);
       expect(result.stdout).toContain(`Claude ${env.CLAUDE_CONFIG_DIR}`);
       expect(result.stdout).toContain(`Codex ${env.CODEX_HOME}`);
+      expect(result.stdout).not.toContain('Gemini');
       expect(existsSync(env.CODEX_HOME)).toBe(false);
       expect(existsSync(env.CLAUDE_CONFIG_DIR)).toBe(false);
     } finally {
@@ -595,6 +628,29 @@ describe('interactive integration setup', () => {
     const result = await interactive(['open'], '', [], [], false);
     expect(result.code).toBe(0);
     expect(result.requests.map((r) => r.method)).toEqual(['sessions.create']);
+  });
+
+  it('offers Gemini for agy and keeps both limited to Claude and Codex', async () => {
+    const gemini = { ...codex, agent: 'gemini' };
+    const selected = await interactive(['install'], 'yes\n', [gemini], ['agy']);
+    expect(selected.requests.at(-1)).toEqual({
+      method: 'install.run',
+      params: { agent: 'gemini', configDir: '~/.gemini/config' },
+    });
+    const both = await interactive(['install'], 'both\n', [codex], ['agy', 'claude', 'codex']);
+    expect(both.stderr).toContain('Gemini');
+    expect(both.requests.filter((r) => r.method === 'install.run').map((r) => r.params)).toEqual([
+      { configDir: '~/.claude' },
+      { agent: 'codex', configDir: '~/.codex' },
+    ]);
+  });
+
+  it('refuses Gemini setup with a daemon that ignores the agent', async () => {
+    const result = await interactive(['install', '--agent', 'gemini'], '', [
+      { configDir: '~/.gemini/config' },
+    ]);
+    expect(result.code).toBe(1);
+    expect(result.requests.map((r) => r.method)).toEqual(['install.status']);
   });
 
   it('offers both detected agents and honors a single choice', async () => {

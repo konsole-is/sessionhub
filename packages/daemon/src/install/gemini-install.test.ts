@@ -1,0 +1,202 @@
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
+import { beforeEach, expect, it } from 'vitest';
+import { writeProgram } from '../../test/fake-program.ts';
+import { geminiAvailability, geminiSetup } from './gemini-install.ts';
+
+const cli = { command: 'sessionhub', args: [] };
+let home: string;
+let config: string;
+let hooks: string;
+let mcp: string;
+const skill = (name = 'sessionhub') => join(config, 'skills', name, 'SKILL.md');
+const read = (file: string) => readFileSync(file, 'utf8');
+const json = (file: string) => JSON.parse(read(file));
+
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), 'gemini-'));
+  config = join(home, '.gemini', 'config');
+  hooks = join(config, 'hooks.json');
+  mcp = join(config, 'mcp_config.json');
+});
+
+it('leaves status read-only and registers native hooks, stdio and personal skills once', () => {
+  expect(geminiSetup(config, cli, 'status')).toMatchObject({
+    managed: false,
+    hooks: false,
+    mcp: false,
+    skills: false,
+  });
+  expect(existsSync(config)).toBe(false);
+  const ready = { managed: true, hooks: true, mcp: true, skills: true };
+  expect(geminiSetup(config, cli, 'install')).toMatchObject(ready);
+  const command = (event: string) => [
+    { type: 'command', command: 'sessionhub hook gemini ' + event },
+  ];
+  expect(json(hooks)).toEqual({
+    sessionhub: {
+      SessionStart: command('SessionStart'),
+      PreInvocation: command('PreInvocation'),
+      PreToolUse: [{ matcher: '.*', hooks: command('PreToolUse') }],
+      PostToolUse: [{ matcher: '.*', hooks: command('PostToolUse') }],
+      Stop: command('Stop'),
+    },
+  });
+  expect(json(mcp).mcpServers.sessionhub).toMatchObject({
+    command: 'sessionhub',
+    args: ['mcp', '--agent', 'gemini'],
+  });
+  expect(existsSync(join(home, '.agents'))).toBe(false);
+  const files = [hooks, mcp, skill(), skill('sessionhub-project'), skill('sessionhub-review')];
+  const before = files.map(read);
+  expect(geminiSetup(config, cli, 'install')).toMatchObject(ready);
+  expect(files.map(read)).toEqual(before);
+  expect(geminiSetup(config, cli, 'status')).toMatchObject(ready);
+});
+
+it('accepts a zero-byte MCP file and repairs missing components and stale CLI paths', () => {
+  mkdirSync(config, { recursive: true });
+  writeFileSync(mcp, '');
+  const app = {
+    command: '/app with spaces/cli',
+    args: ['/cli.js'],
+    env: { ELECTRON_RUN_AS_NODE: '1' },
+  };
+  expect(geminiSetup(config, cli, 'install').mcp).toBe(true);
+  unlinkSync(skill());
+  expect(geminiSetup(config, app, 'status')).toMatchObject({
+    managed: true,
+    hooks: false,
+    mcp: false,
+    skills: false,
+  });
+  expect(geminiSetup(config, app, 'install')).toMatchObject({
+    hooks: true,
+    mcp: true,
+    skills: true,
+  });
+  expect(json(mcp).mcpServers.sessionhub).toMatchObject({
+    ...app,
+    args: ['/cli.js', 'mcp', '--agent', 'gemini'],
+  });
+  expect(json(hooks).sessionhub.Stop[0].command).toContain(
+    "'/app with spaces/cli' /cli.js hook gemini Stop",
+  );
+  const current = json(hooks);
+  delete current.sessionhub.Stop;
+  writeFileSync(hooks, JSON.stringify(current));
+  expect(geminiSetup(config, app, 'status').hooks).toBe(false);
+  expect(geminiSetup(config, app, 'install').hooks).toBe(true);
+});
+
+it('keeps unrelated hooks, servers and edited skills on repair and removal', () => {
+  mkdirSync(config, { recursive: true });
+  const otherHooks = { tool: { Stop: [{ type: 'command', command: 'other' }] } };
+  const otherMcp = { mcpServers: { tool: { command: 'other' } }, options: { key: true } };
+  writeFileSync(hooks, JSON.stringify(otherHooks));
+  writeFileSync(mcp, JSON.stringify(otherMcp));
+  geminiSetup(config, cli, 'install');
+  writeFileSync(skill(), 'my edits');
+  for (const action of ['status', 'install', 'remove'] as const) {
+    expect(geminiSetup(config, cli, action).problem).toContain('SKILL.md');
+    expect(read(skill())).toBe('my edits');
+  }
+  expect(existsSync(skill('sessionhub-project'))).toBe(false);
+  expect(json(hooks)).toEqual(otherHooks);
+  expect(json(mcp)).toEqual(otherMcp);
+});
+
+it('never takes ownership of a matching entry already in place', () => {
+  mkdirSync(config, { recursive: true });
+  const original = JSON.stringify({
+    mcpServers: {
+      sessionhub: { command: 'sessionhub', args: ['mcp', '--agent', 'gemini'], disabled: false },
+    },
+  });
+  writeFileSync(mcp, original);
+  expect(geminiSetup(config, cli, 'install').problem).toContain('mcp_config.json');
+  geminiSetup(config, cli, 'remove');
+  expect(read(mcp)).toBe(original);
+});
+
+it('preserves edits to the Sessionhub server and hook commands', () => {
+  geminiSetup(config, cli, 'install');
+  const current = json(hooks);
+  current.sessionhub.Stop[0].command = 'my command';
+  writeFileSync(hooks, JSON.stringify(current));
+  const servers = json(mcp);
+  servers.mcpServers.sessionhub.disabled = true;
+  writeFileSync(mcp, JSON.stringify(servers));
+  for (const action of ['status', 'install', 'remove'] as const) {
+    const status = geminiSetup(config, cli, action);
+    expect(status.problem).toContain('hooks.json');
+    expect(status.problem).toContain('mcp_config.json');
+    expect(json(hooks).sessionhub.Stop[0].command).toBe('my command');
+    expect(json(mcp)).toEqual(servers);
+  }
+  expect(json(hooks).sessionhub.SessionStart).toBeUndefined();
+});
+
+it.each([
+  ['hooks.json', '{'],
+  ['hooks.json', '[]'],
+  ['hooks.json', '{"sessionhub":null}'],
+  ['mcp_config.json', ' '],
+  ['mcp_config.json', '{"mcpServers":[]}'],
+  ['mcp_config.json', '{"mcpServers":{"sessionhub":null}}'],
+])('preserves invalid or conflicting %s with %j', (name, original) => {
+  mkdirSync(config, { recursive: true });
+  const file = join(config, name);
+  writeFileSync(file, original);
+  for (const action of ['install', 'status', 'remove'] as const) {
+    expect(geminiSetup(config, cli, action).problem).toContain(name);
+    expect(read(file)).toEqual(original);
+  }
+});
+
+it('distinguishes missing Antigravity from the old Gemini CLI', async () => {
+  writeProgram(home, 'gemini', 'exit 0');
+  expect(await geminiAvailability({ PATH: home, HOME: home })).toEqual({ available: false });
+});
+
+it.each([
+  [0, 'signed-in'],
+  [1, 'signed-out'],
+  [2, 'unknown'],
+])('reports login status for exit %i', async (code, auth) => {
+  writeProgram(home, 'agy', '[ "$*" = "login --status" ] || exit 3\nexit ' + code);
+  expect(
+    await geminiAvailability({
+      ...process.env,
+      PATH: home + delimiter + process.env.PATH,
+      HOME: home,
+    }),
+  ).toEqual({ available: true, auth });
+});
+
+it('does not replace settings when the ownership record is unreadable', () => {
+  geminiSetup(config, cli, 'install');
+  const before = [hooks, mcp, skill()].map(read);
+  writeFileSync(join(config, '.sessionhub.json'), '{');
+  const next = { command: 'new', args: [] };
+  for (const action of ['install', 'remove'] as const) {
+    expect(geminiSetup(config, next, action).problem).toContain('.sessionhub.json');
+    expect([hooks, mcp, skill()].map(read)).toEqual(before);
+  }
+});
+
+it('preserves invalid UTF-8 bytes even inside an otherwise valid JSON string', () => {
+  mkdirSync(config, { recursive: true });
+  const raw = Buffer.concat([Buffer.from('{"name":"'), Buffer.from([0xff]), Buffer.from('"}')]);
+  writeFileSync(mcp, raw);
+  expect(geminiSetup(config, cli, 'install').problem).toContain('mcp_config.json');
+  expect(readFileSync(mcp)).toEqual(raw);
+});

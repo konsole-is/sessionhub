@@ -1,0 +1,203 @@
+import { join, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import type { InstallStatus } from '@sessionhub/protocol';
+import { availableAgents, shellQuote, type CliCommand } from '@sessionhub/protocol/node';
+import { z } from 'zod';
+import { run } from '../processes/command.ts';
+import { hash, read, skills, update } from './install-files.ts';
+
+const registry = z.strictObject({
+  hooks: z.record(z.string(), z.array(z.unknown())),
+  mcp: z.record(z.string(), z.unknown()).optional(),
+  skills: z.record(z.string(), z.string()),
+});
+
+function object(value: unknown): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value))
+    throw new Error('Expected a JSON object.');
+  return value as Record<string, unknown>;
+}
+
+function hooksFor(cli: CliCommand) {
+  const variables = Object.entries(cli.env ?? {}).map(([name, value]) => {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))
+      throw new Error('Invalid CLI environment variable name.');
+    return name + '=' + shellQuote(value);
+  });
+  const prefix = [
+    ...variables,
+    ...[cli.command, ...cli.args].map(shellQuote),
+    'hook',
+    'gemini',
+  ].join(' ');
+  const command = (event: string) => [{ type: 'command', command: prefix + ' ' + event }];
+  return {
+    SessionStart: command('SessionStart'),
+    PreInvocation: command('PreInvocation'),
+    PreToolUse: [{ matcher: '.*', hooks: command('PreToolUse') }],
+    PostToolUse: [{ matcher: '.*', hooks: command('PostToolUse') }],
+    Stop: command('Stop'),
+  };
+}
+
+const format = (data: unknown) => JSON.stringify(data, null, 2) + '\n';
+
+/** Repairs or removes only entries that still match the last install. Conflicts appear in problem. */
+export function geminiSetup(
+  configDir: string,
+  cli: CliCommand,
+  action: 'install' | 'status' | 'remove',
+): InstallStatus {
+  configDir = resolve(configDir);
+  const status: InstallStatus = {
+    agent: 'gemini',
+    configDir,
+    hooks: false,
+    mcp: false,
+    skills: false,
+    managed: false,
+  };
+  const manifest = join(configDir, '.sessionhub.json');
+  let original: string | undefined;
+  let owned: z.infer<typeof registry>;
+  try {
+    original = read(manifest);
+    owned = registry.parse(
+      original === undefined ? { hooks: {}, skills: {} } : JSON.parse(original),
+    );
+  } catch {
+    return { ...status, problem: manifest + ' could not be read. Correct the file and retry.' };
+  }
+  const managed = () =>
+    Boolean(owned.mcp || Object.keys(owned.hooks).length || Object.keys(owned.skills).length);
+  status.managed = managed();
+  const problems: string[] = [];
+  const changes: { file: string; before: string | undefined; after: string | undefined }[] = [];
+  function inspect(file: string, check: (raw: string | undefined) => boolean) {
+    try {
+      return check(read(file));
+    } catch (error) {
+      problems.push(
+        file +
+          ': ' +
+          (error instanceof SyntaxError
+            ? 'Invalid JSON. Correct it and retry.'
+            : (error as Error).message),
+      );
+      return false;
+    }
+  }
+
+  const hooks = join(configDir, 'hooks.json');
+  status.hooks = inspect(hooks, (raw) => {
+    const data = object(JSON.parse(raw ?? '{}'));
+    const entries = data.sessionhub === undefined ? {} : object(data.sessionhub);
+    if (data.sessionhub !== undefined && !Object.keys(owned.hooks).length)
+      throw new Error('The sessionhub hook group already exists.');
+    let current = true;
+    let changed = false;
+    for (const [event, wanted] of Object.entries(hooksFor(cli))) {
+      const entry = entries[event];
+      if (entry !== undefined && !isDeepStrictEqual(entry, owned.hooks[event])) {
+        problems.push(hooks + ': ' + event + ' conflicts or was edited.');
+        current = false;
+        continue;
+      }
+      if (action === 'install') {
+        changed ||= !isDeepStrictEqual(entry, wanted);
+        entries[event] = owned.hooks[event] = wanted;
+      } else if (action === 'remove') {
+        changed ||= entry !== undefined;
+        delete entries[event];
+        delete owned.hooks[event];
+      } else if (!isDeepStrictEqual(entry, wanted)) current = false;
+    }
+    if (changed) {
+      if (Object.keys(entries).length) data.sessionhub = entries;
+      else delete data.sessionhub;
+      changes.push({ file: hooks, before: raw, after: format(data) });
+    }
+    return current && action !== 'remove';
+  });
+
+  const mcp = join(configDir, 'mcp_config.json');
+  status.mcp = inspect(mcp, (raw) => {
+    const data = object(JSON.parse(raw || '{}'));
+    const servers = data.mcpServers === undefined ? {} : object(data.mcpServers);
+    const entry = servers.sessionhub;
+    if (entry !== undefined && !isDeepStrictEqual(entry, owned.mcp))
+      throw new Error('The sessionhub server conflicts or was edited.');
+    const wanted = { ...cli, args: [...cli.args, 'mcp', '--agent', 'gemini'], disabled: false };
+    if (action === 'status') return isDeepStrictEqual(entry, wanted);
+    if (action === 'install') {
+      if (isDeepStrictEqual(entry, wanted)) return true;
+      data.mcpServers = servers;
+      servers.sessionhub = owned.mcp = wanted;
+    } else {
+      delete owned.mcp;
+      if (entry === undefined) return false;
+      delete servers.sessionhub;
+    }
+    changes.push({ file: mcp, before: raw, after: format(data) });
+    return action === 'install';
+  });
+
+  const installed = skills.map(([name, markdown]) => {
+    const file = join(configDir, 'skills', name, 'SKILL.md');
+    return inspect(file, (raw) => {
+      if (raw !== undefined && hash(raw) !== owned.skills[name])
+        throw new Error('Skill conflicts or was edited.');
+      if (action === 'status') return raw === markdown;
+      const after = action === 'install' ? markdown : undefined;
+      if (raw !== after) changes.push({ file, before: raw, after });
+      if (action === 'install') owned.skills[name] = hash(markdown);
+      else delete owned.skills[name];
+      return action === 'install';
+    });
+  });
+  status.skills = installed.every(Boolean);
+
+  if (action !== 'status') {
+    changes.push({
+      file: manifest,
+      before: original,
+      after: managed() ? format(owned) : undefined,
+    });
+    const written: typeof changes = [];
+    for (const change of changes) {
+      try {
+        update(change.file, change.before, change.after);
+        written.push(change);
+      } catch (error) {
+        problems.push(change.file + ': ' + (error as Error).message);
+        for (const { file, before, after } of written.reverse()) {
+          try {
+            update(file, after, before);
+          } catch {
+            problems.push('Could not restore ' + file);
+          }
+        }
+        return { ...geminiSetup(configDir, cli, 'status'), problem: problems.join('\n') };
+      }
+    }
+  }
+  status.managed = managed();
+  if (problems.length) status.problem = problems.join('\n');
+  return status;
+}
+
+/** A missing executable has no login status. A failed check leaves the login status unknown. */
+export async function geminiAvailability(
+  env: NodeJS.ProcessEnv,
+): Promise<Pick<InstallStatus, 'available' | 'auth'>> {
+  if (!availableAgents(env).includes('gemini')) return { available: false };
+  try {
+    await run('agy', ['login', '--status'], { env, timeout: 3000, killSignal: 'SIGKILL' });
+    return { available: true, auth: 'signed-in' };
+  } catch (error) {
+    return {
+      available: true,
+      auth: (error as { code?: number }).code === 1 ? 'signed-out' : 'unknown',
+    };
+  }
+}
