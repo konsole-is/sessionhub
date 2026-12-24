@@ -45,7 +45,9 @@
 
 .field select {
   padding-right: 28px;
-  background: var(--panel-fill) var(--select-arrow) no-repeat right 10px center;
+  background:
+    var(--select-arrow) no-repeat right 10px center,
+    var(--panel-fill);
   appearance: none;
 }
 

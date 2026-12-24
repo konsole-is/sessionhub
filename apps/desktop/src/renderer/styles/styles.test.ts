@@ -40,6 +40,18 @@ describe('the style files', () => {
     expect(hidden).toEqual([]);
   });
 
+  it.each(files)('%s puts no image in the layer of a fill, which can be a gradient', (path) => {
+    const layers = css(path)
+      .filter((part) => /^\s*background(?:-image)?:/.test(part))
+      .flatMap((part) => part.replace(/^[^:]*:/, '').split(/,(?![^(]*\))/));
+    const mixed = layers.filter(
+      (layer) =>
+        /var\(--(?:ground|(?:surface|panel)-fill)\)/.test(layer) &&
+        !/^\s*var\([^)]*\)\s*$/.test(layer),
+    );
+    expect(mixed).toEqual([]);
+  });
+
   it.each(files)(
     '%s puts no text on a stronger tint of the danger color than the theme checks',
     (path) => {
