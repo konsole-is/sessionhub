@@ -1,7 +1,61 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { GrammarState, HighlighterGeneric, ThemedToken } from 'shiki';
+import type { GrammarState, HighlighterGeneric, ThemedToken, ThemeRegistration } from 'shiki';
 
-const THEME = 'vitesse-dark';
+const THEME = 'sessionhub';
+
+/** The custom property that gives each color of vitesse-dark, which the theme of the app sets. */
+const codeColors: Record<string, string> = {
+  '#758575': 'comment',
+  '#666666': 'punctuation',
+  '#4d9375': 'keyword',
+  '#cb7676': 'storage',
+  '#c98a7d': 'string',
+  '#c4704f': 'regexp',
+  '#e6cc77': 'escape',
+  '#4c9a91': 'number',
+  '#c99076': 'constant',
+  '#80a665': 'function',
+  '#5da994': 'type',
+  '#6872ab': 'identifier',
+  '#db889a': 'namespace',
+  '#b8a965': 'property',
+  '#bd976a': 'variable',
+  '#dbd7ca': 'plain',
+  '#d1d5da': 'bracket',
+  '#24292e': 'plain',
+  '#dedcd5': 'link',
+  '#5d99a9': 'quote',
+  '#d4976c': 'list',
+  '#85e89d': 'inserted',
+  '#fdaeb7': 'deleted',
+  '#ffab70': 'changed',
+  '#2f363d': 'comment',
+  '#b392f0': 'range',
+  '#79b8ff': 'heading',
+};
+
+/** Exported for the test, which makes sure that no color of the highlighter stays fixed. */
+export function followTheme(theme: ThemeRegistration): ThemeRegistration {
+  const follow = (color: string) => {
+    const name = codeColors[color.slice(0, 7).toLowerCase()];
+    return name ? `var(--code-${name}, ${color})` : color;
+  };
+  return {
+    ...theme,
+    name: THEME,
+    colors: {
+      ...theme.colors,
+      'editor.foreground': follow(theme.colors?.['editor.foreground'] ?? '#dbd7ca'),
+    },
+    tokenColors: theme.tokenColors?.map((rule) => ({
+      ...rule,
+      settings: {
+        ...rule.settings,
+        ...(rule.settings.foreground ? { foreground: follow(rule.settings.foreground) } : {}),
+      },
+    })),
+  };
+}
 const MAX_LINES = 8000;
 const MAX_CHARS = 500_000;
 // A longer line, such as minified code, stays plain text instead of blocking the page.
@@ -73,10 +127,14 @@ let highlighter: Promise<Highlighter> | null = null;
 
 // The JavaScript regex engine needs no WebAssembly, which the page's policy does not allow.
 function loadHighlighter(): Promise<Highlighter> {
-  highlighter ??= Promise.all([import('shiki'), import('shiki/engine/javascript')]).then(
-    ([shiki, engine]) =>
+  highlighter ??= Promise.all([
+    import('shiki'),
+    import('shiki/engine/javascript'),
+    import('shiki/themes/vitesse-dark.mjs'),
+  ]).then(
+    ([shiki, engine, { default: theme }]) =>
       shiki.createHighlighter({
-        themes: [THEME],
+        themes: [followTheme(theme)],
         langs: [],
         engine: engine.createJavaScriptRegexEngine(),
       }) as Promise<Highlighter>,

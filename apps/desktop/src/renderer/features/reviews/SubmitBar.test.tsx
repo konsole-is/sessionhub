@@ -51,6 +51,14 @@ describe('SubmitBar', () => {
     );
   });
 
+  it('opens a menu that has the look of the dialogs', async () => {
+    const { user } = show(reviewView({ overall }));
+    expect((await openMenu(user)).closest('[data-section]')).toHaveAttribute(
+      'data-section',
+      'dialogs',
+    );
+  });
+
   it('shows the overall comment before the choice, then sends it with the verdict', async () => {
     const draft = reviewComment({ id: 4, body: 'Rename it.' });
     const { request, user } = show(reviewView({ overall, comments: [draft] }));

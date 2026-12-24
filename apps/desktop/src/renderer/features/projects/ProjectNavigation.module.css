@@ -13,7 +13,7 @@
   min-width: 0;
 }
 .back {
-  color: var(--accent);
+  color: var(--accent-text);
   background: none;
   border: none;
   cursor: pointer;

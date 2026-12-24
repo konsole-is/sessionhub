@@ -312,6 +312,17 @@ The window has fixed focus zones: the sessions list, the session name, the heade
 
 Inside a zone, two hooks give every view the same keys (`src/renderer/keys/useParts.ts` and `src/renderer/keys/useArrowList.ts`). A view marks its columns with `data-part-column` and its parts with `data-part`, and `useParts` takes Shift and an arrow between them: Up and Down in a column, Left and Right to the `data-part-start` part of the column beside. A part that holds other parts counts only when it has a control of its own, such as the code of a file with threads between its lines. A move starts from the innermost part, and a move past the edge goes on to the zone map. `useArrowList` makes a list one Tab stop and moves between its items with the plain arrows, Home and End. The `resizePane` shortcut focuses the handle next to the focused terminal pane, and Enter on any handle sets its default size.
 
+### Themes
+
+A theme is data: a base look, a look for each section of the app, the colors of the session states, and the colors of code and terminals. `packages/protocol/src/themes` holds the format, the built-in themes and two functions. The daemon and the command line tool can use them too.
+
+- `readTheme` turns any JSON into a complete theme. It takes each value from a fallback theme when the value is missing or wrong. It writes colors, numbers and font names in a fixed form, so no text of a theme can end the CSS value that it goes into.
+- `resolveTheme` works out the style values of each section. It picks the text shades from the backgrounds, so that text has a contrast ratio of at least 4.5 to 1. It moves a chosen color to a readable shade where text uses it, and names each section where no text color is readable.
+
+`ThemeStyles` (`src/renderer/features/themes/`) writes the values as custom properties on the page and on each element with a `data-section` attribute. When you write styles for a component, take every color, border, corner and font from these properties. Use `--accent-text` and the like for text, `--accent` for dots, borders and fills, and `--on-accent` for text on such a fill. A test fails when a style file holds a fixed color. A part that does not draw with CSS, such as a terminal or a diagram, reads the values with `token` and draws again on `onThemeChange`.
+
+A drawing of a theme is an SVG image in the background of a section. An image runs no scripts and loads no files. The contrast rule does not count drawings.
+
 ## Speech to text
 
 Click the microphone beside a chat draft or a direct Git reply to start dictating. Click it again to stop. The text goes into the original draft at the cursor. Review it before sending. Closing the field cancels dictation. The terminal microphone and push-to-talk shortcut still type into the agent terminal without pressing Enter. Speech never leaves the computer. A run is one listening, from its start to its final text.
