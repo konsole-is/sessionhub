@@ -96,4 +96,42 @@ describe('resolveTheme', () => {
     expect(light.values.terminals['terminal-contrast']).toBe('4.5');
     expect(resolveTheme(midnight).values.terminals['terminal-contrast']).toBe('1');
   });
+
+  it('finds the darkest point of a gradient, wherever it is', () => {
+    // Black text has 4.55 on each quarter of this gradient, and 4.43 between two of them.
+    const background = { angle: 90, stops: ['#82f253', '#e60b59'] };
+    const theme = {
+      ...withBase({ background, panel: '#ffffff' }),
+      sections: {},
+    };
+    expect(resolveTheme(theme).clashes.map(({ place }) => place)).toContain('base');
+  });
+
+  it('refuses a theme whose buttons hide their text under the pointer', () => {
+    const { clashes } = resolveTheme(
+      withBase({ background: '#606060', panel: '#606060', accent: '#ffffff' }),
+    );
+    const { colors } = clashes.find(({ place }) => place === 'base')!;
+    expect(colors[1]).toBe('#797979');
+  });
+
+  it('gives every popup the shadow of the dialogs, and none at strength 0', () => {
+    const popup = (strength: number) =>
+      resolveTheme({
+        ...midnight,
+        sections: { dialogs: { shadow: { color: '#102030', strength } } },
+      }).values;
+    expect(popup(0).dialogs['popup-shadow']).toBe('rgba(16, 32, 48, 0)');
+    expect(popup(0.25).reviews['popup-shadow']).toBe('rgba(16, 32, 48, 0.5)');
+    expect(resolveTheme(midnight).values.base['popup-shadow']).toBe('rgba(0, 0, 0, 1)');
+  });
+
+  it('paints the floating panel in its own background', () => {
+    const { values } = resolveTheme({
+      ...midnight,
+      sections: { 'floating-panel': { background: '#203040' } },
+    });
+    expect(values['floating-panel']['surface-fill']).toBe('#203040');
+    expect(resolveTheme(midnight).values['floating-panel']['surface-fill']).toBe('#151518');
+  });
 });

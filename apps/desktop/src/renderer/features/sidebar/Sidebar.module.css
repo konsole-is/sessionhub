@@ -328,7 +328,7 @@ button.section {
   border-radius: var(--radius);
   background: var(--surface-raised);
   box-shadow:
-    0 8px 24px color-mix(in srgb, var(--shadow) 40%, transparent),
+    0 8px 24px color-mix(in srgb, var(--popup-shadow) 40%, transparent),
     var(--glow);
 }
 .projectMenu button {

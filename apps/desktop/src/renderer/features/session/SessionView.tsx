@@ -265,6 +265,7 @@ export function SessionView({
         {/* The terminal stays mounted, so switching tabs keeps its screen and scroll position. */}
         <div
           {...panel(tab === 'overview' ? 'overview' : 'terminal')}
+          data-section="terminals"
           ref={tab === 'overview' ? openPanel : undefined}
         >
           <TerminalView

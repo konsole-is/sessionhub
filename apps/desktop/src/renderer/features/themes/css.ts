@@ -12,8 +12,8 @@ const image = (svg: string, opacity: number) =>
   `url("data:image/svg+xml,${encodeURIComponent(svg.replace('<svg ', `<svg opacity="${opacity}" `))}")`;
 
 function layer({ place, drawing, opacity, height = 100, offset = 0 }: Scene): string[] {
-  const svg = builtInDrawings[drawing];
-  if (!svg) return [];
+  if (!Object.hasOwn(builtInDrawings, drawing)) return [];
+  const svg = builtInDrawings[drawing]!;
   const shown = image(svg, opacity);
   if (place === 'fill') return [`${shown} 0 0 repeat`];
   if (place === 'top') return [`${shown} 0 0 repeat-x`];
