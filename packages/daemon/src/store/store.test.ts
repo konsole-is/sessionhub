@@ -311,6 +311,81 @@ describe('Store', () => {
     ]);
   });
 
+  it('pages activity by time and id even when more entries arrive at the same time', () => {
+    const store = memoryStore();
+    for (const id of ['a', 'child', 'other']) store.insertSession(sessionRecord({ id }));
+    store.addActivity('a', 'first at this time', 'info', 2);
+    for (let i = 1; i <= 50; i++) store.addOwnerMessage('a', `message ${i}`, 2);
+    store.addOwnerMessage('child', 'child message', 2);
+    store.addActivity('child', 'oldest', 'info', 1);
+    store.addActivity('other', 'unrelated', 'info', 3);
+
+    const first = store.activityPage('a', ['child'], 'all');
+    expect(first.entries).toHaveLength(50);
+    expect(first.retention).toEqual(ACTIVITY_KEPT);
+    expect(first.entries[0]!.text).toBe('child message');
+    expect(first.entries.at(-1)!.text).toBe('message 2');
+    expect(first.hasOlder).toBe(true);
+
+    store.addOwnerMessage('a', 'arrived later', 2);
+    const rest = store.activityPage('a', ['child'], 'all', first.entries.at(-1));
+    expect(rest.entries.map((entry) => entry.text)).toEqual([
+      'message 1',
+      'first at this time',
+      'oldest',
+    ]);
+    expect(rest.hasOlder).toBe(false);
+  });
+
+  it('signals a late message below the first Activity page', () => {
+    const store = memoryStore();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    for (let i = 1; i <= 55; i++) store.addOwnerMessage('a', 'message ' + i, i);
+    const initial = store.activityPage('a', [], 'mine');
+    store.addOwnerMessage('a', 'late prompt', 3);
+    const updated = store.activityPage('a', [], 'mine');
+    expect(updated.entries).toEqual(initial.entries);
+    expect(updated.olderMaxId).toBeGreaterThan(initial.olderMaxId!);
+  });
+
+  it('identifies a delayed owner message independently of the newest timestamp', () => {
+    const store = memoryStore();
+    for (const id of ['a', 'child']) store.insertSession(sessionRecord({ id }));
+    store.addOwnerMessage('a', 'repeat', 1);
+    store.addOwnerMessage('a', 'newest', 3);
+    const [newest] = store.activityOf(['a']);
+    store.addOwnerMessage('a', 'repeat', 2);
+    const delayed = store.activityOf(['a'])[1]!;
+    store.addActivity('a', 'new event', 'info', 4);
+    store.addOwnerMessage('child', 'repeat', 5);
+    expect(store.activitySummary('a', null)).toMatchObject({
+      latestOwnerMessageId: newest!.id,
+      ownerMessageMaxId: delayed.id,
+    });
+    for (const filter of ['all', 'mine'] as const) {
+      expect(store.activityPage('a', ['child'], filter).ownerMessageMaxId).toBe(delayed.id);
+    }
+  });
+
+  it('filters for my messages before picking a page and stops on an exact page boundary', () => {
+    const store = memoryStore();
+    for (const id of ['a', 'child']) store.insertSession(sessionRecord({ id }));
+    expect(store.activityPage('a', [], 'mine')).toEqual({
+      entries: [],
+      hasOlder: false,
+      ownerMessageMaxId: null,
+    });
+    for (let i = 1; i <= 50; i++) store.addOwnerMessage('a', `message ${i}`, i);
+    for (let i = 1; i <= 50; i++) store.addActivity('a', 'event', 'info', 100);
+    store.addOwnerMessage('child', 'child message', 101);
+
+    const mine = store.activityPage('a', ['child'], 'mine');
+    expect(mine.entries).toHaveLength(50);
+    expect(mine.entries[0]!.text).toBe('message 50');
+    expect(mine.entries.at(-1)!.text).toBe('message 1');
+    expect(mine.hasOlder).toBe(false);
+  });
+
   it('makes messages of the prompts of the owner that an older version stored as text', () => {
     const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'db.sqlite');
     const old = new Store(openDatabase(file));

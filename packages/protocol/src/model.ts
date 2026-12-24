@@ -333,6 +333,28 @@ export interface Activity {
   kind?: ActivityKind;
 }
 
+export type ActivityFilter = 'all' | 'mine';
+
+export interface ActivityPage {
+  entries: Activity[];
+  hasOlder: boolean;
+  /** Matches the overview's insertion order on the first page, for either filter. */
+  ownerMessageMaxId?: number | null;
+  /** Maximum entries per session and kind, supplied with the first page. */
+  retention?: Record<ActivityKind, number>;
+  /** Highest insertion ID below the first page, to detect late messages. */
+  olderMaxId?: number;
+}
+
+export type ActivitySummary = {
+  /** The time of the current prompt, even when it falls outside the first page. */
+  attentionAt: number | null;
+  /** Newest by timestamp in this session. */
+  latestOwnerMessageId: number | null;
+  /** Last inserted owner message in this session, even if its timestamp is older. */
+  ownerMessageMaxId?: number | null;
+};
+
 export type ArtifactKind = 'pr' | 'issue' | 'claude' | 'file' | 'other';
 
 export interface CheckSummary {
@@ -461,6 +483,8 @@ export interface Overview {
   artifacts: Artifact[];
   /** Null without a request. An older daemon leaves this out. */
   artifactRequest?: ArtifactRequest | null;
+  /** When present, activity is empty. Read the selected filter through activity.list. */
+  activitySummary?: ActivitySummary;
   activity: Activity[];
 }
 
@@ -872,7 +896,13 @@ export interface Workspace {
    * The pull request of the session for the branch of this folder. Null when there is
    * none or pull request polling is off; missing from an older daemon.
    */
-  pullRequest?: { number: number; url: string; state: PullRequestStatus['state'] } | null;
+  pullRequest?: {
+    number: number;
+    url: string;
+    state: PullRequestStatus['state'];
+    /** Missing from an older daemon and in a review session. */
+    title?: string;
+  } | null;
 }
 
 /** A file in a folder of a session: the folder's root, as the Changes view lists it, and the path in it. */

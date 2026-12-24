@@ -1,24 +1,38 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { ThemeProposal } from '@sessionhub/protocol';
 import { builtInThemes, midnight, themeSettingsSchema } from '@sessionhub/protocol/themes';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DrawingStore } from './drawings.ts';
 import { ThemeProposals } from './theme-proposals.ts';
 
-beforeEach(() => vi.useFakeTimers());
-afterEach(() => vi.useRealTimers());
+let cwd: string;
+beforeEach(() => {
+  vi.useFakeTimers();
+  cwd = mkdtempSync(join(tmpdir(), 'sessionhub-proposals-'));
+});
+afterEach(() => {
+  vi.useRealTimers();
+  rmSync(cwd, { recursive: true, force: true });
+});
 
 function setup(settings: unknown = {}, keep = vi.fn()) {
   const sent: Array<[name: string, params: unknown]> = [];
+  const store = new DrawingStore(join(cwd, 'store'));
   const proposals = new ThemeProposals({
     settings: () => themeSettingsSchema.parse(settings),
     keep,
+    drawings: store,
     send: (name, params) => sent.push([name, params]),
   });
   return {
     proposals,
     sent,
     keep,
+    store,
     propose: (changes: Record<string, unknown>, start_from?: string, update?: string) =>
-      proposals.propose('Restyle', { changes, start_from, update }),
+      proposals.propose({ title: 'Restyle', cwd }, { changes, start_from, update }),
     shown: () => sent.findLast(([name]) => name === 'theme.proposed')![1] as ThemeProposal,
   };
 }
@@ -220,5 +234,64 @@ describe('ThemeProposals', () => {
       builtInThemes.map(({ id }) => id),
     );
     expect(Object.keys(accepts.base).sort()).toEqual(Object.keys(midnight.base).sort());
+  });
+});
+
+describe('drawings of an agent', () => {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path d="M0 0h9"/></svg>';
+  const rain = { sections: ['sidebar'], place: 'fill', file: 'rain.svg', opacity: 0.5 };
+
+  it('shows a drawing from a file at once, and stores a copy when the owner keeps it', async () => {
+    writeFileSync(join(cwd, 'rain.svg'), svg);
+    const { proposals, propose, shown, store } = setup();
+    const outcome = propose({ scenes: [rain] });
+    const { id, theme } = shown();
+    const { drawing, ...scene } = theme.scenes![0]!;
+    expect(scene).toEqual({ sections: ['sidebar'], place: 'fill', opacity: 0.5 });
+    rmSync(join(cwd, 'rain.svg'));
+    expect(proposals.drawing(drawing)).toBe(svg);
+    expect(store.get(drawing)).toBeNull();
+    proposals.answer({ proposalId: id, answer: 'shown' });
+    proposals.answer({ proposalId: id, answer: 'keep' });
+    await outcome;
+    expect(store.get(drawing)).toBe(svg);
+    expect(proposals.drawing(drawing)).toBe(svg);
+  });
+
+  it('forgets the drawing of a look that the owner does not keep', async () => {
+    writeFileSync(join(cwd, 'rain.svg'), svg);
+    const { proposals, propose, shown } = setup();
+    const outcome = propose({ scenes: [rain] });
+    const { id, theme } = shown();
+    proposals.answer({ proposalId: id, answer: 'change-back' });
+    await outcome;
+    expect(proposals.drawing(theme.scenes![0]!.drawing)).toBeNull();
+  });
+
+  it('takes the name of a drawing that a kept look has', () => {
+    const { propose, shown, store } = setup();
+    const drawing = `drawing-${'a'.repeat(40)}`;
+    store.add({ name: drawing, svg });
+    const { file: _, ...scene } = rain;
+    void propose({ scenes: [{ ...scene, drawing }] });
+    expect(shown().theme.scenes![0]!.drawing).toBe(drawing);
+  });
+
+  it('names each file that it cannot take, and shows nothing', async () => {
+    writeFileSync(join(cwd, 'bad.svg'), svg.replace('<path', '<script/><path'));
+    const { propose, sent } = setup();
+    const scenes = [rain, { ...rain, file: 'bad.svg' }, { ...rain, file: 7 }];
+    const refusal = await propose({ scenes }).catch((error: Error) => error.message);
+    expect(refusal).toContain(`scenes.0.file: there is no file ${join(cwd, 'rain.svg')}`);
+    expect(refusal).toContain(`scenes.1.file: ${join(cwd, 'bad.svg')} holds a script`);
+    expect(refusal).toContain('scenes.2.file: must be the path of an SVG file');
+    expect(sent).toEqual([]);
+  });
+
+  it('changes the colors of a theme whose drawing is gone', () => {
+    const gone = { sections: ['git'], place: 'fill', drawing: 'drawing-gone', opacity: 1 };
+    const { propose, shown } = setup({ use: 'kept', kept: { ...midnight, scenes: [gone] } });
+    void propose(purple);
+    expect(shown().theme).toMatchObject({ base: { accent: '#b26bff' }, scenes: [gone] });
   });
 });

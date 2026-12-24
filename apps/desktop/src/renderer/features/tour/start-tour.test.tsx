@@ -57,7 +57,10 @@ function liveBridge() {
         return isGroup ? record(value, `${name}.`) : value;
       },
     });
-  return { bridge: record(createFakeBridge().bridge, '') as Bridge, calls, listeners };
+  const { bridge } = createFakeBridge({
+    handlers: { 'theme.drawing': ({ name }) => ({ svg: `<svg xmlns="${name}"/>` }) },
+  });
+  return { bridge: record(bridge, '') as Bridge, calls, listeners };
 }
 
 const theme = (id: string) => builtInThemes.find((known) => known.id === id)!;
@@ -112,6 +115,10 @@ it('runs the tour apart from the live app, and leaves for a place in it', async 
   expect(accent()).toBe(theme('daylight').base.accent);
   act(() => live.listeners.onThemeTrial!(null, false));
   expect(accent()).toBe(theme('neon').base.accent);
+  // The live app holds the drawings of an agent.
+  const drawn = { sections: ['git' as const], place: 'fill' as const, drawing: 'rain', opacity: 1 };
+  act(() => live.listeners.onThemeTrial!({ ...theme('neon'), scenes: [drawn] }, false));
+  await waitFor(() => expect(document.body.textContent).toContain('%22rain%22'));
   // The app of the tour stored the demo session that it shows, and the live storage kept its own.
   await waitFor(() =>
     expect(window.localStorage.getItem('sessionhub.lastSession')).toMatch(/^demo-/),
@@ -125,6 +132,7 @@ it('runs the tour apart from the live app, and leaves for a place in it', async 
       'onShowSession',
       'onLeaveTour',
       'onThemeTrial',
+      'request',
     ]),
   );
 

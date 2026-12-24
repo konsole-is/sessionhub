@@ -57,12 +57,17 @@ const titles = (workspace: Awaited<ReturnType<ReturnType<typeof setup>['view']>>
   ]);
 
 describe('the pull request of a folder', () => {
-  it('names the pull request of the branch, with its number and state', async () => {
+  it('names the pull request of the branch, with its number, state and title', async () => {
     const { git, commit, store, pr, status, view } = setup();
     git('switch', '-q', '-c', 'feat/b');
     commit('b.txt', 'b\n');
     store.setPullRequest(pr, '#2 · B', status({ state: 'merged' }));
-    expect((await view()).pullRequest).toEqual({ number: 2, url: PR_URL, state: 'merged' });
+    expect((await view()).pullRequest).toEqual({
+      number: 2,
+      url: PR_URL,
+      state: 'merged',
+      title: 'B',
+    });
   });
 
   it('names none for a branch without a pull request', async () => {

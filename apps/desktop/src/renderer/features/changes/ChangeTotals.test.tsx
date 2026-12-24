@@ -195,6 +195,23 @@ describe('the totals of the Changes tab', () => {
     expect(await entry(/#120/)).toHaveAccessibleDescription(/1 file is too large to count/);
   });
 
+  it('has the entries in the order of the file list', async () => {
+    show([web, { ...api, pullRequest: { ...pullRequest(130), state: 'merged' } }, api]);
+    const names = within(await strip())
+      .getAllByRole('button')
+      .map((button) => /#\d+|widgets-web/.exec(button.textContent!)![0]);
+    expect(names).toEqual(['#120', 'widgets-web', '#130']);
+  });
+
+  it('opens a folded pull request in the file list at the file of the entry', async () => {
+    const files = [changeFile({ path: 'List.tsx', reviewed: true })];
+    show([{ ...web, pullRequest: pullRequest(121), changes: [change(files)] }]);
+    const button = await entry(/#121/);
+    expect(screen.queryByTitle('List.tsx')).not.toBeInTheDocument();
+    await userEvent.click(button);
+    expect(scrollIntoView.mock.contexts).toContain(await screen.findByTitle('List.tsx'));
+  });
+
   it('leaves out a folder with no changes', async () => {
     const empty = { root: '/work/empty', name: 'empty', diff: [], changes: [] };
     show([api, empty]);

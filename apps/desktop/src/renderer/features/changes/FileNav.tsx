@@ -7,6 +7,7 @@ import { basename, plural } from '../../components/format.ts';
 import { useArrowList } from '../../keys/useArrowList.ts';
 import { useOwnMoves } from '../../keys/FocusZones.tsx';
 import { DiffStat } from './DiffStat.tsx';
+import { hasPullRequests, inReviewOrder } from './review-order.ts';
 import { rangeLabel } from './ThreadBlock.tsx';
 import { fileKey, waitingForSession } from './threads.ts';
 import styles from './Changes.module.css';
@@ -43,6 +44,8 @@ interface FileNavProps {
   threadBadge?: ThreadBadge;
   /** More marks on the row of a file, after its thread count. */
   fileBadge?: (file: FileRef) => ReactNode;
+  /** Puts the groups under a heading for each pull request, once a folder has one. */
+  byPullRequest?: boolean;
   /** True when the list is a column of its own among the parts of the view. */
   column?: boolean;
   /** A new number opens the groups that hold the selected file and scrolls to its row. */
@@ -146,6 +149,20 @@ function FileRow({
   );
 }
 
+function PullRequestLink({ pr }: { pr: NonNullable<Workspace['pullRequest']> }) {
+  return (
+    <a
+      href={pr.url}
+      onClick={(event) => {
+        event.preventDefault();
+        void bridge().openUrl(pr.url);
+      }}
+    >
+      #{pr.number}
+    </a>
+  );
+}
+
 /**
  * The small line under a group name: the folder when the view has several, its branch, and
  * its pull request or the branch that it is compared against.
@@ -158,16 +175,7 @@ function BranchLine({ workspace, showName }: { workspace: Workspace; showName: b
   if (pr)
     parts.push(
       <>
-        <a
-          href={pr.url}
-          onClick={(event) => {
-            event.preventDefault();
-            void bridge().openUrl(pr.url);
-          }}
-        >
-          #{pr.number}
-        </a>{' '}
-        {prStateLabel[pr.state]}
+        <PullRequestLink pr={pr} /> {prStateLabel[pr.state]}
       </>,
     );
   else if (workspace.baseRef)
@@ -195,17 +203,18 @@ function BranchLine({ workspace, showName }: { workspace: Workspace; showName: b
 /**
  * Whether a group is open. A group starts open unless it waits for nothing: the files that
  * main already has, or a group whose files are all reviewed. It folds when its last file is
- * marked reviewed, and opens when the selection moves into it or a new `reveal` asks for it.
- * After a `reveal`, a group that mounts around the selection starts open.
+ * marked reviewed, and opens when the selection moves to another file in it. `held` is the
+ * path of the file on screen when the group holds it. Each new number in `reveal` opens the
+ * group again if it holds that file, and so does a mount with a number above 0.
  */
-function useGroupOpen(startsOpen: boolean, done: boolean, holdsSelection: boolean, reveal: number) {
-  const [open, setOpen] = useState<boolean | null>(holdsSelection && reveal > 0 ? true : null);
-  const [seen, setSeen] = useState({ done, holdsSelection, reveal });
-  if (seen.done !== done || seen.holdsSelection !== holdsSelection || seen.reveal !== reveal) {
-    setSeen({ done, holdsSelection, reveal });
-    if (holdsSelection && seen.reveal !== reveal) setOpen(true);
+function useGroupOpen(startsOpen: boolean, done: boolean, held: string | null, reveal: number) {
+  const [open, setOpen] = useState<boolean | null>(reveal > 0 && held !== null ? true : null);
+  const [seen, setSeen] = useState({ done, held, reveal });
+  if (seen.done !== done || seen.held !== held || seen.reveal !== reveal) {
+    setSeen({ done, held, reveal });
+    if (held !== null && reveal !== seen.reveal) setOpen(true);
     else if (done && !seen.done) setOpen(null);
-    else if (holdsSelection && !seen.holdsSelection) setOpen(true);
+    else if (held !== null && held !== seen.held) setOpen(true);
   }
   return [open ?? (startsOpen && !done), setOpen] as const;
 }
@@ -217,6 +226,7 @@ function GroupHead({
   onToggle,
   onTitle,
   onEnter,
+  icon,
   badge,
   count,
   children,
@@ -229,6 +239,8 @@ function GroupHead({
   onTitle: () => void;
   /** Opens the group at the file to read next, and moves the focus there. */
   onEnter: () => void;
+  /** Stands before the name. */
+  icon?: ReactNode;
   badge?: ReactNode;
   count: string;
   children?: ReactNode;
@@ -244,6 +256,7 @@ function GroupHead({
       >
         <Icon name="chevron" size={12} />
       </button>
+      {icon}
       <div className={styles.navGroupText}>
         <button
           type="button"
@@ -272,6 +285,8 @@ function GroupHead({
 
 interface GroupProps {
   workspace: Workspace;
+  /** The groups sit under a heading that names the branch and the pull request. */
+  underHeading?: boolean;
   showName: boolean;
   diffs: Map<string, DiffFile>;
   openThreads: Map<string, number>;
@@ -281,6 +296,7 @@ interface GroupProps {
   /** Opens a file and moves the focus to its row. */
   onEnter: (file: FileRef) => void;
   fileBadge?: (file: FileRef) => ReactNode;
+  /** A new number asks the groups to show the file on screen. */
   reveal: number;
 }
 
@@ -341,24 +357,27 @@ function rowsOf(
     .map((file) => row(file, false, under.get(file.path)));
 }
 
-/** Whether the file on screen is one of these files of the folder. */
-const holds = (selected: FileRef | null, workspace: Workspace, files: ChangeFile[]) =>
-  selected?.root === workspace.root && files.some((file) => file.path === selected.path);
+/** The path of the file on screen when it is one of these files of the folder, or null. */
+function heldPath(selected: FileRef | null, workspace: Workspace, files: ChangeFile[]) {
+  if (selected?.root !== workspace.root) return null;
+  return files.some((file) => file.path === selected.path) ? selected.path : null;
+}
 
 function ChangeGroup(props: GroupProps & { change: Change }) {
   const { workspace, change, showName, selected, onSelect } = props;
   const landed = change.kind === 'landed';
   const reviewedCount = change.files.filter((file) => file.reviewed).length;
   const done = !landed && reviewedCount === change.files.length;
-  const current = holds(selected, workspace, change.files);
-  const [open, setOpen] = useGroupOpen(!landed, done, current, props.reveal);
+  const held = heldPath(selected, workspace, change.files);
+  const [open, setOpen] = useGroupOpen(!landed, done, held, props.reveal);
   const main = change.files.filter((file) => !folded(file));
   const rest = change.files.filter(folded);
-  const foldedSelection = holds(selected, workspace, rest);
+  const heldInRest = heldPath(selected, workspace, rest);
+  const foldedSelection = heldInRest !== null;
   const [showFolded, setShowFolded] = useGroupOpen(
     foldedSelection,
     false,
-    foldedSelection,
+    heldInRest,
     props.reveal,
   );
   // A click on the name of a folded group opens it at the file to read next.
@@ -378,7 +397,7 @@ function ChangeGroup(props: GroupProps & { change: Change }) {
       <GroupHead
         title={change.title}
         open={open}
-        current={current}
+        current={held !== null}
         onToggle={() => setOpen(!open)}
         onTitle={onTitle}
         onEnter={onEnter}
@@ -394,7 +413,7 @@ function ChangeGroup(props: GroupProps & { change: Change }) {
         {landed ? (
           <p className={styles.navNote}>{change.summary}</p>
         ) : (
-          <BranchLine workspace={workspace} showName={showName} />
+          !props.underHeading && <BranchLine workspace={workspace} showName={showName} />
         )}
       </GroupHead>
       {open && <ul>{rowsOf(props, main)}</ul>}
@@ -420,8 +439,8 @@ function ChangeGroup(props: GroupProps & { change: Change }) {
 function MergedGroup(props: GroupProps) {
   const { workspace, showName, selected, onSelect } = props;
   const files = workspace.changes.flatMap((change) => change.files);
-  const current = holds(selected, workspace, files);
-  const [open, setOpen] = useGroupOpen(false, false, current, props.reveal);
+  const held = heldPath(selected, workspace, files);
+  const [open, setOpen] = useGroupOpen(false, false, held, props.reveal);
   const onTitle = () => {
     if (open) return setOpen(false);
     setOpen(true);
@@ -436,7 +455,7 @@ function MergedGroup(props: GroupProps) {
       <GroupHead
         title="Merged, nothing to review"
         open={open}
-        current={current}
+        current={held !== null}
         onToggle={() => setOpen(!open)}
         onTitle={onTitle}
         onEnter={onEnter}
@@ -446,6 +465,102 @@ function MergedGroup(props: GroupProps) {
       </GroupHead>
       {open && <ul>{rowsOf(props, files)}</ul>}
     </li>
+  );
+}
+
+/** One folder under a heading that stays in view: its pull request, or its branch without one. */
+function PullRequestSection(props: GroupProps) {
+  const { workspace, showName, selected, onSelect } = props;
+  const pr = workspace.pullRequest;
+  const files = workspace.changes.flatMap((change) => change.files);
+  const toReview = workspace.changes
+    .filter((change) => change.kind !== 'landed')
+    .flatMap((change) => change.files);
+  const reviewedCount = toReview.filter((file) => file.reviewed).length;
+  const done = toReview.length > 0 && reviewedCount === toReview.length;
+  const held = heldPath(selected, workspace, files);
+  const [open, setOpen] = useGroupOpen(toReview.length > 0, done, held, props.reveal);
+  const [reveal, setReveal] = useState(open ? 0 : 1);
+  if (!open && reveal === 0) setReveal(1);
+  const next = nextInFolder(workspace);
+  const onTitle = () => {
+    if (open) return setOpen(false);
+    setOpen(true);
+    if (next) onSelect({ root: workspace.root, path: next.path });
+  };
+  const onEnter = () => {
+    setOpen(true);
+    setReveal((count) => count + 1);
+    if (next) props.onEnter({ root: workspace.root, path: next.path });
+  };
+  const base = workspace.baseRef?.replace(/^origin\//, '');
+  const { branch } = workspace;
+  const against = base && (branch ? `${branch} → ${base}` : `against ${base}`);
+  const branches = branch === base ? branch : (against ?? branch);
+  const name = workspace.isGit ? 'No pull request yet' : workspace.name;
+  const line = [
+    pr && prStateLabel[pr.state],
+    // Several folders can be without a pull request, so their headings need the name.
+    !pr && showName && workspace.isGit && workspace.name,
+    branches,
+  ].filter(Boolean);
+  let content: ReactNode;
+  if (files.length === 0)
+    content = (
+      <p className={styles.muted}>
+        {workspace.isGit ? 'No changes against the base branch.' : 'Not a git repository.'}
+      </p>
+    );
+  else if (isMergedOnMain(workspace)) content = <ul>{rowsOf(props, files)}</ul>;
+  else
+    content = (
+      <ul>
+        {workspace.changes.map((change) => (
+          <ChangeGroup
+            key={change.id}
+            change={change}
+            {...props}
+            underHeading
+            reveal={props.reveal + reveal}
+          />
+        ))}
+      </ul>
+    );
+  return (
+    <section className={styles.navSection} data-group data-pr-state={pr?.state}>
+      <GroupHead
+        title={pr ? (pr.title ?? 'Pull request') : name}
+        open={open}
+        current={held !== null}
+        onToggle={() => setOpen(!open)}
+        onTitle={onTitle}
+        onEnter={onEnter}
+        icon={
+          <span className={styles.navSectionIcon}>
+            <Icon name={pr ? 'pullRequest' : 'branch'} size={14} />
+          </span>
+        }
+        badge={pr && <PullRequestLink pr={pr} />}
+        count={
+          files.length === 0
+            ? workspace.isGit
+              ? 'no changes'
+              : 'no git'
+            : toReview.length === 0
+              ? fileCount(files.length)
+              : done
+                ? 'reviewed'
+                : `${reviewedCount} of ${toReview.length}`
+        }
+      >
+        {line.length > 0 && (
+          <p className={styles.navSectionLine} title={workspace.root}>
+            {line.join(' · ')}
+          </p>
+        )}
+      </GroupHead>
+      {open && <div className={styles.navSectionBody}>{content}</div>}
+    </section>
   );
 }
 
@@ -514,6 +629,7 @@ export function FileNav({
   onOpenThread,
   threadBadge = openComments,
   fileBadge,
+  byPullRequest = false,
   column = false,
   reveal = 0,
 }: FileNavProps) {
@@ -546,6 +662,7 @@ export function FileNav({
     [workspaces],
   );
   const showName = workspaces.length > 1;
+  const headings = byPullRequest && hasPullRequests(workspaces);
   const nav = useRef<HTMLElement>(null);
   // The row to focus once it renders, after the keyboard opened a group at it.
   const focusRow = useRef<string | null>(null);
@@ -616,8 +733,8 @@ export function FileNav({
       {onOpenThread && open.length > 0 && (
         <OpenComments threads={open} showRoot={showName} onOpen={onOpenThread} />
       )}
-      <div className={styles.navFiles} data-list-scroller>
-        {workspaces.map((workspace) => {
+      <div className={styles.navFiles} data-headings={headings || undefined} data-list-scroller>
+        {(headings ? inReviewOrder(workspaces) : workspaces).map((workspace) => {
           const group: GroupProps = {
             workspace,
             showName,
@@ -630,6 +747,7 @@ export function FileNav({
             reveal,
             ...(fileBadge ? { fileBadge } : {}),
           };
+          if (headings) return <PullRequestSection key={workspace.root} {...group} />;
           return (
             <section key={workspace.root}>
               {workspace.changes.length === 0 ? (

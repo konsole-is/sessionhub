@@ -1,7 +1,10 @@
 import type {
   Briefing,
   Activity,
+  ActivityFilter,
   ActivityKind,
+  ActivityPage,
+  ActivitySummary,
   ActivityTone,
   Artifact,
   ArtifactKind,
@@ -417,6 +420,7 @@ function toColumnValue(value: unknown): string | number | null {
 
 /** The number of activity entries of each kind that a session keeps. */
 export const ACTIVITY_KEPT: Record<ActivityKind, number> = { event: 200, message: 500 };
+const ACTIVITY_PAGE_SIZE = 50;
 
 function toActivity(row: Row): Activity {
   return {
@@ -731,9 +735,67 @@ export class Store {
     ).map(toActivity);
   }
 
+  private ownerMessageMaxId(sessionId: string): number | null {
+    const row = this.db
+      .prepare("SELECT MAX(id) AS id FROM activity WHERE session_id = ? AND kind = 'message'")
+      .get(sessionId) as { id: number | null };
+    return row.id;
+  }
+
+  activitySummary(sessionId: string, attention: string | null): ActivitySummary {
+    const summary = this.db
+      .prepare(
+        `SELECT
+           (SELECT id FROM activity WHERE session_id = ? AND kind = 'message'
+            ORDER BY at DESC, id DESC LIMIT 1) AS latestOwnerMessageId,
+           (SELECT at FROM activity WHERE ? IS NOT NULL AND session_id = ?
+            AND tone = 'attention' AND text = ?
+            ORDER BY at DESC, id DESC LIMIT 1) AS attentionAt`,
+      )
+      .get(sessionId, attention, sessionId, attention) as ActivitySummary;
+    return { ...summary, ownerMessageMaxId: this.ownerMessageMaxId(sessionId) };
+  }
+
   /**
-   * What the activity of a session shows, newest first: every message that the owner sent to
-   * it, and the newest limit other entries of the session and of the sessions below it.
+   * All includes the sessions below this one. Mine only includes messages to this session.
+   * Each page starts strictly before the given entry, newest first.
+   */
+  activityPage(
+    sessionId: string,
+    below: string[],
+    filter: ActivityFilter,
+    before?: Pick<Activity, 'at' | 'id'>,
+  ): ActivityPage {
+    const sessions = filter === 'mine' ? [sessionId] : [sessionId, ...below];
+    const marks = sessions.map(() => '?').join(', ');
+    const scope = `session_id IN (${marks}) ${filter === 'mine' ? "AND kind = 'message'" : ''}`;
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM activity WHERE ${scope}
+         ${before ? 'AND (at, id) < (?, ?)' : ''}
+         ORDER BY at DESC, id DESC LIMIT ?`,
+      )
+      .all(...sessions, ...(before ? [before.at, before.id] : []), ACTIVITY_PAGE_SIZE + 1);
+    const page: ActivityPage = {
+      entries: rows.slice(0, ACTIVITY_PAGE_SIZE).map(toActivity),
+      hasOlder: rows.length > ACTIVITY_PAGE_SIZE,
+    };
+    if (before) return page;
+    page.ownerMessageMaxId = this.ownerMessageMaxId(sessionId);
+    if (page.hasOlder) {
+      page.retention = ACTIVITY_KEPT;
+      const last = page.entries.at(-1)!;
+      const row = this.db
+        .prepare(`SELECT MAX(id) AS id FROM activity WHERE ${scope} AND (at, id) < (?, ?)`)
+        .get(...sessions, last.at, last.id) as { id: number };
+      page.olderMaxId = row.id;
+    }
+    return page;
+  }
+
+  /**
+   * Older clients and agent hooks need every retained owner message. The limit applies
+   * only to other entries from this session and its children.
    */
   activityShown(sessionId: string, below: string[], limit = 50): Activity[] {
     const marks = [sessionId, ...below].map(() => '?').join(', ');
@@ -840,12 +902,13 @@ export class Store {
     id: number;
     sessionId: string;
     url: string;
+    title: string;
     pr: PullRequestStatus | null;
   }> {
     return (
       this.db
         .prepare(
-          `SELECT a.id, a.session_id, a.url, a.pr FROM artifacts a JOIN sessions s ON s.id = a.session_id
+          `SELECT a.id, a.session_id, a.url, a.title, a.pr FROM artifacts a JOIN sessions s ON s.id = a.session_id
            WHERE a.kind = 'pr' AND a.url IS NOT NULL AND s.state != 'archived'`,
         )
         .all() as Row[]
@@ -853,6 +916,7 @@ export class Store {
       id: row.id as number,
       sessionId: row.session_id as string,
       url: row.url as string,
+      title: row.title as string,
       pr: pullRequestStatus(row.pr),
     }));
   }

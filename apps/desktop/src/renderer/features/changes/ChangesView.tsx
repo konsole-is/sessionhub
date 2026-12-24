@@ -18,6 +18,7 @@ import { ChangeTotals } from './ChangeTotals.tsx';
 import { FileNav, nextInFolder, type FileRef } from './FileNav.tsx';
 import { FileFallback, FileView, TestFileView, type ViewMode } from './FileView.tsx';
 import { findFocusedThread, type ThreadFocus } from './focus.ts';
+import { inReviewOrder } from './review-order.ts';
 import { ReplyDrafts, ThreadBlock } from './ThreadBlock.tsx';
 import { fileKey, noThreads, ViewerContext } from './threads.ts';
 import styles from './Changes.module.css';
@@ -79,7 +80,7 @@ function fileAt(view: View, path: string): FileRef | null {
 }
 
 function firstFile(view: View): FileRef | null {
-  for (const workspace of view.workspaces) {
+  for (const workspace of inReviewOrder(view.workspaces)) {
     const file = workspace.changes[0]?.files[0];
     if (file) return { root: workspace.root, path: file.path };
   }
@@ -423,7 +424,7 @@ export function ChangesView({
     <ViewerContext value={sessionId}>
       <div ref={layout} className={styles.view} data-tour="session-changes">
         <ChangeTotals
-          workspaces={view.workspaces}
+          workspaces={inReviewOrder(view.workspaces)}
           current={ref?.root ?? null}
           onOpen={openFolder}
         />
@@ -444,6 +445,7 @@ export function ChangesView({
               remember?.();
               openThread(view, thread);
             }}
+            byPullRequest
             column
             reveal={reveal}
           />

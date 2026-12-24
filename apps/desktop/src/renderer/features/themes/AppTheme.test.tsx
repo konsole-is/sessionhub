@@ -1,7 +1,7 @@
 import { act, waitFor } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { defaultConfig, type Config } from '@sessionhub/protocol';
-import { builtInThemes, themeSettingsSchema } from '@sessionhub/protocol/themes';
+import { builtInThemes, midnight, themeSettingsSchema } from '@sessionhub/protocol/themes';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { AppTheme } from './AppTheme.tsx';
@@ -78,5 +78,59 @@ describe('a look to try', () => {
       ),
     );
     expect(document.head.innerHTML + document.body.innerHTML).not.toContain('background:url(');
+  });
+});
+
+describe('a drawing that an agent made', () => {
+  const rain = '<svg xmlns="http://www.w3.org/2000/svg"><title>rain</title></svg>';
+  const drawn = (drawing: string) => ({
+    ...midnight,
+    scenes: [{ sections: ['git' as const], place: 'fill' as const, drawing, opacity: 0.5 }],
+  });
+  const css = () => decodeURIComponent(document.querySelector('style')!.textContent);
+
+  it('shows in a look to try, with the opacity of the theme', async () => {
+    const drawing = vi.fn((_: { name: string }) => ({ svg: rain }));
+    const { tryTheme } = installBridge({
+      'config.get': () => withTheme({}),
+      'theme.drawing': drawing,
+    });
+    renderWithQueries(<AppTheme />);
+    act(() => tryTheme(drawn('drawing-rain'), false));
+    await waitFor(() => expect(css()).toContain('<svg style="opacity:0.5!important" xmlns='));
+    expect(css()).toContain('<title>rain</title>');
+    expect(drawing).toHaveBeenCalledExactlyOnceWith({ name: 'drawing-rain' });
+  });
+
+  it.each([
+    [true, 'shows again', true],
+    [false, 'is gone again', false],
+  ])('comes back in a look that has it, and after Keep = %s it %s', async (kept, _, shows) => {
+    let svg: string | null = null;
+    const drawing = vi.fn(() => ({ svg }));
+    const { tryTheme } = installBridge({
+      'config.get': () => withTheme({ use: 'kept', kept: { ...drawn('drawing-rain') } }),
+      'theme.drawing': drawing,
+    });
+    renderWithQueries(<AppTheme />);
+    await waitFor(() => expect(drawing).toHaveBeenCalled());
+    svg = rain;
+    act(() => tryTheme(drawn('drawing-rain'), false));
+    await waitFor(() => expect(css()).toContain('<title>rain</title>'));
+    if (!kept) svg = null;
+    await act(async () => tryTheme(null, kept));
+    await waitFor(() => expect(css().includes('<title>rain</title>')).toBe(shows));
+  });
+
+  it('leaves the rest of the theme in place when the drawing is gone', async () => {
+    const drawing = vi.fn(() => ({ svg: null }));
+    installBridge({
+      'config.get': () => withTheme({ use: 'kept', kept: { ...drawn('drawing-gone') } }),
+      'theme.drawing': drawing,
+    });
+    renderWithQueries(<AppTheme />);
+    await waitFor(() => expect(drawing).toHaveBeenCalled());
+    expect(accent()).toBe(midnightAccent);
+    expect(css()).not.toContain('<title>rain</title>');
   });
 });

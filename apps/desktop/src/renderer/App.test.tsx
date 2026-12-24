@@ -4746,6 +4746,7 @@ describe('App: starting a session', () => {
     expect(request).toHaveBeenCalledWith('terminals.attach', {
       terminalId: 'new-agent',
       paged: true,
+      latest: true,
     });
   };
 

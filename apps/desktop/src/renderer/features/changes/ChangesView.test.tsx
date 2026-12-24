@@ -65,6 +65,31 @@ describe('ChangesView', () => {
     scrollIntoView.mockReset();
   });
 
+  it('opens at the first file of the first pull request in the list', async () => {
+    const folder = (name: string, number: number | null) =>
+      workspace({
+        root: `/work/${name}`,
+        name,
+        diff: [diffFile({ path: `${name}.go` })],
+        changes: [change([changeFile({ path: `${name}.go` })])],
+        pullRequest: number
+          ? { number, url: `https://example.com/${number}`, state: 'open', title: name }
+          : null,
+      });
+    installBridge({
+      'changes.get': () =>
+        changesView({
+          workspaces: [folder('design', null), folder('second', 9), folder('first', 5)],
+        }),
+      'files.read': () => ({ content: fileContent }),
+    });
+    renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+    expect(await screen.findByRole('button', { name: /^first\.go/ })).toHaveAttribute(
+      'aria-current',
+      'true',
+    );
+  });
+
   describe('the width of the file list', () => {
     afterEach(() => localStorage.clear());
     const show = async () => {
