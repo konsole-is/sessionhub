@@ -22,7 +22,7 @@ const steps = [
     label: 'Agents',
     title: 'Connect your agents',
     intro:
-      'sessionhub starts Claude Code and Codex for you. Connect an agent, and sessionhub can show what it does and when it needs you.',
+      'sessionhub runs the coding agents that you already use. Connect an agent, and sessionhub can show what it does and when it needs you.',
     Content: AgentsStep,
   },
   {

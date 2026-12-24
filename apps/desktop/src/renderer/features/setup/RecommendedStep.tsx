@@ -9,10 +9,9 @@ import { Icon } from '../../components/Icon.tsx';
 import { CheckSetting } from '../settings/fields.tsx';
 import type { SectionProps } from '../settings/SettingsView.tsx';
 import settings from '../settings/Settings.module.css';
+import { Command } from './Command.tsx';
 import { LookAgain } from './LookAgain.tsx';
 import styles from './SetupPage.module.css';
-
-const SIGN_IN = 'gh auth login';
 
 function Section({
   id,
@@ -105,16 +104,9 @@ function Github() {
                     ? ''
                     : 'Asking GitHub…'}
         </span>
-        {state === 'signed_out' && (
-          <span className={styles.command}>
-            <code>{SIGN_IN}</code>
-            <Button size="sm" onClick={() => void bridge().clipboard.writeText(SIGN_IN)}>
-              Copy
-            </Button>
-          </span>
-        )}
+        {state === 'signed_out' && <Command>gh auth login</Command>}
         <ErrorText error={state === 'unreachable' ? data!.detail : (error?.message ?? null)} />
-        {state === 'missing' && <LookAgain queryKey={keys.setupGithub} missing="gh" />}
+        {state === 'missing' && <LookAgain queryKey={keys.setupGithub} missing={['gh']} />}
       </div>
       {state === 'missing' && (
         <Button

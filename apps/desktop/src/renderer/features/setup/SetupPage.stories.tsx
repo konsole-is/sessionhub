@@ -15,6 +15,7 @@ import {
   integrationAnswers,
 } from '../../stories/integrations.ts';
 import type { StoryBridgeOptions } from '../../stories/storyBridge.ts';
+import type { AgentStatus } from './agents.ts';
 import { SetupDone } from './SetupDone.tsx';
 import { SetupPage } from './SetupPage.tsx';
 
@@ -25,6 +26,16 @@ const claudeAbsent: InstallStatus = {
   mcp: false,
   skills: false,
 };
+/** Gemini as a daemon that supports the Antigravity CLI reports it. */
+const gemini = (state: Partial<AgentStatus> = {}) =>
+  ({
+    ...claudeConnected,
+    agent: 'gemini',
+    configDir: '/home/owner/.gemini/config',
+    auth: 'signed-in',
+    ...state,
+  }) satisfies AgentStatus as InstallStatus;
+const geminiAbsent = gemini({ managed: false, hooks: false, mcp: false, skills: false });
 const notFound = (status: InstallStatus): InstallStatus => ({ ...status, available: false });
 
 /** The number of repositories in each folder of the made-up computer. */
@@ -46,7 +57,7 @@ interface Computer {
 
 /** The answers of a daemon on such a computer. A change of the folders changes their list. */
 function computer({
-  agents = [claudeAbsent, codexAbsent],
+  agents = [claudeAbsent, codexAbsent, geminiAbsent],
   config = {},
   folders = disk,
   github = { state: 'ready', detail: 'octocat' },
@@ -99,23 +110,40 @@ const agentsStory = (options: Computer): Story => ({
   parameters: { bridge: computer(options) },
 });
 
-export const AgentsBothFound: Story = agentsStory({});
+export const AgentsFound: Story = agentsStory({});
 
-export const AgentsConnected: Story = agentsStory({ agents: [claudeConnected, codexConnected] });
+export const AgentsConnected: Story = agentsStory({
+  agents: [claudeConnected, codexConnected, gemini()],
+});
 
-export const AgentsNeedRepair: Story = agentsStory({ agents: [claudeIncomplete, codexConnected] });
+export const AgentsNeedRepair: Story = agentsStory({
+  agents: [claudeIncomplete, codexConnected, gemini()],
+});
 
 /** Codex becomes the default agent by itself. */
 export const AgentsOnlyCodex: Story = agentsStory({
-  agents: [notFound(claudeAbsent), codexAbsent],
+  agents: [notFound(claudeAbsent), codexAbsent, notFound(geminiAbsent)],
 });
 
 export const AgentsCodexIsDefault: Story = agentsStory({
-  agents: [claudeConnected, codexConnected],
+  agents: [claudeConnected, codexConnected, gemini()],
   config: { defaultAgent: 'codex' },
 });
 
-const afterInstall = integrationAnswers([claudeAbsent, codexAbsent]);
+/** Gemini is connected, but the user is not signed in to Google. */
+export const AgentsGeminiSignedOut: Story = agentsStory({
+  agents: [claudeConnected, codexConnected, gemini({ auth: 'signed-out' })],
+});
+
+/** The user must pick a default agent, because Claude Code is missing and two others are found. */
+export const AgentsDefaultMissing: Story = agentsStory({
+  agents: [notFound(claudeAbsent), codexConnected, gemini()],
+});
+
+/** A daemon without support for the Antigravity CLI does not list Gemini. */
+export const AgentsWithoutGemini: Story = agentsStory({ agents: [claudeAbsent, codexAbsent] });
+
+const afterInstall = integrationAnswers([claudeAbsent, codexAbsent, geminiAbsent]);
 /** The bridge of the story in which Look again found Claude Code. */
 let installedIn: unknown;
 
@@ -130,7 +158,7 @@ export const AgentsNoneFound: Story = agentsStory({
       ...afterInstall,
       'install.status': async (params) =>
         (await afterInstall['install.status']!(params)).map((status) =>
-          status.agent !== 'codex' && installedIn === window.sessionhub ? status : notFound(status),
+          !status.agent && installedIn === window.sessionhub ? status : notFound(status),
         ),
     },
   },
@@ -138,11 +166,11 @@ export const AgentsNoneFound: Story = agentsStory({
 
 /** Look again cannot restart the daemon, because a session is open. */
 export const AgentsLookAgainRefused: Story = agentsStory({
-  agents: [notFound(claudeAbsent), notFound(codexAbsent)],
+  agents: [notFound(claudeAbsent), notFound(codexAbsent), notFound(geminiAbsent)],
 });
 
 export const AgentsNoneFoundOnWindows: Story = agentsStory({
-  agents: [notFound(claudeAbsent), notFound(codexAbsent)],
+  agents: [notFound(claudeAbsent), notFound(codexAbsent), notFound(geminiAbsent)],
   bridge: { platform: 'win32' },
 });
 

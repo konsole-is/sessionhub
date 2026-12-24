@@ -6,7 +6,7 @@ import { useLookAgain } from './useLookAgain.ts';
 import styles from './SetupPage.module.css';
 
 /** A button that finds a program that the user just installed. `queryKey` is the data that shows it. */
-export function LookAgain({ queryKey, missing }: { queryKey: QueryKey; missing: string }) {
+export function LookAgain({ queryKey, missing }: { queryKey: QueryKey; missing: string[] }) {
   const { state, error, look } = useLookAgain(queryKey);
   return (
     <div className={styles.lookAgain}>
@@ -17,7 +17,7 @@ export function LookAgain({ queryKey, missing }: { queryKey: QueryKey; missing: 
         {state === 'refused'
           ? 'A session or a terminal is open. Close it, then look again.'
           : state === 'looked'
-            ? `${missing} is still not on your PATH.`
+            ? `Still not found: ${missing.join(', ')}.`
             : bridge().platform === 'win32'
               ? 'After the installation, close and open sessionhub first.'
               : ''}
