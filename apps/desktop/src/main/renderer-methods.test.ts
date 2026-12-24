@@ -36,12 +36,15 @@ const REVIEW_METHODS = [
   'reviews.submit',
 ];
 
+/** The methods of setup, which the allowlist holds before the renderer calls them. */
+const SETUP_METHODS = ['setup.folders', 'setup.github'];
+
 describe('checkRendererMethod', () => {
-  it('allows exactly the methods that the renderer calls, and those of the review view', () => {
+  it('allows exactly the methods that the renderer calls, and those of the review view and setup', () => {
     const methods = methodsTheRendererCalls();
     expect(methods).toContain('terminals.write');
     expect([...RENDERER_METHODS].sort()).toEqual(
-      [...new Set([...methods, ...REVIEW_METHODS])].sort(),
+      [...new Set([...methods, ...REVIEW_METHODS, ...SETUP_METHODS])].sort(),
     );
     for (const method of methods) expect(() => checkRendererMethod(method)).not.toThrow();
   });

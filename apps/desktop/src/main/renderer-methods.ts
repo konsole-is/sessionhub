@@ -69,6 +69,8 @@ export const RENDERER_METHODS: ReadonlySet<string> = new Set<MethodName>([
   'restart.status',
   'launcher.search',
   'repositories.list',
+  'setup.folders',
+  'setup.github',
   'reviews.repositories',
   'reviews.openPullRequests',
   'reviews.requested',

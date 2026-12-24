@@ -43,6 +43,7 @@ import { ChangesService } from './changes/changes-service.ts';
 import { expandHome, literalFolder, loadConfig, saveConfig } from './config.ts';
 import { fetchBranch } from './git/git.ts';
 import { GithubHost } from './hosts/github/github-host.ts';
+import { githubReady } from './hosts/github/github-ready.ts';
 import { HostRegistry } from './hosts/registry.ts';
 import { loadIdentity } from './projects/identity.ts';
 import { ChangeNotes } from './projects/change-notes.ts';
@@ -61,6 +62,7 @@ import {
 } from './install/codex-install.ts';
 import { install, installStatus, uninstall } from './install/claude-install.ts';
 import { Launcher } from './launcher/launcher.ts';
+import { setupFolders } from './launcher/setup-folders.ts';
 import { changesChanged, Notifier, overviewChanged } from './notifier.ts';
 import { readProcesses, type ProcessRow } from './pty/background-commands.ts';
 import { TerminalHost } from './pty/terminal-host.ts';
@@ -1016,7 +1018,8 @@ export class Daemon {
       'reviews.openPullRequests': (params) => this.reviewSessions.openPullRequests(params),
       'reviews.requested': () => this.reviewSessions.requested(),
       'reviews.resolveLink': (params) => this.reviewSessions.resolveLink(params),
-      'reviews.start': (params) => this.reviewSessions.start(params),
+      'reviews.start': (params) =>
+        this.sessions.whileOpening(() => this.reviewSessions.start(params)),
       'reviews.get': ({ sessionId }) => this.reviewSessions.get(sessionId),
       'reviews.readFile': ({ sessionId, path, side, at }) =>
         this.reviewSessions.readFile(sessionId, path, side, at),
@@ -1067,6 +1070,8 @@ export class Daemon {
       'restart.status': () => this.sessions.restartStatus(),
       'launcher.search': ({ query }) => this.launcher.search(query),
       'repositories.list': () => this.launcher.settingsRepositories(),
+      'setup.folders': () => setupFolders(this.config),
+      'setup.github': () => githubReady(),
       'agents.models': ({ agent }) => {
         if (agent !== 'claude' && agent !== 'codex')
           throw new RpcError('Unknown model provider', 'invalid');
@@ -1147,6 +1152,11 @@ export class Daemon {
       'daemon.stop': () => {
         setImmediate(() => void this.stop());
         return null;
+      },
+      'daemon.stopIfIdle': () => {
+        const stops = this.sessions.beginStopIfIdle();
+        if (stops) setImmediate(() => void this.stop());
+        return stops;
       },
     };
   }

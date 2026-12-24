@@ -71,6 +71,8 @@ export function createFakeBridge({
     },
     daemonInfo: async () => ({ app: '0.0.0', daemon: daemonVersion, features: [...FEATURES] }),
     restartDaemon: async () => false,
+    lookAgain: async () => false,
+    pickFolder: async () => null,
     clipboard: {
       readText: async () => '',
       writeText: async () => {},
