@@ -297,10 +297,9 @@ export async function geminiAvailability(
   if (executable === null || searchPath === null) return {};
   let loginCommand = executable === 'agy' ? undefined : shellQuote(executable);
   if (searchPath !== undefined) {
-    const dirs =
-      process.platform === 'win32' && /^[a-z]:[\\/]/i.test(searchPath)
-        ? searchPath.split(';')
-        : searchPath.split(':');
+    const windows = process.platform === 'win32';
+    const path = windows ? searchPath.replaceAll('"', '') : searchPath;
+    const dirs = windows && /^[a-z]:[\\/]/i.test(path) ? path.split(';') : path.split(':');
     if (dirs.some((dir) => dir.startsWith('~') || !literalFolder(dir))) return {};
     env = { ...env, PATH: dirs.map((dir) => nativeShellPath(dir)).join(delimiter) };
     loginCommand = `env PATH=${shellQuote(searchPath)} ${shellQuote(executable)}`;

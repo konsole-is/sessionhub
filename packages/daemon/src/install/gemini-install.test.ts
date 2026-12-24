@@ -337,6 +337,22 @@ it.each([
   }
 });
 
+it.runIf(process.platform === 'win32')(
+  'checks sign-in through quoted Windows PATH entries',
+  async () => {
+    const dir = join(home, 'Antigravity CLI');
+    mkdirSync(dir);
+    writeFileSync(join(dir, 'agy.cmd'), '@if "%*"=="login --status" exit /b 1\r\n@exit /b 3\r\n');
+    const path = '"' + dir + '";' + home;
+    const env = { ...process.env, PATH: path };
+    const expected = { available: true, auth: 'signed-out' };
+    expect(await geminiAvailability(env)).toMatchObject(expected);
+    expect(await geminiAvailability({ ...env, PATH: home }, undefined, 'agy', path)).toMatchObject(
+      expected,
+    );
+  },
+);
+
 it('distinguishes missing Antigravity from the old Gemini CLI', async () => {
   writeProgram(home, 'gemini', 'exit 0');
   expect(await geminiAvailability({ PATH: home, HOME: home })).toEqual({ available: false });
