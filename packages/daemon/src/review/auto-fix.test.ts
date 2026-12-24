@@ -47,6 +47,12 @@ class FakeTerminals extends EventEmitter {
   }
 }
 
+function expectCleared(written: string[]) {
+  const lines = written.at(-2)!.split('\x1b\r');
+  expect(lines.length).toBeGreaterThan(1);
+  expect(written.at(-1)).toBe(lines.map(() => '\x15').join('\x7f'));
+}
+
 const review = (id: string, login: string, body: string): HostReview => ({
   id,
   author: { login, bot: true },
@@ -587,7 +593,7 @@ describe('AutoFix', () => {
       if (typed().includes('Rename it.')) store.openDiscussion(KEY, 'T_new', Date.now());
     });
     await autoFix.run();
-    expect(terminals.written.at(-1)).toBe('\x15');
+    expectCleared(terminals.written);
     expect(store.hostSends(true).get(KEY) ?? new Set()).not.toContain('T_new_C');
     expect(store.getThread(store.findHostThread('A', 'T_new')!)?.fix).toBe(false);
   });
@@ -704,23 +710,26 @@ describe('AutoFix', () => {
       },
     );
 
-    it('rejects Go ahead for a question replaced before the daemon reads it', async () => {
-      const { threads, store, waiting, key } = await asking();
-      const { commentId, askedAt } = store.pendingQuestions('A')[0]!;
-      threads.askOwner('A', commentId, 'Delete the old API?');
-      await expect(
-        threads.ask({
-          key,
-          sessionId: 'A',
-          entry: { kind: 'comment', id: 'IC_ask' },
-          body: 'Go ahead.',
-          fix: true,
-          askedAt,
-        }),
-      ).rejects.toMatchObject({ code: 'outdated' });
-      expect(waiting().find((e) => e.question)?.question).toBe('Delete the old API?');
-      expect(store.getThread(commentId)?.fix).toBe(false);
-    });
+    it.each([true, false])(
+      'rejects an answer to a question replaced before the daemon reads it (fix %s)',
+      async (fix) => {
+        const { threads, store, waiting, key } = await asking();
+        const { commentId, askedAt } = store.pendingQuestions('A')[0]!;
+        threads.askOwner('A', commentId, 'Delete the old API?');
+        await expect(
+          threads.ask({
+            key,
+            sessionId: 'A',
+            entry: { kind: 'comment', id: 'IC_ask' },
+            body: 'Go ahead.',
+            fix,
+            askedAt,
+          }),
+        ).rejects.toMatchObject({ code: 'outdated' });
+        expect(waiting().find((e) => e.question)?.question).toBe('Delete the old API?');
+        expect(store.getThread(commentId)?.fix).toBe(false);
+      },
+    );
 
     it('tells the session that it answers its question while the question waits', async () => {
       const { fix, typed } = await asking();
@@ -1222,7 +1231,7 @@ describe('AutoFix', () => {
       reviews.resolveDiscussion(KEY, 'T_a');
       pause.resolve();
       await delivery;
-      expect(terminals.written.at(-1)).toBe('\x15');
+      expectCleared(terminals.written);
       expect(store.hostSends(true).get(KEY) ?? new Set()).not.toContain('C_old');
     });
 
@@ -1707,7 +1716,7 @@ describe('AutoFix', () => {
     await first;
     expect(send).not.toHaveBeenCalled();
     if (route === 'inbox') expect(close).toHaveBeenCalledOnce();
-    else expect(terminals.written.at(-1)).toBe('\x15');
+    else expectCleared(terminals.written);
     expect(terminals.written).not.toContain('\r');
     expect(store.hostSends(true).get(KEY) ?? new Set()).not.toContain(original.id);
     expect(reviews.autoFixDue().get('A')?.[0]?.entries).toEqual(

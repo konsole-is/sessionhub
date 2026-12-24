@@ -2401,7 +2401,7 @@ export class SessionService {
         await this.nextChange(signal?.aborted ? undefined : signal);
       }
       if (canSubmit && !canSubmit()) {
-        const breaks = signal?.aborted ? input.split(SOFT_NEWLINE).length - 1 : 0;
+        const breaks = input.split(SOFT_NEWLINE).length - 1;
         this.host.write(id, '\x15' + '\x7f\x15'.repeat(breaks));
         return false;
       }

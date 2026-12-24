@@ -373,15 +373,14 @@ export class ThreadService {
     const pending = item.waiting.find(
       (entry) => (entry.kind === 'thread' ? entry.threadId : entry.id) === ref,
     );
+    const ready = () => this.store.openHostQuestion(item.key, ref)?.askedAt === pending?.askedAt;
     const checkQuestion = () => {
-      if (!params.fix) return;
-      const current = this.store.openHostQuestion(item.key, ref)?.askedAt;
       if (
-        current !== pending?.askedAt ||
-        (params.askedAt !== undefined && params.askedAt !== (current ?? null))
+        !ready() ||
+        (params.askedAt !== undefined && params.askedAt !== (pending?.askedAt ?? null))
       )
         throw new RpcError(
-          'The question changed. Read the current question before sending a fix.',
+          'The question changed. Read the current question before sending your message.',
           'outdated',
         );
     };
@@ -396,8 +395,6 @@ export class ThreadService {
         : question
           ? `This answers your question. Act on it: make the change that it asks for, if any, and push it, then answer with reply_to_comment and resolved: true. Your answer is posted on ${hostName}.`
           : `Make the change and push it, then answer with reply_to_comment and resolved: true. Your answer is posted on ${hostName}.`;
-    const ready = () =>
-      !params.fix || this.store.openHostQuestion(item.key, ref)?.askedAt === pending?.askedAt;
     const request = (threadId: number) => ({
       threadId,
       body,

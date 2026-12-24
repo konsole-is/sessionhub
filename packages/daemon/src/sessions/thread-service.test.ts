@@ -284,30 +284,37 @@ describe('SessionService with the foreground jobs of agent terminals', () => {
     },
   );
 
-  it('leaves a replacement question open when a fix waits for a draft', async () => {
-    const { threads, copyOf, reopen, store, sessionService, host } = withItem([{ id: 'A' }], ['A']);
-    reopen('A');
-    const id = copyOf['A']!;
-    threads.askOwner('A', id, 'Rename it?');
-    sessionService.ownerTypes('term-A', 'draft');
-    const fix = threads.ask({
-      key: KEY,
-      sessionId: 'A',
-      entry: { kind: 'thread', id: 'T1' },
-      body: 'Go ahead.',
-      fix: true,
-    });
-    await vi.waitFor(() =>
-      expect(store.activityOf(['A']).some(({ text }) => text.includes('draft'))).toBe(true),
-    );
-    expect(store.getThread(id)?.messages.some((m) => m.body === 'Go ahead.')).toBe(false);
-    threads.askOwner('A', id, 'Delete it?');
-    sessionService.ownerTypes('term-A', '\r');
-    await expect(fix).rejects.toMatchObject({ code: 'invalid' });
-    expect(store.pendingQuestions('A')[0]?.question).toBe('Delete it?');
-    expect(store.getThread(id)?.fix).toBe(false);
-    expect(host.written.map(([, data]) => data)).toEqual(['draft', '\r']);
-  });
+  it.each([true, false])(
+    'leaves a replacement question open when a request waits for a draft (fix %s)',
+    async (fix) => {
+      const { threads, copyOf, reopen, store, sessionService, host } = withItem(
+        [{ id: 'A' }],
+        ['A'],
+      );
+      reopen('A');
+      const id = copyOf['A']!;
+      threads.askOwner('A', id, 'Rename it?');
+      sessionService.ownerTypes('term-A', 'draft');
+      const request = threads.ask({
+        key: KEY,
+        sessionId: 'A',
+        entry: { kind: 'thread', id: 'T1' },
+        body: 'Go ahead.',
+        fix,
+      });
+      await vi.waitFor(() =>
+        expect(store.activityOf(['A']).some(({ text }) => text.includes('draft'))).toBe(true),
+      );
+      expect(store.getThread(id)?.messages.some((m) => m.body === 'Go ahead.')).toBe(!fix);
+      threads.askOwner('A', id, 'Delete it?');
+      sessionService.ownerTypes('term-A', '\r');
+      await expect(request).rejects.toMatchObject({ code: 'invalid' });
+      expect(store.getThread(id)?.messages.some((m) => m.body === 'Go ahead.')).toBe(false);
+      expect(store.pendingQuestions('A')[0]?.question).toBe('Delete it?');
+      expect(store.getThread(id)?.fix).toBe(false);
+      expect(host.written.map(([, data]) => data)).toEqual(['draft', '\r']);
+    },
+  );
 
   it('keeps the private reply reference when inbox delivery is uncertain', async () => {
     const { threads, copyOf, reopen, store, sessionService, host } = withItem([{ id: 'A' }], ['A']);
