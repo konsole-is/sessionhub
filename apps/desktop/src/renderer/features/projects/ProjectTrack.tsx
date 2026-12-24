@@ -79,6 +79,7 @@ export function ProjectTrack({
 }) {
   const [hovered, setHovered] = useState<string | null>(null);
   const [focused, setFocused] = useState<string | null>(null);
+  const area = useRef<HTMLElement>(null);
   const track = useRef<HTMLDivElement>(null);
   useArrowList(track, { items: '[data-stop]', orientation: 'horizontal' });
   const byId = (id: string | null) => stops.find((stop) => stop.step.id === id);
@@ -89,8 +90,12 @@ export function ProjectTrack({
   // takes or loses. React reports no blur for that, so `focused` still names the step.
   useLayoutEffect(() => {
     if (focused === null || document.activeElement !== document.body) return;
-    const stop = (selector: string) => track.current?.querySelector<HTMLElement>(selector);
-    (stop(`[data-stop="${CSS.escape(focused)}"]`) ?? stop('[data-stop][tabindex="0"]'))?.focus();
+    const first = (selector: string) => area.current?.querySelector<HTMLElement>(selector);
+    const next =
+      first(`[data-stop="${CSS.escape(focused)}"]`) ??
+      first('[data-stop][tabindex="0"]') ??
+      first('[data-open-project]');
+    next?.focus();
   });
   // A narrow panel can scroll the track. It then starts with the step of the session in view.
   useEffect(() => {
@@ -121,10 +126,15 @@ export function ProjectTrack({
     onBlur: () => setFocused(null),
   });
   return (
-    <section className={styles.area} aria-label="This session in the project">
+    <section ref={area} className={styles.area} aria-label="This session in the project">
       <div className={styles.head}>
         {onOpenProject ? (
-          <button type="button" onClick={() => onOpenProject(view.project.id)}>
+          <button
+            type="button"
+            data-open-project
+            onClick={() => onOpenProject(view.project.id)}
+            onFocus={() => setFocused(null)}
+          >
             {view.project.name}
           </button>
         ) : (

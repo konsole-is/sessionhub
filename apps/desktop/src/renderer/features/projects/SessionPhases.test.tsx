@@ -212,6 +212,19 @@ describe('SessionPhases', () => {
     expect(await own('Write the guide')).toHaveFocus();
   });
 
+  it('moves the focus to the project when the plan loses its last step, and leaves it there', async () => {
+    const { client } = setup([], { view: withSteps(notes), onOpenProject: vi.fn() });
+    const last = await screen.findByRole('img', { name: /Release notes/ });
+    act(() => last.focus());
+    act(() => client.setQueryData(keys.project('p1'), withSteps()));
+    const name = screen.getByRole('button', { name: plan.project.name });
+    await waitFor(() => expect(name).toHaveFocus());
+    act(() => name.blur());
+    act(() => client.setQueryData(keys.project('p1'), withSteps(guide)));
+    expect(await own('Write the guide')).toBeVisible();
+    expect(document.body).toHaveFocus();
+  });
+
   it('leaves the focus alone when a plan change comes after it left the track', async () => {
     const { client } = setup([drawButton]);
     const user = userEvent.setup();
