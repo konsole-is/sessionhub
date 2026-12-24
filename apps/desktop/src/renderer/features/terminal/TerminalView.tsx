@@ -28,7 +28,7 @@ import { Overview } from '../overview/Overview.tsx';
 import { SharedFileContext } from '../overview/FilePage.tsx';
 import type { ArtifactFocus } from '../overview/Artifacts.tsx';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
-import { isInOpenMenu, isTextField, shellTabStep } from '../../shortcuts.ts';
+import { isInOpenPopup, isTextField, shellTabStep } from '../../shortcuts.ts';
 import { newerAlike, type MessageJump } from '../overview/Activity.tsx';
 import { PhaseChoices, phaseLinkContext } from '../overview/Phases.tsx';
 import { PromptBar, PromptButton } from '../prompts/PromptBar.tsx';
@@ -478,7 +478,7 @@ export function TerminalView({
     const row = shown.findIndex(({ active }) => active === pendingShell.current);
     pendingShell.current = undefined;
     const focused = document.activeElement;
-    if (row >= 0 && !dialogOrInboxOpen() && !isTextField(focused) && !isInOpenMenu(focused))
+    if (row >= 0 && !dialogOrInboxOpen() && !isTextField(focused) && !isInOpenPopup(focused))
       zones?.focusZone({ kind: 'shell', row });
   }, [listed, shells, choose, minimized, reading, visible, sideShown, shown, zones]);
 

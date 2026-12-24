@@ -118,11 +118,11 @@ export function isTextField(target: EventTarget | null): boolean {
   return target instanceof HTMLTextAreaElement || target.isContentEditable === true;
 }
 
-/** Whether `target` is in an open menu, or is the button that opened it. */
-export function isInOpenMenu(target: EventTarget | null): boolean {
+/** Whether `target` is in an open menu or other popup, or is the button that opened it. */
+export function isInOpenPopup(target: EventTarget | null): boolean {
   return (
     target instanceof Element &&
-    !!target.closest('[role="menu"], [aria-haspopup="menu"][aria-expanded="true"]')
+    !!target.closest('[data-section="dialogs"], [aria-haspopup][aria-expanded="true"]')
   );
 }
 

@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { createRef, useState, type Ref } from 'react';
+import { createRef, useState, type ReactNode, type Ref } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   defaultConfig,
@@ -22,6 +22,8 @@ import { installBridge } from '../../test/bridge.ts';
 import { session } from '../../test/fixtures.ts';
 import { artifact } from '../../stories/fixtures.ts';
 import { renderWithQueries } from '../../test/render.tsx';
+import { reviewView } from '../../test/reviews.ts';
+import { SubmitBar } from '../reviews/SubmitBar.tsx';
 import { MoreMenu } from '../session/MoreMenu.tsx';
 import type { Placement } from './placement.ts';
 import type { SideChoice } from './side.ts';
@@ -644,8 +646,8 @@ describe('TerminalView side column', () => {
   });
 
   describe('a terminal that starts while the focus is elsewhere', () => {
-    /** Renders the view beside a More menu. `list` sets the terminals that the daemon reports. */
-    const setupBesideMenu = async () => {
+    /** Renders the view beside `other`. `list` sets the terminals that the daemon reports. */
+    const setupBeside = async (other: ReactNode) => {
       let open: Terminal[] = [];
       installBridge({
         ...withPhases(twoPhases),
@@ -657,14 +659,13 @@ describe('TerminalView side column', () => {
       });
       const { client } = renderWithQueries(
         <>
-          <MenuHarness />
+          {other}
           <Harness />
         </>,
       );
       // With a side tab chosen, a new shell also changes the side column and then takes the focus.
       await userEvent.click(await sideTab(/^Phases$/));
       return {
-        more: screen.getByRole('button', { name: 'More' }),
         list: async (terminals: Terminal[]) => {
           open = terminals;
           await act(() => client.invalidateQueries({ queryKey: ['terminals'] }));
@@ -676,6 +677,10 @@ describe('TerminalView side column', () => {
         },
       };
     };
+    const setupBesideMenu = async () => ({
+      ...(await setupBeside(<MenuHarness />)),
+      more: screen.getByRole('button', { name: 'More' }),
+    });
 
     it('takes the focus from a button', async () => {
       const { more, list } = await setupBesideMenu();
@@ -705,6 +710,25 @@ describe('TerminalView side column', () => {
       await list([terminal({})]);
       expect(screen.getByRole('menu')).toBeInTheDocument();
       expect(more).toHaveFocus();
+    });
+
+    it('leaves the submit menu of a review open while the focus is on its text', async () => {
+      const { list } = await setupBeside(<SubmitBar view={reviewView()} />);
+      await userEvent.click(screen.getByRole('button', { name: 'Submit review…' }));
+      const text = screen.getByRole('region', { name: 'Overall comment to send' });
+      act(() => text.focus());
+      await list([terminal({})]);
+      expect(text).toHaveFocus();
+    });
+
+    it('leaves the list of side tabs that do not fit open', async () => {
+      fitSideTabs(1);
+      const { list } = await setupBeside(null);
+      await userEvent.click(screen.getByRole('button', { name: 'More tabs' }));
+      const item = screen.getByRole('button', { name: /Activity/ });
+      expect(item).toHaveFocus();
+      await list([terminal({})]);
+      expect(item).toHaveFocus();
     });
   });
 
