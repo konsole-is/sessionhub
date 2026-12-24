@@ -3672,6 +3672,7 @@ describe('daemon over its socket', () => {
         'agy --server',
         'agy  --server',
         'NO_COLOR=1 agy --server',
+        'export NO_COLOR=1 && agy --server',
         'env NO_COLOR=1 agy --server',
         'command agy --server',
         '"$HOME/agy" --server',

@@ -57,6 +57,15 @@ it('recognizes agy after Fish assignments and skips the name passed to exec', ()
   expect(isAgyCommand('exec -a agy codex')).toBe(false);
 });
 
+it('recognizes agy after shell setup without matching quoted text or comments', () => {
+  expect(isAgyCommand('export NO_COLOR=1 && agy --server')).toBe(true);
+  expect(isAgyCommand('cd /work; env FLAG=1 exec-tool || command "/opt/agy" --server')).toBe(true);
+  expect(isAgyCommand('set -gx FLAG 1; and exec agy --server', 'fish')).toBe(true);
+  expect(isAgyCommand('export FLAG=1 # setup\nexec agy --server')).toBe(true);
+  expect(isAgyCommand('echo "ready && agy"; codex # ; agy --server')).toBe(false);
+  expect(isAgyCommand('cd /work && exec -a agy codex')).toBe(false);
+});
+
 it('stops at the program that env runs', () => {
   expect(codexCommand('env FLAG=1 claude --add-dir /work/codex').matches).toBe(false);
   expect(codexCommand('env -C /work -u KEY /bin/codex --profile work').matches).toBe(true);
