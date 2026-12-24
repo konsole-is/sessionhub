@@ -214,6 +214,17 @@ describe('the sessions tour', () => {
     expect(await screen.findByText(/^The demo has no files on your disk\./)).toBeInTheDocument();
   });
 
+  it('says that the demo does not listen, and leaves the comment ready to send', async () => {
+    const user = userEvent.setup();
+    show(at('changes'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Select line 5' }), { detail: 0 });
+    await user.type(await screen.findByRole('textbox'), 'Why a map?');
+    const composer = within(screen.getByRole('textbox').closest<HTMLElement>('[data-composer]')!);
+    await user.click(composer.getByRole('button', { name: 'Start listening' }));
+    expect(await composer.findByText(/^The demo does not listen\./)).toBeInTheDocument();
+    expect(composer.getByRole('button', { name: 'Send' })).toBeEnabled();
+  });
+
   it('leaves the card in reach of a screen reader while the launcher is open', async () => {
     show(at('launcher'));
     expect(await screen.findByRole('dialog', { name: 'Open a repo' })).toBeInTheDocument();
