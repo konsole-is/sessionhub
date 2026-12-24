@@ -370,8 +370,9 @@ const modeGroup = new Map([
 ]);
 const XTERM_PARAM_LIMIT = 32;
 const MAX_PENDING_SEQUENCE = 8192;
-// eslint-disable-next-line no-control-regex
-const controlsAfterEsc = /\x1b[\x00-\x17\x19\x1c-\x1f\x7f]+(?=\[|$)/g;
+const escapeWithControls =
+  // eslint-disable-next-line no-control-regex
+  /\x1b([ -/]*[\x00-\x17\x19\x1c-\x1f\x7f][\x00-\x17\x19\x1c-/\x7f]*)/g;
 const csiWithControls =
   // eslint-disable-next-line no-control-regex
   /(\x1b\[|\x9b)([ -?]*[\x00-\x17\x19\x1c-\x1f\x7f][\x00-\x17\x19\x1c-?\x7f]*)/g;
@@ -394,7 +395,8 @@ function compactString(introducer: string, body: string): string {
   const compact = introducer + header + body.slice(end);
   if (compact.length <= MAX_PENDING_SEQUENCE) return compact;
   // BEL ends only OSC. An invalid DCS parameter keeps xterm ignoring other strings until ST.
-  return osc ? '\x1b]99999;' : '\x1bP0?';
+  const dcs = introducer.length === 1 ? '\x90' : '\x1bP';
+  return osc ? introducer + '99999;' : dcs + '0?';
 }
 
 function compactCsi(sequence: string): string {
@@ -426,15 +428,15 @@ function compactCsi(sequence: string): string {
 class TerminalModes {
   private readonly modes = new Map<string, number>();
   private partial = '';
-  private heldString = false;
+  private heldString = '';
 
   update(chunk: string): string {
     const raw = this.partial + chunk;
-    const input = this.heldString ? raw : chunk;
-    // xterm executes C0 controls immediately. Strip them only from the saved CSI
-    // so attaching cannot repeat a cursor move or ring the bell again.
+    const input = this.heldString + chunk;
+    // xterm executes C0 controls inside ESC and CSI immediately. Replaying a
+    // control could move the cursor twice or ring the bell again.
     const data = raw
-      .replace(controlsAfterEsc, '\x1b')
+      .replace(escapeWithControls, (_, body: string) => '\x1b' + body.replace(/[^ -/]/g, ''))
       .replace(
         csiWithControls,
         (_, start: string, body: string) => start + body.replace(/[^ -?]/g, ''),
@@ -469,9 +471,15 @@ class TerminalModes {
       else pending = '\x1b' + partial.slice(-3);
     }
     this.partial = pending;
-    // Hold string payloads until the terminator so xterm never buffers a discarded payload.
-    this.heldString = !!introducer && !escape;
-    return this.heldString ? input.slice(0, -partial.length) : input;
+    if (!introducer || escape) {
+      this.heldString = '';
+      return input;
+    }
+    // ESC and intervening controls must reach xterm now. Keep the final byte
+    // with the payload in case a long string needs a placeholder.
+    const start = introducer.length - 1;
+    this.heldString = pending.slice(start);
+    return input.slice(0, start - partial.length);
   }
 
   prefix(source: 'screen' | 'replay'): string {

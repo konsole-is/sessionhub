@@ -45,3 +45,5 @@ Resizing while reading a wrapped line could move the viewport by a row. The desk
 Reopening a session during a control string could expose its remaining text when the program used a single C1 character to start it. The daemon now recognizes both forms. It also applies controls such as backspace immediately inside an unfinished cursor command and keeps them out of the replay.
 
 When trimming split a string terminator between ESC and the backslash, replay for older clients lost the command. The saved prefix now includes the command and ESC. Before dropping an oversized command, the daemon removes redundant leading zeroes and control bytes that xterm ignores. The current snapshot keeps the color or unanswered reply that xterm produces at ESC, so reopening does not answer a query twice.
+
+If a program sent a backspace between ESC and the next part of a command, reopening could print the rest of the command as text. The daemon now preserves the unfinished command and applies the cursor move once.

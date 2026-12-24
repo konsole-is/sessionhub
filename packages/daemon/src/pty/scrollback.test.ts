@@ -205,17 +205,27 @@ describe('Scrollback', () => {
     ['\x9f', '\x07hidden\x1b\\right'],
     ['\x9e', '\x07hidden\x9cright'],
     ['\x98', '\x07hidden\x1b\\right'],
+    ['x\x1b\x08]0;', 'hidden\x07right'],
+    ['x\x1b\x08Pq', '\x07hidden\x1b\\right'],
+    ['x\x1b\x08_', '\x07hidden\x9cright'],
+    ['x\x1b\x08^', '\x07hidden\x9cright'],
+    ['x\x1b\x08X', '\x07hidden\x1b\\right'],
   ] as const)(
-    'keeps an unfinished C1 string hidden across attach and eviction (case %#)',
+    'keeps an unfinished control string hidden across attach and eviction (case %#)',
     async (start, tail) => {
       for (const size of [5, 9000]) {
         const history = new Scrollback(tail.length);
         const prefix = 'left' + start + 'x'.repeat(size);
         history.append(prefix);
+        history.append('more');
         const { buffer } = await history.latest();
         expect(buffer.length).toBeLessThan(1024);
         history.append(tail);
-        for (const data of [prefix + tail, buffer + tail, (await history.latest()).buffer]) {
+        for (const data of [
+          prefix + 'more' + tail,
+          buffer + tail,
+          (await history.latest()).buffer,
+        ]) {
           const term = new xterm.Terminal({ cols: 120, rows: 32, allowProposedApi: true });
           await new Promise<void>((done) => term.write(data, done));
           expect(term.buffer.normal.getLine(0)?.translateToString(true)).toBe('leftright');
@@ -263,6 +273,7 @@ describe('Scrollback', () => {
     ['\x1b]', '\x1bP', ''],
     ['\x9d', '\x90', ''],
     ['\x1b]', '\x1bP', '0'.repeat(9000)],
+    ['\x1b\x08]', '\x1b\x08P', '0'.repeat(9000)],
     ['\x9d', '\x90', '\x00'.repeat(9000)],
   ] as const)(
     'restores the color and answers once when a string terminator splits (case %#)',
@@ -389,6 +400,8 @@ describe('Scrollback', () => {
     ['\x9b2', 'D!', 'ab!d', 3],
     ['\x9d0;title\x1b[2\x08', 'D!', 'a!cd', 2],
     ['\x1b\x08[2', 'D!', 'a!cd', 2],
+    ['\x1b\x08(', '0x\x1b(B', 'abc│', 4],
+    ['\x1b(\x08', '0x\x1b(B', 'abc│', 4],
     ['\x9b2\x18', 'D!', 'abcdD!', 6],
     ['\x1b[2\x1a', 'D!', 'abcdD!', 6],
     ['\x1b[' + '0'.repeat(9000) + '1', 'D!', 'abc!', 4],
