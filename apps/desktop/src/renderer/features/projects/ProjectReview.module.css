@@ -19,11 +19,11 @@
   outline-offset: -1px;
 }
 .panel .pending h2 {
-  color: var(--attention);
+  color: var(--attention-text);
 }
 .panel [data-main-scroller] .block + .block {
   padding-top: var(--space-3);
-  border-top: 1px solid var(--border);
+  border-top: var(--border-width) var(--border-style) var(--border);
 }
 .block textarea[rows] {
   min-height: 76px;
@@ -39,7 +39,7 @@
 }
 .block details {
   margin-top: var(--space-2);
-  border-top: 1px solid var(--border);
+  border-top: var(--border-width) var(--border-style) var(--border);
 }
 .block summary {
   cursor: pointer;
@@ -51,7 +51,7 @@
   overflow-wrap: anywhere;
 }
 .item + .item {
-  border-top: 1px solid var(--border);
+  border-top: var(--border-width) var(--border-style) var(--border);
 }
 .link {
   font: inherit;
@@ -60,7 +60,7 @@
   border: 0;
   padding: 0;
   cursor: pointer;
-  color: var(--accent);
+  color: var(--accent-text);
   overflow-wrap: anywhere;
 }
 .link:hover {
@@ -141,7 +141,7 @@
       flex-wrap: wrap;
       gap: 2px var(--space-3);
       padding: var(--space-2);
-      border-bottom: 1px solid var(--border);
+      border-bottom: var(--border-width) var(--border-style) var(--border);
     }
     td {
       padding: 0;
@@ -209,11 +209,11 @@
   font-size: inherit;
 }
 .block [data-sign='+'] {
-  color: var(--done);
+  color: var(--done-text);
   background: var(--diff-add);
 }
 .block [data-sign='-'] {
-  color: var(--danger);
+  color: var(--danger-text);
   background: var(--diff-del);
 }
 .select {
@@ -221,7 +221,7 @@
   height: 26px;
   padding: 0 6px;
   font: inherit;
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius);
   background: var(--bg);
   color: var(--text);

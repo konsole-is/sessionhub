@@ -5,7 +5,7 @@
   gap: var(--space-2);
   margin: 0 calc(-1 * var(--space-3));
   padding: 0 var(--space-3) var(--space-3);
-  border-bottom: 1px solid var(--border);
+  border-bottom: var(--border-width) var(--border-style) var(--border);
   overflow-wrap: anywhere;
   container-type: inline-size;
 }
@@ -54,7 +54,7 @@
 }
 
 .head button:hover {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 /* The dots and the gaps shrink with the panel. A number does not, so the line can scroll. */
@@ -130,7 +130,7 @@
 
 .stop:focus-visible,
 .dot:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: -2px;
   border-radius: var(--radius-sm);
 }
@@ -172,25 +172,25 @@
 
 .number[data-state='done'] {
   border-color: color-mix(in srgb, var(--done) 45%, var(--bg));
-  color: var(--done);
+  color: var(--done-text);
 }
 
 .number[data-state='doing'] {
   border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 18%, var(--bg));
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg));
   color: var(--accent-hover);
 }
 
 .number[data-state='waiting'] {
   border-color: var(--attention);
-  background: color-mix(in srgb, var(--attention) 14%, var(--bg));
-  color: var(--attention);
+  background: color-mix(in srgb, var(--attention) 7%, var(--bg));
+  color: var(--attention-text);
 }
 
 .number[data-lit] {
   border-color: var(--text);
   background: var(--text);
-  color: var(--bg);
+  color: var(--on-text);
 }
 
 .hiddenText {
@@ -226,7 +226,7 @@
 }
 
 .named small[data-waits] {
-  color: var(--attention);
+  color: var(--attention-text);
 }
 
 /* Too narrow for two texts on one line. */

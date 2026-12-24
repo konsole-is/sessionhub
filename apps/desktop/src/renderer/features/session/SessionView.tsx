@@ -192,12 +192,13 @@ export function SessionView({
     id: panelId(id),
     role: 'tabpanel',
     'aria-labelledby': tabId(id),
+    'data-section': id === 'terminal' ? 'terminals' : id === 'review' ? 'changes' : id,
     className: styles.panel,
     hidden: tab !== id,
   });
 
   return (
-    <main className={styles.view}>
+    <main data-section="session" className={styles.view}>
       <SessionHeader
         session={session}
         childCount={childCount}
@@ -266,6 +267,7 @@ export function SessionView({
         {/* The terminal stays mounted, so switching tabs keeps its screen and scroll position. */}
         <div
           {...panel(tab === 'overview' ? 'overview' : 'terminal')}
+          data-section="terminals"
           ref={tab === 'overview' ? openPanel : undefined}
         >
           <TerminalView

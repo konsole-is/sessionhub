@@ -12,7 +12,7 @@
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
-  border-bottom: 1px solid var(--border);
+  border-bottom: var(--border-width) var(--border-style) var(--border);
 }
 
 .heading {
@@ -36,7 +36,7 @@
   width: 208px;
   padding: var(--space-3) var(--space-2);
   overflow: auto;
-  border-right: 1px solid var(--border);
+  border-right: var(--border-width) var(--border-style) var(--border);
 }
 
 .searchBox {
@@ -45,14 +45,15 @@
   gap: var(--space-2);
   height: 30px;
   padding: 0 10px;
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius);
   background: var(--bg-sunken);
   color: var(--text-dim);
 }
 
 .searchBox:focus-within {
-  border-color: var(--accent-line);
+  outline: 1px solid var(--focus);
+  outline-offset: -1px;
 }
 
 .searchInput {
@@ -108,7 +109,7 @@
 .section:focus-visible,
 .groupLink:focus-visible,
 .searchTabTitle:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
 
@@ -239,7 +240,8 @@
   overflow: hidden;
   border: 1px solid var(--surface-hover);
   border-radius: var(--radius-lg);
-  background: var(--surface);
+  background: var(--surface-fill);
+  box-shadow: var(--panel-shadow);
 }
 
 .card > :not([hidden]) ~ :not([hidden]) {
@@ -288,7 +290,7 @@
 
 .markOn {
   background: var(--done-tint);
-  color: var(--done);
+  color: var(--done-text);
 }
 
 .markOff {
@@ -313,7 +315,7 @@
   align-items: center;
   gap: var(--space-1) 10px;
   padding: 12px 14px;
-  border: 1px solid var(--border-strong);
+  border: var(--border-width) var(--border-style) var(--border-strong);
   border-radius: var(--radius-lg);
   background: var(--surface-raised);
   color: var(--text);
@@ -348,7 +350,7 @@
 }
 
 .choiceCard:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 
@@ -398,7 +400,7 @@
   height: 32px;
   box-sizing: border-box;
   padding: 0 10px;
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius);
   background: var(--bg);
   color: var(--text);
@@ -407,8 +409,8 @@
 }
 
 .input:focus {
-  border-color: var(--accent-line);
-  outline: none;
+  outline: 1px solid var(--focus);
+  outline-offset: -1px;
 }
 
 .input[aria-invalid='true'] {
@@ -423,7 +425,7 @@
 }
 
 .error {
-  color: var(--danger);
+  color: var(--danger-text);
   font-size: var(--text-sm);
 }
 
@@ -499,7 +501,7 @@
   content: '';
   position: absolute;
   inset: 0 auto var(--space-3) calc(var(--space-4) + 3px);
-  border-left: 1px solid var(--border-strong);
+  border-left: var(--border-width) var(--border-style) var(--border-strong);
   pointer-events: none;
 }
 
@@ -554,7 +556,7 @@
 
 .repositoryFolder button:focus-visible,
 .repositorySummary:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
 
@@ -567,7 +569,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  color: var(--attention);
+  color: var(--attention-text);
 }
 
 .localOnly {
@@ -604,7 +606,7 @@
   padding: 3px 8px;
   border-radius: var(--radius-sm);
   background: var(--accent-tint);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .repository {
@@ -626,7 +628,7 @@
 }
 
 .agentName {
-  color: var(--agent);
+  color: var(--agent-text);
   font-family: var(--font-mono);
   font-size: 13.5px;
 }
@@ -677,7 +679,7 @@
 }
 
 .providerHead:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
 
@@ -712,7 +714,7 @@
   padding: 1px 7px;
   border-radius: 999px;
   background: var(--accent-tint);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: var(--text-xs);
 }
 
@@ -756,7 +758,7 @@
 }
 
 .table tr {
-  border-top: 1px solid var(--border);
+  border-top: var(--border-width) var(--border-style) var(--border);
 }
 
 .action {
@@ -801,7 +803,7 @@
   align-items: start;
   gap: var(--space-3);
   padding-top: var(--space-3);
-  border-top: 1px solid var(--border);
+  border-top: var(--border-width) var(--border-style) var(--border);
 }
 
 .prompt .row {
@@ -893,62 +895,18 @@
 .select {
   height: 32px;
   padding: 0 28px 0 12px;
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius);
-  background: var(--bg)
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16' fill='none' stroke='%23a0a0a8' stroke-width='1.6'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E")
-    no-repeat right 10px center;
+  background: var(--bg) var(--select-arrow) no-repeat right 10px center;
   color: var(--text);
   font: inherit;
   font-size: var(--text-md);
   appearance: none;
 }
 
-/* Only a select with the base appearance draws the icons of its options. */
-.selectIcons,
-.selectIcons::picker(select) {
-  appearance: base-select;
-}
-
-.selectIcons::picker-icon {
-  display: none;
-}
-
-.selectIcons::picker(select) {
-  margin-block: var(--space-1);
-  padding: var(--space-1);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
-  background: var(--surface-raised);
-  color: var(--text);
-}
-
-.selectIcons button,
-.selectIcons option {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.selectIcons option {
-  min-height: 28px;
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-sm);
-}
-
-.selectIcons option:is(:hover, :focus-visible) {
-  outline: none;
-  background: var(--accent-tint);
-}
-
-.selectIcons option::checkmark {
-  order: 1;
-  margin-left: auto;
-}
-
 .select:focus-visible {
-  border-color: var(--accent-line);
-  outline: none;
+  outline: 1px solid var(--focus);
+  outline-offset: -1px;
 }
 
 .textarea {
@@ -957,8 +915,8 @@
   min-height: calc(attr(rows type(<number>), 3) * 1lh + 26px);
   max-height: 18lh;
   padding: 12px 14px;
-  border: 1px solid var(--border-strong);
-  border-radius: 8px;
+  border: var(--border-width) var(--border-style) var(--border-strong);
+  border-radius: calc(var(--radius-lg) * 0.8);
   background: var(--bg);
   color: var(--text);
   caret-color: var(--accent);
@@ -973,8 +931,8 @@
 }
 
 .textarea:focus {
-  border-color: var(--accent);
-  outline: none;
+  outline: 1px solid var(--focus);
+  outline-offset: -1px;
   box-shadow: 0 0 0 3px var(--accent-tint);
 }
 
@@ -1014,7 +972,7 @@
   height: 17px;
   border-radius: 50%;
   background: var(--text);
-  box-shadow: 0 1px 3px rgb(0 0 0 / 35%);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--popup-shadow) 35%, transparent);
 }
 
 .switch[aria-checked='true'] .knob {
@@ -1041,7 +999,7 @@
 
 .switch:focus-visible,
 .segment:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 
@@ -1050,8 +1008,8 @@
   flex-wrap: wrap;
   gap: 2px;
   padding: 2px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  border: var(--border-width) var(--border-style) var(--border);
+  border-radius: calc(var(--radius-lg) * 0.8);
   background: var(--bg);
 }
 

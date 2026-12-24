@@ -209,7 +209,7 @@ export function SettingsView({
   const current = sections.find((item) => item.id === section)!;
   const total = Object.values(counts).reduce((sum, count) => sum + (count ?? 0), 0);
   return (
-    <main ref={page} className={styles.page}>
+    <main ref={page} data-section="settings" className={styles.page}>
       <header className={styles.header}>
         <Button variant="ghost" size="sm" onClick={onClose}>
           <Icon name="back" size={14} />

@@ -2,7 +2,6 @@
   position: relative;
   display: flex;
   height: 100%;
-  background: var(--bg);
 }
 
 /* The sizes come from flex-grow, as parts of the row or the strip, so the basis is 0. */
@@ -67,7 +66,7 @@
   flex: none;
   height: 44px;
   padding: 0 6px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: var(--border-width) var(--border-style) var(--border);
   color: var(--text-muted);
   font-size: var(--text-sm);
   font-weight: 500;
@@ -105,7 +104,7 @@
 }
 
 .sideTabs button[data-switch-target] {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: -2px;
   color: var(--text);
 }
@@ -118,9 +117,11 @@
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--accent);
   border-radius: var(--radius);
-  background: var(--surface);
+  background: var(--surface-fill);
   color: var(--text);
-  box-shadow: 0 6px 20px #0008;
+  box-shadow:
+    0 6px 20px color-mix(in srgb, var(--popup-shadow) 53%, transparent),
+    var(--glow);
   pointer-events: none;
 }
 
@@ -173,11 +174,13 @@
   right: 0;
   top: 100%;
   z-index: 2;
-  background: var(--surface);
+  background: var(--surface-fill);
   padding: 4px;
-  border: 1px solid var(--border-strong);
-  border-radius: 8px;
-  box-shadow: 0 6px 20px #0008;
+  border: var(--border-width) var(--border-style) var(--border-strong);
+  border-radius: calc(var(--radius-lg) * 0.8);
+  box-shadow:
+    0 6px 20px color-mix(in srgb, var(--popup-shadow) 53%, transparent),
+    var(--glow);
 }
 .sideMenu button {
   display: block;
@@ -305,7 +308,7 @@
   gap: var(--space-2);
   height: 30px;
   padding: 0 var(--space-2) 0 var(--space-3);
-  border-bottom: 1px solid var(--border);
+  border-bottom: var(--border-width) var(--border-style) var(--border);
   color: var(--text-dim);
   font-size: var(--text-sm);
 }
@@ -413,7 +416,7 @@
   position: absolute;
   z-index: 10;
   padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius-sm);
   background: var(--surface-raised);
   color: var(--text-soft);

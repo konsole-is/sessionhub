@@ -82,10 +82,12 @@
   width: max-content;
   min-width: 240px;
   padding: var(--space-1);
-  border: 1px solid var(--border-strong);
+  border: var(--border-width) var(--border-style) var(--border-strong);
   border-radius: var(--radius);
   background: var(--surface-raised);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  box-shadow:
+    0 8px 24px color-mix(in srgb, var(--popup-shadow) 40%, transparent),
+    var(--glow);
 }
 
 .menuItem {
@@ -129,7 +131,7 @@
 .menuLetter {
   min-width: 1.6em;
   padding: 0 4px;
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius-sm);
   color: var(--text-soft);
   text-align: center;
@@ -138,14 +140,14 @@
 .menuDivider {
   margin: var(--space-1) 0;
   border: 0;
-  border-top: 1px solid var(--border);
+  border-top: var(--border-width) var(--border-style) var(--border);
 }
 
 .tabBar {
   display: flex;
   align-items: center;
   padding: 0 var(--space-3);
-  border-bottom: 1px solid var(--border);
+  border-bottom: var(--border-width) var(--border-style) var(--border);
 }
 
 .tabs {
@@ -254,6 +256,6 @@
 
 .startError {
   margin: 0 0 var(--space-3);
-  color: var(--danger);
+  color: var(--danger-text);
   overflow-wrap: anywhere;
 }
