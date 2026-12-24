@@ -1405,6 +1405,47 @@ describe('AutoFix', () => {
       expect(waits()).toBe(true);
     });
 
+    it.each(['before', 'after'])(
+      'settles a private host question when the agent replies %s a lost acknowledgment',
+      async (when) => {
+        const { reply, threads, store, threadId, waiting, sessions, autoFix, notifier } =
+          await asked();
+        const { messages } = await threads.reply(threadId, 'What would the metric cost?');
+        const id = -messages.findLast((m) => m.privateReplyPending)!.id;
+        threads.askOwner('A', id, 'Is 1 ms fine?');
+        const started = Promise.withResolvers<string>();
+        const ack = Promise.withResolvers<boolean>();
+        const send = vi.fn((text: string) => {
+          started.resolve(text);
+          return ack.promise;
+        });
+        sessions.setInbox('A', { open: async () => ({ send, close: vi.fn() }) });
+        const delivery = reply([own('C_private', 'Yes, fine.')]);
+        const text = await started.promise;
+        await new Promise((done) => setImmediate(done));
+        const changed = vi.fn();
+        notifier.on('changed', ({ topic }) => topic === 'sessions' && changed());
+        const answer = () => threads.agentReply('A', id, 'That works.', true);
+        if (when === 'before') await answer();
+        ack.reject(new Error('lost acknowledgment'));
+        await delivery;
+        expect(text).toContain(`[sessionhub comment ${id} `);
+        if (when === 'after') {
+          expect(store.openHostQuestion(KEY, 'T_a')?.question).toBe('Is 1 ms fine?');
+          await answer();
+        }
+        expect(store.openHostQuestion(KEY, 'T_a')).toBeNull();
+        const entry = waiting().find((entry) => entry.threadId === 'T_a');
+        expect(entry?.question).toBeUndefined();
+        expect(entry?.discussion).toBe(true);
+        await new Promise((done) => setImmediate(done));
+        expect(changed).toHaveBeenCalled();
+        expect(store.getThread(threadId)?.fix).toBe(false);
+        await autoFix.run();
+        expect(send).toHaveBeenCalledOnce();
+      },
+    );
+
     it('stays private when the session asked in a private discussion', async () => {
       const { reply, got, typed, waits, threads, store, threadId, waiting } = await asked();
       const { messages } = await threads.reply(threadId, 'What would the metric cost?');

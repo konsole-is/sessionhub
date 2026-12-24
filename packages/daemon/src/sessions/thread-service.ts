@@ -31,7 +31,7 @@ const REVIEW_GUIDE = [
 type StagedComment = { commit: () => void; reject: () => void };
 
 type ReviewBlock = {
-  threadId?: number;
+  commentId?: number;
   staged?: StagedComment;
   block: string;
   target?: { key: string; id: string; ref: string; acceptsAnswer?: () => boolean };
@@ -528,8 +528,10 @@ export class ThreadService {
             parts.push({
               entry,
               target,
+              commentId: answer.privateId,
               record: () => {
                 this.store.clearHostQuestion(item.key, entry.threadId!);
+                this.reviews.touch(item.key);
               },
               block: formatComment(
                 { ...this.get(threadId), id: answer.privateId },
@@ -549,7 +551,7 @@ export class ThreadService {
           parts.push({
             entry,
             target,
-            threadId,
+            commentId: threadId,
             comment: entry.kind === 'comment' ? quote : undefined,
             block: answer
               ? formatComment(
@@ -635,7 +637,7 @@ export class ThreadService {
       let attempt: number;
       const finish = (accepted: boolean) => {
         this.store.transaction(() => {
-          for (const { target, record, staged } of parts[0]!) {
+          for (const { target, staged } of parts[0]!) {
             if (!target) continue;
             const { key, id } = target;
             this.store.finishHostSend(key, id, attempt, accepted);
@@ -643,8 +645,7 @@ export class ThreadService {
               staged?.reject();
               continue;
             }
-            if (staged) staged.commit();
-            else if (target.acceptsAnswer?.() !== false) record?.();
+            staged?.commit();
             sent.set(key, [...(sent.get(key) ?? []), id]);
           }
         });
@@ -661,9 +662,9 @@ export class ThreadService {
             }
           });
           for (const part of parts[0]!) {
-            const { threadId, target, record } = part;
-            if (threadId === undefined) continue;
-            part.staged = this.stageComment(threadId, () => {
+            const { commentId, target, record } = part;
+            if (commentId === undefined) continue;
+            part.staged = this.stageComment(commentId, () => {
               if (target?.acceptsAnswer?.() !== false) record?.();
             });
           }
