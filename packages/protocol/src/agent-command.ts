@@ -266,6 +266,8 @@ function scanAgy(
       ? parsed.spans.find(({ start, end }, i) => {
           const key = command.slice(start, end);
           const binding = aliases.get(key);
+          const argument = parsed.aliasArguments?.get(start);
+          if (argument) return binding && !argument.has(key);
           return binding && !expanding.has(key) && (binding.global || (allowAlias && i === index));
         })
       : undefined;
@@ -277,9 +279,27 @@ function scanAgy(
         const prefix = command.slice(parsed.spans[0]!.start, span.start);
         const args = command.slice(span.end, parsed.end);
         const previousLaunch = launch;
-        expanding.add(key);
-        visitList(parse(prefix + alias.value + args), scope, true, aliases);
-        expanding.delete(key);
+        const replacement = prefix + alias.value;
+        const calls = parse(replacement + args);
+        const argument = parsed.aliasArguments?.get(span.start);
+        const expandNext = shell === 'bash' && /[ \t]$/.test(alias.value);
+        if (parsed.aliasArguments || expandNext) {
+          const positions = new Map<number, Set<string>>();
+          for (const [start, seen] of parsed.aliasArguments ?? []) {
+            if (start > span.end) positions.set(replacement.length + start - span.end, seen);
+          }
+          if (argument)
+            positions.set(
+              prefix.length + /^[ \t]*/.exec(alias.value)![0].length,
+              new Set([...argument, key]),
+            );
+          if (expandNext)
+            positions.set(replacement.length + /^[ \t]*/.exec(args)![0].length, new Set());
+          for (const call of calls) call.aliasArguments = positions;
+        }
+        if (!argument) expanding.add(key);
+        visitList(calls, scope, true, aliases);
+        if (!argument) expanding.delete(key);
         if (scope.home !== previous) scope.home = null;
         const originalHome = assigned === undefined ? previous : assigned;
         if (
@@ -711,6 +731,7 @@ interface Heredoc {
 }
 
 type ShellCall = ReturnType<typeof shellWords> & {
+  aliasArguments?: Map<number, Set<string>>;
   separator?: string;
   group?: ShellGroup;
   conditional?: boolean;

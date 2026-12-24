@@ -848,6 +848,32 @@ it('checks Zsh alias options and distinguishes global and suffix aliases', () =>
   expect(scan('alias -g user=HOME=/work\nenv user agy')).toEqual({ home: '/work' });
 });
 
+it('expands the next Bash alias after a trailing space or tab', () => {
+  const aliases = "alias run='env ' work='HOME=/work' agy='HOME=/other agy'\n";
+  expect(agyCommand(aliases + 'run agy')).toEqual({ home: '/other' });
+  expect(agyCommand(aliases + 'run work agy')).toEqual({ home: '/work' });
+  expect(agyCommand(aliases + 'run run agy')).toEqual({ home: '/other' });
+  expect(agyCommand("alias run='env\t' work='HOME=/work ' start=agy\nrun work start")).toEqual({
+    home: '/work',
+  });
+  expect(agyCommand("alias run='env ' work='HOME=$OTHER agy'\nrun work")).toEqual({
+    home: '$OTHER',
+  });
+  expect(agyCommand("alias run='env ' agy=codex\nrun agy")).toBeUndefined();
+});
+
+it('limits Bash argument expansion to the next eligible unquoted word', () => {
+  const aliases = "alias run='env ' plain=env agy=codex\n";
+  for (const command of ['plain agy', 'run "agy"', 'run \\agy', 'run FLAG=1 agy', 'run >out agy'])
+    expect(agyCommand(aliases + command)).toEqual({ home: undefined });
+  expect(agyCommand("alias run='env ' next=work work='HOME=/work agy'\nrun next")).toEqual({
+    home: '/work',
+  });
+  expect(agyCommand("alias run='env ' next='HOME=/work' agy=codex\nrun next agy")).toEqual({
+    home: '/work',
+  });
+});
+
 it('does not assume a cleared home or expand a quoted tilde', () => {
   expect(agyCommand('HOME=/work exec -c agy')).toEqual({ home: null });
   expect(agyCommand('exec -cl env HOME=/other agy')).toEqual({ home: '/other' });

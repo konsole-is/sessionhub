@@ -1744,6 +1744,30 @@ describe('daemon over its socket', () => {
     expect(await check('native')).toMatchObject([{ agent: 'gemini' }]);
   });
 
+  it('uses the Gemini home after a trailing-space Bash alias', async () => {
+    const work = join(home, 'work home');
+    const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
+    await restartDaemon(undefined, { env: { ...daemonEnv(), PATH: home, SHELL: '/bin/bash' } });
+    await setConfig({
+      agents: {
+        dynamic: {
+          command: `alias run='env ' agy='${variable}=$OTHER agy'\nrun agy`,
+          resume: null,
+        },
+        work: {
+          command: `alias run='env ' work='${variable}="${work}"'\nrun work agy --server`,
+          resume: null,
+        },
+      },
+    });
+    expect(await client.request('install.status', { profile: 'work' })).toMatchObject([
+      { agent: 'gemini', configDir: join(work, '.gemini', 'config') },
+    ]);
+    expect(await client.request('install.status', { profile: 'dynamic' })).toMatchObject([
+      { agent: 'gemini', configDir: '', problem: expect.stringContaining('--config-dir') },
+    ]);
+  });
+
   it('keeps Gemini callbacks on the running daemon when the profile changes home', async () => {
     const work = join(home, 'work home');
     const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
