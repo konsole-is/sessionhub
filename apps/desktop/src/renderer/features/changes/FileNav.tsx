@@ -196,9 +196,10 @@ function BranchLine({ workspace, showName }: { workspace: Workspace; showName: b
  * Whether a group is open. A group starts open unless it waits for nothing: the files that
  * main already has, or a group whose files are all reviewed. It folds when its last file is
  * marked reviewed, and opens when the selection moves into it or a new `reveal` asks for it.
+ * After a `reveal`, a group that mounts around the selection starts open.
  */
 function useGroupOpen(startsOpen: boolean, done: boolean, holdsSelection: boolean, reveal: number) {
-  const [open, setOpen] = useState<boolean | null>(null);
+  const [open, setOpen] = useState<boolean | null>(holdsSelection && reveal > 0 ? true : null);
   const [seen, setSeen] = useState({ done, holdsSelection, reveal });
   if (seen.done !== done || seen.holdsSelection !== holdsSelection || seen.reveal !== reveal) {
     setSeen({ done, holdsSelection, reveal });

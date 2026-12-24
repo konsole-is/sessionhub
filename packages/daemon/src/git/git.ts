@@ -677,7 +677,7 @@ async function diffRevisions(
       }
       rest = rest.slice(start);
       if (rest.length > MAX_FILE_DIFF) {
-        addLine(rest);
+        if (!skipping) addLine(rest);
         rest = '';
         skipping = true;
       }

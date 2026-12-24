@@ -73,6 +73,15 @@ export function focusFirstPart(view: HTMLElement): boolean {
   return focusFirstOf(columnsOf(view).flatMap(partsOf));
 }
 
+const headerOf = (view: HTMLElement) =>
+  [...view.querySelectorAll<HTMLElement>('[data-part-header]')].find(shown);
+
+/** Focuses the header of a view, as useParts reads it. False when it has none. */
+export function focusHeader(view: HTMLElement | null): boolean {
+  const header = view && headerOf(view);
+  return !!header && focusPart(header);
+}
+
 /**
  * Lets Shift and an arrow move between the parts of a view, the element of ref. The columns
  * of the view are its `data-part-column` elements, or the view itself when it has none. The
@@ -94,7 +103,7 @@ export function useParts(ref: RefObject<HTMLElement | null>) {
     const view = ref.current;
     if (!view) return false;
     const columns = columnsOf(view);
-    const header = view.querySelector<HTMLElement>('[data-part-header]');
+    const header = headerOf(view);
     if (header?.contains(target)) {
       if (move === 'down') return focusFirstPart(view);
       if (move === 'up') return false;
@@ -111,7 +120,7 @@ export function useParts(ref: RefObject<HTMLElement | null>) {
     const after = (part: HTMLElement) =>
       !!(target.compareDocumentPosition(part) & Node.DOCUMENT_POSITION_FOLLOWING);
     const before = index === -1 ? parts.filter((part) => !after(part)) : parts.slice(0, index);
-    if (move === 'up') return focusFirstOf(before.reverse()) || (!!header && focusPart(header));
+    if (move === 'up') return focusFirstOf(before.reverse()) || focusHeader(view);
     if (move === 'down')
       return focusFirstOf(index === -1 ? parts.filter(after) : parts.slice(index + 1));
     const next = columns[columns.indexOf(column) + (move === 'right' ? 1 : -1)];

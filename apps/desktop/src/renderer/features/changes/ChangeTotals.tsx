@@ -1,7 +1,8 @@
 import { useEffect, useId, useState } from 'react';
 import type { Workspace } from '@sessionhub/protocol';
 import { plural } from '../../components/format.ts';
-import { isTerminal, isTextField } from '../../shortcuts.ts';
+import { dialogOrInboxOpen } from '../../components/Dialog.tsx';
+import { isInOpenPopup, isTerminal, isTextField } from '../../shortcuts.ts';
 import { DiffStat } from './DiffStat.tsx';
 import { lineTotals, type KindTotal, type LineKind } from './totals.ts';
 import styles from './ChangeTotals.module.css';
@@ -46,6 +47,7 @@ function Entry({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.isComposing) return;
       if (isTerminal(event.target) || isTextField(event.target)) return;
+      if (isInOpenPopup(event.target) || dialogOrInboxOpen()) return;
       event.preventDefault();
       event.stopPropagation();
       setTable(null);
@@ -53,7 +55,7 @@ function Entry({
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [table]);
-  const { additions, deletions, kinds } = lineTotals(workspace);
+  const { additions, deletions, kinds, uncounted } = lineTotals(workspace);
   return (
     <li
       className={styles.entry}
@@ -76,7 +78,8 @@ function Entry({
       >
         {workspace.pullRequest && <span>#{workspace.pullRequest.number}</span>}{' '}
         <span className={styles.name}>{workspace.name}</span>{' '}
-        <DiffStat additions={additions} deletions={deletions} />
+        <DiffStat additions={additions} deletions={deletions} />{' '}
+        {uncounted > 0 && <span>incomplete</span>}
         <Mix kinds={kinds} />
       </button>
       <div
@@ -102,6 +105,7 @@ function Entry({
             ))}
           </tbody>
         </table>
+        {uncounted > 0 && <p>{plural(uncounted, 'file is', 'files are')} too large to count</p>}
       </div>
     </li>
   );

@@ -159,6 +159,21 @@ describe('the totals of the Changes tab', () => {
       window.removeEventListener('keydown', onKey);
     });
 
+    it('leaves Escape to an open menu', async () => {
+      show([api]);
+      const user = userEvent.setup();
+      const menu = document.body.appendChild(document.createElement('div'));
+      menu.dataset.section = 'dialogs';
+      const item = menu.appendChild(document.createElement('button'));
+      const onKey = vi.fn();
+      item.addEventListener('keydown', onKey);
+      await user.hover(await entry(/#120/));
+      item.focus();
+      await user.keyboard('{Escape}');
+      expect(onKey).toHaveBeenCalled();
+      menu.remove();
+    });
+
     it('leaves Escape to a text field', async () => {
       show([api]);
       const user = userEvent.setup();
@@ -171,6 +186,13 @@ describe('the totals of the Changes tab', () => {
       expect(onKey).toHaveBeenCalled();
       field.remove();
     });
+  });
+
+  it('marks a total as incomplete when the daemon did not count a large file', async () => {
+    const large = diffFile({ tooLarge: true, hunks: [], additions: 0, deletions: 0 });
+    show([{ ...api, diff: [large] }]);
+    expect(await entry(/#120/)).toHaveTextContent(/\+0 -0\s*incomplete/);
+    expect(await entry(/#120/)).toHaveAccessibleDescription(/1 file is too large to count/);
   });
 
   it('leaves out a folder with no changes', async () => {

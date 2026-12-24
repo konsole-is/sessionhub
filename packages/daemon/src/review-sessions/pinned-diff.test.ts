@@ -50,7 +50,7 @@ describe('pinnedDiff', manyGitCommands, () => {
     writeFileSync(join(repo.dir, 'long.txt'), 'old\n');
     const base = commit('base');
     writeFileSync(join(repo.dir, 'lines.txt'), 'new line of text\n'.repeat(600_000));
-    writeFileSync(join(repo.dir, 'long.txt'), `${'y'.repeat(9 * 1024 * 1024)}\nlast\n`);
+    writeFileSync(join(repo.dir, 'long.txt'), `${'+'.repeat(25 * 1024 * 1024)}\nlast\n`);
     const files = await pinnedDiff(repo.dir, base, commit('head'));
     expect(files).toMatchObject([
       { path: 'lines.txt', tooLarge: true, hunks: [], additions: 600_000, deletions: 3 },

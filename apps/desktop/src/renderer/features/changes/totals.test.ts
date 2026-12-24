@@ -121,6 +121,28 @@ describe('lineTotals', () => {
     expect(totals.kinds.map(({ files }) => files)).toEqual([0, 0, 1]);
   });
 
+  it('counts a file once when it became a symlink, with the lines of both sides', () => {
+    const totals = lineTotals(
+      workspace({
+        diff: [
+          diffFile({ path: 'retry.ts', status: 'deleted', additions: 0, deletions: 9 }),
+          diffFile({ path: 'retry.ts', status: 'added', additions: 1, deletions: 0 }),
+        ],
+        changes: [],
+      }),
+    );
+    expect(totals.kinds[0]).toMatchObject({ files: 1, additions: 1, deletions: 9 });
+  });
+
+  it('tells how many files the daemon did not count', () => {
+    const large = (path: string, additions: number) =>
+      diffFile({ path, tooLarge: true, hunks: [], additions, deletions: 0 });
+    const uncounted = (diff: ReturnType<typeof large>[]) =>
+      lineTotals(workspace({ diff, changes: [] })).uncounted;
+    expect(uncounted([large('a.ts', 0), large('b.ts', 600_000)])).toBe(1);
+    expect(uncounted([large('b.ts', 600_000)])).toBe(0);
+  });
+
   it('counts the files that the base branch already has', () => {
     const totals = lineTotals(
       workspace({

@@ -2099,6 +2099,24 @@ describe('App thread focus', () => {
     expect(screen.getByTitle('retry.go')).toHaveFocus();
   });
 
+  it('goes from the tab row to the totals of a review session and back', async () => {
+    const review = { slug: 'acme/api', number: 7, title: 'Renew', author: 'sam' };
+    setup([session({ id: 's1', title: 'Review Renew', review })], {
+      'reviews.get': ({ sessionId }) => reviewView({ sessionId }),
+      'files.read': () => ({ content: fileContent }),
+    });
+    await screen.findByRole('heading', { name: 'Review Renew' });
+    const user = userEvent.setup();
+    const tab = screen.getByRole('tab', { name: /Changes/ });
+    await user.click(tab);
+    const totals = within(await screen.findByRole('list', { name: 'Total changes' }));
+    act(() => tab.focus());
+    await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
+    expect(totals.getByRole('button')).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
+    expect(tab).toHaveFocus();
+  });
+
   it('leaves Alt+Down to a comment field instead of moving to the next session', async () => {
     setup([session({ id: 's1' }), session({ id: 's2', title: 'Fix login' })], {
       'changes.get': () => changesView(),

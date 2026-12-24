@@ -279,6 +279,29 @@ describe('ReviewView totals', () => {
 });
 
 describe('ReviewView totals with an empty filter', () => {
+  it('shows the row of the file in a group whose files are all reviewed', async () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    const base = reviewView();
+    const files = [changeFile({ reviewed: true })];
+    bridge(
+      reviewView({
+        reviewedHead: 'aaaa',
+        changedSinceReview: [],
+        workspace: {
+          ...base.workspace,
+          changes: [{ ...base.workspace.changes[0]!, files }],
+        },
+      }),
+    );
+    show();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Changed since your review (0)' }));
+    const totals = screen.getByRole('list', { name: 'Total changes' });
+    await user.click(within(totals).getByRole('button'));
+    expect(scrollIntoView.mock.contexts).toContain(await screen.findByTitle('retry.go'));
+  });
+
   it('turns the filter off to open a file when it hides them all', async () => {
     Element.prototype.scrollIntoView = vi.fn();
     bridge(reviewView({ reviewedHead: 'aaaa', changedSinceReview: [] }));

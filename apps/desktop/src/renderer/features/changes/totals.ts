@@ -40,20 +40,34 @@ const sum = (files: Lines[]): Lines => ({
   deletions: files.reduce((total, file) => total + file.deletions, 0),
 });
 
+const pathsOf = (files: DiffFile[]) => new Set(files.map((file) => file.path));
+
+export interface LineTotals extends Lines {
+  /** In a fixed order, also a kind without files. */
+  kinds: KindTotal[];
+  /** How many files have lines that the totals miss, because an older daemon did not count them. */
+  uncounted: number;
+}
+
 /**
- * The lines that a folder adds and deletes: in total, and for each kind in a fixed order. They
- * include the files that the base branch already has, as the page of a pull request does.
+ * The lines that a folder adds and deletes. They include the files that the base branch already
+ * has, as the page of a pull request does.
  */
-export function lineTotals({ diff, changes }: Workspace): Lines & { kinds: KindTotal[] } {
+export function lineTotals({ diff, changes }: Workspace): LineTotals {
   const roles = new Map(
     changes.flatMap((change) => change.files.map((file) => [file.path, file.role] as const)),
   );
-  const byKind = Map.groupBy(diff, (file) =>
-    file.binary ? 'other' : lineKind(file.path, roles.get(file.path)),
+  // A file that became a symlink, or stopped being one, is in the diff two times.
+  const binary = pathsOf(diff.filter((file) => file.binary));
+  const byKind = Map.groupBy(diff, ({ path }) =>
+    binary.has(path) ? 'other' : lineKind(path, roles.get(path)),
   );
   const kinds = (['production', 'tests', 'other'] as const).map((kind) => {
     const files = byKind.get(kind) ?? [];
-    return { kind, files: files.length, ...sum(files) };
+    return { kind, files: pathsOf(files).size, ...sum(files) };
   });
-  return { ...sum(diff), kinds };
+  const uncounted = diff.filter(
+    (file) => file.tooLarge && !file.binary && file.additions + file.deletions === 0,
+  );
+  return { ...sum(diff), kinds, uncounted: pathsOf(uncounted).size };
 }

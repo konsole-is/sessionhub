@@ -119,6 +119,11 @@
   color: var(--text-dim);
 }
 
+.breakdown p {
+  margin: var(--space-1) 0 0;
+  color: var(--text-dim);
+}
+
 .key {
   display: inline-block;
   width: 8px;
