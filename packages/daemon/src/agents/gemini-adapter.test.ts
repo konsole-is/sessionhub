@@ -12,6 +12,7 @@ import { slashed } from '../../../../test/platform.ts';
 import { writeProgram } from '../../test/fake-program.ts';
 import { fakeAgentCommand, testDaemonPaths } from '../../test/helpers.ts';
 import { waitFor, waitForAgentArgs } from '../../test/review-daemon.ts';
+import { geminiSettings } from './gemini-status.ts';
 import { transcriptEntries } from './transcript.ts';
 import { Daemon } from '../daemon.ts';
 
@@ -22,6 +23,7 @@ let paths: ReturnType<typeof testDaemonPaths>;
 const cli = slashed(fileURLToPath(new URL('../../../cli/bin/sessionhub.js', import.meta.url)));
 const env = () => ({
   HOME: home,
+  USERPROFILE: home,
   SESSIONHUB_RUNTIME_DIR: paths.runtimeDir,
   PATH: home + delimiter + process.env.PATH,
 });
@@ -82,7 +84,8 @@ async function start() {
   const { statusLine } = JSON.parse(args[args.indexOf('--settings') + 1]!);
   const rawStatus = (input: string) =>
     new Promise<string>((done, fail) => {
-      const child = spawn('sh', ['-c', statusLine.command], {
+      const child = spawn(statusLine.command, {
+        shell: true,
         cwd: cwd(),
         env: { ...process.env, ...env(), SESSIONHUB_SESSION: id },
       });
@@ -182,7 +185,11 @@ it('routes each call from a shared MCP process to its own conversation in one fo
 it('keeps the existing status command and passes its input through unchanged', async () => {
   mkdirSync(join(home, '.gemini', 'antigravity-cli'), { recursive: true });
   const original = JSON.stringify({
-    statusLine: { type: 'command', command: 'cat', stack_with_default: false },
+    statusLine: {
+      type: 'command',
+      command: 'node -e "process.stdin.pipe(process.stdout)"',
+      stack_with_default: false,
+    },
   });
   writeFileSync(settings(), original);
   const a = await start();
@@ -463,7 +470,12 @@ it.each(['', '{', 'null'])(
     mkdirSync(join(home, '.gemini', 'antigravity-cli'), { recursive: true });
     writeFileSync(
       settings(),
-      JSON.stringify({ statusLine: { type: 'command', command: 'printf "owner "; cat' } }),
+      JSON.stringify({
+        statusLine: {
+          type: 'command',
+          command: 'node -e "process.stdout.write(\'owner \'); process.stdin.pipe(process.stdout)"',
+        },
+      }),
     );
     const a = await start();
     await a.status('a');
@@ -859,3 +871,84 @@ it('starts a new owner turn after a reminder and a missed final Stop', async () 
   expect(a.session()).toMatchObject({ state: 'idle', attention: null });
   expect(daemon.store.activityOf([a.id]).some((row) => row.text === 'New prompt')).toBe(true);
 });
+
+it('uses cmd and the Windows profile for a packaged status command', () => {
+  mkdirSync(join(home, '.gemini', 'antigravity-cli'), { recursive: true });
+  writeFileSync(
+    settings(),
+    JSON.stringify({ statusLine: { command: 'echo ready', stack_with_default: false } }),
+  );
+  const cli = {
+    command: 'C:\\Program Files\\Sessionhub.exe',
+    args: ['app cli.js'],
+    env: { ELECTRON_RUN_AS_NODE: '1' },
+  };
+  const { statusLine } = JSON.parse(
+    geminiSettings(cli, 'launch', { HOME: cwd(), USERPROFILE: home }, 'win32'),
+  );
+  expect(statusLine.stack_with_default).toBe(false);
+  expect(statusLine.command).toBe(
+    'set "NoDefaultCurrentDirectoryInExePath=1" && set "ELECTRON_RUN_AS_NODE=1" && "C:\\Program Files\\Sessionhub.exe" "app cli.js" "gemini-status" "launch"',
+  );
+  expect(() => geminiSettings({ ...cli, args: ['%PATH%'] }, 'launch', {}, 'win32')).toThrow(
+    'cmd.exe',
+  );
+});
+
+it.each(['phase', 'pull request'])('withdraws a pending Done report for a new %s', async (work) => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  await call('a', 'end_turn', {
+    waiting_for: 'done',
+    summary: 'Finished',
+    delivered: [{ item: 'A', delivered: 'B' }],
+  });
+  if (work === 'phase')
+    await call('a', 'report_status', {
+      summary: 'More work',
+      phases: [{ title: 'Follow up', state: 'doing' }],
+    });
+  else
+    await call('a', 'add_artifact', {
+      kind: 'pr',
+      title: 'Follow up',
+      url: 'https://github.com/example/repo/pull/42',
+    });
+  await stop('a', { continuationActive: true });
+  expect(a.session().done).toBeNull();
+});
+
+it.each([true, false])(
+  'discards a status sample that finishes after Stop (canceled %s)',
+  async (canceled) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await call('a', 'end_turn', { waiting_for: 'answer', question: 'Continue?' });
+    const pending = Promise.withResolvers<void>();
+    const refresh = vi.spyOn(daemon.sessions, 'refreshAgents').mockReturnValueOnce(pending.promise);
+    const old = rpc.request('gemini.status', {
+      ...daemon.sessions.geminiStatus(a.id)!,
+      sessionId: a.id,
+      launchId: a.terminal.id,
+      agentState: 'working',
+      toolConfirmationPending: canceled,
+    });
+    try {
+      await waitFor(() => refresh.mock.calls.length > 0);
+      await stop('a', canceled ? { terminationReason: 'USER_CANCELED' } : {});
+    } finally {
+      refresh.mockRestore();
+      pending.resolve();
+      await old;
+    }
+    expect(a.session()).toMatchObject(
+      canceled
+        ? { state: 'idle', attention: null }
+        : { state: 'needs_you', attention: 'Continue?' },
+    );
+    expect(daemon.sessions.gemini.activeTurn(a.id)).toBeUndefined();
+    expect(daemon.sessions.geminiStatus(a.id)?.conversationId).toBe('a');
+  },
+);

@@ -32,7 +32,7 @@ export async function geminiStatusCommand(launchId?: string): Promise<number> {
   const raw = (await readStdin()) ?? '';
   const sessionId = process.env.SESSIONHUB_SESSION;
   const sent = sessionId && launchId ? report(raw, launchId, sessionId).catch(() => {}) : undefined;
-  const line = ownerStatusLine(process.env.HOME);
+  const line = ownerStatusLine();
   if (line) {
     const child = spawn(line.command, { shell: true, stdio: ['pipe', 'inherit', 'inherit'] });
     child.stdin.on('error', () => {});

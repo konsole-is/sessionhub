@@ -316,6 +316,7 @@ export class GeminiAdapter {
         if (!canceled && payload.fullyIdle !== true) return;
         if (canceled) {
           resetTurn(id, 'canceled');
+          launch.generation++;
           delete launch.turn;
           patch.state = 'idle';
           patch.done = null;
@@ -357,6 +358,7 @@ export class GeminiAdapter {
       patch.attention = said.waitingOn.slice(0, 160);
       patch.attentionKind = null;
     }
+    launch.generation++;
     delete launch.turn;
     this.update(id, patch);
   }

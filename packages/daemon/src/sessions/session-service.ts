@@ -3374,8 +3374,7 @@ export class SessionService {
     if (enterAfterCheck && sibling.worktrees.some(({ path }) => isHeldOpen(path))) return false;
     const shell = this.shellCommand(record.id, enterAfterCheck ? record.cwd : undefined);
     if (gemini)
-      command +=
-        ' --settings ' + shellQuote(geminiSettings(this.cliCommand, record.id, this.env.HOME));
+      command += ' --settings ' + shellQuote(geminiSettings(this.cliCommand, record.id, this.env));
     this.store.insertTerminal(record);
     this.launches.set(record.id, {
       command,

@@ -711,8 +711,11 @@ export class McpTools {
     overviewChanged(this.notifier, this.store, session.id);
     // Open work that the done report does not account for ends the done state.
     const current = this.store.getSession(session.id);
-    const done = current?.done;
+    const done =
+      current?.done ??
+      (current?.agent === 'gemini' ? this.sessions.gemini.activeTurn(session.id)?.done : undefined);
     if (
+      current &&
       done &&
       this.canReport(current) &&
       done.clearedAt === null &&

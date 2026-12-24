@@ -1,9 +1,10 @@
-import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
+import type { CliCommand } from '@sessionhub/protocol/node';
 import { readRegularFile } from '../fs/regular-file.ts';
+import { geminiCommand, geminiHome } from './gemini-command.ts';
 
-export function ownerStatusLine(home = homedir()) {
+export function ownerStatusLine(env = process.env, platform = process.platform) {
+  const home = geminiHome(env, platform);
   try {
     const file = readRegularFile(
       join(home, '.gemini', 'antigravity-cli', 'settings.json'),
@@ -21,18 +22,22 @@ export function ownerStatusLine(home = homedir()) {
 }
 
 /** Only the visible terminal gets this override. Keep the owner's command out of shell history. */
-export function geminiSettings(cli: CliCommand, launchId: string, home?: string) {
-  const variables = Object.entries(cli.env ?? {}).map(
-    ([name, value]) => name + '=' + shellQuote(value),
+export function geminiSettings(
+  cli: CliCommand,
+  launchId: string,
+  env = process.env,
+  platform = process.platform,
+) {
+  const command = geminiCommand(
+    { ...cli, args: [...cli.args, 'gemini-status', launchId] },
+    platform,
   );
-  const words = [cli.command, ...cli.args, 'gemini-status', launchId].map(shellQuote);
-  const command = [...variables, ...words].join(' ');
   return JSON.stringify({
     statusLine: {
       type: 'command',
       enabled: true,
       command,
-      stack_with_default: ownerStatusLine(home)?.stack ?? true,
+      stack_with_default: ownerStatusLine(env, platform)?.stack ?? true,
     },
   });
 }
