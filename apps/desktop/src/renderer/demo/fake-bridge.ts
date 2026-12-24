@@ -91,6 +91,7 @@ export function createFakeBridge({
       },
     },
     saveConfig,
+    startTheme: null,
     showSession: async () => {},
     onShowSession: none,
     onLeaveTour: none,

@@ -98,8 +98,8 @@ describe('SettingsView', () => {
     await screen.findByRole('spinbutton', { name: 'Search depth' });
     tabButton('General').focus();
     await user.keyboard('{ArrowDown}');
-    expect(tabButton('Agents')).toHaveFocus();
-    expect(tabButton('Agents')).toHaveAttribute('aria-current', 'page');
+    expect(tabButton('Themes')).toHaveFocus();
+    expect(tabButton('Themes')).toHaveAttribute('aria-current', 'page');
   });
 
   it('saves a folder added to the folders that the launcher searches', async () => {

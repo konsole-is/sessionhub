@@ -100,6 +100,7 @@ const bridge: Bridge = {
     },
   },
   saveConfig: (config) => ipcRenderer.invoke(channels.saveConfig, config),
+  startTheme: ipcRenderer.sendSync(channels.startTheme) as Bridge['startTheme'],
   showSession: (sessionId) => ipcRenderer.invoke(channels.requestShowSession, sessionId),
   onShowSession: (listener) => subscribe(channels.showSession, listener),
   onLeaveTour: (listener) => subscribe(channels.leaveTour, listener),

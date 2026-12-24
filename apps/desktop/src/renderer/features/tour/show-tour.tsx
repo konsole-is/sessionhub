@@ -9,15 +9,19 @@ import { tours } from './tours.ts';
 import { renderPage } from '../../render-page.tsx';
 
 /**
- * Renders a tour on demo data. Of `live`, the app gets only the window buttons and the sounds of
- * notifications.
+ * Renders a tour on demo data. Of `live`, the app gets only the window buttons, the sounds of
+ * notifications and the theme of the user.
  */
 export async function showTour(id: TourId, live: Bridge): Promise<void> {
   const tour = await tours[id].load();
   const { bridge } = startDemo(tour);
+  const { startTheme } = live;
+  if (startTheme)
+    await bridge.saveConfig({ ...(await bridge.request('config.get', {})), theme: startTheme });
   setBridge({
     ...bridge,
     platform: live.platform,
+    startTheme,
     appWindow: live.appWindow,
     alerts: { ...bridge.alerts, onPlaySound: live.alerts.onPlaySound },
   });

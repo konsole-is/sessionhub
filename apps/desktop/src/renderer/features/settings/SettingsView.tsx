@@ -42,6 +42,7 @@ import { NotificationsSection } from './NotificationsSection.tsx';
 import { SearchContext } from './search.ts';
 import { SettingsGroup } from './SettingsGroup.tsx';
 import { SpeechSection } from './SpeechSection.tsx';
+import { ThemesSection } from '../themes/ThemesSection.tsx';
 import { settingsTabs, type SectionId } from './tabs.ts';
 import { WalkthroughGroup } from './WalkthroughGroup.tsx';
 import styles from './Settings.module.css';
@@ -379,6 +380,8 @@ function Section({
   switch (id) {
     case 'general':
       return <General {...props} />;
+    case 'themes':
+      return <ThemesSection {...props} />;
     case 'agents':
       return <Agents {...props} />;
     case 'terminal':

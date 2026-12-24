@@ -35,13 +35,13 @@ function guard(window: BrowserWindow): void {
 
 const webPreferences = { preload, contextIsolation: true, sandbox: true, nodeIntegration: false };
 
-export function createMainWindow(): BrowserWindow {
+export function createMainWindow(backgroundColor: string): BrowserWindow {
   const window = new BrowserWindow({
     width: 1440,
     height: 900,
     minWidth: 960,
     minHeight: 600,
-    backgroundColor: '#0e0e10',
+    backgroundColor,
     title: 'sessionhub',
     autoHideMenuBar: true,
     ...mainFrame(process.platform),

@@ -1,3 +1,4 @@
+import { builtInThemes } from '@sessionhub/protocol/themes';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -79,6 +80,7 @@ it('runs the tour apart from the live app, and leaves for a place in it', async 
   storage.setItem('sessionhub.lastSession', 'live-session');
   document.body.innerHTML = '<div id="root"></div>';
   const live = liveBridge();
+  live.bridge.startTheme = { use: 'phosphor', animations: true };
 
   await act(() => {
     const started = startTour('sessions', live.bridge);
@@ -90,6 +92,10 @@ it('runs the tour apart from the live app, and leaves for a place in it', async 
     await user.click(within(await card(stop)).getByRole('button', { name: 'Next' }));
   const last = await card(sessionsTour.stops.length - 1);
 
+  // The page has the theme of the user, also after the demo gave its configuration.
+  expect(getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()).toBe(
+    builtInThemes.find(({ id }) => id === 'phosphor')!.base.accent,
+  );
   // The app of the tour stored the demo session that it shows, and the live storage kept its own.
   await waitFor(() =>
     expect(window.localStorage.getItem('sessionhub.lastSession')).toMatch(/^demo-/),

@@ -62,11 +62,35 @@ describe('the style files', () => {
     },
   );
 
+  it.each(files)('%s keeps an outline on what the keyboard reaches', (path) => {
+    const rules =
+      readFileSync(join(root, path), 'utf8').match(/[^{}]*:focus-visible[^{}]*\{[^{}]*\}/g) ?? [];
+    expect(rules.filter((rule) => /outline: (?:none|0)\b/.test(rule))).toEqual([]);
+  });
+
+  it.each(files.filter((path) => !pictures.includes(path)))(
+    '%s fades no text with opacity, which lowers its contrast',
+    (path) => {
+      const rules =
+        readFileSync(join(root, path), 'utf8').match(/[^{}]*\{[^{}]*\bopacity: 0?\.\d[^{}]*\}/g) ??
+        [];
+      const withoutText = /disabled|\d%|\.arrow|\.wave/;
+      expect(rules.filter((rule) => !withoutText.test(rule.split('{')[0]!))).toEqual([]);
+    },
+  );
+
+  it.each(files)('%s also dims the text that takes its color from the part around it', (path) => {
+    const rules = readFileSync(join(root, path), 'utf8').match(/[^{}]*\{[^{}]*\}/g) ?? [];
+    const dims = rules.filter((rule) => /\s--text:/.test(rule));
+    expect(dims.filter((rule) => !/\scolor: var\(--text\)/.test(rule))).toEqual([]);
+  });
+
   it.each(files)('%s shows text only in shades that stay readable', (path) => {
+    // xterm.js raises the contrast of the terminal colors itself.
     const readable =
-      /^(?:text(?:-(?:soft|muted|dim|faint))?|[a-z-]+-text|on-[a-z-]+|accent-hover|code-[a-z]+)$/;
+      /^(?:text(?:-(?:soft|muted|dim|faint))?|[a-z-]+-text|on-[a-z-]+|accent-hover|code-[a-z]+|terminal-\d+)$/;
     const shades = css(path).flatMap(
-      (part) => part.match(/^\s*color:\s*var\(--([a-z-]+)/)?.[1] ?? [],
+      (part) => part.match(/^\s*color:\s*var\(--([a-z\d-]+)/)?.[1] ?? [],
     );
     expect(shades.filter((name) => !readable.test(name))).toEqual([]);
   });
