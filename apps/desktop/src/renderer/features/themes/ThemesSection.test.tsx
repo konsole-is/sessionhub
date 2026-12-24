@@ -340,6 +340,29 @@ describe('the theme editor', () => {
     expect(saveConfig).not.toHaveBeenCalled();
   });
 
+  it('takes no edits until every save that waits has ended', async () => {
+    const { press, saveConfig, stored } = setup(withTheme({}));
+    const result = (): SaveConfigResult => ({
+      saved: true,
+      config: { ...defaultConfig(), theme: stored() },
+    });
+    const endFirst = holdSave(saveConfig);
+    const endSecond = holdSave(saveConfig);
+    const endLast = holdSave(saveConfig);
+    await press('Apply Neon');
+    await press('Apply Christmas');
+    await press('Customize Midnight');
+    endFirst(result());
+    await waitFor(() => expect(saveConfig).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole('textbox', { name: 'Name' })).toBeDisabled();
+    endSecond(result());
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Name' })).toBeEnabled());
+    await press('Save');
+    expect(screen.getByRole('textbox', { name: 'Name' })).toBeDisabled();
+    endLast(result());
+    expect(await screen.findByRole('button', { name: 'Edit My Midnight' })).toBeVisible();
+  });
+
   it('waits for a save from before the owner left the page, and closes after it', async () => {
     const { press, saveConfig, stored } = setup(withTheme({}));
     const end = holdSave(saveConfig);

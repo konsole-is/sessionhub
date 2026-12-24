@@ -20,7 +20,7 @@ const subscribe = (listener: () => void) => {
 
 let text: string | null = null;
 let read: ThemeDraft | null = null;
-let saving = false;
+let saves = 0;
 
 function openDraft(): ThemeDraft | null {
   const stored = sessionStorage.getItem(OPEN_DRAFT);
@@ -40,14 +40,23 @@ function setDraft(next: ThemeDraft | null) {
   for (const listener of listeners) listener();
 }
 
-function setSaving(next: boolean) {
-  saving = next;
+function countSaves(change: 1 | -1) {
+  saves += change;
   for (const listener of listeners) listener();
+}
+
+/** Counts as a change of the themes on its way until `save` ends. */
+export async function whileSaving<T>(save: Promise<T>): Promise<T> {
+  countSaves(1);
+  try {
+    return await save;
+  } finally {
+    countSaves(-1);
+  }
 }
 
 /** The theme in the editor. It stays while the owner looks at another page, until the app closes. */
 export const useThemeDraft = () => [useSyncExternalStore(subscribe, openDraft), setDraft] as const;
 
 /** Whether a change of the themes is on its way, also one from before the owner left the page. */
-export const useThemeSaving = () =>
-  [useSyncExternalStore(subscribe, () => saving), setSaving] as const;
+export const useThemeSaving = () => useSyncExternalStore(subscribe, () => saves > 0);
