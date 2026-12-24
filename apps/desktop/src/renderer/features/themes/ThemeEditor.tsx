@@ -93,8 +93,9 @@ export function ThemeEditor({
 }) {
   const [page, setPage] = useState<Page>('base');
   const resolved = useMemo(() => resolveTheme(theme), [theme]);
+  // The sample shows the code of Changes, so the page of the code colors goes with that section.
   const place: Place =
-    page === 'states' || page === 'code' || page === 'terminal-colors' ? 'base' : page;
+    page === 'code' ? 'changes' : page === 'states' || page === 'terminal-colors' ? 'base' : page;
   const clash = resolved.clashes[0];
   const blocked = busy || Boolean(clash) || theme.name.trim() === '';
   const faint = useMemo(() => faintStates(theme), [theme]);

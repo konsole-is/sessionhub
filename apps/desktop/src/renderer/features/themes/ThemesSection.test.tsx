@@ -1,16 +1,19 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { defaultConfig, type Config } from '@sessionhub/protocol';
 import {
   builtInThemes,
   midnight,
+  resolveTheme,
   sectionIds,
   sectionLabels,
   themeSettingsSchema,
   type Look,
   type Theme,
 } from '@sessionhub/protocol/themes';
+import type { SaveConfigResult } from '../../../shared/bridge.ts';
+import { keys } from '../../api/queries.ts';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { SettingsView } from '../settings/SettingsView.tsx';
@@ -127,6 +130,13 @@ describe('the Themes page', () => {
   });
 });
 
+/** Keeps the next save open until the test gives its result. */
+function holdSave(saveConfig: ReturnType<typeof installBridge>['saveConfig']) {
+  let end!: (result: SaveConfigResult) => void;
+  saveConfig.mockReturnValueOnce(new Promise((resolve) => (end = resolve)));
+  return (result: SaveConfigResult) => end(result);
+}
+
 describe('a look that the owner kept from an agent', () => {
   const kept = { ...builtInThemes[1]!, name: 'Deep water' };
 
@@ -148,6 +158,25 @@ describe('a look that the owner kept from an agent', () => {
     expect(stored()).toMatchObject({ use: 'neon', kept: { name: 'Deep water' } });
     await press('Save');
     expect(stored()).toMatchObject({ use: 'neon', kept: null, saved: [{ name: 'Deep water' }] });
+  });
+
+  it('is saved in the colors that show when no text is readable in its own', async () => {
+    const base = { ...midnight.base, background: '#ffffff', panel: '#000000' };
+    const { press, stored } = setup(withTheme({ use: 'kept', kept: { ...kept, base } }));
+    await press('Save');
+    const [saved] = stored().saved;
+    expect(saved).toMatchObject({ name: 'Deep water' });
+    expect(resolveTheme(saved as unknown as Theme).clashes).toEqual([]);
+  });
+
+  it('leaves an editor open that the owner opened while the look was saved', async () => {
+    const { press, saveConfig, stored } = setup(withTheme({ use: 'kept', kept }));
+    const end = holdSave(saveConfig);
+    await press('Save');
+    await press('Customize Neon');
+    end({ saved: true, config: { ...defaultConfig(), theme: stored() } });
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Name' })).toBeEnabled());
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('My Neon');
   });
 
   it('can be deleted', async () => {
@@ -230,6 +259,36 @@ describe('the theme editor', () => {
     expect(names).toEqual(['a', 'b', 'My Neon', 'd', 'e']);
   });
 
+  it('asks again when the chosen theme came into use in another window', async () => {
+    const saved = ['a', 'b', 'c', 'd', 'e'].map((id) => own(id));
+    const { client, press, saveConfig, stored } = setup(withTheme({ use: 'a', saved }));
+    await press('Customize Neon');
+    await press('Save');
+    const dialog = await screen.findByRole('dialog', { name: 'Replace a saved theme?' });
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'c' }));
+    act(() => client.setQueryData(keys.config, withTheme({ use: 'c', saved })));
+    expect(await within(dialog).findByRole('radio', { name: 'a' })).not.toBeChecked();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Replace' }));
+    expect(saveConfig).not.toHaveBeenCalled();
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'a' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Replace' }));
+    expect(stored().use).toBe('c');
+    expect(stored().saved.map((theme) => theme.name)).toEqual(['My Neon', 'b', 'c', 'd', 'e']);
+  });
+
+  it('shows the shade that code gets in Changes', async () => {
+    const { press } = setup(withTheme({}));
+    await press('Customize Midnight');
+    await press('Code');
+    setColor('Keyword, as text', '#e0e0ff');
+    expect(screen.queryByText(/Keyword$/, { selector: 'li' })).toBeNull();
+    await press('Changes');
+    setColor('Background, as text', '#ffffff');
+    setColor('Panels, as text', '#ffffff');
+    await press('Code');
+    expect(screen.getByText(/Keyword$/, { selector: 'li' })).toBeVisible();
+  });
+
   it('shows the shade that text gets, and does not save a theme without a readable one', async () => {
     const { press } = setup(withTheme({}));
     await press('Customize Midnight');
@@ -293,6 +352,19 @@ describe('the theme editor', () => {
     expect(saveConfig).not.toHaveBeenCalled();
   });
 
+  it('waits for a save from before the owner left the page, and closes after it', async () => {
+    const { press, saveConfig, stored } = setup(withTheme({}));
+    const end = holdSave(saveConfig);
+    await press('Customize Midnight');
+    await press('Save');
+    await press('General');
+    await press('Themes');
+    expect(screen.getByRole('textbox', { name: 'Name' })).toBeDisabled();
+    end({ saved: true, config: { ...defaultConfig(), theme: stored() } });
+    expect(await screen.findByRole('button', { name: 'Edit My Midnight' })).toBeVisible();
+    expect(sessionStorage).toHaveLength(0);
+  });
+
   it('names the session states whose dot is hard to see', async () => {
     const { press } = setup(withTheme({}));
     await press('Customize Midnight');
@@ -302,29 +374,29 @@ describe('the theme editor', () => {
   });
 
   it('gives its place to the search, and comes back after it', async () => {
-    const { press, user } = setup(withTheme({}));
+    const { press, user } = setup(withTheme({ saved: [own('ocean')] }));
     await press('Customize Midnight');
     const search = screen.getByRole('searchbox', { name: 'Search settings' });
     await user.type(search, 'theme');
     expect(screen.getByText(/The editor holds “My Midnight”/)).toBeVisible();
+    for (const name of ['ocean', 'neon']) {
+      await user.clear(search);
+      await user.type(search, name);
+      expect(screen.getByText(/The editor holds “My Midnight”/)).toBeVisible();
+    }
     await user.clear(search);
     expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('My Midnight');
   });
 
   it('takes no edits while a save is on its way, which the end of the save would drop', async () => {
     const { press, saveConfig } = setup(withTheme({}));
-    let fail!: () => void;
-    saveConfig.mockReturnValue(
-      new Promise((resolve) => {
-        fail = () => resolve({ saved: false, config: null, error: 'The disk is full.' });
-      }),
-    );
+    const end = holdSave(saveConfig);
     await press('Customize Midnight');
     await press('Save');
     expect(screen.getByRole('textbox', { name: 'Name' })).toBeDisabled();
     expect(screen.getByRole('textbox', { name: 'Accent, as text' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
-    fail();
+    end({ saved: false, config: null, error: 'The disk is full.' });
     await waitFor(() => expect(screen.getByRole('textbox', { name: 'Name' })).toBeEnabled());
   });
 
