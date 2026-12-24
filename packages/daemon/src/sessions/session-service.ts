@@ -254,6 +254,8 @@ export interface SendOptions {
   /** Tells, just before each try to send the message, if it still has to go out. */
   ready?: () => boolean;
   canSubmit?: () => boolean;
+  /** Runs after the final checks, immediately before sending to the inbox or writing Enter. */
+  beforeSubmit?: () => void;
   onInboxRejected?: () => void;
   /** Runs when the inbox accepts the message or the terminal writes Enter, before the next message can start. */
   onSubmitted?: () => void;
@@ -2252,7 +2254,7 @@ export class SessionService {
     sessionId: string,
     terminalId: string,
     text: string,
-    { label, ready, canSubmit, onInboxRejected, onSubmitted }: SendOptions,
+    { label, ready, canSubmit, beforeSubmit, onInboxRejected, onSubmitted }: SendOptions,
     atOnce = false,
   ): Promise<boolean> {
     const due = ready ?? (() => true);
@@ -2276,6 +2278,12 @@ export class SessionService {
           return false;
         }
         const message = labelled(text, label, this.messageCodes.get(sessionId) ?? null);
+        try {
+          beforeSubmit?.();
+        } catch (error) {
+          open.close();
+          throw error;
+        }
         const submission = open.send(message).then((accepted) => {
           if (accepted) onSubmitted?.();
           return accepted;
@@ -2306,6 +2314,7 @@ export class SessionService {
           return !held && due();
         },
         canSubmit,
+        beforeSubmit,
         onSubmitted,
       );
       if (!held) return typed === true;
@@ -2332,6 +2341,7 @@ export class SessionService {
     submit: boolean,
     ready?: () => boolean,
     canSubmit?: () => boolean,
+    beforeSubmit?: () => void,
     onSubmitted?: () => void,
   ): Promise<boolean> | null {
     if (!this.agentRunning(sessionId)) {
@@ -2376,7 +2386,13 @@ export class SessionService {
         this.host.write(id, '\x15');
         return false;
       }
-      this.host.write(id, SUBMIT);
+      try {
+        beforeSubmit?.();
+        this.host.write(id, SUBMIT);
+      } catch (error) {
+        this.drafts.typed(id, input);
+        throw error;
+      }
       this.drafts.typed(id, SUBMIT);
       this.draftGone(sessionId, id);
       onSubmitted?.();

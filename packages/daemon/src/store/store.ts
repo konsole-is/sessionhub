@@ -1044,14 +1044,19 @@ export class Store {
     });
   }
 
-  /** Records that auto-fix sent the entries `ids` of the item `key` to its session. */
-  addHostSends(key: string, ids: string[], at: number): void {
-    const insert = this.db.prepare(
-      'INSERT OR IGNORE INTO host_sends (key, entry_id, sent_at) VALUES (?, ?, ?)',
-    );
-    this.transaction(() => {
-      for (const id of ids) insert.run(key, id, at);
-    });
+  /** Blocks a second attempt across restarts without claiming delivery. Throws on a duplicate. */
+  reserveHostSend(key: string, id: string, at: number): void {
+    this.db
+      .prepare('INSERT INTO host_sends (key, entry_id, sent_at, skipped) VALUES (?, ?, ?, 2)')
+      .run(key, id, at);
+  }
+
+  /** Confirms or releases the matching attempt. Leave it reserved if the outcome is unknown. */
+  finishHostSend(key: string, id: string, at: number, accepted: boolean): void {
+    const action = accepted ? 'UPDATE host_sends SET skipped = 0' : 'DELETE FROM host_sends';
+    this.db
+      .prepare(action + ' WHERE key = ? AND entry_id = ? AND sent_at = ? AND skipped = 2')
+      .run(key, id, at);
   }
 
   /** Forgets that auto-fix sent the entry `id`, so that it can send it again. */
@@ -1074,8 +1079,8 @@ export class Store {
   }
 
   /**
-   * The ids of the entries that auto-fix sent, by item key; with `skipped`, also those that
-   * waited when auto-fix was turned on.
+   * Entries sent by item key. With `skipped`, include entries waiting at turn-on and
+   * attempts whose delivery is still uncertain.
    */
   hostSends(skipped = false): Map<string, Set<string>> {
     const sends = new Map<string, Set<string>>();

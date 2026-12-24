@@ -2,6 +2,7 @@ import {
   AUTO_FIX_AUTHOR,
   AUTO_FIX_MESSAGE_LIMIT,
   autoFixMessage,
+  partSummary,
   splitBlocks,
   type AutoFixItem,
   type CreateThreadParams,
@@ -27,7 +28,7 @@ const REVIEW_GUIDE = [
   'An answer to the review text goes on the pull request as a new comment. If a part needs my decision, call ask_owner with its id.',
 ].join('\n');
 
-type ReviewBlock = { block: string; record?: () => void };
+type ReviewBlock = { block: string; target?: { key: string; id: string }; record?: () => void };
 
 /** The blocks of auto-fix for one item. */
 function groupReviewBlocks(
@@ -486,17 +487,14 @@ export class ThreadService {
               ? this.store.findHostThread(sessionId, entry.threadId!)
               : this.entryThread(item, sessionId, { kind: entry.kind, id: entry.id });
           if (threadId === null) continue;
-          const markSent = () => {
-            this.store.addHostSends(item.key, [entry.id], Date.now());
-            sent.set(item.key, [...(sent.get(item.key) ?? []), entry.id]);
-          };
+          const target = { key: item.key, id: entry.id };
           const { answer } = entry;
           if (answer?.privateId) {
             parts.push({
               entry,
+              target,
               record: () => {
                 this.store.clearHostQuestion(item.key, entry.threadId!);
-                markSent();
               },
               block: formatComment(
                 { ...this.get(threadId), id: answer.privateId },
@@ -515,6 +513,7 @@ export class ThreadService {
           const thread = this.get(threadId);
           parts.push({
             entry,
+            target,
             block: answer
               ? formatComment(
                   thread,
@@ -550,7 +549,6 @@ export class ThreadService {
                 authorName: AUTO_FIX_AUTHOR,
                 body: `Auto-fix sent this to ${agent}.`,
               });
-              markSent();
             },
           });
         }
@@ -566,15 +564,38 @@ export class ThreadService {
       const batches = splitBlocks(items, AUTO_FIX_MESSAGE_LIMIT);
       const texts = batches.map((part) => autoFixMessage(part, instructions));
       let offset = 0;
+      const parts = batches.map((part) => {
+        const start = offset;
+        offset += partSummary(part).count;
+        return ordered.slice(start, offset);
+      });
+      let attempt: number;
+      const finish = (accepted: boolean) => {
+        this.store.transaction(() => {
+          for (const { target, record } of parts[0]!) {
+            if (!target) continue;
+            const { key, id } = target;
+            this.store.finishHostSend(key, id, attempt, accepted);
+            if (!accepted) continue;
+            record?.();
+            sent.set(key, [...(sent.get(key) ?? []), id]);
+          }
+        });
+      };
       const delivery = this.sessions.sendBatchToAgent(sessionId, texts, {
         label: { from: 'sessionhub', purpose: AUTO_FIX_PURPOSE },
-        onSubmitted: () => {
-          const part = batches.shift()!;
+        beforeSubmit: () => {
+          attempt = Date.now();
           this.store.transaction(() => {
-            for (const item of part) {
-              for (const _block of item.blocks) ordered[offset++]!.record?.();
+            for (const { target } of parts[0]!) {
+              if (target) this.store.reserveHostSend(target.key, target.id, attempt);
             }
           });
+        },
+        onInboxRejected: () => finish(false),
+        onSubmitted: () => {
+          finish(true);
+          parts.shift();
           for (const id of superseded) this.posting.delete(id);
           superseded.clear();
           this.changed(sessionId);

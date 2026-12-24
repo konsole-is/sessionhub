@@ -1536,6 +1536,52 @@ describe('AutoFix', () => {
     expect(store.hostSends().get(KEY)).toContain('IC_new');
   });
 
+  it.each(['inbox', 'Enter'])('does not retry after an uncertain %s submission', async (route) => {
+    const { autoFix, settings, add, sessions, terminals, store, waiting, reviews } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    await add(comment('IC_new', 'erin', 'Rename it.'));
+    const submit = vi.fn(() => {
+      throw new Error('lost acknowledgment');
+    });
+    if (route === 'inbox') {
+      sessions.setInbox('A', {
+        open: async () => ({ send: async () => submit(), close: () => {} }),
+      });
+    } else {
+      vi.spyOn(terminals, 'write').mockImplementation((_id, text) => {
+        if (text === '\r') submit();
+      });
+    }
+    await autoFix.run();
+    await autoFix.run();
+    expect(submit).toHaveBeenCalledOnce();
+    expect(reviews.autoFixDue().has('A')).toBe(false);
+    expect(waiting().map(({ id }) => id)).toContain('IC_new');
+    expect(store.hostSends().get(KEY) ?? new Set()).not.toContain('IC_new');
+    const thread = store.getThread(store.findHostThread('A', 'IC_new')!);
+    expect(thread?.messages.some((m) => m.authorName === 'Auto-fix')).toBeFalsy();
+  });
+
+  it('releases a refused inbox attempt when the process check blocks typing', async () => {
+    const { autoFix, settings, add, sessions, terminals, reviews, store, typed } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    sessions['launches'].set('term-A', { command: 'custom', hasMessageRule: false });
+    terminals.child = 'agy';
+    const send = vi.fn(async () => false);
+    sessions.setInbox('A', { open: async () => ({ send, close: () => {} }) });
+    await add(comment('IC_new', 'erin', 'Rename it.'));
+    await autoFix.run();
+    expect(send).toHaveBeenCalledOnce();
+    expect(typed()).toBe('');
+    expect(reviews.autoFixDue().get('A')?.[0]?.entries[0]?.id).toBe('IC_new');
+    terminals.child = 'claude';
+    await autoFix.run();
+    expect(typed().match(/Rename it\./g)).toHaveLength(1);
+    expect(store.hostSends().get(KEY)).toContain('IC_new');
+  });
+
   it.each(['text', 'Enter'])(
     'keeps auto-fix pending if the live check refuses %s',
     async (step) => {

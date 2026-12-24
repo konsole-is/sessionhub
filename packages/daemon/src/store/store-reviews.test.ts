@@ -31,6 +31,29 @@ function storeWithReview() {
 }
 
 describe('the reviews of the store', () => {
+  it('keeps an uncertain auto-fix delivery out of retries across a restart', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sessionhub-host-send-'));
+    const file = join(dir, 'db.sqlite');
+    const store = new Store(openDatabase(file));
+    store.reserveHostSend('pr', 'C1', 42);
+    store.db.close();
+    const restarted = new Store(openDatabase(file));
+    try {
+      restarted.replaceHostSkips(new Map(), 43);
+      expect(restarted.hostSends(true).get('pr')).toContain('C1');
+      expect(restarted.hostSends().has('pr')).toBe(false);
+      restarted.removeHostSend('pr', 'C1');
+      restarted.reserveHostSend('pr', 'C1', 44);
+      restarted.finishHostSend('pr', 'C1', 42, false);
+      expect(restarted.hostSends(true).get('pr')).toContain('C1');
+      restarted.finishHostSend('pr', 'C1', 44, true);
+      expect(restarted.hostSends().get('pr')).toContain('C1');
+    } finally {
+      restarted.db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('reads back a review as it was inserted', () => {
     const store = storeWithReview();
     expect(store.review('review-1')).toEqual(reviewRecord());
