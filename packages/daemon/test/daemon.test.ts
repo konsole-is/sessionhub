@@ -1389,14 +1389,13 @@ describe('daemon over its socket', () => {
       agents: {
         gemini: { command: 'agy --server', resume: null },
         model: { command: 'agy --server --model gemini-pro', resume: null },
-        absolute: { command: '"/opt/my tools/agy" --server', resume: null },
         setup: { command: 'export NO_COLOR=1 && agy --server', resume: null },
         argument: { command: 'echo "agy --server"', resume: null },
         other: { command: 'gemini', resume: null },
       },
     });
     const target = { agent: 'gemini', configDir: join(home, '.gemini', 'config') } as const;
-    for (const profile of ['gemini', 'model', 'absolute', 'setup']) {
+    for (const profile of ['gemini', 'model', 'setup']) {
       expect(await client.request('install.status', { profile })).toMatchObject([
         { ...target, available: false, hooks: false },
       ]);
@@ -1487,6 +1486,37 @@ describe('daemon over its socket', () => {
     expect(
       await client.request('install.status', { agent: 'gemini', configDir: '~/.gemini/config' }),
     ).toMatchObject([{ auth: 'signed-in' }]);
+  });
+
+  it('leaves Gemini sign-in unset when PATH and explicit executables share a folder', async () => {
+    const bin = join(home, 'other tools');
+    mkdirSync(bin);
+    const executable = join(bin, process.platform === 'win32' ? 'agy.cmd' : 'agy');
+    writeProgram(home, 'agy', 'exit 0');
+    writeProgram(bin, 'agy', 'exit 1');
+    await restartDaemon(undefined, {
+      env: { ...daemonEnv(), USERPROFILE: home, PATH: home + delimiter + process.env.PATH },
+    });
+    await setConfig({
+      agents: {
+        gemini: { command: 'agy --server', resume: null },
+        absolute: { command: `"${executable}" --server`, resume: null },
+      },
+    });
+    expect(await client.request('install.status', { profile: 'gemini' })).toMatchObject([
+      { available: true, auth: 'signed-in' },
+    ]);
+    expect(await client.request('install.status', { profile: 'absolute' })).toMatchObject([
+      { available: true, auth: 'signed-out' },
+    ]);
+    const target = { agent: 'gemini', configDir: join(home, '.gemini', 'config') } as const;
+    for (const request of [{ agent: 'gemini' } as const, target]) {
+      const statuses = await client.request('install.status', request);
+      expect(statuses).toMatchObject([target]);
+      expect(statuses[0]!.available).toBeUndefined();
+      expect(statuses[0]!.auth).toBeUndefined();
+      expect(geminiSignInHint(statuses[0]!)).toBeUndefined();
+    }
   });
 
   it('checks Gemini sign-in with the configured executable outside PATH', async () => {

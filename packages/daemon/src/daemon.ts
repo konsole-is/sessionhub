@@ -1185,7 +1185,6 @@ export class Daemon {
       if (dir === undefined && profiles.length && !matches && !status.managed && !status.problem)
         continue;
       const commands = new Set(matches?.map((profile) => profile.executable));
-      commands.delete(undefined);
       const executable = commands.size > 1 ? null : commands.values().next().value;
       statuses.push(this.geminiStatus(status, executable));
     }
