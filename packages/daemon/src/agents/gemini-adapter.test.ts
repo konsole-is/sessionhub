@@ -1,0 +1,399 @@
+import { spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import type { RpcClient } from '@sessionhub/protocol';
+import { connectToDaemon } from '@sessionhub/protocol/node';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { slashed } from '../../../../test/platform.ts';
+import { writeProgram } from '../../test/fake-program.ts';
+import { fakeAgentCommand, testDaemonPaths } from '../../test/helpers.ts';
+import { waitForAgentArgs } from '../../test/review-daemon.ts';
+import { transcriptEntries } from './transcript.ts';
+import { Daemon } from '../daemon.ts';
+
+let home: string;
+let daemon: Daemon;
+let rpc: RpcClient;
+let paths: ReturnType<typeof testDaemonPaths>;
+const cli = slashed(fileURLToPath(new URL('../../../cli/bin/sessionhub.js', import.meta.url)));
+const env = () => ({
+  HOME: home,
+  SESSIONHUB_RUNTIME_DIR: paths.runtimeDir,
+  PATH: home + delimiter + process.env.PATH,
+});
+const settings = () => join(home, '.gemini', 'antigravity-cli', 'settings.json');
+const cwd = () => join(home, 'work');
+
+beforeEach(async () => {
+  home = mkdtempSync(join(tmpdir(), 'sh-agy-'));
+  paths = testDaemonPaths(home);
+  mkdirSync(paths.configDir, { recursive: true });
+  mkdirSync(cwd());
+  writeProgram(
+    home,
+    'agy',
+    `
+if [ "$1" = server ]; then printf 'Status: running\\nMode: local\\nVersion: 1.6.3\\nAuth: ok\\n'; exit; fi
+if [ "$1" = --version ]; then echo 1.6.3; exit; fi
+exec ${fakeAgentCommand} "$@"`,
+  );
+  writeFileSync(
+    paths.config,
+    JSON.stringify({
+      agents: {
+        gemini: {
+          command: 'agy --server',
+          resume: 'agy --server --conversation {id}',
+          prompt: '--prompt-interactive {prompt}',
+          model: '--model {model}',
+        },
+      },
+      defaultAgent: 'gemini',
+      agentInstructions: 'Act in this session.',
+      hosts: { github: { enabled: false } },
+    }),
+  );
+  daemon = new Daemon({
+    paths,
+    pollHosts: false,
+    env: { ...env(), SHELL: '/bin/sh' },
+    cliCommand: { command: slashed(process.execPath), args: [cli] },
+  });
+  await daemon.start();
+  rpc = await connectToDaemon(paths, 2000);
+});
+
+afterEach(async () => {
+  rpc.close();
+  await daemon.stop();
+  rmSync(paths.runtimeDir, { force: true, recursive: true });
+  rmSync(home, { force: true, recursive: true });
+});
+
+async function start() {
+  const { id } = await rpc.request('sessions.create', { cwd: cwd() });
+  const terminal = daemon.sessions.agentTerminal(id)!;
+  const args = await waitForAgentArgs(() => daemon.host.buffer(terminal.id));
+  expect(args).toContain('--settings');
+  const { statusLine } = JSON.parse(args[args.indexOf('--settings') + 1]!);
+  const status = (conversation_id: string, patch = {}) =>
+    new Promise<string>((done, fail) => {
+      const child = spawn('sh', ['-c', statusLine.command], {
+        cwd: cwd(),
+        env: { ...process.env, ...env(), SESSIONHUB_SESSION: id },
+      });
+      let output = '';
+      child.stdout.on('data', (data) => {
+        output += data;
+      });
+      child.once('error', fail);
+      child.once('close', (code) =>
+        code === 0 ? done(output) : fail(new Error('status exited ' + code)),
+      );
+      child.stdin.end(
+        JSON.stringify({
+          conversation_id,
+          agent_state: 'idle',
+          transcript_path: resolve(home, conversation_id + '.jsonl'),
+          ...patch,
+        }),
+      );
+    });
+  return { id, status, statusLine, session: () => daemon.store.getSession(id)! };
+}
+
+const hook = (conversationId: string, event: string, patch = {}) =>
+  rpc.request('hooks.event', {
+    agent: 'gemini',
+    event,
+    sessionEnv: null,
+    configDir: null,
+    ancestors: [],
+    at: Date.now(),
+    payload: { hookEventName: event, conversationId, rootConversationId: conversationId, ...patch },
+  });
+const invoke = (id: string) =>
+  hook(id, 'PreInvocation', { lastUserInput: 'Inspect this folder', invocationNum: 0 });
+const stop = (id: string, patch = {}) =>
+  hook(id, 'Stop', {
+    fullyIdle: true,
+    terminationReason: 'NO_TOOL_CALL',
+    continuationActive: false,
+    ...patch,
+  });
+const call = (id: string, tool: string, args: unknown) =>
+  rpc.request('mcp.call', {
+    caller: {
+      sessionEnv: null,
+      parentPid: 0,
+      gemini: { rootConversationId: id, conversationId: id },
+    },
+    tool,
+    args,
+  });
+
+it('routes each call from a shared MCP process to its own conversation in one folder', async () => {
+  const a = await start();
+  const b = await start();
+  await a.status('a');
+  await b.status('b');
+  const client = new Client({ name: 'agy', version: '1' });
+  await client.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: [cli, 'mcp', '--agent', 'gemini'],
+      env: { ...env(), SESSIONHUB_SESSION: a.id },
+    }),
+  );
+  try {
+    const report = (summary: string, conversation?: string, root = conversation) =>
+      client.callTool({
+        name: 'report_status',
+        arguments: { summary },
+        _meta: {
+          'antigravity.google/root_conversation_id': root,
+          'antigravity.google/conversation_id': conversation,
+        },
+      });
+    expect((await report('Second', 'b')).isError).toBeFalsy();
+    expect((await report('First', 'a')).isError).toBeFalsy();
+    expect((await report('No ID')).isError).toBe(true);
+    expect((await report('Child', 'child', 'a')).isError).toBe(true);
+    expect(daemon.store.getStatus(a.id)?.summary).toBe('First');
+    expect(daemon.store.getStatus(b.id)?.summary).toBe('Second');
+  } finally {
+    await client.close();
+  }
+});
+
+it('keeps the existing status command and passes its input through unchanged', async () => {
+  mkdirSync(join(home, '.gemini', 'antigravity-cli'), { recursive: true });
+  const original = JSON.stringify({
+    statusLine: { type: 'command', command: 'cat', stack_with_default: false },
+  });
+  writeFileSync(settings(), original);
+  const a = await start();
+  expect(a.statusLine.stack_with_default).toBe(false);
+  expect(JSON.parse(await a.status('a', { email: 'personal@example.com' })).email).toBe(
+    'personal@example.com',
+  );
+  expect(a.session().agentSessionId).toBe('a');
+  expect(daemon.sessions.geminiStatus(a.id)).not.toHaveProperty('email');
+  expect(readFileSync(settings(), 'utf8')).toBe(original);
+});
+
+it('waits briefly for status and gives instructions once to the first confirmed invocation', async () => {
+  const a = await start();
+  const early = invoke('a');
+  await a.status('a');
+  expect(JSON.parse((await early)!.stdout).injectSteps[0].systemMessage.systemMessage).toContain(
+    'Act in this session.',
+  );
+  expect(a.session().state).toBe('working');
+  expect(await hook('a', 'PreInvocation', { invocationNum: 1 })).toBeNull();
+  await hook('a', 'PreToolUse', { toolCall: { name: 'run_command', id: '1', args: {} } });
+  expect(daemon.store.activityOf([a.id]).some((row) => row.text.includes('run_command'))).toBe(
+    true,
+  );
+  await hook('child', 'Stop', { rootConversationId: 'a', fullyIdle: true });
+  expect(a.session().state).toBe('working');
+});
+
+it('ignores stale launches, forks, unknown conversations and duplicate claims', async () => {
+  const a = await start();
+  await a.status('a');
+  const b = await start();
+  await b.status('b');
+  await a.status('b');
+  expect(daemon.sessions.geminiStatus(a.id)).toBeUndefined();
+  expect(daemon.sessions.geminiStatus(b.id)).toBeUndefined();
+  await expect(call('b', 'read_status', {})).rejects.toMatchObject({ code: 'unknown_session' });
+  await a.status('fork');
+  expect(a.session().agentSessionId).toBe('a');
+  await expect(call('fork', 'read_status', {})).rejects.toMatchObject({ code: 'unknown_session' });
+  await a.status('a');
+  expect(daemon.sessions.geminiStatus(a.id)?.conversationId).toBe('a');
+  await rpc.request('gemini.status', {
+    sessionId: a.id,
+    launchId: 'old',
+    conversationId: 'fork',
+    agentState: 'idle',
+    taskCount: 0,
+    toolConfirmationPending: false,
+    transcriptPath: null,
+    searchPath: '',
+  });
+  expect(daemon.sessions.geminiStatus(a.id)?.conversationId).toBe('a');
+});
+
+it('shows pending approvals without offering terminal shortcuts and returns to work', async () => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  await a.status('a', { tool_confirmation_pending: true, agent_state: 'tool_use', task_count: 1 });
+  expect(a.session()).toMatchObject({ state: 'needs_you', attentionKind: 'permission' });
+  expect(daemon.overview(a.id).canAnswerPermission).toBe(false);
+  expect(daemon.sessions.geminiStatus(a.id)).toMatchObject({
+    taskCount: 1,
+    toolConfirmationPending: true,
+  });
+  await a.status('a', { agent_state: 'working' });
+  expect(a.session()).toMatchObject({ state: 'working', attention: null });
+});
+
+it('keeps end_turn until a final idle Stop, including a continuation', async () => {
+  const a = await start();
+  await a.status('a');
+  expect((await hook('a', 'SessionStart'))?.stdout).toContain('Act in this session.');
+  expect(await invoke('a')).toBeNull();
+  await call('a', 'end_turn', {
+    waiting_for: 'answer',
+    question: 'Which branch?',
+    options: ['A', 'B'],
+  });
+  await stop('a', { fullyIdle: false });
+  expect(a.session().state).toBe('working');
+  await stop('a', { continuationActive: true });
+  expect(a.session()).toMatchObject({
+    state: 'needs_you',
+    attention: 'Which branch?',
+    attentionOptions: ['A', 'B'],
+  });
+});
+
+it('discards a canceled completion report without a reminder', async () => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  await call('a', 'end_turn', {
+    waiting_for: 'done',
+    summary: 'Finished',
+    delivered: [{ item: 'A', delivered: 'B' }],
+  });
+  expect(a.session().done).toBeNull();
+  expect(await stop('a', { terminationReason: 'USER_CANCELED' })).toBeNull();
+  expect(a.session()).toMatchObject({ state: 'idle', done: null });
+});
+
+it('asks for a missing report once and applies the final completion', async () => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  const answer = await stop('a');
+  expect(JSON.parse(answer!.stdout)).toMatchObject({
+    decision: 'continue',
+    reason: expect.stringContaining('end_turn'),
+  });
+  expect(a.session().state).toBe('working');
+  await invoke('a');
+  expect(await stop('a', { continuationActive: true })).toBeNull();
+  expect(a.session().state).toBe('idle');
+  await invoke('a');
+  await call('a', 'end_turn', {
+    waiting_for: 'done',
+    summary: 'Finished',
+    delivered: [{ item: 'A', delivered: 'B' }],
+  });
+  await stop('a');
+  expect(a.session().done?.summary).toBe('Finished');
+});
+
+it('keeps only explicit Gemini requests and replies, without the attached metadata', () => {
+  const file = join(home, 'transcript.jsonl');
+  const created_at = '2026-12-24T00:42:32Z';
+  const lines = [
+    {
+      type: 'USER_INPUT',
+      source: 'USER_EXPLICIT',
+      content: '<USER_REQUEST>\nHello\n</USER_REQUEST>\n<ADDITIONAL_METADATA>...',
+    },
+    { type: 'USER_INPUT', source: 'SYSTEM', content: 'injected' },
+    { type: 'PLANNER_RESPONSE', source: 'MODEL', content: 'Hi' },
+    { type: 'TOOL_RESULT', source: 'MODEL', content: 'irrelevant' },
+  ];
+  writeFileSync(
+    file,
+    lines.map((row) => JSON.stringify({ ...row, created_at, status: 'DONE' })).join('\n'),
+  );
+  expect(transcriptEntries(file, undefined, 'gemini')).toEqual([
+    { role: 'user', text: 'Hello', at: Date.parse(created_at) },
+    { role: 'assistant', text: 'Hi', at: Date.parse(created_at) },
+  ]);
+});
+
+it('does not execute a disabled status command', async () => {
+  mkdirSync(join(home, '.gemini', 'antigravity-cli'), { recursive: true });
+  writeFileSync(
+    settings(),
+    JSON.stringify({ statusLine: { type: 'command', command: 'echo disabled', enabled: false } }),
+  );
+  const a = await start();
+  expect(a.statusLine.stack_with_default).toBe(true);
+  expect(await a.status('a')).toBe('');
+  expect(a.session().agentSessionId).toBe('a');
+});
+
+it('does not allow a Gemini launch in an untrusted review worktree', async () => {
+  await expect(
+    daemon.sessions.create({ cwd: cwd() }, 'owner', { untrustedCode: true }),
+  ).rejects.toThrow(/untrusted review/);
+});
+
+it('rejects events from a shared process without conversation metadata', async () => {
+  const a = await start();
+  await a.status('a');
+  expect(
+    await rpc.request('hooks.event', {
+      agent: 'gemini',
+      event: 'PreInvocation',
+      sessionEnv: a.id,
+      configDir: null,
+      ancestors: [],
+      at: Date.now(),
+      payload: { hookEventName: 'PreInvocation', conversationId: 'a' },
+    }),
+  ).toBeNull();
+  expect(a.session().state).toBe('idle');
+  await expect(
+    rpc.request('mcp.call', {
+      caller: { sessionEnv: a.id, parentPid: 0 },
+      tool: 'read_status',
+      args: {},
+    }),
+  ).rejects.toMatchObject({ code: 'unknown_session' });
+});
+
+it('leaves automatic messages out of the visible terminal', async () => {
+  const a = await start();
+  await a.status('a');
+  await daemon.sessions.deliverToAgent(a.id, 'CI feedback', {
+    label: { from: 'sessionhub', purpose: 'CI' },
+  });
+  const terminal = daemon.sessions.agentTerminal(a.id)!;
+  expect(daemon.host.buffer(terminal.id)).not.toContain('CI feedback');
+});
+
+it('falls back to the first confirmed invocation after a missed startup hook', async () => {
+  const a = await start();
+  expect(await hook('a', 'SessionStart')).toBeNull();
+  await a.status('a');
+  expect((await invoke('a'))?.stdout).toContain('Act in this session.');
+  await call('a', 'end_turn', { waiting_for: 'external', waiting_on: 'the build' });
+  await stop('a');
+  expect(a.session()).toMatchObject({ state: 'waiting', attention: 'the build' });
+});
+
+it('treats a blank or malformed visible status as unavailable', async () => {
+  const a = await start();
+  await a.status('a');
+  await a.status('');
+  expect(daemon.sessions.geminiStatus(a.id)).toBeUndefined();
+  await a.status('a');
+  expect(daemon.sessions.geminiStatus(a.id)?.conversationId).toBe('a');
+  await a.status('a', { task_count: 'invalid' });
+  expect(daemon.sessions.geminiStatus(a.id)).toBeUndefined();
+});

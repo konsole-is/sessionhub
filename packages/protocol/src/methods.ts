@@ -76,8 +76,25 @@ export interface HookAnswer {
   stdout: string;
 }
 
+/** Only the visible client reports a launch and its current conversation. */
+export interface GeminiStatus {
+  conversationId: string;
+  transcriptPath: string | null;
+  agentState: string;
+  toolConfirmationPending: boolean;
+  taskCount: number;
+  searchPath: string;
+}
+
+export interface GeminiStatusParams extends GeminiStatus {
+  sessionId: string;
+  launchId: string;
+}
+
 /** What the MCP process sends to identify its session. */
 export interface McpCaller {
+  /** Antigravity shares one process. Only these per-request IDs identify the caller. */
+  gemini?: { rootConversationId: string; conversationId: string };
   sessionEnv: string | null;
   parentPid: number;
 }
@@ -599,6 +616,7 @@ export interface Methods {
     result: InstallStatus;
   };
   'install.remove': Methods['install.run'];
+  'gemini.status': { params: GeminiStatusParams; result: null };
   'hooks.event': { params: HookEventParams; result: HookAnswer | null };
   'mcp.call': { params: McpCallParams; result: { text: string } };
   'daemon.stop': { params: Record<string, never>; result: null };

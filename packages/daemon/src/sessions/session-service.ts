@@ -25,6 +25,8 @@ import {
   WAIT_MS,
 } from '@sessionhub/protocol';
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
+import { GeminiAdapter } from '../agents/gemini-adapter.ts';
+import { geminiSettings } from '../agents/gemini-status.ts';
 import { codexLaunchPrompt } from '../agents/codex-events.ts';
 import { terminalHistoryOf } from '../agents/terminal-history.ts';
 import { preparerFor } from '../agents/worktree-preparers.ts';
@@ -328,6 +330,7 @@ export class SessionService {
   /** The code that the agent of each session knows the messages of sessionhub by. */
   private readonly messageCodes = new Map<string, string>();
   private readonly continuations = new Map<string, { conversation: string; queued: boolean }>();
+  readonly gemini: GeminiAdapter;
   /** How the agent of each agent terminal was started, by terminal id. */
   private readonly launches = new Map<string, AgentLaunch>();
   /** How to move through the history of the agent in each agent terminal, by terminal id. */
@@ -398,6 +401,7 @@ export class SessionService {
     this.store = options.store;
     this.host = options.host;
     this.notifier = options.notifier;
+    this.gemini = new GeminiAdapter(this.store, this, this.notifier);
     this.notifier.on('changed', ({ topic }) => {
       if (topic === 'sessions') for (const wake of this.wakes.splice(0)) wake();
     });
@@ -1963,6 +1967,11 @@ export class SessionService {
     return this.launches.get(this.agentTerminal(sessionId)?.id ?? '');
   }
 
+  /** Undefined after a switch, a duplicate claim or a detach. */
+  geminiStatus(sessionId: string) {
+    return this.gemini.current(sessionId)?.status;
+  }
+
   isCodexSession(session: Session): boolean {
     return session.usesCodex ?? this.isCodex(session.agent);
   }
@@ -1983,7 +1992,8 @@ export class SessionService {
   tracksTurns(sessionId: string): boolean {
     const session = this.store.getSession(sessionId);
     const command = session && this.agentConfig(session.agent)?.command;
-    if (session && this.isCodexSession(session)) return session.hooksSeen;
+    if (session && (this.isCodexSession(session) || this.gemini.ownsSession(sessionId)))
+      return session.hooksSeen;
     return !!command && (instructionsFor(command, this.shellName())?.tracksTurns ?? false);
   }
 
@@ -2152,6 +2162,7 @@ export class SessionService {
       return null;
     }
     const id = this.agentTerminal(sessionId)!.id;
+    if (this.gemini.has(id)) return null;
     const before = this.messages.get(id);
     const mustWait =
       before || this.typing.has(id) || this.drafts.has(id) || this.dialogOpen(sessionId);
@@ -2354,7 +2365,12 @@ export class SessionService {
   async answerPermission(sessionId: string, allow: boolean): Promise<boolean> {
     await this.refreshAgents();
     const session = this.get(sessionId);
-    if (session.attentionKind !== 'permission' || this.isCodexSession(session)) return false;
+    if (
+      session.attentionKind !== 'permission' ||
+      this.isCodexSession(session) ||
+      this.gemini.ownsSession(sessionId)
+    )
+      return false;
     if (!this.agentRunning(sessionId)) {
       this.noteUnreadableGroups(sessionId);
       return false;
@@ -2920,8 +2936,14 @@ export class SessionService {
       shell,
     );
     const flags = codexLaunchArgs(assembled, shell);
+    const gemini =
+      session.agent === 'gemini' &&
+      (command === 'agy --server' ||
+        (session.agentSessionId &&
+          command === 'agy --server --conversation ' + shellQuote(session.agentSessionId)));
     return {
       command: addAgentArguments(assembled, words(flags), shell),
+      gemini: !!gemini,
       hosted,
     };
   }
@@ -3040,7 +3062,7 @@ export class SessionService {
 
   private async startAgentTerminal(
     session: SessionRecord,
-    launch: { command: string; hosted: HostedLaunch | undefined },
+    launch: { command: string; hosted: HostedLaunch | undefined; gemini: boolean },
     extraEnv: Record<string, string> = {},
     mayStart = () => this.mayLaunch(session.id),
     trust?: SessionWorktree['trust'],
@@ -3052,6 +3074,11 @@ export class SessionService {
       title: session.agent,
       cwd: session.cwd,
     };
+    if (launch.gemini) {
+      this.gemini.start(record.id, session.id);
+      launch.command +=
+        ' --settings ' + shellQuote(geminiSettings(this.cliCommand, record.id, this.env.HOME));
+    }
     let launched: boolean;
     try {
       launched = await this.launchInShell(record, launch, extraEnv, mayStart, trust);
@@ -3230,6 +3257,7 @@ export class SessionService {
       }
     this.histories.delete(terminalId);
     this.launches.delete(terminalId);
+    this.gemini.forget(terminalId);
     this.continuations.delete(terminalId);
     this.inboxes.delete(terminalId);
     this.drafts.forget(terminalId);

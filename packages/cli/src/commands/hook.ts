@@ -12,7 +12,7 @@ import { ancestry } from '../process-tree.ts';
 const MAX_PAYLOAD_BYTES = 16 * 1024 * 1024;
 
 /** Stdin as text. Null when it holds more than `MAX_PAYLOAD_BYTES`. */
-async function readStdin(): Promise<string | null> {
+export async function readStdin(): Promise<string | null> {
   if (process.stdin.isTTY) return '';
   const chunks: Buffer[] = [];
   let size = 0;
@@ -60,13 +60,14 @@ function inboxOf(env: NodeJS.ProcessEnv): AgentInboxAddress | undefined {
 /**
  * Forwards one agent hook event to the daemon, and prints what the daemon answers for the
  * agent to read. A hook must never fail the agent, so it always exits 0. When the request
- * fails, it prints nothing, and the event goes to the spool, unless the daemon refused it.
+ * fails, it prints nothing, and the event goes to the spool, unless the daemon refused it or the event needs a live Gemini launch.
  */
 export async function hookCommand(agent: string, event: string): Promise<number> {
   const paths = resolvePaths();
   const payload = await readPayload();
   if (!payload) return 0;
-  const chain = ancestry();
+  const shared = agent === 'gemini';
+  const chain = shared ? { pids: [], names: [] } : ancestry();
   const inbox = agent === 'claude' ? inboxOf(process.env) : undefined;
   const searchPath = agent === 'codex' ? process.env.PATH : undefined;
   const params: HookEventParams = {
@@ -74,8 +75,10 @@ export async function hookCommand(agent: string, event: string): Promise<number>
     agent,
     event,
     payload,
-    sessionEnv: process.env.SESSIONHUB_SESSION ?? null,
-    configDir: (agent === 'codex' ? process.env.CODEX_HOME : process.env.CLAUDE_CONFIG_DIR) ?? null,
+    sessionEnv: shared ? null : (process.env.SESSIONHUB_SESSION ?? null),
+    configDir: shared
+      ? null
+      : ((agent === 'codex' ? process.env.CODEX_HOME : process.env.CLAUDE_CONFIG_DIR) ?? null),
     ancestors: chain.pids,
     ancestorNames: chain.names,
     at: Date.now(),
@@ -100,6 +103,8 @@ export async function hookCommand(agent: string, event: string): Promise<number>
   } catch (error) {
     // After 'timeout' or 'closed' the daemon can have the event already. It skips the
     // spooled copy by its id while it still remembers that id.
+    // A shared server can outlive the launch that owned this conversation.
+    if (shared) return 0;
     if (error instanceof RpcError && NOT_SPOOLED.has(error.code)) return 0;
     try {
       appendToSpool(paths.spool, params);

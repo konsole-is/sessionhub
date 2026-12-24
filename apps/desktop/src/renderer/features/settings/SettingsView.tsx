@@ -543,7 +543,7 @@ function Agents(props: SectionProps) {
         />
         <CheckSetting
           label="Remind the agent to report its work at the end of a turn"
-          hint="Remind Claude Code and Codex once per turn when changes lack an explanation or a status report."
+          hint="Remind Claude Code, Codex and Gemini once per turn when changes lack an explanation or a status report."
           checked={config.remindToReport}
           error={errors.remindToReport}
           onSave={(remindToReport) =>
@@ -554,7 +554,7 @@ function Agents(props: SectionProps) {
       <SettingsGroup id="instructions">
         <TextAreaSetting
           label="Instructions for each session"
-          hint="Claude Code and Codex receive these instructions when a session starts or reopens. Codex also receives them after compaction."
+          hint="Claude Code, Codex and Gemini receive these instructions when a session starts or reopens. Codex also receives them after compaction."
           value={config.agentInstructions}
           defaultValue={DEFAULT_AGENT_INSTRUCTIONS}
           error={errors.agentInstructions}

@@ -23,6 +23,7 @@ import {
   type InstallStatus,
 } from '@sessionhub/protocol';
 import { ClaudeAdapter, collectTranscriptReplies } from './agents/claude-adapter.ts';
+import { injectGeminiInstructions } from './agents/gemini-adapter.ts';
 import { inboxOf } from './agents/inbox-of.ts';
 import { listAgentModels } from './agents/agent-models.ts';
 import { HostedMcp } from './agents/hosted-mcp.ts';
@@ -52,7 +53,7 @@ import {
 } from './install/codex-install.ts';
 import { install, installStatus, uninstall } from './install/claude-install.ts';
 import { Launcher } from './launcher/launcher.ts';
-import { changesChanged, Notifier, overviewChanged } from './notifier.ts';
+import { changesChanged, gitChanged, Notifier, overviewChanged } from './notifier.ts';
 import { readProcesses, type ProcessRow } from './pty/background-commands.ts';
 import { TerminalHost } from './pty/terminal-host.ts';
 import type { Handlers } from './server/socket-server.ts';
@@ -524,13 +525,16 @@ export class Daemon {
     );
     return {
       session: this.shown([publicSession(session)])[0]!,
-      canAnswerPermission: !session.outside && !this.sessions.isCodexSession(session),
+      canAnswerPermission:
+        !session.outside &&
+        !this.sessions.isCodexSession(session) &&
+        !this.sessions.gemini.ownsSession(sessionId),
       status,
       lastMessage:
         !status && session.transcriptPath
           ? (lastAssistantMessage(
               session.transcriptPath,
-              this.sessions.isCodexSession(session) ? 'codex' : 'claude',
+              this.sessions.isCodexSession(session) ? 'codex' : session.agent,
             )?.text ?? null)
           : null,
       children: this.shown(children.map(publicSession)),
@@ -575,6 +579,29 @@ export class Daemon {
     if (!parsed.success)
       throw new RpcError('the hook event does not have the expected form', 'invalid');
     const event = parsed.data;
+    if (this.stopping && event.agent === 'gemini') return null;
+    const gemini =
+      event.agent === 'gemini'
+        ? await this.sessions.gemini.handle(event, this.turns, (id) => {
+            this.pendingStops.delete(id);
+            this.mcp.newTurn(id);
+          })
+        : undefined;
+    if (event.agent === 'gemini') {
+      if (!gemini) return null;
+      const { session, instructions } = gemini;
+      if (instructions)
+        return injectGeminiInstructions(
+          this.sessions.launchInstructions(!!this.projects.projectOf(session.id), true),
+        );
+      if (event.event !== 'Stop') return null;
+      if (!gemini.turn) {
+        this.projects.discussionEnded(session.id);
+        this.reviewSessions.turnEnded(session.id, true);
+        this.checkoutWatch.turnEnded(session.id);
+        return null;
+      }
+    }
     if (event.event === 'SessionStart') await this.sessions.refreshAgents();
     const shell = this.missingShell(event);
     if (shell !== null) {
@@ -586,7 +613,7 @@ export class Daemon {
       )
         return null;
     }
-    const session = this.handleHook(event);
+    const session = gemini?.session ?? this.handleHook(event);
     // A done check of the turn before must not store its report in the new turn.
     if (session && ['UserPromptSubmit', 'Interrupt', 'SessionEnd'].includes(event.event)) {
       this.pendingStops.delete(session.id);
@@ -649,7 +676,11 @@ export class Daemon {
     const run = agentRun();
     this.pendingStops.set(session.id, event);
     try {
-      const again = event.payload.stop_hook_active === true;
+      const again = gemini
+        ? gemini.turn?.reminded ||
+          event.payload.continuationActive === true ||
+          Number(event.payload.executionNum) > 0
+        : event.payload.stop_hook_active === true;
       const [warning, reminder] = await Promise.all([
         this.checkoutWatch.check(session, this.reminderTimeoutMs),
         Promise.race([
@@ -660,14 +691,22 @@ export class Daemon {
       // An interrupt, another turn or a replacement terminal makes this answer stale.
       if (
         this.pendingStops.get(session.id) !== event ||
+        (gemini && this.sessions.gemini.current(session.id)?.turn !== gemini.turn) ||
         agentRun() !== run ||
         this.sessions.isStopping(session.id)
       )
         return null;
       // Taking a result marks it sent, so a stale Stop must leave it for the next turn.
-      const ci = this.ciSender.take(session.id);
+      const ci = gemini ? null : this.ciSender.take(session.id);
       if (ci || warning) this.mcp.interruptArtifactFollowUp(session.id);
-      if (!reminder && !warning && !ci) {
+      if ((!reminder && !warning && !ci) || (gemini && again)) {
+        if (gemini) {
+          this.sessions.gemini.finish(session.id, this.turns, event.at);
+          if (collectTranscriptReplies(this.store, session, null, 'gemini') > 0) {
+            changesChanged(this.notifier, this.store, session.id);
+            gitChanged(this.notifier, this.store, session.id);
+          }
+        }
         this.projects.discussionEnded(session.id);
         this.checkoutWatch.turnEnded(session.id);
         this.reviewSessions.turnEnded(session.id, false);
@@ -682,15 +721,15 @@ export class Daemon {
       if (now !== undefined && now !== 'ended' && now !== 'archived') {
         if (this.turns.dropDone(session.id))
           redo = `sessionhub: When you are done, call end_turn again: ${END_TURN_CHOICES}`;
-        this.claude.recordBlockedStop(session.id, event.at);
+        if (gemini?.turn) gemini.turn.reminded = true;
+        else this.claude.recordBlockedStop(session.id, event.at);
         if (turn?.id) this.toolTurns.set(session.id, { id: turn.id, tools: new Set() });
         this.store.updateSession(session.id, { state: 'working', attention: null, done: null });
         this.notifier.changed('sessions');
         overviewChanged(this.notifier, this.store, session.id);
       }
       const reason = [warning, reminder, ci, redo].filter(Boolean).join('\n\n');
-      // The form that Claude Code reads from the output of a Stop hook.
-      return { stdout: JSON.stringify({ decision: 'block', reason }) };
+      return { stdout: JSON.stringify({ decision: gemini ? 'continue' : 'block', reason }) };
     } finally {
       if (this.pendingStops.get(session.id) === event) {
         this.pendingStops.delete(session.id);
@@ -1101,6 +1140,7 @@ export class Daemon {
             removed.mcpError ?? `Remove sessionhub from ${removed.mcpLeftIn} manually.`;
         return status;
       },
+      'gemini.status': (params) => this.sessions.gemini.report(params),
       'hooks.event': (event) => this.answerHook(event),
       'mcp.call': (params) => this.callMcp(params),
       'daemon.stop': () => {
@@ -1111,6 +1151,11 @@ export class Daemon {
   }
 
   private async callMcp({ caller, tool, args }: McpCallParams) {
+    if (caller.gemini)
+      await this.sessions.gemini.waitFor(
+        caller.gemini.rootConversationId,
+        caller.gemini.conversationId,
+      );
     let session: SessionRecord | null = null;
     try {
       session = this.mcp.resolveCaller(caller);
