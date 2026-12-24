@@ -256,14 +256,7 @@ function scanAgy(
       define(group.name, group);
       return;
     }
-    if (
-      bashOrZsh(shell) &&
-      parsed.spans.some(({ start, end }) => {
-        const raw = command.slice(start, end);
-        return /^(?:\(\(|(?:\w+=)?"?\$\(\()/.test(raw) && arithmeticWrite.test(raw);
-      })
-    )
-      scope.home = null;
+    if (parsed.arithmetic.some((expression) => arithmeticWrite.test(expression))) scope.home = null;
     const value = (i: number) => {
       const home = assignedHome(command, parsed.spans[i]!, words[i]!, variable);
       return home?.startsWith('~') && scope.home !== undefined ? null : home;
@@ -699,8 +692,10 @@ function shellWord(
   start: number,
   shell: string,
   mode: 'simple' | 'command' | 'argument',
+  arithmetic: string[],
 ) {
   const closers: string[] = [];
+  let expansion: { arithmeticStart?: number; depth: number } | undefined;
   let word = '';
   let position: 'command' | 'argument' | 'inside' = 'command';
   let i = start;
@@ -716,6 +711,7 @@ function shellWord(
     if (!close && (/[ \t\n;|&]/.test(c) || startsRedirect(line, i, shell))) break;
     if (close === '))' && c === ')') {
       if (next !== ')') return { word: '', end: start };
+      arithmetic.push(line.slice(start + 2, i));
       return { word: word + '))', end: i + 2 };
     }
     if (
@@ -771,10 +767,19 @@ function shellWord(
     }
     if (c === close) {
       closers.pop();
+      if (expansion && closers.length === expansion.depth) {
+        if (expansion.arithmeticStart !== undefined)
+          arithmetic.push(line.slice(expansion.arithmeticStart, i - 1));
+        expansion = undefined;
+      }
       position = 'inside';
       if (!closers.length && (c === '"' || c === "'")) continue;
     } else if (close !== "'") {
       if (c === '$' && (next === '(' || next === '{')) {
+        if (next === '(' && !expansion && !closers.includes('`')) {
+          expansion = { depth: closers.length };
+          if (line[i + 2] === '(' && shell !== 'fish') expansion.arithmeticStart = i + 3;
+        }
         closers.push(next === '(' ? ')' : '}');
         position = next === '(' ? 'command' : 'inside';
         word += c + next;
@@ -1088,6 +1093,7 @@ function shellWords(
   let previousPrefix = '';
   const words: string[] = [];
   const spans: Span[] = [];
+  const arithmetic: string[] = [];
   const redirects: string[] = [];
   let fd = '';
   const heredocs: Heredoc[] = [];
@@ -1121,6 +1127,7 @@ function shellWords(
       start,
       shell,
       mode === 'simple' ? 'simple' : words.length || target ? 'argument' : 'command',
+      arithmetic,
     );
     if (end === start) break;
     i = end;
@@ -1166,6 +1173,7 @@ function shellWords(
     shell,
     words,
     spans,
+    arithmetic,
     end: insertion,
     stop: i,
     redirects,

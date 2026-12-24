@@ -460,6 +460,30 @@ it('distinguishes Bash arithmetic from a subshell launch', () => {
   expect(agyCommand('( (HOME=/work agy) )')).toEqual({ home: '/work' });
 });
 
+it('tracks writes inside embedded arithmetic expansions', () => {
+  expect(agyCommand('echo "prefix $(( HOME = 42 ))"; agy')).toEqual({ home: null });
+  expect(agyCommand('v=prefix$((HOME=1))suffix; agy')).toEqual({ home: null });
+  expect(agyCommand('v=(prefix$((HOME=42))); agy')).toEqual({ home: null });
+  expect(agyCommand('echo "a$((3))b$((HOME=(4+2)))"; agy', 'zsh')).toEqual({ home: null });
+  expect(agyCommand('echo "prefix $((PATH=1))"; agy')?.searchPath).toBeNull();
+  expect(
+    agyCommand('echo "prefix $((USERPROFILE=1))"; agy', 'bash', 'USERPROFILE')?.home,
+  ).toBeNull();
+  expect(agyCommand('echo "prefix $((HOME=1))" | cat; agy')).toEqual({ home: undefined });
+  expect(agyCommand('echo "prefix $((HOME=1))"; HOME=/work agy')).toEqual({ home: '/work' });
+});
+
+it('ignores literal text and subshell writes around embedded arithmetic', () => {
+  for (const word of [
+    "'prefix $((HOME=1))'",
+    '"prefix \\$((HOME=1))"',
+    '"$((3)) HOME=4"',
+    '"$(echo $((HOME=3)))"',
+    '"prefix $((HOME == 1))"',
+  ])
+    expect(agyCommand('echo ' + word + '; agy')).toEqual({ home: undefined });
+});
+
 it('keeps Bash pipeline changes in the stage that made them', () => {
   const inherited = { home: undefined };
   expect(agyCommand('declare -gx HOME=/work | cat; agy')).toEqual(inherited);
