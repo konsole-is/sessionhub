@@ -178,8 +178,8 @@ export class GeminiAdapter {
     const newWork = active && !launch.turn && !launch.activitySinceIdle;
     if (active) launch.activitySinceIdle = true;
     else if (agentState === 'idle') {
-      launch.activitySinceIdle = false;
       if (launch.turn) launch.turn.sawIdle = true;
+      else launch.activitySinceIdle = false;
     }
     if (newWork) {
       launch.turn = { reminded: false, hooksSeen: false };

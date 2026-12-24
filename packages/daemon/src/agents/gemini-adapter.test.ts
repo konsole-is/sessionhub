@@ -1092,18 +1092,26 @@ it.each([true, false])(
   },
 );
 
-it.each([true, false])(
-  'keeps the result when working first arrives after Stop (canceled %s)',
-  async (canceled) => {
+const stopCases = [
+  { terminationReason: 'USER_CANCELED', idleBeforeStop: false },
+  { terminationReason: 'USER_CANCELED', idleBeforeStop: true },
+  { terminationReason: 'NO_TOOL_CALL', idleBeforeStop: false },
+  { terminationReason: 'NO_TOOL_CALL', idleBeforeStop: true },
+];
+
+it.each(stopCases)(
+  'ignores a delayed working update after $terminationReason (idle before Stop $idleBeforeStop)',
+  async ({ terminationReason, idleBeforeStop }) => {
     const a = await start();
     await a.status('a');
     await invoke('a');
     await call('a', 'end_turn', { waiting_for: 'answer', question: 'Continue?' });
-    await stop('a', canceled ? { terminationReason: 'USER_CANCELED' } : {});
+    if (idleBeforeStop) await a.status('a');
+    await stop('a', { terminationReason });
     await a.status('a', { agent_state: 'working' });
     await a.status('a');
     expect(a.session()).toMatchObject(
-      canceled
+      terminationReason === 'USER_CANCELED'
         ? { state: 'idle', attention: null }
         : { state: 'needs_you', attention: 'Continue?' },
     );
@@ -1214,9 +1222,9 @@ it('keeps the active report when a tool repeats the current prompt after idle', 
   expect(a.session().attention).toBe('Current question?');
 });
 
-it.each(['USER_CANCELED', 'NO_TOOL_CALL'])(
-  'ignores the first permission sample after %s until a new invocation',
-  async (terminationReason) => {
+it.each(stopCases)(
+  'ignores the first permission sample after $terminationReason (idle before Stop $idleBeforeStop)',
+  async ({ terminationReason, idleBeforeStop }) => {
     const a = await start();
     await a.status('a');
     await invoke('a');
@@ -1225,6 +1233,7 @@ it.each(['USER_CANCELED', 'NO_TOOL_CALL'])(
       summary: 'Finished',
       delivered: [{ item: 'A', delivered: 'B' }],
     });
+    if (idleBeforeStop) await a.status('a');
     await stop('a', { terminationReason });
     const pending = { agent_state: 'tool_use', tool_confirmation_pending: true };
     await a.status('a', pending);
