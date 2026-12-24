@@ -32,6 +32,7 @@ export function Diagram({ source }: { source: string }) {
   const [failed, setFailed] = useState(false);
   const [themes, setThemes] = useState(0);
   const place = useRef<HTMLDivElement>(null);
+  const drawings = useRef(0);
 
   useEffect(() => onThemeChange(() => setThemes((count) => count + 1)), []);
 
@@ -46,7 +47,8 @@ export function Diagram({ source }: { source: string }) {
           securityLevel: 'strict',
           themeVariables: diagramLook(place.current ?? document.documentElement),
         });
-        const result = await mermaid.render(`diagram-${id}`, source);
+        // Mermaid first removes the element that has the id, which can be the diagram on the page.
+        const result = await mermaid.render(`diagram-${id}-${drawings.current++}`, source);
         if (!cancelled) {
           setSvg(result.svg);
           setFailed(false);
