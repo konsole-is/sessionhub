@@ -292,6 +292,6 @@ describe('drawings of an agent', () => {
     const gone = { sections: ['git'], place: 'fill', drawing: 'drawing-gone', opacity: 1 };
     const { propose, shown } = setup({ use: 'kept', kept: { ...midnight, scenes: [gone] } });
     void propose(purple);
-    expect(shown().theme.base.accent).toBe('#b26bff');
+    expect(shown().theme).toMatchObject({ base: { accent: '#b26bff' }, scenes: [gone] });
   });
 });
