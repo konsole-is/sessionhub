@@ -59,6 +59,23 @@ it('recognizes agy after Fish assignments and skips the name passed to exec', ()
   expect(isAgyCommand('if test -n "$RUN"; exec agy --server; end', 'fish')).toBe(true);
 });
 
+it.each(['noglob', 'nocorrect'])('recognizes %s as a Zsh modifier before agy', (modifier) => {
+  const command = modifier + ' agy --server';
+  expect(isAgyCommand(command, 'zsh')).toBe(true);
+  expect(isAgyCommand('NO_COLOR=1 ' + command, 'zsh')).toBe(true);
+  expect(isAgyCommand('echo ' + command, 'zsh')).toBe(false);
+  expect(isAgyCommand(modifier + ' codex --profile agy', 'zsh')).toBe(false);
+  expect(isAgyCommand(command, 'bash')).toBe(false);
+  expect(isAgyCommand(command, 'fish')).toBe(false);
+});
+
+it('recognizes combined Zsh modifiers before a wrapped or quoted launch', () => {
+  expect(isAgyCommand('nocorrect noglob env NO_COLOR=1 agy --server', 'zsh')).toBe(true);
+  expect(isAgyCommand('exec noglob "/opt/tools dir/agy" --server', 'zsh')).toBe(true);
+  expect(isAgyCommand('env noglob agy --server', 'zsh')).toBe(false);
+  expect(isAgyCommand('exec -a noglob codex agy', 'zsh')).toBe(false);
+});
+
 it('recognizes agy after shell setup without matching quoted text or comments', () => {
   expect(isAgyCommand('export NO_COLOR=1 && agy --server')).toBe(true);
   expect(isAgyCommand('cd /work; env FLAG=1 exec-tool || command "/opt/agy" --server')).toBe(true);
@@ -163,6 +180,61 @@ it('skips heredoc text and resumes scanning after the last delimiter', () => {
   expect(isAgyCommand(docs + 'agy --server')).toBe(true);
   expect(isAgyCommand("echo '<<EOF'\nagy --server")).toBe(true);
   expect(isAgyCommand('cat <<< example\nagy --server')).toBe(true);
+});
+
+it.each([
+  "env -S 'agy --server'",
+  'env -S"NO_COLOR=1 agy --server"',
+  "env --split-string 'agy --server'",
+  "env -iS'/opt/agy --server'",
+  "env --split-string='-u COLOR /opt/agy --server'",
+  'env -S \'"/tools dir/agy" --server\'',
+  "env -S 'agy\\_--server'",
+  "exec /usr/bin/env -S '-C /work agy' --server",
+])('recognizes the Antigravity program inside %s', (command) => {
+  expect(isAgyCommand(command)).toBe(true);
+});
+
+it.each([
+  "env -S 'codex --profile agy'",
+  "env --split-string='echo ; agy --server'",
+  "env -S 'LABEL=agy codex'",
+  "env -S '-a agy codex'",
+  "env -S '# agy --server' codex",
+  "env -S '-C /opt/agy codex'",
+  "echo env -S 'agy --server'",
+  "env -S 'codex' -S 'agy --server'",
+])('ignores mentions of agy in %s', (command) => {
+  expect(isAgyCommand(command)).toBe(false);
+});
+
+it('distinguishes Bash builtin command launches from lookups', () => {
+  expect(isAgyCommand('builtin command agy --server')).toBe(true);
+  expect(isAgyCommand('builtin command -v agy && codex')).toBe(false);
+  expect(isAgyCommand('builtin command codex --profile agy')).toBe(false);
+  expect(isAgyCommand('builtin command agy --server', 'fish')).toBe(false);
+});
+
+it('reads Gemini home changes in a split environment', () => {
+  expect(agyCommand("env -S 'HOME=/work FLAG=1' agy")).toEqual({ home: '/work' });
+  expect(agyCommand('env --split-string=\'HOME="/work home" agy\'')).toEqual({
+    home: '/work home',
+  });
+  expect(agyCommand("env -S 'USERPROFILE=C:/work agy'", 'bash', 'USERPROFILE')).toEqual({
+    home: 'C:/work',
+  });
+  expect(agyCommand("env -S 'HOME=/work codex' --profile agy")).toBeUndefined();
+  expect(agyCommand("env -S '-u HOME agy'")).toEqual({ home: null });
+  expect(agyCommand("HOME=/work env -iS'/opt/agy --server'")).toEqual({ home: null });
+});
+
+it('does not assume a cleared home or expand a quoted tilde', () => {
+  expect(agyCommand('HOME=/work exec -c agy')).toEqual({ home: null });
+  expect(agyCommand('exec -cl env HOME=/other agy')).toEqual({ home: '/other' });
+  expect(agyCommand('HOME=~/work agy')).toEqual({ home: '~/work' });
+  expect(agyCommand("HOME='~/work' agy")).toEqual({ home: null });
+  expect(agyCommand("env -S 'HOME=~/work agy'")).toEqual({ home: null });
+  expect(agyCommand("run() { agy; }; HOME='~/work' run")).toEqual({ home: null });
 });
 
 it('stops at the program that env runs', () => {

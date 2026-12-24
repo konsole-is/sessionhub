@@ -4,7 +4,7 @@
  * never splits a word, also when it holds spaces.
  */
 export function fillTemplate(template: string, values: Record<string, string>): string[] {
-  return templateWords(template).map((part) =>
+  return splitWords(template, 'template').map((part) =>
     part.replace(/\{(\w+)\}/g, (match, key: string) =>
       Object.hasOwn(values, key) ? values[key]! : match,
     ),
@@ -23,11 +23,24 @@ function endsCommand(line: string, i: number): boolean {
   return ';|&\n'.includes(line[i]!);
 }
 
-function templateWords(template: string): string[] {
+function splitWords(text: string, mode: 'template' | 'env'): string[] {
   const words: string[] = [];
   let word: string | null = null;
   let quote: string | null = null;
-  for (const char of template) {
+  for (let i = 0; i < text.length; i++) {
+    let char = text[i]!;
+    if (mode === 'env') {
+      if (char === '#' && word === null) break;
+      if (char === '\\' && quote !== "'" && i + 1 < text.length) {
+        const escape = text[++i]!;
+        if (escape === 'c') break;
+        if (escape !== '_') {
+          word = (word ?? '') + escape;
+          continue;
+        }
+        char = ' ';
+      }
+    }
     if (quote) {
       if (char === quote) quote = null;
       else word += char;
@@ -93,16 +106,17 @@ export function agyCommand(
   const visit = (parsed: ShellCall, inherited: Home): Home => {
     const { words } = parsed;
     let index = 0;
-    let assigned: string | undefined;
+    let assigned: Home;
     while (index < words.length && assignment.test(words[index]!)) {
       const word = words[index++]!;
-      if (word.startsWith(variable + '=')) assigned = word.slice(variable.length + 1);
+      if (word.startsWith(variable + '='))
+        assigned = assignedHome(command, parsed.spans[index - 1]!, word, variable);
     }
     const program = words[index];
     if (program === undefined) return assigned === undefined ? inherited : null;
     const body = functions.get(program);
     if (body) {
-      const start = assigned ?? inherited;
+      const start = assigned === undefined ? inherited : assigned;
       const homes = visited.get(body) ?? new Map<Home, Home>();
       if (!homes.has(start)) {
         visited.set(body, homes);
@@ -419,19 +433,26 @@ function shellWords(
     insertion = end;
     target = undefined;
   }
-  return { words, spans, end: insertion, stop: i, redirects, heredocs, braces };
+  return { shell, words, spans, end: insertion, stop: i, redirects, heredocs, braces };
+}
+
+function assignedHome(command: string, span: Span, word: string, variable: string) {
+  const value = word.slice(variable.length + 1);
+  if (value.startsWith('~') && !command.startsWith(variable + '=~', span.start)) return null;
+  return value;
 }
 
 function agentCommand(
   command: string,
   agent: string,
-  { words, spans }: ReturnType<typeof shellWords>,
+  { shell, words, spans }: ReturnType<typeof shellWords>,
   variable: string,
 ) {
   const resetHome = agent === 'agy' ? null : `~/.${agent}`;
   let foreground: string | undefined;
   let home: string | null | undefined;
   let changesHome = false;
+  let zshModifiers = shell === 'zsh' && agent === 'agy';
   let env = false;
   let exec = false;
   for (let index = 0; index < words.length; index++) {
@@ -449,7 +470,12 @@ function agentCommand(
       home = resetHome;
     if (word.startsWith('HOME=') || (env && ['-uHOME', '--unset=HOME'].includes(word)))
       changesHome = true;
-    if (word.startsWith(variable + '=')) home = word.slice(variable.length + 1);
+    if (word.startsWith(variable + '='))
+      home =
+        agent === 'agy'
+          ? assignedHome(command, spans[index]!, word, variable)
+          : word.slice(variable.length + 1);
+    if (agent === 'agy' && exec && /^-[cl]+a?$/.test(word) && word.includes('c')) home = null;
     if (assignment.test(word)) continue;
     if (
       (exec && /^-[cl]*a$/.test(word)) ||
@@ -458,6 +484,23 @@ function agentCommand(
       index++;
       continue;
     }
+    if (env && agent === 'agy') {
+      const split = /^(?:-([iv]*)S|--split-string(?:=|$))/.exec(word);
+      if (split) {
+        const separate = split[0] === word && !word.endsWith('=');
+        const value = separate ? words[index + 1] : word.slice(split[0].length);
+        if (value === undefined) break;
+        const args = splitWords(value, 'env');
+        if (split[1]?.includes('i')) args.unshift('-i');
+        const end = index + (separate ? 2 : 1);
+        const span = spans[end - 1]!;
+        words = [...args, ...words.slice(end)];
+        spans = [...args.map(() => span), ...spans.slice(end)];
+        index = -1;
+        continue;
+      }
+    }
+    if (zshModifiers && (word === 'noglob' || word === 'nocorrect')) continue;
     if (word.startsWith('-')) continue;
     const program = word
       .split(/[\\/]/)
@@ -474,6 +517,7 @@ function agentCommand(
         argumentsAt: spans[index]!.end,
       };
     if (program === 'env') {
+      zshModifiers = false;
       env = true;
       continue;
     }
@@ -484,7 +528,9 @@ function agentCommand(
       exec = true;
       continue;
     }
+    if (shell === 'bash' && word === 'builtin' && words[index + 1] === 'command') continue;
     if (program !== 'command') break;
+    zshModifiers = false;
     while (words[index + 1] === '-p') index++;
     if (/^-p*[vV]/.test(words[index + 1] ?? '')) break;
   }

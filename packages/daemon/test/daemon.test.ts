@@ -1463,6 +1463,12 @@ describe('daemon over its socket', () => {
     await setConfig({
       agents: {
         work: { command: `${variable}="${work}" agy --server`, resume: null },
+        split: {
+          command: `env -S '${variable}="${slashed(work)}" FLAG=1' agy --server`,
+          resume: null,
+        },
+        cleared: { command: 'exec -c agy --server', resume: null },
+        quoted: { command: `${variable}='~/other' agy --server`, resume: null },
         dynamic: { command: `env ${variable}="$WORK_HOME" agy --server`, resume: null },
         unset: { command: `env -u ${variable} agy --server`, resume: null },
         exported: { command: `export ${variable}="$WORK_HOME" && agy --server`, resume: null },
@@ -1473,8 +1479,9 @@ describe('daemon over its socket', () => {
     expect(await check('work')).toMatchObject([{ ...target, hooks: false }]);
     expect(await client.request('install.run', target)).toMatchObject({ ...target, hooks: true });
     expect(await check('work')).toMatchObject([{ ...target, hooks: true }]);
+    expect(await check('split')).toMatchObject([{ ...target, hooks: true }]);
     expect(existsSync(join(home, '.gemini'))).toBe(false);
-    for (const name of ['dynamic', 'unset', 'exported']) {
+    for (const name of ['dynamic', 'unset', 'exported', 'cleared', 'quoted']) {
       expect(await check(name)).toMatchObject([
         { agent: 'gemini', configDir: '', problem: expect.stringContaining('--config-dir') },
       ]);
