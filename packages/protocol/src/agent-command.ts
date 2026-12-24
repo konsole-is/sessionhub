@@ -116,12 +116,9 @@ export function isAgyCommand(command: string, shell = 'bash'): boolean {
       if (body.subshell) visited.clear();
       return matches;
     }
-    if (
-      shell === 'fish'
-        ? program === 'functions' && ['-e', '--erase'].includes(words[index + 1] ?? '')
-        : program === 'unset' && words[index + 1] === '-f'
-    ) {
-      for (const name of words.slice(index + 2)) scope.delete(name);
+    const removed = removedFunctions(words, index, shell);
+    if (removed) {
+      for (const name of removed) scope.delete(name);
       visited.clear();
       return false;
     }
@@ -290,6 +287,25 @@ const assignment = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const functionHeader =
   /^(?:function[ \t]+([\w.-]+)(?:[ \t]*\([ \t]*\))?|([\w.-]+)[ \t]*\([ \t]*\))\s*(?:#[^\n]*\n\s*)*([({])/;
 
+function removedFunctions(words: string[], index: number, shell: string) {
+  if (shell === 'fish')
+    return words[index] === 'functions' && ['-e', '--erase'].includes(words[index + 1] ?? '')
+      ? words.slice(index + 2)
+      : undefined;
+  if (shell === 'zsh') {
+    while (words[index] === 'builtin') index++;
+  } else {
+    while (words[index] === 'command' || (shell === 'bash' && words[index] === 'builtin')) {
+      const wrapper = words[index++];
+      if (wrapper === 'command') {
+        while (/^-p+$/.test(words[index] ?? '')) index++;
+      }
+      if (words[index] === '--') index++;
+    }
+  }
+  if (words[index] === 'unset' && words[index + 1] === '-f') return words.slice(index + 2);
+}
+
 function* shellCommands(command: string, shell: string, mode: 'simple' | 'compound' = 'simple') {
   const groups: ShellGroup[] = [];
   const pending: Heredoc[] = [];
@@ -386,7 +402,7 @@ function shellWords(
 ) {
   const prefixes = shell === 'fish' ? fishPrefixes : shellPrefixes;
   let depth = 0;
-  let afterElse = false;
+  let previousPrefix = '';
   const words: string[] = [];
   const spans: Span[] = [];
   const redirects: string[] = [];
@@ -426,14 +442,21 @@ function shellWords(
     if (mode === 'compound' && (target === '<<' || target === '<<-'))
       heredocs.push({ delimiter: word, stripTabs: target === '<<-' });
     if (!target && !descriptor) {
-      if (mode === 'compound' && !words.length && prefixes.has(command.slice(start, end))) {
-        if (
-          word === '{' ||
-          (shell === 'fish' && (word === 'while' || (word === 'if' && !afterElse)))
-        )
-          depth++;
-        afterElse = word === 'else';
-        continue;
+      if (mode === 'compound' && !words.length) {
+        const raw = command.slice(start, end);
+        const timingOption =
+          shell === 'bash' &&
+          ((previousPrefix === 'time' && raw === '-p') ||
+            ((previousPrefix === 'time' || previousPrefix === '-p') && raw === '--'));
+        if (prefixes.has(raw) || timingOption) {
+          if (
+            word === '{' ||
+            (shell === 'fish' && (word === 'while' || (word === 'if' && previousPrefix !== 'else')))
+          )
+            depth++;
+          previousPrefix = word;
+          continue;
+        }
       }
       if (argumentsAt !== undefined && word === '--') break;
       spans.push({ start, end });

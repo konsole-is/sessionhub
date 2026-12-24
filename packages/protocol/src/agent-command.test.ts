@@ -183,6 +183,43 @@ it('follows function calls with assignments, nested helpers and recursion', () =
   expect(isAgyCommand('launch() { agy; }; unset -f launch; launch')).toBe(false);
 });
 
+it.each([
+  'builtin',
+  'command',
+  'builtin --',
+  'command -p --',
+  'builtin command',
+  'command builtin',
+])('tracks function removal through a wrapped unset using %s', (wrapper) => {
+  const remove = wrapper + ' unset -f agy';
+  const shadow = 'agy() { codex; }; ';
+  expect(isAgyCommand(shadow + remove + '; agy --server')).toBe(true);
+  expect(isAgyCommand(shadow + '(' + remove + '); agy --server')).toBe(false);
+  expect(isAgyCommand(shadow + wrapper + ' unset -v agy; agy')).toBe(false);
+});
+
+it('distinguishes a wrapped unset in Zsh from an external command', () => {
+  const shadow = 'agy() { codex; }; ';
+  expect(isAgyCommand(shadow + 'builtin unset -f agy; agy', 'zsh')).toBe(true);
+  expect(isAgyCommand(shadow + 'command unset -f agy; agy', 'zsh')).toBe(false);
+});
+
+it('ignores a wrapped unset in a lookup or argument', () => {
+  const shadow = 'agy() { codex; }; ';
+  expect(isAgyCommand(shadow + 'command -v unset -f agy; agy')).toBe(false);
+  expect(isAgyCommand(shadow + 'echo builtin unset -f agy; agy')).toBe(false);
+});
+
+it('resolves functions after Bash timing options', () => {
+  const launch = 'launch() { agy --server; }; ';
+  expect(isAgyCommand(launch + 'time -p launch')).toBe(true);
+  expect(isAgyCommand(launch + 'time -p -- NO_COLOR=1 launch')).toBe(true);
+  expect(isAgyCommand(launch + 'time -- launch')).toBe(true);
+  expect(isAgyCommand(launch + 'time -p codex launch')).toBe(false);
+  expect(isAgyCommand(launch + 'time "-p" launch')).toBe(false);
+  expect(isAgyCommand(launch + 'time -p launch', 'fish')).toBe(false);
+});
+
 it('only scans a Fish function when the profile calls it', () => {
   const definition = 'function launch; if true; echo ready; end; agy --server; end; ';
   expect(isAgyCommand(definition + 'codex', 'fish')).toBe(false);

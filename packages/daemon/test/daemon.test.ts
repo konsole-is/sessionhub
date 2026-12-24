@@ -3691,6 +3691,13 @@ describe('daemon over its socket', () => {
       const zsh = process.env.PATH?.split(delimiter)
         .map((dir) => join(dir, 'zsh'))
         .find(existsSync);
+      const bashCommands = [
+        'builtin command agy --server',
+        '(builtin exec agy --server)',
+        'launch() { agy --server; }; time -p launch',
+        'agy() { codex; }; builtin unset -f agy; agy --server',
+        'agy() { codex; }; command unset -f agy; agy --server',
+      ];
       const zshCommands =
         process.platform !== 'win32' && zsh
           ? ['noglob agy --server', 'nocorrect agy --server']
@@ -3706,15 +3713,14 @@ describe('daemon over its socket', () => {
         'env NO_COLOR=1 agy --server',
         ...(process.platform === 'win32' ? [] : ["env -S 'agy --server'"]),
         'command agy --server',
-        'builtin command agy --server',
-        '(builtin exec agy --server)',
         'case local in local) agy --server ;; esac',
         'launch() { agy --server; }; launch',
+        ...bashCommands,
         '"$HOME/agy" --server',
         '"$HOME/tools dir/agy.exe" --server',
         ...zshCommands,
       ])('never types an automatic message into %s during onboarding', async (command) => {
-        const shell = command.includes('builtin ')
+        const shell = bashCommands.includes(command)
           ? '/bin/bash'
           : zshCommands.includes(command)
             ? zsh
