@@ -639,8 +639,14 @@ it('keeps earlier and background stages isolated with lastpipe and avoids guessi
   });
   expect(agyCommand("bash -mO lastpipe -c '" + script + "'")).toEqual({ home: null });
   expect(scan('set -o monitor; ' + script)).toEqual({ home: null });
-  expect(scan('false && ' + script)).toEqual({ home: null });
-  expect(scan('false && true | cat | { declare -gx HOME=/work; }; agy')).toEqual({ home: null });
+  expect(scan('test -n "$RUN" && ' + script)).toEqual({ home: null });
+  expect(scan('test -n "$RUN" && true | cat | { declare -gx HOME=/work; }; agy')).toEqual({
+    home: null,
+  });
+  expect(scan('false && ' + script)).toEqual({ home: undefined });
+  expect(scan('false && true | cat | { declare -gx HOME=/work; }; agy')).toEqual({
+    home: undefined,
+  });
   expect(scan('true | (declare -gx HOME=/work); agy')).toEqual({ home: undefined });
   expect(scan('test -n "$RUN" && shopt -u lastpipe; ' + script)).toEqual({ home: null });
 });
@@ -734,7 +740,10 @@ it.each(['bash', 'zsh'])('checks the home visible after eval in %s', (shell) => 
   expect(scan("eval 'HOME=/work agy --server'")).toEqual({ home: '/work' });
   expect(scan('HOME=/work eval "agy"')).toEqual({ home: '/work' });
   expect(scan("eval 'HOME=$WORK agy --server'")).toEqual({ home: '$WORK', searchPath: null });
-  expect(scan("false && eval 'typeset -x HOME=/other'; agy")).toEqual({ home: null });
+  expect(scan('test -n "$RUN" && eval \'typeset -x HOME=/other\'; agy')).toEqual({ home: null });
+  expect(scan("false && eval 'typeset -x HOME=/other'; agy")).toEqual({
+    home: shell === 'bash' ? undefined : null,
+  });
   expect(scan("eval 'echo agy'; codex")).toBeUndefined();
   expect(scan("(eval 'export HOME=/work'); agy")).toEqual({ home: undefined });
   expect(scan("eval 'export HOME=/work' | cat; agy")).toEqual({ home: undefined });
@@ -977,7 +986,8 @@ it('follows alias exits only when the alias runs in the current shell', () => {
     expect(agyCommand(quit + step + '; HOME=/right agy')?.home, step).toBe('/right');
   }
   expect(agyCommand('alias stop=:\nfalse && alias stop=exit\nstop; agy')).toBeDefined();
-  expect(agyCommand('alias stop=exit\nfalse && alias stop=:\nstop; agy')).toBeDefined();
+  expect(agyCommand('alias stop=exit\ntest -n "$RUN" && alias stop=:\nstop; agy')).toBeDefined();
+  expect(agyCommand('alias stop=exit\nfalse && alias stop=:\nstop; agy')).toBeUndefined();
 });
 
 it('limits setup to launches reachable before or after shell replacement', () => {
@@ -1209,6 +1219,77 @@ it('applies errexit inside Bash functions unless the caller tests their status',
     expect(agyCommand('run() { set -e; false; agy; }; ' + call), call).toBeDefined();
   }
   expect(agyCommand('set -e; run() { false; }; run || HOME=/right agy')?.home).toBe('/right');
+});
+
+it('skips the branch that a literal Bash condition rules out', () => {
+  expect(agyCommand('false && agy; codex')).toBeUndefined();
+  expect(agyCommand('true || agy; codex')).toBeUndefined();
+  expect(agyCommand('true || HOME=/wrong agy && HOME=/right agy')?.home).toBe('/right');
+  expect(agyCommand('false && HOME=/wrong agy || HOME=/right agy')?.home).toBe('/right');
+  expect(agyCommand('true() { false; }; true || agy')).toBeDefined();
+  expect(agyCommand('true </missing || agy')).toBeDefined();
+});
+
+it('ignores launches in the rest of a terminated branch', () => {
+  expect(agyCommand('if test -n "$MODE"; then exit; agy; fi; codex')).toBeUndefined();
+  expect(agyCommand('if true; then exit; fi; agy')).toBeUndefined();
+  expect(agyCommand('if test -n "$MODE"; then exit; else exit 1; fi; agy')).toBeUndefined();
+  expect(
+    agyCommand('run() { if test -n "$MODE"; then return; else return; fi; agy; }; run'),
+  ).toBeUndefined();
+  expect(
+    agyCommand('run() { if test -n "$MODE"; then return; agy; fi; }; run; HOME=/right agy')?.home,
+  ).toBe('/right');
+  expect(agyCommand('if test -n "$MODE"; then exit; agy; else\nHOME=/right agy; fi')?.home).toBe(
+    '/right',
+  );
+  expect(agyCommand('case "$MODE" in a) exit; agy ;; b) HOME=/right agy ;; esac')?.home).toBe(
+    '/right',
+  );
+  expect(agyCommand('for x in a; do if true; then break; agy; fi; done; codex')).toBeUndefined();
+  expect(
+    agyCommand(
+      'if test -n "$MODE"; then exit; elif other; then HOME=/right agy; else exit; agy; fi',
+    )?.home,
+  ).toBe('/right');
+  expect(agyCommand('if true; then false && exit; agy; fi')).toBeDefined();
+  expect(agyCommand('if true; then exit | cat; agy; fi')).toBeDefined();
+  expect(agyCommand('if true; then exit </missing; agy; fi')).toBeDefined();
+  expect(agyCommand('if false; then exit; fi; agy')).toBeDefined();
+  expect(agyCommand('if false; then agy; else exit; fi; agy')).toBeUndefined();
+  expect(agyCommand('false() { :; }; if false; then agy; fi')).toBeDefined();
+  expect(agyCommand('if false; then HOME=/wrong agy; else HOME=/right agy; fi')?.home).toBe(
+    '/right',
+  );
+});
+
+it('leaves the home unknown when Bash callbacks can change it', () => {
+  const change = 'change() { declare -gx HOME=/work; }; ';
+  for (const step of [
+    change + 'mapfile -C change -c 1 items <<< line',
+    change + 'readarray -tCchange -c1 items <<< line',
+    "trap 'HOME=/work' ERR; false",
+    "run() { trap 'HOME=/work' RETURN; }; run",
+    "trap 'HOME=/work' ERR; declare -gx HOME=/other; false",
+    "run() { trap 'HOME=/work' RETURN; declare -gx HOME=/other; }; run",
+  ]) {
+    expect(agyCommand(step + '; agy')?.home, step).toBeNull();
+    expect(agyCommand(step + '; HOME=/right agy')?.home, step).toBe('/right');
+  }
+  expect(agyCommand(change + '(mapfile -C change -c 1 items <<< line); agy')).toEqual({
+    home: undefined,
+  });
+  expect(agyCommand('mapfile -d C items <<< line; agy')).toEqual({ home: undefined });
+  expect(agyCommand('trap -p ERR; agy')).toEqual({ home: undefined });
+});
+
+it('keeps launches after set -n in an interactive pipeline', () => {
+  const script = '{ set -n; HOME=/work agy; } | cat';
+  expect(agyCommand(script)?.home).toBe('/work');
+  expect(agyCommand("bash -ic '" + script + "'")?.home).toBe('/work');
+  expect(agyCommand("bash -inc 'agy'")).toBeUndefined();
+  expect(agyCommand("bash -c '" + script + "'")).toBeUndefined();
+  expect(agyCommand('{ set -n; agy; } & wait')).toBeUndefined();
 });
 
 it('stops scanning when a noninteractive Bash script enables noexec mode', () => {

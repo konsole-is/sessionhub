@@ -1799,6 +1799,12 @@ describe('daemon over its socket', () => {
           resume: null,
         },
         afterSubshell: { command: `(echo /work) | read ${variable}; agy --server`, resume: null },
+        callback: {
+          command: `change() { declare -gx ${variable}="${work}"; }; mapfile -C change -c 1 items <<< line; agy`,
+          resume: null,
+        },
+        branchExit: { command: 'if test -n "$MODE"; then exit; agy; fi', resume: null },
+        interactivePipe: { command: `{ set -n; ${variable}="${work}" agy; } | cat`, resume: null },
         redirectedGroup: {
           command: `{ declare -gx ${variable}="${work}"; } </missing; agy`,
           resume: null,
@@ -1897,6 +1903,10 @@ describe('daemon over its socket', () => {
     expect(await check('afterSubshell')).toMatchObject([
       { agent: 'gemini', configDir: join(home, '.gemini', 'config'), hooks: false },
     ]);
+    expect(await check('branchExit')).toEqual([]);
+    expect(await check('interactivePipe')).toMatchObject([
+      { agent: 'gemini', configDir: join(work, '.gemini', 'config') },
+    ]);
     expect(await check('aliasExit')).toEqual([]);
     expect(await check('aliasExec')).toMatchObject([
       { agent: 'gemini', configDir: join(work, '.gemini', 'config') },
@@ -1912,6 +1922,7 @@ describe('daemon over its socket', () => {
       'options',
       'arrayInput',
       'pattern',
+      'callback',
       'redirectedGroup',
       'redirectedCall',
     ]) {
