@@ -370,10 +370,15 @@ const modeGroup = new Map([
 ]);
 const XTERM_PARAM_LIMIT = 32;
 // eslint-disable-next-line no-control-regex
+const controlsAfterEsc = /\x1b[\x00-\x17\x19\x1c-\x1f\x7f]+(?=\[|$)/g;
+const csiWithControls =
+  // eslint-disable-next-line no-control-regex
+  /(\x1b\[|\x9b)([ -?]*[\x00-\x17\x19\x1c-\x1f\x7f][\x00-\x17\x19\x1c-?\x7f]*)/g;
+// eslint-disable-next-line no-control-regex
 const modeSequence = /\x1bc|(?:\x1b\[|\x9b)(?:!p|\?([0-9;]+)([hl]))/g;
 const partialSequence =
   // eslint-disable-next-line no-control-regex
-  /(?:\x9b[ -?]*|\x1b(?:\[[ -?]*|[ -/]+|\][^\x07\x18\x1a\x1b\x9c]*\x1b?|[P^_X][^\x18\x1a\x1b\x9c]*\x1b?)?)$/;
+  /(?:(\x1b\]|\x9d)[^\x07\x18\x1a\x1b\x80-\x9f]*|(\x1b[P^_X]|[\x90\x98\x9e\x9f])[^\x18\x1a\x1b\x80-\x9f]*|(?:\x1b\[|\x9b)[ -?]*|\x1b[ -/]*)$/;
 
 function compactCsi(sequence: string): string {
   const prefix = sequence[2]! >= '<' ? 3 : 2;
@@ -404,9 +409,19 @@ function compactCsi(sequence: string): string {
 class TerminalModes {
   private readonly modes = new Map<string, number>();
   private partial = '';
+  private heldString = false;
 
   update(chunk: string): string {
-    const data = this.partial + chunk;
+    const raw = this.partial + chunk;
+    const input = this.heldString ? raw : chunk;
+    // xterm executes C0 controls immediately. Strip them only from the saved CSI
+    // so attaching cannot repeat a cursor move or ring the bell again.
+    const data = raw
+      .replace(controlsAfterEsc, '\x1b')
+      .replace(
+        csiWithControls,
+        (_, start: string, body: string) => start + body.replace(/[^ -?]/g, ''),
+      );
     for (const match of data.matchAll(modeSequence)) {
       if (match[0].endsWith('!p')) {
         for (const group of ['cursor', 'wrap', 'paste', 'focus']) this.modes.delete(group);
@@ -424,20 +439,20 @@ class TerminalModes {
         else this.modes.delete(group);
       }
     }
-    const partial = partialSequence.exec(data)?.[0] ?? '';
-    const end = data.length - partial.length;
+    const [partial = '', osc, otherString] = partialSequence.exec(data) ?? [];
     let pending = partial;
     if (partial.length > 8192) {
       // BEL ends only OSC. An invalid DCS parameter keeps xterm ignoring other strings until ST.
-      if (partial[1] === ']') pending = '\x1b]99999;';
-      else if (/^[P^_X]/.test(partial.slice(1))) pending = '\x1bP0?';
+      if (osc) pending = '\x1b]99999;';
+      else if (otherString) pending = '\x1bP0?';
       else if (partial[0] === '\x9b') pending = compactCsi('\x1b[' + partial.slice(1));
       else if (partial[1] === '[') pending = compactCsi(partial);
       else pending = '\x1b' + partial.slice(-3);
-      if (partial.endsWith('\x1b')) pending += '\x1b';
     }
     this.partial = pending;
-    return data.slice(0, end);
+    // Hold string payloads until the terminator so xterm never buffers a discarded payload.
+    this.heldString = !!(osc || otherString);
+    return this.heldString ? input.slice(0, -partial.length) : input;
   }
 
   prefix(): string {

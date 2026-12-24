@@ -199,6 +199,78 @@ describe('Scrollback', () => {
     expect(buffer.endsWith(open)).toBe(true);
   });
 
+  it.each([
+    ['\x9d0;', 'hidden\x07right'],
+    ['\x90q', '\x07hidden\x9cright'],
+    ['\x9f', '\x07hidden\x1b\\right'],
+    ['\x9e', '\x07hidden\x9cright'],
+    ['\x98', '\x07hidden\x1b\\right'],
+  ] as const)(
+    'keeps an unfinished C1 string hidden across attach and eviction (case %#)',
+    async (start, tail) => {
+      for (const size of [5, 9000]) {
+        const history = new Scrollback(tail.length);
+        const prefix = 'left' + start + 'x'.repeat(size);
+        history.append(prefix);
+        const { buffer } = await history.latest();
+        expect(buffer.length).toBeLessThan(1024);
+        history.append(tail);
+        for (const data of [prefix + tail, buffer + tail, (await history.latest()).buffer]) {
+          const term = new xterm.Terminal({ cols: 120, rows: 32, allowProposedApi: true });
+          await new Promise<void>((done) => term.write(data, done));
+          expect(term.buffer.normal.getLine(0)?.translateToString(true)).toBe('leftright');
+          expect(term.buffer.normal.cursorX).toBe(9);
+          term.dispose();
+        }
+        const legacy = await replay(history, 120);
+        expect(legacy.buffer.normal.getLine(0)?.translateToString(true)).toBe('    right');
+        legacy.dispose();
+      }
+    },
+  );
+
+  it.each(['\x1b[', '\x9b'])(
+    'applies embedded controls once while CSI is unfinished (case %#)',
+    async (csi) => {
+      for (const zeros of [0, 9000]) {
+        const history = new Scrollback(2);
+        history.append('abcd' + csi + '0'.repeat(zeros) + '\x08\x07');
+        history.append('2\x7f');
+        const { buffer } = await history.latest();
+        expect(buffer.length).toBeLessThan(1024);
+        const term = new xterm.Terminal({ cols: 120, rows: 32, allowProposedApi: true });
+        const bell = vi.fn();
+        term.onBell(bell);
+        const write = (value: string) => new Promise<void>((done) => term.write(value, done));
+        await write(buffer);
+        expect(bell).not.toHaveBeenCalled();
+        expect(term.buffer.normal.cursorX).toBe(3);
+        await write('D!');
+        expect(term.buffer.normal.getLine(0)?.translateToString(true)).toBe('a!cd');
+        term.reset();
+        history.append('D!');
+        await write((await history.latest()).buffer);
+        expect(term.buffer.normal.getLine(0)?.translateToString(true)).toBe('a!cd');
+        term.dispose();
+        const legacy = await replay(history, 120);
+        expect(legacy.buffer.normal.getLine(0)?.translateToString(true)).toBe(' !');
+        legacy.dispose();
+      }
+    },
+  );
+
+  it('finishes a C1 color query only when its terminator arrives', async () => {
+    const history = new Scrollback();
+    history.append('\x9d11;#112233\x9c\x9d11;?');
+    const { buffer, pendingReplies } = await history.latest();
+    expect(pendingReplies).toEqual([]);
+    history.append('\x9c');
+    expect((await history.latest()).pendingReplies).toEqual(['\x1b]11;rgb:1111/2222/3333\x1b\\']);
+    const restored = new Scrollback();
+    restored.append(buffer + '\x9c');
+    expect((await restored.latest()).pendingReplies).toEqual(['\x1b]11;rgb:1111/2222/3333\x1b\\']);
+  });
+
   it.each(['Pq', '_', '^', 'X'])(
     'ignores BEL inside an oversized ESC %s string across attach',
     async (command) => {
@@ -220,6 +292,7 @@ describe('Scrollback', () => {
 
   it.each([
     ['\x1b[?7l\x9b?', '7h', true],
+    ['\x1b[?7l\x9b?', '7\x07h', true],
     ['\x1b[?' + '0'.repeat(9000), '7l', false],
     ['\x1b[?' + ';'.repeat(9000), '7l', true],
   ] as const)(
@@ -242,6 +315,10 @@ describe('Scrollback', () => {
     ['\x1b[' + '0'.repeat(9000), '2D!', 'ab!d', 3],
     ['\x9b' + '0'.repeat(9000), '2D!', 'ab!d', 3],
     ['\x9b2', 'D!', 'ab!d', 3],
+    ['\x9d0;title\x1b[2\x08', 'D!', 'a!cd', 2],
+    ['\x1b\x08[2', 'D!', 'a!cd', 2],
+    ['\x9b2\x18', 'D!', 'abcdD!', 6],
+    ['\x1b[2\x1a', 'D!', 'abcdD!', 6],
     ['\x1b[' + '0'.repeat(9000) + '1', 'D!', 'abc!', 4],
     ['\x1b[?' + '0'.repeat(9000), '2D!', 'abcd!', 5],
     ['\x1b[' + '9'.repeat(9000), 'D!', '!bcd', 1],
