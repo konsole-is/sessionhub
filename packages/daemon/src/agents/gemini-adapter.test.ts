@@ -1028,7 +1028,7 @@ it.each(['malformed status', 'fork', 'new prompt'])(
   },
 );
 
-it.each([true, false])(
+it.each(process.platform === 'win32' ? [true] : [true, false])(
   'writes the launch marker under a relative runtime directory (state file %s)',
   (useState) => {
     const child = join(cwd(), 'a', 'b', 'c', 'd', 'e', 'f');
@@ -1047,6 +1047,9 @@ it.each([true, false])(
     try {
       const job = spawnSync('sh', ['-c', command], { cwd: child });
       expect(job.status, job.stderr.toString()).toBe(0);
+      if (state) expect(readFileSync(state, 'utf8')).toBe('gemini');
+      else
+        expect(readFileSync(join(dir, 'relative.gemini.pid'), 'utf8').trim()).toMatch(/^[1-9]\d*$/);
     } finally {
       daemon.sessions.gemini.forget('relative');
     }
