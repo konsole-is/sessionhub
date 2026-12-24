@@ -266,7 +266,7 @@ button.chip {
 }
 .page button.primary:hover:not(:disabled) {
   background: var(--accent-hover);
-  color: var(--on-accent);
+  color: var(--on-accent-hover);
 }
 .form {
   display: grid;

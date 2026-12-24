@@ -193,7 +193,15 @@ function resolveLook(theme: Theme, look: Look, place: Place) {
       readable(blend(strongest, middle(look.background), 0.3), backgrounds, toward, target),
     );
   };
-  const on = (fill: Rgb) => (contrast(WHITE, fill) > contrast(BLACK, fill) ? '#ffffff' : '#0b0b0d');
+  const on = (fill: Rgb) => {
+    if (contrast(WHITE, fill) > contrast(BLACK, fill)) return '#ffffff';
+    return contrast(rgb('#0b0b0d'), fill) >= TEXT_CONTRAST ? '#0b0b0d' : '#000000';
+  };
+  const accentHover = readable(
+    look.accent === midnight.base.accent ? rgb('#b8cfff') : blend(extreme, accent, 0.3),
+    [...backgrounds, ...pressed],
+    extreme,
+  );
   const radius = (size: number) => `${Math.round(size * look.corners * 10) / 10}px`;
   const { shadow, glow } = look;
   const terminals = [ground];
@@ -227,13 +235,7 @@ function resolveLook(theme: Theme, look: Look, place: Place) {
     'text-faint': shade('text-faint', 0),
     accent: look.accent,
     focus: hex(readable(accent, plain, extreme, 3)),
-    'accent-hover': hex(
-      readable(
-        look.accent === midnight.base.accent ? rgb('#b8cfff') : blend(extreme, accent, 0.3),
-        [...backgrounds, ...pressed],
-        extreme,
-      ),
-    ),
+    'accent-hover': hex(accentHover),
     attention: look.attention,
     done: look.success,
     danger: look.danger,
@@ -248,6 +250,7 @@ function resolveLook(theme: Theme, look: Look, place: Place) {
     'agent-text': asText('Agent', look.agent),
     'private-text': asText('Private', look.private),
     'on-accent': on(accent),
+    'on-accent-hover': on(accentHover),
     'on-attention': on(colors.attention),
     'on-done': on(colors.done),
     'on-text': light ? '#ffffff' : '#0b0b0d',
@@ -289,10 +292,9 @@ function resolveLook(theme: Theme, look: Look, place: Place) {
           : chosen[like];
     values[`code-${name}`] = hex(readable(rgb(color), onCode, extreme));
   }
-  if (theme.terminal.palette) {
-    values['terminal-contrast'] = String(TEXT_CONTRAST);
-    theme.terminal.palette.forEach((color, index) => (values[`terminal-${index}`] = color));
-  }
+  // The colors of xterm.js are made for the ground of Midnight, so only there they stay as they are.
+  if (theme.terminal.palette || !shades) values['terminal-contrast'] = String(TEXT_CONTRAST);
+  theme.terminal.palette?.forEach((color, index) => (values[`terminal-${index}`] = color));
   values['terminal-cursor'] = hex(readable(rgb(theme.terminal.cursor), terminals, extreme, 3));
   return { values, shifts, clashes };
 }

@@ -183,6 +183,7 @@
 }
 .send[aria-disabled='false']:hover {
   background-color: var(--accent-hover);
+  color: var(--on-accent-hover);
 }
 @container (max-width:640px) {
   .field:has(.cancel) {

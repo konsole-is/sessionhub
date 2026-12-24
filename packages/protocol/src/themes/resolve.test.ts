@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { contrast, rgb } from './color.ts';
 import { midnight, resolveTheme, type Theme } from './index.ts';
 
 const withBase = (base: Partial<Theme['base']>): Theme => ({
@@ -75,5 +76,24 @@ describe('resolveTheme', () => {
     );
     expect(values.terminals.ground).toMatch(/^#[0-9a-f]{6}$/);
     expect(values.overview.ground).toContain('linear-gradient');
+  });
+
+  // A gray between these is about as far from white as from black.
+  it.each(['#707070', '#747474', '#757575', '#767676', '#7a7a7a', '#2b3a80', '#ffcc00'])(
+    'keeps text readable on a button filled with %s, also under the pointer',
+    (accent) => {
+      const { values } = resolveTheme(withBase({ accent, attention: accent, success: accent }));
+      const base = values.base;
+      for (const name of ['accent', 'accent-hover', 'attention', 'done'])
+        expect(contrast(rgb(base[`on-${name}`]!), rgb(base[name]!)), name).toBeGreaterThanOrEqual(
+          4.5,
+        );
+    },
+  );
+
+  it('lets the terminal raise the contrast of its text on every ground but the one of Midnight', () => {
+    const light = resolveTheme(withBase({ background: '#ffffff', panel: '#ffffff' }));
+    expect(light.values.terminals['terminal-contrast']).toBe('4.5');
+    expect(resolveTheme(midnight).values.terminals['terminal-contrast']).toBeUndefined();
   });
 });
