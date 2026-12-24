@@ -30,7 +30,10 @@ The tours ship one at a time (owner, 2026-12-24). Sessions come first, because t
 | 10. Agree on the projects tour       | Approved stories                                                                     | 9, and the word of the owner |
 | 11. Ship the projects tour           | PR: the tour, and the line in the Projects section                                   | 10                           |
 
-Nothing merges before the owner approves the sessions tour in Storybook (owner, 2026-12-24). So steps 1 and 2 change their order. The cards, the fake bridge and the demo data come first, and the stories show them. The parts of step 1 that touch the live app wait for the approval. These are the page address, the split of `main.tsx`, the storage in memory and the clicks on notifications.
+The owner approved the sessions tour in Storybook on 2026-12-24. Steps 1 to 3 were built on one branch in that order: cards and demo data, approval, live app. So they ship in one PR. The code differs from the first version of this plan in two points:
+
+- No code records that a tour was taken. Only the offer of step 9 reads that, so step 9 adds `features/tour/taken.ts`.
+- The test that goes through every stop is `sessions-tour.test.tsx`. Step 9 moves it to a shared test when a second tour exists.
 
 After step 7, a new user has the complete first version: setup and the sessions tour. Steps 4 and 5 can run at the same time as steps 1 to 3.
 
@@ -80,19 +83,19 @@ Each line has its test in the step that owns the code.
 - Create `apps/desktop/src/shared/page-address.ts` and its test
 - Create `apps/desktop/src/renderer/demo/fake-bridge.ts` and its test. `stories/storyBridge.ts` becomes a thin caller of it
 - Create `apps/desktop/src/renderer/start-app.tsx` (the current body of `main.tsx`)
-- Create in `features/tour/`: `tour.ts`, `TourLayer.tsx`, `TourLayer.module.css`, `start-tour.tsx`, `leave-tour.ts`, `taken.ts`, with tests, and `TourLayer.stories.tsx`
-- Modify `renderer/main.tsx`, `renderer/api/bridge.ts`, `renderer/platform.ts`, `renderer/App.tsx`, `features/projects/ProjectView.tsx`
+- Create in `features/tour/`: `tour.ts`, `TourLayer.tsx`, `TourLayer.module.css`, `start-tour.ts`, `show-tour.tsx`, `tours.ts`, with tests
+- Modify `renderer/main.tsx`, `renderer/api/bridge.ts`, `renderer/App.tsx`, `features/projects/ProjectView.tsx`
 - Modify `shared/bridge.ts`, `preload/index.ts`, `main/index.ts`, `main/windows.ts`
 
 **Interfaces**
 
 ```ts
 // shared/page-address.ts
-export type TourId = 'sessions' | 'reviews' | 'projects';
+export type TourId = 'sessions'; // each tour adds its id when it ships
 export type PageAddress =
-  | { page: 'main'; session?: string; settings?: SectionId; setup?: true }
+  | { page: 'main'; session?: string; settings?: string } // step 6 adds `setup`
   | { page: 'panel' }
-  | { page: 'tour'; tour: TourId; defaultAgent: string };
+  | { page: 'tour'; tour: TourId }; // step 9 adds `defaultAgent`
 export function readAddress(hash: string): PageAddress; // unknown text gives { page: 'main' }
 export function addressHash(address: PageAddress): string;
 
@@ -125,13 +128,10 @@ export interface TourStop {
   action?: { label: string; settings: SectionId };
 }
 export interface Tour {
-  id: TourId;
-  label: string;
   stops: TourStop[];
   /** Makes the demo data of one run. The handlers change it, and `emit` tells the app. */
   world(emit: FakeBridge['emit']): FakeHandlers;
 }
-// Step 3 adds `summary`, one line for the places that offer the tour.
 // Step 9 adds the default agent as an argument, because only the reviews tour needs it.
 
 // features/tour/start-demo.ts
@@ -140,17 +140,17 @@ export function startDemo(tour: Tour): FakeBridge;
 // features/tour/TourPage.tsx: the app at the place of each stop, with the card over it
 TourPage({ tour, startAt?, onLeave }: { onLeave: (action: TourAction | null) => void, ... });
 
-export const tours: Partial<Record<TourId, Tour>>; // empty until step 3
+// features/tour/tours.ts: `load` keeps the demo data out of the page of the app
+export const tours: Record<TourId, { subject: string; summary: string; load(): Promise<Tour> }>;
 
-// features/tour/leave-tour.ts
+// renderer/load-page.ts
 export function loadPage(address: PageAddress): void; // sets location.hash, then location.reload()
 
-// features/tour/taken.ts
-export function tourState(tour: TourId): 'new' | 'taken' | 'dismissed';
-export function markTour(tour: TourId, state: 'taken' | 'dismissed'): void;
+// features/tour/start-tour.ts: replaces the storage, then loads show-tour.tsx
+export function startTour(id: TourId, live: Bridge): Promise<void>;
 
-// App gains one optional prop
-App({ tourPlace }: { tourPlace?: TourPlace });
+// App gains two optional props
+App({ tourPlace, openAt }: { tourPlace?: TourPlace; openAt?: { session?: string; settings?: SectionId } });
 
 // Bridge gains
 onLeaveTour(listener: () => void): () => void;
@@ -158,38 +158,38 @@ onLeaveTour(listener: () => void): () => void;
 
 **Tasks**
 
-- [ ] Test `readAddress` and `addressHash`: a round trip of each address, `''` and `#nonsense` give the main page, and an unknown tour gives the main page. Implement them. Use them in `main/windows.ts` in place of `'main'` and `'panel'`.
-- [ ] Test `createFakeBridge`: a listener of `on('changed')` gets what `emit` sends, and stops after it unsubscribes. A method without a handler rejects with its name. Move the code of `installStoryBridge` there. All existing stories must pass unchanged.
-- [ ] Add `setBridge`. Make `platform.ts` read through `bridge()`. Move the body of `main.tsx` to `start-app.tsx`. `main.tsx` then reads the address and loads `start-app.tsx` or `features/tour/start-tour.tsx` with a dynamic `import()`. No module of the app can run before the demo bridge is set.
-- [ ] Test `start-tour.tsx` with a stub tour. Seed the real `localStorage` with one key, run the tour, fold a project and change the sidebar width. Assert that the real storage holds only the seeded key and `walkthrough.taken.<tour>`. Assert that the live bridge got only `alerts.setShownSession(null)`, window calls and listeners. A notification sound still plays. Implement the in-memory storage with `Object.defineProperty(window, 'localStorage', …)`. Make sure in the running app that Electron accepts it. If it does not, stop and revise this step.
-- [ ] Test `App` with `tourPlace`: each kind shows its session tab, project tab or dialog, and a change of the prop moves there. While the prop is set, a shortcut such as the launcher key does nothing. Implement it with the setters that `App` has. `ProjectView` gets an optional `initialTab` that also follows changes.
-- [ ] Test `TourLayer`:
+- [x] Test `readAddress` and `addressHash`: a round trip of each address, `''` and `#nonsense` give the main page, and an unknown tour gives the main page. Implement them. Use them in `main/windows.ts` in place of `'main'` and `'panel'`.
+- [x] Test `createFakeBridge`: a listener of `on('changed')` gets what `emit` sends, and stops after it unsubscribes. A method without a handler rejects with its name. Move the code of `installStoryBridge` there. All existing stories must pass unchanged.
+- [x] Add `setBridge`. `platform.ts` keeps the live bridge, because the platform is the same. Move the body of `main.tsx` to `start-app.tsx`. `main.tsx` then reads the address and loads `start-app.tsx` or `features/tour/start-tour.ts` with a dynamic `import()`. No part of the app can run before the demo storage is set.
+- [x] Test `start-tour.ts` with the sessions tour. Seed the real `localStorage` with one key, and go through the tour. Assert that the real storage holds only the seeded key. Assert that the live bridge got only `alerts.setShownSession(null)`, window calls and listeners. A notification sound still plays. Implement the in-memory storage with `Object.defineProperty(window, 'localStorage', …)`. Make sure in the running app that Electron accepts it. If it does not, stop and revise this step.
+- [x] Test `App` with `tourPlace`: each kind shows its session tab, project tab or dialog, and a change of the prop moves there. While the prop is set, a shortcut such as the launcher key does nothing. Implement it with the setters that `App` has. `ProjectView` gets an optional `initialTab` that also follows changes.
+- [x] Test `TourLayer`:
   - Next, Back, Right Arrow, Left Arrow and Enter change the stop. Escape and Leave tour call `onLeave`.
   - In a text field, Enter, the arrows and Escape do not reach the tour.
   - A click outside the card and outside the `live` element of the stop reaches nothing. Tab stays in the card and that element.
   - A target that does not show within 2,000 ms gives a card in the middle, and Leave tour still works.
   - At a `launcher` or `startReview` place, the dialog of the app also takes the focus and Escape. The tour still gets its keys, and the dialog stays open.
   - The card has the role `dialog`, a name, and the focus on each stop.
-- [ ] Implement `TourLayer({ stops, index, onIndex, onLeave })`. Do not use `Dialog.tsx`, because its `aria-modal` turns off keys that a `live` element needs. Measure the target again on resize and scroll.
-- [ ] In the main process, handle a click on a notification and on the inbox during a tour. If the page is at a tour address, send `channels.leaveTour` to it. The pending `AlertNavigation` then opens the entry on the normal page. On `onShowSession`, the tour page calls `loadPage({ page: 'main', session })`. `App` opens the session or Settings tab of its address once and then clears the address. Test the renderer part with a fake live bridge.
-- [ ] Add a story of `TourLayer` over the real `App` with a stub tour of two stops. Run the desktop tests, lint, type check and build. Open a PR.
+- [x] Implement `TourLayer({ stops, index, onIndex, onLeave })`. Do not use `Dialog.tsx`, because its `aria-modal` turns off keys that a `live` element needs. Measure the target again on resize and scroll.
+- [x] In the main process, handle a click on a notification and on the inbox during a tour. If the page is at a tour address, send `channels.leaveTour` to it. The pending `AlertNavigation` then opens the entry on the normal page. On `onShowSession`, the tour page calls `loadPage({ page: 'main', session })`. `App` opens the session or Settings tab of its address once and then clears the address. Test the renderer part with a fake live bridge.
+- [x] Add a story of `TourLayer` over the real `App` with a stub tour of two stops. Run the desktop tests, lint, type check and build. Open a PR.
 
 ## Step 2. Agree on the sessions tour
 
 **Files:** `features/tour/sessions-tour.ts`, `features/tour/demo/world.ts`, `features/tour/demo/sessions.ts`, `features/tour/demo/terminal.ts`, `features/tour/SessionsTour.stories.tsx`
 
-- [ ] Build `demo/world.ts`: the shared story of `acme`, with people, sessions of both agents, one pull request with a review comment, and one project. Export `createWorld(parts)`, which merges handlers and refuses two handlers for one method.
-- [ ] Write the seven stops of the spec in `sessions-tour.tsx`. The answers of the agent follow an action after 1,000 ms.
-- [ ] Add one story for each stop, one that starts at the first stop, and one of the first stop at 960 by 600.
-- [ ] Give the owner the links with `add_artifact` and `show_artifacts`. Ask about the text, the order and the card. Change the stories until the owner approves. The approved look of the card applies to all tours.
+- [x] Build `demo/world.ts`: the shared story of `acme`, with people, sessions of both agents, one pull request with a review comment, and one project. Export `createWorld(parts)`, which merges handlers and refuses two handlers for one method.
+- [x] Write the seven stops of the spec in `sessions-tour.tsx`. The answers of the agent follow an action after 1,000 ms.
+- [x] Add one story for each stop, one that starts at the first stop, and one of the first stop at 960 by 600.
+- [x] Give the owner the links with `add_artifact` and `show_artifacts`. Ask about the text, the order and the card. Change the stories until the owner approves. The approved look of the card applies to all tours.
 
 ## Step 3. Ship the sessions tour
 
-- [ ] Add the shared test `features/tour/tours.test.tsx`. For each tour in `tours`, it goes through every stop with Next, does every `tryIt` action, and asserts three things: the target of each stop is on the page, no request was without an answer, and no error was logged.
-- [ ] Register the sessions tour in `tours`.
-- [ ] Add the group `walkthrough` ("Walkthrough") to the General tab in `settings/tabs.ts`, and `settings/WalkthroughGroup.tsx`. It has one button for each registered tour. A click asks first: "Start the tour? Text that you did not send is lost. Your sessions keep running." Test the question, Cancel, and the address that Start loads.
-- [ ] Link the empty main area to the tour. This start does not ask.
-- [ ] Take the tour in the running app. Click a notification during it. Run all checks and open a PR.
+- [x] Extend `sessions-tour.test.tsx`. It goes through every stop with Next, does every `tryIt` action, and asserts three things: the target of each stop is on the page, no request was without an answer, and no error was logged.
+- [x] Register the sessions tour in `tours`.
+- [x] Add the group `walkthrough` ("Walkthrough") to the General tab in `settings/tabs.ts`, and `settings/WalkthroughGroup.tsx`. It has one button for each registered tour. A click asks first: "Start the tour? Text that you did not send is lost. Your sessions keep running." Test the question, Cancel, and the address that Start loads.
+- [x] Link the empty main area to the tour. This start does not ask.
+- [x] Take the tour in the running app. Click a notification during it. Run all checks and open a PR.
 
 ## Step 4. Setup requests
 
@@ -247,8 +247,8 @@ lookAgain(): Promise<boolean>;
 
 ## Step 7. Test and document the walkthrough
 
-- [ ] Add `apps/desktop/e2e/walkthrough.spec.ts` on a test daemon with no session. The welcome screen shows. The test adds a folder with one repository and sees the count 1. It turns auto-fix on and reads it from the configuration. It takes the sessions tour to the end and lands on the normal page. The daemon then has no session, and a restart of the app shows no welcome screen.
-- [ ] Rewrite the start of the README section on connecting agents: open the app and follow setup. Keep the commands for people who prefer a terminal. Describe setup and the sessions tour in one paragraph. Steps 9 and 11 extend it. Add the rule for `data-tour` and demo data to `docs/development.md`.
+- [ ] Add `apps/desktop/e2e/walkthrough.spec.ts` on a test daemon with no session. The welcome screen shows. The test adds a folder with one repository and sees the count 1. It turns auto-fix on and reads it from the configuration. `sessions-tour.spec.ts` already takes the tour itself. A restart of the app shows no welcome screen.
+- [ ] Rewrite the start of the README section on connecting agents: open the app and follow setup. Keep the commands for people who prefer a terminal. The README and `docs/development.md` already describe the tour. Steps 9 and 11 extend them.
 - [ ] Run `make check` and `make e2e-app`. Open a PR.
 
 ## Step 8. Agree on the reviews tour
@@ -261,7 +261,7 @@ lookAgain(): Promise<boolean>;
 
 ## Step 9. Ship the reviews tour
 
-- [ ] Register the tour. The shared test of step 3 then covers it.
+- [ ] Register the tour, and move the test that goes through every stop to `features/tour/tours.test.tsx` for both tours. Add `features/tour/taken.ts` with `tourState(tour)` and `markTour(tour, state)`. A start of a tour marks it as taken in the real storage, before the storage in memory replaces it.
 - [ ] Add `features/tour/TourOffer.tsx`: "New to reviews? Take the tour", with a dismiss button. Show it in the empty Reviews section while `tourState('reviews')` is `new`. Test that a start asks first, that dismiss hides it for good, and that a review hides it.
 - [ ] Take the tour in the running app. Run all checks and open a PR.
 

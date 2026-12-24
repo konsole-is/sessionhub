@@ -102,6 +102,7 @@ const bridge: Bridge = {
   saveConfig: (config) => ipcRenderer.invoke(channels.saveConfig, config),
   showSession: (sessionId) => ipcRenderer.invoke(channels.requestShowSession, sessionId),
   onShowSession: (listener) => subscribe(channels.showSession, listener),
+  onLeaveTour: (listener) => subscribe(channels.leaveTour, listener),
   alerts: {
     showInbox: () => ipcRenderer.send(channels.showInbox),
     onInbox: (listener) => {

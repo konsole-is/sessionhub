@@ -8,8 +8,6 @@ const inCart = (tab: Extract<TourPlace, { kind: 'session' }>['tab']) =>
   ({ kind: 'session', sessionId: CART, tab, side: 'activity' }) as const;
 
 export const sessionsTour: Tour = {
-  id: 'sessions',
-  label: 'Sessions',
   world: sessionsWorld,
   stops: [
     {

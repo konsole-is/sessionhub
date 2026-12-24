@@ -119,7 +119,7 @@ A tour runs at the address `#tour=sessions`, `#tour=reviews` or `#tour=projects`
 The tour page needs four things from the live app. Each has one narrow path:
 
 - The default agent of the user comes in the address, because the last stop of the reviews tour depends on it.
-- The page can mark a tour as taken in the real `localStorage`. A tour counts as taken when it starts.
+- The page can mark a tour as taken in the real `localStorage`. A tour counts as taken when it starts. This comes with the reviews tour, because only the offer in the sidebar reads it.
 - The page tells the main process once that it shows no session. Otherwise the app holds back notifications of the session that was open before.
 - Leave can name a place in the address of the normal page: a session, or a tab of Settings.
 
@@ -180,6 +180,7 @@ An existing user sees only these entry points.
 - Storybook rounds for each tour are part of the plan.
 - The tours ship one at a time, sessions first, because they are the most polished. The projects tour waits until the owner finishes the evaluation of projects.
 - The owner approved this design and the plan on 2026-12-24.
+- The owner approved the sessions tour in Storybook on 2026-12-24.
 
 ## My calls
 

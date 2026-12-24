@@ -51,8 +51,6 @@ export interface TourStop {
 }
 
 export interface Tour {
-  id: 'sessions' | 'reviews' | 'projects';
-  label: string;
   stops: TourStop[];
   /** Makes the demo data of one run. The handlers change it, and `emit` tells the app. */
   world: (emit: FakeBridge['emit']) => FakeHandlers;

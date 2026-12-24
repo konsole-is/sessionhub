@@ -28,10 +28,14 @@ status: in-progress
 | #441  | 8, 9       |                            |                        |     | not-started |
 | #442  | 10, 11     |                            |                        |     | on hold     |
 
-The PR of #436 also carries the design, the plan and this file.
+The PR of #436 and #437 also carries the design, the plan and this file.
 
 ## Pending snapshot
 
-1. Build the cards, the fake bridge and the sessions tour on `feat/first-run-walkthrough`, and show them in Storybook.
-2. Change the stories with the owner until the owner approves them. Nothing merges before that (owner, 2026-12-24).
-3. Then wire the tour into the live app, which is the rest of step 1, and step 3. The owner approves each merge.
+1. The owner approved the sessions tour in Storybook on 2026-12-24.
+2. The branch `feat/first-run-walkthrough` holds steps 1 to 3 and ships #436 and #437 in one PR. The owner approves the merge.
+3. After the merge: #438 (setup requests) and the stories of #439 (setup) can start at the same time.
+
+## Local review
+
+Round 1, over the whole branch: one finding. A tour left entries in the history, so the back button of a mouse changed the address under a page that stays. `setAddress` in `load-page.ts` now replaces the address. Nothing was declined.

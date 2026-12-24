@@ -15,6 +15,7 @@ export type SectionId =
 
 export type GroupId =
   | 'launcher'
+  | 'walkthrough'
   | 'apps'
   | 'claude'
   | 'codex'
@@ -74,6 +75,12 @@ export const settingsTabs: readonly SettingsTab[] = [
         id: 'apps',
         title: 'Apps',
         description: 'The commands that open a session outside sessionhub.',
+      },
+      {
+        id: 'walkthrough',
+        title: 'Walkthrough',
+        description: 'A tour shows the app with demo data. It changes nothing of yours.',
+        words: ['tour', 'demo', 'help', 'learn', 'introduction'],
       },
     ],
   },

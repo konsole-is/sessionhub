@@ -51,6 +51,7 @@ import {
   useZoneRegistry,
   type ZoneRegistry,
 } from './keys/FocusZones.tsx';
+import { loadPage } from './load-page.ts';
 import { keyParts } from './keys/shortcuts-map.ts';
 import { useShortcuts } from './keys/useShortcuts.ts';
 import { platform } from './platform.ts';
@@ -103,9 +104,16 @@ function closeShell(zones: ZoneRegistry) {
 
 /**
  * The main window. While `tourPlace` is set, the app shows that place and runs no shortcut: a tour
- * lies over it and owns the keys.
+ * lies over it and owns the keys. `openAt` is what shows first, in place of the session that was
+ * open last.
  */
-export function App({ tourPlace }: { tourPlace?: TourPlace } = {}) {
+export function App({
+  tourPlace,
+  openAt = {},
+}: {
+  tourPlace?: TourPlace;
+  openAt?: { session?: string; settings?: SectionId };
+} = {}) {
   const connection = useConnection();
   const { data: sessions = noSessions, isFetching: loadingSessions } = useSessions();
   const projects = useProjects();
@@ -138,11 +146,13 @@ export function App({ tourPlace }: { tourPlace?: TourPlace } = {}) {
   // Every row, folded or not, so a fold changes Ctrl+Tab but not the session that shows.
   const rows = useMemo(() => navigationOrder(grouped), [grouped]);
   const order = useMemo(() => navigationOrder(grouped, projectFolded), [grouped, projectFolded]);
-  const [selectedId, setSelectedId] = useState<string | null>(() =>
-    localStorage.getItem(LAST_SESSION),
+  const [selectedId, setSelectedId] = useState<string | null>(
+    () => openAt.session ?? localStorage.getItem(LAST_SESSION),
   );
   const [requestedTab, setTab] = useState<Tab | null>(null);
-  const [view, setView] = useState<'session' | 'settings' | 'project'>('session');
+  const [view, setView] = useState<'session' | 'settings' | 'project'>(
+    openAt.settings ? 'settings' : 'session',
+  );
   // The project that the project view shows.
   const [projectId, setProjectId] = useState<string | null>(null);
   const sessionActions = useRef<SessionActions>(null);
@@ -179,7 +189,7 @@ export function App({ tourPlace }: { tourPlace?: TourPlace } = {}) {
   );
   const [minimized, setMinimized] = useState<Record<string, boolean>>({});
   // The section that Settings opens at.
-  const [settingsSection, setSettingsSection] = useState<SectionId>('general');
+  const [settingsSection, setSettingsSection] = useState<SectionId>(openAt.settings ?? 'general');
   const shortcuts = useShortcuts();
   const shortcutMap = shortcuts.map;
   const speech = useSpeechController();
@@ -1056,6 +1066,17 @@ function EmptyView({
           Open Settings
         </button>{' '}
         to change the configuration and the shortcuts.
+      </p>
+      <p>
+        New here?{' '}
+        <button
+          type="button"
+          className={styles.link}
+          onClick={() => loadPage({ page: 'tour', tour: 'sessions' })}
+        >
+          Take the sessions tour
+        </button>{' '}
+        with demo data.
       </p>
     </div>
   );

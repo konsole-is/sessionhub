@@ -39,6 +39,7 @@ import { confirmCommands } from './confirm-commands.ts';
 import { saveConfig } from './save-config.ts';
 import { needsX11Restart, readX11Setting, X11_SWITCH } from './x11-setting.ts';
 import { createMainWindow, createPanelWindow, isAppPage } from './windows.ts';
+import { isTourUrl } from './page-url.ts';
 import { toggleMaximize } from './window-frame.ts';
 import { MinimizeToPanel } from './minimize-to-panel.ts';
 import { readSetting } from './settings.ts';
@@ -225,6 +226,7 @@ async function showAlert(
       alertNavigation.open(target.id, () => {
         target.send(channels.alertOpen, current.source, id);
       });
+      leaveTour(target);
     },
   });
 }
@@ -235,6 +237,11 @@ function showMain(): BrowserWindow {
   window.show();
   window.focus();
   return window;
+}
+
+/** Ends a tour in `page`. The normal page that loads next opens what AlertNavigation holds. */
+function leaveTour(page: Electron.WebContents): void {
+  if (isTourUrl(page.getURL())) page.send(channels.leaveTour);
 }
 
 /** Handles an IPC channel for the app's own page only. */
@@ -404,6 +411,7 @@ function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inb
     if (event.sender !== panelWindow?.webContents || !inboxWindow(event.sender)) return;
     const target = showMain().webContents;
     inboxNavigation.open(target.id, () => target.send(channels.inbox, inbox.list(), true));
+    leaveTour(target);
   });
   ipcMain.on(channels.inbox, (event) => {
     if (!inboxWindow(event.sender)) return;

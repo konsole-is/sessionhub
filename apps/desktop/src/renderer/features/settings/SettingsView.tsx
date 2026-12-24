@@ -43,6 +43,7 @@ import { SearchContext } from './search.ts';
 import { SettingsGroup } from './SettingsGroup.tsx';
 import { SpeechSection } from './SpeechSection.tsx';
 import { settingsTabs, type SectionId } from './tabs.ts';
+import { WalkthroughGroup } from './WalkthroughGroup.tsx';
 import styles from './Settings.module.css';
 
 export type { SectionId };
@@ -491,6 +492,7 @@ function General({ config, save, errors }: SectionProps) {
           }
         />
       </SettingsGroup>
+      <WalkthroughGroup />
     </>
   );
 }

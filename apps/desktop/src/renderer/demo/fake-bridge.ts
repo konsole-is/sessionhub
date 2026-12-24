@@ -93,6 +93,7 @@ export function createFakeBridge({
     saveConfig,
     showSession: async () => {},
     onShowSession: none,
+    onLeaveTour: none,
     speech: {
       start: () => new Promise<void>(() => {}),
       pushAudio: () => {},

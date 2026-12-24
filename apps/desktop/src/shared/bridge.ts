@@ -134,6 +134,8 @@ export interface Bridge {
   /** Brings the main window forward and shows a session in it. */
   showSession(sessionId: string): Promise<void>;
   onShowSession(listener: (sessionId: string) => void): () => void;
+  /** The owner clicked a notification during a tour, whose page cannot show it. */
+  onLeaveTour(listener: () => void): () => void;
   speech: SpeechBridge;
   alerts: {
     showInbox(): void;
@@ -176,6 +178,8 @@ export const channels = {
   requestShowSession: 'sessionhub:request-show-session',
   /** The main process tells the main window to show a session. */
   showSession: 'sessionhub:show-session',
+  /** The main process tells the main window to end its tour. */
+  leaveTour: 'sessionhub:leave-tour',
   speechStart: 'sessionhub:speech-start',
   speechCancel: 'sessionhub:speech-cancel',
   /** The main process sends a speech event to the page that started the run. */
