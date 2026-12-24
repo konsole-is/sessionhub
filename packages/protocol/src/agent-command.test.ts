@@ -860,6 +860,36 @@ it('keeps a background list in its own shell scope', () => {
   expect(agyCommand('declare -gx HOME=/work &>/dev/null; agy')).toEqual({ home: '/work' });
 });
 
+it.each([
+  '{ declare -gx HOME=/work; } </missing',
+  '{ declare -x HOME=/work; } 2>/missing/log',
+  'setup() { declare -gx HOME=/work; }; setup </missing',
+  'setup() { declare -gx HOME=/work; } </missing; setup',
+  'setup() { declare -gx HOME=/work; }; HOME=/temp setup </missing',
+  'setup() { declare -gx HOME=/work; }; { setup; } </missing',
+  'setup() { local HOME=/temp; declare -gx HOME=/work; }; setup </missing',
+  'declare -gx HOME=/work </missing',
+])('leaves the home unknown when a redirect may fail in %s', (step) => {
+  expect(agyCommand(step + '; agy')?.home).toBeNull();
+  expect(agyCommand(step + '; HOME=/right agy')?.home).toBe('/right');
+});
+
+it('keeps redirected changes local to the command and its shell', () => {
+  const setup = 'setup() { declare -gx HOME=/work; }; ';
+  expect(agyCommand(setup + 'setup </dev/null; agy')?.home).toBe('/work');
+  expect(agyCommand(setup + 'setup </missing; setup; agy')?.home).toBe('/work');
+  expect(agyCommand(setup + 'setup </missing | cat; agy')).toEqual({ home: undefined });
+  expect(agyCommand('setup() { local HOME=/work; }; setup </missing; agy')).toEqual({
+    home: undefined,
+  });
+  expect(agyCommand('{ exit; } </missing; HOME=/right agy')?.home).toBe('/right');
+  expect(agyCommand('setup() { exit; }; setup </missing; HOME=/right agy')?.home).toBe('/right');
+  expect(
+    agyCommand('setup() { { return; } </missing; declare -gx HOME=/work; }; setup; agy')?.home,
+  ).toBeNull();
+  expect(agyCommand('{ declare -gx PATH=/bin; } </missing; agy')?.searchPath).toBeNull();
+});
+
 it('checks declaration attributes and the last assignment before choosing a home', () => {
   expect(agyCommand('declare -gx HOME=/a HOME=/b; agy')).toEqual({ home: '/b' });
   expect(agyCommand('readonly HOME=/work; agy')).toEqual({ home: '/work' });

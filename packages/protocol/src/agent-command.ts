@@ -358,7 +358,7 @@ function scanAgy(
   });
   const active = new Set<ShellGroup>();
   let statusTested = false;
-  const visited = new Map<ShellGroup, Map<boolean, Map<Home, Home>>>();
+  const visited = new Map<ShellGroup, Map<string, Map<Home, Home>>>();
   let launch: AgyLaunch | undefined;
   let missingLaunch: AgyLaunch | undefined;
   const parse = (source: string) =>
@@ -496,11 +496,26 @@ function scanAgy(
     const targets = (check: (key: string) => boolean) =>
       check(variable) || (scope.nameRefs.size > 0 && [...scope.nameRefs].some(check));
     if (targets((key) => loopBinds(command, parsed, key))) scope.home = null;
+    const uncertainRedirect =
+      parsed.mayFailRedirect ||
+      (parsed.redirects.length > 0 && (includeExecFallback || mayCloseDescriptor));
     if (group && !group.name && !group.subshell) {
-      if (directLoopStep && group.end === '}')
-        return visitList(group.calls, scope, conditionalCall, aliases, true);
       const loop = group.end === 'done';
-      const levels = visitList(group.calls, scope, conditionalCall, aliases, loop);
+      const loopStep = directLoopStep && group.end === '}';
+      const previous = scope.home;
+      const levels = visitList(
+        group.calls,
+        scope,
+        conditionalCall || uncertainRedirect,
+        aliases,
+        loop || loopStep,
+      );
+      if (uncertainRedirect) {
+        if (scope.home !== previous) scope.home = null;
+        if (scope.returned) scope.returned = 'possibly';
+        return;
+      }
+      if (loopStep) return levels;
       if (directLoopStep && loop && levels && levels > 1 && entersLoop(group, scope, aliases))
         return levels - 1;
       return;
@@ -515,10 +530,12 @@ function scanAgy(
       visited.clear();
     };
     if (group?.name) {
+      group.mayFailRedirect = uncertainRedirect;
       definitionAliases.set(group, aliases);
       define(group.name, group);
       return;
     }
+    conditionalCall ||= uncertainRedirect;
     if (
       scope.debugTrap ||
       parsed.arithmetic.some((expression) => writesInArithmetic(scope, expression)) ||
@@ -584,20 +601,13 @@ function scanAgy(
       : undefined;
     const key = span && command.slice(span.start, span.end);
     const alias = key && aliases.get(key);
-    const uncertainRedirect =
-      parsed.mayFailRedirect ||
-      (parsed.redirects.length > 0 && (includeExecFallback || mayCloseDescriptor));
     let unbound = false;
     if (span && key && alias) {
       const previous = scope.home;
       const argument = parsed.aliasArguments?.get(span.start);
       unbound = alias.conditional;
       const guarded =
-        conditionalCall ||
-        !!parsed.conditional ||
-        unbound ||
-        alias.choices.length > 1 ||
-        uncertainRedirect;
+        conditionalCall || !!parsed.conditional || unbound || alias.choices.length > 1;
       let control: ReturnType<typeof visit>;
       for (const { value, global } of alias.choices) {
         if (!global && !argument && (!allowAlias || span !== parsed.spans[index])) {
@@ -650,12 +660,15 @@ function scanAgy(
       const start = assigned === undefined ? scope.home : assigned;
       for (const body of bodies) {
         if (body === 'external' || active.has(body)) continue;
-        const contexts = visited.get(body) ?? new Map<boolean, Map<Home, Home>>();
-        const homes = contexts.get(statusTested) ?? new Map<Home, Home>();
+        const guarded =
+          conditionalCall || !!parsed.conditional || bodies.length > 1 || !!body.mayFailRedirect;
+        const context = `${statusTested}:${guarded}`;
+        const contexts = visited.get(body) ?? new Map<string, Map<Home, Home>>();
+        const homes = contexts.get(context) ?? new Map<Home, Home>();
         let restored = homes.get(start);
         if (assigned !== undefined || !homes.has(start)) {
           visited.set(body, contexts);
-          contexts.set(statusTested, homes);
+          contexts.set(context, homes);
           active.add(body);
           const child: Scope = {
             home: start,
@@ -682,12 +695,7 @@ function scanAgy(
           };
           if (!body.subshell) child.parent = scope;
           if (assigned !== undefined) child.saved = scope.home;
-          visitList(
-            body.calls,
-            child,
-            conditionalCall || parsed.conditional || bodies.length > 1,
-            definitionAliases.get(body) ?? aliases,
-          );
+          visitList(body.calls, child, guarded, definitionAliases.get(body) ?? aliases);
           active.delete(body);
           if (body.subshell) {
             visited.clear();
@@ -1096,6 +1104,7 @@ function scanAgy(
         (shell === 'zsh' &&
           (assigned !== undefined || (scope.inFunction && !exported && !global))) ||
         repeated ||
+        uncertainRedirect ||
         !literal ||
         parsed.conditional ||
         ((global || program === 'readonly' || evalDepth > 0) && conditionalCall);
@@ -1375,6 +1384,7 @@ type ShellCall = ReturnType<typeof shellWords> & {
 type GroupEnd = 'fi' | 'done' | 'esac' | '}' | 'end';
 interface ShellGroup {
   name?: string;
+  mayFailRedirect?: boolean;
   statusTested?: boolean;
   inCondition?: boolean;
   end?: GroupEnd;

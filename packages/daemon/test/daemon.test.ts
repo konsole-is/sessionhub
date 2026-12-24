@@ -1799,6 +1799,14 @@ describe('daemon over its socket', () => {
           resume: null,
         },
         afterSubshell: { command: `(echo /work) | read ${variable}; agy --server`, resume: null },
+        redirectedGroup: {
+          command: `{ declare -gx ${variable}="${work}"; } </missing; agy`,
+          resume: null,
+        },
+        redirectedCall: {
+          command: `setup() { declare -gx ${variable}="${work}"; }; setup </missing; agy`,
+          resume: null,
+        },
         aliasExit: { command: 'alias quit=exit\nquit; agy', resume: null },
         aliasExec: {
           command: `alias start='${variable}="${work}" exec agy'\nstart; ${variable}=/wrong agy`,
@@ -1898,7 +1906,15 @@ describe('daemon over its socket', () => {
       { agent: 'gemini', configDir: join(work, '.gemini', 'config') },
     ]);
     expect(await check('conditionalCall')).toEqual([]);
-    for (const profile of ['debugTrap', 'append', 'options', 'arrayInput', 'pattern']) {
+    for (const profile of [
+      'debugTrap',
+      'append',
+      'options',
+      'arrayInput',
+      'pattern',
+      'redirectedGroup',
+      'redirectedCall',
+    ]) {
       expect(await check(profile)).toMatchObject([
         { agent: 'gemini', configDir: '', problem: expect.stringContaining('--config-dir') },
       ]);
