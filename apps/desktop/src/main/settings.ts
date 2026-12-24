@@ -33,9 +33,8 @@ export function readThemeSettings(): ThemeSettings {
 
 let background = { settings: '', color: '' };
 
-/** The color behind the page in the theme of the configuration file. */
-export function windowBackground(): string {
-  const theme = readThemeSettings();
+/** The color behind the page in the theme that the settings name. */
+export function windowBackground(theme: ThemeSettings): string {
   const settings = JSON.stringify(theme);
   // The colors of a theme take about 20 ms, and each notice of the daemon asks for this one.
   if (settings !== background.settings)

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readSetting, windowBackground } from './settings.ts';
+import { readSetting, readThemeSettings, windowBackground } from './settings.ts';
 
 let folder: string;
 const write = (text: string) => writeFileSync(join(folder, 'config.json'), text);
@@ -19,15 +19,15 @@ afterEach(() => {
 describe('the settings that the app reads without the daemon', () => {
   it('open the window in the color of the theme', () => {
     write('{"theme":{"use":"daylight"}}');
-    const daylight = windowBackground();
+    const daylight = windowBackground(readThemeSettings());
     expect(daylight).toMatch(/^#[e-f][0-9a-f][e-f]/);
     write('{"theme":{"use":"midnight"}}');
-    expect(windowBackground()).toBe('#0e0e10');
+    expect(windowBackground(readThemeSettings())).toBe('#0e0e10');
   });
 
   it.each(['', '{"theme":', 'null', '[]', '{"theme":3}'])('survive a file with %j', (text) => {
     write(text);
-    expect(windowBackground()).toBe('#0e0e10');
+    expect(windowBackground(readThemeSettings())).toBe('#0e0e10');
     expect(readSetting('panelOnMinimize')).toBe(true);
   });
 

@@ -7,8 +7,8 @@ import { ThemeStyles } from './ThemeStyles.tsx';
 
 /**
  * Shows the page in the theme of the configuration. Until the daemon gives the configuration, the
- * page has the theme that the configuration file named at its start. A look that the owner tries
- * goes first.
+ * page has the theme that the main process gave it at its start. A look that the owner tries goes
+ * first.
  */
 export function AppTheme() {
   const { data: config } = useConfig();
