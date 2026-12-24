@@ -243,6 +243,10 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     return this.running.has(id);
   }
 
+  anyAlive(): boolean {
+    return this.running.size > 0;
+  }
+
   write(id: string, data: string): void {
     this.running.get(id)?.process.write(data);
   }
@@ -274,12 +278,17 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
    * The buffer, the position of its end, and the size that the output was drawn for, for a
    * client that attaches. The size is absent when the terminal does not run.
    */
-  async snapshot(id: string, replays?: TerminalReplays): Promise<ResultOf<'terminals.attach'>> {
+  async snapshot(
+    id: string,
+    replays?: TerminalReplays,
+    latest = false,
+  ): Promise<ResultOf<'terminals.attach'>> {
     const entry = this.running.get(id);
     if (!entry) return { buffer: '', end: 0 };
     const { scrollback, generation, parsed } = entry;
     const { cols, rows } = scrollback.currentSize;
     const end = scrollback.end;
+    if (latest) return { end, generation, cols, rows, ...(await scrollback.latest(parsed)) };
     const pages = scrollback.pagedReplay();
     const page = replays ? await replays.start(id, pages) : await scrollback.replay(pages);
     // The snapshot can start with a shorter version of the discarded screen.
@@ -287,6 +296,17 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     const replayStart = end - length;
     const replyFrom = Math.max(prefixLength, parsed - replayStart);
     return { ...page, end, generation, replayStart, replyFrom, cols, rows };
+  }
+
+  older(id: string, before: string): ResultOf<'terminals.older'> {
+    return (
+      this.running.get(id)?.scrollback.older(before) ?? {
+        buffer: '',
+        rows: 0,
+        cols: 0,
+        expired: true,
+      }
+    );
   }
 
   screenTail(id: string, lines = 30): string {

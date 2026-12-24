@@ -28,7 +28,7 @@ import { Overview } from '../overview/Overview.tsx';
 import { SharedFileContext } from '../overview/FilePage.tsx';
 import type { ArtifactFocus } from '../overview/Artifacts.tsx';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
-import { isTextField, shellTabStep } from '../../shortcuts.ts';
+import { isInOpenPopup, isTextField, shellTabStep } from '../../shortcuts.ts';
 import { newerAlike, type MessageJump } from '../overview/Activity.tsx';
 import { PhaseChoices, phaseLinkContext, usePhaseKeys } from '../overview/Phases.tsx';
 import { PromptBar, PromptButton } from '../prompts/PromptBar.tsx';
@@ -209,8 +209,8 @@ const noPlacement: Placement = [];
 /** The last jump of the agent terminal to a message of the owner. */
 interface Jump {
   terminalId: string;
-  /** The newest message when the jump started. */
-  lastMessage: number | undefined;
+  /** The last owner message inserted when the jump started. */
+  ownerMessageMaxId: number | undefined;
   entryId: number;
   state: 'moving' | JumpResult;
 }
@@ -480,7 +480,8 @@ export function TerminalView({
     if (!pendingShell.current || sideShown !== 'shells') return;
     const row = shown.findIndex(({ active }) => active === pendingShell.current);
     pendingShell.current = undefined;
-    if (row >= 0 && !dialogOrInboxOpen() && !isTextField(document.activeElement))
+    const focused = document.activeElement;
+    if (row >= 0 && !dialogOrInboxOpen() && !isTextField(focused) && !isInOpenPopup(focused))
       zones?.focusZone({ kind: 'shell', row });
   }, [listed, shells, choose, minimized, reading, visible, sideShown, shown, zones]);
 
@@ -566,14 +567,20 @@ export function TerminalView({
     if (total > 0) setHeights(moveHandle(start, handle, delta, total, MIN_ROW_HEIGHT));
   };
 
-  const activity = overview.data?.activity ?? [];
-  // A message to a session below this one does not move this terminal.
-  const lastMessage = activity.find(
-    (entry) => entry.kind === 'message' && entry.sessionId === session.id,
-  )?.id;
-  // A new message of the owner moves the agent to its latest text, which ends the jump.
+  const summary = overview.data?.activitySummary;
+  // A delayed message can change the number of copies to skip without changing the newest timestamp.
+  const ownerMessageMaxId =
+    summary?.ownerMessageMaxId ??
+    summary?.latestOwnerMessageId ??
+    overview.data?.activity.reduce(
+      (max, entry) =>
+        entry.kind === 'message' && entry.sessionId === session.id ? Math.max(max, entry.id) : max,
+      0,
+    );
   const jumped =
-    lastJump?.terminalId === agent?.id && lastJump?.lastMessage === lastMessage ? lastJump : null;
+    lastJump?.terminalId === agent?.id && lastJump?.ownerMessageMaxId === ownerMessageMaxId
+      ? lastJump
+      : null;
   // The shell that started the agent keeps the terminal alive after the agent ends.
   const running = session.state === 'ended' || session.state === 'archived' ? undefined : agent;
   const history = running?.history;
@@ -586,15 +593,17 @@ export function TerminalView({
       agentPane.current?.toLatest(history, 'scrollbackOnly');
   }, [overtaken, history]);
   const jump: MessageJump | undefined = history && {
+    latestOwnerMessageId: summary?.latestOwnerMessageId,
+    ownerMessageMaxId: summary?.ownerMessageMaxId,
     entryId: jumped && jumped.state !== 'stopped' ? jumped.entryId : null,
     missing: jumped?.state === 'missing',
-    onJump: (entry) => {
+    onJump: (entry, activity) => {
       const pane = agentPane.current;
       if (!pane) return;
       overviewPanel?.onShowTerminal();
       const started: Jump = {
         terminalId: running.id,
-        lastMessage,
+        ownerMessageMaxId,
         entryId: entry.id,
         state: 'moving',
       };

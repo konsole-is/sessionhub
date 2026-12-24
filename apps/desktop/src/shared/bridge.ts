@@ -105,6 +105,14 @@ export interface Bridge {
    * the owner first. Resolves whether the daemon restarts.
    */
   restartDaemon(): Promise<boolean>;
+  /**
+   * Lets the daemon find a program that the user installed while the app runs. Restarts the daemon,
+   * unless a session or a terminal is live. Resolves whether the daemon restarts. On Windows, the
+   * user must first close and open the app, because a running app keeps the PATH of its start there.
+   */
+  lookAgain(): Promise<boolean>;
+  /** Asks the owner for a folder. Resolves its path, or null when the owner cancels. */
+  pickFolder(): Promise<string | null>;
   clipboard: {
     readText(): Promise<string>;
     writeText(text: string): Promise<void>;
@@ -169,6 +177,8 @@ export const channels = {
   connectionState: 'sessionhub:connection-state',
   daemonInfo: 'sessionhub:daemon-info',
   restartDaemon: 'sessionhub:restart-daemon',
+  lookAgain: 'sessionhub:look-again',
+  pickFolder: 'sessionhub:pick-folder',
   clipboardRead: 'sessionhub:clipboard-read',
   clipboardWrite: 'sessionhub:clipboard-write',
   clipboardOnlyImage: 'sessionhub:clipboard-only-image',

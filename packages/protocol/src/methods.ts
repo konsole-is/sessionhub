@@ -2,11 +2,15 @@ import type { DesignCommand, ProjectFile } from './project-design.ts';
 import type { Config } from './config.ts';
 import type { Theme } from './themes/theme.ts';
 import type {
+  Activity,
+  ActivityFilter,
+  ActivityPage,
   ChangesView,
   DiffFile,
   FileLocation,
   GitAlert,
   GitView,
+  GithubReady,
   InstallStatus,
   LauncherEntry,
   Overview,
@@ -24,6 +28,7 @@ import type {
   ReviewView,
   Session,
   SessionAlert,
+  SetupFolder,
   Terminal,
   Thread,
   ReviewReplyTarget,
@@ -200,7 +205,7 @@ export interface Methods {
   /** `cols` and `rows` give the size of the pseudo-terminal that the agent draws for. */
   'terminals.attach': {
     /** Older daemons ignore paged and send the full snapshot without a replayId. */
-    params: { terminalId: string; paged?: boolean };
+    params: { terminalId: string; paged?: boolean; latest?: boolean };
     result: {
       buffer: string;
       end?: number;
@@ -214,6 +219,26 @@ export interface Methods {
       rows?: number;
       sizes?: ReplaySize[];
       replayId?: string;
+      /** The preceding page of normal scrollback when the client asked for the latest screen. */
+      older?: string;
+      /** xterm 6 uses this to join a combining mark or repeat the character before attach. */
+      precedingJoinState?: number;
+      /** Character set to select on the next shift back to the current slot, if different. */
+      shiftCharset?: string;
+      /** Replies to unanswered queries in order. Each null takes the next desktop color reply. */
+      pendingReplies?: (string | null)[];
+    };
+  };
+  'terminals.older': {
+    params: { terminalId: string; before: string };
+    result: {
+      buffer: string;
+      cols: number;
+      rows: number;
+      /** The first row already on screen wraps from the final row of this page. */
+      continues?: boolean;
+      older?: string;
+      expired?: boolean;
     };
   };
   /** Read the next page after draining the previous one, or release an unfinished replay. */
@@ -238,7 +263,16 @@ export interface Methods {
    * when its pull request merged. Refuses any other worktree.
    */
   'worktrees.remove': { params: { sessionId: string; path: string }; result: WorktreeRemoval };
-  'overview.get': { params: { sessionId: string }; result: Overview };
+  /** Older daemons ignore pagedActivity and return entries without an activitySummary. */
+  'overview.get': { params: { sessionId: string; pagedActivity?: boolean }; result: Overview };
+  /**
+   * Read up to 50 entries, newest first. For the next page, pass the time and id
+   * of the last entry as `before`. Only call this after receiving an activitySummary.
+   */
+  'activity.list': {
+    params: { sessionId: string; filter: ActivityFilter; before?: Pick<Activity, 'at' | 'id'> };
+    result: ActivityPage;
+  };
   /** Omit mode for all patches. Request details if any summary has detailsPending. */
   'changes.get': {
     params: { sessionId: string; mode?: 'summary' | 'details' };
@@ -585,6 +619,13 @@ export interface Methods {
    * repository with an entry in `worktrees.repositories`, sorted by path.
    */
   'repositories.list': { params: Record<string, never>; result: RepositoryRow[] };
+  /**
+   * The folders of `roots`, then the common folders in the home folder that hold a repository. A
+   * daemon that does not name the feature 'setup-checks' has no `setup` methods.
+   */
+  'setup.folders': { params: Record<string, never>; result: SetupFolder[] };
+  /** Asks GitHub, so it can take some seconds. */
+  'setup.github': { params: Record<string, never>; result: GithubReady };
   'agents.models': {
     params: { agent: 'claude' | 'codex' };
     result: Array<{ value: string; label: string }>;
@@ -608,8 +649,15 @@ export interface Methods {
   'hooks.event': { params: HookEventParams; result: HookAnswer | null };
   /** What the app says about the look of a proposal. Rejects for a proposal that ended. */
   'theme.answer': { params: { proposalId: string; answer: ThemeAnswer }; result: null };
+  /** The SVG text of a drawing that a theme names, or null when it is gone. */
+  'theme.drawing': { params: { name: string }; result: { svg: string | null } };
   'mcp.call': { params: McpCallParams; result: { text: string } };
   'daemon.stop': { params: Record<string, never>; result: null };
+  /**
+   * Stops the daemon unless a session or a terminal is live, or a session starts. Answers whether
+   * it stops. From that answer on, the daemon refuses new sessions.
+   */
+  'daemon.stopIfIdle': { params: Record<string, never>; result: boolean };
 }
 
 export type MethodName = keyof Methods;

@@ -36,6 +36,7 @@ import { loginShellPath } from './login-shell.ts';
 import { installMenu } from './menu.ts';
 import { openInEditor, openTarget, projectReference } from './open-path.ts';
 import { checkRendererMethod } from './renderer-methods.ts';
+import { lookAgain } from './look-again.ts';
 import { restartDaemon } from './restart-daemon.ts';
 import { confirmCommands } from './confirm-commands.ts';
 import { saveConfig } from './save-config.ts';
@@ -94,7 +95,7 @@ function cli(): CliCommand {
  * runs `claude`, `git` and `gh`. It settles when PATH is ready.
  */
 async function takeLoginShellPath(): Promise<void> {
-  // Windows gives every app the full PATH of the owner.
+  // Windows gives every app the full PATH of the owner at its start.
   if (!app.isPackaged || process.platform === 'win32') return;
   const path = await loginShellPath();
   if (path) process.env.PATH = path;
@@ -337,6 +338,17 @@ function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inb
   });
   handle(channels.connectionState, () => connection.state);
   handle(channels.daemonInfo, () => connection.daemonInfo);
+  handle(channels.lookAgain, () => lookAgain(() => connection.restartIfIdle(), takeLoginShellPath));
+  handle(channels.pickFolder, async (event) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    if (!window) return null;
+    const { filePaths } = await dialog.showOpenDialog(window, {
+      title: 'Choose a folder with repositories',
+      buttonLabel: 'Choose folder',
+      properties: ['openDirectory'],
+    });
+    return filePaths[0] ?? null;
+  });
   handle(channels.restartDaemon, (event) =>
     restartDaemon(
       {

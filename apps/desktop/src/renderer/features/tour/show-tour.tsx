@@ -11,11 +11,13 @@ import { renderPage } from '../../render-page.tsx';
 
 /**
  * Renders a tour on demo data. Of `live`, the app gets only the window buttons, the sounds of
- * notifications and the theme of the user.
+ * notifications and the theme of the user with its drawings.
  */
 export async function showTour(id: TourId, live: Bridge): Promise<void> {
   const tour = await tours[id].load();
-  const { bridge } = startDemo(tour);
+  const { bridge } = startDemo(tour, {
+    'theme.drawing': (params) => live.request('theme.drawing', params),
+  });
   const { startTheme } = live;
   if (startTheme) {
     const config = await bridge.request('config.get', {});

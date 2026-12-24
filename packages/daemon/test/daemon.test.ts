@@ -513,6 +513,19 @@ describe('daemon over its socket', () => {
     });
     await waitFor(() => daemon.host.buffer(terminalId).includes('done'));
     const legacy = await client.request('terminals.attach', { terminalId });
+    const latest = await client.request('terminals.attach', {
+      terminalId,
+      latest: true,
+      paged: true,
+    });
+    expect(latest.buffer).toContain('done');
+    expect(latest.end).toBe(legacy.end);
+    expect(latest.buffer.length).toBeLessThan(legacy.buffer.length / 2);
+    expect(latest.replayId).toBeUndefined();
+    expect(latest.older).toBeDefined();
+    const earlier = await client.request('terminals.older', { terminalId, before: latest.older! });
+    expect(earlier.buffer).toContain('abc12345');
+    expect(earlier.older).toBeDefined();
     const first = await client.request('terminals.attach', { terminalId, paged: true });
     expect(first.replayId).toBeDefined();
     expect(first.end).toBe(legacy.end);
@@ -620,6 +633,50 @@ describe('daemon over its socket', () => {
     expect(overview.session).toMatchObject(shown);
     // The restart check still sees the wait that a restart would cut off.
     expect((await client.request('restart.status', {})).midTurn).toMatchObject([wait]);
+  });
+
+  it('keeps the current question and latest message in the overview without sending activity', async () => {
+    const sessionId = 'parent';
+    const attention = 'Continue?';
+    daemon.store.insertSession(
+      sessionRecord({ id: sessionId, state: 'needs_you', attentionKind: 'question', attention }),
+    );
+    daemon.store.insertSession(sessionRecord({ id: 'child', parentId: sessionId }));
+    daemon.store.addActivity(sessionId, attention, 'attention', 3);
+    daemon.store.addActivity(sessionId, attention, 'attention', 4);
+    daemon.store.addOwnerMessage(sessionId, 'older message', 5);
+    const [message] = daemon.store.activityOf([sessionId]);
+    for (let i = 0; i < 50; i++) daemon.store.addActivity(sessionId, 'event', 'info', 6);
+    daemon.store.addOwnerMessage('child', 'to the child', 7);
+    daemon.store.addActivity('child', attention, 'attention', 8);
+
+    const overview = await client.request('overview.get', { sessionId, pagedActivity: true });
+    expect(overview).toMatchObject({
+      activity: [],
+      activitySummary: {
+        attentionAt: 4,
+        latestOwnerMessageId: message!.id,
+        ownerMessageMaxId: message!.id,
+      },
+    });
+    const all = await client.request('activity.list', { sessionId, filter: 'all' });
+    expect(all.entries).toHaveLength(50);
+    expect(all.entries[0]!.sessionId).toBe('child');
+    const { at, id } = all.entries.at(-1)!;
+    const older = await client.request('activity.list', {
+      sessionId,
+      filter: 'all',
+      before: { at, id },
+    });
+    expect(older.entries).toContainEqual(message);
+    expect(await client.request('activity.list', { sessionId, filter: 'mine' })).toEqual({
+      entries: [message],
+      hasOlder: false,
+      ownerMessageMaxId: message!.id,
+    });
+    const legacy = await client.request('overview.get', { sessionId });
+    expect(legacy.activity).toContainEqual(message);
+    expect(legacy.activitySummary).toBeUndefined();
   });
 
   it('locates files of the session from the folder of a terminal', async () => {
@@ -7263,6 +7320,70 @@ describe('daemon over its socket', () => {
     });
     await expect(daemon.sessions.create({ cwd: repo, parentId: top.id })).rejects.toThrow(
       /archived/,
+    );
+  });
+
+  it('does not stop as idle while a session is live', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    expect(await client.request('daemon.stopIfIdle', {})).toBe(false);
+    expect((await client.request('sessions.reopen', { sessionId: session.id })).id).toBe(
+      session.id,
+    );
+  });
+
+  it('does not stop as idle while a session that is not in the list yet starts', async () => {
+    const start = client.request('sessions.create', { cwd: repo });
+    const stop = client.request('daemon.stopIfIdle', {});
+    expect(await stop).toBe(false);
+    expect((await start).state).toBe('starting');
+  });
+
+  it('does not stop as idle while a session waits for the cleanup of its folder', async () => {
+    const cleanup = Promise.withResolvers<void>();
+    const cleaning = daemon.sessions['cleaning'];
+    const folder = realpathSync(repo);
+    cleaning.set(folder, cleanup.promise);
+    const start = client.request('sessions.create', { cwd: repo });
+    start.catch(() => {});
+    expect(await client.request('daemon.stopIfIdle', {})).toBe(false);
+    cleaning.delete(folder);
+    cleanup.resolve();
+    expect((await start).state).toBe('starting');
+  });
+
+  it('does not stop as idle while an ended session has a live shell', async () => {
+    const { id: sessionId } = await client.request('sessions.create', { cwd: repo });
+    await client.request('sessions.stop', { sessionId });
+    const shell = await client.request('terminals.openShell', { sessionId });
+    expect(await client.request('daemon.stopIfIdle', {})).toBe(false);
+    await client.request('terminals.close', { terminalId: shell.id });
+    await waitFor(() => !daemon.sessions['host'].isAlive(shell.id));
+    expect(await client.request('daemon.stopIfIdle', {})).toBe(true);
+    await daemon.stopped;
+  });
+
+  it('does not stop as idle while an ended session reopens', async () => {
+    const { id: sessionId } = await client.request('sessions.create', { cwd: repo });
+    await client.request('sessions.stop', { sessionId });
+    const reopen = client.request('sessions.reopen', { sessionId });
+    const stop = client.request('daemon.stopIfIdle', {});
+    reopen.catch(() => {});
+    expect(await stop).toBe(false);
+    expect((await reopen).state).toBe('starting');
+  });
+
+  it('stops as idle after a reopen failed', async () => {
+    await expect(client.request('sessions.reopen', { sessionId: 'none' })).rejects.toThrow();
+    expect(await client.request('daemon.stopIfIdle', {})).toBe(true);
+    await daemon.stopped;
+  });
+
+  it('refuses a session as soon as an idle stop begins', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    await client.request('sessions.stop', { sessionId: session.id });
+    expect(daemon.sessions.beginStopIfIdle()).toBe(true);
+    await expect(client.request('sessions.create', { cwd: repo })).rejects.toThrow(
+      'sessionhub is stopping',
     );
   });
 

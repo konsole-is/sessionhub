@@ -13,6 +13,7 @@ import type {
   Session,
   Terminal,
   TerminalHistory,
+  SessionState,
 } from '@sessionhub/protocol';
 import {
   agentInstructionsText,
@@ -315,6 +316,9 @@ const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 
 type StopScan = 'closing' | 'skipped' | 'failed';
 
+const isLive = ({ state }: { state: SessionState }) =>
+  ['starting', 'working', 'needs_you', 'idle', 'waiting'].includes(state);
+
 /** Starts, stops and reopens sessions, and runs their terminals. */
 export class SessionService {
   private loggedUnreadableGroups = false;
@@ -369,6 +373,8 @@ export class SessionService {
   private readonly reopening = new Map<string, string>();
   /** The starts that have not launched their agent, failed or given up yet. */
   private readonly placings = new Set<Promise<unknown>>();
+  /** How many calls of whileOpening run. Their sessions can be missing from the store, or show as ended. */
+  private opening = 0;
   /** Reopening a session waits for its first launch, including worktree placement. */
   private readonly starts = new Map<string, Promise<void>>();
   private readonly startingSiblings = new Map<string, StartingSibling>();
@@ -483,9 +489,19 @@ export class SessionService {
     titleBy: 'owner' | 'agent' = 'owner',
     internal: InternalCreateOptions = {},
   ): Promise<Session> {
-    return withGitSignal(this.startDeadline.signal, () =>
-      this.createNow(params, titleBy, internal),
+    return this.whileOpening(() =>
+      withGitSignal(this.startDeadline.signal, () => this.createNow(params, titleBy, internal)),
     );
+  }
+
+  /** Runs `open`, which starts or reopens a session. Until it settles, the daemon is not idle. */
+  async whileOpening<T>(open: () => Promise<T>): Promise<T> {
+    this.opening++;
+    try {
+      return await open();
+    } finally {
+      this.opening--;
+    }
   }
 
   private async createNow(
@@ -1562,7 +1578,11 @@ export class SessionService {
    * for a missing folder or a worktree reserved by a launch, or if restarting would
    * exceed the independent session limit or need a model the agent can no longer pass.
    */
-  async reopen(sessionId: string, interrupted?: string): Promise<Session> {
+  reopen(sessionId: string, interrupted?: string): Promise<Session> {
+    return this.whileOpening(() => this.reopenInTurn(sessionId, interrupted));
+  }
+
+  private async reopenInTurn(sessionId: string, interrupted?: string): Promise<Session> {
     if (this.archiving.has(sessionId))
       throw new RpcError('the session is being archived', 'invalid');
     const starting = this.starts.get(sessionId);
@@ -1765,6 +1785,16 @@ export class SessionService {
     this.stopSignal.abort();
     for (const { launch } of this.mcpCallers.values()) launch.remove();
     this.mcpCallers.clear();
+  }
+
+  /** beginStop, unless a session or terminal is live or a session starts. Returns whether it began. */
+  beginStopIfIdle(): boolean {
+    // The user can open a shell in an ended session.
+    if (this.opening > 0 || this.host.anyAlive()) return false;
+    if (this.store.listSessions().some((session) => !session.outside && isLive(session)))
+      return false;
+    this.beginStop();
+    return true;
   }
 
   /** After beginStop, wait up to `limitMs` for starts and stops. Restart handles unfinished registrations. */
@@ -2455,9 +2485,7 @@ export class SessionService {
   async restartStatus(): Promise<RestartStatus> {
     const records = this.store.listSessions().filter((session) => !session.outside);
     const sessions = records.map(publicSession);
-    const live = sessions.filter((session) =>
-      ['starting', 'working', 'needs_you', 'idle', 'waiting'].includes(session.state),
-    );
+    const live = sessions.filter(isLive);
     // A session that waits on a question that it asked with end_turn, or whose wait on
     // outside work ran out, ended its turn.
     const betweenTurns = (session: Session) =>

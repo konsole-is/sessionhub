@@ -1,4 +1,5 @@
 import {
+  useId,
   useRef,
   useState,
   useLayoutEffect,
@@ -91,7 +92,9 @@ export function SideColumn({
   onShowSession?: ((id: string) => void) | undefined;
   onOpenProject?: ((projectId: string) => void) | undefined;
   /** Undefined while it loads. */
-  overview: Pick<Overview, 'status' | 'artifacts' | 'artifactRequest' | 'activity'> | undefined;
+  overview:
+    | Pick<Overview, 'status' | 'artifacts' | 'artifactRequest' | 'activity' | 'activitySummary'>
+    | undefined;
   links: PhaseLinkContext;
   sides: readonly Side[];
   side: Side;
@@ -229,6 +232,8 @@ export function SideColumn({
           <Activity
             sessionId={session.id}
             activity={overview?.activity ?? []}
+            paged={!!overview?.activitySummary}
+            visible={visible}
             jump={jump}
             request={agentRequest}
           />
@@ -305,6 +310,7 @@ function SideTabs<T extends Panel>({
   const list = useRef<HTMLDivElement>(null);
   const more = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
+  const menuId = useId();
   const focusTab = useRef(false);
   const previousSide = useRef(side);
   const [open, setOpen] = useState(false);
@@ -362,15 +368,16 @@ function SideTabs<T extends Panel>({
     }
   }, [side, open]);
   useLayoutEffect(() => {
+    if (!expanded || menu.current?.contains(document.activeElement)) return;
+    menu.current?.querySelector('button')?.focus();
+  }, [expanded, overflow]);
+  // Last, because the list is still on the page while it closes and can take the focus above.
+  useLayoutEffect(() => {
     if (focusTab.current) {
       list.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
       focusTab.current = false;
     }
   });
-  useLayoutEffect(() => {
-    if (!expanded || menu.current?.contains(document.activeElement)) return;
-    menu.current?.querySelector('button')?.focus();
-  }, [expanded, overflow]);
 
   function select(item: T) {
     focusTab.current = true;
@@ -439,13 +446,14 @@ function SideTabs<T extends Panel>({
             askedInMenu ? `More tabs, the agent asks you to review ${askedInMenu}` : 'More tabs'
           }
           aria-expanded={expanded}
+          aria-controls={expanded ? menuId : undefined}
           onClick={() => setOpen(!expanded)}
         >
           •••
           {askedInMenu && <AskedDot />}
         </button>
         {expanded && (
-          <div ref={menu} data-section="dialogs" className={styles.sideMenu}>
+          <div ref={menu} id={menuId} data-section="dialogs" className={styles.sideMenu}>
             {hidden.map((item) => (
               <button type="button" key={item} onClick={() => select(item)}>
                 {label(item)}

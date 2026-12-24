@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { createRef, useState, type Ref } from 'react';
+import { createRef, useState, type ReactNode, type Ref } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   defaultConfig,
@@ -22,6 +22,9 @@ import { installBridge } from '../../test/bridge.ts';
 import { session } from '../../test/fixtures.ts';
 import { artifact } from '../../stories/fixtures.ts';
 import { renderWithQueries } from '../../test/render.tsx';
+import { reviewView } from '../../test/reviews.ts';
+import { SubmitBar } from '../reviews/SubmitBar.tsx';
+import { MoreMenu } from '../session/MoreMenu.tsx';
 import type { Placement } from './placement.ts';
 import type { SideChoice } from './side.ts';
 import { SpeechContext } from '../speech/useSpeech.tsx';
@@ -160,6 +163,17 @@ function Harness({
         visible={visible}
       />
     </FocusZonesProvider>
+  );
+}
+
+function MenuHarness() {
+  const [open, setOpen] = useState(false);
+  return (
+    <MoreMenu
+      items={[{ id: 'rename', label: 'Rename', keys: '', onSelect: () => {} }]}
+      open={open}
+      onOpenChange={setOpen}
+    />
   );
 }
 
@@ -631,6 +645,110 @@ describe('TerminalView side column', () => {
     expect(visibleTextarea((await rows())[1]!)).toHaveFocus();
   });
 
+  describe('a terminal that starts while the focus is elsewhere', () => {
+    /** Renders the view beside `other`. `list` sets the terminals that the daemon reports. */
+    const setupBeside = async (other: ReactNode) => {
+      let open: Terminal[] = [];
+      installBridge({
+        ...withPhases(twoPhases),
+        'config.get': () => defaultConfig(),
+        'terminals.list': () => open,
+        'terminals.attach': () => ({ buffer: '', end: 0 }),
+        'terminals.detach': () => null,
+        'terminals.resize': () => null,
+      });
+      const { client } = renderWithQueries(
+        <>
+          {other}
+          <Harness />
+        </>,
+      );
+      // With a side tab chosen, a new shell also changes the side column and then takes the focus.
+      await userEvent.click(await sideTab(/^Phases$/));
+      return {
+        list: async (terminals: Terminal[]) => {
+          open = terminals;
+          await act(() => client.invalidateQueries({ queryKey: ['terminals'] }));
+          await waitFor(() =>
+            expect(document.querySelectorAll('.xterm-helper-textarea')).toHaveLength(
+              terminals.length,
+            ),
+          );
+        },
+      };
+    };
+    const setupBesideMenu = async () => ({
+      ...(await setupBeside(<MenuHarness />)),
+      more: screen.getByRole('button', { name: 'More' }),
+    });
+
+    it('takes the focus as a new shell from the list of hidden side tabs, which closes', async () => {
+      fitSideTabs(1);
+      const { list } = await setupBeside(null);
+      await list([terminal({})]);
+      const more = screen.getByRole('button', { name: 'More tabs' });
+      await userEvent.click(more);
+      await list([terminal({}), shell(1)]);
+      expect(await sideTab(/Shells/)).toHaveAttribute('aria-selected', 'true');
+      expect(more).toHaveAttribute('aria-expanded', 'false');
+      expect(visibleTextarea((await rows())[0]!)).toHaveFocus();
+    });
+
+    it('takes the focus from a button', async () => {
+      const { more, list } = await setupBesideMenu();
+      act(() => more.focus());
+      await list([terminal({})]);
+      expect(visibleTextarea(agentRegion())).toHaveFocus();
+    });
+
+    it.each([
+      ['the agent terminal', [terminal({})]],
+      ['a new shell', [terminal({}), shell(1)]],
+    ])('leaves a menu open and in use when %s starts', async (_, started) => {
+      const { more, list } = await setupBesideMenu();
+      await list(started.slice(0, -1));
+      await userEvent.click(more);
+      await list(started);
+      expect(screen.getByRole('menuitem', { name: 'Rename' })).toHaveFocus();
+      await userEvent.keyboard('{Escape}');
+      expect(screen.queryByRole('menu')).toBeNull();
+      expect(more).toHaveFocus();
+    });
+
+    it('leaves a menu open when the focus is on its button', async () => {
+      const { more, list } = await setupBesideMenu();
+      await userEvent.click(more);
+      act(() => more.focus());
+      await list([terminal({})]);
+      expect(screen.getByRole('menu')).toBeInTheDocument();
+      expect(more).toHaveFocus();
+    });
+
+    it('leaves the submit menu of a review open while the focus is on its text', async () => {
+      const { list } = await setupBeside(<SubmitBar view={reviewView()} />);
+      await userEvent.click(screen.getByRole('button', { name: 'Submit review…' }));
+      const text = screen.getByRole('region', { name: 'Overall comment to send' });
+      act(() => text.focus());
+      await list([terminal({})]);
+      expect(text).toHaveFocus();
+    });
+
+    it.each([
+      ['an item', /Activity/],
+      ['its button', 'More tabs'],
+    ])('leaves the list of hidden side tabs open while the focus is on %s', async (_, name) => {
+      fitSideTabs(1);
+      const { list } = await setupBeside(null);
+      const more = screen.getByRole('button', { name: 'More tabs' });
+      await userEvent.click(more);
+      const focused = screen.getByRole('button', { name });
+      act(() => focused.focus());
+      await list([terminal({})]);
+      expect(focused).toHaveFocus();
+      expect(more).toHaveAttribute('aria-expanded', 'true');
+    });
+  });
+
   it('shows the phases again when the last shell closes', async () => {
     const { client, isOpen } = setupClosable([1], twoPhases);
     const [top] = await rows();
@@ -752,6 +870,31 @@ describe('TerminalView side column', () => {
       }
     },
   );
+
+  it('recognizes a repeated question even when Activity is on another page', async () => {
+    const { client } = setup(0, undefined, twoPhases);
+    await phasesRegion();
+    const ask = (attentionAt: number) =>
+      act(() => {
+        client.setQueryData(keys.overview('s1'), {
+          ...withPhases(twoPhases)['overview.get'](),
+          session: session({
+            state: 'needs_you',
+            attention: 'Continue?',
+            attentionKind: 'question',
+            updatedAt: 100,
+          }),
+          activity: [],
+          activitySummary: { attentionAt, latestOwnerMessageId: null },
+        });
+      });
+    ask(10);
+    expect(await screen.findByText('Continue?')).toBeVisible();
+    await userEvent.click(await sideTab(/Phases/));
+    act(() => visibleTextarea(agentRegion()).focus());
+    ask(20);
+    expect(await screen.findByText('Continue?')).toBeVisible();
+  });
 
   it('marks Activity for a Git question while an artifact also needs attention', async () => {
     const { client } = setup(0, undefined, twoPhases);
@@ -1234,6 +1377,96 @@ describe('TerminalView side column', () => {
     };
     const message = { name: /Fix the restore/ };
     const back = { name: 'Back to the latest' };
+
+    it('jumps to the older occurrence across Activity pages until a new message arrives', async () => {
+      agentScreen.type = 'normal';
+      agentScreen.rows = ['❯ Fix the restore', '', 'A', 'B', 'C', '', '❯ Fix the restore', ''];
+      const data = withPhases(twoPhases);
+      const before = data['overview.get']();
+      const overview = {
+        ...before,
+        activity: [],
+        activitySummary: { attentionAt: null, latestOwnerMessageId: 2 },
+      };
+      const { request } = installBridge({
+        ...data,
+        'overview.get': ({ pagedActivity }) => (pagedActivity ? overview : before),
+        'activity.list': ({ before: cursor }) => ({
+          entries: [{ ...before.activity[0]!, id: cursor ? 1 : 2 }],
+          hasOlder: !cursor,
+        }),
+        'config.get': () => defaultConfig(),
+        'terminals.list': () => [terminal({ history: { ...history, scrollback: true } })],
+        'terminals.attach': () => ({ buffer: '', end: 0 }),
+        'terminals.detach': () => null,
+      });
+      const { client } = renderWithQueries(<Harness />);
+      await phasesRegion();
+      expect(request).not.toHaveBeenCalledWith('activity.list', expect.anything());
+      await userEvent.click(await sideTab(/^Activity$/));
+      await userEvent.click(await screen.findByRole('button', { name: 'Show older' }));
+      const matches = screen.getAllByRole('button', message);
+      await userEvent.click(matches[1]!);
+      await screen.findByRole('button', back);
+      expect(agentScreen.scrollToLine).toHaveBeenCalledWith(0);
+      act(() => {
+        client.setQueryData(keys.overview('s1'), {
+          ...overview,
+          activitySummary: { attentionAt: null, latestOwnerMessageId: 3 },
+        });
+      });
+      await waitFor(() => expect(screen.queryByRole('button', back)).toBeNull());
+      expect(screen.getAllByRole('button', message)[1]).toBeDisabled();
+    });
+
+    it('stops a jump when a delayed copy arrives between two messages', async () => {
+      agentScreen.rows = ['Welcome', 'Nothing here'];
+      const data = withPhases(twoPhases);
+      const original = data['overview.get']();
+      const first = original.activity[0]!;
+      const newest = { ...first, id: 2, at: 3000, text: 'Another question' };
+      const delayed = { ...first, id: 3, at: 2000 };
+      const overview = (ownerMessageMaxId: number) => ({
+        ...original,
+        activity: [],
+        activitySummary: { attentionAt: null, latestOwnerMessageId: newest.id, ownerMessageMaxId },
+      });
+      const sent: string[] = [];
+      installBridge({
+        ...data,
+        'overview.get': () => overview(newest.id),
+        'activity.list': () => ({
+          entries: [newest, first],
+          hasOlder: false,
+          ownerMessageMaxId: newest.id,
+        }),
+        'config.get': () => defaultConfig(),
+        'terminals.list': () => [terminal({ history })],
+        'terminals.attach': () => ({ buffer: '', end: 0 }),
+        'terminals.detach': () => null,
+        'terminals.write': ({ data }) => {
+          sent.push(data);
+          return null;
+        },
+      });
+      const { client } = renderWithQueries(<Harness />);
+      await userEvent.click(await sideTab(/^Activity$/));
+      await userEvent.click(await screen.findByRole('button', message));
+      expect(sent).toEqual(['END']);
+      act(() => client.setQueryData(keys.overview('s1'), overview(delayed.id)));
+      await waitFor(() => expect(sent).toEqual(['END', 'END']));
+      expect(screen.getByRole('button', message)).toBeDisabled();
+      act(() =>
+        client.setQueryData([...keys.overview('s1'), 'activity', 'all'], {
+          entries: [newest, delayed, first],
+          hasOlder: false,
+          ownerMessageMaxId: delayed.id,
+        }),
+      );
+      await waitFor(() => expect(screen.getAllByRole('button', message)).toHaveLength(2));
+      expect(screen.getAllByRole('button', message)[1]).toBeEnabled();
+      expect(screen.queryByRole('button', back)).toBeNull();
+    });
 
     it('marks the message that the terminal shows, until the owner goes back to the latest', async () => {
       agentScreen.rows = ['Welcome', '❯ Fix the restore', '', 'Done.'];

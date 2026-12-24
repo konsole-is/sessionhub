@@ -76,7 +76,10 @@ export interface Scene {
   sections: SectionId[];
   /** `fill` repeats the drawing over a section, and `top` and `bottom` put it along that edge. */
   place: 'fill' | 'top' | 'bottom';
-  /** The name of an SVG image. The app holds the images of the built-in themes. */
+  /**
+   * The name of an SVG image. The app holds the images of the built-in themes, and the daemon holds
+   * those that an agent brought.
+   */
   drawing: string;
   /** From 0 to 1. */
   opacity: number;

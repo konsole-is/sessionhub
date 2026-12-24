@@ -5,6 +5,9 @@ import type { ReplaySize } from '@sessionhub/protocol';
 import { SerializeAddon } from '@xterm/addon-serialize';
 import xterm from '@xterm/headless';
 import type { IPty } from 'node-pty';
+import { activeLink, boundLinkMarkers, linkCell } from './screen-links.ts';
+import { HistoryPages, SCREEN_SCROLLBACK } from './history-pages.ts';
+import { ScreenReplies } from './screen-replies.ts';
 
 // The add-on reads its Unicode table at byte zero, even when Node put the
 // decoded bytes in the middle of a shared Buffer.
@@ -61,7 +64,10 @@ export class Scrollback {
   private readonly resizes: ReplaySize[] = [];
   private cols: number;
   private rows: number;
-  private screen?: DiscardedScreen;
+  private screen?: TerminalScreen;
+  private readonly pages = new HistoryPages();
+  private readonly modes = new TerminalModes();
+  private readonly current: TerminalScreen;
   private readonly pty: Output | undefined;
   private pending = 0;
   /** The length of all the output so far, also the part that the limit dropped. */
@@ -73,11 +79,28 @@ export class Scrollback {
     this.cols = pty?.cols ?? 120;
     this.rows = pty?.rows ?? 32;
     this.limit = limit;
+    this.current = new TerminalScreen(this.cols, this.rows, this.pages, limit);
   }
 
   append(data: string): void {
     if (!data) return;
     this.end += data.length;
+    const input = this.modes.update(data);
+    // Even a discarded or unfinished escape counts towards the history limit.
+    for (let offset = 0; offset === 0 || offset < input.length; offset += blockSize) {
+      const chunk = input.slice(offset, offset + blockSize);
+      const length = chunk.length;
+      const end = this.end - Math.min(data.length, input.length - offset - length);
+      this.changePending(length);
+      this.current.write(
+        chunk,
+        () => {
+          this.pages.advance(end, this.limit);
+          this.changePending(-length);
+        },
+        end,
+      );
+    }
     this.size += data.length;
     const tail = this.blocks.at(-1);
     if (tail && typeof tail.data === 'string' && tail.data.length < blockSize) {
@@ -152,7 +175,7 @@ export class Scrollback {
     const input = this.cut.update(data);
     if (!input) return;
     // Switching to the alternate screen inherits the cursor from the normal buffer.
-    this.screen ??= new DiscardedScreen(this.cols, this.rows);
+    this.screen ??= new TerminalScreen(this.cols, this.rows);
     const length = input.length;
     this.changePending(length);
     this.screen.write(input, () => this.changePending(-length));
@@ -171,9 +194,10 @@ export class Scrollback {
   }
 
   resize(cols: number, rows: number): void {
-    if (!this.size) return this.resizeScreen(cols, rows);
     const previous = this.currentSize;
     if (previous.cols === cols && previous.rows === rows) return;
+    this.current.resize(cols, rows);
+    if (!this.size) return this.resizeScreen(cols, rows);
     this.resizes.push({ offset: this.end, cols, rows });
     // The first resize resets margins, and the smallest dimensions clip
     // the cursor. xterm trims hidden columns when the width grows again.
@@ -220,6 +244,41 @@ export class Scrollback {
     return { buffer: Array.from(pages).join(''), ...(sizes && { sizes }) };
   }
 
+  async latest(parsed = 0) {
+    const { cols, rows } = this.currentSize;
+    const modes = this.modes.prefix('screen');
+    const {
+      width,
+      content,
+      cursor,
+      older,
+      expandAt,
+      precedingJoinState,
+      shiftCharset,
+      pendingReplies,
+    } = await this.current.serialize(Math.max(parsed, this.end - this.size));
+    const sizes =
+      width === cols
+        ? undefined
+        : [
+            { offset: 0, cols: expandAt ? cols : width, rows },
+            ...(expandAt ? [{ offset: expandAt, cols: width, rows }] : []),
+            { offset: content.length, cols, rows },
+          ];
+    return {
+      buffer: content + cursor + modes,
+      sizes,
+      older,
+      precedingJoinState,
+      shiftCharset,
+      pendingReplies,
+    };
+  }
+
+  older(before: string) {
+    return this.pages.read(before);
+  }
+
   /** Pages and resize offsets share one snapshot, even if the PTY writes during serialization. */
   async pagedReplay(): Promise<{
     pages: IterableIterator<string>;
@@ -231,7 +290,7 @@ export class Scrollback {
     // contain shell history and links that a screen alone cannot reproduce.
     const blocks = this.blocks.map((block) => block.data);
     const skip = this.skip;
-    const modes = this.cut.prefix();
+    const modes = this.cut.prefix('replay');
     const size = this.size;
     const snapshot = (prefix: string) => ({
       pages: replayPages(prefix, blocks, skip),
@@ -309,19 +368,81 @@ const modeGroup = new Map([
   [1004, 'focus'],
   [2004, 'paste'],
 ]);
+const XTERM_PARAM_LIMIT = 32;
+const MAX_PENDING_SEQUENCE = 8192;
+const escapeWithControls =
+  // eslint-disable-next-line no-control-regex
+  /\x1b([ -/]*[\x00-\x17\x19\x1c-\x1f\x7f][\x00-\x17\x19\x1c-/\x7f]*)/g;
+const csiWithControls =
+  // eslint-disable-next-line no-control-regex
+  /(\x1b\[|\x9b)([ -?]*[\x00-\x17\x19\x1c-\x1f\x7f][\x00-\x17\x19\x1c-?\x7f]*)/g;
 // eslint-disable-next-line no-control-regex
-const modeSequence = /\x1bc|\x1b\[!p|\x1b\[\?([0-9;]+)([hl])/g;
-// eslint-disable-next-line no-control-regex
-const partialSequence = /\x1b(?:\[[0-?]*[ -/]*|\][^\x07\x1b]*\x1b?)?$/;
+const modeSequence = /\x1bc|(?:\x1b\[|\x9b)(?:!p|\?([0-9;]+)([hl]))/g;
+const partialSequence =
+  // eslint-disable-next-line no-control-regex
+  /(?:(\x1b\]|\x9d)[^\x07\x18\x1a\x1b\x80-\x9f]*\x1b?|(\x1b[P^_X]|[\x90\x98\x9e\x9f])[^\x18\x1a\x1b\x80-\x9f]*\x1b?|(?:\x1b\[|\x9b)[ -?]*|\x1b[ -/]*)$/;
+
+function compactString(introducer: string, body: string): string {
+  const osc = introducer === '\x1b]' || introducer === '\x9d';
+  // xterm ignores C0 padding in OSC and in a DCS header, but keeps it in the DCS payload.
+  const final = osc ? -1 : body.search(/[@-~]/);
+  const end = final === -1 ? body.length : final;
+  const header = body
+    .slice(0, end)
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\x00-\x1f]/g, '')
+    .replace(/^0+(?=\d)/, '');
+  const compact = introducer + header + body.slice(end);
+  if (compact.length <= MAX_PENDING_SEQUENCE) return compact;
+  // BEL ends only OSC. An invalid DCS parameter keeps xterm ignoring other strings until ST.
+  const dcs = introducer.length === 1 ? '\x90' : '\x1bP';
+  return osc ? introducer + '99999;' : dcs + '0?';
+}
+
+function compactCsi(sequence: string): string {
+  const prefix = sequence[2]! >= '<' ? 3 : 2;
+  const body = sequence.slice(prefix);
+  // An invalid parameter leaves xterm ignoring input up to the final byte.
+  if (/[<=>?]|[ -/][0-;]/.test(body)) return '\x1b[0?';
+  const start = body.search(/[ -/]/);
+  const params = start === -1 ? body : body.slice(0, start);
+  // xterm packs the last three intermediate bytes and the final byte into a 32-bit ID.
+  const intermediates = start === -1 ? '' : body.slice(start).slice(-3);
+  // Keep the first excess separator so later digits cannot extend the last stored value.
+  let result = sequence.slice(0, prefix);
+  let subparams = 0;
+  for (const [i, field] of params.split(';', XTERM_PARAM_LIMIT + 1).entries()) {
+    if (i) result += ';';
+    if (i === XTERM_PARAM_LIMIT) break;
+    for (const [j, value] of field.split(':', XTERM_PARAM_LIMIT + 2).entries()) {
+      if (j) {
+        result += ':';
+        if (++subparams > XTERM_PARAM_LIMIT) break;
+      }
+      if (value) result += Math.min(Number(value), 0x7fffffff);
+    }
+  }
+  return result + intermediates;
+}
 
 class TerminalModes {
   private readonly modes = new Map<string, number>();
   private partial = '';
+  private heldString = '';
 
   update(chunk: string): string {
-    const data = this.partial + chunk;
+    const raw = this.partial + chunk;
+    const input = this.heldString + chunk;
+    // xterm executes C0 controls inside ESC and CSI immediately. Replaying a
+    // control could move the cursor twice or ring the bell again.
+    const data = raw
+      .replace(escapeWithControls, (_, body: string) => '\x1b' + body.replace(/[^ -/]/g, ''))
+      .replace(
+        csiWithControls,
+        (_, start: string, body: string) => start + body.replace(/[^ -?]/g, ''),
+      );
     for (const match of data.matchAll(modeSequence)) {
-      if (match[0] === '\x1b[!p') {
+      if (match[0].endsWith('!p')) {
         for (const group of ['cursor', 'wrap', 'paste', 'focus']) this.modes.delete(group);
         continue;
       }
@@ -329,7 +450,7 @@ class TerminalModes {
         this.modes.clear();
         continue;
       }
-      for (const mode of match[1].split(';').map(Number)) {
+      for (const mode of match[1].split(';', XTERM_PARAM_LIMIT).map(Number)) {
         const group = modeGroup.get(mode);
         if (!group) continue;
         if (match[2] === (group === 'cursor' || group === 'wrap' ? 'l' : 'h'))
@@ -337,44 +458,131 @@ class TerminalModes {
         else this.modes.delete(group);
       }
     }
-    const partial = partialSequence.exec(data)?.[0] ?? '';
-    const end = data.length - partial.length;
-    // Keep an oversized, unfinished OSC inside an ignored command until its terminator.
+    const [partial = '', osc, otherString] = partialSequence.exec(data) ?? [];
+    const introducer = osc || otherString;
+    const escape = partial.endsWith('\x1b') ? '\x1b' : '';
     let pending = partial;
-    if (partial.length > 8192) {
-      pending = partial.startsWith('\x1b]') ? '\x1b]99999;' : '';
-      if (partial.endsWith('\x1b')) pending += '\x1b';
+    if (partial.length - escape.length > MAX_PENDING_SEQUENCE) {
+      if (introducer) {
+        const body = partial.slice(introducer.length, partial.length - escape.length);
+        pending = compactString(introducer, body) + escape;
+      } else if (partial[0] === '\x9b') pending = compactCsi('\x1b[' + partial.slice(1));
+      else if (partial[1] === '[') pending = compactCsi(partial);
+      else pending = '\x1b' + partial.slice(-3);
     }
     this.partial = pending;
-    return data.slice(0, end);
+    if (!introducer || escape) {
+      this.heldString = '';
+      return input;
+    }
+    // ESC and intervening controls must reach xterm now. Keep the final byte
+    // with the payload in case a long string needs a placeholder.
+    const start = introducer.length - 1;
+    this.heldString = pending.slice(start);
+    return input.slice(0, start - partial.length);
   }
 
-  prefix(): string {
+  prefix(source: 'screen' | 'replay'): string {
+    // At ESC, xterm already applied the color or produced the reply. A screen
+    // includes that effect. Replay still needs the command before the backslash.
+    const pending = source === 'screen' && this.partial.endsWith('\x1b') ? '\x1b' : this.partial;
     return (
       Array.from(this.modes, ([group, mode]) =>
         this.modes.has('screen') && (group === 'screen' || group === 'wrap')
           ? ''
           : `\x1b[?${mode}${group === 'cursor' || group === 'wrap' ? 'l' : 'h'}`,
-      ).join('') + this.partial
+      ).join('') + pending
     );
   }
 }
 
-class DiscardedScreen {
-  private readonly terminal: xterm.Terminal;
+type Charset = Record<string, string>;
+const charsetCodes = new Map<Charset, string>();
 
-  constructor(cols: number, rows: number) {
-    this.terminal = new xterm.Terminal({ cols, rows, scrollback: 0, allowProposedApi: true });
+function charsetCode(set?: Charset): string {
+  if (!set) return 'B';
+  if (!charsetCodes.size) {
+    // xterm shares the same tables across terminals but exposes no reverse lookup.
+    const probe = new xterm.Terminal({ cols: 2, rows: 1 });
+    const { _core } = probe as unknown as {
+      _core: {
+        _inputHandler: { selectCharset(designation: string): void };
+        _charsetService: { charset?: Charset };
+      };
+    };
+    for (let final = 0x30; final <= 0x7e; final++) {
+      const code = String.fromCharCode(final);
+      _core._inputHandler.selectCharset('(' + code);
+      const table = _core._charsetService.charset;
+      if (table) charsetCodes.set(table, code);
+    }
+    probe.dispose();
+  }
+  return charsetCodes.get(set) ?? 'B';
+}
+
+function designate(set?: Charset, slot = '('): string {
+  return set ? '\x1b' + slot + charsetCode(set) : '';
+}
+
+// xterm 6 exposes the margins and saved cursor only on the underlying buffer.
+type ScreenBuffer = xterm.IBuffer & {
+  _buffer?: {
+    scrollTop: number;
+    scrollBottom: number;
+    savedX: number;
+    savedY: number;
+    savedCurAttrData: { fg: number; bg: number };
+    savedCharset?: Charset;
+    tabs: Record<number, boolean>;
+  };
+};
+
+function saveCursor({ _buffer, baseY }: ScreenBuffer) {
+  if (!_buffer) return '';
+  return `\x1b[${Math.max(0, _buffer.savedY - baseY) + 1};${_buffer.savedX + 1}H\x1b7`;
+}
+
+function tabStops({ _buffer }: ScreenBuffer, cols: number) {
+  if (!_buffer) return '';
+  const stops = Object.keys(_buffer.tabs)
+    .map(Number)
+    .filter((x) => x < cols);
+  if (stops.length === Math.ceil(cols / 8) && stops.every((x, i) => x === i * 8)) return '';
+  return '\x1b[3g' + stops.map((x) => `\x1b[${x + 1}G\x1bH`).join('');
+}
+
+function scrollRegion({ _buffer }: ScreenBuffer, rows: number) {
+  const top = _buffer?.scrollTop ?? 0;
+  const bottom = _buffer?.scrollBottom ?? rows - 1;
+  return top || bottom !== rows - 1 ? `\x1b[${top + 1};${bottom + 1}r` : '';
+}
+
+class TerminalScreen {
+  private readonly terminal: xterm.Terminal;
+  private readonly pages?: HistoryPages;
+  private readonly replies?: ScreenReplies;
+
+  constructor(cols: number, rows: number, pages?: HistoryPages, limit = 0) {
+    this.pages = pages;
+    this.terminal = new xterm.Terminal({
+      cols,
+      rows,
+      scrollback: pages ? SCREEN_SCROLLBACK : 0,
+      cursorBlink: true,
+      allowProposedApi: true,
+    });
     this.terminal.loadAddon(new UnicodeGraphemesAddon());
-    // xterm keeps a marker for every OSC 8 link until its row scrolls away.
-    // A full-screen program can redraw the same row indefinitely.
-    this.terminal.parser.registerOscHandler(8, () => true);
+    pages?.follow(this.terminal, limit, (count) => this.serializeRows(this.terminal.cols, count));
+    if (pages) {
+      boundLinkMarkers(this.terminal);
+      this.replies = new ScreenReplies(this.terminal);
+    } else this.terminal.parser.registerOscHandler(8, () => true);
   }
 
-  private serializeRows(width: number): string {
-    // xterm keeps hidden cells after a shrink. The serializer takes the final
-    // row's width from the terminal and expects both buffers to be that wide.
-    const { normal, alternate } = this.terminal.buffer;
+  private serializeRows(width: number, count?: number, alternate = false): string {
+    // xterm keeps hidden cells on the alternate screen after a shrink.
+    const buffers = this.terminal.buffer;
     const padded = (buffer: xterm.IBuffer) =>
       Object.create(buffer, {
         getLine: {
@@ -394,7 +602,8 @@ class DiscardedScreen {
               // where xterm normally stores a zero-width continuation.
               if (!actual?.getChars() && col > 0 && getCell(col - 1, neighbor)?.getWidth() === 2)
                 return buffer.getNullCell();
-              if (actual) return actual;
+              if (actual)
+                return this.pages ? linkCell(this.terminal, actual, getCell, col) : actual;
               const blank = buffer.getNullCell();
               if (cell) Object.assign(cell, blank);
               blank.getWidth = () => 1;
@@ -408,24 +617,46 @@ class DiscardedScreen {
     serializer.activate(
       Object.create(this.terminal, {
         cols: { value: width },
+        // The scratch terminal fits the whole page. Its blank rows never
+        // inherit the background color from scrolling.
+        ...(count && { rows: { value: count + 1 } }),
         buffer: {
-          value: { normal: padded(normal), alternate: padded(alternate), active: alternate },
+          value: {
+            normal: padded(alternate ? buffers.alternate : buffers.normal),
+            active: buffers.active,
+          },
         },
       }),
     );
-    return serializer.serialize();
+    return serializer.serialize(
+      count
+        ? {
+            range: { start: 0, end: count - 1 },
+            excludeAltBuffer: true,
+            excludeModes: true,
+          }
+        : {
+            excludeAltBuffer: true,
+            excludeModes: !alternate && buffers.active.type === 'alternate',
+          },
+    );
   }
 
-  // The pen can change after the rightmost cell was printed. Serialize that
-  // cell by itself so the replay restores both its style and the current pen.
-  private serializeCell(line: xterm.IBufferLine, column: number): string {
+  // The serializer ends each range with the current pen. An empty cell gives
+  // us just the style, including colors that appear nowhere on screen.
+  private serializeCell(
+    line?: xterm.IBufferLine,
+    column = 0,
+    pen?: { fg: number; bg: number },
+  ): string {
     const normal = Object.create(this.terminal.buffer.active, {
       getLine: {
         value: () => ({
           getCell: (_: number, cell?: xterm.IBufferCell) => {
+            if (!line) return this.terminal.buffer.active.getNullCell();
             const value = line.getCell(column, cell);
             if (value && !value.getChars()) value.getChars = () => ' ';
-            return value;
+            return this.pages && value ? linkCell(this.terminal, value, () => undefined, 0) : value;
           },
         }),
       },
@@ -435,6 +666,7 @@ class DiscardedScreen {
       Object.create(this.terminal, {
         cols: { value: 1 },
         buffer: { value: { normal } },
+        ...(pen && { _core: { value: { _inputHandler: { _curAttrData: pen } } } }),
       }),
     );
     return (
@@ -447,62 +679,164 @@ class DiscardedScreen {
     );
   }
 
-  write(data: string, done: () => void): void {
-    this.terminal.write(data, done);
+  private savedStyle({ _buffer }: ScreenBuffer) {
+    if (!this.pages || !_buffer) return '\x1b[0m';
+    return (
+      this.serializeCell(undefined, 0, _buffer.savedCurAttrData) + designate(_buffer.savedCharset)
+    );
+  }
+
+  write(data: string, done: () => void, end?: number): void {
+    this.terminal.write(data, () => {
+      if (end !== undefined) this.replies?.finishWrite(end);
+      done();
+    });
   }
 
   // Queue both operations with writes so that later output cannot change an earlier snapshot.
   resize(cols: number, rows: number): void {
-    this.terminal.write('', () => this.terminal.resize(cols, rows));
+    const term = this.terminal;
+    term.write('', () => {
+      // Reflow can evict rows before the resize event archives them. Allow
+      // one unused column per row when a wide character wraps.
+      const reserve = term.buffer.normal.length * Math.ceil(term.cols / Math.max(1, cols - 1));
+      const grow = this.pages && reserve > SCREEN_SCROLLBACK;
+      if (grow) term.options.scrollback = reserve;
+      term.resize(cols, rows);
+      if (grow) term.options.scrollback = SCREEN_SCROLLBACK;
+    });
   }
 
-  serialize(): Promise<{ width: number; content: string; cursor: string }> {
+  serialize(parsed = 0): Promise<{
+    width: number;
+    content: string;
+    cursor: string;
+    older?: string;
+    expandAt?: number;
+    precedingJoinState?: number;
+    shiftCharset?: string;
+    pendingReplies?: (string | null)[];
+  }> {
     return new Promise((resolve) => {
       this.terminal.write('', () => {
-        // xterm 6 exposes the margins and saved cursor only on the underlying buffer.
-        const { cursorX, cursorY, _buffer } = this.terminal.buffer.active as xterm.IBuffer & {
-          _buffer?: { scrollTop: number; scrollBottom: number; savedX: number; savedY: number };
-        };
+        const { cursorX, cursorY, baseY, _buffer } = this.terminal.buffer.active as ScreenBuffer;
         const normal = this.terminal.buffer.active.type === 'normal';
         let column = cursorX;
         let last = '';
         // Only printing the final character restores a pending wrap at the right margin.
         if (cursorX === this.terminal.cols) {
-          const line = this.terminal.buffer.active.getLine(cursorY);
+          const line = this.terminal.buffer.active.getLine(baseY + cursorY);
           column--;
-          if (normal) last = ' ';
+          if (normal && !this.pages) last = ' ';
           else if (line) {
             if (line.getCell(column)?.getWidth() === 0) column--;
             last = this.serializeCell(line, column);
           }
         }
-        if (normal) {
+        if (normal && !this.pages) {
           const cursor = cursorX || cursorY ? `\x1b[${cursorY + 1};${column + 1}H${last}` : '';
           resolve({ width: this.terminal.cols, content: '', cursor });
           return;
         }
-        const saved =
-          _buffer && (_buffer.savedX || _buffer.savedY)
-            ? `\x1b[${_buffer.savedY + 1};${_buffer.savedX + 1}H\x1b7`
-            : '';
+        let saved = '';
+        if (
+          _buffer &&
+          (_buffer.savedX ||
+            _buffer.savedY ||
+            _buffer.savedCurAttrData.fg ||
+            _buffer.savedCurAttrData.bg ||
+            _buffer.savedCharset)
+        ) {
+          saved = saveCursor(this.terminal.buffer.active);
+          if (this.pages)
+            saved =
+              this.savedStyle(this.terminal.buffer.active) +
+              saved +
+              '\x1b(B' +
+              (normal ? this.serializeCell() : '\x1b[0m');
+        }
         let width = this.terminal.cols;
         for (let y = 0; y < this.terminal.rows; y++) {
-          const line = this.terminal.buffer.active.getLine(y);
+          const line = this.terminal.buffer.active.getLine(baseY + y);
           if (!line) continue;
           const last = line.getCell(line.length - 1);
           width = Math.max(width, line.length + (last?.getWidth() === 2 ? 1 : 0));
         }
         // The serializer ends the normal screen with the current pen color. The
         // alternate screen starts with default colors and sets its own pen at the end.
-        const content = this.serializeRows(width)
-          .replace('\x1b[?1049h', '\x1b[0m\x1b[?1049h' + saved)
-          .replace('\x1b[?1004h', '');
+        // The shell has already reflowed at the new width. Padding its rows to
+        // the hidden width of the alternate screen would wrap them twice.
+        const separate = this.pages && !normal && width > this.terminal.cols;
+        const replies = this.replies?.snapshot(parsed);
+        let content =
+          (replies?.colors ?? '') + this.serializeRows(separate ? this.terminal.cols : width);
+        let expandAt;
+        if (!normal) {
+          const shell = this.terminal.buffer.normal;
+          if (this.pages) {
+            // Mode 1049 would overwrite a cursor saved before a mode 47 switch.
+            content += this.savedStyle(shell) + saveCursor(shell) + '\x1b(B\x1b[0m';
+            content +=
+              tabStops(shell, this.terminal.cols) + scrollRegion(shell, this.terminal.rows);
+            content += `\x1b[${shell.cursorY + 1};${shell.cursorX + 1}H\x1b[?47h`;
+          } else content += this.savedStyle(shell) + '\x1b[?1049h';
+          if (separate) expandAt = content.length;
+          content += saved + '\x1b[H' + this.serializeRows(width, undefined, true);
+        }
+        content = content.replace('\x1b[?1004h', '');
         const top = _buffer?.scrollTop ?? 0;
-        const bottom = _buffer?.scrollBottom ?? this.terminal.rows - 1;
-        const region =
-          top || bottom !== this.terminal.rows - 1 ? `\x1b[${top + 1};${bottom + 1}r` : '';
+        const region = scrollRegion(this.terminal.buffer.active, this.terminal.rows);
         const row = cursorY - (this.terminal.modes.originMode ? top : 0);
-        resolve({ width, content, cursor: region + `\x1b[${row + 1};${column + 1}H` + last });
+        const { _core } = this.terminal as unknown as {
+          _core: {
+            coreService: {
+              decPrivateModes: {
+                cursorStyle?: 'block' | 'underline' | 'bar';
+                cursorBlink?: boolean;
+              };
+            };
+            _charsetService: {
+              charset?: Charset;
+              glevel: number;
+              _charsets: (Charset | undefined)[];
+            };
+            _inputHandler: { _parser: { precedingJoinState: number } };
+          };
+        };
+        const sets = _core._charsetService;
+        // ESC 8 restores the active table without changing the table selected by a later shift.
+        const selected = sets._charsets[sets.glevel];
+        const restored = sets.charset !== selected && sets.charset === _buffer?.savedCharset;
+        const charset =
+          Array.from('()*+', (prefix, i) => {
+            const set = !restored && i === sets.glevel ? sets.charset : sets._charsets[i];
+            return designate(set, prefix);
+          }).join('') + ['', '\x0e', '\x1bn', '\x1bo'][sets.glevel];
+        const { cursorStyle, cursorBlink } = _core.coreService.decPrivateModes;
+        let appearance = this.terminal.options.cursorBlink ? '' : '\x1b[?12l';
+        if (cursorStyle) {
+          const steady = { block: 2, underline: 4, bar: 6 }[cursorStyle];
+          appearance += `\x1b[${steady - (cursorBlink ? 1 : 0)} q`;
+        }
+        resolve({
+          width,
+          content,
+          expandAt,
+          cursor:
+            (normal ? saved : '') +
+            (this.pages ? tabStops(this.terminal.buffer.active, this.terminal.cols) : '') +
+            region +
+            (this.pages && restored ? charset + '\x1b8' + this.serializeCell() : '') +
+            `\x1b[${row + 1};${column + 1}H` +
+            last +
+            (this.terminal.options.convertEol ? '\x1b[20h' : '') +
+            (this.pages ? appearance + (restored ? '' : charset) + activeLink(this.terminal) : ''),
+          older: this.pages?.newest,
+          precedingJoinState: _core._inputHandler._parser.precedingJoinState,
+          // A buffer switch can leave the active table saved only on the other screen.
+          shiftCharset: !restored && sets.charset !== selected ? charsetCode(selected) : undefined,
+          pendingReplies: replies?.pendingReplies,
+        });
       });
     });
   }
