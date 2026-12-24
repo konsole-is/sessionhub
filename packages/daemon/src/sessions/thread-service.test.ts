@@ -929,6 +929,53 @@ describe('SessionService and the Changes views', () => {
 });
 
 describe('ThreadService.ask from the Git tab', () => {
+  it.each([true, false])(
+    'keeps a shared thread until the last fix finishes with accepted=%s',
+    async (accepted) => {
+      const { threads, reopen, store, sessionService, stop } = withItem([{ id: 'A' }], []);
+      reopen('A');
+      const first = Promise.withResolvers<boolean>();
+      const deliver = vi.spyOn(sessionService, 'deliverToAgent').mockReturnValueOnce(first.promise);
+      const ask = (body: string) =>
+        threads.ask({
+          key: KEY,
+          sessionId: 'A',
+          entry: { kind: 'comment', id: 'IC_2' },
+          body,
+          fix: true,
+        });
+      const next = Promise.withResolvers<void>();
+      const open = Promise.withResolvers<void>();
+      const send = vi.fn(async (_text: string) => true);
+      sessionService.setInbox('A', {
+        open: async () => {
+          open.resolve();
+          await next.promise;
+          return { send, close: vi.fn() };
+        },
+      });
+      const refused = expect(ask('First')).rejects.toMatchObject({ code: 'invalid' });
+      const last = ask('Second');
+      await open.promise;
+      const id = store.findHostThread('A', 'IC_2')!;
+      first.resolve(false);
+      await refused;
+      expect(deliver).toHaveBeenCalledTimes(2);
+      const retained = store.getThread(id);
+      if (!accepted) stop('A');
+      next.resolve();
+      if (accepted) {
+        expect(await last).toMatchObject({ id, fix: true });
+        expect(send.mock.calls[0]![0]).toContain('sessionhub comment ' + id);
+        expect(store.getThread(id)?.messages.map((m) => m.body)).toContain('Second');
+      } else {
+        await expect(last).rejects.toMatchObject({ code: 'invalid' });
+        expect(store.findHostThread('A', 'IC_2')).toBeNull();
+      }
+      expect(retained?.id).toBe(id);
+    },
+  );
+
   it('asks about a comment in a thread of its own, which the Changes tab does not show', async () => {
     const { threads, reopen, view, reviews, typed, operations } = withItem([{ id: 'A' }], []);
     reopen('A');

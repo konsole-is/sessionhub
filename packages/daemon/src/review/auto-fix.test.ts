@@ -503,6 +503,95 @@ describe('AutoFix', () => {
     expect(waiting().map((entry) => entry.id)).not.toContain('IC_new');
   });
 
+  it('drops a queued conflict after a clean poll and sends the next conflict once', async () => {
+    const { autoFix, settings, code, reviews, sessions, store } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    const refresh = async (clean: boolean) => {
+      code.answer = () => (clean ? prRead({ mergeable: 'MERGEABLE' as 'CONFLICTING' }) : prRead());
+      await reviews.poll(true);
+    };
+    await refresh(true);
+    await refresh(false);
+    const opening = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const send = vi.fn(async () => true);
+    sessions.setInbox('A', {
+      open: async () => {
+        opening.resolve();
+        await resume.promise;
+        return { send, close: vi.fn() };
+      },
+    });
+    const batch = autoFix.run();
+    await opening.promise;
+    await refresh(true);
+    resume.resolve();
+    await batch;
+    expect(send).not.toHaveBeenCalled();
+    expect(store.hostSends(true).get(KEY) ?? new Set()).not.toContain('conflict');
+    await refresh(false);
+    await autoFix.run();
+    await autoFix.run();
+    expect(send).toHaveBeenCalledOnce();
+    expect(store.hostSends().get(KEY)).toContain('conflict');
+  });
+
+  it.each([false, true])(
+    'excludes pending manual requests from auto-fix with fix=%s',
+    async (fix) => {
+      const { autoFix, settings, add, reviews, sessions, store, threads } = await setup();
+      settings.reviews.autoFix = true;
+      await autoFix.run();
+      await add(
+        comment('IC_manual', 'erin', 'Rename it.'),
+        comment('IC_other', 'erin', 'Keep it.'),
+      );
+      const started = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      const send = vi.fn(async (_text: string) => {
+        started.resolve();
+        await resume.promise;
+        return true;
+      });
+      sessions.setInbox('A', { open: async () => ({ send, close: vi.fn() }) });
+      const request = threads.ask({
+        key: KEY,
+        sessionId: 'A',
+        entry: { kind: 'comment', id: 'IC_manual' },
+        body: 'Why?',
+        fix,
+      });
+      await started.promise;
+      const due = reviews
+        .autoFixDue()
+        .get('A')?.[0]
+        ?.entries.map((entry) => entry.id);
+      const batch = autoFix.run();
+      resume.resolve();
+      await Promise.all([request, batch]);
+      expect(due).toEqual(['IC_other']);
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(send.mock.calls[1]![0]).toContain('Keep it.');
+      expect(send.mock.calls[1]![0]).not.toContain('Rename it.');
+      expect(store.hostSends(true).get(KEY)).not.toContain('IC_manual');
+    },
+  );
+
+  it('withholds Enter if a review thread becomes a private discussion', async () => {
+    const { autoFix, settings, addReviews, terminals, store, typed } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    await addReviews({ threads: [reviewThread('T_new', null, 'erin', 'Rename it.')] });
+    vi.spyOn(terminals, 'refreshForeground').mockImplementation(async () => {
+      if (typed().includes('Rename it.')) store.openDiscussion(KEY, 'T_new', Date.now());
+    });
+    await autoFix.run();
+    expect(terminals.written.at(-1)).toBe('\x15');
+    expect(store.hostSends(true).get(KEY) ?? new Set()).not.toContain('T_new_C');
+    expect(store.getThread(store.findHostThread('A', 'T_new')!)?.fix).toBe(false);
+  });
+
   it('sends a merge conflict that comes back while the agent has not answered the last one', async () => {
     const { autoFix, settings, code, reviews, store } = await setup();
     settings.reviews.autoFix = true;

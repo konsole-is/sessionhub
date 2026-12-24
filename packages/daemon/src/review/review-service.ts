@@ -136,6 +136,7 @@ export class ReviewService {
   private readonly viewers = new Map<string, string>();
   /** Messages whose post to the code host has not returned yet. */
   private readonly posting = new Set<number>();
+  private readonly manualRequests = new Set<{ key: string; ref: string }>();
   /**
    * Messages whose post failed, which the code host may still have taken, as after a timeout, with
    * the time the first post started.
@@ -763,6 +764,23 @@ export class ReviewService {
     };
   }
 
+  async withManualRequest<T>(key: string, ref: string, send: () => Promise<T>): Promise<T> {
+    const request = { key, ref };
+    this.manualRequests.add(request);
+    try {
+      return await send();
+    } finally {
+      this.manualRequests.delete(request);
+      if (this.canAutoFixEntry(key, ref)) this.notifier.changed('git');
+    }
+  }
+
+  canAutoFixEntry(key: string, ref: string): boolean {
+    for (const request of this.manualRequests)
+      if (request.key === key && request.ref === ref) return false;
+    return !this.store.hasDiscussion(key, ref);
+  }
+
   /**
    * The entries that auto-fix can send, by owning session: those that wait for the owner, and
    * the owner's answers on the code host, each for the session that asked. Leaves out what auto-fix
@@ -777,7 +795,7 @@ export class ReviewService {
         (entry) =>
           !sent?.has(entry.id) &&
           (entry.answer !== undefined ||
-            !this.store.hasDiscussion(member.key, entry.threadId ?? entry.id)),
+            this.canAutoFixEntry(member.key, entry.threadId ?? entry.id)),
       );
       const bySession = Map.groupBy(
         fresh,

@@ -30,7 +30,7 @@ const REVIEW_GUIDE = [
 
 type ReviewBlock = {
   block: string;
-  target?: { key: string; id: string; acceptsAnswer?: () => boolean };
+  target?: { key: string; id: string; ref: string; acceptsAnswer?: () => boolean };
   comment?: { text: string; at: number };
   record?: () => void;
 };
@@ -141,6 +141,7 @@ export class ThreadService {
   private readonly store: Store;
   private readonly sessions: SessionService;
   private readonly reviews: ReviewService;
+  private readonly pendingComments = new Map<number, { count: number; provisional: boolean }>();
   private readonly notifier: Notifier;
 
   // A new fix can supersede an answer while it posts. Private messages never do.
@@ -199,18 +200,21 @@ export class ThreadService {
     this.checkReply(thread, body);
     const host = thread.host;
     const key = host && this.reviews.keyOf(host.prUrl);
+    const ref = host?.entry === 'conflict' ? 'conflict' : host?.threadId;
     if (thread.about) return this.discuss(thread.sessionId, thread.about, body);
-    return this.sendComment(() => ({
-      threadId: target,
-      body,
-      privateReply: !!host,
-      instruction: host ? PRIVATE_DISCUSSION : undefined,
-      submitted: () => {
-        if (!key || !host) return;
-        this.store.openDiscussion(key, host.threadId, Date.now());
-        this.reviews.touch(key);
-      },
-    }));
+    const send = () =>
+      this.sendComment(() => ({
+        threadId: target,
+        body,
+        privateReply: !!host,
+        instruction: host ? PRIVATE_DISCUSSION : undefined,
+        submitted: () => {
+          if (!key || !ref) return;
+          this.store.openDiscussion(key, ref, Date.now());
+          this.reviews.touch(key);
+        },
+      }));
+    return key && ref ? this.reviews.withManualRequest(key, ref, send) : send();
   }
 
   /**
@@ -351,12 +355,16 @@ export class ThreadService {
    */
   async ask(params: AskParams): Promise<Thread> {
     if (!params.fix && !params.body.trim()) throw new RpcError('the question is empty', 'invalid');
+    const ref = params.entry.kind === 'conflict' ? 'conflict' : params.entry.id;
+    return this.reviews.withManualRequest(params.key, ref, () => this.askEntry(params, ref));
+  }
+
+  private async askEntry(params: AskParams, ref: string): Promise<Thread> {
     await this.sessions.refreshAgents();
     const item = this.reviews.gitView(params.sessionId).items.find((i) => i.key === params.key);
     if (!item) throw new RpcError('This pull request or issue is no longer listed.', 'not_found');
     const body = params.body.trim() || 'Fix this.';
     const hostName = item.hostName;
-    const ref = params.entry.kind === 'conflict' ? 'conflict' : params.entry.id;
     const pending = item.waiting.find(
       (entry) => (entry.kind === 'thread' ? entry.threadId : entry.id) === ref,
     );
@@ -509,6 +517,7 @@ export class ThreadService {
           const target = {
             key: item.key,
             id: entry.id,
+            ref: entry.threadId ?? entry.id,
             ...(answer && {
               acceptsAnswer: () =>
                 this.store.acceptsHostAnswer(item.key, entry.threadId!, answer.askedAt, entry.at),
@@ -596,20 +605,30 @@ export class ThreadService {
         return ordered.slice(start, offset);
       });
       const current = () => {
-        if (parts[0]!.some(({ target }) => target?.acceptsAnswer?.() === false)) {
-          gitChanged(this.notifier, this.store, sessionId);
-          return false;
-        }
-        if (!parts[0]!.some(({ comment }) => comment)) return true;
-        const items = this.store.hostItems();
-        return parts[0]!.every(({ target, comment }) => {
-          if (!target || !comment) return true;
-          const latest = items.get(target.key)?.detail?.comments.find((c) => c.id === target.id);
-          if (latest?.body === comment.text && (latest.editedAt ?? latest.createdAt) === comment.at)
-            return true;
-          gitChanged(this.notifier, this.store, sessionId);
-          return false;
+        const batch = parts[0]!;
+        const items = batch.some(({ comment, target }) => comment || target?.id === 'conflict')
+          ? this.store.hostItems()
+          : undefined;
+        const eligible = batch.every(({ target, comment }) => {
+          if (!target) return true;
+          if (target.acceptsAnswer) return target.acceptsAnswer();
+          if (!this.reviews.canAutoFixEntry(target.key, target.ref)) return false;
+          const detail = items?.get(target.key)?.detail;
+          if (target.id === 'conflict')
+            return (
+              !!detail &&
+              'mergeable' in detail &&
+              detail.mergeable === 'conflicting' &&
+              (detail.state === 'open' || detail.state === 'draft')
+            );
+          if (!comment) return true;
+          const latest = detail?.comments.find((c) => c.id === target.id);
+          return (
+            latest?.body === comment.text && (latest.editedAt ?? latest.createdAt) === comment.at
+          );
         });
+        if (!eligible) gitChanged(this.notifier, this.store, sessionId);
+        return eligible;
       };
       let attempt: number;
       const finish = (accepted: boolean) => {
@@ -883,17 +902,31 @@ export class ThreadService {
       });
       return { delivery, threadId, privateId, created, sessionId: thread.sessionId };
     });
-    if (!(await pending.delivery)) {
+    const { threadId } = pending;
+    const requests = this.pendingComments.get(threadId) ?? {
+      count: 0,
+      provisional: !!pending.created,
+    };
+    requests.count++;
+    this.pendingComments.set(threadId, requests);
+    try {
+      if (await pending.delivery) return this.get(threadId);
       if (submitting)
         throw new RpcError(
           'Could not confirm delivery. Check the agent before resending.',
           'invalid',
         );
-      this.store.discardUnsentComment(pending.threadId, pending.privateId, !!pending.created);
+      this.store.discardUnsentComment(
+        threadId,
+        pending.privateId,
+        requests.provisional && requests.count === 1,
+      );
       this.changed(pending.sessionId);
       throw new RpcError('The agent could not receive this comment.', 'invalid');
+    } finally {
+      if (submitting) requests.provisional = false;
+      if (--requests.count === 0) this.pendingComments.delete(threadId);
     }
-    return this.get(pending.threadId);
   }
 
   /**
