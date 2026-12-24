@@ -1,5 +1,5 @@
 /** The tours that ship. */
-const tourIds = ['sessions'] as const;
+const tourIds = ['sessions', 'reviews'] as const;
 export type TourId = (typeof tourIds)[number];
 
 /** What a window shows, as the fragment of its URL names it. */
@@ -9,12 +9,25 @@ export type PageAddress =
   /** The floating panel. */
   | { page: 'panel' }
   /** The main window with demo data, under the cards of a tour. */
-  | { page: 'tour'; tour: TourId };
+  | TourAddress;
+
+export interface TourAddress {
+  page: 'tour';
+  tour: TourId;
+  /** The default agent of the user, which the page of a tour cannot ask for. */
+  defaultAgent?: string;
+}
 
 /** The fragment of `address`, without the #. */
 export function addressHash(address: PageAddress): string {
   if (address.page === 'panel') return 'panel';
-  if (address.page === 'tour') return new URLSearchParams({ tour: address.tour }).toString();
+  if (address.page === 'tour') {
+    const { tour, defaultAgent } = address;
+    return new URLSearchParams({
+      tour,
+      ...(defaultAgent !== undefined && { defaultAgent }),
+    }).toString();
+  }
   const { session, settings } = address;
   const params = new URLSearchParams({
     ...(session !== undefined && { session }),
@@ -29,7 +42,8 @@ export function readAddress(hash: string): PageAddress {
   if (text === 'panel') return { page: 'panel' };
   const params = new URLSearchParams(text);
   const tour = tourIds.find((id) => id === params.get('tour'));
-  if (tour) return { page: 'tour', tour };
+  const defaultAgent = params.get('defaultAgent');
+  if (tour) return { page: 'tour', tour, ...(defaultAgent !== null && { defaultAgent }) };
   const session = params.get('session');
   const settings = params.get('settings');
   return {

@@ -70,7 +70,7 @@ Each line has its test in the step that owns the code.
 
 - Tour code lives in `apps/desktop/src/renderer/features/tour/`, setup in `features/setup/`. A tour is one file: `sessions-tour.ts`, `reviews-tour.ts`, `projects-tour.ts`.
 - An element that a stop explains carries `data-tour="<area>-<part>"`, such as `data-tour="sidebar-sessions"`. A tour never selects by class or text.
-- Stored keys start with `walkthrough.`: `walkthrough.setup`, `walkthrough.taken.<tour>`, `walkthrough.dismissed.<tour>`.
+- Stored keys start with `walkthrough.`: `walkthrough.setup`, and `walkthrough.tour.<tour>` with the value `taken` or `dismissed`.
 - Demo data is built with the protocol types and no casts, so a change of a type breaks the type check.
 - In text for users: "setup", "tour", "demo data". Never "onboarding", "wizard" or "walkthrough mode". The Settings group is "Walkthrough".
 
@@ -249,21 +249,21 @@ lookAgain(): Promise<boolean>;
 
 - [x] Add `apps/desktop/e2e/walkthrough.spec.ts` on a test daemon with no session. The welcome screen shows. The test adds a folder with one repository and sees the count 1. It turns auto-fix on and reads it from the configuration. `sessions-tour.spec.ts` already takes the tour itself. A restart of the app shows no welcome screen. It came with step 6.
 - [x] Rewrite the start of the README section on connecting agents: open the app and follow setup. Keep the commands for people who prefer a terminal. The README and `docs/development.md` already describe the tour. Steps 9 and 11 extend them.
-- [ ] Run `make check` and `make e2e-app`. Open a PR.
+- [x] Run `make check` and `make e2e-app`. Open a PR.
 
 ## Step 8. Agree on the reviews tour
 
 **Files:** `features/tour/reviews-tour.ts`, `features/tour/demo/reviews.ts`, `features/tour/ReviewsTour.stories.tsx`
 
-- [ ] Write the seven stops of the spec. The actions are: ask a question about a line, and accept, edit or reject a proposed comment. Submit changes only the demo.
-- [ ] If `defaultAgent` is not `claude`, the last stop adds that reviews need Claude Code as the default agent, with an action that opens Settings at Agents.
-- [ ] Add one story for each stop, and one of the last stop with `codex`. Give the owner the links and change the stories until the owner approves.
+- [x] Write the seven stops of the spec. The actions are: ask a question about a line, and accept, edit or reject a proposed comment. Submit changes only the demo.
+- [x] If `defaultAgent` is not `claude`, the last stop adds that reviews need Claude Code as the default agent, with an action that opens Settings at Agents.
+- [x] Add one story for each stop, and one of the last stop with `codex`. Give the owner the links and change the stories until the owner approves.
 
 ## Step 9. Ship the reviews tour
 
-- [ ] Register the tour, and move the test that goes through every stop to `features/tour/tours.test.tsx` for both tours. Add `features/tour/taken.ts` with `tourState(tour)` and `markTour(tour, state)`. A start of a tour marks it as taken in the real storage, before the storage in memory replaces it.
-- [ ] Add `features/tour/TourOffer.tsx`: "New to reviews? Take the tour", with a dismiss button. Show it in the empty Reviews section while `tourState('reviews')` is `new`. Test that a start asks first, that dismiss hides it for good, and that a review hides it.
-- [ ] Take the tour in the running app. Run all checks and open a PR.
+- [x] Register the tour, and move the test that goes through every stop to `features/tour/tours.test.tsx` for both tours. Add `features/tour/taken.ts` with `isNewTour(tour)` and `markTour(tour, state)`. A start of a tour marks it as taken in the real storage, before the storage in memory replaces it.
+- [x] Add `features/tour/TourOffer.tsx`: "New to reviews? Take the tour", with a dismiss button. Show it in the empty Reviews section while `isNewTour('reviews')` is true. Test that a start asks first, that dismiss hides it for good, and that a review hides it.
+- [x] Take the tour in the running app. Run all checks and open a PR.
 
 ## Step 10. Agree on the projects tour
 

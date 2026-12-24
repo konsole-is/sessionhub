@@ -16,7 +16,6 @@ import {
 } from '../../stories/integrations.ts';
 import type { StoryBridgeOptions } from '../../stories/storyBridge.ts';
 import type { AgentStatus } from './agents.ts';
-import { SetupDone } from './SetupDone.tsx';
 import { SetupPage } from './SetupPage.tsx';
 
 const claudeAbsent: InstallStatus = {
@@ -227,27 +226,3 @@ export const RecommendedNoAnswer: Story = recommendedStory({
 });
 
 export const Done: Story = { args: { startAt: 'done' } };
-
-/** The last screen after the reviews tour ships. */
-export const DoneWithTwoTours: Story = {
-  render: () => (
-    <div style={{ display: 'flex', height: '100%' }}>
-      <SetupDone
-        offers={[
-          {
-            id: 'sessions',
-            subject: 'sessions',
-            summary: 'Start an agent, answer it, and follow its work up to the pull request.',
-          },
-          {
-            id: 'reviews',
-            subject: 'reviews',
-            summary: 'Read a pull request with an agent, and send your comments to GitHub.',
-          },
-        ]}
-        onStartTour={() => {}}
-        onOpenLauncher={() => {}}
-      />
-    </div>
-  ),
-};

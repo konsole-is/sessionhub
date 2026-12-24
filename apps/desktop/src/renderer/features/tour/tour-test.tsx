@@ -10,10 +10,10 @@ import { TourPage } from './TourPage.tsx';
 export function showTour(tour: Tour, startAt = 0) {
   const refused: string[] = [];
   const fake = startDemo(tour);
-  const request = fake.bridge.request;
+  const answer = fake.bridge.request;
   fake.bridge.request = async (method, params) => {
     try {
-      return await request(method, params);
+      return await answer(method, params);
     } catch (error) {
       refused.push((error as Error).message);
       throw error;

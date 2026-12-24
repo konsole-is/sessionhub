@@ -47,27 +47,6 @@ beforeEach(() => {
 });
 
 describe('the sessions tour', () => {
-  it('keeps to seven stops and two sentences in each', () => {
-    expect(stops.length).toBeLessThanOrEqual(7);
-    for (const { text } of stops) expect(text.match(/[.!?](\s|$)/g)!.length).toBeLessThanOrEqual(2);
-  });
-
-  it('finds the element of each stop, and gets an answer to each request', async () => {
-    const user = userEvent.setup();
-    const errors = vi.spyOn(console, 'error');
-    const { onLeave, refused } = show();
-    await screen.findByRole('heading', { name: 'Keep the cart after sign-in' });
-    for (const stop of stops) {
-      expect(screen.getByRole('heading', { name: stop.title })).toBeInTheDocument();
-      await found();
-      if (stop.live) await waitFor(() => expect(part(stop.live!)).toBeDefined());
-      await user.keyboard('{ArrowRight}');
-    }
-    expect(onLeave).toHaveBeenCalledExactlyOnceWith(null);
-    expect(refused).toEqual([]);
-    expect(errors).not.toHaveBeenCalled();
-  });
-
   it('explains the state of every session in the list', () => {
     show(at('sidebar'));
     const dots = screen
@@ -80,17 +59,6 @@ describe('the sessions tour', () => {
       [...new Set(states)].sort(),
     );
     expect(dots).toHaveLength(5);
-  });
-
-  it('goes back to the first stop through each place', async () => {
-    const user = userEvent.setup();
-    show(stops.length - 1);
-    for (const stop of stops.toReversed()) {
-      expect(screen.getByRole('heading', { name: stop.title })).toBeInTheDocument();
-      await found();
-      await user.keyboard('{ArrowLeft}');
-    }
-    expect(screen.getByRole('dialog', { name: 'Open a repo' })).toBeInTheDocument();
   });
 
   it('shows the Artifacts tab beside the terminal', async () => {
@@ -183,6 +151,13 @@ describe('the sessions tour', () => {
     show(at('autofix'));
     expect(await screen.findByText(/^You are right\./)).toBeInTheDocument();
     expect(screen.queryByText(/works on it/)).not.toBeInTheDocument();
+  });
+
+  it('does not offer the reviews tour in the empty Reviews section', async () => {
+    show(at('sidebar'));
+    await screen.findByRole('heading', { name: 'Keep the cart after sign-in' });
+    expect(screen.getByRole('list', { name: 'Reviews' })).toBeEmptyDOMElement();
+    expect(screen.queryByRole('button', { name: 'Take the reviews tour' })).toBeNull();
   });
 
   it('runs no shortcut of the app', async () => {

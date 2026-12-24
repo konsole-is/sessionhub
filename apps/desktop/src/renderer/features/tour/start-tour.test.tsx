@@ -91,7 +91,7 @@ it('runs the tour apart from the live app, and leaves for a place in it', async 
   live.bridge.startTheme = themeSettingsSchema.parse({ use: 'phosphor' });
 
   await act(() => {
-    const started = startTour('sessions', live.bridge);
+    const started = startTour({ page: 'tour', tour: 'sessions' }, live.bridge);
     // The user can click a notification before the tour loaded.
     expect(live.calls).toEqual(['onShowSession', 'onLeaveTour']);
     return started;
@@ -123,7 +123,10 @@ it('runs the tour apart from the live app, and leaves for a place in it', async 
   await waitFor(() =>
     expect(window.localStorage.getItem('sessionhub.lastSession')).toMatch(/^demo-/),
   );
-  expect({ ...storage }).toEqual({ 'sessionhub.lastSession': 'live-session' });
+  expect({ ...storage }).toEqual({
+    'sessionhub.lastSession': 'live-session',
+    'walkthrough.tour.sessions': 'taken',
+  });
   expect(new Set(live.calls)).toEqual(
     new Set([
       'alerts.setShownSession',

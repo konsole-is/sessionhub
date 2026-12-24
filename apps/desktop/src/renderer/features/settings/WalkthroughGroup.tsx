@@ -1,8 +1,7 @@
 import { useState } from 'react';
 import type { TourId } from '../../../shared/page-address.ts';
 import { Button } from '../../components/Button.tsx';
-import { ConfirmDialog } from '../../components/ConfirmDialog.tsx';
-import { loadPage } from '../../load-page.ts';
+import { StartTourDialog } from '../tour/StartTourDialog.tsx';
 import { tours, type TourInfo } from '../tour/tours.ts';
 import { SettingsGroup } from './SettingsGroup.tsx';
 import styles from './Settings.module.css';
@@ -38,20 +37,7 @@ export function WalkthroughGroup({ onRunSetup }: { onRunSetup?: () => void }) {
           </Button>
         </div>
       ))}
-      {asked && (
-        <ConfirmDialog
-          title={`Start the ${tours[asked].subject} tour?`}
-          icon="warning"
-          confirm="Start"
-          variant="primary"
-          busy={false}
-          error={null}
-          onClose={() => setAsked(null)}
-          onConfirm={() => loadPage({ page: 'tour', tour: asked })}
-        >
-          Text that you did not send is lost. Your sessions keep running.
-        </ConfirmDialog>
-      )}
+      {asked && <StartTourDialog tour={asked} onClose={() => setAsked(null)} />}
     </SettingsGroup>
   );
 }

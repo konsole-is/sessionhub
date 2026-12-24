@@ -14,9 +14,14 @@ sessionhub is not another code editor. It is mission control for your agents.
 - Talk instead of type. Hold a key and speak your next instruction.
 - Nothing gets lost. Close the window or restart your computer, and your agents pick up where they left off.
 
-## Take the tour
+## Take a tour
 
-To see what sessionhub does before you start an agent, take the sessions tour. It shows the app with demo data in seven stops: how you start an agent, answer it, review its changes and follow its pull request. The tour changes no session, repository or setting of yours. To start it, open **Settings** > **General** > **Walkthrough**. If no session is open, you can also click **Take the sessions tour** in the middle of the window. To go back to your own sessions, press Escape.
+To see what sessionhub does before you start an agent, take a tour. A tour shows the app with demo data in seven stops, and changes no session, repository or setting of yours.
+
+- The sessions tour shows how you start an agent, answer it, review its changes and follow its pull request.
+- The reviews tour shows how you review a pull request of someone else: read the briefing, ask about a line, decide on the comments that the agent suggests, and submit.
+
+To start a tour, open **Settings** > **General** > **Walkthrough**. If no session is open, you can also click **Take the sessions tour** in the middle of the window. While you have no review, the Reviews section of the sidebar offers the reviews tour. To go back to your own sessions, press Escape.
 
 ## Projects
 

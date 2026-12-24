@@ -58,7 +58,6 @@ import {
   storeSetup,
 } from './features/setup/first-launch.ts';
 import { SetupPage, type SetupScreen } from './features/setup/SetupPage.tsx';
-import { loadPage } from './load-page.ts';
 import { keyParts } from './keys/shortcuts-map.ts';
 import { useShortcuts } from './keys/useShortcuts.ts';
 import { platform } from './platform.ts';
@@ -68,6 +67,7 @@ import { playAlertSound } from './features/alerts/sounds.ts';
 import type { GitTarget } from './features/git/target.ts';
 import { afterDialogs, dialogOrInboxOpen } from './components/Dialog.tsx';
 import type { TourPlace } from './features/tour/tour.ts';
+import { useStartTour } from './features/tour/useStartTour.ts';
 
 const noSessions: Session[] = [];
 const noProjects: Project[] = [];
@@ -127,6 +127,7 @@ export function App({
   const projectsRead = useProjectsQuery();
   const projects = projectsRead.data ?? noProjects;
   const config = useConfig();
+  const startTour = useStartTour();
   const starts = useStarts();
   // A start leaves when the sessions list holds its session, so the session never shows twice.
   const shownStarts = useMemo(
@@ -911,6 +912,7 @@ export function App({
                   : (currentId ?? selectedStart?.key ?? null)
               }
               settingUp={view === 'setup'}
+              offerReviewsTour={!touring && view !== 'setup' && sessionsRead.isSuccess}
               switchTargetId={switchTarget}
               onSelect={select}
               selectedProjectId={view === 'project' ? projectId : null}
@@ -949,7 +951,7 @@ export function App({
                   setView('session');
                   setLauncher('session');
                 }}
-                onStartTour={(tour) => loadPage({ page: 'tour', tour })}
+                onStartTour={startTour}
               />
             ) : view === 'project' && projectId ? (
               <ProjectView
@@ -1133,6 +1135,7 @@ function EmptyView({
   onContinueSetup: (() => void) | null;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const startTour = useStartTour();
   useFocusZone(pageZone, ref);
   return (
     <div ref={ref} className={styles.empty}>
@@ -1164,11 +1167,7 @@ function EmptyView({
       </p>
       <p>
         New here?{' '}
-        <button
-          type="button"
-          className={styles.link}
-          onClick={() => loadPage({ page: 'tour', tour: 'sessions' })}
-        >
+        <button type="button" className={styles.link} onClick={() => startTour('sessions')}>
           Take the sessions tour
         </button>{' '}
         with demo data.
