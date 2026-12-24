@@ -1074,3 +1074,21 @@ it('keeps the active report when a tool repeats the current prompt after idle', 
   await stop('a');
   expect(a.session().attention).toBe('Current question?');
 });
+
+it.each(['USER_CANCELED', 'NO_TOOL_CALL'])(
+  'ignores a repeated permission sample after %s until the next turn',
+  async (terminationReason) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    const pending = { agent_state: 'tool_use', tool_confirmation_pending: true };
+    await a.status('a', pending);
+    await stop('a', { terminationReason, continuationActive: true });
+    await a.status('a', pending);
+    expect(a.session()).toMatchObject({ state: 'idle', attention: null });
+    await a.status('a');
+    expect(a.session().state).toBe('idle');
+    await a.status('a', pending);
+    expect(a.session().attentionKind).toBe('permission');
+  },
+);

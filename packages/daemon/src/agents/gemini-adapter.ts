@@ -39,7 +39,7 @@ interface Launch {
   marker?: string;
   generation: number;
   status?: GeminiStatus;
-  wasWorking?: boolean;
+  lastActivity?: 'working' | 'permission';
   instructed?: boolean;
   turn?: {
     reminded: boolean;
@@ -169,10 +169,15 @@ export class GeminiAdapter {
       patch.transcriptPath = transcriptPath;
     }
     const working = agentState === 'working' || agentState === 'tool_use';
-    const newWork = !launch.turn && (toolConfirmationPending || (working && !launch.wasWorking));
-    if (working) launch.wasWorking = true;
-    if (agentState === 'idle') {
-      launch.wasWorking = false;
+    const newWork =
+      !launch.turn &&
+      (toolConfirmationPending
+        ? launch.lastActivity !== 'permission'
+        : working && !launch.lastActivity);
+    if (toolConfirmationPending) launch.lastActivity = 'permission';
+    else if (working && (launch.turn || newWork)) launch.lastActivity = 'working';
+    else if (agentState === 'idle') {
+      delete launch.lastActivity;
       if (launch.turn) launch.turn.sawIdle = true;
     }
     if (newWork) {
@@ -180,7 +185,7 @@ export class GeminiAdapter {
       resetTurn(id, Date.now());
       patch.done = null;
     }
-    if (toolConfirmationPending) {
+    if (toolConfirmationPending && launch.turn) {
       if (session.attentionKind !== 'permission') {
         patch.state = 'needs_you';
         patch.attentionKind = 'permission';
@@ -294,7 +299,7 @@ export class GeminiAdapter {
           Number(payload.executionNum ?? 0) === 0;
         if (!launch.turn || newPrompt) {
           if (!launch.turn && event.event === 'PostToolUse') return;
-          launch.wasWorking = true;
+          launch.lastActivity = 'working';
           launch.turn = { reminded: false, hooksSeen: true };
           resetTurn(id, at);
           patch.done = null;
