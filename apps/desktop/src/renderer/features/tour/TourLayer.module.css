@@ -19,9 +19,8 @@
 
 .light {
   position: absolute;
-  border-radius: var(--radius-lg);
   box-shadow:
-    0 0 0 2px var(--accent),
+    0 0 0 1px var(--accent-line),
     0 0 0 200vmax rgba(5, 5, 7, 0.68);
 }
 

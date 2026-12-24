@@ -7,8 +7,6 @@ import styles from './TourLayer.module.css';
 
 /** How long a stop waits for its element before the card shows without a highlight. */
 const SEARCH_MS = 2_000;
-/** The space between an element and the edge of its highlight. */
-const EDGE = 4;
 
 const focusable =
   'a[href], button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex]';
@@ -26,20 +24,22 @@ interface View {
   state: 'searching' | 'shown' | 'missing';
   area: Box;
   target: Box | null;
+  /** The corners of the target, which its highlight follows. */
+  radius: string;
   live: Box | null;
   card: Pick<Box, 'left' | 'top'>;
 }
 
-/** The part of `found` in `area`, with a small edge around it. */
+/** The part of `found` in `area`. */
 function boxOf(found: HTMLElement, area: Box): Box {
   const rect = found.getBoundingClientRect();
-  const left = Math.max(area.left, rect.left - EDGE);
-  const top = Math.max(area.top, rect.top - EDGE);
+  const left = Math.max(area.left, rect.left);
+  const top = Math.max(area.top, rect.top);
   return {
     left,
     top,
-    width: Math.max(0, Math.min(area.left + area.width, rect.right + EDGE) - left),
-    height: Math.max(0, Math.min(area.top + area.height, rect.bottom + EDGE) - top),
+    width: Math.max(0, Math.min(area.left + area.width, rect.right) - left),
+    height: Math.max(0, Math.min(area.top + area.height, rect.bottom) - top),
   };
 }
 
@@ -53,6 +53,7 @@ function measure(stop: TourStop, card: HTMLElement, waited: number): View {
     state: target ? 'shown' : waited < SEARCH_MS ? 'searching' : 'missing',
     area,
     target,
+    radius: found ? getComputedStyle(found).borderRadius : '',
     live: live && boxOf(live, area),
     card: placeCard(
       target,
@@ -197,6 +198,7 @@ export function TourLayer({
               view.target
                 ? {
                     ...view.target,
+                    borderRadius: view.radius,
                     left: view.target.left - view.area.left,
                     top: view.target.top - view.area.top,
                   }
