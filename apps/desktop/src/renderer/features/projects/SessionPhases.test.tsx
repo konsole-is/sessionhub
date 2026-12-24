@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   emptyProjectDesign,
   type Phase,
@@ -67,6 +67,26 @@ const own = async (title: string) =>
 const row = (title: string) => screen.getByText(title).closest('li')!;
 
 describe('SessionPhases', () => {
+  beforeEach(() => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        private readonly resized: () => void;
+        constructor(resized: () => void) {
+          this.resized = resized;
+        }
+        observe() {
+          this.resized();
+        }
+        disconnect() {}
+      },
+    );
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
   it('shows only the phases for a session outside a project, or from an older daemon', () => {
     const { projectId: _, ...older } = session();
     installBridge({});
@@ -133,6 +153,18 @@ describe('SessionPhases', () => {
     expect(within(await track()).getAllByRole('button')).toHaveLength(2);
     expect(row('Moved work')).not.toHaveTextContent('Step');
     expect(row('Freed work')).not.toHaveTextContent('Step');
+  });
+
+  it('starts with the current step in the middle when the track is wider than the panel', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(100);
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(20);
+    vi.spyOn(HTMLElement.prototype, 'offsetLeft', 'get').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.hasAttribute('aria-current') ? 300 : 0;
+    });
+    setup([drawButton]);
+    expect((await track()).scrollLeft).toBe(260);
   });
 
   it('says that a step waits, for the owner only when it is a step of this session', async () => {

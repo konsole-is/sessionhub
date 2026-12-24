@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { DesignPhase, ProjectStep, ProjectView } from '@sessionhub/protocol';
 import { useArrowList } from '../../keys/useArrowList.ts';
 import { StateMark } from '../overview/Phases.tsx';
@@ -84,6 +84,19 @@ export function ProjectTrack({
   const byId = (id: string | null) => stops.find((stop) => stop.step.id === id);
   const at = currentStop(stops);
   const named = byId(hovered) ?? byId(focused) ?? byId(lit) ?? at;
+  const atId = at?.step.id;
+  // A narrow panel can scroll the track. It then starts with the step of the session in view.
+  useEffect(() => {
+    const element = track.current;
+    if (!element || atId === undefined) return;
+    const observer = new ResizeObserver(() => {
+      const stop = element.querySelector<HTMLElement>('[aria-current]');
+      if (!stop) return;
+      element.scrollLeft = stop.offsetLeft - (element.clientWidth - stop.offsetWidth) / 2;
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [atId]);
   const holderOf = ({ step, mine }: TrackStop) => {
     if (mine) return 'This session';
     if (step.sessionId === null) return 'No session';

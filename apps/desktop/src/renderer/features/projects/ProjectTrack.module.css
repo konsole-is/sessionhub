@@ -7,6 +7,7 @@
   padding: 0 var(--space-3) var(--space-3);
   border-bottom: 1px solid var(--border);
   overflow-wrap: anywhere;
+  container-type: inline-size;
 }
 
 .head {
@@ -56,8 +57,11 @@
   color: var(--accent);
 }
 
-/* A session with very many steps of its own scrolls the line: a number does not shrink. */
+/* The dots and the gaps shrink with the panel. A number does not, so the line can scroll. */
 .track {
+  --gap: clamp(4px, 2.2cqi, 9px);
+
+  position: relative;
   display: flex;
   align-items: center;
   height: 28px;
@@ -90,7 +94,7 @@
 
 .dot {
   flex: 1;
-  min-width: 6px;
+  min-width: 3px;
 }
 
 /* A ring for a next step, and a full dot for the other states. */
@@ -99,8 +103,8 @@
 
   flex: none;
   box-sizing: border-box;
-  width: 6px;
-  height: 6px;
+  width: clamp(3px, round(down, 75%, 1px), 6px);
+  aspect-ratio: 1;
   border: 1px solid var(--mark);
   border-radius: 50%;
   background: var(--mark);
@@ -135,14 +139,14 @@
 
 /* The line breaks where the next phase of the project starts. */
 .track [data-starts] {
-  margin-left: 9px;
+  margin-left: var(--gap);
 }
 
 .track [data-starts]::before {
   position: absolute;
   top: 12px;
-  left: -8px;
-  width: 6px;
+  left: calc(1px - var(--gap));
+  width: calc(var(--gap) - 3px);
   height: 4px;
   background: var(--bg);
   content: '';
@@ -225,4 +229,27 @@
 
 .named small[data-waits] {
   color: var(--attention);
+}
+
+/* Too narrow for two texts on one line. */
+@container (max-width: 240px) {
+  .head {
+    flex-direction: column;
+    gap: 0;
+  }
+
+  .head > * {
+    max-width: 100%;
+  }
+
+  .named {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
+  .named small {
+    flex-basis: 100%;
+    max-width: none;
+    padding-left: calc(16px + var(--space-2));
+  }
 }
