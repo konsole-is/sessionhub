@@ -2340,17 +2340,23 @@ export class SessionService {
   }
 
   /**
-   * Types the answer option at index `option` into the agent as its reply, but only while the
-   * session waits on a question of the agent (attentionKind 'question') that has that option.
-   * Returns false when it typed nothing. The session counts as working afterwards, so a
-   * second answer to the same question is refused.
+   * Sends the selected answer only while the session waits on that question.
+   * Returns false if the answer could not be queued. A second answer is refused.
    */
   async chooseOption(sessionId: string, option: number): Promise<boolean> {
     await this.refreshAgents();
     const session = this.get(sessionId);
     if (session.state !== 'needs_you' || session.attentionKind !== 'question') return false;
     const text = session.attentionOptions?.[option];
-    if (text === undefined || !this.queueTyping(sessionId, text, true)) return false;
+    if (text === undefined) return false;
+    if (this.gemini.ownsSession(sessionId)) {
+      const ready = () => this.geminiStatus(sessionId)?.conversationId === session.agentSessionId;
+      if (
+        !ready() ||
+        !this.sendToAgent(sessionId, text, { label: { from: 'owner', purpose: 'answer' }, ready })
+      )
+        return false;
+    } else if (!this.queueTyping(sessionId, text, true)) return false;
     this.store.updateSession(sessionId, { state: 'working', attention: null });
     this.notifier.changed('sessions');
     return true;
@@ -3074,11 +3080,6 @@ export class SessionService {
       title: session.agent,
       cwd: session.cwd,
     };
-    if (launch.gemini) {
-      this.gemini.start(record.id, session.id);
-      launch.command +=
-        ' --settings ' + shellQuote(geminiSettings(this.cliCommand, record.id, this.env.HOME));
-    }
     let launched: boolean;
     try {
       launched = await this.launchInShell(record, launch, extraEnv, mayStart, trust);
@@ -3125,7 +3126,11 @@ export class SessionService {
 
   private async launchInShell(
     record: TerminalRecord,
-    { command, hosted }: { command: string; hosted: HostedLaunch | undefined },
+    {
+      command,
+      hosted,
+      gemini,
+    }: { command: string; hosted: HostedLaunch | undefined; gemini: boolean },
     extraEnv: Record<string, string>,
     mayStart: () => boolean,
     trust?: SessionWorktree['trust'],
@@ -3137,6 +3142,9 @@ export class SessionService {
     const enterAfterCheck = process.platform === 'win32' && !!sibling?.worktrees.length;
     if (enterAfterCheck && sibling.worktrees.some(({ path }) => isHeldOpen(path))) return false;
     const shell = this.shellCommand(record.id, enterAfterCheck ? record.cwd : undefined);
+    if (gemini)
+      command +=
+        ' --settings ' + shellQuote(geminiSettings(this.cliCommand, record.id, this.env.HOME));
     this.store.insertTerminal(record);
     this.launches.set(record.id, {
       command,
@@ -3145,6 +3153,15 @@ export class SessionService {
     });
     const history = terminalHistoryOf(command);
     if (history) this.histories.set(record.id, history);
+    if (gemini)
+      command = this.gemini.start(
+        record.id,
+        record.sessionId,
+        command,
+        this.shellStateDir,
+        shell.stateFile,
+        () => this.host.foregroundGroup(record.id),
+      );
     this.host.spawn({
       family: this.family(record.sessionId),
       id: record.id,

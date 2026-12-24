@@ -691,7 +691,7 @@ export class Daemon {
       // An interrupt, another turn or a replacement terminal makes this answer stale.
       if (
         this.pendingStops.get(session.id) !== event ||
-        (gemini && this.sessions.gemini.current(session.id)?.turn !== gemini.turn) ||
+        (gemini && this.sessions.gemini.activeTurn(session.id) !== gemini.turn) ||
         agentRun() !== run ||
         this.sessions.isStopping(session.id)
       )
@@ -699,7 +699,10 @@ export class Daemon {
       // Taking a result marks it sent, so a stale Stop must leave it for the next turn.
       const ci = gemini ? null : this.ciSender.take(session.id);
       if (ci || warning) this.mcp.interruptArtifactFollowUp(session.id);
-      if ((!reminder && !warning && !ci) || (gemini && again)) {
+      if (
+        (!reminder && !warning && !ci) ||
+        (gemini && (again || !this.sessions.geminiStatus(session.id)))
+      ) {
         if (gemini) {
           this.sessions.gemini.finish(session.id, this.turns, event.at);
           if (collectTranscriptReplies(this.store, session, null, 'gemini') > 0) {

@@ -1,4 +1,5 @@
-import { isAbsolute } from 'node:path';
+import { rmSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { z } from 'zod';
 import {
@@ -7,6 +8,9 @@ import {
   type GeminiStatus,
   type HookEventParams,
 } from '@sessionhub/protocol';
+import { shellQuote } from '@sessionhub/protocol/node';
+import { readRegularFile } from '../fs/regular-file.ts';
+import { makePrivateDir } from '../private-dir.ts';
 import { overviewChanged, type Notifier } from '../notifier.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import type { SessionService } from '../sessions/session-service.ts';
@@ -27,6 +31,8 @@ const statusSchema = launchSchema.extend({
 
 interface Launch {
   sessionId: string;
+  matches: () => boolean;
+  marker?: string;
   status?: GeminiStatus;
   instructed?: boolean;
   turn?: { reminded: boolean; done?: DoneReport };
@@ -50,12 +56,46 @@ export class GeminiAdapter {
     this.notifier = notifier;
   }
 
-  start(terminalId: string, sessionId: string) {
-    this.launches.set(terminalId, { sessionId });
+  start(
+    terminalId: string,
+    sessionId: string,
+    command: string,
+    dir: string,
+    state: string | undefined,
+    foreground: () => number | null,
+  ) {
+    if (state) {
+      const matches = () => readRegularFile(state, 16)?.bytes.toString() === 'gemini';
+      this.launches.set(terminalId, { sessionId, matches });
+      return 'printf gemini >| ' + shellQuote(state.replaceAll('\\', '/')) + ' && ' + command;
+    }
+    makePrivateDir(dir);
+    const marker = join(dir, terminalId + '.gemini.pid');
+    const matches = () => Number(readRegularFile(marker, 16)?.bytes.toString()) === foreground();
+    this.launches.set(terminalId, { sessionId, matches, marker });
+    // exec keeps the process group leader's PID. The next job in this shell gets a different one.
+    const wrapper = 'set -C; printf %s "$$" > "$0" && exec "$@"';
+    return '/bin/sh -c ' + shellQuote(wrapper) + ' ' + shellQuote(marker) + ' ' + command;
+  }
+
+  detach(terminalId: string) {
+    const launch = this.launches.get(terminalId);
+    if (!launch) return;
+    launch.matches = () => false;
+    delete launch.status;
+    delete launch.turn;
   }
 
   forget(terminalId: string) {
+    const marker = this.launches.get(terminalId)?.marker;
     this.launches.delete(terminalId);
+    if (marker) {
+      try {
+        rmSync(marker, { force: true });
+      } catch {
+        return;
+      }
+    }
   }
 
   has(terminalId: string) {
@@ -67,7 +107,11 @@ export class GeminiAdapter {
   }
 
   private live(terminalId: string, id: string) {
-    return this.sessions.agentTerminal(id)?.id === terminalId && this.sessions.agentRunning(id);
+    return (
+      this.sessions.agentTerminal(id)?.id === terminalId &&
+      this.sessions.agentRunning(id) &&
+      this.launches.get(terminalId)?.matches()
+    );
   }
 
   /** A conversation switch suspends the original binding until the owner returns to it. */
@@ -151,6 +195,15 @@ export class GeminiAdapter {
     return this.find(root);
   }
 
+  private running(id: string) {
+    const terminal = this.sessions.agentTerminal(id);
+    return terminal && this.live(terminal.id, id) ? this.launches.get(terminal.id) : undefined;
+  }
+
+  activeTurn(id: string) {
+    return this.running(id)?.turn;
+  }
+
   private update(id: string, patch: Partial<SessionRecord>) {
     this.store.updateSession(id, patch);
     this.notifier.changed('sessions');
@@ -160,7 +213,19 @@ export class GeminiAdapter {
   async handle(event: HookEventParams, turns: TurnReports, newTurn: (id: string) => void) {
     const { payload, at } = event;
     if (payload.hookEventName !== event.event) return;
-    const launch = await this.waitFor(payload.rootConversationId, payload.conversationId);
+    const { rootConversationId, conversationId } = payload;
+    if (
+      typeof rootConversationId !== 'string' ||
+      !rootConversationId ||
+      rootConversationId !== conversationId
+    )
+      return;
+    let launch = await this.waitFor(rootConversationId, conversationId);
+    if (!launch && event.event === 'Stop') {
+      const original = this.store.findSessionByAgentId('gemini', rootConversationId);
+      if (original) launch = this.running(original.id);
+      if (!launch?.turn || launch.status?.conversationId === rootConversationId) return;
+    }
     if (!launch) return;
     const id = launch.sessionId;
     const patch: Partial<SessionRecord> = { hooksSeen: true };
@@ -229,7 +294,7 @@ export class GeminiAdapter {
   }
 
   finish(id: string, turns: TurnReports, at: number) {
-    const launch = this.current(id);
+    const launch = this.running(id);
     if (!launch?.turn) return;
     const said = turns.turnEnd(id);
     const patch: Partial<SessionRecord> = {

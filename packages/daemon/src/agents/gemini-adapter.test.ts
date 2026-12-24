@@ -11,7 +11,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { slashed } from '../../../../test/platform.ts';
 import { writeProgram } from '../../test/fake-program.ts';
 import { fakeAgentCommand, testDaemonPaths } from '../../test/helpers.ts';
-import { waitForAgentArgs } from '../../test/review-daemon.ts';
+import { waitFor, waitForAgentArgs } from '../../test/review-daemon.ts';
 import { transcriptEntries } from './transcript.ts';
 import { Daemon } from '../daemon.ts';
 
@@ -80,7 +80,7 @@ async function start() {
   const args = await waitForAgentArgs(() => daemon.host.buffer(terminal.id));
   expect(args).toContain('--settings');
   const { statusLine } = JSON.parse(args[args.indexOf('--settings') + 1]!);
-  const status = (conversation_id: string, patch = {}) =>
+  const rawStatus = (input: string) =>
     new Promise<string>((done, fail) => {
       const child = spawn('sh', ['-c', statusLine.command], {
         cwd: cwd(),
@@ -94,16 +94,25 @@ async function start() {
       child.once('close', (code) =>
         code === 0 ? done(output) : fail(new Error('status exited ' + code)),
       );
-      child.stdin.end(
-        JSON.stringify({
-          conversation_id,
-          agent_state: 'idle',
-          transcript_path: resolve(home, conversation_id + '.jsonl'),
-          ...patch,
-        }),
-      );
+      child.stdin.end(input);
     });
-  return { id, status, statusLine, session: () => daemon.store.getSession(id)! };
+  const status = (conversation_id: string, patch = {}) =>
+    rawStatus(
+      JSON.stringify({
+        conversation_id,
+        agent_state: 'idle',
+        transcript_path: resolve(home, conversation_id + '.jsonl'),
+        ...patch,
+      }),
+    );
+  return {
+    id,
+    status,
+    rawStatus,
+    terminal,
+    statusLine,
+    session: () => daemon.store.getSession(id)!,
+  };
 }
 
 const hook = (conversationId: string, event: string, patch = {}) =>
@@ -397,3 +406,68 @@ it('treats a blank or malformed visible status as unavailable', async () => {
   await a.status('a', { task_count: 'invalid' });
   expect(daemon.sessions.geminiStatus(a.id)).toBeUndefined();
 });
+
+it.each([true, false])(
+  'rejects late status after the client exits and the shell runs a new job (bound %s)',
+  async (bound) => {
+    const a = await start();
+    if (bound) await a.status('a');
+    daemon.host.write(a.terminal.id, 'quit\r');
+    await waitFor(() => !daemon.sessions.agentRunning(a.id));
+    daemon.host.write(a.terminal.id, 'cat\r');
+    await waitFor(() => daemon.sessions.agentRunning(a.id));
+    await a.status('a');
+    expect(daemon.sessions.geminiStatus(a.id)).toBeUndefined();
+    await expect(call('a', 'read_status', {})).rejects.toMatchObject({ code: 'unknown_session' });
+  },
+);
+
+it('refuses to type the selected answer in a fork', async () => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  await call('a', 'end_turn', {
+    waiting_for: 'answer',
+    question: 'Which branch?',
+    options: ['original-only', 'other'],
+  });
+  await stop('a');
+  await a.status('fork');
+  expect(await daemon.sessions.chooseOption(a.id, 0)).toBe(false);
+  expect(a.session().attention).toBe('Which branch?');
+  expect(daemon.host.buffer(a.terminal.id)).not.toContain('original-only');
+});
+
+it.each(['NO_TOOL_CALL', 'USER_CANCELED'])(
+  'finishes the original turn on %s while a fork is visible',
+  async (terminationReason) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await call('a', 'end_turn', { waiting_for: 'answer', question: 'Which branch?' });
+    await a.status('fork');
+    await stop('fork');
+    expect(a.session().state).toBe('working');
+    expect(await stop('a', { terminationReason })).toBeNull();
+    expect(a.session().state).toBe(terminationReason === 'USER_CANCELED' ? 'idle' : 'needs_you');
+    expect(daemon.sessions.geminiStatus(a.id)).toBeUndefined();
+    await a.status('a');
+    await invoke('a');
+    expect((await stop('a'))?.stdout).toContain('end_turn');
+  },
+);
+
+it.each(['', '{', 'null'])(
+  'withdraws a binding after invalid status stdin %j and preserves owner output',
+  async (input) => {
+    mkdirSync(join(home, '.gemini', 'antigravity-cli'), { recursive: true });
+    writeFileSync(
+      settings(),
+      JSON.stringify({ statusLine: { type: 'command', command: 'printf "owner "; cat' } }),
+    );
+    const a = await start();
+    await a.status('a');
+    expect(await a.rawStatus(input)).toBe('owner ' + input);
+    expect(daemon.sessions.geminiStatus(a.id)).toBeUndefined();
+  },
+);
