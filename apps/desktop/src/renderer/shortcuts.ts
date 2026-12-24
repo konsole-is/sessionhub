@@ -118,6 +118,14 @@ export function isTextField(target: EventTarget | null): boolean {
   return target instanceof HTMLTextAreaElement || target.isContentEditable === true;
 }
 
+/** Whether `target` is in an open menu, or is the button that opened it. */
+export function isInOpenMenu(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    !!target.closest('[role="menu"], [aria-haspopup="menu"][aria-expanded="true"]')
+  );
+}
+
 /** The next session in the list, wrapping at the ends. */
 export function stepSession(order: string[], current: string | null, step: 1 | -1): string | null {
   if (order.length === 0) return null;

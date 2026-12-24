@@ -22,6 +22,7 @@ import { installBridge } from '../../test/bridge.ts';
 import { session } from '../../test/fixtures.ts';
 import { artifact } from '../../stories/fixtures.ts';
 import { renderWithQueries } from '../../test/render.tsx';
+import { MoreMenu } from '../session/MoreMenu.tsx';
 import type { Placement } from './placement.ts';
 import type { SideChoice } from './side.ts';
 import { SpeechContext } from '../speech/useSpeech.tsx';
@@ -160,6 +161,17 @@ function Harness({
         visible={visible}
       />
     </FocusZonesProvider>
+  );
+}
+
+function MenuHarness() {
+  const [open, setOpen] = useState(false);
+  return (
+    <MoreMenu
+      items={[{ id: 'rename', label: 'Rename', keys: '', onSelect: () => {} }]}
+      open={open}
+      onOpenChange={setOpen}
+    />
   );
 }
 
@@ -629,6 +641,71 @@ describe('TerminalView side column', () => {
     expect(await sideTab(/^Shells 2$/)).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByRole('region', { name: 'Phases' })).toBeNull();
     expect(visibleTextarea((await rows())[1]!)).toHaveFocus();
+  });
+
+  describe('a terminal that starts while the focus is elsewhere', () => {
+    /** Renders the view beside a More menu. `list` sets the terminals that the daemon reports. */
+    const setupBesideMenu = async () => {
+      let open: Terminal[] = [];
+      installBridge({
+        ...withPhases(twoPhases),
+        'config.get': () => defaultConfig(),
+        'terminals.list': () => open,
+        'terminals.attach': () => ({ buffer: '', end: 0 }),
+        'terminals.detach': () => null,
+        'terminals.resize': () => null,
+      });
+      const { client } = renderWithQueries(
+        <>
+          <MenuHarness />
+          <Harness />
+        </>,
+      );
+      // With a side tab chosen, a new shell also changes the side column and then takes the focus.
+      await userEvent.click(await sideTab(/^Phases$/));
+      return {
+        more: screen.getByRole('button', { name: 'More' }),
+        list: async (terminals: Terminal[]) => {
+          open = terminals;
+          await act(() => client.invalidateQueries({ queryKey: ['terminals'] }));
+          await waitFor(() =>
+            expect(document.querySelectorAll('.xterm-helper-textarea')).toHaveLength(
+              terminals.length,
+            ),
+          );
+        },
+      };
+    };
+
+    it('takes the focus from a button', async () => {
+      const { more, list } = await setupBesideMenu();
+      act(() => more.focus());
+      await list([terminal({})]);
+      expect(visibleTextarea(agentRegion())).toHaveFocus();
+    });
+
+    it.each([
+      ['the agent terminal', [terminal({})]],
+      ['a new shell', [terminal({}), shell(1)]],
+    ])('leaves a menu open and in use when %s starts', async (_, started) => {
+      const { more, list } = await setupBesideMenu();
+      await list(started.slice(0, -1));
+      await userEvent.click(more);
+      await list(started);
+      expect(screen.getByRole('menuitem', { name: 'Rename' })).toHaveFocus();
+      await userEvent.keyboard('{Escape}');
+      expect(screen.queryByRole('menu')).toBeNull();
+      expect(more).toHaveFocus();
+    });
+
+    it('leaves a menu open when the focus is on its button', async () => {
+      const { more, list } = await setupBesideMenu();
+      await userEvent.click(more);
+      act(() => more.focus());
+      await list([terminal({})]);
+      expect(screen.getByRole('menu')).toBeInTheDocument();
+      expect(more).toHaveFocus();
+    });
   });
 
   it('shows the phases again when the last shell closes', async () => {
