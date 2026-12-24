@@ -426,7 +426,7 @@ section > .navBranch {
   height: 15px;
   margin: 0;
   border: var(--border-width) var(--border-style) var(--border-strong);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: transparent;
   appearance: none;
   cursor: pointer;

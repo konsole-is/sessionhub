@@ -11,14 +11,8 @@ import {
   worstContrast,
   type Rgb,
 } from './color.ts';
-import {
-  sectionIds,
-  type Fill,
-  type Look,
-  type Scene,
-  type SectionId,
-  type Theme,
-} from './theme.ts';
+import { midnight } from './built-in.ts';
+import { sectionIds, type Fill, type Look, type SectionId, type Theme } from './theme.ts';
 
 /** The place that a color or a fault belongs to: a section, or the whole app. */
 export type Place = SectionId | 'base';
@@ -65,6 +59,13 @@ const midnightShades = {
   'text-faint': '#6b6b73',
 };
 
+const sameFill = (one: Fill, other: Fill) => fillCss(one) === fillCss(other);
+
+function hasMidnightGround(look: Look, place: Place): boolean {
+  const own = lookOf(midnight, place);
+  return sameFill(look.background, own.background) && sameFill(look.panel, own.panel);
+}
+
 /** The colors along a fill. Two colors can pass through a darker one, so the ends are not enough. */
 function samples(fill: Fill): Rgb[] {
   if (typeof fill === 'string') return [rgb(fill)];
@@ -93,7 +94,7 @@ const tints = {
 } as const;
 
 function resolveLook(theme: Theme, look: Look, place: Place) {
-  const shades = theme.id === 'midnight' ? midnightShades : null;
+  const shades = hasMidnightGround(look, place) ? midnightShades : null;
   const grounds = samples(look.background);
   const panels = samples(look.panel);
   const solid = [...grounds, ...panels];
@@ -184,6 +185,7 @@ function resolveLook(theme: Theme, look: Look, place: Place) {
     radius: radius(6),
     'radius-lg': radius(10),
     shadow: shadow.color,
+    backdrop: 'rgba(0, 0, 0, 0.55)',
     glow: glow.strength
       ? `0 0 ${Math.round(8 + 18 * glow.strength)}px ${rgba(rgb(glow.color), glow.strength * 0.6)}`
       : '0 0 transparent',
@@ -195,7 +197,7 @@ function resolveLook(theme: Theme, look: Look, place: Place) {
     accent: look.accent,
     'accent-hover': hex(
       readable(
-        shades ? rgb('#b8cfff') : blend(extreme, accent, 0.3),
+        look.accent === midnight.base.accent ? rgb('#b8cfff') : blend(extreme, accent, 0.3),
         [...backgrounds, ...pressed],
         extreme,
       ),
@@ -241,15 +243,17 @@ function resolveLook(theme: Theme, look: Look, place: Place) {
   for (const [name, color] of Object.entries(theme.states)) values[`state-${name}`] = color;
   for (const [name, color] of Object.entries(theme.code))
     values[`code-${name}`] = asText(`Code, ${name}`, color, [...solid, sunken, ...lines]);
-  // Midnight keeps the finer kinds that its code always had.
-  const finer = { storage: 'keyword', property: 'variable', plain: 'text' } as const;
-  for (const [name, like] of Object.entries(finer)) {
-    const own = shades
-      ? { storage: '#cb7676', property: '#b8a965', plain: '#dbd7ca' }[name]!
-      : null;
-    const color = own ?? (like === 'text' ? values.text! : theme.code[like]);
-    values[`code-${name}`] = hex(readable(rgb(color), [...solid, sunken, ...lines], extreme));
+  // Midnight has two code colors that a theme does not set.
+  const finer = {
+    storage: ['keyword', '#cb7676'],
+    property: ['variable', '#b8a965'],
+  } as const;
+  const onCode = [...solid, sunken, ...lines];
+  for (const [name, [like, own]] of Object.entries(finer)) {
+    const color = theme.code[like] === midnight.code[like] ? own : theme.code[like];
+    values[`code-${name}`] = hex(readable(rgb(color), onCode, extreme));
   }
+  values['code-plain'] = hex(readable(rgb(shades ? '#dbd7ca' : values.text!), onCode, extreme));
   if (theme.terminal.palette) {
     values['terminal-contrast'] = String(TEXT_CONTRAST);
     theme.terminal.palette.forEach((color, index) => (values[`terminal-${index}`] = color));
@@ -258,8 +262,11 @@ function resolveLook(theme: Theme, look: Look, place: Place) {
   return { values, shifts, clashes };
 }
 
+/** The look of one place. A terminal paints one color, so there a gradient becomes its middle. */
 export function lookOf(theme: Theme, place: Place): Look {
-  return place === 'base' ? theme.base : { ...theme.base, ...theme.sections[place] };
+  if (place === 'base') return theme.base;
+  const look = { ...theme.base, ...theme.sections[place] };
+  return place === 'terminals' ? { ...look, background: hex(middle(look.background)) } : look;
 }
 
 export function resolveTheme(theme: Theme): ResolvedTheme {
@@ -271,43 +278,4 @@ export function resolveTheme(theme: Theme): ResolvedTheme {
     result.clashes.push(...clashes);
   }
   return result;
-}
-
-const image = ({ svg, opacity }: Scene) =>
-  `url("data:image/svg+xml,${encodeURIComponent(svg.replace('<svg ', `<svg opacity="${opacity}" `))}")`;
-
-/** The drawings of a theme. Nothing shows for a person who asks the system for less motion. */
-function sceneCss(theme: Theme, scope: string): string[] {
-  const order = ['top', 'bottom', 'fill'];
-  return sectionIds.flatMap((id) => {
-    const layers = (theme.scenes ?? [])
-      .filter((scene) => scene.section === id)
-      .sort((a, b) => order.indexOf(a.place) - order.indexOf(b.place))
-      .map((scene) => {
-        if (scene.place === 'fill') return `${image(scene)} 0 0 repeat`;
-        if (scene.place === 'top') return `${image(scene)} 0 0 repeat-x`;
-        return `${image(scene)} 0 calc(100% - ${scene.offset ?? 0}px)/100% ${scene.height ?? 100}px no-repeat`;
-      });
-    if (!layers.length) return [];
-    return [
-      `@media (prefers-reduced-motion: no-preference){${scope} [data-section='${id}']{background:${[...layers, 'var(--ground)'].join(',')}}}`,
-    ];
-  });
-}
-
-/**
- * The style sheet of a theme. `scope` is the selector of the element that shows the theme, and
- * each `data-section` element in it takes the values of its section.
- */
-export function themeCss(theme: Theme, scope = ':root'): string {
-  const { values } = resolveTheme(theme);
-  const block = (selector: string, place: Place) =>
-    `${selector}{${Object.entries(values[place])
-      .map(([name, value]) => `--${name}:${value}`)
-      .join(';')}}`;
-  return [
-    block(scope, 'base'),
-    ...sectionIds.map((id) => block(`${scope} [data-section='${id}']`, id)),
-    ...sceneCss(theme, scope),
-  ].join('\n');
 }

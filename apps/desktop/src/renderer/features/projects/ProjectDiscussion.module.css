@@ -105,7 +105,7 @@
   padding: 1px 7px;
   background: var(--attention);
   color: var(--on-attention);
-  border-radius: 20px;
+  border-radius: calc(var(--radius-lg) * 2);
   margin-left: 8px;
 }
 .page button:hover:not(:disabled) {
@@ -177,7 +177,7 @@
   font-size: 12px;
   border: var(--border-width) var(--border-style) var(--border);
   padding: 2px 7px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 }
 .filters button[aria-pressed='true'],
 .row[aria-current='true'],
@@ -193,7 +193,7 @@
   width: 100%;
   display: block;
   padding: 8px 10px;
-  border-radius: 6px;
+  border-radius: var(--radius);
   color: var(--text);
   font-size: 13px;
 }
@@ -222,7 +222,7 @@
 }
 .diff {
   overflow: hidden;
-  border-radius: 6px;
+  border-radius: var(--radius);
 }
 .diff div {
   padding: 6px 12px;

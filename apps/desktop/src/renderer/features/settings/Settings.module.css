@@ -959,7 +959,7 @@
   max-height: 18lh;
   padding: 12px 14px;
   border: var(--border-width) var(--border-style) var(--border-strong);
-  border-radius: 8px;
+  border-radius: calc(var(--radius-lg) * 0.8);
   background: var(--bg);
   color: var(--text);
   caret-color: var(--accent);
@@ -1052,7 +1052,7 @@
   gap: 2px;
   padding: 2px;
   border: var(--border-width) var(--border-style) var(--border);
-  border-radius: 8px;
+  border-radius: calc(var(--radius-lg) * 0.8);
   background: var(--bg);
 }
 

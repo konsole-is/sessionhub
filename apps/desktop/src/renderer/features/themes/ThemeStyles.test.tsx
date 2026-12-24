@@ -1,0 +1,55 @@
+import { act, render } from '@testing-library/react';
+import { builtInThemes, midnight, type Theme } from '@sessionhub/protocol/themes';
+import { describe, expect, it } from 'vitest';
+import { token } from '../../styles/tokens.ts';
+import { themeCss } from './css.ts';
+import { onThemeChange, ThemeStyles } from './ThemeStyles.tsx';
+
+const neon = builtInThemes.find(({ id }) => id === 'neon')!;
+const christmas = builtInThemes.find(({ id }) => id === 'christmas')!;
+
+describe('ThemeStyles', () => {
+  it('gives the page and each section the values of the theme', () => {
+    const page = (theme: Theme) => (
+      <>
+        <ThemeStyles theme={theme} />
+        <div data-section="sidebar" data-testid="sidebar" />
+      </>
+    );
+    const { getByTestId } = render(page(midnight));
+    expect(token('--accent')).toBe('#8fb4ff');
+    expect(token('--surface', getByTestId('sidebar'))).toBe('#151518');
+    expect(token('--bg', getByTestId('sidebar'))).toBe('#0e0e10');
+  });
+
+  it('tells a part that draws outside CSS once the page has the new values', () => {
+    const seen: string[] = [];
+    const stop = onThemeChange(() => seen.push(token('--accent')));
+    const { rerender } = render(<ThemeStyles theme={midnight} />);
+    seen.length = 0;
+    rerender(<ThemeStyles theme={neon} />);
+    expect(seen).toEqual([neon.base.accent]);
+    stop();
+    act(() => rerender(<ThemeStyles theme={midnight} />));
+    expect(seen).toHaveLength(1);
+  });
+});
+
+describe('themeCss', () => {
+  it('shows drawings only to a person who did not ask for less motion', () => {
+    const drawings = themeCss(christmas)
+      .split('\n')
+      .filter((line) => line.includes('data:image/svg+xml'));
+    expect(drawings.length).toBeGreaterThan(0);
+    for (const line of drawings)
+      expect(line).toMatch(/^@media \(prefers-reduced-motion: no-preference\)/);
+  });
+
+  it('leaves out a drawing that it does not have', () => {
+    const theme: Theme = {
+      ...midnight,
+      scenes: [{ sections: ['git'], place: 'fill', drawing: 'gone', opacity: 1 }],
+    };
+    expect(themeCss(theme)).toBe(themeCss(midnight));
+  });
+});

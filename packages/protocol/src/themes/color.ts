@@ -7,6 +7,9 @@ export const BLACK: Rgb = [0, 0, 0];
 /** The lowest contrast that text has on every theme, from WCAG 2 level AA. */
 export const TEXT_CONTRAST = 4.5;
 
+/** A browser rounds each see-through layer by itself, which can cost this much contrast. */
+const LAYER_ROUNDING = 0.03;
+
 /** Reads `#rrggbb`. Any other text throws. */
 export function rgb(hex: string): Rgb {
   if (!/^#[0-9a-f]{6}$/i.test(hex)) throw new Error(`${hex} is not a color`);
@@ -20,9 +23,12 @@ export function hex(color: Rgb): string {
 export const rgba = (color: Rgb, alpha: number) =>
   `rgba(${color.map((part) => Math.round(part)).join(', ')}, ${alpha})`;
 
-/** `amount` of the color over, and the rest of the color under, as a browser blends them. */
+/**
+ * `amount` of the color over, and the rest of the color under. It is rounded to a color that the
+ * screen can show, so that a contrast measured on it is the one that people see.
+ */
 export const blend = (over: Rgb, under: Rgb, amount: number): Rgb =>
-  over.map((part, index) => part * amount + under[index]! * (1 - amount)) as Rgb;
+  over.map((part, index) => Math.round(part * amount + under[index]! * (1 - amount))) as Rgb;
 
 function luminance(color: Rgb): number {
   const [r, g, b] = color.map((part) => {
@@ -55,14 +61,14 @@ export function readable(
   toward: Rgb,
   minimum = TEXT_CONTRAST,
 ): Rgb {
-  // Rounded as the browser gets it, so the color that shows also passes.
-  const at = (amount: number) => blend(toward, color, amount).map(Math.round) as Rgb;
-  if (worstContrast(at(0), backgrounds) >= minimum) return color;
+  const wanted = minimum + LAYER_ROUNDING;
+  const at = (amount: number) => blend(toward, color, amount);
+  if (worstContrast(at(0), backgrounds) >= wanted) return color;
   let low = 0;
   let high = 1;
   for (let step = 0; step < 16; step++) {
     const middle = (low + high) / 2;
-    if (worstContrast(at(middle), backgrounds) >= minimum) high = middle;
+    if (worstContrast(at(middle), backgrounds) >= wanted) high = middle;
     else low = middle;
   }
   return at(high);

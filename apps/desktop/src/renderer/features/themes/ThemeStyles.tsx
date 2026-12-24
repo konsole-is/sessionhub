@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo } from 'react';
-import { themeCss } from './resolve.ts';
-import type { Theme } from './theme.ts';
+import type { Theme } from '@sessionhub/protocol/themes';
+import { themeCss } from './css.ts';
 
 const CHANGED = 'sessionhub:theme-changed';
 

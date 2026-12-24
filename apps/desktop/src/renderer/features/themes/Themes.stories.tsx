@@ -1,39 +1,26 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { App } from '../../App.tsx';
 import { appHandlers } from '../../stories/appData.ts';
-import { builtInThemes } from './builtInThemes.ts';
-import { ThemesProvider } from './store.tsx';
 
-/**
- * The whole app with sample data, in each built-in theme. The tabs, the sidebar and the Settings
- * page work, and Settings, Themes changes the theme.
- */
+/** The whole app with sample data, in each built-in theme. The tabs and the sidebar work. */
 const meta = {
   title: 'Themes/Whole app',
   component: App,
   parameters: { bridge: { handlers: appHandlers } },
+  decorators: [
+    (Story) => {
+      localStorage.setItem('sessionhub.lastSession', 's1');
+      return <Story />;
+    },
+  ],
 } satisfies Meta<typeof App>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-const inTheme = (activeId: string): Story => ({
-  decorators: [
-    (Story) => {
-      localStorage.setItem('sessionhub.lastSession', 's1');
-      return (
-        <ThemesProvider initial={{ activeId }}>
-          <Story />
-        </ThemesProvider>
-      );
-    },
-  ],
-});
-
-const [midnight, daylight, neon, phosphor, ember] = builtInThemes.map((theme) => theme.id);
-
-export const Midnight = inTheme(midnight!);
-export const Daylight = inTheme(daylight!);
-export const Neon = inTheme(neon!);
-export const Phosphor = inTheme(phosphor!);
-export const Ember = inTheme(ember!);
+export const Midnight: Story = { parameters: { theme: 'midnight' } };
+export const Daylight: Story = { parameters: { theme: 'daylight' } };
+export const Neon: Story = { parameters: { theme: 'neon' } };
+export const Phosphor: Story = { parameters: { theme: 'phosphor' } };
+export const Ember: Story = { parameters: { theme: 'ember' } };
+export const Christmas: Story = { parameters: { theme: 'christmas' } };

@@ -129,6 +129,7 @@ export function ProjectNotifications({
         ref={panel}
         id={id}
         popover="auto"
+        data-section="dialogs"
         role="dialog"
         aria-label="Notifications"
         className={styles.panel}

@@ -1,6 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Decorator, Preview } from '@storybook/react-vite';
+import { builtInThemes, midnight } from '@sessionhub/protocol/themes';
 import { useState, type ReactNode } from 'react';
+import { ThemeStyles } from '../src/renderer/features/themes/ThemeStyles.tsx';
 import {
   installStoryBridge,
   type StoryBridgeOptions,
@@ -24,6 +26,9 @@ function StoryData({ options, children }: { options: StoryBridgeOptions; childre
 const withStoryData: Decorator = (Story, context) => (
   // A new key for each story starts a new bridge and a new query client.
   <StoryData key={context.id} options={(context.parameters.bridge ?? {}) as StoryBridgeOptions}>
+    <ThemeStyles
+      theme={builtInThemes.find(({ id }) => id === context.parameters.theme) ?? midnight}
+    />
     {/* The global styles stop the page from scrolling, so a tall story scrolls in here. */}
     <div style={{ height: '100vh', overflow: 'auto' }}>
       <Story />

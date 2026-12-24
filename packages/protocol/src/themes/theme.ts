@@ -69,15 +69,15 @@ export const codeIds = [
 export type CodeId = (typeof codeIds)[number];
 
 /**
- * An animated drawing behind the content of one section. It is an SVG image, so it cannot run
- * code or load files. The contrast rule does not count it: text stays in front, and how well it
- * reads over the drawing is up to the author.
+ * An animated drawing behind the content of some sections. The contrast rule does not count it: text
+ * stays in front, and how well it reads over the drawing is up to the author.
  */
 export interface Scene {
-  section: SectionId;
-  /** `fill` repeats the drawing over the section, and `top` and `bottom` put it along that edge. */
+  sections: SectionId[];
+  /** `fill` repeats the drawing over a section, and `top` and `bottom` put it along that edge. */
   place: 'fill' | 'top' | 'bottom';
-  svg: string;
+  /** The name of an SVG image. The app holds the images of the built-in themes. */
+  drawing: string;
   /** From 0 to 1. */
   opacity: number;
   /** For `bottom`: the height, and the distance from the edge, in pixels. */

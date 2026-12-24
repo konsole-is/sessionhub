@@ -1,7 +1,6 @@
 /** The tabs of Settings, in the order of the sidebar. */
 export type SectionId =
   | 'general'
-  | 'themes'
   | 'agents'
   | 'terminal'
   | 'speech'
@@ -17,8 +16,6 @@ export type SectionId =
 export type GroupId =
   | 'launcher'
   | 'apps'
-  | 'built-in-themes'
-  | 'your-themes'
   | 'claude'
   | 'codex'
   | 'providers'
@@ -77,23 +74,6 @@ export const settingsTabs: readonly SettingsTab[] = [
         id: 'apps',
         title: 'Apps',
         description: 'The commands that open a session outside sessionhub.',
-      },
-    ],
-  },
-  {
-    id: 'themes',
-    label: 'Themes',
-    description: 'How sessionhub looks. A theme changes colors and styles, and never the layout.',
-    groups: [
-      {
-        id: 'built-in-themes',
-        title: 'Built in',
-        words: ['theme', 'color', 'dark', 'light', 'look', 'style'],
-      },
-      {
-        id: 'your-themes',
-        title: 'Your themes',
-        words: ['theme', 'color', 'saved', 'custom', 'font', 'border'],
       },
     ],
   },

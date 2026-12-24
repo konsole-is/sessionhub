@@ -1,0 +1,72 @@
+import { describe, expect, it } from 'vitest';
+import { midnight, resolveTheme, type Theme } from './index.ts';
+
+const withBase = (base: Partial<Theme['base']>): Theme => ({
+  ...midnight,
+  sections: {},
+  base: { ...midnight.base, ...base },
+});
+
+describe('resolveTheme', () => {
+  it('names the section and the two colors when no text color is readable on both', () => {
+    const theme = {
+      ...midnight,
+      sections: { git: { background: '#ffffff', panel: '#101010' } },
+    };
+    expect(resolveTheme(theme).clashes).toEqual([{ place: 'git', colors: ['#101010', '#ffffff'] }]);
+  });
+
+  it('counts the middle of a gradient, where two colors can meet in one that hides the text', () => {
+    const { clashes } = resolveTheme(
+      withBase({ background: { angle: 90, stops: ['#000000', '#e0e0e0'] }, panel: '#000000' }),
+    );
+    expect(clashes.map(({ place }) => place)).toContain('base');
+  });
+
+  it('gives dark text to a light section and light text to a dark one', () => {
+    const { values } = resolveTheme({
+      ...midnight,
+      sections: { sidebar: { background: '#ffffff', panel: '#f4f4f6' } },
+    });
+    expect(parseInt(values.sidebar.text!.slice(1, 3), 16)).toBeLessThan(0x40);
+    expect(values.base.text).toBe('#ededf0');
+  });
+
+  it('keeps a chosen color for dots, and reports the shade that text shows instead', () => {
+    const { values, shifts } = resolveTheme(withBase({ accent: '#2b3a80' }));
+    expect(values.base.accent).toBe('#2b3a80');
+    expect(values.base['accent-text']).not.toBe('#2b3a80');
+    expect(shifts).toContainEqual({
+      place: 'base',
+      name: 'Accent',
+      from: '#2b3a80',
+      to: values.base['accent-text'],
+    });
+  });
+
+  it('gives a section the look of the whole app until it sets its own', () => {
+    const { values } = resolveTheme({
+      ...withBase({ accent: '#ffcc00' }),
+      sections: { git: { danger: '#ff8888' } },
+    });
+    expect(values.git).toMatchObject({ accent: '#ffcc00', danger: '#ff8888' });
+    expect(values.overview!.danger).toBe(midnight.base.danger);
+  });
+
+  it('keeps the grays of Midnight in a copy that changes only the accent', () => {
+    const { values } = resolveTheme({
+      ...midnight,
+      id: 'mine',
+      base: { ...midnight.base, accent: '#ffcc00' },
+    });
+    expect(values.base).toMatchObject({ text: '#ededf0', 'surface-hover': '#1f1f23' });
+  });
+
+  it('paints terminals in one color when the app has a gradient', () => {
+    const { values } = resolveTheme(
+      withBase({ background: { angle: 0, stops: ['#101020', '#201010'] } }),
+    );
+    expect(values.terminals.ground).toMatch(/^#[0-9a-f]{6}$/);
+    expect(values.overview.ground).toContain('linear-gradient');
+  });
+});

@@ -1,0 +1,33 @@
+import { globSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+const root = join(import.meta.dirname, '..');
+const files = globSync('**/*.css', { cwd: root }).map((path) => path.replaceAll('\\', '/'));
+
+/** Files that draw a fixed picture, which no theme changes. */
+const pictures = ['features/session/UsbLaunch.module.css', 'features/session/Octopus.module.css'];
+
+const fixedColor =
+  /#[0-9a-f]{3,8}\b|\b(?:rgb|hsl|hwb|lab|lch|oklab|oklch)a?\(|(?<![\w-])(?:white|black|gray|grey|red|green|blue|yellow|orange|purple)(?![\w-])/gi;
+
+/** The declarations that can show a color. A mask shows none: its black is only "opaque". */
+const declarations = (css: string) =>
+  css
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .split(/[;{}]/)
+    .filter((part) => /:/.test(part) && !/^\s*(?:-webkit-)?mask/.test(part));
+
+describe('the style files', () => {
+  it('exist', () => expect(files.length).toBeGreaterThan(40));
+
+  it.each(files.filter((path) => !pictures.includes(path)))(
+    '%s takes its colors from the theme',
+    (path) => {
+      const fixed = declarations(readFileSync(join(root, path), 'utf8')).filter((part) =>
+        part.match(fixedColor),
+      );
+      expect(fixed.map((part) => part.trim())).toEqual([]);
+    },
+  );
+});

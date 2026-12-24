@@ -207,7 +207,7 @@ export function FileReader({
     if (article.current) setSections(indexHeadings(article.current));
   }, [data]);
   return (
-    <main className={styles.reader} aria-label="File reader">
+    <main data-section="overview" className={styles.reader} aria-label="File reader">
       <header className={styles.bar}>
         <div title={path}>{name}</div>
         {path && (

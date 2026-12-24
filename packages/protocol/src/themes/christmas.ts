@@ -1,8 +1,5 @@
-import { midnight } from '../builtin.ts';
-import type { SectionId, Theme } from '../theme.ts';
-import lights from './lights.svg?raw';
-import santa from './santa.svg?raw';
-import snow from './snow.svg?raw';
+import { midnight } from './built-in.ts';
+import type { SectionId, Theme } from './theme.ts';
 
 const snowy: SectionId[] = [
   'sidebar',
@@ -68,9 +65,16 @@ export const christmas: Theme = {
   added: '#5fd08a',
   removed: '#ff7b7b',
   scenes: [
-    ...snowy.map((section) => ({ section, place: 'fill' as const, svg: snow, opacity: 0.55 })),
-    { section: 'session', place: 'top', svg: lights, opacity: 1 },
-    { section: 'sidebar', place: 'bottom', svg: santa, opacity: 1, height: 110, offset: 52 },
+    { sections: snowy, place: 'fill', drawing: 'snow', opacity: 0.55 },
+    { sections: ['session'], place: 'top', drawing: 'lights', opacity: 1 },
+    {
+      sections: ['sidebar'],
+      place: 'bottom',
+      drawing: 'santa',
+      opacity: 1,
+      height: 110,
+      offset: 52,
+    },
   ],
   terminal: {
     cursor: '#ffd24a',

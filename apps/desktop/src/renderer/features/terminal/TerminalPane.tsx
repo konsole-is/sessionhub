@@ -335,10 +335,6 @@ export function TerminalPane({
       linkHandler,
     });
     countCellsAsAgents(term);
-    const stopFollowing = onThemeChange(() => {
-      term.options.fontFamily = token('--font-mono', element);
-      Object.assign(term.options, terminalLook(element));
-    });
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(element);
@@ -646,6 +642,14 @@ export function TerminalPane({
     term.onResize(resizeShell);
     const observer = new ResizeObserver(fitPane);
     observer.observe(element);
+    const stopFollowing = onThemeChange(() => {
+      Object.assign(term.options, terminalLook(element));
+      const font = token('--font-mono', element);
+      if (term.options.fontFamily === font) return;
+      term.options.fontFamily = font;
+      // Another font has cells of another size, and the pane keeps its own size.
+      fitPane();
+    });
     const active = document.activeElement;
     let cancelFocus: (() => void) | undefined;
     if (focusOnOpen.current) {
@@ -683,7 +687,12 @@ export function TerminalPane({
     <div ref={pane} className={styles.pane}>
       <div ref={host} className={styles.host} />
       {tip && (
-        <div className={styles.linkTip} role="tooltip" style={{ left: tip.x, top: tip.y }}>
+        <div
+          data-section="dialogs"
+          className={styles.linkTip}
+          role="tooltip"
+          style={{ left: tip.x, top: tip.y }}
+        >
           {tip.text}
         </div>
       )}

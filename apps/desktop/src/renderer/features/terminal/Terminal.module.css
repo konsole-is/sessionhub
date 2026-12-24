@@ -177,7 +177,7 @@
   background: var(--surface-fill);
   padding: 4px;
   border: var(--border-width) var(--border-style) var(--border-strong);
-  border-radius: 8px;
+  border-radius: calc(var(--radius-lg) * 0.8);
   box-shadow:
     0 6px 20px color-mix(in srgb, var(--shadow) 53%, transparent),
     var(--glow);
