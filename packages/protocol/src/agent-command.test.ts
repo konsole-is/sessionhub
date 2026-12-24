@@ -515,6 +515,24 @@ it('keeps shell functions in the scope that defined them', () => {
   ).toBe(true);
 });
 
+it.each(['unset HOME', 'export -n HOME'])(
+  'checks which Bash declarations reach agy after %s',
+  (setup) => {
+    const home = (script: string) => agyCommand(setup + '; ' + script)?.home;
+    expect(home('declare HOME=/work; agy')).toBeNull();
+    expect(home('run() { local HOME=/work; agy; }; run')).toBeNull();
+    expect(home('declare -x HOME=/work; agy')).toBe('/work');
+    expect(home('HOME=/work agy')).toBe('/work');
+  },
+);
+
+it('checks the export state of the global Bash home behind a local declaration', () => {
+  const setup = 'export -n HOME; run() { local -x HOME=/inner; ';
+  expect(agyCommand(setup + 'declare -g HOME=/work; }; run; agy')?.home).toBeNull();
+  expect(agyCommand(setup + 'declare -gx HOME=/work; }; run; agy')?.home).toBe('/work');
+  expect(agyCommand(setup + 'declare -g HOME=/work; agy; }; run')?.home).toBe('/inner');
+});
+
 it('restores the parent home after a subshell or a local declaration', () => {
   expect(agyCommand('(export HOME=/tmp); agy')).toEqual({ home: undefined });
   expect(agyCommand('(agy; HOME=/work codex)')).toEqual({ home: undefined });

@@ -545,10 +545,19 @@ function scanAgy(
         if (flags.includes('x')) exported = true;
       }
       if (shell === 'zsh' && exported && program !== 'local') global = true;
+      let shadow: Scope | undefined;
+      if (global) {
+        visited.clear();
+        for (let frame: Scope | undefined = scope; frame; frame = frame.parent) {
+          if ('saved' in frame) shadow = frame;
+        }
+      }
+      const priorHome = shadow ? shadow.saved : scope.home;
       const repeated =
         readOnly && words.slice(index + 1, key).some((word) => word.startsWith(variable + '='));
       const uncertain =
         scope.attributed ||
+        (shell === 'bash' && variable !== 'PATH' && !exported && priorHome === null) ||
         (shell === 'zsh' &&
           (assigned !== undefined || (scope.inFunction && !exported && !global))) ||
         repeated ||
@@ -557,17 +566,11 @@ function scanAgy(
         ((global || program === 'readonly' || evalDepth > 0) && conditionalCall);
       if (readOnly || !literal) scope.attributed = true;
       const home = uncertain || words[key] === variable ? null : value(key);
-      if (global) {
-        visited.clear();
-        let shadow: Scope | undefined;
-        for (let frame: Scope | undefined = scope; frame; frame = frame.parent) {
-          if ('saved' in frame) shadow = frame;
-        }
-        if (shadow) {
-          shadow.saved = home;
-          return;
-        }
-      } else if (scope.parent && program !== 'readonly' && !('saved' in scope))
+      if (shadow) {
+        shadow.saved = home;
+        return;
+      }
+      if (!global && scope.parent && program !== 'readonly' && !('saved' in scope))
         scope.saved = scope.home;
       scope.home = home;
     }

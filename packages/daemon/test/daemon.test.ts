@@ -1833,6 +1833,10 @@ describe('daemon over its socket', () => {
         quoted: { command: `${variable}='~/other' agy --server`, resume: null },
         dynamic: { command: `env ${variable}="$WORK_HOME" agy --server`, resume: null },
         unset: { command: `env -u ${variable} agy --server`, resume: null },
+        unexported: {
+          command: `bash -c 'export -n ${variable}; declare ${variable}="${work}"; agy --server'`,
+          resume: null,
+        },
         exported: { command: `export ${variable}="$WORK_HOME" && agy --server`, resume: null },
       },
     });
@@ -1846,6 +1850,7 @@ describe('daemon over its socket', () => {
     for (const name of [
       'dynamic',
       'unset',
+      'unexported',
       'exported',
       'cleared',
       'quoted',
