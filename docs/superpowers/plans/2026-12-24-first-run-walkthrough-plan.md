@@ -30,6 +30,8 @@ The tours ship one at a time (owner, 2026-12-24). Sessions come first, because t
 | 10. Agree on the projects tour       | Approved stories                                                                     | 9, and the word of the owner |
 | 11. Ship the projects tour           | PR: the tour, and the line in the Projects section                                   | 10                           |
 
+Nothing merges before the owner approves the sessions tour in Storybook (owner, 2026-12-24). So steps 1 and 2 change their order. The cards, the fake bridge and the demo data come first, and the stories show them. The parts of step 1 that touch the live app wait for the approval. These are the page address, the split of `main.tsx`, the storage in memory and the clicks on notifications.
+
 After step 7, a new user has the complete first version: setup and the sessions tour. Steps 4 and 5 can run at the same time as steps 1 to 3.
 
 ## Global constraints
@@ -57,9 +59,9 @@ Each line has its test in the step that owns the code.
 
 | Name                                                       | Producer | Consumer      | Realization                                 |
 | ---------------------------------------------------------- | -------- | ------------- | ------------------------------------------- |
-| `Tour`, `TourStop`, `TourPlace`, `DemoWorld`               | 1        | 2, 3, 8 to 11 | merged by step 1                            |
+| `Tour`, `TourStop`, `TourPlace`, `DemoWorld`               | 1        | 2, 3, 8 to 11 | built in step 1                             |
 | `setup.folders`, `setup.github`, `pickFolder`, `lookAgain` | 4        | 5, 6          | step 5 uses the types below with story data |
-| `PageAddress`                                              | 1        | 3, 6, 9, 11   | merged by step 1                            |
+| `PageAddress`                                              | 1        | 3, 6, 9, 11   | built in step 1                             |
 
 ## Conventions
 

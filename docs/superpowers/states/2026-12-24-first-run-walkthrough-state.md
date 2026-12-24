@@ -4,7 +4,8 @@ spec: docs/superpowers/specs/2026-12-24-first-run-walkthrough-design.md
 plan: docs/superpowers/plans/2026-12-24-first-run-walkthrough-plan.md
 tracking_issue: 435
 sub_pr_target: main
-status: planning
+sub_pr_approval: manual
+status: in-progress
 ---
 
 # First-run walkthrough: setup and three tours
@@ -19,8 +20,8 @@ status: planning
 
 | Issue | Plan steps | Branch                     | Worktree               | PR  | Status      |
 | ----- | ---------- | -------------------------- | ---------------------- | --- | ----------- |
-| #436  | 1          | feat/first-run-walkthrough | ../sessionhub-0c0ab331 |     | not-started |
-| #437  | 2, 3       |                            |                        |     | not-started |
+| #436  | 1          | feat/first-run-walkthrough | ../sessionhub-0c0ab331 |     | in progress |
+| #437  | 2, 3       | feat/first-run-walkthrough | ../sessionhub-0c0ab331 |     | in progress |
 | #438  | 4          |                            |                        |     | not-started |
 | #439  | 5, 6       |                            |                        |     | not-started |
 | #440  | 7          |                            |                        |     | not-started |
@@ -31,6 +32,6 @@ The PR of #436 also carries the design, the plan and this file.
 
 ## Pending snapshot
 
-1. Get the owner's word on how each PR is reviewed and merged.
-2. Start step 1 of the plan (#436) on `feat/first-run-walkthrough` with `feature-dev-workflow:developing-a-feature`.
-3. Agree on the sessions tour in Storybook (step 2). The owner approves it.
+1. Build the cards, the fake bridge and the sessions tour on `feat/first-run-walkthrough`, and show them in Storybook.
+2. Change the stories with the owner until the owner approves them. Nothing merges before that (owner, 2026-12-24).
+3. Then wire the tour into the live app, which is the rest of step 1, and step 3. The owner approves each merge.
