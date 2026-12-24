@@ -128,6 +128,7 @@ export function isAgyCommand(command: string, shell = 'bash'): boolean {
   return scanAgy(command, shell, 'HOME', { includeExecFallback: true }) !== undefined;
 }
 
+type ExecProbe = (target: string) => boolean | undefined;
 type AgyLaunch = { home: string | null | undefined; executable: string | null | undefined };
 
 /** Returns undefined without agy. Its home is the assignment, undefined to inherit, or null if uncertain. */
@@ -135,7 +136,7 @@ export function agyCommand(
   command: string,
   shell = 'bash',
   variable: 'HOME' | 'USERPROFILE' = 'HOME',
-  canExec: (target: string) => boolean = () => false,
+  canExec?: ExecProbe,
 ): (AgyLaunch & { searchPath?: string | null }) | undefined {
   const profile = { interactive: true, canExec };
   const launch = scanAgy(command, shell, variable, profile);
@@ -164,7 +165,7 @@ function scanAgy(
     singleInput?: boolean;
     unknownHome?: boolean;
     interactive?: boolean;
-    canExec?: (target: string) => boolean;
+    canExec?: ExecProbe;
     includeExecFallback?: boolean;
   } = {},
 ): AgyLaunch | undefined {
@@ -181,6 +182,7 @@ function scanAgy(
     jobControlOff?: boolean;
     debugTrap?: boolean;
     interactive?: boolean;
+    subshell?: boolean;
     execfail?: boolean;
     home: Home;
     attributed?: boolean;
@@ -312,6 +314,7 @@ function scanAgy(
     }
   };
   const fork = (scope: Scope): Scope => ({
+    subshell: true,
     home: scope.home,
     integerScopes: scope.integerScopes.map((frame) => new Map(frame)),
     arithmeticRefs: new Set(scope.arithmeticRefs),
@@ -332,6 +335,7 @@ function scanAgy(
   const active = new Set<ShellGroup>();
   const visited = new Map<ShellGroup, Map<Home, Home>>();
   let launch: AgyLaunch | undefined;
+  let missingLaunch: AgyLaunch | undefined;
   const parse = (source: string) =>
     Array.from(shellCommands(source, shell, 'compound'), ({ parsed }) => parsed);
   const expanding = new Set<string>();
@@ -559,7 +563,8 @@ function scanAgy(
             lastpipe: scope.lastpipe,
             jobControlOff: scope.jobControlOff,
             debugTrap: scope.debugTrap,
-            interactive: !body.subshell && scope.interactive,
+            interactive: scope.interactive,
+            subshell: body.subshell || scope.subshell,
             execfail: scope.execfail,
           };
           if (!body.subshell) child.parent = scope;
@@ -630,14 +635,10 @@ function scanAgy(
       (words.length === index + 1 ||
         (words.length === index + 2 && integerLiteral.test(words[index + 1]!)));
     const target = shell === 'bash' && program === 'exec' && execTarget(words, index + 1);
+    const canContinue = !scope.subshell && (scope.interactive || scope.execfail);
+    const runnable = target && canContinue && !includeExecFallback ? canExec?.(target) : undefined;
     const replacesShell =
-      target &&
-      !includeExecFallback &&
-      !scope.execfail &&
-      parsed.separator !== '||' &&
-      (!scope.interactive ||
-        isAgyExecutableName(target.split(/[\\/]/).at(-1)!) ||
-        canExec?.(target));
+      target && !includeExecFallback && (!canContinue || (runnable ?? isAgyExecutableName(target)));
     if (unconditional && (exits || replacesShell)) {
       for (let frame: Scope | undefined = scope; frame; frame = frame.parent)
         frame.returned = 'always';
@@ -816,6 +817,7 @@ function scanAgy(
       posix: scope.posix,
       unknownHome: scope.home === null,
       includeExecFallback,
+      canExec,
     });
     if (result.matches) {
       let home = result.home === undefined ? scope.home : result.home;
@@ -823,6 +825,10 @@ function scanAgy(
       if (result.home?.startsWith('~') && scope.home !== undefined) home = null;
       if (unbound || (scope.attributed && assigned !== undefined)) home = null;
       const executable = result.program === 'agy' ? undefined : result.program;
+      if (runnable === false) {
+        missingLaunch ??= { home, executable };
+        return;
+      }
       launch = {
         home: launch && launch.home !== home ? null : home,
         executable: launch && launch.executable !== executable ? null : executable,
@@ -933,7 +939,7 @@ function scanAgy(
     lastpipe: false,
   };
   visitList(parse(command), root, false, singleInput ? new Map() : undefined);
-  return launch;
+  return launch ?? missingLaunch;
 }
 
 /**
@@ -1688,13 +1694,13 @@ function shellScript(shell: string, words: string[], index: number) {
     if (noexec) return;
     if (posix) scripts.push('set -o posix');
     if (shell === 'bash' && !(monitor ?? interactive)) scripts.push('set +m');
-    if (execfail || interactive) scripts.push('shopt -s execfail');
+    if (execfail) scripts.push('shopt -s execfail');
     if (lastpipe) scripts.push('shopt -s lastpipe');
     if (shell === 'bash' && !(expandAliases ?? (interactive || posix)))
       scripts.push('shopt -u expand_aliases');
     scripts.push(script);
   }
-  return scripts.join('\n');
+  return { script: scripts.join('\n'), interactive };
 }
 
 function isAgyCheck(words: string[], index: number): boolean {
@@ -1729,6 +1735,7 @@ function agentCommand(
     posix?: boolean | null;
     unknownHome: boolean;
     includeExecFallback: boolean;
+    canExec?: ExecProbe;
   },
 ) {
   const { posix = false, unknownHome = false, prefixEnd = 0 } = prefix ?? {};
@@ -1807,11 +1814,13 @@ function agentCommand(
       commandShells.has(program);
     let executable: string | null = word;
     if (wrapper) {
-      const script = shellScript(program, words, index + 1);
+      const nested = shellScript(program, words, index + 1);
       const unknown = home === undefined ? unknownHome : home === null;
       const inner =
-        script &&
-        scanAgy(script, program, variable, {
+        nested?.script &&
+        scanAgy(nested.script, program, variable, {
+          interactive: nested.interactive,
+          canExec: prefix?.canExec,
           singleInput: program === 'zsh',
           unknownHome: unknown,
           includeExecFallback: prefix?.includeExecFallback ?? false,

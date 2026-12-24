@@ -1198,7 +1198,7 @@ export class Daemon {
     const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
     const agy = agyCommand(command, this.sessions.shellName(), variable, (target) => {
       const file = nativeShellPath(target);
-      if (!isAbsolute(file)) return false;
+      if (!isAbsolute(file)) return undefined;
       try {
         accessSync(file, constants.X_OK);
         return statSync(file).isFile();

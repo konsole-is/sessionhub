@@ -946,6 +946,27 @@ it('finds the fallback after a failed interactive Bash exec', () => {
   expect(agyCommand('(' + script + ')')).toBeUndefined();
 });
 
+it('only follows a failed exec when interactive Bash or execfail allows it', () => {
+  const scan = (command: string) =>
+    agyCommand(command, 'bash', 'HOME', (target) => target === '/bin/true');
+  for (const script of ['exec /bin/true; agy', 'exec /bin/true || agy']) {
+    expect(scan(script)).toBeUndefined();
+    expect(scan('shopt -s execfail; ' + script)).toBeUndefined();
+    expect(scan(`bash -O execfail -c '${script}'`)).toBeUndefined();
+    expect(scan(`bash -ic '${script}'`)).toBeUndefined();
+  }
+  const fallback = 'HOME=/old exec /missing/agy; HOME=/work agy';
+  expect(scan(fallback)).toEqual({ home: '/work' });
+  expect(scan(`bash -O execfail -c '${fallback}'`)).toEqual({ home: '/work' });
+  expect(scan(`bash -ic 'shopt -u execfail; ${fallback}'`)).toEqual({ home: '/work' });
+  expect(scan('exec /missing/agy')?.executable).toBe('/missing/agy');
+  expect(scan("bash -c 'exec /missing || agy'")).toBeUndefined();
+  expect(scan('shopt -s execfail; (exec /missing; HOME=/wrong agy); HOME=/right agy')?.home).toBe(
+    '/right',
+  );
+  expect(isAgyCommand('exec /bin/true; agy')).toBe(true);
+});
+
 it('uses the Gemini launch reached before Bash replaces the shell', () => {
   expect(agyCommand('HOME=/work exec agy; HOME=/wrong agy')?.home).toBe('/work');
   const scan = (command: string) =>

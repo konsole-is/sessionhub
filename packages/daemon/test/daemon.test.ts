@@ -1753,6 +1753,14 @@ describe('daemon over its socket', () => {
           command: `exec "${process.execPath.replaceAll('\\', '/')}" -v; agy`,
           resume: null,
         },
+        execfail: {
+          command: `bash -O execfail -c 'exec "${process.execPath.replaceAll('\\', '/')}" -v; agy'`,
+          resume: null,
+        },
+        missingAgy: {
+          command: `exec /missing/agy; ${variable}="${work}" agy --server`,
+          resume: null,
+        },
         conditionalCall: { command: 'run() { return; agy; }; true && run', resume: null },
         options: { command: `getopts a ${variable} -a; agy`, resume: null },
         fallback: { command: `exec /missing; ${variable}="${work}" agy --server`, resume: null },
@@ -1817,6 +1825,10 @@ describe('daemon over its socket', () => {
       ]);
     }
     expect(await check('successful')).toEqual([]);
+    expect(await check('execfail')).toEqual([]);
+    expect(await check('missingAgy')).toMatchObject([
+      { agent: 'gemini', configDir: join(work, '.gemini', 'config') },
+    ]);
     expect(await check('fallback')).toMatchObject([
       { agent: 'gemini', configDir: join(work, '.gemini', 'config') },
     ]);
