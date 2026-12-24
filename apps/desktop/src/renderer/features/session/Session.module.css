@@ -109,9 +109,13 @@
 
 .menuItem:hover:not([aria-disabled='true']),
 .menuItem:focus-visible {
-  outline: 0;
   background: var(--surface-hover);
   color: var(--text);
+}
+
+.menuItem:focus-visible {
+  outline: 1px solid var(--focus);
+  outline-offset: -1px;
 }
 
 .menuItem[aria-disabled='true'] {
