@@ -1723,7 +1723,43 @@ describe('daemon over its socket', () => {
     ]);
   });
 
+  it('checks the Gemini profile search path before offering setup after exec', async () => {
+    const bin = join(home, 'profile bin');
+    const work = join(home, 'work');
+    const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
+    mkdirSync(bin);
+    if (process.platform === 'win32') {
+      writeFileSync(join(bin, 'other.cmd'), '@exit /b 0\r\n');
+      writeFileSync(join(home, 'agy.cmd'), '@exit /b 0\r\n');
+    } else {
+      writeProgram(bin, 'other', 'exit 0');
+      writeProgram(home, 'agy', 'exit 0');
+    }
+    await restartDaemon(undefined, {
+      env: { ...daemonEnv(), USERPROFILE: home, PATH: home, SHELL: '/bin/bash' },
+    });
+    await setConfig({
+      agents: {
+        skipped: { command: 'for x in a; do break; agy; done; codex', resume: null },
+        success: { command: `PATH="${bin}" exec other; agy`, resume: null },
+        inherited: { command: `exec agy; ${variable}="${work}" agy`, resume: null },
+        fallback: { command: `PATH="${bin}" exec agy; ${variable}="${work}" agy`, resume: null },
+      },
+    });
+    const check = (profile: string) => client.request('install.status', { profile });
+    expect(await check('skipped')).toEqual([]);
+    expect(await check('success')).toEqual([]);
+    expect(await check('inherited')).toMatchObject([
+      { agent: 'gemini', configDir: join(home, '.gemini', 'config') },
+    ]);
+    expect(await check('fallback')).toMatchObject([
+      { agent: 'gemini', configDir: join(work, '.gemini', 'config') },
+    ]);
+  });
+
   it('limits Gemini setup to the shell scope of the launch', async () => {
+    if (process.platform === 'win32') writeFileSync(join(home, 'agy.cmd'), '@exit /b 0\r\n');
+    else writeProgram(home, 'agy', 'exit 0');
     const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
     const work = join(home, 'work home');
     await restartDaemon(undefined, {

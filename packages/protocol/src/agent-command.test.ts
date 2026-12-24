@@ -932,6 +932,56 @@ it.each([
   expect(agyCommand(step + '; HOME=/right agy')?.home).toBe('/right');
 });
 
+it('skips unreachable commands after unconditional loop control', () => {
+  for (const step of ['break', 'continue', 'builtin break', 'command continue 1', '{ break; }']) {
+    const loop = `for x in a b; do ${step}; HOME=/wrong agy; done; `;
+    expect(agyCommand(loop + 'codex')).toBeUndefined();
+    expect(isAgyCommand(loop + 'codex')).toBe(false);
+    expect(agyCommand(loop + 'HOME=/right agy')?.home).toBe('/right');
+  }
+  expect(agyCommand('while true; do break; agy; done; codex')).toBeUndefined();
+  expect(
+    agyCommand('for x in a; do for y in b; do break; agy; done; HOME=/outer agy; done')?.home,
+  ).toBe('/outer');
+});
+
+it('keeps launches after a conditional or isolated loop exit', () => {
+  for (const step of [
+    'false && break',
+    'false && { break; }',
+    'if false; then continue; fi',
+    '(break)',
+    'break | cat',
+    'continue & wait',
+  ])
+    expect(isAgyCommand(`for x in a; do ${step}; agy; done`)).toBe(true);
+  expect(isAgyCommand('break() { :; }; for x in a; do break; agy; done')).toBe(true);
+});
+
+it('uses the PATH at each bare exec to decide whether Bash reaches a fallback', () => {
+  const scan = (command: string) =>
+    agyCommand(
+      command,
+      'bash',
+      'HOME',
+      (target, path) => path === '/tools' && (target === 'other' || target === 'agy'),
+    );
+  expect(scan('PATH=/tools exec other; agy')).toBeUndefined();
+  expect(scan('export PATH=/tools; exec other; agy')).toBeUndefined();
+  expect(scan('run() { local PATH=/tools; exec other; }; run; agy')).toBeUndefined();
+  expect(scan('PATH=/empty exec agy; PATH=/tools HOME=/work agy')).toEqual({
+    home: '/work',
+    searchPath: '/tools',
+  });
+  expect(scan("PATH=/tools bash -O execfail -c 'exec other; agy'")).toBeUndefined();
+  expect(scan('PATH=/empty exec agy; HOME=/work agy')).toEqual({ home: '/work' });
+  expect(scan('PATH=/empty exec other; PATH=/tools exec other; agy')).toBeUndefined();
+  expect(scan('PATH=/tools exec agy; HOME=/wrong agy')).toEqual({
+    home: undefined,
+    searchPath: '/tools',
+  });
+});
+
 it('finds the fallback after a failed interactive Bash exec', () => {
   const script = 'exec /missing; HOME=/work agy --server';
   expect(agyCommand(script)?.home).toBe('/work');

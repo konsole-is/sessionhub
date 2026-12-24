@@ -128,7 +128,8 @@ export function isAgyCommand(command: string, shell = 'bash'): boolean {
   return scanAgy(command, shell, 'HOME', { includeExecFallback: true }) !== undefined;
 }
 
-type ExecProbe = (target: string) => boolean | undefined;
+type ExecProbe = (target: string, searchPath: string | null | undefined) => boolean | undefined;
+type ExecLookup = (call: ShellCall, ...args: Parameters<ExecProbe>) => ReturnType<ExecProbe>;
 type AgyLaunch = { home: string | null | undefined; executable: string | null | undefined };
 
 /** Returns undefined without agy. Its home is the assignment, undefined to inherit, or null if uncertain. */
@@ -138,7 +139,23 @@ export function agyCommand(
   variable: 'HOME' | 'USERPROFILE' = 'HOME',
   canExec?: ExecProbe,
 ): (AgyLaunch & { searchPath?: string | null }) | undefined {
-  const profile = { interactive: true, canExec };
+  const outcomes = new Map<string, boolean | undefined>();
+  const site = (call: ShellCall) => call.stop + ':' + call.command;
+  const path = scanAgy(command, shell, 'PATH', {
+    interactive: true,
+    lookup:
+      canExec &&
+      ((call, target, searchPath) => {
+        const key = site(call);
+        const result = canExec(target, searchPath);
+        outcomes.set(key, outcomes.has(key) && outcomes.get(key) !== result ? undefined : result);
+        return result;
+      }),
+  });
+  const profile = {
+    interactive: true,
+    lookup: canExec && ((call: ShellCall) => outcomes.get(site(call))),
+  };
   const launch = scanAgy(command, shell, variable, profile);
   if (!launch || launch.home === null) return launch;
   if (
@@ -147,7 +164,6 @@ export function agyCommand(
     scanAgy(command, shell, 'HOME', profile)?.home !== undefined
   )
     return { ...launch, home: null };
-  const path = scanAgy(command, shell, 'PATH', profile);
   return { ...launch, searchPath: path ? path.home : null };
 }
 
@@ -159,13 +175,15 @@ function scanAgy(
     singleInput,
     unknownHome,
     interactive = false,
-    canExec,
+    lookup,
+    inheritedPath,
     includeExecFallback = false,
   }: {
     singleInput?: boolean;
     unknownHome?: boolean;
     interactive?: boolean;
-    canExec?: ExecProbe;
+    lookup?: ExecLookup;
+    inheritedPath?: string | null;
     includeExecFallback?: boolean;
   } = {},
 ): AgyLaunch | undefined {
@@ -354,10 +372,12 @@ function scanAgy(
     scope: Scope,
     conditionalCall = false,
     initial?: Aliases,
-  ) => {
+    loop = false,
+  ): 'loop-exit' | undefined => {
     let aliases = initial ?? visibleAliases(scope);
     for (let i = 0; i < calls.length;) {
       if (!initial && i && calls[i - 1]!.separator === '\n') aliases = visibleAliases(scope);
+      const first = i;
       let end = i;
       while (
         end + 1 < calls.length &&
@@ -372,7 +392,8 @@ function scanAgy(
         if (scope === root) visited.clear();
         const call = calls[i]!;
         const guarded = conditionalCall || conditionalPipeline || job.returned === 'possibly';
-        visit(call, job, guarded, aliases);
+        const direct = loop && i === first && !background;
+        if (visit(call, job, guarded, aliases, direct) === 'loop-exit') return 'loop-exit';
         if (job.returned === 'always') {
           if (!background) return;
           i = end + 1;
@@ -386,7 +407,13 @@ function scanAgy(
       if (background) visited.clear();
     }
   };
-  const visit = (parsed: ShellCall, scope: Scope, conditionalCall: boolean, aliases: Aliases) => {
+  const visit = (
+    parsed: ShellCall,
+    scope: Scope,
+    conditionalCall: boolean,
+    aliases: Aliases,
+    directLoopStep = false,
+  ): 'loop-exit' | undefined => {
     const { words, group, command } = parsed;
     if (parsed.pipeline) {
       visited.clear();
@@ -404,7 +431,9 @@ function scanAgy(
       check(variable) || (scope.nameRefs.size > 0 && [...scope.nameRefs].some(check));
     if (targets((key) => loopBinds(command, parsed, key))) scope.home = null;
     if (group && !group.name && !group.subshell) {
-      visitList(group.calls, scope, conditionalCall, aliases);
+      if (directLoopStep && group.end === '}')
+        return visitList(group.calls, scope, conditionalCall, aliases, true);
+      visitList(group.calls, scope, conditionalCall, aliases, group.end === 'done');
       return;
     }
     const define = (name: string, body: Binding, uncertain = false) => {
@@ -634,11 +663,28 @@ function scanAgy(
       program === 'exit' &&
       (words.length === index + 1 ||
         (words.length === index + 2 && integerLiteral.test(words[index + 1]!)));
+    if (
+      directLoopStep &&
+      !unbound &&
+      (program === 'break' || program === 'continue') &&
+      !bodies &&
+      !parsed.redirects.length &&
+      !scope.debugTrap &&
+      (words.length === index + 1 ||
+        (words.length === index + 2 && /^[1-9]\d*$/.test(words[index + 1]!)))
+    )
+      return 'loop-exit';
     const target = shell === 'bash' && program === 'exec' && execTarget(words, index + 1);
     const canContinue = !scope.subshell && (scope.interactive || scope.execfail);
-    const runnable = target && canContinue && !includeExecFallback ? canExec?.(target) : undefined;
+    const inheritedPath = scope.home === unsetPath ? '' : scope.home;
+    const runnable =
+      target && canContinue && !includeExecFallback
+        ? lookup?.(parsed, target, assigned === undefined ? inheritedPath : assigned)
+        : undefined;
     const replacesShell =
-      target && !includeExecFallback && (!canContinue || (runnable ?? isAgyExecutableName(target)));
+      target &&
+      !includeExecFallback &&
+      (!canContinue || (runnable ?? (!lookup && isAgyExecutableName(target))));
     if (unconditional && (exits || replacesShell)) {
       for (let frame: Scope | undefined = scope; frame; frame = frame.parent)
         frame.returned = 'always';
@@ -817,7 +863,8 @@ function scanAgy(
       posix: scope.posix,
       unknownHome: scope.home === null,
       includeExecFallback,
-      canExec,
+      lookup,
+      inheritedPath,
     });
     if (result.matches) {
       let home = result.home === undefined ? scope.home : result.home;
@@ -935,7 +982,7 @@ function scanAgy(
     referrers: new Map(),
     associative: new Set(),
     interactive,
-    home: unknownHome ? null : undefined,
+    home: unknownHome ? null : variable === 'PATH' ? inheritedPath : undefined,
     lastpipe: false,
   };
   visitList(parse(command), root, false, singleInput ? new Map() : undefined);
@@ -1735,7 +1782,8 @@ function agentCommand(
     posix?: boolean | null;
     unknownHome: boolean;
     includeExecFallback: boolean;
-    canExec?: ExecProbe;
+    lookup?: ExecLookup;
+    inheritedPath?: string | null;
   },
 ) {
   const { posix = false, unknownHome = false, prefixEnd = 0 } = prefix ?? {};
@@ -1820,7 +1868,8 @@ function agentCommand(
         nested?.script &&
         scanAgy(nested.script, program, variable, {
           interactive: nested.interactive,
-          canExec: prefix?.canExec,
+          lookup: prefix?.lookup,
+          inheritedPath: home === undefined ? prefix?.inheritedPath : home,
           singleInput: program === 'zsh',
           unknownHome: unknown,
           includeExecFallback: prefix?.includeExecFallback ?? false,

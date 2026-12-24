@@ -4,7 +4,7 @@ import { realPathOrSame } from './fs/folders.ts';
 import { installGitHooks } from './worktrees/hooks.ts';
 import { accessSync, constants, existsSync, statSync, unwatchFile, watchFile } from 'node:fs';
 import { readRegularFileAsync } from './fs/regular-file.ts';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import type {
   Config,
   HookAnswer,
@@ -19,6 +19,7 @@ import {
   type CliCommand,
   type Paths,
 } from '@sessionhub/protocol/node';
+import { windowsPathEntries, windowsSearchPath } from '@sessionhub/protocol/windows';
 import { closeOwnFolders } from './private-dir.ts';
 import {
   agyCommand,
@@ -63,7 +64,7 @@ import {
   managedCodexHomes,
   uninstallCodex,
 } from './install/codex-install.ts';
-import { geminiAvailability, geminiSetup } from './install/gemini-install.ts';
+import { geminiAvailability, geminiSearchPath, geminiSetup } from './install/gemini-install.ts';
 import { install, installStatus, uninstall } from './install/claude-install.ts';
 import { Launcher } from './launcher/launcher.ts';
 import { setupFolders } from './launcher/setup-folders.ts';
@@ -124,6 +125,15 @@ export interface DaemonOptions {
   readMainCheckout?: (main: string) => Promise<MainCheckoutState>;
   /** How long the reminder at the end of a turn may take. Tests on a busy computer raise it. */
   reminderTimeoutMs?: number;
+}
+
+function isExecutable(file: string) {
+  try {
+    accessSync(file, constants.X_OK);
+    return statSync(file).isFile();
+  } catch {
+    return false;
+  }
 }
 
 /** Builds every service of the daemon and serves them on the socket. */
@@ -1274,15 +1284,25 @@ export class Daemon {
 
   private geminiProfile(command: string) {
     const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
-    const agy = agyCommand(command, this.sessions.shellName(), variable, (target) => {
+    const agy = agyCommand(command, this.sessions.shellName(), variable, (target, path) => {
       const file = nativeShellPath(target);
-      if (!isAbsolute(file)) return undefined;
-      try {
-        accessSync(file, constants.X_OK);
-        return statSync(file).isFile();
-      } catch {
-        return false;
+      if (isAbsolute(file)) return isExecutable(file);
+      if (path === null || /[\\/]/.test(target)) return undefined;
+      const windows = process.platform === 'win32';
+      const search =
+        path === undefined
+          ? windows
+            ? windowsSearchPath(this.env)
+            : this.env.PATH
+          : geminiSearchPath(path);
+      if (!search) return undefined;
+      const dirs = windows ? windowsPathEntries(search) : search.split(delimiter);
+      const extensions = windows ? ['', '.exe', '.cmd', '.bat', '.com'] : [''];
+      for (const dir of dirs) {
+        if (!isAbsolute(dir)) return undefined;
+        if (extensions.some((ext) => isExecutable(join(dir, target + ext)))) return true;
       }
+      return false;
     });
     if (!agy) return undefined;
     const home =
