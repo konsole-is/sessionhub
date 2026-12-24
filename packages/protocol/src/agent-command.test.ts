@@ -172,6 +172,12 @@ it.each(['-q', '-s', '-a', '-v', '-sq', '-vq', '--query', '--quiet', '--search',
   },
 );
 
+it('bypasses the profile PATH for repeated command -p flags', () => {
+  expect(agyCommand('PATH=/custom/bin command -pp agy')?.searchPath).toBeNull();
+  expect(agyCommand('PATH=/custom/bin command -ppp -p -- agy')?.searchPath).toBeNull();
+  expect(agyCommand('PATH=/custom/bin command -ppv agy')).toBeUndefined();
+});
+
 it('keeps command -p launches in Bash and plain command launches in Fish', () => {
   expect(isAgyCommand('command -p agy --server', 'bash')).toBe(true);
   expect(isAgyCommand('command agy --server', 'fish')).toBe(true);
@@ -466,6 +472,36 @@ it('keeps Bash pipeline changes in the stage that made them', () => {
   expect(agyCommand('true | { declare -gx HOME=/work; agy; }')).toEqual({ home: '/work' });
   expect(agyCommand('HOME=/work agy | cat')).toEqual({ home: '/work' });
   expect(agyCommand('{ declare -gx HOME=/work; }; agy')).toEqual({ home: '/work' });
+});
+
+it('uses the final Bash pipeline stage for lastpipe with job control off', () => {
+  const script = 'true | declare -gx HOME=/work; agy --server';
+  expect(agyCommand("bash -O lastpipe -c '" + script + "'")).toEqual({ home: '/work' });
+  expect(agyCommand("bash -Oc lastpipe 'true | { declare -gx HOME=/work; }; agy'")).toEqual({
+    home: '/work',
+  });
+  expect(agyCommand('set +m; shopt -s lastpipe; ' + script)).toEqual({ home: '/work' });
+  expect(agyCommand("bash -O lastpipe -c 'echo /work | read HOME; agy'")).toEqual({ home: null });
+  expect(agyCommand("bash -O lastpipe -c 'true | export PATH=/tools; agy'")?.searchPath).toBe(
+    '/tools',
+  );
+});
+
+it('keeps earlier and background stages isolated with lastpipe and avoids guessing when job control is uncertain', () => {
+  const scan = (script: string) => agyCommand("bash -O lastpipe -c '" + script + "'");
+  const script = 'true | declare -gx HOME=/work; agy';
+  expect(scan('true | declare -gx HOME=/work | cat; agy')).toEqual({ home: undefined });
+  expect(scan('true | declare -gx HOME=/work & agy')).toEqual({ home: undefined });
+  expect(scan('shopt -u lastpipe; ' + script)).toEqual({ home: undefined });
+  expect(agyCommand("bash -O lastpipe +O lastpipe -c '" + script + "'")).toEqual({
+    home: undefined,
+  });
+  expect(agyCommand("bash -mO lastpipe -c '" + script + "'")).toEqual({ home: null });
+  expect(scan('set -o monitor; ' + script)).toEqual({ home: null });
+  expect(scan('false && ' + script)).toEqual({ home: null });
+  expect(scan('false && true | cat | { declare -gx HOME=/work; }; agy')).toEqual({ home: null });
+  expect(scan('true | (declare -gx HOME=/work); agy')).toEqual({ home: undefined });
+  expect(scan('test -n "$RUN" && shopt -u lastpipe; ' + script)).toEqual({ home: null });
 });
 
 it('distinguishes Bash conditional operands from agent launches', () => {
@@ -863,6 +899,20 @@ it('keeps the original home when Bash does not expand the alias or it leaves HOM
   expect(agyCommand(alias + '\ncodex')).toBeUndefined();
   expect(agyCommand("alias ll='ls -l'\nll; agy")).toEqual(inherited);
   expect(agyCommand("alias agy='agy --server'\nagy")).toEqual(inherited);
+});
+
+it('keeps both possible launches after a conditional alias replacement', () => {
+  const start = "alias start='HOME=/work agy'\n";
+  expect(agyCommand(start + 'false && alias start=codex\nstart --server')).toEqual({
+    home: '/work',
+  });
+  expect(agyCommand("alias start=codex\ntrue && alias start='HOME=/work agy'\nstart")).toEqual({
+    home: '/work',
+  });
+  expect(agyCommand(start + 'test -n "$RUN" && alias start=\'HOME=/other agy\'\nstart')).toEqual({
+    home: null,
+  });
+  expect(agyCommand(start + 'alias start=codex\nstart')).toBeUndefined();
 });
 
 it('follows a chain of Bash aliases to a literal Gemini home', () => {

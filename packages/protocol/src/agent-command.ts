@@ -146,11 +146,14 @@ function scanAgy(
 ): AgyLaunch | undefined {
   type Home = string | null | undefined;
   type Binding = ShellGroup | 'external';
-  type Aliases = Map<string, { value: string; conditional: boolean; global: boolean }>;
+  type Alias = { value: string; global: boolean };
+  type Aliases = Map<string, { choices: Alias[]; conditional: boolean }>;
   type Scope = {
     functions: Map<string, Binding[]>;
     aliases: Aliases;
     expandAliases?: boolean | null;
+    lastpipe: boolean | null;
+    jobControlOff?: boolean;
     home: Home;
     attributed?: boolean;
     inFunction?: boolean;
@@ -169,6 +172,8 @@ function scanAgy(
     functions: new Map(scope.functions),
     aliases: new Map(scope.aliases),
     expandAliases: scope.expandAliases,
+    lastpipe: scope.lastpipe,
+    jobControlOff: scope.jobControlOff,
   });
   const active = new Set<ShellGroup>();
   const visited = new Map<ShellGroup, Map<Home, Home>>();
@@ -204,9 +209,15 @@ function scanAgy(
       const background = calls[end]!.separator === '&';
       const job = background ? fork(scope) : scope;
       if (background) visited.clear();
+      let conditionalPipeline = false;
       for (; i <= end; i++) {
         if (scope === root) visited.clear();
-        visit(calls[i]!, job, conditionalCall, aliases);
+        const call = calls[i]!;
+        visit(call, job, conditionalCall || conditionalPipeline, aliases);
+        conditionalPipeline =
+          job.lastpipe !== false &&
+          (call.separator === '|' || call.separator === '|&') &&
+          (conditionalPipeline || !!call.conditional);
       }
       if (background) visited.clear();
     }
@@ -215,7 +226,13 @@ function scanAgy(
     const { words, group, command } = parsed;
     if (parsed.pipeline) {
       visited.clear();
-      visit({ ...parsed, pipeline: false }, fork(scope), conditionalCall, aliases);
+      const final = parsed.separator !== '|' && parsed.separator !== '|&';
+      const possible = final && scope.lastpipe !== false;
+      const runInCaller =
+        final && scope.lastpipe && scope.jobControlOff && !conditionalCall && !parsed.conditional;
+      const stage = runInCaller ? scope : fork(scope);
+      visit({ ...parsed, pipeline: false }, stage, conditionalCall, aliases);
+      if (possible && stage.home !== scope.home) scope.home = null;
       visited.clear();
       return;
     }
@@ -273,21 +290,35 @@ function scanAgy(
           const binding = aliases.get(key);
           const argument = parsed.aliasArguments?.get(start);
           if (argument) return binding && !argument.has(key);
-          return binding && !expanding.has(key) && (binding.global || (allowAlias && i === index));
+          return (
+            binding &&
+            !expanding.has(key) &&
+            ((allowAlias && i === index) || binding.choices.some((choice) => choice.global))
+          );
         })
       : undefined;
     const key = span && command.slice(span.start, span.end);
     const alias = key && aliases.get(key);
+    let unbound = false;
     if (span && key && alias) {
       const previous = scope.home;
-      if (++expansions <= 64) {
+      const argument = parsed.aliasArguments?.get(span.start);
+      unbound = alias.conditional;
+      for (const { value, global } of alias.choices) {
+        if (!global && !argument && (!allowAlias || span !== parsed.spans[index])) {
+          unbound = true;
+          continue;
+        }
+        if (++expansions > 64) {
+          scope.home = null;
+          break;
+        }
         const prefix = command.slice(parsed.spans[0]!.start, span.start);
         const args = command.slice(span.end, parsed.end);
         const previousLaunch = launch;
-        const replacement = prefix + alias.value;
+        const replacement = prefix + value;
         const calls = parse(replacement + args);
-        const argument = parsed.aliasArguments?.get(span.start);
-        const expandNext = shell === 'bash' && /[ \t]$/.test(alias.value);
+        const expandNext = shell === 'bash' && /[ \t]$/.test(value);
         if (parsed.aliasArguments || expandNext) {
           const positions = new Map<number, Set<string>>();
           for (const [start, seen] of parsed.aliasArguments ?? []) {
@@ -295,7 +326,7 @@ function scanAgy(
           }
           if (argument)
             positions.set(
-              prefix.length + /^[ \t]*/.exec(alias.value)![0].length,
+              prefix.length + /^[ \t]*/.exec(value)![0].length,
               new Set([...argument, key]),
             );
           if (expandNext)
@@ -314,8 +345,8 @@ function scanAgy(
             (shell === 'bash' && name === 'agy' && launch.home !== originalHome))
         )
           launch.home = null;
-        if (!alias.conditional) return;
-      } else scope.home = null;
+      }
+      if (!unbound && expansions <= 64) return;
     }
     const bodies = group ? [group] : name && scope.functions.get(name);
     if (bodies) {
@@ -335,6 +366,8 @@ function scanAgy(
             functions: body.subshell ? new Map(scope.functions) : scope.functions,
             aliases: body.subshell ? new Map(scope.aliases) : scope.aliases,
             expandAliases: scope.expandAliases,
+            lastpipe: scope.lastpipe,
+            jobControlOff: scope.jobControlOff,
           };
           if (!body.subshell) child.parent = scope;
           if (assigned !== undefined) child.saved = scope.home;
@@ -348,6 +381,8 @@ function scanAgy(
           if (body.subshell) visited.clear();
           else {
             scope.expandAliases = child.expandAliases;
+            scope.lastpipe = child.lastpipe;
+            scope.jobControlOff = child.jobControlOff;
             if (scope.posix !== child.posix) {
               scope.posix = child.posix;
               visited.clear();
@@ -407,13 +442,25 @@ function scanAgy(
     )
       scope.posix = conditionalCall || parsed.conditional ? null : program === 'setopt';
     if (previousMode !== scope.posix) visited.clear();
-    if (
-      shell === 'bash' &&
-      program === 'shopt' &&
-      (option === '-u' || option === '-s') &&
-      words.slice(index + 2).includes('expand_aliases')
-    ) {
-      scope.expandAliases = conditionalCall || parsed.conditional ? null : option === '-s';
+    if (shell === 'bash' && program === 'set') {
+      for (let i = index + 1; /^[-+][a-zA-Z]+$/.test(words[i] ?? ''); i++) {
+        const flags = words[i]!;
+        const monitor = flags.includes('o') && words[++i] === 'monitor';
+        if (monitor || flags.includes('m')) {
+          scope.jobControlOff = !conditionalCall && !parsed.conditional && flags.startsWith('+');
+          visited.clear();
+        }
+      }
+    }
+    if (shell === 'bash' && program === 'shopt' && (option === '-u' || option === '-s')) {
+      const options = words.slice(index + 2);
+      const conditional = conditionalCall || parsed.conditional;
+      if (options.includes('expand_aliases'))
+        scope.expandAliases = conditional ? null : option === '-s';
+      if (options.includes('lastpipe')) {
+        const enabled = option === '-s';
+        scope.lastpipe = conditional && scope.lastpipe !== enabled ? null : enabled;
+      }
       visited.clear();
       return;
     }
@@ -444,12 +491,18 @@ function scanAgy(
           }
         } else {
           const equals = word.indexOf('=');
-          if (equals > 0)
-            scope.aliases.set(word.slice(0, equals), {
-              value: word.slice(equals + 1),
-              conditional,
-              global,
+          if (equals > 0) {
+            const key = word.slice(0, equals);
+            const previous = conditional ? scope.aliases.get(key) : undefined;
+            const value = word.slice(equals + 1);
+            const choices = previous?.choices ?? [];
+            if (choices.some((choice) => choice.value === value && choice.global === global))
+              continue;
+            scope.aliases.set(key, {
+              choices: [...choices, { value, global }],
+              conditional: previous?.conditional ?? conditional,
             });
+          }
         }
       }
       visited.clear();
@@ -500,7 +553,7 @@ function scanAgy(
     if (result.matches) {
       let home = result.home === undefined ? scope.home : result.home;
       if (result.home?.startsWith('~') && scope.home !== undefined) home = null;
-      if ((alias && alias.conditional) || (scope.attributed && assigned !== undefined)) home = null;
+      if (unbound || (scope.attributed && assigned !== undefined)) home = null;
       const executable = result.program === 'agy' ? undefined : result.program;
       launch = {
         home: launch && launch.home !== home ? null : home,
@@ -575,7 +628,12 @@ function scanAgy(
       scope.home = home;
     }
   };
-  const root: Scope = { functions: new Map(), aliases: new Map(), home: undefined };
+  const root: Scope = {
+    functions: new Map(),
+    aliases: new Map(),
+    home: undefined,
+    lastpipe: false,
+  };
   visitList(parse(command), root, false, singleInput ? new Map() : undefined);
   return launch;
 }
@@ -1130,6 +1188,8 @@ function shellScript(shell: string, words: string[], index: number) {
   let commandString = false;
   let expandAliases: boolean | undefined;
   let interactive = false;
+  let monitor: boolean | undefined;
+  let lastpipe = false;
   let posix = false;
   let noexec = false;
   while (
@@ -1145,10 +1205,13 @@ function shellScript(shell: string, words: string[], index: number) {
       for (const flag of option.slice(1)) {
         if (flag === 'c') commandString = true;
         if (flag === 'i') interactive = enabled;
+        if (flag === 'm') monitor = enabled;
         if (flag === 'n') noexec = enabled;
         if (flag === 'o' || flag === 'O') {
           const name = words[index++];
           if (flag === 'O' && name === 'expand_aliases') expandAliases = enabled;
+          if (flag === 'O' && name === 'lastpipe') lastpipe = enabled;
+          if (flag === 'o' && name === 'monitor') monitor = enabled;
           if (flag === 'o' && name === 'posix') posix = enabled;
           if (flag === 'o' && name === 'noexec') noexec = enabled;
         }
@@ -1177,6 +1240,8 @@ function shellScript(shell: string, words: string[], index: number) {
   if (commandString && script) {
     if (noexec) return;
     if (posix) scripts.push('set -o posix');
+    if (shell === 'bash' && !(monitor ?? interactive)) scripts.push('set +m');
+    if (lastpipe) scripts.push('shopt -s lastpipe');
     if (shell === 'bash' && !(expandAliases ?? (interactive || posix)))
       scripts.push('shopt -u expand_aliases');
     scripts.push(script);
@@ -1327,7 +1392,7 @@ function agentCommand(
     if (program !== 'command') break;
     if (shell === 'fish' && words[index + 1]?.startsWith('-')) break;
     zshModifiers = false;
-    while (words[index + 1] === '-p') {
+    while (/^-p+$/.test(words[index + 1] ?? '')) {
       if (variable === 'PATH') home = null;
       index++;
     }
