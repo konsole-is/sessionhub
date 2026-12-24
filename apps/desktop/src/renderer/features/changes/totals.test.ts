@@ -34,6 +34,7 @@ describe('lineKind', () => {
     'src/__snapshots__/list.snap',
     'src/list.test.tsx.snap',
     'e2e/restore.ts',
+    'test/fixtures/values.yaml',
   ])('counts %s as a test', (path) => {
     expect(lineKind(path)).toBe('tests');
   });
@@ -52,6 +53,10 @@ describe('lineKind', () => {
     '.github/scripts/check.js',
     '.gitignore',
     'Makefile',
+    'e2e/playwright.config.ts',
+    'tests/Button.stories.tsx',
+    'tests/Makefile',
+    'tests/.eslintrc.json',
     'assets/logo.svg',
   ])('counts %s as other', (path) => {
     expect(lineKind(path)).toBe('other');

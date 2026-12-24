@@ -1,12 +1,4 @@
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type ReactNode,
-  type RefObject,
-} from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { Change, ChangeFile, DiffFile, Thread, Workspace } from '@sessionhub/protocol';
 import { bridge } from '../../api/bridge.ts';
 import { Badge, type Tone } from '../../components/Badge.tsx';
@@ -53,6 +45,8 @@ interface FileNavProps {
   fileBadge?: (file: FileRef) => ReactNode;
   /** True when the list is a column of its own among the parts of the view. */
   column?: boolean;
+  /** A new number opens the groups that hold the selected file and scrolls to its row. */
+  reveal?: number;
 }
 
 const folded = (file: ChangeFile) => file.role === 'generated' || file.role === 'mechanical';
@@ -73,18 +67,6 @@ export function nextInFolder(workspace: Workspace): ChangeFile | undefined {
       .flatMap((change) => change.files)
       .find((file) => !file.reviewed) ?? workspace.changes[0]?.files[0]
   );
-}
-
-/** Gives a function that scrolls the file list inside the element of `view` to the selected file. */
-export function useRevealSelected(view: RefObject<HTMLElement | null>): () => void {
-  const [request, setRequest] = useState(0);
-  useEffect(() => {
-    if (request === 0) return;
-    view.current
-      ?.querySelector('[data-file-key][aria-current="true"]')
-      ?.scrollIntoView({ block: 'nearest' });
-  }, [request, view]);
-  return () => setRequest((count) => count + 1);
 }
 
 /** A merged folder whose files main has: nothing in it waits for a review. */
@@ -213,14 +195,15 @@ function BranchLine({ workspace, showName }: { workspace: Workspace; showName: b
 /**
  * Whether a group is open. A group starts open unless it waits for nothing: the files that
  * main already has, or a group whose files are all reviewed. It folds when its last file is
- * marked reviewed, and opens when the selection moves into it.
+ * marked reviewed, and opens when the selection moves into it or a new `reveal` asks for it.
  */
-function useGroupOpen(startsOpen: boolean, done: boolean, holdsSelection: boolean) {
+function useGroupOpen(startsOpen: boolean, done: boolean, holdsSelection: boolean, reveal: number) {
   const [open, setOpen] = useState<boolean | null>(null);
-  const [seen, setSeen] = useState({ done, holdsSelection });
-  if (seen.done !== done || seen.holdsSelection !== holdsSelection) {
-    setSeen({ done, holdsSelection });
-    if (done && !seen.done) setOpen(null);
+  const [seen, setSeen] = useState({ done, holdsSelection, reveal });
+  if (seen.done !== done || seen.holdsSelection !== holdsSelection || seen.reveal !== reveal) {
+    setSeen({ done, holdsSelection, reveal });
+    if (holdsSelection && seen.reveal !== reveal) setOpen(true);
+    else if (done && !seen.done) setOpen(null);
     else if (holdsSelection && !seen.holdsSelection) setOpen(true);
   }
   return [open ?? (startsOpen && !done), setOpen] as const;
@@ -297,6 +280,7 @@ interface GroupProps {
   /** Opens a file and moves the focus to its row. */
   onEnter: (file: FileRef) => void;
   fileBadge?: (file: FileRef) => ReactNode;
+  reveal: number;
 }
 
 /**
@@ -366,11 +350,16 @@ function ChangeGroup(props: GroupProps & { change: Change }) {
   const reviewedCount = change.files.filter((file) => file.reviewed).length;
   const done = !landed && reviewedCount === change.files.length;
   const current = holds(selected, workspace, change.files);
-  const [open, setOpen] = useGroupOpen(!landed, done, current);
+  const [open, setOpen] = useGroupOpen(!landed, done, current, props.reveal);
   const main = change.files.filter((file) => !folded(file));
   const rest = change.files.filter(folded);
   const foldedSelection = holds(selected, workspace, rest);
-  const [showFolded, setShowFolded] = useGroupOpen(foldedSelection, false, foldedSelection);
+  const [showFolded, setShowFolded] = useGroupOpen(
+    foldedSelection,
+    false,
+    foldedSelection,
+    props.reveal,
+  );
   // A click on the name of a folded group opens it at the file to read next.
   const onTitle = () => {
     if (open) return setOpen(false);
@@ -431,7 +420,7 @@ function MergedGroup(props: GroupProps) {
   const { workspace, showName, selected, onSelect } = props;
   const files = workspace.changes.flatMap((change) => change.files);
   const current = holds(selected, workspace, files);
-  const [open, setOpen] = useGroupOpen(false, false, current);
+  const [open, setOpen] = useGroupOpen(false, false, current, props.reveal);
   const onTitle = () => {
     if (open) return setOpen(false);
     setOpen(true);
@@ -525,6 +514,7 @@ export function FileNav({
   threadBadge = openComments,
   fileBadge,
   column = false,
+  reveal = 0,
 }: FileNavProps) {
   const open = useMemo(() => {
     const ready: Thread[] = [];
@@ -566,6 +556,14 @@ export function FileNav({
     row.focus();
     focusRow.current = null;
   });
+  const revealed = useRef(reveal);
+  useEffect(() => {
+    if (revealed.current === reveal) return;
+    revealed.current = reveal;
+    nav.current
+      ?.querySelector('[data-file-key][aria-current="true"]')
+      ?.scrollIntoView({ block: 'nearest' });
+  }, [reveal]);
   const onEnter = (file: FileRef) => {
     focusRow.current = fileKey(file.root, file.path);
     onSelect(file);
@@ -628,6 +626,7 @@ export function FileNav({
             selected,
             onSelect,
             onEnter,
+            reveal,
             ...(fileBadge ? { fileBadge } : {}),
           };
           return (

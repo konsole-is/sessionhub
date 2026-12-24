@@ -269,7 +269,7 @@ function resolveLook(theme: Theme, look: Look, place: Place) {
     'text-faint': shade('text-faint', 0),
     accent: look.accent,
     focus: hex(readable(accent, plain, extreme, 3)),
-    'test-lines': hex(readable(rgb(TEST_LINES), plain, extreme, 3)),
+    'test-lines': hex(readable(rgb(TEST_LINES), [...plain, ...tinted], extreme, 3)),
     'accent-hover': hex(accentHover),
     attention: look.attention,
     done: look.success,

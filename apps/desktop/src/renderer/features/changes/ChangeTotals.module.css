@@ -74,27 +74,31 @@
   background: color-mix(in srgb, var(--text) 25%, var(--bg));
 }
 
-/* Fixed, so that no scroller around the strip cuts it off. */
+/* Fixed, so that no scroller around the strip cuts it off. It touches the entry, so the pointer
+   can go from one to the other. */
 .breakdown {
   position: fixed;
   position-anchor: --folder;
   position-area: bottom span-right;
   position-try-fallbacks: bottom span-left;
   z-index: 10;
-  display: none;
-  margin-top: var(--space-1);
   padding: var(--space-2) var(--space-3);
   border: var(--border-width) var(--border-style) var(--border-strong);
   border-radius: var(--radius);
   background: var(--surface);
   box-shadow: var(--popup-shadow);
   font-size: var(--text-sm);
-  pointer-events: none;
 }
 
-.folder:hover + .breakdown,
-.folder:focus-visible + .breakdown {
-  display: block;
+/* The wait keeps the table closed under a pointer that only crosses the strip to the files. */
+.breakdown[data-opened-by='pointer'] {
+  animation: open 1ms 300ms backwards;
+}
+
+@keyframes open {
+  from {
+    visibility: hidden;
+  }
 }
 
 .breakdown th,

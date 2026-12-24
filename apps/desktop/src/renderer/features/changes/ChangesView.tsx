@@ -15,7 +15,7 @@ import { WidthResizer, useStoredWidth, type WidthBounds } from '../../components
 import { basename } from '../../components/format.ts';
 import { useParts } from '../../keys/useParts.ts';
 import { ChangeTotals } from './ChangeTotals.tsx';
-import { FileNav, nextInFolder, useRevealSelected, type FileRef } from './FileNav.tsx';
+import { FileNav, nextInFolder, type FileRef } from './FileNav.tsx';
 import { FileFallback, FileView, TestFileView, type ViewMode } from './FileView.tsx';
 import { findFocusedThread, type ThreadFocus } from './focus.ts';
 import { ReplyDrafts, ThreadBlock } from './ThreadBlock.tsx';
@@ -196,7 +196,7 @@ export function ChangesView({
   // Shift and an arrow move between the file list and the parts of the open file.
   const layout = useRef<HTMLDivElement>(null);
   useParts(layout);
-  const revealSelected = useRevealSelected(layout);
+  const [reveal, setReveal] = useState(0);
   // One array per file, kept while the threads stay the same, so unchanged code lines skip a render.
   const threadsByFile = useMemo(() => {
     const byFile = new Map<string, Thread[]>();
@@ -328,7 +328,7 @@ export function ChangesView({
     const next = nextInFolder(workspace);
     if (!next) return;
     select({ root: workspace.root, path: next.path });
-    revealSelected();
+    setReveal((count) => count + 1);
   };
 
   // A changed test, open on its own, with the agent's notes and a way back to its code file.
@@ -445,6 +445,7 @@ export function ChangesView({
               openThread(view, thread);
             }}
             column
+            reveal={reveal}
           />
           {resizable && (
             <WidthResizer

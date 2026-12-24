@@ -28,11 +28,11 @@ export function lineKind(path: string, role?: FileRole): LineKind {
   const folders = path.split('/');
   const name = folders.pop()!;
   if (prose.test(name) || /^docs?$/i.test(folders[0] ?? '')) return 'other';
+  if (support.test(name) || !name.includes('.')) return 'other';
+  if ([...folders, name].some((part) => part.startsWith('.'))) return 'other';
   if (folders.some((folder) => testFolder.test(folder))) return 'tests';
-  if (data.test(name) || support.test(name)) return 'other';
-  if (testName.test(name)) return 'tests';
-  const hidden = [...folders, name].some((part) => part.startsWith('.'));
-  return hidden || !name.includes('.') ? 'other' : 'production';
+  if (data.test(name)) return 'other';
+  return testName.test(name) ? 'tests' : 'production';
 }
 
 const sum = (files: Lines[]): Lines => ({

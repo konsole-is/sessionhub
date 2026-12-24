@@ -38,6 +38,26 @@ describe('pinnedDiff', manyGitCommands, () => {
     expect(byPath.get('image.bin')).toMatchObject({ binary: true });
   });
 
+  it('counts the lines of a file whose diff is too large to show', async () => {
+    const repo = fetchedRepo();
+    repo.git(repo.dir, 'checkout', '-q', '--detach', repo.head);
+    const commit = (name: string) => {
+      repo.git(repo.dir, 'add', '.');
+      repo.git(repo.dir, 'commit', '-q', '-m', name);
+      return repo.git(repo.dir, 'rev-parse', 'HEAD');
+    };
+    writeFileSync(join(repo.dir, 'lines.txt'), 'old\n'.repeat(3));
+    writeFileSync(join(repo.dir, 'long.txt'), 'old\n');
+    const base = commit('base');
+    writeFileSync(join(repo.dir, 'lines.txt'), 'new line of text\n'.repeat(600_000));
+    writeFileSync(join(repo.dir, 'long.txt'), `${'y'.repeat(9 * 1024 * 1024)}\nlast\n`);
+    const files = await pinnedDiff(repo.dir, base, commit('head'));
+    expect(files).toMatchObject([
+      { path: 'lines.txt', tooLarge: true, hunks: [], additions: 600_000, deletions: 3 },
+      { path: 'long.txt', tooLarge: true, hunks: [], additions: 2, deletions: 1 },
+    ]);
+  });
+
   it('ignores uncommitted edits and new commits in the worktree', async () => {
     const repo = fetchedRepo();
     const before = await pinnedDiff(repo.dir, repo.mergeBase, repo.head);

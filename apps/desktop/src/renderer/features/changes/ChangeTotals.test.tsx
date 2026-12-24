@@ -93,6 +93,86 @@ describe('the totals of the Changes tab', () => {
     expect(await entry(/widgets-web/)).toHaveAttribute('aria-current', 'true');
   });
 
+  it('shows the row of the file when its groups are folded and it is open already', async () => {
+    const lockfile = workspace({
+      ...api,
+      diff: [diffFile({ path: 'pnpm-lock.yaml' })],
+      changes: [change([changeFile({ path: 'pnpm-lock.yaml', role: 'generated' })])],
+    });
+    show([lockfile]);
+    const user = userEvent.setup();
+    await user.click(await entry(/#120/));
+    await user.click(screen.getByRole('button', { name: '1 generated or mechanical file' }));
+    await user.click(screen.getByRole('button', { name: 'Retry restores' }));
+    expect(screen.queryByTitle('pnpm-lock.yaml')).not.toBeInTheDocument();
+    scrollIntoView.mockReset();
+    await user.click(await entry(/#120/));
+    expect(scrollIntoView.mock.contexts).toContain(screen.getByTitle('pnpm-lock.yaml'));
+  });
+
+  describe('the table of an entry', () => {
+    const table = () => screen.queryByRole('tooltip');
+
+    it('stays open while the pointer goes from the entry to the table, and closes after', async () => {
+      show([api]);
+      const user = userEvent.setup();
+      expect(await entry(/#120/)).toBeInTheDocument();
+      expect(table()).not.toBeInTheDocument();
+      await user.hover(await entry(/#120/));
+      await user.hover(table()!);
+      expect(table()).toBeInTheDocument();
+      await user.unhover(table()!);
+      expect(table()).not.toBeInTheDocument();
+    });
+
+    it('opens when the keyboard focuses the entry, and closes when the focus leaves', async () => {
+      show([api]);
+      await entry(/#120/);
+      const user = userEvent.setup();
+      await user.tab();
+      expect(await entry(/#120/)).toHaveFocus();
+      expect(table()).toBeInTheDocument();
+      await user.tab();
+      expect(table()).not.toBeInTheDocument();
+    });
+
+    it('closes on a click, so it does not cover the file list', async () => {
+      show([api]);
+      await userEvent.setup().click(await entry(/#120/));
+      expect(table()).not.toBeInTheDocument();
+    });
+
+    it('closes on Escape, which then does nothing else', async () => {
+      show([api]);
+      const onKey = vi.fn();
+      window.addEventListener('keydown', onKey);
+      const user = userEvent.setup();
+      const file = await screen.findByTitle('retry.go');
+      file.focus();
+      await user.hover(await entry(/#120/));
+      await user.keyboard('{Escape}');
+      expect(table()).not.toBeInTheDocument();
+      expect(file).toHaveFocus();
+      expect(onKey).not.toHaveBeenCalled();
+      await user.keyboard('{Escape}');
+      expect(onKey).toHaveBeenCalled();
+      window.removeEventListener('keydown', onKey);
+    });
+
+    it('leaves Escape to a text field', async () => {
+      show([api]);
+      const user = userEvent.setup();
+      const field = document.body.appendChild(document.createElement('textarea'));
+      const onKey = vi.fn();
+      field.addEventListener('keydown', onKey);
+      await user.hover(await entry(/#120/));
+      field.focus();
+      await user.keyboard('{Escape}');
+      expect(onKey).toHaveBeenCalled();
+      field.remove();
+    });
+  });
+
   it('leaves out a folder with no changes', async () => {
     const empty = { root: '/work/empty', name: 'empty', diff: [], changes: [] };
     show([api, empty]);

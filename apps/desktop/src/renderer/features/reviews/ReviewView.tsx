@@ -22,7 +22,7 @@ import { ReplySides, type ReplySide } from '../../components/chat/ReplySides.tsx
 import { ErrorText } from '../../components/ErrorText.tsx';
 import type { LineRange } from '../changes/CodeView.tsx';
 import { ChangeTotals } from '../changes/ChangeTotals.tsx';
-import { FileNav, nextInFolder, useRevealSelected, type FileRef } from '../changes/FileNav.tsx';
+import { FileNav, nextInFolder, type FileRef } from '../changes/FileNav.tsx';
 import { findFocusedThread, type ThreadFocus } from '../changes/focus.ts';
 import { FileView, TestFileView, type ViewMode } from '../changes/FileView.tsx';
 import { basename, plural } from '../../components/format.ts';
@@ -335,7 +335,7 @@ export function ReviewView({
   // Shift and an arrow move between the file list and the parts of the open file.
   const page = useRef<HTMLDivElement>(null);
   useParts(page);
-  const revealSelected = useRevealSelected(page);
+  const [reveal, setReveal] = useState(0);
 
   useEffect(() => {
     if (handledFocus !== null) onFocusHandled?.();
@@ -566,6 +566,15 @@ export function ReviewView({
     setFocusedThread(null);
   };
 
+  const openNext = () => {
+    const inFilter = nextInFolder(shown);
+    const next = inFilter ?? nextInFolder(view.workspace);
+    if (!next) return;
+    selectFile(next.path);
+    if (!inFilter) setChangedOnly(false);
+    setReveal((count) => count + 1);
+  };
+
   const renderLineExtras = (filePath: string, line: number): ReactNode => {
     const comments = byLine.comments.get(lineKey(filePath, line));
     const hosts = byLine.hosts.get(lineKey(filePath, line));
@@ -595,12 +604,7 @@ export function ReviewView({
                     <ChangeTotals
                       workspaces={[view.workspace]}
                       current={shown.root}
-                      onOpen={() => {
-                        const next = nextInFolder(shown);
-                        if (!next) return;
-                        selectFile(next.path);
-                        revealSelected();
-                      }}
+                      onOpen={openNext}
                     />
                   </div>
                   <div
@@ -627,6 +631,7 @@ export function ReviewView({
                       )}
                       <FileNav
                         workspaces={[shown]}
+                        reveal={reveal}
                         threads={fileThreads}
                         selected={path ? { root: shown.root, path } : null}
                         onSelect={(file: FileRef) => selectFile(file.path)}

@@ -278,6 +278,22 @@ describe('ReviewView totals', () => {
   });
 });
 
+describe('ReviewView totals with an empty filter', () => {
+  it('turns the filter off to open a file when it hides them all', async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    bridge(reviewView({ reviewedHead: 'aaaa', changedSinceReview: [] }));
+    show();
+    const user = userEvent.setup();
+    const filter = await screen.findByRole('button', { name: 'Changed since your review (0)' });
+    await user.click(filter);
+    expect(screen.queryByText('retry.go', { selector: 'code' })).not.toBeInTheDocument();
+    const totals = screen.getByRole('list', { name: 'Total changes' });
+    await user.click(within(totals).getByRole('button'));
+    expect(await screen.findByText('retry.go', { selector: 'code' })).toBeInTheDocument();
+    expect(filter).toHaveAttribute('aria-pressed', 'false');
+  });
+});
+
 describe('ReviewView open file', () => {
   it('opens the first shown file when the filter hides the open one', async () => {
     const base = reviewView();

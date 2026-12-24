@@ -174,7 +174,8 @@ async function workingFiles(root: string, base: Base): Promise<DiffFile[]> {
   if (base.commit) {
     const { text, tooLarge } = await diffText(root, base.commit);
     files.push(...parseDiff(text));
-    for (const index of tooLarge) files[index]!.tooLarge = true;
+    for (const { index, ...lines } of tooLarge)
+      Object.assign(files[index]!, lines, { tooLarge: true });
   }
   for (const path of await untrackedFiles(root)) {
     const content = untrackedContent(join(root, path));

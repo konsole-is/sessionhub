@@ -64,8 +64,10 @@ describe('the built-in themes', () => {
       }
     };
     for (const back of [...solid, ...plain])
-      for (const name of ['focus', 'test-lines'])
-        if (ratio(parse(values[name]!), back) < 3) failures.push(`${name} ${values[name]}`);
+      if (ratio(parse(values.focus!), back) < 3) failures.push(`focus ${values.focus}`);
+    for (const back of [...solid, ...plain, ...tinted])
+      if (ratio(parse(values['test-lines']!), back) < 3)
+        failures.push(`test-lines ${values['test-lines']}`);
     const isText = (name: string) => /^text(-(soft|muted|dim|faint))?$|-text$/.test(name);
     const names = Object.keys(values);
     check(

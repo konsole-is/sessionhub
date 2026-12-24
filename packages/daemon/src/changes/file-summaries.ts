@@ -178,7 +178,8 @@ function countUntracked(full: string): DiffCounts | null {
 async function trackedPatches(root: string, commit: string, paths: string[]) {
   const { text, tooLarge } = await diffText(root, commit, paths);
   const files = parseDiff(text);
-  for (const index of tooLarge) files[index]!.tooLarge = true;
+  for (const { index, ...lines } of tooLarge)
+    Object.assign(files[index]!, lines, { tooLarge: true });
   const patches = new Map<string, DiffFile>();
   for (const file of files) {
     const removed = patches.get(file.path);
