@@ -393,11 +393,16 @@ function scanAgy(
         const call = calls[i]!;
         const guarded = conditionalCall || conditionalPipeline || job.returned === 'possibly';
         const direct = loop && i === first && !background;
-        if (visit(call, job, guarded, aliases, direct) === 'loop-exit') return 'loop-exit';
+        const control = visit(call, job, guarded, aliases, direct);
+        if (control === 'loop-exit') return control;
         if (job.returned === 'always') {
           if (!background) return;
           i = end + 1;
           break;
+        }
+        if (control === 'failed-exec') {
+          const skip = call.negated ? '||' : '&&';
+          while (i < end && [skip, '|', '|&'].includes(calls[i]!.separator ?? '')) i++;
         }
         conditionalPipeline =
           job.lastpipe !== false &&
@@ -413,7 +418,7 @@ function scanAgy(
     conditionalCall: boolean,
     aliases: Aliases,
     directLoopStep = false,
-  ): 'loop-exit' | undefined => {
+  ): 'loop-exit' | 'failed-exec' | undefined => {
     const { words, group, command } = parsed;
     if (parsed.pipeline) {
       visited.clear();
@@ -685,6 +690,10 @@ function scanAgy(
       target &&
       !includeExecFallback &&
       (!canContinue || (runnable ?? (!lookup && isAgyExecutableName(target))));
+    const failedExec =
+      target && unconditional && !unbound && !includeExecFallback && !replacesShell
+        ? 'failed-exec'
+        : undefined;
     if (unconditional && (exits || replacesShell)) {
       for (let frame: Scope | undefined = scope; frame; frame = frame.parent)
         frame.returned = 'always';
@@ -874,7 +883,7 @@ function scanAgy(
       const executable = result.program === 'agy' ? undefined : result.program;
       if (runnable === false) {
         missingLaunch ??= { home, executable };
-        return;
+        return failedExec;
       }
       launch = {
         home: launch && launch.home !== home ? null : home,
@@ -972,6 +981,7 @@ function scanAgy(
         scope.saved = scope.home;
       scope.home = home;
     }
+    return failedExec;
   };
   const root: Scope = {
     functions: new Map(),
@@ -1544,6 +1554,7 @@ function shellWords(
   let loopBodies = 0;
   const groupEnds: GroupEnd[] = [];
   let previousPrefix = '';
+  let negated = false;
   const words: string[] = [];
   const spans: Span[] = [];
   const arithmetic: string[] = [];
@@ -1639,6 +1650,7 @@ function shellWords(
           if ((word === 'while' || word === 'until') && (blockShells.has(shell) || shell === 'zsh'))
             groupEnds.push('done');
           if (word === 'do') loopBodies++;
+          if (raw === '!') negated = !negated;
           previousPrefix = word;
           continue;
         }
@@ -1666,6 +1678,7 @@ function shellWords(
     depth,
     branchStarts,
     loopBodies,
+    negated,
     groupEnds,
   };
 }

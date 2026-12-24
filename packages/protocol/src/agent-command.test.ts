@@ -982,6 +982,20 @@ it('uses the PATH at each bare exec to decide whether Bash reaches a fallback', 
   });
 });
 
+it('skips the success branch after a failed exec in a command chain', () => {
+  const scan = (script: string) => agyCommand(script, 'bash', 'HOME', () => false);
+  expect(scan('exec /missing && agy; codex')).toBeUndefined();
+  expect(scan('exec /missing && HOME=/wrong agy; HOME=/right agy')?.home).toBe('/right');
+  expect(scan('exec /missing && agy || HOME=/right agy')?.home).toBe('/right');
+  expect(scan('exec /missing && echo text | agy && agy || HOME=/right agy')?.home).toBe('/right');
+  expect(scan('exec /missing/agy && HOME=/wrong agy || HOME=/right agy')?.home).toBe('/right');
+  expect(scan("bash -O execfail -c 'exec /missing && agy; codex'")).toBeUndefined();
+  expect(scan('! exec /missing && HOME=/right agy')?.home).toBe('/right');
+  expect(scan('! exec /missing || agy; codex')).toBeUndefined();
+  expect(scan('exec >/dev/null && HOME=/right agy')?.home).toBe('/right');
+  expect(scan('exec() { :; }; exec /missing && HOME=/right agy')?.home).toBe('/right');
+});
+
 it('finds the fallback after a failed interactive Bash exec', () => {
   const script = 'exec /missing; HOME=/work agy --server';
   expect(agyCommand(script)?.home).toBe('/work');
