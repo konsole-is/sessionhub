@@ -3,6 +3,8 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readlinkSync,
+  symlinkSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -146,6 +148,9 @@ it('preserves edits to the Sessionhub server and hook commands', () => {
 });
 
 it.each([
+  ['hooks.json', '{"tool":{"Stop":[{"command":"one","c\\u006fmmand":"two"}]}}'],
+  ['mcp_config.json', '{"mcpServers":{"other":{"command":"other"}},"mcpServers":{}}'],
+  ['.sessionhub.json', '{"hooks":{},"skills":{"sessionhub":"hash"},"skills":{}}'],
   ['hooks.json', '{'],
   ['hooks.json', '[]'],
   ['hooks.json', '{"sessionhub":null}'],
@@ -157,8 +162,9 @@ it.each([
   const file = join(config, name);
   writeFileSync(file, original);
   for (const action of ['install', 'status', 'remove'] as const) {
-    expect(geminiSetup(config, cli, action).problem).toContain(name);
+    const status = geminiSetup(config, cli, action);
     expect(read(file)).toEqual(original);
+    expect(status.problem).toContain(name);
   }
 });
 
@@ -199,4 +205,23 @@ it('preserves invalid UTF-8 bytes even inside an otherwise valid JSON string', (
   writeFileSync(mcp, raw);
   expect(geminiSetup(config, cli, 'install').problem).toContain('mcp_config.json');
   expect(readFileSync(mcp)).toEqual(raw);
+});
+
+it.skipIf(process.platform === 'win32')('leaves a dangling settings link in place', () => {
+  mkdirSync(config, { recursive: true });
+  symlinkSync('missing.json', hooks);
+  for (const action of ['status', 'install', 'remove'] as const) {
+    const status = geminiSetup(config, cli, action);
+    expect.soft(status.problem).toContain('hooks.json');
+    expect(readlinkSync(hooks)).toBe('missing.json');
+  }
+  expect(existsSync(join(config, 'missing.json'))).toBe(false);
+});
+
+it('preserves strings that contain JSON keys and colons', () => {
+  mkdirSync(config, { recursive: true });
+  const other = { command: 'echo', args: ['{"key":1,"key":2}', 'C:\\path\\', '":'] };
+  writeFileSync(mcp, JSON.stringify({ mcpServers: { other } }));
+  expect(geminiSetup(config, cli, 'install').mcp).toBe(true);
+  expect(json(mcp).mcpServers.other).toEqual(other);
 });

@@ -1,6 +1,6 @@
 import { isUtf8 } from 'node:buffer';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, unlinkSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { realPath } from '../fs/folders.ts';
 import { PROJECT_SKILL_MARKDOWN, PROJECT_SKILL_NAME } from '../agents/project-skill.ts';
@@ -21,7 +21,10 @@ export function read(file: string): string | undefined {
     if (!isUtf8(raw)) throw new Error('Invalid UTF-8. Correct the file and retry.');
     return raw.toString('utf8');
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      if (!lstatSync(file, { throwIfNoEntry: false })) return undefined;
+      throw new Error('The link target is missing. Restore it and retry.', { cause: error });
+    }
     throw error;
   }
 }

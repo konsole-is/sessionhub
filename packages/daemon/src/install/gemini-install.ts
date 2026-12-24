@@ -18,6 +18,21 @@ function object(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+function parseSettings(raw: string): Record<string, unknown> {
+  let parsedKeys = 0;
+  const data: unknown = JSON.parse(raw, (_key, value: unknown) => {
+    if (value !== null && typeof value === 'object' && !Array.isArray(value))
+      parsedKeys += Object.keys(value).length;
+    return value;
+  });
+  // JSON.parse keeps only the last value of a repeated key. Each colon outside a string
+  // in valid JSON marks a key, even when two spellings use different escapes.
+  const outsideStrings = raw.replace(/"(?:[^"\\]|\\.)*"/g, '');
+  if (outsideStrings.split(':').length - 1 !== parsedKeys)
+    throw new Error('Duplicate JSON keys. Remove the duplicates and retry.');
+  return object(data);
+}
+
 function hooksFor(cli: CliCommand) {
   const variables = Object.entries(cli.env ?? {}).map(([name, value]) => {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))
@@ -63,7 +78,7 @@ export function geminiSetup(
   try {
     original = read(manifest);
     owned = registry.parse(
-      original === undefined ? { hooks: {}, skills: {} } : JSON.parse(original),
+      original === undefined ? { hooks: {}, skills: {} } : parseSettings(original),
     );
   } catch {
     return { ...status, problem: manifest + ' could not be read. Correct the file and retry.' };
@@ -90,7 +105,7 @@ export function geminiSetup(
 
   const hooks = join(configDir, 'hooks.json');
   status.hooks = inspect(hooks, (raw) => {
-    const data = object(JSON.parse(raw ?? '{}'));
+    const data = parseSettings(raw ?? '{}');
     const entries = data.sessionhub === undefined ? {} : object(data.sessionhub);
     if (data.sessionhub !== undefined && !Object.keys(owned.hooks).length)
       throw new Error('The sessionhub hook group already exists.');
@@ -122,7 +137,7 @@ export function geminiSetup(
 
   const mcp = join(configDir, 'mcp_config.json');
   status.mcp = inspect(mcp, (raw) => {
-    const data = object(JSON.parse(raw || '{}'));
+    const data = parseSettings(raw || '{}');
     const servers = data.mcpServers === undefined ? {} : object(data.mcpServers);
     const entry = servers.sessionhub;
     if (entry !== undefined && !isDeepStrictEqual(entry, owned.mcp))
