@@ -299,6 +299,7 @@ export class GeminiAdapter {
           Number(payload.executionNum ?? 0) === 0;
         if (!launch.turn || newPrompt) {
           if (!launch.turn && event.event === 'PostToolUse') return;
+          launch.generation++;
           launch.activitySinceIdle = true;
           launch.turn = { reminded: false, hooksSeen: true };
           resetTurn(id, at);

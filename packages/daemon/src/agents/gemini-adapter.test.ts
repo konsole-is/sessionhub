@@ -876,11 +876,12 @@ it('keeps the active report during a continuation after an idle sample', async (
   expect(a.session()).toMatchObject({ state: 'waiting', attention: 'the build' });
 });
 
-it.each(['malformed', 'fork'])(
-  'discards a slow report superseded by a %s status',
+it.each(['malformed status', 'fork', 'new prompt'])(
+  'discards a slow report superseded by a %s',
   async (newer) => {
     const a = await start();
     await a.status('a');
+    if (newer === 'new prompt') await invoke('a');
     let resume!: () => void;
     const pending = new Promise<void>((done) => {
       resume = done;
@@ -895,12 +896,20 @@ it.each(['malformed', 'fork'])(
     });
     try {
       await waitFor(() => refresh.mock.calls.length > 0);
-      if (newer === 'malformed') await a.rawStatus('{');
-      else await a.status('fork');
+      if (newer === 'malformed status') await a.rawStatus('{');
+      else if (newer === 'fork') await a.status('fork');
+      else await hook('a', 'PreInvocation', { lastUserInput: 'Second request', invocationNum: 0 });
     } finally {
       refresh.mockRestore();
       resume();
       await old;
+    }
+    if (newer === 'new prompt') {
+      expect(a.session()).toMatchObject({ state: 'working', attention: null });
+      expect(daemon.sessions.geminiStatus(a.id)?.toolConfirmationPending).toBe(false);
+      await a.status('a', { agent_state: 'tool_use', tool_confirmation_pending: true });
+      expect(a.session().attentionKind).toBe('permission');
+      return;
     }
     expect(daemon.sessions.geminiStatus(a.id)).toBeUndefined();
     expect(a.session().state).toBe('idle');
