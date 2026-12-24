@@ -155,7 +155,8 @@ function scanAgy(
   singleInput: boolean,
   unknownHome = false,
 ): AgyLaunch | undefined {
-  type Home = string | null | undefined;
+  const unsetPath = Symbol('unset PATH');
+  type Home = AgyLaunch['home'] | typeof unsetPath;
   type Binding = ShellGroup | 'external';
   type Alias = { value: string; global: boolean };
   type Aliases = Map<string, { choices: Alias[]; conditional: boolean }>;
@@ -403,7 +404,19 @@ function scanAgy(
       parsed.subscripts.some((word) => indexWrites(scope, word))
     )
       scope.home = null;
-    const value = (i: number, key = variable, base?: Home) => {
+    for (const write of parsed.parameterWrites) {
+      if (scope.nameRefs.has(write.name)) scope.home = null;
+      if (write.name !== variable || (scope.home && scope.home !== unsetPath)) continue;
+      if (scope.home === '' && !write.ifEmpty) continue;
+      scope.home =
+        variable === 'PATH' &&
+        (scope.home === unsetPath || scope.home === '') &&
+        !conditionalCall &&
+        !parsed.conditional
+          ? write.literal
+          : null;
+    }
+    const value = (i: number, key = variable, base?: AgyLaunch['home']) => {
       const home = assignedHome(command, parsed.spans[i]!, words[i]!, key);
       if (!home?.startsWith('~')) return home;
       if (base === undefined) return scope.home === undefined ? home : null;
@@ -411,8 +424,8 @@ function scanAgy(
       return base + home.slice(1);
     };
     let index = 0;
-    let assigned: Home;
-    let tildeBase: Home;
+    let assigned: AgyLaunch['home'];
+    let tildeBase: AgyLaunch['home'];
     while (index < words.length) {
       const word = words[index]!;
       const match = bashOrZsh(shell) ? assignmentUpdate.exec(word) : null;
@@ -585,6 +598,19 @@ function scanAgy(
         conditionalCall || parsed.conditional || (variable !== 'PATH' && scope.home === null)
           ? null
           : assigned;
+    if (
+      program === 'exit' &&
+      !parsed.conditional &&
+      !conditionalCall &&
+      !bodies &&
+      !parsed.redirects.length &&
+      (words.length === index + 1 ||
+        (words.length === index + 2 && integerLiteral.test(words[index + 1]!)))
+    ) {
+      for (let frame: Scope | undefined = scope; frame; frame = frame.parent)
+        frame.returned = 'always';
+      return;
+    }
     if (program === 'return' && scope.inFunction) {
       scope.returned =
         parsed.conditional || conditionalCall || bodies || parsed.redirects.length
@@ -741,6 +767,7 @@ function scanAgy(
     });
     if (result.matches) {
       let home = result.home === undefined ? scope.home : result.home;
+      if (home === unsetPath) home = '';
       if (result.home?.startsWith('~') && scope.home !== undefined) home = null;
       if (unbound || (scope.attributed && assigned !== undefined)) home = null;
       const executable = result.program === 'agy' ? undefined : result.program;
@@ -773,7 +800,7 @@ function scanAgy(
           .slice(index + 1, key)
           .every((arg) => !arg.startsWith('-') || arg === '-v' || arg === '--')
       ) {
-        scope.home = parsed.conditional || conditionalCall || scope.attributed ? null : '';
+        scope.home = parsed.conditional || conditionalCall || scope.attributed ? null : unsetPath;
         return;
       }
       if (variable === 'PATH' && program === 'export' && words[key] !== variable) {
@@ -897,6 +924,12 @@ function startsRedirect(line: string, i: number, shell: string) {
   return shell !== 'bash' || line[i + 1] !== '(';
 }
 
+interface ParameterWrite {
+  name: string;
+  ifEmpty: boolean;
+  literal: string | null;
+}
+
 /** A shell word with outer quotes removed and nested expansions left unevaluated. */
 function shellWord(
   line: string,
@@ -905,6 +938,7 @@ function shellWord(
   mode: 'simple' | 'command' | 'argument',
   arithmetic: string[],
   subscripts: string[],
+  parameterWrites: ParameterWrite[],
 ) {
   const closers: string[] = [];
   let expansion: { arithmeticStart?: number; depth: number } | undefined;
@@ -1010,6 +1044,17 @@ function shellWord(
       if (!closers.length && (c === '"' || c === "'")) continue;
     } else if (close !== "'") {
       if (c === '$' && (next === '(' || next === '{' || (shell === 'bash' && next === '['))) {
+        if (next === '{' && shell !== 'fish' && !expansion && !closers.includes('`')) {
+          const write = /^([a-zA-Z_]\w*)(:?)=([^}]*)}/.exec(line.slice(i + 2));
+          if (write) {
+            const value = write[3]!;
+            parameterWrites.push({
+              name: write[1]!,
+              ifEmpty: !!write[2],
+              literal: /[$`\\'"~{}]/.test(value) || closers.includes('}') ? null : value,
+            });
+          }
+        }
         if (!expansion && !closers.includes('`')) {
           if (next === '(') {
             expansion = { depth: closers.length };
@@ -1322,6 +1367,7 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
             ...parsed,
             words: [],
             spans: [],
+            parameterWrites: [],
             group,
             conditional: group.conditional,
             pipeline: group.pipeline || parsed.pipeline,
@@ -1375,6 +1421,7 @@ function shellWords(
   const spans: Span[] = [];
   const arithmetic: string[] = [];
   const subscripts: string[] = [];
+  const parameterWrites: ParameterWrite[] = [];
   const redirects: string[] = [];
   let hereString: string | undefined;
   let fd = '';
@@ -1435,6 +1482,7 @@ function shellWords(
           : 'command',
       arithmetic,
       subscripts,
+      parameterWrites,
     );
     if (end === start) break;
     i = end;
@@ -1482,6 +1530,7 @@ function shellWords(
     spans,
     arithmetic,
     subscripts,
+    parameterWrites,
     end: insertion,
     stop: i,
     redirects,

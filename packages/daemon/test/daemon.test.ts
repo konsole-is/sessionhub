@@ -1637,6 +1637,10 @@ describe('daemon over its socket', () => {
       expect(result.auth).toBeUndefined();
       expect(geminiSignInHint(result)).toBeDefined();
     }
+    await profile('bash -c \'unset PATH; : "${PATH:=' + slashed(bin) + '}"; agy --server\'');
+    expect(await status()).toMatchObject({ ...target, available: true, auth: 'signed-out' });
+    await profile("bash -c 'exit 0; HOME=/wrong agy --server'");
+    expect(await client.request('install.status', { profile: 'gemini' })).toEqual([]);
     await profile(`unset PATH; "${join(bin, windows ? 'agy.cmd' : 'agy')}" --server`);
     expect(await status()).toMatchObject({ ...target, available: true, auth: 'signed-out' });
     for (const command of ['PATH="$TOOLS:$PATH" agy', 'PATH=./bin agy', 'env -u PATH agy']) {

@@ -893,6 +893,32 @@ it.each(['return', 'return 1', 'builtin return', 'command return', '{ return; }'
   },
 );
 
+it.each([
+  'exit',
+  'exit 1',
+  'builtin exit',
+  'command exit 0',
+  '{ exit; }',
+  'stop() { exit; }; stop',
+])('ignores Gemini launches after an unconditional shell exit in %s', (step) => {
+  expect(agyCommand(step + '; HOME=/wrong agy')).toBeUndefined();
+  expect(agyCommand('HOME=/work agy; ' + step + '; HOME=/wrong agy')?.home).toBe('/work');
+});
+
+it.each([
+  '(exit; HOME=/wrong agy)',
+  'exit | cat',
+  'true | exit',
+  'exit & wait',
+  'if false; then exit; fi',
+  'false && exit',
+  'exit 0 1',
+  'exit() { :; }; exit',
+  "bash -c 'exit; HOME=/wrong agy'",
+])('keeps the reachable Gemini launch after %s', (step) => {
+  expect(agyCommand(step + '; HOME=/right agy')?.home).toBe('/right');
+});
+
 it('keeps changes made before a function returns and resumes its caller', () => {
   const helper = 'setup() { declare -gx HOME=/work; return; declare -gx HOME=/wrong; }; ';
   expect(agyCommand(helper + 'run() { setup; agy; }; run')?.home).toBe('/work');
@@ -1316,6 +1342,25 @@ it.each(['agy.bat', 'AGY.COM', 'C:/Program Files/agy.bat', '/opt/bin/agy.com'])(
   (name) => {
     expect(agyCommand(`exec "${name}" --server`)?.executable).toBe(name);
     expect(isAgyCommand(`echo "${name}"`)).toBe(false);
+  },
+);
+
+it.each(['bash', 'dash', 'sh'])(
+  'tracks PATH assignments from parameter expansion in %s',
+  (shell) => {
+    const path = (setup: string) => agyCommand(setup + '; agy', shell)?.searchPath;
+    expect(path('unset PATH; : "${PATH:=/tools}"')).toBe('/tools');
+    expect(path('unset PATH; : ${PATH=/tools}')).toBe('/tools');
+    expect(path('PATH=; : "${PATH:=/tools:/bin}"')).toBe('/tools:/bin');
+    expect(path('PATH=; : "${PATH=/tools}"')).toBe('');
+    expect(path('PATH=/bin; : "${PATH:=/tools}"')).toBe('/bin');
+    expect(path('PATH=; : "${PATH:-/tools}"')).toBe('');
+    expect(path("PATH=; : '${PATH:=/tools}'")).toBe('');
+    expect(path('PATH=; : \\${PATH:=/tools}')).toBe('');
+    expect(path('PATH=; (: "${PATH:=/tools}")')).toBe('');
+    expect(path('PATH=; : "$(: ${PATH:=/tools})"')).toBe('');
+    expect(path('PATH=; : "${PATH:=$DEFAULT}"')).toBeNull();
+    expect(path('PATH=; test -n "$MODE" && : "${PATH:=/tools}"')).toBeNull();
   },
 );
 
