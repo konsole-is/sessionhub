@@ -3669,6 +3669,25 @@ describe('daemon over its socket', () => {
         expect(existsSync(join(home, 'unexpected'))).toBe(false);
       });
 
+      for (const name of ['csh', 'bsd-csh', 'tcsh']) {
+        const shell = process.env.PATH?.split(delimiter)
+          .map((dir) => join(dir, name))
+          .find(existsSync);
+        it.skipIf(process.platform === 'win32' || !shell)(
+          `launches Gemini and reports a failed attachment with ! in the ${name} runtime path`,
+          async () => {
+            paths = { ...paths, runtimeDir: join(home, 'shell !runtime') };
+            await useGemini(undefined, shell);
+            writeFileSync(join(home, 'attach-fail'), '');
+            const { id } = await daemon.sessions.create({ cwd: repo });
+            const [agent] = daemon.sessions.terminals(id);
+            await waitFor(() => daemon.host.buffer(agent!.id).includes('connection refused'));
+            await waitFor(() => !!daemon.sessions.terminals(id)[0]?.geminiFailed);
+            expect(daemon.host.isAlive(agent!.id)).toBe(true);
+          },
+        );
+      }
+
       const zsh = process.env.PATH?.split(delimiter)
         .map((dir) => join(dir, 'zsh'))
         .find(existsSync);
@@ -3685,6 +3704,7 @@ describe('daemon over its socket', () => {
         '{ agy --server; }',
         '(agy --server)',
         'env NO_COLOR=1 agy --server',
+        ...(process.platform === 'win32' ? [] : ["env -S 'agy --server'"]),
         'command agy --server',
         'builtin command agy --server',
         'case local in local) agy --server ;; esac',

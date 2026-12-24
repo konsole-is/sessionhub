@@ -4,7 +4,7 @@
  * never splits a word, also when it holds spaces.
  */
 export function fillTemplate(template: string, values: Record<string, string>): string[] {
-  return templateWords(template).map((part) =>
+  return splitWords(template, 'template').map((part) =>
     part.replace(/\{(\w+)\}/g, (match, key: string) =>
       Object.hasOwn(values, key) ? values[key]! : match,
     ),
@@ -23,11 +23,24 @@ function endsCommand(line: string, i: number): boolean {
   return ';|&\n'.includes(line[i]!);
 }
 
-function templateWords(template: string): string[] {
+function splitWords(text: string, mode: 'template' | 'env'): string[] {
   const words: string[] = [];
   let word: string | null = null;
   let quote: string | null = null;
-  for (const char of template) {
+  for (let i = 0; i < text.length; i++) {
+    let char = text[i]!;
+    if (mode === 'env') {
+      if (char === '#' && word === null) break;
+      if (char === '\\' && quote !== "'" && i + 1 < text.length) {
+        const escape = text[++i]!;
+        if (escape === 'c') break;
+        if (escape !== '_') {
+          word = (word ?? '') + escape;
+          continue;
+        }
+        char = ' ';
+      }
+    }
     if (quote) {
       if (char === quote) quote = null;
       else word += char;
@@ -368,6 +381,22 @@ function agentCommand(
     ) {
       index++;
       continue;
+    }
+    if (env && agent === 'agy') {
+      const split = /^(?:-([iv]*)S|--split-string(?:=|$))/.exec(word);
+      if (split) {
+        const separate = split[0] === word && !word.endsWith('=');
+        const value = separate ? words[index + 1] : word.slice(split[0].length);
+        if (value === undefined) break;
+        const args = splitWords(value, 'env');
+        if (split[1]?.includes('i')) args.unshift('-i');
+        const end = index + (separate ? 2 : 1);
+        const span = spans[end - 1]!;
+        words = [...args, ...words.slice(end)];
+        spans = [...args.map(() => span), ...spans.slice(end)];
+        index = -1;
+        continue;
+      }
     }
     if (zshModifiers && (word === 'noglob' || word === 'nocorrect')) continue;
     if (word.startsWith('-')) continue;

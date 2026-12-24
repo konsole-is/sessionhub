@@ -3220,9 +3220,10 @@ export class SessionService {
       }
       if (launch) this.mcpCallers.set(launch.token, { record, launch });
       let input = launch?.command ?? command;
+      const name = this.shellName();
+      const csh = ['csh', 'tcsh', 'bsd-csh'].includes(name);
       if (sibling) {
-        const name = this.shellName();
-        if (['csh', 'tcsh', 'bsd-csh'].includes(name)) {
+        if (csh) {
           const folder = shellQuote(cwd).replaceAll('!', '\\!');
           input = `unalias cd\rcd ${folder} && ( ${input} )`;
         } else {
@@ -3238,7 +3239,7 @@ export class SessionService {
             this.notifier.changed('terminals', record.sessionId);
           });
           this.geminiExits.set(record.id, exit);
-          input += exit.suffix;
+          input += csh ? exit.suffix.replaceAll('!', '\\!') : exit.suffix;
         }
         this.host.write(record.id, input + '\r');
       } catch (error) {

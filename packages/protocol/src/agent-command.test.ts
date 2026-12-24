@@ -141,6 +141,32 @@ it('skips heredoc text and resumes scanning after the last delimiter', () => {
   expect(isAgyCommand('cat <<< example\nagy --server')).toBe(true);
 });
 
+it.each([
+  "env -S 'agy --server'",
+  'env -S"NO_COLOR=1 agy --server"',
+  "env --split-string 'agy --server'",
+  "env -iS'/opt/agy --server'",
+  "env --split-string='-u COLOR /opt/agy --server'",
+  'env -S \'"/tools dir/agy" --server\'',
+  "env -S 'agy\\_--server'",
+  "exec /usr/bin/env -S '-C /work agy' --server",
+])('recognizes the Antigravity program inside %s', (command) => {
+  expect(isAgyCommand(command)).toBe(true);
+});
+
+it.each([
+  "env -S 'codex --profile agy'",
+  "env --split-string='echo ; agy --server'",
+  "env -S 'LABEL=agy codex'",
+  "env -S '-a agy codex'",
+  "env -S '# agy --server' codex",
+  "env -S '-C /opt/agy codex'",
+  "echo env -S 'agy --server'",
+  "env -S 'codex' -S 'agy --server'",
+])('ignores mentions of agy in %s', (command) => {
+  expect(isAgyCommand(command)).toBe(false);
+});
+
 it('distinguishes Bash builtin command launches from lookups', () => {
   expect(isAgyCommand('builtin command agy --server')).toBe(true);
   expect(isAgyCommand('builtin command -v agy && codex')).toBe(false);
