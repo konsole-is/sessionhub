@@ -236,6 +236,47 @@ it('keeps Bash pipeline changes in the stage that made them', () => {
   expect(agyCommand('{ declare -gx HOME=/work; }; agy')).toEqual({ home: '/work' });
 });
 
+it('keeps only the final Zsh pipeline stage in the calling shell', () => {
+  const zsh = (command: string) => agyCommand(command, 'zsh');
+  const inherited = { home: undefined };
+  expect(zsh('typeset -gx HOME=/work | cat; agy')).toEqual(inherited);
+  expect(zsh('typeset -gx HOME=/start; typeset -gx HOME=/work | agy')).toEqual({ home: '/start' });
+  expect(zsh('true | typeset -gx HOME=/work |& cat; agy')).toEqual(inherited);
+  expect(zsh('{ typeset -gx HOME=/work; } | cat; agy')).toEqual(inherited);
+  expect(zsh('setup() { typeset -gx HOME=/work; }; setup | cat; agy')).toEqual(inherited);
+  expect(zsh('true | typeset -gx HOME=/work; agy')).toEqual({ home: '/work' });
+  expect(zsh('true | { typeset -gx HOME=/work; }; agy')).toEqual({ home: '/work' });
+  expect(zsh('read HOME < file | cat; agy')).toEqual(inherited);
+  expect(zsh('print /work | read -r HOME; agy')).toEqual({ home: null });
+  expect(agyCommand('echo /work | read HOME; agy', 'bash')).toEqual(inherited);
+});
+
+it('does not guess a home assigned by read', () => {
+  for (const shell of ['bash', 'zsh', 'sh']) {
+    expect(agyCommand('IFS= read -r HOME < file; agy', shell)).toEqual({ home: null });
+    expect(agyCommand('read first HOME && agy', shell)).toEqual({ home: null });
+    expect(agyCommand('dest=HOME; read -r "$dest"; agy', shell)).toEqual({ home: null });
+    expect(agyCommand('read HOME; HOME=/fixed agy', shell)).toEqual({ home: '/fixed' });
+    expect(agyCommand('(read HOME); agy', shell)).toEqual({ home: undefined });
+  }
+  expect(agyCommand('builtin read -r "HOME?Folder" <<< /work; agy', 'zsh')).toEqual({ home: null });
+  expect(agyCommand('command read -r USERPROFILE; agy', 'bash', 'USERPROFILE')).toEqual({
+    home: null,
+  });
+  expect(agyCommand('read -aHOME; agy')).toEqual({ home: null });
+  expect(agyCommand('read "HOME[0]"; agy')).toEqual({ home: null });
+});
+
+it('distinguishes read targets from prompts, input and ordinary arguments', () => {
+  const inherited = { home: undefined };
+  expect(agyCommand('read -rp HOME response; agy')).toEqual(inherited);
+  expect(agyCommand('read -d HOME other; agy', 'zsh')).toEqual(inherited);
+  expect(agyCommand('read -dend HOME <<< /worke; agy', 'zsh')).toEqual({ home: null });
+  expect(agyCommand('read answer <<< HOME; agy')).toEqual(inherited);
+  expect(agyCommand('echo read HOME; agy')).toEqual(inherited);
+  expect(agyCommand('read OTHER; agy')).toEqual(inherited);
+});
+
 it('keeps a background list in its own shell scope', () => {
   const inherited = { home: undefined };
   expect(agyCommand('declare -gx HOME=/work & wait; agy')).toEqual(inherited);

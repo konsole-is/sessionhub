@@ -231,6 +231,10 @@ export function agyCommand(
       if (assigned !== undefined) scope.home = null;
       return;
     }
+    if (program === 'read') {
+      if (readAssigns(words, index + 1, shell, variable)) scope.home = null;
+      return;
+    }
     const removal = functionRemoval(shell, words, index);
     if (removal) {
       for (const name of removal.names) define(name, 'external', removal.uncertain);
@@ -489,6 +493,25 @@ const bashUpdate = /^([A-Za-z_]\w*)(?:\+|\[[^\]]+\]\+?)=/;
 const functionHeader =
   /^(?:function[ \t]+([\w.-]+)(?:[ \t]*\([ \t]*\))?|([\w.-]+)[ \t]*\([ \t]*\))\s*(?:#[^\n]*\n\s*)*([({])/;
 
+function readAssigns(words: string[], index: number, shell: string, variable: string): boolean {
+  const target = (word: string) => {
+    const name = shell === 'zsh' ? word.split('?', 1)[0]! : word;
+    return name === variable || name.startsWith(variable + '[') || /[$`]/.test(name);
+  };
+  while (words[index]?.startsWith('-')) {
+    const option = words[index++]!;
+    if (option === '--') break;
+    if (shell === 'zsh' && /^-[^d]*d$/.test(option)) index++;
+    if (shell === 'bash') {
+      const arg = /^-[eErs]*([adinNptu])(.*)$/.exec(option);
+      if (!arg) continue;
+      const value = arg[2] || words[index++];
+      if (arg[1] === 'a') return !!value && target(value);
+    }
+  }
+  return words.slice(index).some(target);
+}
+
 function functionRemoval(shell: string, words: string[], index: number) {
   if (shell === 'fish')
     return words[index] === 'functions' && ['-e', '--erase'].includes(words[index + 1] ?? '')
@@ -516,15 +539,17 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
   let shortCircuit = false;
   let guardedBraces = 0;
   let afterPipe = false;
+  const pipelineGroups = mode === 'compound' && (shell === 'bash' || shell === 'zsh');
   let start = 0;
   while (start < command.length) {
     const parsed: ShellCall = shellWords(command, shell, undefined, start, mode);
     const { words, stop } = parsed;
     const end = command[stop] === '#' ? command.indexOf('\n', stop) : stop;
     const pair = command.slice(end, end + 2);
-    const bash = mode === 'compound' && shell === 'bash';
     const separator =
-      pair === '||' || pair === '&&' || (bash && pair === '|&') ? pair : (command[end] ?? '');
+      pair === '||' || pair === '&&' || (pipelineGroups && pair === '|&')
+        ? pair
+        : (command[end] ?? '');
     let executable = words.length > 0;
     if (mode === 'compound') {
       parsed.separator = separator;
@@ -543,7 +568,7 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
         if (
           keyword === '}' &&
           guardedBraces &&
-          (bash ? !groups.at(-1)?.name : groups.at(-1)?.depth !== 1)
+          (pipelineGroups ? !groups.at(-1)?.name : groups.at(-1)?.depth !== 1)
         )
           guardedBraces--;
       }
@@ -551,7 +576,7 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
       parsed.conditional = conditional;
       if (words.length || parsed.depth) shortCircuit = false;
       if (separator === '&&' || separator === '||') shortCircuit = true;
-      if (bash) {
+      if (pipelineGroups) {
         for (let i = 0; i < parsed.depth; i++) {
           groups.push({ conditional, pipeline: afterPipe, calls: [], subshell: false, depth: 1 });
           afterPipe = false;
@@ -559,7 +584,8 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
         if (words.length || separator === '(') {
           const pipe = separator === '|' || separator === '|&';
           parsed.pipeline = afterPipe || pipe;
-          afterPipe = pipe;
+          // Zsh runs the last pipeline stage in the current shell.
+          afterPipe = shell === 'bash' && pipe;
         }
       }
       if (fish && keyword === 'function' && words[1] && !words[1].startsWith('-')) {
@@ -570,7 +596,7 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
         const header = functionHeader.exec(command.slice(first.start));
         if (header) {
           const parent = groups.at(-1);
-          if (!bash && parent) parent.depth += parsed.depth;
+          if (!pipelineGroups && parent) parent.depth += parsed.depth;
           groups.push({
             name: header[1] ?? header[2]!,
             conditional,
@@ -599,7 +625,7 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
       if (group) {
         const closes = keyword === (fish ? 'end' : '}');
         if (executable && !closes) group.calls.push(parsed);
-        if (!bash) group.depth += parsed.depth;
+        if (!pipelineGroups) group.depth += parsed.depth;
         if (fishBlock) group.depth++;
         if (closes) group.depth--;
         if (group.subshell ? separator === ')' && !casePattern : !group.depth) {

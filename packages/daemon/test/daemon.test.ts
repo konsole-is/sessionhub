@@ -1559,6 +1559,31 @@ describe('daemon over its socket', () => {
     ]);
   });
 
+  it.skipIf(process.platform === 'win32')(
+    'chooses Gemini setup in Zsh from the final pipeline stage',
+    async () => {
+      await restartDaemon(undefined, { env: { ...daemonEnv(), PATH: home, SHELL: '/bin/zsh' } });
+      const work = join(home, 'work home');
+      await setConfig({
+        agents: {
+          isolated: { command: `typeset -gx HOME="${work}" | cat; agy --server`, resume: null },
+          changed: { command: `true | typeset -gx HOME="${work}"; agy --server`, resume: null },
+          dynamic: { command: 'print /work | read -r HOME; agy --server', resume: null },
+        },
+      });
+      const check = (profile: string) => client.request('install.status', { profile });
+      expect(await check('isolated')).toMatchObject([
+        { configDir: join(home, '.gemini', 'config') },
+      ]);
+      expect(await check('changed')).toMatchObject([
+        { configDir: join(work, '.gemini', 'config') },
+      ]);
+      expect(await check('dynamic')).toMatchObject([
+        { agent: 'gemini', configDir: '', problem: expect.stringContaining('--config-dir') },
+      ]);
+    },
+  );
+
   it('connects Gemini in the profile home and refuses to guess a dynamic home', async () => {
     const work = join(home, 'work home');
     const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
