@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom';
 import type { Project, Session } from '@sessionhub/protocol';
 import type { NoticeSource } from '../shared/bridge.ts';
 import { bridge, request } from './api/bridge.ts';
-import { useConfig, useProjects, useSessions } from './api/queries.ts';
+import { useConfig, useProjectsQuery, useSessions } from './api/queries.ts';
 import { useKeyedAction } from './api/useAction.ts';
 import { useConnection } from './api/useConnection.ts';
 import { Kbd } from './components/Kbd.tsx';
@@ -51,6 +51,13 @@ import {
   useZoneRegistry,
   type ZoneRegistry,
 } from './keys/FocusZones.tsx';
+import {
+  isFirstLaunch,
+  LAST_SESSION,
+  readStoredLaunch,
+  storeSetup,
+} from './features/setup/first-launch.ts';
+import { SetupPage, type SetupScreen } from './features/setup/SetupPage.tsx';
 import { loadPage } from './load-page.ts';
 import { keyParts } from './keys/shortcuts-map.ts';
 import { useShortcuts } from './keys/useShortcuts.ts';
@@ -62,8 +69,8 @@ import type { GitTarget } from './features/git/target.ts';
 import { afterDialogs, dialogOrInboxOpen } from './components/Dialog.tsx';
 import type { TourPlace } from './features/tour/tour.ts';
 
-const LAST_SESSION = 'sessionhub.lastSession';
 const noSessions: Session[] = [];
+const noProjects: Project[] = [];
 const noPlacement: Placement = [];
 const agentZone: Zone = { kind: 'agent' };
 const panelZone: Zone = { kind: 'panel' };
@@ -115,8 +122,10 @@ export function App({
   openAt?: { session?: string; settings?: SectionId };
 }) {
   const connection = useConnection();
-  const { data: sessions = noSessions, isFetching: loadingSessions } = useSessions();
-  const projects = useProjects();
+  const sessionsRead = useSessions();
+  const { data: sessions = noSessions, isFetching: loadingSessions } = sessionsRead;
+  const projectsRead = useProjectsQuery();
+  const projects = projectsRead.data ?? noProjects;
   const config = useConfig();
   const starts = useStarts();
   // A start leaves when the sessions list holds its session, so the session never shows twice.
@@ -150,9 +159,26 @@ export function App({
     () => openAt.session ?? localStorage.getItem(LAST_SESSION),
   );
   const [requestedTab, setTab] = useState<Tab | null>(null);
-  const [view, setView] = useState<'session' | 'settings' | 'project'>(
+  const [view, setView] = useState<'session' | 'settings' | 'project' | 'setup'>(
     openAt.settings ? 'settings' : 'session',
   );
+  // Read before this launch stores a session of its own.
+  const [stored] = useState(readStoredLaunch);
+  // The screen at which setup goes on, until the user finishes or skips it.
+  const [setupAt, setSetupAt] = useState<SetupScreen | null>(null);
+  const [launchDecided, setLaunchDecided] = useState(tourPlace !== undefined);
+  if (!launchDecided && sessionsRead.isSuccess && projectsRead.isSuccess) {
+    setLaunchDecided(true);
+    if (isFirstLaunch({ sessions, projects, stored })) {
+      setSetupAt('welcome');
+      if (view === 'session' && selectedId === null) setView('setup');
+    }
+  }
+  const decidingLaunch =
+    !launchDecided &&
+    stored.setup === null &&
+    selectedId === null &&
+    (sessionsRead.isFetching || projectsRead.isFetching);
   // The project that the project view shows.
   const [projectId, setProjectId] = useState<string | null>(null);
   const sessionActions = useRef<SessionActions>(null);
@@ -315,8 +341,8 @@ export function App({
   }
   const switchTarget = useSessionSwitcher({
     active: order,
-    // The project view shows no session, so Ctrl+Tab can open the one that was open before.
-    current: view === 'project' ? null : currentId,
+    // The project view and setup show no session, so Ctrl+Tab can open the one behind them.
+    current: view === 'project' || view === 'setup' ? null : currentId,
     enabled: () => !touring && !dialogOrInboxOpen(),
     onOpen: select,
   });
@@ -603,6 +629,7 @@ export function App({
         const previous = back((route) => {
           if (route.view === 'project')
             return projects.some((project) => project.id === route.projectId);
+          if (route.view === 'setup') return setupAt !== null;
           return (
             route.view === 'settings' ||
             sessions.some(
@@ -742,6 +769,7 @@ export function App({
     };
   }, [
     back,
+    setupAt,
     reader,
     closeFile,
     remember,
@@ -812,10 +840,17 @@ export function App({
     },
     [goToZone],
   );
+  // The session behind Settings is then one that the app picked, and it offers no way to setup.
+  const settingsOverSetup = setupAt !== null && selectedId === null && selected !== null;
   const closeSettings = useCallback(() => {
     leaveSettings();
-    setView('session');
-  }, [leaveSettings]);
+    setView(settingsOverSetup ? 'setup' : 'session');
+  }, [leaveSettings, settingsOverSetup]);
+  const openSetup = () => {
+    remember();
+    setSetupAt((at) => at ?? 'agents');
+    setView('setup');
+  };
   const launcherKeys = keyParts(shortcutMap.get('launcher')?.text ?? '', platform);
 
   const content = (
@@ -859,7 +894,12 @@ export function App({
             <Sidebar
               grouped={grouped}
               starts={shownStarts}
-              selectedId={view === 'project' ? null : (currentId ?? selectedStart?.key ?? null)}
+              selectedId={
+                view === 'project' || view === 'setup'
+                  ? null
+                  : (currentId ?? selectedStart?.key ?? null)
+              }
+              settingUp={view === 'setup'}
               switchTargetId={switchTarget}
               onSelect={select}
               selectedProjectId={view === 'project' ? projectId : null}
@@ -877,7 +917,28 @@ export function App({
               <SettingsView
                 onClose={closeSettings}
                 initialSection={settingsSection}
-                backLabel={selected ? 'Back to the session' : 'Back'}
+                backLabel={
+                  settingsOverSetup ? 'Back to setup' : selected ? 'Back to the session' : 'Back'
+                }
+                onRunSetup={openSetup}
+              />
+            ) : view === 'setup' ? (
+              <SetupPage
+                startAt={setupAt ?? 'done'}
+                onScreen={(screen) => {
+                  setSetupAt(screen === 'done' ? null : screen);
+                  if (screen === 'done') storeSetup('done');
+                }}
+                onClose={() => {
+                  storeSetup('skipped');
+                  setSetupAt(null);
+                  setView('session');
+                }}
+                onOpenLauncher={() => {
+                  setView('session');
+                  setLauncher('session');
+                }}
+                onStartTour={(tour) => loadPage({ page: 'tour', tour })}
               />
             ) : view === 'project' && projectId ? (
               <ProjectView
@@ -905,10 +966,16 @@ export function App({
                   if (pageSession) finishStart(pageSession.id);
                 }}
               />
+            ) : decidingLaunch ? (
+              <div className={styles.empty} />
             ) : !selected ? (
-              <EmptyView launcherKeys={launcherKeys} onOpenSettings={openSettings} />
+              <EmptyView
+                launcherKeys={launcherKeys}
+                onOpenSettings={openSettings}
+                onContinueSetup={setupAt && openSetup}
+              />
             ) : null}
-            {view === 'session' && pageSession && (
+            {view === 'session' && pageSession && !decidingLaunch && (
               <FocusZonesProvider value={selectedStart ? null : zones}>
                 <div
                   hidden={!!selectedStart}
@@ -1043,15 +1110,26 @@ export function App({
 function EmptyView({
   launcherKeys,
   onOpenSettings,
+  onContinueSetup,
 }: {
   launcherKeys: string[];
   onOpenSettings: () => void;
+  /** Null when no setup waits. */
+  onContinueSetup: (() => void) | null;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useFocusZone(pageZone, ref);
   return (
     <div ref={ref} className={styles.empty}>
       <p>No session is open.</p>
+      {onContinueSetup && (
+        <p>
+          <button type="button" className={styles.link} onClick={onContinueSetup}>
+            Continue setup
+          </button>{' '}
+          to connect your agents and find your repositories.
+        </p>
+      )}
       {launcherKeys.length > 0 ? (
         <p>
           Press{' '}

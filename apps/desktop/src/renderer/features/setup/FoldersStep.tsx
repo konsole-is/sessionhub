@@ -44,7 +44,8 @@ export function FoldersStep({ config, save, errors }: SectionProps) {
   };
 
   const result = (folder: SetupFolder | undefined) => {
-    if (!folder) return <span className={settings.hint}>{error ? '' : 'Counting…'}</span>;
+    if (!folder)
+      return <span className={settings.hint}>{error || data === null ? '' : 'Counting…'}</span>;
     if (!folder.exists) return <Badge tone="attention">Folder not found</Badge>;
     return (
       <span className={folder.repositories > 0 ? styles.count : settings.hint}>

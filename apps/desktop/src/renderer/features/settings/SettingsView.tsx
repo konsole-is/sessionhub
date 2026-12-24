@@ -63,12 +63,15 @@ export function SettingsView({
   onClose,
   backLabel = 'Back',
   initialSection = 'general',
+  onRunSetup,
 }: {
   onClose: () => void;
   /** The text of the Back button, such as "Back to the session". */
   backLabel?: string;
   /** The section that shows when the page opens. */
   initialSection?: SectionId;
+  /** Opens setup. Settings offers no setup without it. */
+  onRunSetup?: () => void;
 }) {
   const config = useConfig();
   const { save, errors } = useSave();
@@ -307,7 +310,12 @@ export function SettingsView({
                           <Icon name="chevron" size={12} />
                         </button>
                       )}
-                      <Section id={item.id} props={props} onOpen={openTabFromPanel} />
+                      <Section
+                        id={item.id}
+                        props={props}
+                        onOpen={openTabFromPanel}
+                        onRunSetup={onRunSetup}
+                      />
                     </div>
                   ),
               )}
@@ -323,15 +331,17 @@ function Section({
   id,
   props,
   onOpen,
+  onRunSetup,
 }: {
   id: SectionId;
   props: SectionProps;
   onOpen: (id: SectionId) => void;
+  onRunSetup: (() => void) | undefined;
 }) {
   const { config, save, errors } = props;
   switch (id) {
     case 'general':
-      return <General {...props} />;
+      return <General {...props} onRunSetup={onRunSetup} />;
     case 'themes':
       return <ThemesSection {...props} />;
     case 'agents':
@@ -390,7 +400,12 @@ function Section({
   }
 }
 
-function General({ config, save, errors }: SectionProps) {
+function General({
+  config,
+  save,
+  errors,
+  onRunSetup,
+}: SectionProps & { onRunSetup: (() => void) | undefined }) {
   return (
     <>
       <SettingsGroup id="launcher">
@@ -453,7 +468,7 @@ function General({ config, save, errors }: SectionProps) {
           }
         />
       </SettingsGroup>
-      <WalkthroughGroup />
+      <WalkthroughGroup onRunSetup={onRunSetup} />
     </>
   );
 }

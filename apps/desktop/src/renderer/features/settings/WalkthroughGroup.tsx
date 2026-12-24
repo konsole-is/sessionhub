@@ -9,11 +9,24 @@ import styles from './Settings.module.css';
 
 const rows = Object.entries(tours) as [TourId, TourInfo][];
 
-/** The tours, each with a button that starts it. */
-export function WalkthroughGroup() {
+/** Setup and the tours, each with a button that starts it. */
+export function WalkthroughGroup({ onRunSetup }: { onRunSetup?: () => void }) {
   const [asked, setAsked] = useState<TourId | null>(null);
   return (
     <SettingsGroup id="walkthrough">
+      {onRunSetup && (
+        <div className={styles.row}>
+          <div className={styles.rowText}>
+            <span className={styles.label}>Setup</span>
+            <span className={styles.hint}>
+              Connect your agents, find your repositories and see the recommended settings.
+            </span>
+          </div>
+          <Button size="sm" aria-label="Run setup again" onClick={onRunSetup}>
+            Run again
+          </Button>
+        </div>
+      )}
       {rows.map(([id, { subject, summary }]) => (
         <div key={id} className={styles.row}>
           <div className={styles.rowText}>

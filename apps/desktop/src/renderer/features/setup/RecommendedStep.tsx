@@ -37,6 +37,7 @@ function Section({
 
 export function RecommendedStep({ config, save, errors }: SectionProps) {
   const { reviews, worktrees } = config;
+  const github = useSetupGithub();
   return (
     <>
       <Section id="setup-auto-fix" title="Auto-fix" mark={<Badge tone="accent">Recommended</Badge>}>
@@ -67,17 +68,18 @@ export function RecommendedStep({ config, save, errors }: SectionProps) {
           }
         />
       </Section>
-      <Section id="setup-github" title="GitHub">
-        <Github />
-      </Section>
+      {github.data !== null && (
+        <Section id="setup-github" title="GitHub">
+          <Github {...github} />
+        </Section>
+      )}
     </>
   );
 }
 
 /** Whether the GitHub CLI works, and what the user must do when it does not. */
-function Github() {
+function Github({ data, error, isFetching }: ReturnType<typeof useSetupGithub>) {
   const client = useQueryClient();
-  const { data, error, isFetching } = useSetupGithub();
   const state = data?.state;
   const readAgain = () => void client.invalidateQueries({ queryKey: keys.setupGithub });
   return (

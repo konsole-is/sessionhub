@@ -62,11 +62,14 @@ const offers = (Object.entries(tours) as [TourId, (typeof tours)[TourId]][]).map
  */
 export function SetupPage({
   startAt = 'welcome',
+  onScreen,
   onClose,
   onOpenLauncher,
   onStartTour,
 }: {
   startAt?: SetupScreen;
+  /** The user goes to another screen. */
+  onScreen?: (screen: SetupScreen) => void;
   /** The user skips setup. */
   onClose: () => void;
   onOpenLauncher: () => void;
@@ -84,7 +87,11 @@ export function SetupPage({
     if (scroller.current) scroller.current.scrollTop = 0;
   }, [screen]);
 
-  const go = (by: number) => setScreen(screens[screens.indexOf(screen) + by]!);
+  const go = (by: number) => {
+    const next = screens[screens.indexOf(screen) + by]!;
+    setScreen(next);
+    onScreen?.(next);
+  };
   const position = steps.findIndex(({ id }) => id === screen);
   const step = steps[position];
 

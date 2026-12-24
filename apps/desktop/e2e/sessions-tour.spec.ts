@@ -96,6 +96,7 @@ test('the empty window offers the sessions tour', async () => {
   try {
     app = await launchApp(daemon);
     const page = app.window;
+    await page.getByRole('button', { name: 'Skip setup' }).click();
     await page.getByRole('button', { name: 'Take the sessions tour' }).click();
     await expect(page.getByRole('dialog', { name: 'Open a repository' })).toBeVisible();
     await page.getByRole('button', { name: 'Leave tour' }).first().click();

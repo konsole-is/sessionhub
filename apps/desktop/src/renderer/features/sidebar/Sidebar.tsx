@@ -43,6 +43,8 @@ interface SidebarProps {
   onOpenLauncher: (kind: 'session' | 'review') => void;
   onOpenRestart: () => void;
   onOpenSettings: () => void;
+  /** Whether setup shows. It connects the agents, so the sidebar then does not offer it too. */
+  settingUp?: boolean;
   width: number;
 }
 
@@ -305,6 +307,7 @@ export function Sidebar({
   onOpenLauncher,
   onOpenRestart,
   onOpenSettings,
+  settingUp = false,
   width,
 }: SidebarProps) {
   const folds = useProjectFolds();
@@ -456,7 +459,7 @@ export function Sidebar({
           <span className={styles.shortcut}>{shortcuts.label('launcher')}</span>
         )}
       </button>
-      <InstallNotice />
+      {!settingUp && <InstallNotice />}
       <VersionNotice onOpenRestart={onOpenRestart} />
       <div ref={zone} className={styles.zone}>
         <div
