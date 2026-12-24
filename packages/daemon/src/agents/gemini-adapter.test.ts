@@ -952,3 +952,40 @@ it.each([true, false])(
     expect(daemon.sessions.geminiStatus(a.id)?.conversationId).toBe('a');
   },
 );
+
+it.each([true, false])(
+  'keeps the result when working first arrives after Stop (canceled %s)',
+  async (canceled) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await call('a', 'end_turn', { waiting_for: 'answer', question: 'Continue?' });
+    await stop('a', canceled ? { terminationReason: 'USER_CANCELED' } : {});
+    await a.status('a', { agent_state: 'working' });
+    await a.status('a');
+    expect(a.session()).toMatchObject(
+      canceled
+        ? { state: 'idle', attention: null }
+        : { state: 'needs_you', attention: 'Continue?' },
+    );
+    expect(daemon.sessions.gemini.activeTurn(a.id)).toBeUndefined();
+    await a.status('a', { agent_state: 'working' });
+    expect(a.session().state).toBe('working');
+  },
+);
+
+it('does not wait for a detached terminal to identify another conversation', async () => {
+  const a = await start();
+  await a.status('a');
+  daemon.sessions.gemini.detach(a.terminal.id);
+  const refresh = vi.spyOn(daemon.sessions, 'refreshAgents').mockResolvedValue(undefined);
+  try {
+    const lookup = daemon.sessions.gemini.waitFor('other', 'other');
+    const nextTick = new Promise<string>((resolve) => setImmediate(() => resolve('delayed')));
+    const first = await Promise.race([lookup, nextTick]);
+    await lookup;
+    expect(first).toBeUndefined();
+  } finally {
+    refresh.mockRestore();
+  }
+});

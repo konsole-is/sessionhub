@@ -224,7 +224,10 @@ export class GeminiAdapter {
     const deadline = Date.now() + 500;
     while (
       !this.find(root) &&
-      [...this.launches.values()].some((launch) => !launch.status?.conversationId) &&
+      [...this.launches].some(
+        ([terminalId, launch]) =>
+          !launch.status?.conversationId && this.live(terminalId, launch.sessionId),
+      ) &&
       Date.now() < deadline
     )
       await pause(25);
@@ -290,6 +293,7 @@ export class GeminiAdapter {
           Number(payload.executionNum ?? 0) === 0;
         if (!launch.turn || newPrompt) {
           if (event.event === 'PostToolUse') return;
+          launch.wasWorking = true;
           launch.turn = { reminded: false, hooksSeen: true };
           resetTurn(id, at);
           patch.done = null;
