@@ -379,8 +379,7 @@ test('command edits wait for Save and only apply after confirmation in Sessionhu
 test('selected terminal text stays visible above the highlight', async () => {
   await startScriptSession(daemon, { cwd: gitRepo(daemon, 'terminal') });
   app = await launchApp(daemon);
-  const terminal = app.window.getByRole('region', { name: 'Agent terminal' });
-  await terminal.getByText('fake agent ready', { exact: true }).dblclick({ force: true });
+  await terminalRow(app.window, 'fake agent ready').dblclick(onFirstWord);
   await expectReadableSelection(app.window);
 });
 
@@ -444,14 +443,14 @@ test('a short Claude conversation stays just above the fixed prompt', async () =
   const pane = (await display.boundingBox())!;
   await app.window.mouse.dblclick(pane.x + 12, pane.y + 12);
   await app.window.mouse.click(pane.x + pane.width - 3, pane.y + 12);
-  await prompt.click({ force: true });
+  await terminalRow(app.window, 'draft').click(onFirstWord);
   const input = () =>
     existsSync(script + '.input') ? readFileSync(script + '.input', 'utf8') : '';
   const promptRow = (await display.locator('.xterm-rows > div').count()) - 2;
   await expect.poll(input).toContain(`;${promptRow}M`);
   expect(input()).not.toContain(';1M');
-  await welcome.dblclick({
-    force: true,
+  await terminalRow(app.window, 'fake agent ready').dblclick({
+    ...onFirstWord,
     modifiers: [process.platform === 'darwin' ? 'Alt' : 'Shift'],
   });
   await app.window.mouse.move(...before.promptCenter);
@@ -488,17 +487,33 @@ test('a full-screen terminal still receives the wheel and allows local selection
   app = await launchApp(daemon);
   const { window } = app;
   const terminal = window.getByRole('region', { name: 'Agent terminal' });
-  const ready = terminal.getByText('fake agent ready', { exact: true });
+  const ready = terminalRow(window, 'fake agent ready');
   await expect(terminal.getByText('› prompt', { exact: true })).toBeVisible();
-  await ready.hover({ force: true });
+  await ready.hover(onFirstWord);
   await window.mouse.wheel(0, -120);
   await expect(terminal.getByText('wheel received')).toBeVisible();
   await ready.dblclick({
-    force: true,
+    ...onFirstWord,
     modifiers: [process.platform === 'darwin' ? 'Alt' : 'Shift'],
   });
   await expectReadableSelection(window);
 });
+
+/**
+ * The row of the agent terminal that shows `text`, as a target for the mouse. xterm keeps a
+ * row but replaces the spans in it on every draw, so a span can be gone before a click lands.
+ */
+function terminalRow(window: Page, text: string) {
+  return window
+    .getByRole('region', { name: 'Agent terminal' })
+    .locator('.xterm-rows > div', { hasText: text });
+}
+
+/**
+ * A row is as wide as the terminal, so its center can be blank. The mouse events go to the
+ * screen around the rows, and without `force` Playwright waits for the row to get them.
+ */
+const onFirstWord = { position: { x: 12, y: 7 }, force: true };
 
 async function expectReadableSelection(window: Page, cells?: Locator) {
   const terminal = window.getByRole('region', { name: 'Agent terminal' });
