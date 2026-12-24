@@ -49,7 +49,7 @@ export const themeGuide = {
     opacity: '0 to 1',
     height: 'for bottom: 1 to 2000 pixels',
     offset: 'for bottom: the distance from the edge, 0 to 2000 pixels',
-    svg: 'Start the file with <svg xmlns="http://www.w3.org/2000/svg" and give it a viewBox. Animate it with CSS in a style element, or with SMIL. sessionhub refuses scripts, event handlers, links and embedded files. Move in steps, such as "animation: fall 20s steps(240) infinite" for 12 frames a second. Smooth motion takes about twice the processor time, all day long.',
+    svg: 'Start the file with <svg xmlns="http://www.w3.org/2000/svg" and give it a viewBox, without a style or an opacity on that element. The file must be valid XML. Animate it with CSS in a style element, or with SMIL. sessionhub refuses scripts, event handlers, links and embedded files. Move in steps, such as "animation: fall 20s steps(240) infinite" for 12 frames a second. Smooth motion takes about twice the processor time, all day long.',
   },
   text: 'sessionhub picks the text colors. It refuses backgrounds that no text is readable on.',
 };

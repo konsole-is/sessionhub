@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { SaxesParser } from 'saxes';
 import { writeAtomically } from '../fs/atomic-write.ts';
 
 /** The largest SVG file that a theme can hold. */
@@ -29,6 +30,7 @@ const refused: Array<[pattern: RegExp, what: string]> = [
     /:\/\/|href\s*=\s*["']\s*[^#\s]|url\(\s*(?:["']\s*)?[^#"'\s]|@import|image-set\(|\\/i,
     'a link to something outside the file, or an embedded file',
   ],
+  [/attributeName\s*=\s*["']\s*(?:[\w.-]+:)?href/i, 'an animation of a link'],
 ];
 
 /** Returns why sessionhub does not take the text as a drawing, or null for one that it takes. */
@@ -40,9 +42,19 @@ function problemOf(svg: string): string | null {
     return 'needs xmlns="http://www.w3.org/2000/svg" on the svg element';
   if (/\sopacity\s*=/.test(root))
     return 'has an opacity on the svg element. Set the opacity of the scene instead';
+  if (/\sstyle\s*=/.test(root))
+    return 'has a style on the svg element. Use a style element in the file instead';
   const content = svg.replace(/\sxmlns(?::[\w.-]+)?\s*=\s*(?:"[^"]*"|'[^']*')/g, '');
   const found = refused.find(([pattern]) => pattern.test(content));
-  return found ? `holds ${found[1]}` : null;
+  return found ? `holds ${found[1]}` : xmlProblem(svg);
+}
+
+function xmlProblem(svg: string): string | null {
+  const parser = new SaxesParser({ xmlns: true });
+  let first: Error | null = null;
+  parser.on('error', (error) => (first ??= error));
+  parser.write(svg).close();
+  return first && `is not valid XML. ${(first as Error).message}`;
 }
 
 /** Reads an SVG file. Throws with the reason for one that cannot be a drawing. */

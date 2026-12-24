@@ -55,10 +55,26 @@ describe('readDrawing', () => {
     ['a hidden handler', svg('<a href="&#106;avascript:x()"/>'), 'a character reference'],
     ['an entity', `<!DOCTYPE svg [<!ENTITY a "b">]>${svg('')}`, 'must start with <svg'],
     ['a style sheet link', svg('<?xml-stylesheet href="#a"?>'), 'a processing instruction'],
+    [
+      'an animated link',
+      svg('<use><set attributeName="href" to="b.svg#p"/></use>'),
+      'an animation',
+    ],
+    [
+      'an animated link with a prefix',
+      svg('<use><animate values="#a;b.svg#p" attributeName = "xlink:href"/></use>'),
+      'an animation',
+    ],
+    ['an open element', svg('<g>'), 'is not valid XML'],
+    ['a second drawing', svg('') + svg(''), 'is not valid XML'],
+    ['an attribute that is there twice', svg('<g id="a" id="b"/>'), 'is not valid XML'],
+    ['a prefix without a namespace', svg('<use xlink:href="#a"/>'), 'is not valid XML'],
+    ['an unknown entity', svg('<text>&nbsp;</text>'), 'is not valid XML'],
     ['HTML', '<html></html>', 'must start with <svg'],
     ['a drawing that is cut off', `${open}<g>`, 'must start with <svg'],
     ['no namespace', '<svg viewBox="0 0 9 9"></svg>', 'needs xmlns='],
     ['an opacity of its own', svg('').replace('<svg', '<svg opacity="1"'), 'has an opacity'],
+    ['a style of its own', svg('').replace('<svg', '<svg style="opacity:1"'), 'has a style'],
   ])('refuses %s', (_, content, reason) => {
     expect(() => read(content)).toThrow(reason);
   });

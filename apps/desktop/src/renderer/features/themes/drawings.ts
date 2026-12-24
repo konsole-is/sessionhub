@@ -1,4 +1,4 @@
-import { useQueries } from '@tanstack/react-query';
+import { useQueries, type QueryClient } from '@tanstack/react-query';
 import type { Theme } from '@sessionhub/protocol/themes';
 import { request } from '../../api/bridge.ts';
 import lights from './drawings/lights.svg?raw';
@@ -7,6 +7,8 @@ import snow from './drawings/snow.svg?raw';
 
 /** The SVG text of each drawing of the built-in themes, by its name in `Scene.drawing`. */
 export const builtInDrawings: Record<string, string> = { lights, santa, snow };
+
+const DRAWING = 'theme-drawing';
 
 type Found = readonly [name: string, svg: string | null];
 
@@ -17,7 +19,7 @@ export function useDrawings({ scenes = [] }: Theme): Record<string, string> {
   );
   return useQueries({
     queries: names.map((name) => ({
-      queryKey: ['theme-drawing', name],
+      queryKey: [DRAWING, name],
       queryFn: async (): Promise<Found> => [name, (await request('theme.drawing', { name })).svg],
       // The name stands for the content, so only a drawing that was gone can change.
       staleTime: ({ state }: { state: { data?: Found } }) => (state.data?.[1] ? Infinity : 0),
@@ -25,6 +27,10 @@ export function useDrawings({ scenes = [] }: Theme): Record<string, string> {
     combine: onlyFound,
   });
 }
+
+/** Asks the daemon again. A look to try can bring a drawing that was gone, and take it away again. */
+export const reloadDrawings = (client: QueryClient) =>
+  client.invalidateQueries({ queryKey: [DRAWING] });
 
 const onlyFound = (results: Array<{ data?: Found }>) =>
   Object.fromEntries(

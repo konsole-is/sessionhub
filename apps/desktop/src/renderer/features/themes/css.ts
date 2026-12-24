@@ -7,9 +7,12 @@ import {
 } from '@sessionhub/protocol/themes';
 import { builtInDrawings } from './drawings.ts';
 
-/** An SVG that is shown as an image runs no scripts and loads no files. */
+/**
+ * An SVG that is shown as an image runs no scripts and loads no files. The opacity wins over the
+ * styles in the drawing, whose svg element has no style attribute.
+ */
 const image = (svg: string, opacity: number) =>
-  `url("data:image/svg+xml,${encodeURIComponent(svg.replace('<svg', `<svg opacity="${opacity}"`))}")`;
+  `url("data:image/svg+xml,${encodeURIComponent(svg.replace('<svg', `<svg style="opacity:${opacity}!important"`))}")`;
 
 /** The arrow of a select. An image takes no color from the page, so each place has its own. */
 const arrow = (color: string) =>

@@ -97,9 +97,29 @@ describe('a drawing that an agent made', () => {
     });
     renderWithQueries(<AppTheme />);
     act(() => tryTheme(drawn('drawing-rain'), false));
-    await waitFor(() => expect(css()).toContain('<svg opacity="0.5" xmlns='));
+    await waitFor(() => expect(css()).toContain('<svg style="opacity:0.5!important" xmlns='));
     expect(css()).toContain('<title>rain</title>');
     expect(drawing).toHaveBeenCalledExactlyOnceWith({ name: 'drawing-rain' });
+  });
+
+  it.each([
+    [true, 'shows again', true],
+    [false, 'is gone again', false],
+  ])('comes back in a look that has it, and after Keep = %s it %s', async (kept, _, shows) => {
+    let svg: string | null = null;
+    const drawing = vi.fn(() => ({ svg }));
+    const { tryTheme } = installBridge({
+      'config.get': () => withTheme({ use: 'kept', kept: { ...drawn('drawing-rain') } }),
+      'theme.drawing': drawing,
+    });
+    renderWithQueries(<AppTheme />);
+    await waitFor(() => expect(drawing).toHaveBeenCalled());
+    svg = rain;
+    act(() => tryTheme(drawn('drawing-rain'), false));
+    await waitFor(() => expect(css()).toContain('<title>rain</title>'));
+    if (!kept) svg = null;
+    await act(async () => tryTheme(null, kept));
+    await waitFor(() => expect(css().includes('<title>rain</title>')).toBe(shows));
   });
 
   it('leaves the rest of the theme in place when the drawing is gone', async () => {
@@ -111,6 +131,6 @@ describe('a drawing that an agent made', () => {
     renderWithQueries(<AppTheme />);
     await waitFor(() => expect(drawing).toHaveBeenCalled());
     expect(accent()).toBe(midnightAccent);
-    expect(css()).not.toContain('<svg opacity="0.5"');
+    expect(css()).not.toContain('<title>rain</title>');
   });
 });

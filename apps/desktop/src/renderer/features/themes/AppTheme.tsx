@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { bridge } from '../../api/bridge.ts';
 import { configQuery, useConfig } from '../../api/queries.ts';
-import { useDrawings } from './drawings.ts';
+import { reloadDrawings, useDrawings } from './drawings.ts';
 import { ThemeStyles } from './ThemeStyles.tsx';
 
 /**
@@ -22,6 +22,7 @@ export function AppTheme() {
     let latest = 0;
     return bridge().onThemeTrial((theme, kept) => {
       const event = ++latest;
+      void reloadDrawings(client);
       if (!kept) return setTrial(theme);
       // The page reads the kept look first, so that the old one does not show in between.
       void client.refetchQueries({ queryKey: configQuery.queryKey }).finally(() => {
