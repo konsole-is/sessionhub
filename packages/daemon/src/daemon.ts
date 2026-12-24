@@ -22,6 +22,7 @@ import {
   VERSION,
   type InstallStatus,
 } from '@sessionhub/protocol';
+import { KEPT_THEME, saveTheme } from '@sessionhub/protocol/themes';
 import { ThemeProposals } from './themes/theme-proposals.ts';
 import { ClaudeAdapter, collectTranscriptReplies } from './agents/claude-adapter.ts';
 import { inboxOf } from './agents/inbox-of.ts';
@@ -278,8 +279,16 @@ export class Daemon {
     this.themes = new ThemeProposals({
       settings: () => this.config.theme,
       keep: (theme) => {
-        const settings = { ...this.config.theme, use: theme.id, kept: { ...theme } };
-        this.setConfig({ ...this.config, theme: settings });
+        const settings = this.config.theme;
+        const saved = settings.saved.some(({ id }) => id === theme.id);
+        if (!saved && theme.id !== KEPT_THEME)
+          throw new RpcError('The owner deleted the saved theme.', 'gone');
+        this.setConfig({
+          ...this.config,
+          theme: saved
+            ? saveTheme(settings, theme, { apply: true })
+            : { ...settings, use: KEPT_THEME, kept: { ...theme } },
+        });
       },
       send: (name, params) => this.server.broadcast(name, params),
     });

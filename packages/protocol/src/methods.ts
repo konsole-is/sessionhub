@@ -621,6 +621,8 @@ export interface ThemeProposal {
   /** The title of the session that proposes it. */
   session: string;
   theme: Theme;
+  /** The name of the saved theme that takes the look, or null for a look that is not saved. */
+  updates: string | null;
   /** How long the owner has to keep it. */
   seconds: number;
 }

@@ -6,7 +6,13 @@ import { ThemeTrials } from './theme-trial.ts';
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
-const proposal: ThemeProposal = { id: 'p1', session: 'Restyle', theme: midnight, seconds: 10 };
+const proposal: ThemeProposal = {
+  id: 'p1',
+  session: 'Restyle',
+  theme: midnight,
+  updates: null,
+  seconds: 10,
+};
 
 function setup({ visible = true, opens = true } = {}) {
   const log: string[] = [];

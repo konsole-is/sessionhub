@@ -17,8 +17,8 @@ function setup(settings: unknown = {}, keep = vi.fn()) {
     proposals,
     sent,
     keep,
-    propose: (changes: Record<string, unknown>, start_from?: string) =>
-      proposals.propose('Restyle', { changes, start_from }),
+    propose: (changes: Record<string, unknown>, start_from?: string, update?: string) =>
+      proposals.propose('Restyle', { changes, start_from, update }),
     shown: () => sent.findLast(([name]) => name === 'theme.proposed')![1] as ThemeProposal,
   };
 }
@@ -150,6 +150,59 @@ describe('ThemeProposals', () => {
     expect(shown().theme.name).toBe('Christmas, changed');
   });
 
+  describe('with saved themes', () => {
+    const saved = [
+      { ...midnight, id: 'ocean', name: 'Ocean', base: { ...midnight.base, corners: 2 } },
+      { ...midnight, id: 'paper', name: 'Paper' },
+    ];
+
+    it('updates one after the owner keeps the look, on top of its own values', async () => {
+      const { proposals, propose, shown, keep } = setup({ use: 'neon', saved });
+      const outcome = propose(purple, undefined, 'ocean');
+      expect(shown()).toMatchObject({
+        updates: 'Ocean',
+        theme: { id: 'ocean', name: 'Ocean', base: { accent: '#b26bff', corners: 2 } },
+      });
+      proposals.answer({ proposalId: shown().id, answer: 'shown' });
+      expect(keep).not.toHaveBeenCalled();
+      proposals.answer({ proposalId: shown().id, answer: 'keep' });
+      expect(keep.mock.lastCall![0]).toMatchObject({ id: 'ocean' });
+      await expect(outcome).resolves.toContain('the saved theme "Ocean" has it');
+    });
+
+    it('can write another look into one, which keeps its name', () => {
+      const kept = { ...midnight, name: 'Trial', base: { ...midnight.base, corners: 3 } };
+      const { propose, shown } = setup({ use: 'neon', kept, saved });
+      void propose({}, 'kept', 'ocean');
+      expect(shown().theme).toMatchObject({ id: 'ocean', name: 'Ocean', base: { corners: 3 } });
+    });
+
+    it('changes none when the agent does not name one, also when it is in use', () => {
+      const { propose, shown } = setup({ use: 'ocean', saved });
+      void propose(purple);
+      expect(shown()).toMatchObject({
+        updates: null,
+        theme: { id: 'kept', name: 'Ocean, changed', base: { corners: 2 } },
+      });
+    });
+
+    it.each([
+      ['neon', saved, 'update must be the id of a saved theme: ocean, paper'],
+      ['ocean', [], 'There are no saved themes to update'],
+    ])('refuses to update %s when it is not saved', async (id, themes, text) => {
+      const { propose, sent } = setup({ saved: themes });
+      await expect(propose(purple, undefined, id)).rejects.toThrow(text);
+      expect(sent).toEqual([]);
+    });
+
+    it('lists them by id and name', () => {
+      expect(JSON.parse(setup({ saved }).proposals.read()).saved_themes).toEqual([
+        { id: 'ocean', name: 'Ocean' },
+        { id: 'paper', name: 'Paper' },
+      ]);
+    });
+  });
+
   it('lists the colors that text shows in another shade', async () => {
     const { proposals, propose, shown } = setup();
     const outcome = propose({ base: { accent: '#202060' } });
@@ -159,9 +212,11 @@ describe('ThemeProposals', () => {
   });
 
   it('reads the theme in use with every value that an agent can change', () => {
-    const { in_use, start_from, accepts } = JSON.parse(setup({ use: 'neon' }).proposals.read());
+    const { in_use, built_in_themes, accepts } = JSON.parse(
+      setup({ use: 'neon' }).proposals.read(),
+    );
     expect(in_use).toMatchObject({ id: 'neon', base: { accent: expect.any(String) } });
-    expect(start_from.map(({ id }: { id: string }) => id)).toEqual(
+    expect(built_in_themes.map(({ id }: { id: string }) => id)).toEqual(
       builtInThemes.map(({ id }) => id),
     );
     expect(Object.keys(accepts.base).sort()).toEqual(Object.keys(midnight.base).sort());

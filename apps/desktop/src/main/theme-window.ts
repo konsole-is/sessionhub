@@ -8,7 +8,7 @@ const width = 440;
 const height = 164;
 
 /** The page has fixed colors, so that it stays readable whatever the look does to the app. */
-const page = ({ session, seconds }: ThemeProposal) => `<!doctype html>
+const page = ({ session, updates, seconds }: ThemeProposal) => `<!doctype html>
 <html lang="en"><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'">
 <title>sessionhub · Keep this look?</title>
@@ -18,7 +18,8 @@ const page = ({ session, seconds }: ThemeProposal) => `<!doctype html>
     color:#ededf0; font:14px/1.45 system-ui,sans-serif; color-scheme:dark; border:1px solid #44444b }
   main { flex:1; padding:14px 18px 0; min-height:0 }
   h1 { margin:0 0 4px; font-size:16px }
-  p { margin:0; color:#c4c4cb; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+  h1, p { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+  p { margin:0; color:#c4c4cb }
   footer { display:flex; justify-content:flex-end; gap:10px; padding:10px 18px 14px }
   button { padding:6px 16px; border:1px solid #44444b; border-radius:6px; cursor:pointer;
     background:#1a1a1d; color:#ededf0; font:inherit }
@@ -29,7 +30,7 @@ const page = ({ session, seconds }: ThemeProposal) => `<!doctype html>
   @keyframes run { to { transform:scaleX(0) } }
 </style>
 <main>
-  <h1>Keep this look?</h1>
+  <h1>${updates ? `Update “${escapeHtml(updates)}”?` : 'Keep this look?'}</h1>
   <p>From the session “${escapeHtml(session)}”</p>
   <p>The old look returns in <span id="seconds" data-seconds="${seconds}">${seconds} seconds</span>.</p>
 </main>

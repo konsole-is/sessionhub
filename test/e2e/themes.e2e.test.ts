@@ -1,4 +1,5 @@
 import type { ThemeAnswer, ThemeProposal } from '@sessionhub/protocol';
+import { midnight } from '@sessionhub/protocol/themes';
 import { expect, it } from 'vitest';
 import {
   agentScript,
@@ -42,6 +43,21 @@ it('stores a look that an agent proposes only when the owner keeps it', async ({
       expect(await agent.call('propose_theme', { changes })).toContain('kept the look');
       expect(await used()).toBe('kept');
       expect(JSON.parse(await agent.call('read_theme', {})).in_use).toMatchObject(changes);
+
+      const config = await client.request('config.get', {});
+      const saved = [{ ...midnight, id: 'ocean', name: 'Ocean' }];
+      await client.request('config.set', {
+        config: { ...config, theme: { ...config.theme, saved } },
+      });
+      const update = { changes: { base: { corners: 0 } }, update: 'ocean' };
+      expect(await agent.call('propose_theme', update)).toContain('saved theme "Ocean" has it');
+      const { use, kept, ...theme } = (await client.request('config.get', {})).theme;
+      expect({ use, kept }).toMatchObject({ use: 'ocean', kept: { name: 'Deep water' } });
+      expect(theme.saved).toMatchObject([{ id: 'ocean', name: 'Ocean', base: { corners: 0 } }]);
+
+      press = 'change-back';
+      await agent.call('propose_theme', { ...update, changes: { base: { corners: 3 } } });
+      expect((await client.request('config.get', {})).theme.saved).toEqual(theme.saved);
     } finally {
       await agent.close();
     }
