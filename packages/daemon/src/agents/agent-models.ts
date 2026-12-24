@@ -82,7 +82,7 @@ export async function listAgentModels(
       throw new RpcError('Could not load models from Antigravity.', 'unavailable');
     });
     for (const line of stdout.split(/\r?\n/)) {
-      const match = /^(gemini-[^\s]+)\t+(.+)$/.exec(line);
+      const match = /^[ \t]*(gemini-\S+)[ \t]+(\S.*)$/.exec(line);
       if (match) add(match[1]!, match[2]!);
     }
     if (!models.size) throw new RpcError('Antigravity listed no Gemini models.', 'unavailable');

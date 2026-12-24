@@ -111,6 +111,16 @@ it('reads distinct Gemini model IDs and labels from agy models outside the repos
   ]);
 });
 
+it('reads space-padded Gemini labels alongside tab-separated rows', async () => {
+  const env = withAgy(
+    `printf 'gemini-pro    Gemini Pro (High)  \\r\\ngemini-fast\\t Fast Model\\ngemini-pro  Duplicate\\n'`,
+  );
+  expect(await listAgentModels('gemini', env)).toEqual([
+    { value: 'gemini-pro', label: 'Gemini Pro (High)' },
+    { value: 'gemini-fast', label: 'Fast Model' },
+  ]);
+});
+
 it.each(['exit 1', 'echo Loading…', "printf 'gemini-a\\tA\\n'; exit 1"])(
   'reports unavailable when agy models fails (%s)',
   async (script) => {
