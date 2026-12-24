@@ -1,4 +1,4 @@
-import { useId, useMemo, type CSSProperties } from 'react';
+import { useId, useMemo } from 'react';
 import type { SessionState } from '@sessionhub/protocol';
 import { sectionIds, type Place, type SectionId, type Theme } from '@sessionhub/protocol/themes';
 import { Badge } from '../../components/Badge.tsx';
@@ -35,14 +35,12 @@ const session = (row: (typeof rows)[number], index: number) => (
 );
 
 /** The colors of xterm.js, which a theme without terminal colors keeps. */
-const xtermColors = {
-  '--xterm-1': '#cd3131',
-  '--xterm-2': '#0dbc79',
-  '--xterm-3': '#e5e510',
-  '--xterm-5': '#bc3fbc',
-  '--xterm-6': '#11a8cd',
-  '--xterm-10': '#23d18b',
-} as CSSProperties;
+const xtermColors = [
+  ...['#2e3436', '#cc0000', '#4e9a06', '#c4a000', '#3465a4', '#75507b', '#06989a', '#d3d7cf'],
+  ...['#555753', '#ef2929', '#8ae234', '#fce94f', '#729fcf', '#ad7fa8', '#34e2e2', '#eeeeec'],
+];
+const terminalColors = xtermColors.map((color, index) => `var(--terminal-${index}, ${color})`);
+const inColor = (index: number) => ({ color: terminalColors[index] });
 
 /**
  * A small picture of the app in a theme, whatever the theme of the page is. With `onPick`, a click
@@ -128,26 +126,33 @@ export function ThemeSample({
             </div>
             {page ?? (
               <div className={styles.split}>
-                <div {...mark('terminals')} className={styles.terminal} style={xtermColors}>
+                <div {...mark('terminals')} className={styles.terminal}>
                   <div>
-                    <i data-c="10">$</i> make test
+                    <i style={inColor(10)}>$</i> make test
                   </div>
                   <div>
-                    <i data-c="2">✓</i> retries after a timeout
+                    <i style={inColor(2)}>✓</i> retries after a timeout
                   </div>
                   <div>
-                    <i data-c="2">✓</i> stops on a full disk
+                    <i style={inColor(2)}>✓</i>{' '}
+                    <span className={styles.selected}>stops on a full disk</span>
                   </div>
                   <div>
-                    <i data-c="1">✗</i> cancels a retry
+                    <i style={inColor(1)}>✗</i> cancels a retry
                   </div>
                   <div>
-                    <i data-c="3">1 failed</i>, <i data-c="2">41 passed</i>
+                    <i style={inColor(3)}>1 failed</i>, <i style={inColor(2)}>41 passed</i>
                   </div>
                   <div>
-                    <i data-c="5">●</i> I will fix the <i data-c="6">cancel</i> case.
+                    <i style={inColor(5)}>●</i> I will fix the <i style={inColor(6)}>cancel</i>{' '}
+                    case.
                   </div>
                   <div className={styles.cursor} />
+                  <div className={styles.palette}>
+                    {terminalColors.map((background) => (
+                      <span key={background} style={{ background }} />
+                    ))}
+                  </div>
                 </div>
                 <div className={styles.side}>
                   <div {...mark('overview')} className={styles.pane}>
