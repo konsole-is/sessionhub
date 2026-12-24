@@ -557,6 +557,34 @@ describe('FileNav', () => {
       });
     });
 
+    it('unfolds when another file of the pull request opens from elsewhere', async () => {
+      const list = (path: string) => (
+        <FileNav
+          byPullRequest
+          workspaces={[retries()]}
+          threads={[]}
+          selected={{ root: '/repo', path }}
+          onSelect={vi.fn()}
+        />
+      );
+      const { rerender } = render(list('clock.go'));
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Retry failed restores' }));
+      expect(fileButton('clock\\.go')).not.toBeInTheDocument();
+      rerender(list('jitter.go'));
+      expect(fileButton('jitter\\.go')).toHaveAttribute('aria-current', 'true');
+    });
+
+    it('unfolds the group of the next file when Enter goes to it from an open heading', async () => {
+      render(<List workspaces={[retries()]} />);
+      const user = userEvent.setup();
+      await user.click(fileButton('clock\\.go')!);
+      await user.click(screen.getByRole('button', { name: 'Fold Retry restores' }));
+      expect(fileButton('clock\\.go')).not.toBeInTheDocument();
+      act(() => screen.getByRole('button', { name: 'Retry failed restores' }).focus());
+      await user.keyboard('{Enter}');
+      expect(fileButton('clock\\.go')).toHaveFocus();
+    });
+
     it('moves with Shift and an arrow between the headings and the group names', () => {
       render(<List workspaces={[retries()]} />);
       const title = (name: string) => screen.getByRole('button', { name });
