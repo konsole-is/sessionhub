@@ -2192,12 +2192,7 @@ export class SessionService {
    * Returns false when the agent cannot take messages. Await refreshAgents first.
    */
   sendToAgent(sessionId: string, text: string, options: SendOptions): boolean {
-    return this.sendBatchToAgent(sessionId, [text], options);
-  }
-
-  /** Queues every part together. A false result means the queue accepted none. */
-  sendBatchToAgent(sessionId: string, texts: string[], options: SendOptions): boolean {
-    return this.queueMessages(sessionId, texts, options) !== null;
+    return this.sendBatchToAgent(sessionId, [text], options) !== null;
   }
 
   /**
@@ -2205,11 +2200,11 @@ export class SessionService {
    * got it, false when it did not. Await refreshAgents first.
    */
   deliverToAgent(sessionId: string, text: string, options: SendOptions): Promise<boolean> {
-    return this.queueMessages(sessionId, [text], options) ?? Promise.resolve(false);
+    return this.sendBatchToAgent(sessionId, [text], options) ?? Promise.resolve(false);
   }
 
-  /** Null if the terminal refuses the batch, otherwise the result of its last message. */
-  private queueMessages(
+  /** Null on refusal. Stops at the first failed message and calls onSubmitted per successful part. */
+  sendBatchToAgent(
     sessionId: string,
     texts: string[],
     options: SendOptions,
@@ -2221,7 +2216,8 @@ export class SessionService {
     const id = this.agentTerminal(sessionId)!.id;
     if (this.blocksMessages(id)) return null;
     let sent = null;
-    for (const text of texts) sent = this.enqueueMessage(sessionId, id, text, options);
+    for (const text of texts)
+      sent = this.enqueueMessage(sessionId, id, text, options, sent !== null);
     return sent;
   }
 
@@ -2230,6 +2226,7 @@ export class SessionService {
     id: string,
     text: string,
     options: SendOptions,
+    requiresPrevious: boolean,
   ): Promise<boolean> {
     const before = this.messages.get(id);
     const mustWait =
@@ -2237,7 +2234,9 @@ export class SessionService {
     const sent = (
       !mustWait && !this.inboxes.has(id)
         ? this.deliver(sessionId, id, text, options, true)
-        : (before ?? Promise.resolve()).then(() => this.deliver(sessionId, id, text, options))
+        : (before ?? Promise.resolve(true)).then((delivered) =>
+            requiresPrevious && !delivered ? false : this.deliver(sessionId, id, text, options),
+          )
     ).catch((error: Error) => {
       process.stderr.write(`a message to session ${sessionId} failed: ${error.message}\n`);
       return false;
@@ -2365,7 +2364,10 @@ export class SessionService {
       this.heldKeys.set(id, []);
       await pause(SUBMIT_DELAY_MS);
       for (;;) {
-        if (!(await canWrite()) || (ready && this.agyInForeground(id))) return false;
+        if (!(await canWrite()) || (ready && this.agyInForeground(id))) {
+          if (ready && this.launches.has(id)) this.drafts.typed(id, input);
+          return false;
+        }
         // No wait can come between this look and the Enter, which would answer a dialog.
         if (!ready || !this.dialogOpen(sessionId)) break;
         await this.nextChange();

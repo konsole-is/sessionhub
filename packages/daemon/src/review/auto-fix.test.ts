@@ -26,6 +26,9 @@ class FakeTerminals extends EventEmitter {
   readonly alive = new Set<string>(['term-A']);
   readonly written: string[] = [];
   child = 'claude';
+  processName(): string {
+    return this.child;
+  }
   isAlive(id: string): boolean {
     return this.alive.has(id);
   }
@@ -97,7 +100,7 @@ async function setup({ read = true } = {}) {
     readProcesses: async () => [
       { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' },
       { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'custom' },
-      { pid: 21, ppid: 20, pgid: 20, tpgid: 20, name: terminals.child },
+      { pid: 21, ppid: 20, pgid: 20, tpgid: 20, name: terminals.processName() },
     ],
     notifier,
     config,
@@ -1513,12 +1516,97 @@ describe('AutoFix', () => {
     },
   );
 
+  it('records feedback once when an inbox accepts it after another scan', async () => {
+    const { autoFix, settings, add, sessions, store, typed } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    const accepted = Promise.withResolvers<boolean>();
+    const send = vi.fn(() => accepted.promise);
+    sessions.setInbox('A', { open: async () => ({ send, close: () => {} }) });
+    await add(comment('IC_new', 'erin', 'Rename it.'));
+    const first = autoFix.run();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    await autoFix.run();
+    expect(store.hostSends().get(KEY) ?? new Set()).not.toContain('IC_new');
+    accepted.resolve(true);
+    await first;
+    await autoFix.run();
+    expect(send).toHaveBeenCalledOnce();
+    expect(typed()).toBe('');
+    expect(store.hostSends().get(KEY)).toContain('IC_new');
+  });
+
+  it.each(['text', 'Enter'])(
+    'keeps auto-fix pending if the live check refuses %s',
+    async (step) => {
+      const { autoFix, settings, add, sessions, terminals, store, typed, reviews } = await setup();
+      settings.reviews.autoFix = true;
+      await autoFix.run();
+      sessions['launches'].set('term-A', { command: 'custom', hasMessageRule: false });
+      await add(comment('IC_new', 'erin', 'Rename it.'));
+      let reads = 0;
+      vi.spyOn(terminals, 'processName').mockImplementation(() => {
+        if (++reads === (step === 'text' ? 2 : 3)) terminals.child = 'agy';
+        return terminals.child;
+      });
+      await autoFix.run();
+      await vi.waitFor(() => expect(terminals.child).toBe('agy'));
+      if (step === 'text') expect(typed()).toBe('');
+      expect(terminals.written).not.toContain('\r');
+      expect(store.hostSends().get(KEY) ?? new Set()).not.toContain('IC_new');
+      const thread = () => store.getThread(store.findHostThread('A', 'IC_new')!);
+      expect(thread()?.fix).toBeFalsy();
+      expect(thread()?.messages.some((m) => m.authorName === 'Auto-fix')).toBeFalsy();
+      expect(reviews.autoFixDue().get('A')?.[0]?.entries[0]?.id).toBe('IC_new');
+      terminals.child = 'claude';
+      if (step === 'Enter') {
+        await autoFix.run();
+        expect(typed().match(/Rename it\./g)).toHaveLength(1);
+        sessions.ownerTypes('term-A', '\x03');
+      }
+      await autoFix.run();
+      await autoFix.run();
+      expect(terminals.written.filter((text) => text === '\r')).toHaveLength(1);
+      expect(thread()?.messages.filter((m) => m.authorName === 'Auto-fix')).toHaveLength(1);
+      expect(store.hostSends().get(KEY)).toContain('IC_new');
+    },
+  );
+
+  it('retries only the undelivered part of a split review', async () => {
+    const { autoFix, settings, addReviews, sessions, terminals, store, typed } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    sessions['launches'].set('term-A', { command: 'custom', hasMessageRule: false });
+    await addReviews({
+      reviews: [review('R', 'copilot', 'Two findings.')],
+      threads: ['first', 'second'].map((id) =>
+        reviewThread(id, 'R', 'copilot', id + 'x'.repeat(5000)),
+      ),
+    });
+    const write = terminals.write.bind(terminals);
+    vi.spyOn(terminals, 'write').mockImplementation((id, text) => {
+      write(id, text);
+      if (text === '\r') terminals.child = 'agy';
+    });
+    await autoFix.run();
+    await vi.waitFor(() => expect(terminals.child).toBe('agy'));
+    expect(store.hostSends().get(KEY)).toContain('R');
+    expect(store.hostSends().get(KEY)).toContain('first_C');
+    expect(store.hostSends().get(KEY)).not.toContain('second_C');
+    expect(typed()).not.toContain('secondxxx');
+    terminals.child = 'claude';
+    await autoFix.run();
+    expect(typed().match(/firstxxx/g)).toHaveLength(1);
+    expect(typed().match(/secondxxx/g)).toHaveLength(1);
+    expect(store.hostSends().get(KEY)).toContain('second_C');
+  });
+
   it('rolls back the auto-fix note and send record if the queue refuses the message', async () => {
     const { autoFix, settings, add, sessions, store, typed, reviews } = await setup();
     settings.reviews.autoFix = true;
     await autoFix.run();
     await add(comment('IC_new', 'erin', 'Rename it.'));
-    vi.spyOn(sessions, 'sendBatchToAgent').mockReturnValueOnce(false);
+    vi.spyOn(sessions, 'sendBatchToAgent').mockReturnValueOnce(null);
     await autoFix.run();
     expect(store.findHostThread('A', 'IC_new')).toBeNull();
     expect(store.hostSends().get(KEY) ?? new Set()).not.toContain('IC_new');

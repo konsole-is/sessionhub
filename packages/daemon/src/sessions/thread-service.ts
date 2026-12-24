@@ -1,6 +1,8 @@
 import {
   AUTO_FIX_AUTHOR,
-  autoFixMessages,
+  AUTO_FIX_MESSAGE_LIMIT,
+  autoFixMessage,
+  splitBlocks,
   type AutoFixItem,
   type CreateThreadParams,
   type HostItem,
@@ -25,19 +27,21 @@ const REVIEW_GUIDE = [
   'An answer to the review text goes on the pull request as a new comment. If a part needs my decision, call ask_owner with its id.',
 ].join('\n');
 
+type ReviewBlock = { block: string; record?: () => void };
+
 /** The blocks of auto-fix for one item. */
 function groupReviewBlocks(
   item: HostItem,
-  parts: Array<{ entry: DueEntry; block: string }>,
-): string[] {
+  parts: Array<ReviewBlock & { entry: DueEntry }>,
+): ReviewBlock[] {
   const threads = item.pullRequest?.threads ?? [];
   const reviews = new Set((item.pullRequest?.reviews ?? []).map((review) => review.id));
   const waitingReviews = new Set(
     parts.filter(({ entry }) => entry.kind === 'review').map(({ entry }) => entry.id),
   );
-  type Group = { head: string | null; author: string; threads: string[] };
+  type Group = { head: ReviewBlock | null; author: string; threads: ReviewBlock[] };
   const groups = new Map<string, Group>();
-  const slots: Array<string | Group> = [];
+  const slots: Array<ReviewBlock | Group> = [];
   const groupOf = (id: string, author: string): Group => {
     let group = groups.get(id);
     if (!group) {
@@ -47,7 +51,7 @@ function groupReviewBlocks(
     }
     return group;
   };
-  for (const { entry, block } of parts) {
+  for (const { entry, ...block } of parts) {
     if (entry.answer) {
       slots.push(block);
       continue;
@@ -67,15 +71,15 @@ function groupReviewBlocks(
     slots.push(block);
   }
   return slots.flatMap((slot) => {
-    if (typeof slot === 'string') return [slot];
+    if ('block' in slot) return [slot];
     if (slot.threads.length === 0) return [slot.head!];
     const count = `${slot.threads.length} thread${slot.threads.length === 1 ? '' : 's'}`;
     const head = slot.head
-      ? `${slot.head}\n\nIts threads:`
+      ? `${slot.head.block}\n\nIts threads:`
       : `Review by ${slot.author} with ${count}:`;
-    // Each thread is a block of its own, so that autoFixMessages can split a long group
+    // Each thread is a block of its own, so that splitBlocks can split a long group
     // between its threads.
-    return [`${REVIEW_GUIDE}\n\n${head}`, ...slot.threads];
+    return [{ ...slot.head, block: `${REVIEW_GUIDE}\n\n${head}` }, ...slot.threads];
   });
 }
 
@@ -457,36 +461,43 @@ export class ThreadService {
    * Sends what auto-fix found on the items of the session `sessionId` as Send to fix does, in
    * as few messages as fit, with the owner's instructions at the end of each. A review thread
    * that the session has no copy of stays waiting. An answer of the owner closes its question,
-   * and the discussion unless that is private or a private message still waits. Records what it
-   * sent, and resolves with the ids it sent by item key. Sends nothing, and records
-   * nothing, when the agent does not take the messages.
+   * and the discussion unless that is private or a private message still waits. Returns only
+   * the entries submitted to the agent, by item key. Unsent parts stay pending.
    */
-  sendAutoFix(
+  async sendAutoFix(
     sessionId: string,
     due: Array<{ item: HostItem; entries: DueEntry[] }>,
     instructions: string,
-  ): Map<string, string[]> {
+  ): Promise<Map<string, string[]>> {
     if (!this.sessions.agentRunning(sessionId))
       throw new RpcError('the session has no running terminal', 'invalid');
     if (!this.sessions.canAutoFix(sessionId)) return new Map();
     const agent = agentName(this.sessions.get(sessionId).agent);
     const superseded = new Set<number>();
-    const sent = this.store.transaction(() => {
-      const sent = new Map<string, string[]>();
+    const sent = new Map<string, string[]>();
+    const { delivery } = this.store.transaction(() => {
       const items: AutoFixItem[] = [];
+      const ordered: ReviewBlock[] = [];
       for (const { item, entries } of due) {
-        const parts: Array<{ entry: DueEntry; block: string }> = [];
+        const parts: Array<ReviewBlock & { entry: DueEntry }> = [];
         for (const entry of entries) {
           const threadId =
             entry.kind === 'thread'
               ? this.store.findHostThread(sessionId, entry.threadId!)
               : this.entryThread(item, sessionId, { kind: entry.kind, id: entry.id });
           if (threadId === null) continue;
+          const markSent = () => {
+            this.store.addHostSends(item.key, [entry.id], Date.now());
+            sent.set(item.key, [...(sent.get(item.key) ?? []), entry.id]);
+          };
           const { answer } = entry;
           if (answer?.privateId) {
-            this.store.clearHostQuestion(item.key, entry.threadId!);
             parts.push({
               entry,
+              record: () => {
+                this.store.clearHostQuestion(item.key, entry.threadId!);
+                markSent();
+              },
               block: formatComment(
                 { ...this.get(threadId), id: answer.privateId },
                 '',
@@ -494,20 +505,14 @@ export class ThreadService {
                 `Your pending question: ${answer.question}\nThe owner replied to it on ${item.hostName}. ${PRIVATE_DISCUSSION}`,
               ),
             });
-            sent.set(item.key, [...(sent.get(item.key) ?? []), entry.id]);
             continue;
           }
           // The agent still owes an answer to the text that it got, and that answer would
           // count for this edit too. The edit waits until then.
           if ((entry.kind === 'comment' || entry.kind === 'review') && this.get(threadId).fix)
             continue;
-          if (this.posting.has(threadId)) superseded.add(threadId);
-          this.store.updateThread(threadId, { fix: true, resolved: false });
           const quote = this.entryText(item, entry);
-          if (entry.kind === 'comment' || entry.kind === 'review')
-            this.refreshQuote(threadId, quote);
           const thread = this.get(threadId);
-          if (answer) this.answerQuestion(item.key, entry.threadId!, thread, entry.at);
           parts.push({
             entry,
             block: answer
@@ -518,46 +523,67 @@ export class ThreadService {
                   `Your pending question: ${answer.question}\n${hostReplyInstruction(item.hostName)}`,
                 )
               : formatComment(thread, '', quote),
-          });
-          // The pull request snapshot can reach auto-fix before its comments reach the thread.
-          const quoteId = quote.hostId
-            ? (thread.messages.find((m) => m.hostId === quote.hostId)?.id ??
+            record: () => {
+              if (this.posting.has(threadId)) superseded.add(threadId);
+              this.store.updateThread(threadId, { fix: true, resolved: false });
+              if (entry.kind === 'comment' || entry.kind === 'review')
+                this.refreshQuote(threadId, quote);
+              const current = this.get(threadId);
+              if (answer) this.answerQuestion(item.key, entry.threadId!, current, entry.at);
+              // The pull request snapshot can reach auto-fix before its comments reach the thread.
+              const quoteId = quote.hostId
+                ? (current.messages.find((m) => m.hostId === quote.hostId)?.id ??
+                  this.store.addMessage({
+                    threadId,
+                    author: 'host',
+                    authorName: quote.author,
+                    body: quote.text,
+                    at: quote.at,
+                    posted: true,
+                    hostId: quote.hostId,
+                  }))
+                : undefined;
               this.store.addMessage({
                 threadId,
-                author: 'host',
-                authorName: quote.author,
-                body: quote.text,
-                at: quote.at,
-                posted: true,
-                hostId: quote.hostId,
-              }))
-            : undefined;
-          this.store.addMessage({
-            threadId,
-            quoteId,
-            author: 'you',
-            authorName: AUTO_FIX_AUTHOR,
-            body: `Auto-fix sent this to ${agent}.`,
+                quoteId,
+                author: 'you',
+                authorName: AUTO_FIX_AUTHOR,
+                body: `Auto-fix sent this to ${agent}.`,
+              });
+              markSent();
+            },
           });
-          sent.set(item.key, [...(sent.get(item.key) ?? []), entry.id]);
         }
         const blocks = groupReviewBlocks(item, parts);
-        if (blocks.length > 0) items.push({ label: `${item.repo} #${item.number}`, blocks });
-      }
-      // Recorded before the typing, so that a crash in between sends nothing twice.
-      const at = Date.now();
-      for (const [key, ids] of sent) this.store.addHostSends(key, ids, at);
-      const texts = autoFixMessages(items, instructions);
-      if (texts.length) {
-        const queued = this.sessions.sendBatchToAgent(sessionId, texts, {
-          label: { from: 'sessionhub', purpose: AUTO_FIX_PURPOSE },
+        if (!blocks.length) continue;
+        ordered.push(...blocks);
+        items.push({
+          label: `${item.repo} #${item.number}`,
+          blocks: blocks.map(({ block }) => block),
         });
-        if (!queued) throw new RpcError('the agent cannot receive auto-fix feedback', 'invalid');
       }
-      return sent;
+      if (!items.length) return { delivery: null };
+      const batches = splitBlocks(items, AUTO_FIX_MESSAGE_LIMIT);
+      const texts = batches.map((part) => autoFixMessage(part, instructions));
+      let offset = 0;
+      const delivery = this.sessions.sendBatchToAgent(sessionId, texts, {
+        label: { from: 'sessionhub', purpose: AUTO_FIX_PURPOSE },
+        onSubmitted: () => {
+          const part = batches.shift()!;
+          this.store.transaction(() => {
+            for (const item of part) {
+              for (const _block of item.blocks) ordered[offset++]!.record?.();
+            }
+          });
+          for (const id of superseded) this.posting.delete(id);
+          superseded.clear();
+          this.changed(sessionId);
+        },
+      });
+      if (!delivery) throw new RpcError('the agent cannot receive auto-fix feedback', 'invalid');
+      return { delivery };
     });
-    for (const id of superseded) this.posting.delete(id);
-    if (sent.size > 0) this.changed(sessionId);
+    await delivery;
     return sent;
   }
 

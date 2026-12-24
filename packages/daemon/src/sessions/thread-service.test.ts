@@ -930,7 +930,7 @@ describe('ThreadService.ask from the Git tab', () => {
     store.updateSession('A', { agent: 'codex' });
     reopen('A');
     const item = reviews.gitView('A').items[0]!;
-    threads.sendAutoFix(
+    await threads.sendAutoFix(
       'A',
       [{ item, entries: [{ kind: 'thread', threadId: 'T1', id: 'C1', author: null, at: 1 }] }],
       '',
@@ -1078,13 +1078,13 @@ describe('ThreadService.ask from the Git tab', () => {
     expect(store.getThread(thread.id)).toMatchObject({ fix: false, resolved: true });
   });
 
-  it('links the auto-fix note to the sent reply before the thread mirror catches up', () => {
+  it('links the auto-fix note to the sent reply before the thread mirror catches up', async () => {
     const { threads, reopen, store, reviews, copyOf } = withItem([{ id: 'A' }], ['A']);
     reopen('A');
     const item = reviews.gitView('A').items[0]!;
     const thread = item.pullRequest!.threads[0]!;
     thread.comments.push({ ...thread.comments[0]!, id: 'C2', body: 'Check the retry.' });
-    threads.sendAutoFix(
+    await threads.sendAutoFix(
       'A',
       [{ item, entries: [{ kind: 'thread', id: 'C2', threadId: 'T1', author: null, at: 2 }] }],
       '',
@@ -1111,7 +1111,7 @@ describe('ThreadService.ask from the Git tab', () => {
         [{ item, entries: [{ kind: 'thread', id, threadId: 'T1', author: null, at: Date.now() }] }],
         '',
       );
-    send('C1');
+    await send('C1');
     const gate = Promise.withResolvers<void>();
     github.hold = gate.promise;
     const completion = threads.agentReply('A', threadId, 'Renamed.', true);
@@ -1120,7 +1120,7 @@ describe('ThreadService.ask from the Git tab', () => {
       id: 'C2',
       body: 'Also rename the test.',
     });
-    send('C2');
+    await send('C2');
     github.hold = null;
     gate.resolve();
     await completion;
