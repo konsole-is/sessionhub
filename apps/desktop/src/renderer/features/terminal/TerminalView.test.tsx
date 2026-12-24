@@ -315,13 +315,21 @@ describe('TerminalView header', () => {
       'terminals.attach': () => ({ buffer: '', end: 0 }),
       'terminals.detach': () => null,
       'terminals.resize': () => null,
-      'sessions.reopen': () => session({ agent: 'gemini' }),
+      'sessions.reopen': () => {
+        throw new Error('The server is unavailable.');
+      },
     });
     renderWithQueries(<Harness profile="gemini" state="starting" />);
     const retry = await screen.findByRole('button', { name: 'Retry' });
     expect(screen.getByRole('alert')).toHaveTextContent(/Antigravity/);
+    const warning = /Retry replaces this shell and may stop its background or suspended jobs/;
+    expect(screen.getByText(warning)).toBeVisible();
+    expect(retry).toHaveAccessibleDescription(warning);
     await userEvent.click(retry);
     expect(request).toHaveBeenCalledWith('sessions.reopen', { sessionId: 's1' });
+    expect(await screen.findByText('The server is unavailable.')).toBeVisible();
+    expect(screen.getByText(warning)).toBeVisible();
+    expect(retry).toBeEnabled();
   });
 
   it('shows the logo of the agent beside its name and folder', () => {

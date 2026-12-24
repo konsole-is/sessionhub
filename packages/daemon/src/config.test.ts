@@ -36,6 +36,20 @@ describe('loadConfig', () => {
     },
   );
 
+  it('keeps the launcher profile order when the Gemini upgrade is reloaded', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-config-')), 'config.json');
+    const agents = {
+      work: { command: 'my-agent' },
+      gemini: { command: 'gemini' },
+      codex: { command: 'codex' },
+    };
+    writeFileSync(file, JSON.stringify({ agents }));
+    const upgraded = loadConfig(file);
+    expect(upgraded.agents.gemini?.command).toBe('agy --server');
+    expect(Object.keys(upgraded.agents)).toEqual(Object.keys(agents));
+    expect(Object.keys(loadConfig(file).agents)).toEqual(Object.keys(agents));
+  });
+
   it.skipIf(windowsLacks('file modes') || process.getuid?.() === 0)(
     'upgrades the stock Gemini profile in memory when the config folder is read-only',
     () => {

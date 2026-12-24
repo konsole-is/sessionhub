@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useImperativeHandle,
   useRef,
   useState,
@@ -297,6 +298,7 @@ export function TerminalView({
   const terminals = listed ?? [];
   const config = useConfig().data;
   const action = useAction();
+  const retryWarning = useId();
   const agent = terminals.find((terminal) => terminal.kind === 'agent' && terminal.alive);
   const shells = useMemo(
     () => listed?.filter((terminal) => terminal.kind === 'shell' && terminal.alive) ?? [],
@@ -654,14 +656,35 @@ export function TerminalView({
       >
         {outside || (
           <>
-            <header ref={agentBar} className={styles.bar}>
-              <AgentIcon agent={session.agent} command={command} />
-              <span>{session.agent}</span>
+            <header ref={agentBar}>
+              <div className={styles.bar}>
+                <AgentIcon agent={session.agent} command={command} />
+                <span>{session.agent}</span>
+                {agent && !session.hooksSeen && usesCodex && (
+                  <span role="status">No hook events yet. Check /hooks.</span>
+                )}
+                <span className={styles.cwd}>{session.cwd}</span>
+                <span className={styles.tools}>
+                  {agent && onPrompts && (
+                    <PromptButton
+                      open={promptsOpen}
+                      onToggle={() => onPrompts(!promptsOpen, true)}
+                    />
+                  )}
+                  <SpeechControls sessionId={session.id} microphone={!!agent} />
+                </span>
+              </div>
               {agent?.geminiFailed && (
-                <>
-                  <ErrorText error={action.error ?? 'Antigravity exited with an error.'} />
+                <div className={styles.retry}>
+                  <div>
+                    <ErrorText error={action.error ?? 'Antigravity exited with an error.'} />
+                    <span id={retryWarning}>
+                      Retry replaces this shell and may stop its background or suspended jobs.
+                    </span>
+                  </div>
                   <Button
                     size="sm"
+                    aria-describedby={retryWarning}
                     disabled={action.busy}
                     onClick={() =>
                       void action.run(() => request('sessions.reopen', { sessionId: session.id }))
@@ -669,18 +692,8 @@ export function TerminalView({
                   >
                     Retry
                   </Button>
-                </>
+                </div>
               )}
-              {agent && !session.hooksSeen && usesCodex && (
-                <span role="status">No hook events yet. Check /hooks.</span>
-              )}
-              <span className={styles.cwd}>{session.cwd}</span>
-              <span className={styles.tools}>
-                {agent && onPrompts && (
-                  <PromptButton open={promptsOpen} onToggle={() => onPrompts(!promptsOpen, true)} />
-                )}
-                <SpeechControls sessionId={session.id} microphone={!!agent} />
-              </span>
             </header>
             {agent ? (
               <div className={styles.agentArea}>

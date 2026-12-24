@@ -66,11 +66,12 @@ export function loadConfig(file: string): Config {
   if (!parsed.success) {
     throw new Error(`the configuration in ${file} is not valid: ${parsed.error.message}`);
   }
-  const legacy = legacyGemini.safeParse(raw);
-  if (legacy.success) {
+  if (legacyGemini.safeParse(raw).success) {
+    const original = raw as { agents: Record<string, unknown> };
     const gemini = { ...DEFAULT_AGENTS.gemini! };
+    original.agents.gemini = gemini;
     try {
-      writeConfig(file, { ...legacy.data, agents: { ...legacy.data.agents, gemini } });
+      writeConfig(file, original);
     } catch (error) {
       process.stderr.write(`Could not save the Gemini upgrade in ${file}. ${error}\n`);
     }
