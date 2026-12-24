@@ -30,7 +30,7 @@ import type { ArtifactFocus } from '../overview/Artifacts.tsx';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { isTextField, shellTabStep } from '../../shortcuts.ts';
 import { newerAlike, type MessageJump } from '../overview/Activity.tsx';
-import { PhaseChoices, phaseLinkContext } from '../overview/Phases.tsx';
+import { PhaseChoices, phaseLinkContext, usePhaseKeys } from '../overview/Phases.tsx';
 import { PromptBar, PromptButton } from '../prompts/PromptBar.tsx';
 import { SpeechControls } from '../speech/SpeechControls.tsx';
 import { placeShells, selectShell, type Placement } from './placement.ts';
@@ -249,6 +249,7 @@ export function TerminalView({
   onMinimized,
   overviewPanel,
   onShowSession,
+  onOpenProject,
   promptsOpen = false,
   onPrompts,
   onOpenPromptSettings,
@@ -276,6 +277,7 @@ export function TerminalView({
   minimized?: boolean;
   onMinimized?: (value: boolean) => void;
   onShowSession?: (id: string) => void;
+  onOpenProject?: (projectId: string) => void;
   /** When set, Overview takes the place of the agent terminal. */
   overviewPanel?: {
     onShowSession: (id: string) => void;
@@ -348,6 +350,7 @@ export function TerminalView({
     return times;
   }, [requests, current, gitItems, seen]);
   const phases = overview.data?.status?.phases ?? [];
+  const phaseKeys = usePhaseKeys(phases);
   // A failed read of the overview counts as no phases, so the shells show as before.
   const phasesKnown = overview.isSuccess || overview.isError;
   // A project session can show its plan even before it reports phases.
@@ -767,6 +770,7 @@ export function TerminalView({
             gitItems={gitItems ?? []}
             gitArtifacts={gitArtifacts}
             onShowSession={onShowSession}
+            onOpenProject={onOpenProject}
             links={phaseLinkContext(overview.data?.artifacts ?? [], gitItems ?? [], {
               cwd: session.cwd,
               asked: artifactRequest,
@@ -824,7 +828,7 @@ export function TerminalView({
     </div>
   );
   return (
-    <PhaseChoices value={choices}>
+    <PhaseChoices value={[...choices, phaseKeys]}>
       <RepositoryChoices value={[repositories[0], selectRepository]}>{workspace}</RepositoryChoices>
     </PhaseChoices>
   );

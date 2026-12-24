@@ -976,4 +976,51 @@ describe('Overview of a review session', () => {
     await screen.findByRole('region', { name: 'Summary' });
     expect(screen.queryByRole('region', { name: 'Briefing' })).toBeNull();
   });
+
+  const review = { slug: 'acme/api', number: 7, title: 'Renew the lease', author: 'sam' };
+  const loading = /The agent is reading the pull request/;
+
+  it.each(['starting', 'working'] as const)(
+    'shows that the overview is on its way while the session is %s, not the notes of the agent',
+    async (state) => {
+      installBridge({
+        'overview.get': () =>
+          overview({ session: session({ state, review }), lastMessage: 'I load the skill first.' }),
+      });
+      renderWithQueries(<Overview sessionId="s1" onShowSession={vi.fn()} />);
+      expect(await screen.findByRole('status')).toHaveTextContent(loading);
+      expect(screen.queryByText('I load the skill first.')).toBeNull();
+    },
+  );
+
+  it('shows the last message when the agent stopped without a report', async () => {
+    installBridge({
+      'overview.get': () =>
+        overview({
+          session: session({ state: 'idle', review }),
+          lastMessage: 'I cannot read the pull request.',
+        }),
+    });
+    renderWithQueries(<Overview sessionId="s1" onShowSession={vi.fn()} />);
+    expect(await screen.findByText('I cannot read the pull request.')).toBeVisible();
+    expect(screen.queryByText(loading)).toBeNull();
+  });
+
+  it('keeps the report on the page while the agent works on a later question', async () => {
+    installBridge({
+      'overview.get': () => ({ ...reviewed, session: session({ state: 'working', review }) }),
+    });
+    renderWithQueries(<Overview sessionId="s1" onShowSession={vi.fn()} />);
+    expect(await screen.findByText('Checks a backup before a restore uses it.')).toBeVisible();
+    expect(screen.queryByText(loading)).toBeNull();
+  });
+
+  it('promises no overview for a working session that reviews no pull request', async () => {
+    installBridge({ 'overview.get': () => overview({ session: session({ state: 'working' }) }) });
+    renderWithQueries(<Overview sessionId="s1" onShowSession={vi.fn()} />);
+    expect(
+      await screen.findByText('The session reports a summary here when a turn ends.'),
+    ).toBeVisible();
+    expect(screen.queryByText(loading)).toBeNull();
+  });
 });

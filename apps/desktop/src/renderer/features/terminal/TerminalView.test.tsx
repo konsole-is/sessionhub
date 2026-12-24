@@ -1711,13 +1711,15 @@ describe('TerminalView side column', () => {
       return { ...bridge, ...renderWithQueries(<Harness projectId="p1" />) };
     };
 
-    it('shows the project plan in the Phases column before the session reports phases', async () => {
+    it('shows the steps of the project before the session reports phases', async () => {
       setupProject(0);
-      const plan = await within(await phasesRegion()).findByRole('list', { name: 'Project plan' });
-      expect(plan).toHaveTextContent('Agree on the format');
+      const track = await within(await phasesRegion()).findByRole('group', {
+        name: 'Steps of the project',
+      });
+      expect(within(track).getByRole('img', { name: /Agree on the format/ })).toBeVisible();
     });
 
-    it('opens at This session once the phases of a project session load', async () => {
+    it('shows the phases below the steps once the phases of a project session load', async () => {
       const overview = Promise.withResolvers<void>();
       const { request } = setupProject(0, twoPhases, overview.promise);
       // The agent terminal attaches once the list of terminals loads, before the overview.
@@ -1726,8 +1728,31 @@ describe('TerminalView side column', () => {
       );
       overview.resolve();
       const region = await phasesRegion();
-      expect(within(region).getByRole('radio', { name: 'This session' })).toBeChecked();
+      expect(
+        await within(region).findByRole('group', { name: 'Steps of the project' }),
+      ).toBeVisible();
       expect(within(region).getByText('Plan the change')).toBeInTheDocument();
+    });
+
+    it('starts a phase closed after a report without phases', async () => {
+      const build = (stepId: string): Phase[] => [
+        {
+          title: 'Build',
+          state: 'next',
+          stepId,
+          items: [{ title: `Part of ${stepId}`, state: 'next' }],
+        },
+      ];
+      const { client } = setupProject(0, build('a'));
+      const toggle = () => screen.findByRole('button', { name: /Build/ });
+      await userEvent.click(await toggle());
+      expect(await toggle()).toHaveAttribute('aria-expanded', 'true');
+      const report = (phases: Phase[]) =>
+        act(() => client.setQueryData(keys.overview('s1'), withPhases(phases)['overview.get']()));
+      report([]);
+      expect(await screen.findByText('This session reported no phases yet.')).toBeVisible();
+      report(build('b'));
+      expect(await toggle()).toHaveAttribute('aria-expanded', 'false');
     });
 
     it('offers a Phases tab beside the shells before the session reports phases', async () => {
