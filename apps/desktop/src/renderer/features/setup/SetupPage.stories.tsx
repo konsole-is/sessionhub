@@ -68,6 +68,7 @@ function computer({
     configured,
     exists: path in folders,
     repositories: folders[path] ?? 0,
+    added: folders[path] ?? 0,
   });
   return {
     ...bridge,

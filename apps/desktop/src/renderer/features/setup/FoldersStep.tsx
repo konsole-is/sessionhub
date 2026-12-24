@@ -26,7 +26,8 @@ export function FoldersStep({ config, save, errors }: SectionProps) {
     ({ path, configured }) => !configured && !roots.includes(path),
   );
   const counted = roots.every((path) => known.has(path));
-  const total = roots.reduce((sum, path) => sum + (known.get(path)?.repositories ?? 0), 0);
+  const total = roots.reduce((sum, path) => sum + (known.get(path)?.added ?? 0), 0);
+  const empty = counted && roots.every((path) => known.get(path)?.repositories === 0);
 
   const change = async (edit: (roots: string[]) => string[]) => {
     const outcome = await save('roots', (current) => ({ ...current, roots: edit(current.roots) }));
@@ -56,7 +57,7 @@ export function FoldersStep({ config, save, errors }: SectionProps) {
 
   return (
     <>
-      {counted && total === 0 && (
+      {empty && (
         <Note attention>
           sessionhub found no repository yet, so there is nothing to open. Add the folder that holds
           your projects.

@@ -23,7 +23,7 @@ status: in-progress
 | #436  | 1          | feat/first-run-walkthrough | ../sessionhub-0c0ab331 | #455 | merged      |
 | #437  | 2, 3       | feat/first-run-walkthrough | ../sessionhub-0c0ab331 | #455 | merged      |
 | #438  | 4          | feat/setup-requests        | ../sessionhub-0c0ab331 | #462 | merged      |
-| #439  | 5, 6       | feat/setup-screens         | ../sessionhub-0c0ab331 |      | in progress |
+| #439  | 5, 6       | feat/setup-screens         | ../sessionhub-0c0ab331 | #470 | in review   |
 | #440  | 7          |                            |                        |      | not-started |
 | #441  | 8, 9       |                            |                        |      | not-started |
 | #442  | 10, 11     |                            |                        |      | on hold     |
@@ -34,7 +34,7 @@ The PR of #436 and #437 also carries the design, the plan and this file.
 
 1. The sessions tour (#436, #437) merged in #455 on 2026-12-24.
 2. The requests of setup (#438) merged in #462 on 2026-12-24.
-3. The branch `feat/setup-screens` holds steps 5 and 6 and ships #439. The owner likes the stories of setup and asked for Gemini in them. Step 6 goes on.
+3. The branch `feat/setup-screens` holds steps 5 and 6 and ships #439 in #470. The owner approved the stories of setup and asked for Gemini in them.
 4. Setup shows Gemini when the daemon lists it, which starts with the work of #429 (branch `feat/gemini-antigravity`). When that work is in main, replace `AgentStatus` and `signInCommand` in `features/setup/agents.ts` with the fields and `geminiSignInHint` of the protocol.
 5. The owner approves each merge.
 

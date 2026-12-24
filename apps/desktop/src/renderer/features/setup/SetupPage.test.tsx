@@ -27,7 +27,13 @@ function open(
   const fake = installBridge({
     'config.get': () => current,
     'setup.folders': () =>
-      current.roots.map((path) => ({ path, configured: true, exists: true, repositories: 2 })),
+      current.roots.map((path) => ({
+        path,
+        configured: true,
+        exists: true,
+        repositories: 2,
+        added: 2,
+      })),
     'setup.github': () => ({ state: 'ready', detail: 'octocat' }),
     ...handlers,
   });
@@ -141,11 +147,26 @@ it('saves a picked folder and shows its count', async () => {
   expect(saveConfig.mock.calls.at(-1)![0].roots).toEqual(['~/Documents', '/work']);
 });
 
+it('counts a repository of two folders once in the total', async () => {
+  open(
+    'folders',
+    {
+      'setup.folders': () => [
+        { path: '~/code', configured: true, exists: true, repositories: 2, added: 2 },
+        { path: '~/code/api', configured: true, exists: true, repositories: 1, added: 0 },
+      ],
+    },
+    { roots: ['~/code', '~/code/api'] },
+  );
+  expect(await screen.findByText('2 repositories in total')).toBeVisible();
+  expect(within(await row('~/code/api')).getByText('1 repository')).toBeVisible();
+});
+
 it('says so when no folder holds a repository', async () => {
   open('folders', {
     'setup.folders': () => [
-      { path: '~/Documents', configured: true, exists: true, repositories: 0 },
-      { path: '~/code', configured: false, exists: true, repositories: 3 },
+      { path: '~/Documents', configured: true, exists: true, repositories: 0, added: 0 },
+      { path: '~/code', configured: false, exists: true, repositories: 3, added: 3 },
     ],
   });
   expect(await screen.findByText(/found no repository yet/)).toBeVisible();

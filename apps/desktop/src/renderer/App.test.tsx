@@ -301,6 +301,16 @@ describe('App setup', () => {
     expect(localStorage.getItem('sessionhub.lastSession')).toBeNull();
   });
 
+  it('stays unfinished after the back shortcut leaves Settings', async () => {
+    firstLaunch([outside]);
+    await welcome();
+    fireEvent.keyDown(window, { key: ',', code: 'Comma', ctrlKey: true });
+    await button('Back to setup');
+    fireEvent.keyDown(window, { key: 'Backspace', code: 'Backspace', shiftKey: true });
+    expect(await welcome()).toBeVisible();
+    expect(localStorage.getItem('sessionhub.lastSession')).toBeNull();
+  });
+
   it('goes on at the same step after the owner opened Settings', async () => {
     const { user } = firstLaunch();
     await user.click(await button('Set up sessionhub'));

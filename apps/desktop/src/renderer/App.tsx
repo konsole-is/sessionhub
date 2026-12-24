@@ -289,7 +289,8 @@ export function App({
     leaveSettings,
   } = useNavigation({
     view,
-    sessionId: currentId,
+    // The session behind setup can be one that the app picked. A return must not open it.
+    sessionId: view === 'setup' ? selectedId : currentId,
     projectId: view === 'project' ? projectId : null,
     tab,
     visibleTab: shownTabOf(tab, Boolean(selected?.review)),
