@@ -169,6 +169,36 @@ it('resolves shell-specific Gemini launches and home changes', () => {
   }
 });
 
+it('uses the home visible to agy inside a literal shell wrapper', () => {
+  expect(agyCommand("env HOME=/outer sh -c 'exec agy'")).toEqual({ home: '/outer' });
+  expect(agyCommand("HOME=/outer bash -lc 'HOME=/inner agy'")).toEqual({ home: '/inner' });
+  expect(agyCommand("HOME=/outer sh -c 'HOME=~/relative agy'")).toEqual({ home: null });
+  expect(agyCommand("bash -c 'unset HOME; agy'")).toEqual({ home: null });
+  expect(agyCommand("bash -c 'exec codex' agy")).toBeUndefined();
+  expect(agyCommand("bash -n -c 'agy'; codex")).toBeUndefined();
+  expect(agyCommand("fish -c 'command -q agy; and codex'")).toBeUndefined();
+  expect(agyCommand("fish -Nc 'command agy'")).toEqual({ home: undefined });
+  expect(agyCommand("sh -c 'USERPROFILE=/work agy'", 'bash', 'USERPROFILE')).toEqual({
+    home: '/work',
+  });
+});
+
+it('checks possible function bindings before choosing the Gemini home', () => {
+  expect(agyCommand('if false; then agy() { codex; }; fi; agy')).toEqual({ home: undefined });
+  expect(agyCommand('agy() { codex; }; unset agy; agy')).toEqual({ home: undefined });
+  expect(agyCommand('agy() { codex; }; unset -v agy; agy')).toBeUndefined();
+  expect(agyCommand('run() { HOME=/a agy; }; test -z "$X" && run() { HOME=/b agy; }; run')).toEqual(
+    { home: null },
+  );
+  expect(agyCommand('run() { HOME=/a agy; }; false && unset -f run; run')).toEqual({ home: '/a' });
+  expect(agyCommand('if false; then run() { agy; }; fi; run() { codex; }; run')).toBeUndefined();
+  expect(
+    agyCommand(
+      'change() { declare -gx HOME=/work; }; test -z "$X" && change() { echo hi; }; change; agy',
+    ),
+  ).toEqual({ home: null });
+});
+
 it('keeps Bash array values out of the command list', () => {
   expect(isAgyCommand('agents=(agy --server); codex')).toBe(false);
   expect(isAgyCommand('declare -a agents; agents+=(\nagy "a )"\n); claude')).toBe(false);

@@ -1516,6 +1516,8 @@ describe('daemon over its socket', () => {
         codex: { command: '(codex() { agy; }); codex', resume: null },
         claude: { command: 'agents=(agy); (( agy + 1 )); claude', resume: null },
         pipeline: { command: `declare -gx ${variable}="${work}" | cat; agy`, resume: null },
+        wrapped: { command: `sh -c '${variable}="${work}" exec agy --server'`, resume: null },
+        skipped: { command: 'if false; then agy() { codex; }; fi; agy', resume: null },
         work: { command: `run() { local ${variable}="${work}"; agy; }; run`, resume: null },
         global: {
           command: `setup() { declare -gx ${variable}="${work}"; }; setup; agy --server`,
@@ -1531,6 +1533,12 @@ describe('daemon over its socket', () => {
     ]);
     expect(await check('claude')).toMatchObject([{ agent: 'claude' }]);
     expect(await check('pipeline')).toMatchObject([
+      { agent: 'gemini', configDir: join(home, '.gemini', 'config') },
+    ]);
+    expect(await check('wrapped')).toMatchObject([
+      { agent: 'gemini', configDir: join(work, '.gemini', 'config') },
+    ]);
+    expect(await check('skipped')).toMatchObject([
       { agent: 'gemini', configDir: join(home, '.gemini', 'config') },
     ]);
     expect(await check('global')).toMatchObject([
@@ -1660,6 +1668,17 @@ describe('daemon over its socket', () => {
     ]);
     await client.request('install.run', target(home));
     expect(await list()).toHaveLength(3);
+    const record = join(target(home).configDir, '.sessionhub.json');
+    const original = readFileSync(record);
+    writeFileSync(record, '{');
+    const problem = expect.stringContaining('.sessionhub.json');
+    expect(await list()).toContainEqual(
+      expect.objectContaining({ ...target(home), managed: false, problem }),
+    );
+    expect((await client.request('install.run', target(home))).problem).toEqual(problem);
+    expect((await client.request('install.remove', target(home))).problem).toEqual(problem);
+    expect(readFileSync(record, 'utf8')).toBe('{');
+    writeFileSync(record, original);
     rmSync(join(selected.configDir, 'hooks.json'));
     expect((await list()).find((status) => status.configDir === selected.configDir)?.hooks).toBe(
       false,

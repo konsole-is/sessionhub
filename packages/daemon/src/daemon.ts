@@ -1163,9 +1163,9 @@ export class Daemon {
       .map(({ command }) => this.geminiEnvironment(command))
       .filter((env) => env !== undefined);
     const folders = new Map<string, InstallStatus>();
-    const add = (env: NodeJS.ProcessEnv, managedOnly = false) => {
+    const add = (env: NodeJS.ProcessEnv, skipUnused = false) => {
       const status = geminiSetup('~/.gemini/config', this.geminiCallback, 'status', { env });
-      if (managedOnly && !status.managed) return;
+      if (skipUnused && !status.managed && !status.problem) return;
       const key = realPathOrSame(status.configDir);
       if (!folders.has(key)) folders.set(key, status);
     };
