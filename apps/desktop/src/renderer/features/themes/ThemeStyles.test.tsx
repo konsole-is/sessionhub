@@ -86,7 +86,7 @@ describe('themeCss', () => {
   });
 
   it('shows each of the 16 terminal colors in a picture of a theme', () => {
-    const { container } = render(<ThemeSample theme={neon} />);
+    const { container } = renderWithQueries(<ThemeSample theme={neon} />);
     const terminal = container.querySelector('[data-section="terminals"]')!;
     const grounds = [...terminal.querySelectorAll<HTMLElement>('[style*="background"]')].map(
       (part) => /--terminal-\d+/.exec(part.style.background)![0] as `--${string}`,
