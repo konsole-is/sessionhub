@@ -5,18 +5,23 @@ export type Tone = 'neutral' | 'accent' | 'done' | 'attention' | 'danger' | 'pri
 
 export function Badge({
   tone = 'neutral',
+  small = false,
   title,
   label,
   children,
 }: {
   tone?: Tone;
+  small?: boolean;
   title?: string;
   /** The tooltip, and what a screen reader says in place of the content, for a number that needs its color or icon. */
   label?: string;
   children: ReactNode;
 }) {
   return (
-    <span className={`${styles.badge} ${styles[tone]}`} title={title ?? label}>
+    <span
+      className={`${styles.badge} ${styles[tone]} ${small ? styles.small : ''}`}
+      title={title ?? label}
+    >
       {label === undefined ? (
         children
       ) : (

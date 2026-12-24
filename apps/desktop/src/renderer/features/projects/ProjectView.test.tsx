@@ -95,6 +95,12 @@ describe('ProjectView', () => {
     expect(onOpenSession).toHaveBeenCalledWith(id);
   });
 
+  it('marks the project page as alpha', async () => {
+    show({ 'projects.get': () => heldPlan() });
+    const view = await screen.findByRole('region', { name: 'Session export' });
+    expect(within(view).getByText('Alpha')).toBeInTheDocument();
+  });
+
   it('keeps repository filters and expanded groups across panel switches and Back', async () => {
     installBridge({
       'projects.get': () => heldPlan(),

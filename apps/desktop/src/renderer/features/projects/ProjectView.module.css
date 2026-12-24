@@ -19,6 +19,12 @@
   font-size: var(--text-sm);
 }
 
+.kicker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .headingRow {
   display: flex;
   align-items: center;
