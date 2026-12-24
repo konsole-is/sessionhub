@@ -25,11 +25,15 @@ const KEY = 'github:acme/widgets#5';
 class FakeTerminals extends EventEmitter {
   readonly alive = new Set<string>(['term-A']);
   readonly written: string[] = [];
+  child = 'claude';
   isAlive(id: string): boolean {
     return this.alive.has(id);
   }
   runsJob(id: string): boolean | null {
     return this.alive.has(id) ? true : null;
+  }
+  pid(): number {
+    return 10;
   }
   async refreshForeground(): Promise<void> {}
   foreground(id: string): string | null {
@@ -90,6 +94,11 @@ async function setup({ read = true } = {}) {
   const sessions = new SessionService({
     store,
     host: terminals as unknown as TerminalHost,
+    readProcesses: async () => [
+      { pid: 10, ppid: 1, pgid: 10, tpgid: 20, name: 'sh' },
+      { pid: 20, ppid: 10, pgid: 20, tpgid: 20, name: 'custom' },
+      { pid: 21, ppid: 20, pgid: 20, tpgid: 20, name: terminals.child },
+    ],
     notifier,
     config,
   });
@@ -1452,6 +1461,50 @@ describe('AutoFix', () => {
     await autoFix.run();
     expect(sends()).toHaveLength(2);
     await vi.waitFor(() => expect(typed()).toContain('Rename it to fetchWidgets.'));
+  });
+
+  it.each(['profile', 'foreground', 'wrapper'])(
+    'keeps feedback pending when Antigravity is detected by the %s',
+    async (source) => {
+      const { autoFix, settings, add, sessions, terminals, store, typed, waiting } = await setup();
+      if (source === 'wrapper') terminals.child = 'agy';
+      settings.reviews.autoFix = true;
+      await autoFix.run();
+      store.updateSession('A', { agent: 'gemini' });
+      const command = source === 'profile' ? 'agy --server' : 'custom';
+      sessions['launches'].set('term-A', { command, hasMessageRule: false });
+      const foreground = vi.spyOn(terminals, 'foreground');
+      if (source === 'foreground') foreground.mockReturnValue('/opt/bin/agy');
+      await add(comment('IC_new', 'erin', 'Rename it.'));
+      await autoFix.run();
+      expect(typed()).toBe('');
+      expect(store.findHostThread('A', 'IC_new')).toBeNull();
+      expect(store.hostSends().get(KEY) ?? new Set()).not.toContain('IC_new');
+      expect(waiting().map((entry) => entry.id)).toContain('IC_new');
+      if (source === 'profile')
+        sessions['launches'].set('term-A', { command: 'custom', hasMessageRule: false });
+      terminals.child = 'claude';
+      foreground.mockRestore();
+      await autoFix.run();
+      await autoFix.run();
+      await vi.waitFor(() => expect(typed().match(/Rename it\./g)).toHaveLength(1));
+      expect(store.hostSends().get(KEY)).toContain('IC_new');
+    },
+  );
+
+  it('rolls back the auto-fix note and send record if the queue refuses the message', async () => {
+    const { autoFix, settings, add, sessions, store, typed, reviews } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    await add(comment('IC_new', 'erin', 'Rename it.'));
+    vi.spyOn(sessions, 'sendBatchToAgent').mockReturnValueOnce(false);
+    await autoFix.run();
+    expect(store.findHostThread('A', 'IC_new')).toBeNull();
+    expect(store.hostSends().get(KEY) ?? new Set()).not.toContain('IC_new');
+    expect(reviews.autoFixDue().get('A')?.[0]?.entries[0]?.id).toBe('IC_new');
+    await autoFix.run();
+    await autoFix.run();
+    expect(typed().match(/Rename it\./g)).toHaveLength(1);
   });
 
   it('records nothing as sent while the owner writes a draft', async () => {

@@ -468,9 +468,10 @@ export class ThreadService {
   ): Map<string, string[]> {
     if (!this.sessions.agentRunning(sessionId))
       throw new RpcError('the session has no running terminal', 'invalid');
+    if (!this.sessions.canAutoFix(sessionId)) return new Map();
     const agent = agentName(this.sessions.get(sessionId).agent);
     const superseded = new Set<number>();
-    const { texts, sent } = this.store.transaction(() => {
+    const sent = this.store.transaction(() => {
       const sent = new Map<string, string[]>();
       const items: AutoFixItem[] = [];
       for (const { item, entries } of due) {
@@ -543,16 +544,19 @@ export class ThreadService {
         const blocks = groupReviewBlocks(item, parts);
         if (blocks.length > 0) items.push({ label: `${item.repo} #${item.number}`, blocks });
       }
-      return { texts: autoFixMessages(items, instructions), sent };
+      // Recorded before the typing, so that a crash in between sends nothing twice.
+      const at = Date.now();
+      for (const [key, ids] of sent) this.store.addHostSends(key, ids, at);
+      const texts = autoFixMessages(items, instructions);
+      if (texts.length) {
+        const queued = this.sessions.sendBatchToAgent(sessionId, texts, {
+          label: { from: 'sessionhub', purpose: AUTO_FIX_PURPOSE },
+        });
+        if (!queued) throw new RpcError('the agent cannot receive auto-fix feedback', 'invalid');
+      }
+      return sent;
     });
     for (const id of superseded) this.posting.delete(id);
-    // Recorded before the typing, so that a crash in between sends nothing twice.
-    const at = Date.now();
-    for (const [key, ids] of sent) this.store.addHostSends(key, ids, at);
-    for (const text of texts)
-      this.sessions.sendToAgent(sessionId, text, {
-        label: { from: 'sessionhub', purpose: AUTO_FIX_PURPOSE },
-      });
     if (sent.size > 0) this.changed(sessionId);
     return sent;
   }

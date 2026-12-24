@@ -335,6 +335,7 @@ export class SessionService {
   private readonly continuations = new Map<string, { conversation: string; queued: boolean }>();
   /** How the agent of each agent terminal was started, by terminal id. */
   private readonly launches = new Map<string, AgentLaunch>();
+  private readonly blockedAutoFix = new WeakSet<AgentLaunch>();
   /** How to move through the history of the agent in each agent terminal, by terminal id. */
   private readonly histories = new Map<string, TerminalHistory>();
   private readonly repositories: RepositoryNames;
@@ -2106,6 +2107,41 @@ export class SessionService {
     this.heldKeys.delete(terminalId);
   }
 
+  private blocksMessages(id: string): boolean {
+    const launch = this.launches.get(id);
+    return !!(launch && isAgyCommand(launch.command, launch.shell)) || this.agyInForeground(id);
+  }
+
+  /** Checks the live jobs of sessions with pending feedback before auto-fix records a send. */
+  async refreshAutoFixTargets(sessionIds: Iterable<string>): Promise<void> {
+    await this.refreshAgents();
+    const jobs = [];
+    for (const sessionId of sessionIds) {
+      const id = this.agentTerminal(sessionId)?.id;
+      if (!id || !this.agentRunning(sessionId)) continue;
+      const launch = this.launches.get(id);
+      if (!launch || this.blocksMessages(id) || this.inboxes.has(id)) continue;
+      jobs.push({ launch, pid: this.host.pid(id) });
+    }
+    if (!jobs.length) return;
+    const rows = await this.readProcesses();
+    for (const { launch, pid } of jobs) {
+      if (pid && runsAntigravity(rows, pid) === false) this.blockedAutoFix.delete(launch);
+      else this.blockedAutoFix.add(launch);
+    }
+  }
+
+  /** False when feedback must stay with the owner. Refresh auto-fix targets before sending. */
+  canAutoFix(sessionId: string): boolean {
+    if (!this.agentRunning(sessionId)) return false;
+    const id = this.agentTerminal(sessionId)!.id;
+    const launch = this.launches.get(id);
+    return (
+      !this.blocksMessages(id) &&
+      (!launch || this.inboxes.has(id) || !this.blockedAutoFix.has(launch))
+    );
+  }
+
   /** Tells those that wait for the draft in the terminal to look again. */
   private draftGone(sessionId: string, terminalId: string): void {
     if (this.waitsForDraft.delete(terminalId)) this.notifier.changed('sessions', sessionId);
@@ -2153,11 +2189,15 @@ export class SessionService {
    * while the input box holds a draft of the owner or a dialog is open. The message can also
    * wait behind others: `ready`, when given, runs just before the message goes out, and again
    * before the typing when the inbox did not take it. When it returns false, nothing is sent.
-   * Returns false when the agent does not run. Await refreshAgents first, so that no text
-   * reaches a shell whose agent just exited.
+   * Returns false when the agent cannot take messages. Await refreshAgents first.
    */
   sendToAgent(sessionId: string, text: string, options: SendOptions): boolean {
-    return this.queueMessage(sessionId, text, options) !== null;
+    return this.sendBatchToAgent(sessionId, [text], options);
+  }
+
+  /** Queues every part together. A false result means the queue accepted none. */
+  sendBatchToAgent(sessionId: string, texts: string[], options: SendOptions): boolean {
+    return this.queueMessages(sessionId, texts, options) !== null;
   }
 
   /**
@@ -2165,13 +2205,13 @@ export class SessionService {
    * got it, false when it did not. Await refreshAgents first.
    */
   deliverToAgent(sessionId: string, text: string, options: SendOptions): Promise<boolean> {
-    return this.queueMessage(sessionId, text, options) ?? Promise.resolve(false);
+    return this.queueMessages(sessionId, [text], options) ?? Promise.resolve(false);
   }
 
-  /** Queues a message behind those that wait, or gives null when the agent does not run. */
-  private queueMessage(
+  /** Null if the terminal refuses the batch, otherwise the result of its last message. */
+  private queueMessages(
     sessionId: string,
-    text: string,
+    texts: string[],
     options: SendOptions,
   ): Promise<boolean> | null {
     if (!this.agentRunning(sessionId)) {
@@ -2179,9 +2219,18 @@ export class SessionService {
       return null;
     }
     const id = this.agentTerminal(sessionId)!.id;
-    const launch = this.launches.get(id);
-    if ((launch && isAgyCommand(launch.command, launch.shell)) || this.agyInForeground(id))
-      return null;
+    if (this.blocksMessages(id)) return null;
+    let sent = null;
+    for (const text of texts) sent = this.enqueueMessage(sessionId, id, text, options);
+    return sent;
+  }
+
+  private enqueueMessage(
+    sessionId: string,
+    id: string,
+    text: string,
+    options: SendOptions,
+  ): Promise<boolean> {
     const before = this.messages.get(id);
     const mustWait =
       before || this.typing.has(id) || this.drafts.has(id) || this.dialogOpen(sessionId);

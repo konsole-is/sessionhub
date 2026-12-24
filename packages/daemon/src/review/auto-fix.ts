@@ -16,7 +16,7 @@ export function takesAutoFix(store: Store, sessions: SessionService, sessionId: 
   return (
     !!session &&
     !session.outside &&
-    sessions.agentRunning(sessionId) &&
+    sessions.canAutoFix(sessionId) &&
     !isReviewSession(store, sessionId)
   );
 }
@@ -94,12 +94,14 @@ export class AutoFix {
       if (settings.autoFix) reviews.skipWaiting();
     }
     if (!settings.autoFix) return;
-    if (reviews.autoFixDue().size === 0) return;
-    await sessions.refreshAgents();
+    const pending = reviews.autoFixDue();
+    if (pending.size === 0) return;
+    await sessions.refreshAutoFixTargets(pending.keys());
     const due = reviews.autoFixDue();
     for (const [sessionId, groups] of due) {
       const session = store.getSession(sessionId);
-      if (!session || !takesAutoFix(store, sessions, sessionId)) continue;
+      if (!pending.has(sessionId) || !session || !takesAutoFix(store, sessions, sessionId))
+        continue;
       if (
         awaitingAgent(session, expectsTurnHooks(sessions, session)) ||
         !takesInput(session, settings.sendWhen)
