@@ -43,8 +43,12 @@ select.picker::picker(select) {
 }
 
 .picker option:is(:hover, :focus-visible) {
-  outline: none;
   background: var(--accent-tint);
+}
+
+.picker option:focus-visible {
+  outline: 1px solid var(--focus);
+  outline-offset: -1px;
 }
 
 .picker option::checkmark {

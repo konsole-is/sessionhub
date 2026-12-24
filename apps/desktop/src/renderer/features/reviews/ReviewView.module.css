@@ -82,7 +82,10 @@
 
 .draft[data-outdated='true'],
 .proposal[data-outdated='true'] {
-  opacity: 0.75;
+  --text: var(--text-dim);
+  --text-soft: var(--text-dim);
+  --text-muted: var(--text-dim);
+  border-color: var(--border-strong);
 }
 
 .proposal {
