@@ -6335,9 +6335,10 @@ describe('Back in filtered views', () => {
     await user.click(within(side).getByRole('button', { name: 'Session export' }));
     expect(await screen.findByRole('heading', { name: 'Session export' })).toBeVisible();
     press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
-    expect(
-      await screen.findByRole('region', { name: 'This session in the project' }),
-    ).toBeVisible();
+    const again = await screen.findByRole('region', { name: 'This session in the project' });
+    await waitFor(() =>
+      expect(within(again).getByRole('button', { name: 'Session export' })).toHaveFocus(),
+    );
   });
 });
 

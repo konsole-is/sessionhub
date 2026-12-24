@@ -43,7 +43,7 @@ const phaseLabel: Record<Phase['state'], string> = {
 /**
  * The phases of a status report. A phase with steps is open while it runs or waits for
  * the owner, until the owner opens or closes it. That choice stays with the title of the
- * phase and its project step across reports, also when phases are added or removed above it.
+ * phase across reports, also when phases are added or removed above it.
  *
  * With `stepTag`, a phase or a step that works on a project step shows the tag of that step
  * behind its title. With `litStep`, the id of a project step, all work for other project steps
@@ -122,10 +122,16 @@ export function Phases({
 
 /**
  * A key for each phase that stays with it across reports, also when phases are added or
- * removed above it. Phases with the same title and project step stay apart by their order.
+ * removed above it. Phases with one title stay apart by their project step, and then by their
+ * order.
  */
 function phaseKeys(phases: Phase[]): string[] {
-  return occurrenceKeys(phases.map((phase) => JSON.stringify([phase.stepId ?? null, phase.title])));
+  const byTitle = Map.groupBy(phases, (phase) => phase.title);
+  return occurrenceKeys(
+    phases.map(({ title, stepId }) =>
+      byTitle.get(title)!.length > 1 ? JSON.stringify([stepId ?? null, title]) : title,
+    ),
+  );
 }
 
 function occurrenceKeys(names: string[]) {

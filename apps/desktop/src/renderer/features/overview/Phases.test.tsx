@@ -95,6 +95,15 @@ describe('Phases', () => {
     expect(screen.getByText('Hook timing')).toBeInTheDocument();
   });
 
+  it('keeps the choice of the owner when a later report links the phase to a project step', async () => {
+    const { rerender } = render(<Phases phases={[tests]} />);
+    await userEvent.setup().click(screen.getByRole('button', { name: /Fix the flaky tests/ }));
+    rerender(<Phases phases={[{ ...tests, stepId: 'hooks' }]} />);
+    expect(screen.getByText('Hook timing')).toBeInTheDocument();
+    rerender(<Phases phases={[tests]} />);
+    expect(screen.getByText('Hook timing')).toBeInTheDocument();
+  });
+
   it('points the toggle at the steps only while they show', async () => {
     render(<Phases phases={[tests]} />);
     const toggle = screen.getByRole('button', { name: /Fix the flaky tests/ });
