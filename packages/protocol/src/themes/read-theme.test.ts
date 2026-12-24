@@ -16,8 +16,9 @@ describe('readTheme', () => {
   it.each(builtInThemes.map((theme) => [theme.name, theme] as const))(
     'reads %s back as it was written',
     (_name, { seasonal, ...theme }) => {
-      expect(readTheme(JSON.parse(JSON.stringify(theme)), midnight)).toEqual({
-        theme: { ...theme, sections: { ...midnight.sections, ...theme.sections } },
+      const fallback = { ...midnight, sections: {} };
+      expect(readTheme(JSON.parse(JSON.stringify(theme)), fallback)).toEqual({
+        theme,
         problems: [],
       });
       expect(seasonal ?? true).toBe(true);
@@ -98,6 +99,8 @@ describe('readTheme', () => {
   it('writes font names in quotes where CSS needs them', () => {
     const { theme } = readTheme({ base: { codeFont: '"Fira Code",3270, monospace' } }, midnight);
     expect(theme.base.codeFont).toBe("'Fira Code', '3270', monospace");
+    const words = readTheme({ base: { codeFont: 'Inherit, default, Inter, system-ui' } }, midnight);
+    expect(words.theme.base.codeFont).toBe("'Inherit', 'default', Inter, system-ui");
   });
 
   it('keeps no more than 8 drawings, and none in terminals', () => {

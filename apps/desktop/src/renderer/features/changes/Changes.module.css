@@ -562,27 +562,36 @@ section > .navBranch {
 
 [data-comment-kind] {
   --kind: var(--text-dim);
+  --kind-text: var(--text-muted);
+  --kind-tint: color-mix(in srgb, var(--kind) 12%, transparent);
 }
 
 [data-comment-kind='suggestion'] {
   --kind: var(--attention);
+  --kind-text: var(--attention-text);
+  --kind-tint: var(--attention-tint);
 }
 
 [data-comment-kind='review'] {
   --kind: var(--accent);
+  --kind-text: var(--accent-text);
+  --kind-tint: var(--accent-tint);
 }
 
 [data-comment-kind='private'] {
   --kind: var(--private);
+  --kind-text: var(--private-text);
+  --kind-tint: var(--private-tint);
 }
 
 .line[data-comment-kind] > :nth-child(2),
 .line[data-comment-kind] > :nth-child(3) {
-  background: color-mix(in srgb, var(--kind) 12%, transparent);
+  /* The number is readable on one tint, so the tint of the line stays out. */
+  background: linear-gradient(var(--kind-tint), var(--kind-tint)), var(--ground);
 }
 
 .line[data-comment-kind] > :nth-child(2) {
-  color: var(--kind);
+  color: var(--kind-text);
 }
 
 /* The rail meets the block of the comment, which starts at the code column. */
@@ -642,6 +651,8 @@ section > .navBranch {
 
 .thread {
   --tone: var(--text-muted);
+  --tone-text: var(--text-muted);
+  --tone-tint: color-mix(in srgb, var(--tone) 6%, transparent);
   container-type: inline-size;
   border-top: var(--border-width) var(--border-style) var(--border);
   font-family: var(--font-sans);
@@ -656,11 +667,15 @@ section > .navBranch {
 
 .focused {
   --tone: var(--attention);
+  --tone-text: var(--attention-text);
+  --tone-tint: var(--attention-tint);
   border-color: var(--attention-line);
 }
 
 .thread[data-comment-kind] {
   --tone: var(--kind);
+  --tone-text: var(--kind-text);
+  --tone-tint: var(--kind-tint);
 }
 
 .focused[data-comment-kind] {
@@ -678,12 +693,12 @@ section > .navBranch {
 
 .threadHeader {
   padding: 10px var(--space-4);
-  color: var(--tone);
+  color: var(--tone-text);
   font-size: var(--text-sm);
 }
 
 .thread[data-collapsed='false'] .threadHeader {
-  background: color-mix(in srgb, var(--tone) 6%, transparent);
+  background: var(--tone-tint);
 }
 
 .threadKind {

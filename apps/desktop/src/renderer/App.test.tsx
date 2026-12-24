@@ -2266,6 +2266,10 @@ describe('App alerts', () => {
       }),
     );
     await screen.findByRole('heading', { name: 'Saved plan' });
+    expect(screen.getByRole('main', { name: 'File reader' })).toHaveAttribute(
+      'data-section',
+      'overview',
+    );
     act(() => alerts.open(source, 'reading'));
     await waitFor(() => expect(screen.getByText(reply.body)).toBeVisible());
     expect(screen.queryByRole('main', { name: 'File reader' })).toBeNull();

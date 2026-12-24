@@ -16,7 +16,7 @@
   border-top: var(--border-width) var(--border-style) var(--border-strong);
   background: var(--surface-fill);
   box-shadow:
-    0 -12px 32px color-mix(in srgb, var(--shadow) 45%, transparent),
+    0 -12px 32px color-mix(in srgb, var(--popup-shadow) 45%, transparent),
     var(--glow);
   animation: rise 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
 }

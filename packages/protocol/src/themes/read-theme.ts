@@ -64,6 +64,9 @@ const oneOf =
   (value) =>
     allowed.includes(value as T) ? { ok: value as T } : `must be one of ${allowed.join(', ')}`;
 
+/** CSS reads these words as a font name only in quotes. */
+const reservedWords = ['default', 'inherit', 'initial', 'revert', 'revert-layer', 'unset'];
+
 /** Font names become CSS, so each name is read alone and written back in quotes where it needs them. */
 const fonts: Reader<string> = (value) => {
   const names =
@@ -77,7 +80,13 @@ const fonts: Reader<string> = (value) => {
   )
     return 'must be font names with commas between them, such as "Inter, sans-serif"';
   return {
-    ok: names.map((name) => (/^[a-z][a-z-]*$/i.test(name) ? name : `'${name}'`)).join(', '),
+    ok: names
+      .map((name) =>
+        /^[a-z][a-z-]*$/i.test(name) && !reservedWords.includes(name.toLowerCase())
+          ? name
+          : `'${name}'`,
+      )
+      .join(', '),
   };
 };
 

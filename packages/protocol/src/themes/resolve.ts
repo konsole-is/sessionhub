@@ -5,6 +5,7 @@ import {
   blend,
   contrast,
   hex,
+  luminance,
   readable,
   rgb,
   rgba,
@@ -50,6 +51,7 @@ export interface ResolvedTheme {
 const groundOf: Partial<Record<Place, 'surface' | 'sunken'>> = {
   sidebar: 'surface',
   dialogs: 'surface',
+  'floating-panel': 'surface',
   'title-bar': 'sunken',
 };
 
@@ -73,20 +75,38 @@ function hasMidnightGround(look: Look, place: Place): boolean {
   return sameFill(look.background, own.background) && sameFill(look.panel, own.panel);
 }
 
-/** The colors along a fill. Two colors can pass through a darker one, so the ends are not enough. */
-function samples(fill: Fill): Rgb[] {
-  if (typeof fill === 'string') return [rgb(fill)];
-  const stops = fill.stops.map(rgb);
-  return stops.flatMap((stop, index) => {
-    const next = stops[index + 1];
-    return next ? [0, 0.25, 0.5, 0.75].map((part) => blend(next, stop, part)) : [stop];
-  });
+const stopsOf = (fill: Fill): Rgb[] =>
+  typeof fill === 'string' ? [rgb(fill)] : fill.stops.map(rgb);
+
+/** The darkest color on the way between two. A browser mixes the parts of a color one by one. */
+function darkestBetween(one: Rgb, other: Rgb): Rgb {
+  const at = (part: number) =>
+    luminance(one.map((value, index) => value + (other[index]! - value) * part) as Rgb);
+  let low = 0;
+  let high = 1;
+  for (let step = 0; step < 12; step++) {
+    const third = (high - low) / 3;
+    if (at(low + third) < at(high - third)) high -= third;
+    else low += third;
+  }
+  return blend(other, one, (low + high) / 2);
 }
 
-const middle = (fill: Fill): Rgb => {
-  const all = samples(fill);
-  return all[Math.floor(all.length / 2)]!;
-};
+/**
+ * The lightest and the darkest colors along a fill. Between two stops the luminance has one lowest
+ * point and no highest one, so no color of the fill is harder to read on than all of these.
+ */
+const extremes = (stops: Rgb[]): Rgb[] =>
+  stops.flatMap((stop, index) => {
+    const next = stops[index + 1];
+    return next ? [stop, darkestBetween(stop, next)] : [stop];
+  });
+
+function middle(fill: Fill): Rgb {
+  const stops = stopsOf(fill);
+  const at = (stops.length - 1) / 2;
+  return blend(stops[Math.ceil(at)]!, stops[Math.floor(at)]!, at % 1);
+}
 
 export const fillCss = (fill: Fill): string =>
   typeof fill === 'string' ? fill : `linear-gradient(${fill.angle}deg, ${fill.stops.join(', ')})`;
@@ -126,26 +146,9 @@ const finerCode = {
 
 function resolveLook(theme: Theme, look: Look, place: Place) {
   const shades = hasMidnightGround(look, place) ? midnightShades : null;
-  const grounds = samples(look.background);
-  const panels = samples(look.panel);
-  const solid = [...grounds, ...panels];
-  const light = worstContrast(BLACK, solid) > worstContrast(WHITE, solid);
+  const fills = [stopsOf(look.background), stopsOf(look.panel)];
+  const solid = fills.flatMap(extremes);
   const accent = rgb(look.accent);
-  // The far end of every shift, with a trace of the accent.
-  const strongest = blend(accent, light ? BLACK : WHITE, light ? 0.14 : 0.07);
-  const extreme = light ? BLACK : WHITE;
-
-  const ground = middle(look.background);
-  const panel = middle(look.panel);
-  const upper = groundOf[place] === 'surface' ? ground : panel;
-  const lower = groundOf[place] === 'surface' ? panel : ground;
-  const raised = shades ? rgb(shades.raised) : blend(strongest, upper, light ? 0.025 : 0.035);
-  const hover = shades ? rgb(shades.hover) : blend(strongest, upper, light ? 0.06 : 0.075);
-  const sunken = shades
-    ? rgb(shades.sunken)
-    : light
-      ? blend(strongest, lower, 0.03)
-      : blend(BLACK, lower, 0.3);
   const colors = {
     accent,
     attention: rgb(look.attention),
@@ -155,23 +158,45 @@ function resolveLook(theme: Theme, look: Look, place: Place) {
   };
   const added = rgb(theme.added);
   const removed = rgb(theme.removed);
-  const plain = [...solid, raised, hover, sunken];
-  const tinted = solid.flatMap((under) =>
-    Object.entries(colors).map(([name, color]) =>
-      blend(color, under, tints[name as keyof typeof tints][0]),
-    ),
+  const ground = middle(look.background);
+  const panel = middle(look.panel);
+  const upper = groundOf[place] === 'surface' ? ground : panel;
+  const lower = groundOf[place] === 'surface' ? panel : ground;
+  /** The fills under a see-through color, which moves the darkest point of a gradient. */
+  const under = (color: Rgb, amount: number) =>
+    fills.flatMap((stops) => extremes(stops.map((stop) => blend(color, stop, amount))));
+  const tinted = Object.entries(colors).flatMap(([name, color]) =>
+    under(color, tints[name as keyof typeof tints][0]),
   );
-  const lines = [...solid, sunken].flatMap((under) => [
-    blend(added, under, 0.1),
-    blend(removed, under, 0.1),
-    blend(accent, under, 0.14),
+  const pressed = under(accent, 0.16);
+  const lineTints = [
+    [added, 0.1],
+    [removed, 0.1],
+    [accent, 0.14],
+  ] as const;
+
+  const light = worstContrast(BLACK, solid) > worstContrast(WHITE, solid);
+  const extreme = light ? BLACK : WHITE;
+  // The far end of every shift, with a trace of the accent.
+  const strongest = blend(accent, extreme, light ? 0.14 : 0.07);
+  const raised = shades ? rgb(shades.raised) : blend(strongest, upper, light ? 0.025 : 0.035);
+  const hover = shades ? rgb(shades.hover) : blend(strongest, upper, light ? 0.06 : 0.075);
+  const sunken = shades
+    ? rgb(shades.sunken)
+    : light
+      ? blend(strongest, lower, 0.03)
+      : blend(BLACK, lower, 0.3);
+  const lines = lineTints.flatMap(([color, amount]) => [
+    ...under(color, amount),
+    blend(color, sunken, amount),
   ]);
+  const plain = [...solid, raised, hover, sunken];
   const backgrounds = [...plain, ...tinted];
-  const pressed = solid.map((under) => blend(accent, under, 0.16));
+  const everywhere = [...backgrounds, ...lines, ...pressed];
 
   const clashes: Clash[] = [];
-  if (worstContrast(extreme, [...backgrounds, ...lines]) < TEXT_CONTRAST) {
-    const byLight = [...solid].sort((a, b) => contrast(a, BLACK) - contrast(b, BLACK));
+  if (worstContrast(extreme, everywhere) < TEXT_CONTRAST) {
+    const byLight = everywhere.sort((a, b) => luminance(a) - luminance(b));
     clashes.push({ place, colors: [hex(byLight[0]!), hex(byLight.at(-1)!)] });
   }
 
@@ -204,6 +229,8 @@ function resolveLook(theme: Theme, look: Look, place: Place) {
   );
   const radius = (size: number) => `${Math.round(size * look.corners * 10) / 10}px`;
   const { shadow, glow } = look;
+  // A popup has the shadow of the dialogs, wherever it opens.
+  const popup = lookOf(theme, 'dialogs').shadow;
   const terminals = [ground];
 
   const values: Record<string, string> = {
@@ -223,7 +250,7 @@ function resolveLook(theme: Theme, look: Look, place: Place) {
     'radius-sm': radius(4),
     radius: radius(6),
     'radius-lg': radius(10),
-    shadow: shadow.color,
+    'popup-shadow': rgba(rgb(popup.color), Math.min(1, popup.strength * 2)),
     backdrop: 'rgba(0, 0, 0, 0.55)',
     glow: glow.strength
       ? `0 0 ${Math.round(8 + 18 * glow.strength)}px ${rgba(rgb(glow.color), glow.strength * 0.6)}`
@@ -278,23 +305,25 @@ function resolveLook(theme: Theme, look: Look, place: Place) {
   for (const [name, color] of Object.entries(theme.states)) values[`state-${name}`] = color;
   for (const [name, color] of Object.entries(theme.code))
     values[`code-${name}`] = asText(`Code, ${name}`, color, [...solid, sunken, ...lines]);
-  const chosen = { ...theme.code, added: theme.added, removed: theme.removed };
-  const chosenInMidnight = { ...midnight.code, added: midnight.added, removed: midnight.removed };
+  const own = { ...theme.code, added: theme.added, removed: theme.removed };
+  const ownInMidnight = { ...midnight.code, added: midnight.added, removed: midnight.removed };
   const onCode = [...solid, sunken, ...lines];
-  for (const [name, [like, own]] of Object.entries(finerCode)) {
+  for (const [name, [like, shade]] of Object.entries(finerCode)) {
     const color =
       like === 'plain'
         ? shades
-          ? own
+          ? shade
           : values.text!
-        : chosen[like] === chosenInMidnight[like]
-          ? own
-          : chosen[like];
+        : own[like] === ownInMidnight[like]
+          ? shade
+          : own[like];
     values[`code-${name}`] = hex(readable(rgb(color), onCode, extreme));
   }
   // The colors of xterm.js are made for the ground of Midnight, so only there they stay as they are.
-  if (theme.terminal.palette || !shades) values['terminal-contrast'] = String(TEXT_CONTRAST);
-  theme.terminal.palette?.forEach((color, index) => (values[`terminal-${index}`] = color));
+  values['terminal-contrast'] = String(theme.terminal.palette || !shades ? TEXT_CONTRAST : 1);
+  // `initial` keeps out the color of a page in another theme, when this one shows inside it.
+  for (let index = 0; index < 16; index++)
+    values[`terminal-${index}`] = theme.terminal.palette?.[index] ?? 'initial';
   values['terminal-cursor'] = hex(readable(rgb(theme.terminal.cursor), terminals, extreme, 3));
   return { values, shifts, clashes };
 }

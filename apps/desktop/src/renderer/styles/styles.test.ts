@@ -32,8 +32,11 @@ describe('the style files', () => {
   );
 
   it.each(files)('%s shows text only in shades that stay readable', (path) => {
-    const chosen =
-      /^\s*color:\s*var\(--(?:accent|attention|done|danger|recording|agent|private|state-[a-z-]+)\)/;
-    expect(css(path).filter((part) => chosen.test(part))).toEqual([]);
+    const readable =
+      /^(?:text(?:-(?:soft|muted|dim|faint))?|[a-z-]+-text|on-[a-z-]+|accent-hover|code-[a-z]+)$/;
+    const shades = css(path).flatMap(
+      (part) => part.match(/^\s*color:\s*var\(--([a-z-]+)/)?.[1] ?? [],
+    );
+    expect(shades.filter((name) => !readable.test(name))).toEqual([]);
   });
 });
