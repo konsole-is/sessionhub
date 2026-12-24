@@ -14,6 +14,10 @@ sessionhub is not another code editor. It is mission control for your agents.
 - Talk instead of type. Hold a key and speak your next instruction.
 - Nothing gets lost. Close the window or restart your computer, and your agents pick up where they left off.
 
+## Take the tour
+
+To see what sessionhub does before you start an agent, take the sessions tour. It shows the app with demo data in seven stops: how you start an agent, answer it, review its changes and follow its pull request. The tour changes no session, repository or setting of yours. To start it, open **Settings** > **General** > **Walkthrough**. If no session is open, you can also click **Take the sessions tour** in the middle of the window. To go back to your own sessions, press Escape.
+
 ## Projects
 
 A project groups the sessions that work toward one goal, also across repositories, and holds one plan of steps. To make one, click + next to Projects in the sidebar, or choose New project from this session in the More menu of a session. Each phase of that session becomes a step that it holds. To add a session, choose Add to project in its More menu.

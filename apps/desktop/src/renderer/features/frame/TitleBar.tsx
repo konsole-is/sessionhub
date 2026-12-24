@@ -19,6 +19,7 @@ export function useMaximized(): boolean {
 export function TitleBar({ on = platform }: { on?: Platform }) {
   return (
     <header
+      data-title-bar
       data-section="title-bar"
       className={on === 'mac' ? `${styles.bar} ${styles.mac}` : styles.bar}
     >

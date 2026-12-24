@@ -8,6 +8,8 @@ export interface GitTarget {
   key?: string;
   url?: string;
   entry?: GitAlert['entry'];
+  /** Opens the item at its Summary, also when another of its tabs is open. */
+  summary?: boolean;
   onOpened?: () => void;
   /** A new value for each request, so that the same entry opens again. */
   nonce: number;

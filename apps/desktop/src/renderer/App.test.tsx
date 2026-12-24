@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { keys } from './api/queries.ts';
 import { App } from './App.tsx';
+import { loadPage } from './load-page.ts';
 import { installBridge } from './test/bridge.ts';
 import { change, changeFile, changesView, fileContent, thread, workspace } from './test/changes.ts';
 import { projectStep, projectView, session } from './test/fixtures.ts';
@@ -53,6 +54,8 @@ vi.mock('@xterm/addon-fit', () => ({
   },
 }));
 vi.mock('@xterm/xterm/css/xterm.css', () => ({}));
+// jsdom cannot load a page.
+vi.mock('./load-page.ts', () => ({ loadPage: vi.fn() }));
 // jsdom has no microphone. No test records real audio. The fake gives one block of audio at once.
 vi.mock('./features/speech/recorder.ts', () => ({
   openRecorder: vi.fn(
@@ -64,7 +67,11 @@ vi.mock('./features/speech/recorder.ts', () => ({
   ),
 }));
 
-const setup = (sessions: Session[], handlers: Parameters<typeof installBridge>[0] = {}) => {
+const setup = (
+  sessions: Session[],
+  handlers: Parameters<typeof installBridge>[0] = {},
+  app = <App />,
+) => {
   const bridge = installBridge({
     'sessions.list': () => sessions,
     'terminals.list': () => [],
@@ -74,7 +81,7 @@ const setup = (sessions: Session[], handlers: Parameters<typeof installBridge>[0
     },
     ...handlers,
   });
-  const { client } = renderWithQueries(<App />);
+  const { client } = renderWithQueries(app);
   return { ...bridge, client };
 };
 
@@ -159,6 +166,34 @@ describe('App shortcuts', () => {
     await screen.findByText(/Shell: No shell is configured/);
     await userEvent.setup().click(screen.getByRole('button', { name: /Fix login/ }));
     expect(screen.queryByText(/Shell: No shell is configured/)).not.toBeInTheDocument();
+  });
+});
+
+describe('App after a tour', () => {
+  beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+  const sessions = [session({ id: 's1' }), session({ id: 's2', title: 'Fix login' })];
+
+  it('opens at the session of its address', async () => {
+    setup(sessions, {}, <App openAt={{ session: 's2' }} />);
+    expect(await screen.findByRole('heading', { name: 'Fix login' })).toBeInTheDocument();
+  });
+
+  it('opens Settings at the tab of its address, with the last session behind it', async () => {
+    setup(sessions, { 'config.get': defaultConfig }, <App openAt={{ settings: 'autofix' }} />);
+    expect(await screen.findByRole('heading', { name: 'Auto-fix', level: 2 })).toBeInTheDocument();
+    await userEvent
+      .setup()
+      .click(await screen.findByRole('button', { name: 'Back to the session' }));
+    expect(await screen.findByRole('heading', { name: 'Add retries' })).toBeInTheDocument();
+  });
+
+  it('offers the sessions tour while no session is open', async () => {
+    localStorage.removeItem('sessionhub.lastSession');
+    setup([]);
+    await userEvent
+      .setup()
+      .click(await screen.findByRole('button', { name: 'Take the sessions tour' }));
+    expect(loadPage).toHaveBeenCalledExactlyOnceWith({ page: 'tour', tour: 'sessions' });
   });
 });
 
