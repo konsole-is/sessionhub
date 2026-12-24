@@ -30,14 +30,14 @@ import styles from './Overview.module.css';
 import { basename } from '../../components/format.ts';
 
 /**
- * The phases that the owner opened or closed, and the keys that these choices are saved
- * under, for each scope. Both have to last equally long.
+ * The phases that the owner opened or closed, and the keys of the phases of the last report
+ * from `usePhaseKeys`, for lists that show that report and come and go.
  */
 export const PhaseChoices = createContext<
   | [
       chosen: Map<string, boolean>,
       setChosen: (choices: Map<string, boolean>) => void,
-      keys: Map<string, KeyedPhase[]>,
+      keys: string[],
     ]
   | null
 >(null);
@@ -79,8 +79,9 @@ export function Phases({
   links?: PhaseLinkContext;
 }) {
   const local = useState<Map<string, boolean>>(new Map());
-  const [chosen, setChosen, saved] = useContext(PhaseChoices) ?? local;
-  const keys = usePhaseKeys(phases, saved, scope).map((key) => JSON.stringify([scope, key]));
+  const own = usePhaseKeys(phases);
+  const [chosen, setChosen, shared = own] = useContext(PhaseChoices) ?? local;
+  const keys = shared.map((key) => JSON.stringify([scope, key]));
   const list = useRef<HTMLOListElement>(null);
   useArrowList(list, { items: '[data-phase-control]' });
   const revealed = useRef<typeof revealStep>(undefined);
@@ -129,7 +130,7 @@ export function Phases({
   );
 }
 
-export interface KeyedPhase {
+interface KeyedPhase {
   key: string;
   title: string;
   /** The project steps that the phase works on. */
@@ -140,17 +141,12 @@ export interface KeyedPhase {
 
 /**
  * A key for each phase that stays with it across reports, also when it gets another project
- * step, and that no other phase ever gets. With `saved`, the keys last as long as that map.
+ * step, and that no other phase ever gets. It has to see each report, also one with no phases.
  */
-function usePhaseKeys(
-  phases: Phase[],
-  saved: Map<string, KeyedPhase[]> | undefined,
-  scope: string,
-): string[] {
-  const [known, setKnown] = useState<KeyedPhase[]>(() => saved?.get(scope) ?? []);
+export function usePhaseKeys(phases: Phase[]): string[] {
+  const [known, setKnown] = useState<KeyedPhase[]>([]);
   const next = keyPhases(phases, known);
   if (JSON.stringify(next) !== JSON.stringify(known)) setKnown(next);
-  useEffect(() => void saved?.set(scope, known), [saved, scope, known]);
   return next.slice(0, phases.length).map(({ key }) => key);
 }
 
@@ -162,28 +158,31 @@ function keyPhases(phases: Phase[], known: KeyedPhase[]): KeyedPhase[] {
     title: phase.title,
     steps: stepsOf(phase),
   }));
-  for (const phase of next) {
-    const before = [...left].find(
-      (old) => old.title === phase.title && String(old.steps) === String(phase.steps),
-    );
-    if (!before) continue;
-    phase.key = before.key;
-    left.delete(before);
-  }
-  // A phase whose steps changed: the one that shares a step, else the one with the title.
-  for (const sharesStep of [true, false]) {
-    const fits = (old: KeyedPhase, phase: (typeof next)[number]) =>
-      old.title === phase.title &&
-      (!sharesStep || old.steps.some((step) => phase.steps.includes(step)));
-    for (const phase of next.filter(({ key }) => key === null)) {
-      const [before, ...others] = [...left].filter((old) => !old.gone && fits(old, phase));
-      if (!before || others.length > 0) continue;
-      if (next.some((other) => other !== phase && other.key === null && fits(before, other)))
-        continue;
-      phase.key = before.key;
-      left.delete(before);
+  type Unkeyed = (typeof next)[number];
+  const carryOver = (
+    from: 'last report' | 'gone',
+    alike: (old: string[], steps: string[]) => boolean,
+    { onlyIfClear }: { onlyIfClear: boolean },
+  ) => {
+    const fits = (old: KeyedPhase, phase: Unkeyed) =>
+      phase.key === null && old.title === phase.title && alike(old.steps, phase.steps);
+    for (const phase of next) {
+      const found = [...left].filter((old) => !!old.gone === (from === 'gone') && fits(old, phase));
+      const old = found[0];
+      if (!old) continue;
+      const clear = found.length === 1 && next.filter((other) => fits(old, other)).length === 1;
+      if (onlyIfClear && !clear) continue;
+      phase.key = old.key;
+      left.delete(old);
     }
-  }
+  };
+  const same = (old: string[], steps: string[]) => String(old) === String(steps);
+  const overlap = (old: string[], steps: string[]) => old.some((step) => steps.includes(step));
+  carryOver('last report', same, { onlyIfClear: false });
+  // Before the phases that are gone: a phase that is on screen must not lose the focus.
+  carryOver('last report', overlap, { onlyIfClear: true });
+  carryOver('gone', same, { onlyIfClear: false });
+  carryOver('last report', () => true, { onlyIfClear: true });
   const used = new Set(known.map(({ key }) => key));
   const freshKey = (name: string) => {
     let count = 0;

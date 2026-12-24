@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { Artifact, Phase } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
-import { itemCount, PhaseChoices, Phases, type KeyedPhase } from './Phases.tsx';
+import { itemCount, PhaseChoices, Phases, usePhaseKeys } from './Phases.tsx';
 
 const tests: Phase = {
   title: 'Fix the flaky tests',
@@ -438,22 +438,42 @@ describe('Phases with the steps of a project plan', () => {
       expect(opened()).toEqual([true]);
     });
 
-    it('keeps each choice with its phase when the list closes and opens again', async () => {
-      function Side({ phases }: { phases: Phase[] | null }) {
+    it('keeps the choice of a phase that gets the steps of a phase that left', async () => {
+      const { rerender } = render(
+        <Phases compact phases={[buildItems('a'), buildItems('a', 'b')]} />,
+      );
+      await userEvent.setup().click(toggles()[0]!);
+      rerender(<Phases compact phases={[buildItems('a')]} />);
+      rerender(<Phases compact phases={[buildItems('a', 'b')]} />);
+      expect(opened()).toEqual([true]);
+      expect(toggles()[0]).toHaveFocus();
+    });
+
+    describe('while the list is closed', () => {
+      function Side({ phases, shown }: { phases: Phase[]; shown: boolean }) {
         const choices = useState(new Map<string, boolean>());
-        const [keys] = useState(() => new Map<string, KeyedPhase[]>());
         return (
-          <PhaseChoices value={[...choices, keys]}>
-            {phases && <Phases compact phases={phases} />}
+          <PhaseChoices value={[...choices, usePhaseKeys(phases)]}>
+            {shown && <Phases compact phases={phases} />}
           </PhaseChoices>
         );
       }
-      const { rerender } = render(<Side phases={[build('a')]} />);
-      await userEvent.setup().click(toggles()[0]!);
-      rerender(<Side phases={[build('b')]} />);
-      rerender(<Side phases={null} />);
-      rerender(<Side phases={[build('a'), build('b')]} />);
-      expect(opened()).toEqual([false, true]);
+
+      it('keeps each choice with its phase', async () => {
+        const { rerender } = render(<Side shown phases={[build('a')]} />);
+        await userEvent.setup().click(toggles()[0]!);
+        rerender(<Side shown={false} phases={[build('b')]} />);
+        rerender(<Side shown phases={[build('a'), build('b')]} />);
+        expect(opened()).toEqual([false, true]);
+      });
+
+      it('gives a new phase no choice from before a report without phases', async () => {
+        const { rerender } = render(<Side shown phases={[build('a')]} />);
+        await userEvent.setup().click(toggles()[0]!);
+        rerender(<Side shown={false} phases={[]} />);
+        rerender(<Side shown phases={[build('b')]} />);
+        expect(opened()).toEqual([false]);
+      });
     });
   });
 

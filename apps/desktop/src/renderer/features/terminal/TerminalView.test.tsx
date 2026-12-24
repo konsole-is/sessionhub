@@ -1734,6 +1734,27 @@ describe('TerminalView side column', () => {
       expect(within(region).getByText('Plan the change')).toBeInTheDocument();
     });
 
+    it('starts a phase closed after a report without phases', async () => {
+      const build = (stepId: string): Phase[] => [
+        {
+          title: 'Build',
+          state: 'next',
+          stepId,
+          items: [{ title: `Part of ${stepId}`, state: 'next' }],
+        },
+      ];
+      const { client } = setupProject(0, build('a'));
+      const toggle = () => screen.findByRole('button', { name: /Build/ });
+      await userEvent.click(await toggle());
+      expect(await toggle()).toHaveAttribute('aria-expanded', 'true');
+      const report = (phases: Phase[]) =>
+        act(() => client.setQueryData(keys.overview('s1'), withPhases(phases)['overview.get']()));
+      report([]);
+      expect(await screen.findByText('This session reported no phases yet.')).toBeVisible();
+      report(build('b'));
+      expect(await toggle()).toHaveAttribute('aria-expanded', 'false');
+    });
+
     it('offers a Phases tab beside the shells before the session reports phases', async () => {
       setupProject(1);
       expect(await rows()).toHaveLength(1);
