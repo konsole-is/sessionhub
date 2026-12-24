@@ -241,6 +241,14 @@ describe('untrackedFileDiff', () => {
     expect(file.status).toBe('added');
   });
 
+  it('has no lines for an empty file, as git counts it', () => {
+    expect(untrackedFileDiff('.gitkeep', '')).toMatchObject({
+      binary: false,
+      additions: 0,
+      hunks: [],
+    });
+  });
+
   it('marks a file it cannot read as text as binary', () => {
     expect(untrackedFileDiff('blob', null)).toMatchObject({ binary: true, hunks: [] });
   });
