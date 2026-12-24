@@ -8,7 +8,11 @@ import {
 } from './tool-schemas.ts';
 
 export function mcpServer(
-  call: (name: ToolName, args: unknown) => Promise<{ text: string }>,
+  call: (
+    name: ToolName,
+    args: unknown,
+    meta?: Record<string, unknown>,
+  ) => Promise<{ text: string }>,
 ): McpServer {
   const server = new McpServer(
     { name: 'sessionhub', version: VERSION },
@@ -19,9 +23,9 @@ export function mcpServer(
     server.registerTool(
       name,
       { description: toolDescriptions[name], inputSchema: toolSchemas[name].shape },
-      async (args: unknown) => {
+      async (args: unknown, extra: { _meta?: Record<string, unknown> }) => {
         try {
-          const { text } = await call(name, args);
+          const { text } = await call(name, args, extra._meta);
           return { content: [{ type: 'text' as const, text }] };
         } catch (error) {
           return {

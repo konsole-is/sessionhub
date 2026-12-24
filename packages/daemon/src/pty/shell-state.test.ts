@@ -40,6 +40,7 @@ describe('readShellState', () => {
   it.each([
     ['busy', 'busy'],
     ['mcp', 'busy'],
+    ['gemini', 'busy'],
     ['idle', 'idle'],
     ['', null],
     ['something else', null],

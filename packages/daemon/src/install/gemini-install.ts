@@ -1,11 +1,11 @@
 import { lstatSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { isAgyExecutableName, type InstallStatus } from '@sessionhub/protocol';
 import { availableAgents, shellQuote, type CliCommand } from '@sessionhub/protocol/node';
 import { windowsPathEntries } from '@sessionhub/protocol/windows';
 import { z } from 'zod';
+import { geminiCommand, geminiHome } from '../agents/gemini-command.ts';
 import { expandHome, literalFolder, nativeShellPath } from '../config.ts';
 import { run } from '../processes/command.ts';
 import { hash, read, skills, update } from './install-files.ts';
@@ -51,30 +51,6 @@ function parseSettings(raw: string): Record<string, unknown> {
   return object(data);
 }
 
-function hookPrefix(cli: CliCommand, platform: NodeJS.Platform) {
-  const env = Object.entries(cli.env ?? {});
-  for (const [name] of env) {
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))
-      throw new Error('Invalid CLI environment variable name.');
-  }
-  const argv = [cli.command, ...cli.args];
-  if (platform === 'win32') {
-    for (const value of [...argv, ...Object.values(cli.env ?? {})]) {
-      if (/["%!\r\n\0]/.test(value))
-        throw new Error(
-          'cmd.exe cannot safely quote this CLI path, argument or environment value.',
-        );
-    }
-    const assignments = env.map(([name, value]) => 'set "' + name + '=' + value + '"');
-    const command = argv.map((arg) => '"' + arg.replace(/(\\+)$/, '$1$1') + '"').join(' ');
-    return ['set "NoDefaultCurrentDirectoryInExePath=1"', ...assignments, command].join(' && ');
-  }
-  return [
-    ...env.map(([name, value]) => name + '=' + shellQuote(value)),
-    ...argv.map(shellQuote),
-  ].join(' ');
-}
-
 function hooksFor(prefix: string) {
   const command = (event: string) => [
     { type: 'command', command: prefix + ' hook gemini ' + event },
@@ -93,10 +69,6 @@ function geminiRoot(configDir: string, platform = process.platform) {
     platform === 'win32' ? basename(dir).toLowerCase() : basename(dir);
   const root = dirname(configDir);
   if (name(configDir) === 'config' && name(root) === '.gemini') return root;
-}
-
-export function geminiHome(env: NodeJS.ProcessEnv, platform = process.platform) {
-  return (platform === 'win32' && env.USERPROFILE) || env.HOME || homedir();
 }
 
 const format = (data: unknown) => JSON.stringify(data, null, 2) + '\n';
@@ -179,7 +151,7 @@ export function geminiSetup(
     let current = true;
     let changed =
       action === 'remove' && data.sessionhub !== undefined && !Object.keys(entries).length;
-    const prefix = action === 'remove' ? '' : hookPrefix(cli, platform);
+    const prefix = action === 'remove' ? '' : geminiCommand(cli, platform);
     for (const [event, wanted] of Object.entries(hooksFor(prefix))) {
       const entry = entries[event];
       if (entry !== undefined && !isDeepStrictEqual(entry, owned.hooks[event])) {

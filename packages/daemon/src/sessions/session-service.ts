@@ -28,6 +28,8 @@ import {
   WAIT_MS,
 } from '@sessionhub/protocol';
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
+import { GeminiAdapter } from '../agents/gemini-adapter.ts';
+import { geminiSettings } from '../agents/gemini-status.ts';
 import { codexLaunchPrompt } from '../agents/codex-events.ts';
 import { terminalHistoryOf } from '../agents/terminal-history.ts';
 import { preparerFor } from '../agents/worktree-preparers.ts';
@@ -347,6 +349,7 @@ export class SessionService {
   /** The code that the agent of each session knows the messages of sessionhub by. */
   private readonly messageCodes = new Map<string, string>();
   private readonly continuations = new Map<string, { conversation: string; queued: boolean }>();
+  readonly gemini: GeminiAdapter;
   /** How the agent of each agent terminal was started, by terminal id. */
   private readonly launches = new Map<string, AgentLaunch>();
   private readonly blockedAutoFix = new WeakSet<AgentLaunch>();
@@ -422,6 +425,7 @@ export class SessionService {
     this.store = options.store;
     this.host = options.host;
     this.notifier = options.notifier;
+    this.gemini = new GeminiAdapter(this.store, this, this.notifier);
     this.notifier.on('changed', ({ topic }) => {
       if (topic === 'sessions') for (const wake of this.wakes) wake();
     });
@@ -2044,6 +2048,11 @@ export class SessionService {
     return this.launches.get(this.agentTerminal(sessionId)?.id ?? '');
   }
 
+  /** Undefined after a switch, a duplicate claim or a detach. */
+  geminiStatus(sessionId: string) {
+    return this.gemini.current(sessionId)?.status;
+  }
+
   isCodexSession(session: Session): boolean {
     return session.usesCodex ?? this.isCodex(session.agent);
   }
@@ -2075,6 +2084,7 @@ export class SessionService {
   tracksTurns(sessionId: string): boolean {
     const session = this.store.getSession(sessionId);
     const command = session && this.agentConfig(session.agent)?.command;
+    if (session && this.gemini.ownsSession(sessionId)) return session.hooksSeen;
     if (session && this.isCodexSession(session))
       return session.hooksSeen || this.queueOpen(sessionId);
     return !!command && (instructionsFor(command, this.shellName())?.tracksTurns ?? false);
@@ -2330,6 +2340,7 @@ export class SessionService {
       return null;
     }
     const id = this.agentTerminal(sessionId)!.id;
+    if (this.gemini.has(id)) return null;
     if (this.blocksMessages(id)) return null;
     let sent = null;
     for (const text of texts)
@@ -2555,17 +2566,23 @@ export class SessionService {
   }
 
   /**
-   * Types the answer option at index `option` into the agent as its reply, but only while the
-   * session waits on a question of the agent (attentionKind 'question') that has that option.
-   * Returns false when it typed nothing. The session counts as working afterwards, so a
-   * second answer to the same question is refused.
+   * Sends the selected answer only while the session waits on that question.
+   * Returns false if the answer could not be queued. A second answer is refused.
    */
   async chooseOption(sessionId: string, option: number): Promise<boolean> {
     await this.refreshAgents();
     const session = this.get(sessionId);
     if (session.state !== 'needs_you' || session.attentionKind !== 'question') return false;
     const text = session.attentionOptions?.[option];
-    if (text === undefined || !this.queueTyping(sessionId, text, true)) return false;
+    if (text === undefined) return false;
+    if (this.gemini.ownsSession(sessionId)) {
+      const ready = () => this.geminiStatus(sessionId)?.conversationId === session.agentSessionId;
+      if (
+        !ready() ||
+        !this.sendToAgent(sessionId, text, { label: { from: 'owner', purpose: 'answer' }, ready })
+      )
+        return false;
+    } else if (!this.queueTyping(sessionId, text, true)) return false;
     this.store.updateSession(sessionId, { state: 'working', attention: null });
     this.notifier.changed('sessions');
     return true;
@@ -2580,7 +2597,12 @@ export class SessionService {
   async answerPermission(sessionId: string, allow: boolean): Promise<boolean> {
     await this.refreshAgents();
     const session = this.get(sessionId);
-    if (session.attentionKind !== 'permission' || this.isCodexSession(session)) return false;
+    if (
+      session.attentionKind !== 'permission' ||
+      this.isCodexSession(session) ||
+      this.gemini.ownsSession(sessionId)
+    )
+      return false;
     if (!this.agentRunning(sessionId)) {
       this.noteUnreadableGroups(sessionId);
       return false;
@@ -3351,6 +3373,8 @@ export class SessionService {
     const enterAfterCheck = process.platform === 'win32' && !!sibling?.worktrees.length;
     if (enterAfterCheck && sibling.worktrees.some(({ path }) => isHeldOpen(path))) return false;
     const shell = this.shellCommand(record.id, enterAfterCheck ? record.cwd : undefined);
+    if (gemini)
+      command += ' --settings ' + shellQuote(geminiSettings(this.cliCommand, record.id, this.env));
     this.store.insertTerminal(record);
     this.launches.set(record.id, {
       command,
@@ -3359,6 +3383,16 @@ export class SessionService {
     });
     const history = terminalHistoryOf(command);
     if (history) this.histories.set(record.id, history);
+    if (gemini)
+      command = this.gemini.start(
+        record.id,
+        record.sessionId,
+        command,
+        this.shellStateDir,
+        shell.stateFile,
+        () => this.host.foregroundGroup(record.id),
+        basename(shell.shell),
+      );
     this.host.spawn({
       family: this.family(record.sessionId),
       id: record.id,
@@ -3425,6 +3459,7 @@ export class SessionService {
       let input = launch?.command ?? command;
       const name = this.shellName();
       const csh = ['csh', 'tcsh', 'bsd-csh'].includes(name);
+      if (gemini && csh) input = input.replaceAll('!', '\\!');
       if (sibling) {
         if (csh) {
           const folder = shellQuote(cwd).replaceAll('!', '\\!');
@@ -3439,6 +3474,7 @@ export class SessionService {
         if (gemini) {
           rejectControlCharacters(resolve(this.shellStateDir), 'runtime folder');
           const exit = watchGeminiExit(this.shellStateDir, record.id, () => {
+            this.gemini.detach(record.id);
             this.notifier.changed('terminals', record.sessionId);
           });
           this.geminiExits.set(record.id, exit);
@@ -3482,6 +3518,7 @@ export class SessionService {
     this.geminiExits.delete(terminalId);
     this.histories.delete(terminalId);
     this.launches.delete(terminalId);
+    this.gemini.forget(terminalId);
     this.continuations.delete(terminalId);
     this.inboxes.delete(terminalId);
     this.drafts.forget(terminalId);

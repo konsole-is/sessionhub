@@ -25,9 +25,9 @@ The owner approved autonomous work, issues and PRs. Review locally until satisfi
 
 | Issue | Branch                                       | Worktree path                              | PR to feat/gemini-antigravity | Status      |
 | ----- | -------------------------------------------- | ------------------------------------------ | ----------------------------- | ----------- |
-| #430  | feat/gemini-antigravity--launch-models       | ../gemini-antigravity--launch-models       |                               | in-progress |
-| #431  | feat/gemini-antigravity--connect-agent       | ../gemini-antigravity--connect-agent       |                               | in-progress |
-| #432  | feat/gemini-antigravity--route-conversations | ../gemini-antigravity--route-conversations |                               | in-progress |
+| #430  | feat/gemini-antigravity--launch-models       | ../gemini-antigravity--launch-models       | #445                          | self-merged |
+| #431  | feat/gemini-antigravity--connect-agent       | ../gemini-antigravity--connect-agent       | #446                          | in-progress |
+| #432  | feat/gemini-antigravity--route-conversations | ../gemini-antigravity--route-conversations | #475                          | self-merged |
 | #433  | feat/gemini-antigravity--deliver-messages    | ../gemini-antigravity--deliver-messages    |                               | in-progress |
 | #434  | feat/gemini-antigravity--recover-sessions    | ../gemini-antigravity--recover-sessions    |                               | in-progress |
 
@@ -49,14 +49,20 @@ The owner approved autonomous work, issues and PRs. Review locally until satisfi
 
 ## Local review
 
-The setup branch passed its fourth review. Six rounds on launch and routing covered migration, shell safety, missing hooks and stale status. Check the revised launch branch before opening it alongside setup. Reconcile routing with the launch guard once #430 lands and review that combined change before opening #432.
+The launch PR merged at d668c32b after Copilot reported no open issues and all 12 checks passed on f501a0c5. On Linux, Antigravity 1.6.4 restored a conversation from its saved ID. Bash, Zsh, Fish and tcsh returned to their original shells after exit. Retry refused to interrupt a foreground command and replaced the idle shell, stopping its background job.
 
-No declined findings.
+On the setup branch, signed-in and signed-out profiles selected the expected configuration folders. Native hooks ran under Bash, Zsh, Fish and Dash on Linux. Native Antigravity validation on Windows and macOS remains open. After merging the launch changes into setup, 767 selected tests passed. A preliminary check such as `agy models` no longer determines which home a later interactive session uses.
+
+The routing PR merged at ecba1861 after all 12 checks passed on 601ab180. On Linux, two Antigravity 1.6.4 sessions in one folder received separate prompts, transcripts and reports. Reopening one restored its conversation and left the other attached. Windows and macOS tests used a stand-in CLI for routing, approval waits and stale clients. Live Windows and macOS checks remain open.
+
+On detach during an approval, the shared server may still be waiting for the owner. In #434 show Reconnect for the detached client, clear the stale permission alert and keep the worktree protected. Test the exit marker while the shell stays open. Preserve settled questions, waits and completion reports.
+
+The answer buttons need the sender from #433. Verify delivery to the original conversation and refusal on a fork before integration.
 
 ## Pending snapshot
 
-1. Review the launch and setup PRs against the feature branch. Request Copilot and wait for Sessionhub checks and review events. Resolve feedback before merging each branch.
-2. Update the routing branch with the launch changes. Keep the native guard before the custom command guard and detach the visible client on both exit markers. Verify both together and complete the same review process for routing.
+1. Bring #446 up to date with the routing merge and share command quoting and home selection in gemini-command.ts. Merge #446 into the feature branch only after the latest review is clean and all checks pass. Close #431 when it merges.
+2. Keep the delivery callbacks and cancellation behavior from #445 when wiring the separate sender.
 3. Review progress, then bring the verified delivery and recovery changes onto their branches. The local verification checkout combines these with the foundation branches. Recheck the combined tests, including the onboarding queue and server restart. Apply the same gates to the integration PR to main.
 
 ## Resume checklist

@@ -25,6 +25,10 @@ function readTail(file: string, bytes: number): string | null {
 const PEER_INTRODUCTION = /^Another Claude session sent a message:\n/;
 
 interface RawEntry {
+  source?: string;
+  status?: string;
+  content?: string;
+  created_at?: string;
   type?: string;
   isMeta?: boolean;
   origin?: { kind?: string };
@@ -95,6 +99,19 @@ export function transcriptEntries(
       continue;
     }
     if (!entry || typeof entry !== 'object') continue;
+    if (agent === 'gemini') {
+      const { source, type, content, created_at, status } = entry;
+      if (status !== 'DONE' || typeof content !== 'string' || typeof created_at !== 'string')
+        continue;
+      const at = Date.parse(created_at);
+      if (!Number.isFinite(at)) continue;
+      if (type === 'USER_INPUT' && source === 'USER_EXPLICIT') {
+        const text = content.match(/^<USER_REQUEST>\s*([\s\S]*)<\/USER_REQUEST>/)?.[1]?.trim();
+        if (text) entries.push({ role: 'user', text, at });
+      } else if (type === 'PLANNER_RESPONSE' && source === 'MODEL' && content.trim())
+        entries.push({ role: 'assistant', text: content.trim(), at });
+      continue;
+    }
     if (agent === 'codex') {
       const message = rolloutMessage(entry);
       if (!message || seen.has(line)) continue;
