@@ -1,0 +1,9 @@
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.column > p {
+  margin: 0;
+}

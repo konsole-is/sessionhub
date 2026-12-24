@@ -16,7 +16,7 @@ import { useWorktrees } from '../../api/queries.ts';
 import { Worktrees } from '../overview/Worktrees.tsx';
 import { useArtifactOpener, Artifacts, type ArtifactFocus } from '../overview/Artifacts.tsx';
 import type { PhaseLinkContext } from '../overview/Phases.tsx';
-import { SessionPhases } from '../projects/ProjectPhases.tsx';
+import { SessionPhases } from '../projects/SessionPhases.tsx';
 import type { Side } from './side.ts';
 import { repositoryRequestCount } from './repositoryItems.ts';
 import { Repositories } from './Repositories.tsx';
@@ -51,8 +51,8 @@ function focusContents(body: HTMLElement | null) {
     first(`[data-agent-request] ${activityActions}`) ??
     first('[data-agent-request]') ??
     first('[data-asked="true"] a') ??
-    first('[tabindex="0"]:not(:disabled, [aria-pressed], [role="radio"])') ??
-    first(':is(button, a[href]):not([tabindex="-1"], :disabled, [aria-pressed], [role="radio"])');
+    first('[tabindex="0"]:not(:disabled, [aria-pressed], [data-stop])') ??
+    first(':is(button, a[href]):not([tabindex="-1"], :disabled, [aria-pressed], [data-stop])');
   (item ?? body).focus();
 }
 
@@ -68,6 +68,7 @@ export function SideColumn({
   hasQuestions = false,
   gitArtifacts = [],
   onShowSession,
+  onOpenProject,
   links,
   sides,
   side,
@@ -89,6 +90,7 @@ export function SideColumn({
   hasQuestions?: boolean;
   gitArtifacts?: Artifact[];
   onShowSession?: ((id: string) => void) | undefined;
+  onOpenProject?: ((projectId: string) => void) | undefined;
   /** Undefined while it loads. */
   overview: Pick<Overview, 'status' | 'artifacts' | 'artifactRequest' | 'activity'> | undefined;
   links: PhaseLinkContext;
@@ -169,7 +171,12 @@ export function SideColumn({
     >
       {side !== 'shells' &&
         (side === 'phases' ? (
-          <SessionPhases session={session} phases={overview?.status?.phases ?? []} links={links} />
+          <SessionPhases
+            session={session}
+            phases={overview?.status?.phases ?? []}
+            links={links}
+            onOpenProject={onOpenProject}
+          />
         ) : side === 'repositories' ? (
           <Repositories
             items={gitItems}
