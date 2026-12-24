@@ -193,8 +193,8 @@ function resolveLook(theme: Theme, look: Look, place: Place) {
     blend(color, sunken, amount),
   ]);
   const plain = [...solid, raised, hover, sunken];
-  const backgrounds = [...plain, ...tinted];
-  const everywhere = [...backgrounds, ...lines, ...pressed];
+  const backgrounds = [...plain, ...tinted, ...lines];
+  const everywhere = [...backgrounds, ...pressed];
 
   const clashes: Clash[] = [];
   if (worstContrast(extreme, everywhere) < TEXT_CONTRAST) {

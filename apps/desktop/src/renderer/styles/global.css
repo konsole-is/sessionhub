@@ -14,7 +14,7 @@ body,
 }
 
 body {
-  background: var(--bg);
+  background: var(--ground);
   color: var(--text);
   font-family: var(--font-sans);
   font-size: var(--text-md);

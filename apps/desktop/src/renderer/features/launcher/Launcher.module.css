@@ -90,7 +90,9 @@
   padding: 0 28px 0 var(--space-2);
   border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius);
-  background: var(--panel-fill) var(--select-arrow) no-repeat right 8px center;
+  background:
+    var(--select-arrow) no-repeat right 8px center,
+    var(--panel-fill);
   color: var(--text);
   font: inherit;
 }
