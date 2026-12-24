@@ -92,6 +92,10 @@ function geminiRoot(configDir: string) {
     return dirname(configDir);
 }
 
+export function geminiHome(env: NodeJS.ProcessEnv, platform = process.platform) {
+  return (platform === 'win32' && env.USERPROFILE) || env.HOME || homedir();
+}
+
 const format = (data: unknown) => JSON.stringify(data, null, 2) + '\n';
 
 /** Repairs or removes only entries that still match the last install. Conflicts appear in problem. */
@@ -104,7 +108,7 @@ export function geminiSetup(
     platform = process.platform,
   }: { env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform } = {},
 ): InstallStatus {
-  const home = (platform === 'win32' && env.USERPROFILE) || env.HOME || homedir();
+  const home = geminiHome(env, platform);
   configDir = resolve(expandHome(configDir, home));
   const status: InstallStatus = {
     agent: 'gemini',
@@ -287,7 +291,10 @@ export function geminiSetup(
 export async function geminiAvailability(
   env: NodeJS.ProcessEnv,
   configDir?: string,
-): Promise<Pick<InstallStatus, 'available' | 'auth' | 'loginHome'>> {
+  executable: string | null = 'agy',
+): Promise<Pick<InstallStatus, 'available' | 'auth' | 'loginHome' | 'loginCommand'>> {
+  if (executable === null) return {};
+  const command = executable === 'agy' ? {} : { loginCommand: shellQuote(executable) };
   const root = configDir && geminiRoot(configDir);
   const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
   let loginHome: InstallStatus['loginHome'];
@@ -295,14 +302,18 @@ export async function geminiAvailability(
     loginHome = { variable, path: dirname(root) };
     env = { ...env, [variable]: loginHome.path };
   }
-  if (!availableAgents(env).includes('gemini')) return { available: false };
+  if (executable === 'agy' && !availableAgents(env).includes('gemini')) return { available: false };
   try {
-    await run('agy', ['login', '--status'], { env, timeout: 3000, killSignal: 'SIGKILL' });
-    return { available: true, auth: 'signed-in' };
+    await run(executable, ['login', '--status'], { env, timeout: 3000, killSignal: 'SIGKILL' });
+    return { ...command, available: true, auth: 'signed-in' };
   } catch (error) {
+    const code = (error as { code?: string | number }).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EACCES' || code === 'EPERM')
+      return { ...command, available: false };
     return {
+      ...command,
       available: true,
-      auth: (error as { code?: number }).code === 1 ? 'signed-out' : 'unknown',
+      auth: code === 1 ? 'signed-out' : 'unknown',
       loginHome,
     };
   }

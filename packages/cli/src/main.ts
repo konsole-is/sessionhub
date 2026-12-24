@@ -112,6 +112,7 @@ async function setup(command: 'install' | 'uninstall', args: string[]): Promise<
               auth: current.auth,
               available: current.available,
               loginHome: current.loginHome,
+              loginCommand: current.loginCommand,
             };
           }
         }

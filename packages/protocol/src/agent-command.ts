@@ -124,12 +124,14 @@ export function isAgyCommand(command: string, shell = 'bash'): boolean {
   return agyCommand(command, shell) !== undefined;
 }
 
+type AgyLaunch = { home: string | null | undefined; executable: string | null | undefined };
+
 /** Returns undefined without agy. Its home is the assignment, undefined to inherit, or null if uncertain. */
 export function agyCommand(
   command: string,
   shell = 'bash',
   variable: 'HOME' | 'USERPROFILE' = 'HOME',
-): { home: string | null | undefined } | undefined {
+): AgyLaunch | undefined {
   return scanAgy(command, shell, variable, false);
 }
 
@@ -138,7 +140,7 @@ function scanAgy(
   shell: string,
   variable: 'HOME' | 'USERPROFILE',
   singleInput: boolean,
-): { home: string | null | undefined } | undefined {
+): AgyLaunch | undefined {
   type Home = string | null | undefined;
   type Binding = ShellGroup | 'external';
   type Aliases = Map<string, { value: string; conditional: boolean; global: boolean }>;
@@ -167,7 +169,7 @@ function scanAgy(
   });
   const active = new Set<ShellGroup>();
   const visited = new Map<ShellGroup, Map<Home, Home>>();
-  let launch: { home: Home } | undefined;
+  let launch: AgyLaunch | undefined;
   const parse = (source: string) =>
     Array.from(shellCommands(source, shell, 'compound'), ({ parsed }) => parsed);
   const expanding = new Set<string>();
@@ -494,7 +496,14 @@ function scanAgy(
       let home = result.home === undefined ? scope.home : result.home;
       if (result.home?.startsWith('~') && scope.home !== undefined) home = null;
       if ((alias && alias.conditional) || (scope.attributed && assigned !== undefined)) home = null;
-      launch = { home: launch && launch.home !== home ? null : home };
+      const executable =
+        result.program && /^agy(?:\.exe|\.cmd)?$/i.test(result.program)
+          ? undefined
+          : result.program;
+      launch = {
+        home: launch && launch.home !== home ? null : home,
+        executable: launch && launch.executable !== executable ? null : executable,
+      };
     } else if (
       ['export', 'unset', 'set', 'declare', 'typeset', 'local', 'readonly'].includes(program)
     ) {
@@ -1224,17 +1233,19 @@ function agentCommand(
       agent === 'agy' &&
       (variable === 'HOME' || variable === 'USERPROFILE') &&
       commandShells.has(program);
+    let executable: string | null = word;
     if (wrapper) {
       const script = shellScript(program, words, index + 1);
       const inner = script && scanAgy(script, program, variable, program === 'zsh');
       if (!inner) break;
+      executable = inner.executable === undefined ? 'agy' : inner.executable;
       if (inner.home !== undefined)
         home = inner.home?.startsWith('~') && home !== undefined ? null : inner.home;
     }
     if (wrapper || program === agent || (agent === 'agy' && program.toLowerCase() === agent))
       return {
         matches: true,
-        program: word,
+        program: executable,
         home: changesHome && agent !== 'agy' ? null : home,
         exec,
         foreground,

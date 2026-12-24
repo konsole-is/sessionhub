@@ -1489,6 +1489,49 @@ describe('daemon over its socket', () => {
     ).toMatchObject([{ auth: 'signed-in' }]);
   });
 
+  it('checks Gemini sign-in with the configured executable outside PATH', async () => {
+    const bin = join(home, 'my tools');
+    mkdirSync(bin);
+    const executable = join(bin, process.platform === 'win32' ? 'agy.cmd' : 'agy');
+    const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
+    const work = join(home, 'work home');
+    mkdirSync(work);
+    writeProgram(
+      bin,
+      'agy',
+      `[ "$*" = "login --status" ] || exit 2
+      case "$${variable}" in *"work home") exit 1 ;; *) exit 0 ;; esac`,
+    );
+    const path = process.platform === 'win32' ? home + delimiter + process.env.PATH : home;
+    await restartDaemon(undefined, { env: { ...daemonEnv(), USERPROFILE: home, PATH: path } });
+    const target = { agent: 'gemini', configDir: join(work, '.gemini', 'config') } as const;
+    await setConfig({
+      agents: {
+        gemini: { command: `"${executable}" --server`, resume: null },
+        work: { command: `env ${variable}="${work}" "${executable}" --server`, resume: null },
+      },
+    });
+    expect(await client.request('install.status', { profile: 'gemini' })).toMatchObject([
+      { available: true, auth: 'signed-in' },
+    ]);
+    writeProgram(home, 'agy', 'exit 0');
+    const expected = { ...target, available: true, auth: 'signed-out' };
+    const [status] = await client.request('install.status', { profile: 'work' });
+    expect(status).toMatchObject(expected);
+    expect(geminiSignInHint(status!)).toContain(executable);
+    expect(geminiSignInHint(status!)).toContain(work);
+    expect(geminiSignInHint({ ...status!, auth: 'unknown' })).toContain(executable);
+    expect(await client.request('install.status', { agent: 'gemini' })).toContainEqual(
+      expect.objectContaining(expected),
+    );
+    expect(await client.request('install.status', target)).toMatchObject([expected]);
+    rmSync(executable);
+    const [missing] = await client.request('install.status', { profile: 'work' });
+    expect(missing?.available).toBe(false);
+    expect(missing?.auth).toBeUndefined();
+    expect(geminiSignInHint(missing!)).toContain(executable);
+  });
+
   it('chooses Gemini setup only when the profile calls its shell function', async () => {
     const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
     const work = join(home, 'work');

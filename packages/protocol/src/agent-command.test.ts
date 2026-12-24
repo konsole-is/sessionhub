@@ -705,7 +705,10 @@ it('reads Gemini home changes in a split environment', () => {
   });
   expect(agyCommand("env -S 'HOME=/work codex' --profile agy")).toBeUndefined();
   expect(agyCommand("env -S '-u HOME agy'")).toEqual({ home: null });
-  expect(agyCommand("HOME=/work env -iS'/opt/agy --server'")).toEqual({ home: null });
+  expect(agyCommand("HOME=/work env -iS'/opt/agy --server'")).toEqual({
+    home: null,
+    executable: '/opt/agy',
+  });
 });
 
 it('decodes control escapes in env split strings without splitting the Gemini home', () => {
@@ -872,6 +875,14 @@ it('limits Bash argument expansion to the next eligible unquoted word', () => {
   expect(agyCommand("alias run='env ' next='HOME=/work' agy=codex\nrun next agy")).toEqual({
     home: '/work',
   });
+});
+
+it('retains the configured agy executable through wrappers and distinguishes ambiguous launches', () => {
+  expect(agyCommand('bash -c \'env HOME=/work "/my tools/agy" --server\'')).toEqual({
+    home: '/work',
+    executable: '/my tools/agy',
+  });
+  expect(agyCommand('/one/agy || /two/agy')).toEqual({ home: undefined, executable: null });
 });
 
 it('does not assume a cleared home or expand a quoted tilde', () => {
