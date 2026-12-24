@@ -1799,6 +1799,14 @@ describe('daemon over its socket', () => {
           resume: null,
         },
         afterSubshell: { command: `(echo /work) | read ${variable}; agy --server`, resume: null },
+        failedFunction: {
+          command: `bash -ec 'run() { false; ${variable}="/unused" agy; }; run'`,
+          resume: null,
+        },
+        quotedItems: {
+          command: `for a in x; do for b in "two words"; do break 2; done; agy; done; ${variable}="${work}" agy`,
+          resume: null,
+        },
         arrayInput: { command: `mapfile -t ${variable} <<< /work; agy`, resume: null },
         pattern: { command: `exec /tools/[ab]/agy; ${variable}="${work}" agy`, resume: null },
         debugTrap: { command: `trap '${variable}=/other' DEBUG; agy`, resume: null },
@@ -1875,6 +1883,10 @@ describe('daemon over its socket', () => {
     ]);
     expect(await check('afterSubshell')).toMatchObject([
       { agent: 'gemini', configDir: join(home, '.gemini', 'config'), hooks: false },
+    ]);
+    expect(await check('failedFunction')).toEqual([]);
+    expect(await check('quotedItems')).toMatchObject([
+      { agent: 'gemini', configDir: join(work, '.gemini', 'config') },
     ]);
     expect(await check('conditionalCall')).toEqual([]);
     for (const profile of ['debugTrap', 'append', 'options', 'arrayInput', 'pattern']) {

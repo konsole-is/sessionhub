@@ -214,7 +214,7 @@ function scanAgy(
     referrers: Map<string, readonly string[]>;
     associative: Set<string>;
     inFunction?: boolean;
-    returned?: 'possibly' | 'always';
+    returned?: 'possibly' | 'always' | 'failed';
     posix?: boolean | null;
     saved?: Home;
     parent?: Scope;
@@ -353,9 +353,11 @@ function scanAgy(
     jobControlOff: scope.jobControlOff,
     debugTrap: scope.debugTrap,
     execfail: scope.execfail,
+    errexit: scope.errexit,
   });
   const active = new Set<ShellGroup>();
-  const visited = new Map<ShellGroup, Map<Home, Home>>();
+  let statusTested = false;
+  const visited = new Map<ShellGroup, Map<boolean, Map<Home, Home>>>();
   let launch: AgyLaunch | undefined;
   let missingLaunch: AgyLaunch | undefined;
   const parse = (source: string) =>
@@ -371,15 +373,24 @@ function scanAgy(
       for (const [name, alias] of aliases) aliases.set(name, { ...alias, conditional: true });
     return aliases;
   };
-  const stopShell = (scope: Scope) => {
-    for (let frame: Scope | undefined = scope; frame; frame = frame.parent)
-      frame.returned = 'always';
+  const stopShell = (scope: Scope, result: 'always' | 'failed' = 'always') => {
+    for (let frame: Scope | undefined = scope; frame; frame = frame.parent) frame.returned = result;
   };
   const entersLoop = (group: ShellGroup, scope: Scope, aliases: Aliases) => {
     const header = group.calls[0];
     if (!header || header.redirects.length) return false;
     const [name, , keyword, ...values] = header.words;
-    if (name === 'for' && keyword === 'in') return values.some((word) => /^[\w./-]+$/.test(word));
+    if (name === 'for' && keyword === 'in')
+      return values.some((word, i) => {
+        if (/^[\w./-]+$/.test(word)) return true;
+        const { start, end, pattern } = header.spans[i + 3]!;
+        const raw = header.command.slice(start, end);
+        if (pattern) return false;
+        if (/^'[^']*'$/.test(raw)) return true;
+        if (shell !== 'bash') return false;
+        if (!/[$`]/.test(word)) return true;
+        return /^"[^"@]*"/.test(raw);
+      });
     if (!name || scope.functions.has(name) || aliases.has(name) || !group.calls[1]?.loopBodies)
       return false;
     return (
@@ -408,14 +419,43 @@ function scanAgy(
       const job = background ? fork(scope) : scope;
       if (background) visited.clear();
       let conditionalPipeline = false;
+      let pipelineEnd = first - 1;
+      let pipelineTest = false;
       for (; i <= end; i++) {
         if (scope === root) visited.clear();
-        const call = calls[i]!;
+        let call = calls[i]!;
+        if (job.errexit && i === first + 1 && job.functions.has(call.words[0] ?? '')) {
+          const prior = calls[first]!;
+          const name = prior.words[0];
+          if (
+            name &&
+            prior.words.length === 1 &&
+            !prior.conditional &&
+            !prior.redirects.length &&
+            !prior.negated &&
+            !job.functions.has(name) &&
+            !aliases.has(name) &&
+            ((prior.separator === '&&' && (name === 'true' || name === ':')) ||
+              (prior.separator === '||' && name === 'false'))
+          )
+            call = { ...call, conditional: false };
+        }
         const guarded = conditionalCall || conditionalPipeline || job.returned === 'possibly';
         const direct = loop && i === first && !background;
+        if (i > pipelineEnd) {
+          pipelineEnd = i;
+          while (pipelineEnd < end && ['|', '|&'].includes(calls[pipelineEnd]!.separator ?? ''))
+            pipelineEnd++;
+          const separator = calls[pipelineEnd]!.separator;
+          pipelineTest =
+            call.negated || !!call.condition || separator === '&&' || separator === '||';
+        }
+        const outerTest = statusTested;
+        statusTested ||= pipelineTest;
         const control = visit(call, job, guarded, aliases, direct);
+        statusTested = outerTest;
         if (typeof control === 'number') return control;
-        if (job.returned === 'always') {
+        if (job.returned === 'always' || job.returned === 'failed') {
           if (!background) return;
           i = end + 1;
           break;
@@ -597,10 +637,12 @@ function scanAgy(
       const start = assigned === undefined ? scope.home : assigned;
       for (const body of bodies) {
         if (body === 'external' || active.has(body)) continue;
-        const homes = visited.get(body) ?? new Map<Home, Home>();
+        const contexts = visited.get(body) ?? new Map<boolean, Map<Home, Home>>();
+        const homes = contexts.get(statusTested) ?? new Map<Home, Home>();
         let restored = homes.get(start);
         if (assigned !== undefined || !homes.has(start)) {
-          visited.set(body, homes);
+          visited.set(body, contexts);
+          contexts.set(statusTested, homes);
           active.add(body);
           const child: Scope = {
             home: start,
@@ -634,8 +676,17 @@ function scanAgy(
             definitionAliases.get(body) ?? aliases,
           );
           active.delete(body);
-          if (body.subshell) visited.clear();
-          else {
+          if (body.subshell) {
+            visited.clear();
+            if (
+              child.returned === 'failed' &&
+              scope.errexit &&
+              !statusTested &&
+              !parsed.conditional &&
+              !conditionalCall
+            )
+              stopShell(scope, 'failed');
+          } else {
             scope.expandAliases = child.expandAliases;
             scope.lastpipe = child.lastpipe;
             scope.jobControlOff = child.jobControlOff;
@@ -649,7 +700,7 @@ function scanAgy(
             if (!('saved' in child) && child.attributed) scope.attributed = true;
           }
           restored = 'saved' in child ? child.saved : child.home;
-          if (assigned === undefined) homes.set(start, restored);
+          if (assigned === undefined && child.returned !== 'failed') homes.set(start, restored);
         }
         if (!body.subshell && scope.home !== restored)
           scope.home = bodies.length === 1 ? restored : null;
@@ -690,16 +741,20 @@ function scanAgy(
       !parsed.conditional && !bodies && !parsed.redirects.length && !scope.debugTrap;
     const unconditional = unconditionalHere && !conditionalCall;
     if (
-      scope === root &&
       scope.errexit &&
-      unconditional &&
+      !statusTested &&
+      unconditionalHere &&
+      (!conditionalCall || (scope.inFunction && !evalDepth && !expanding.size)) &&
       !unbound &&
-      program === 'false' &&
-      !parsed.negated &&
-      parsed.separator !== '&&' &&
-      parsed.separator !== '||'
+      (program === 'false' ||
+        (program === 'return' &&
+          scope.inFunction &&
+          words.length === index + 2 &&
+          integerLiteral.test(words[index + 1]!) &&
+          Number(words[index + 1]) % 256 !== 0))
     ) {
-      stopShell(scope);
+      if (conditionalCall) scope.returned = 'failed';
+      else stopShell(scope, 'failed');
       return;
     }
     const exits =
@@ -1304,6 +1359,8 @@ type ShellCall = ReturnType<typeof shellWords> & {
 type GroupEnd = 'fi' | 'done' | 'esac' | '}' | 'end';
 interface ShellGroup {
   name?: string;
+  statusTested?: boolean;
+  inCondition?: boolean;
   end?: GroupEnd;
   pipeline?: boolean;
   conditional?: boolean;
@@ -1480,6 +1537,7 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
           groups.push({
             conditional,
             end,
+            statusTested: parsed.negated || parent?.inCondition,
             pipeline: afterPipe,
             calls: [],
             subshell: false,
@@ -1558,14 +1616,23 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
       const group = groups.at(-1);
       if (group) {
         const closes = !casePattern && keyword === (fish ? 'end' : (group.end ?? '}'));
+        if (group.end === 'fi' || group.end === 'done') {
+          if (parsed.condition !== undefined) group.inCondition = parsed.condition;
+          else parsed.condition = group.inCondition;
+        }
         if (executable && !closes) group.calls.push(parsed);
         if (!pipelineGroups) group.depth += parsed.depth;
         if (fishBlock) group.depth++;
         if (closes) group.depth--;
         if (group.subshell ? separator === ')' && !casePattern : closes && !group.depth) {
           groups.pop();
+          const following =
+            group.subshell && /^[ \t]*(&&|\|\||\|&?|&)/.exec(command.slice(nextStart))?.[1];
           const block = {
             ...parsed,
+            separator: following || separator,
+            condition: group.statusTested,
+            negated: false,
             words: [],
             spans: [],
             arithmetic: [],
@@ -1573,7 +1640,7 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
             parameterWrites: [],
             group,
             conditional: group.conditional,
-            pipeline: group.pipeline || parsed.pipeline,
+            pipeline: group.pipeline || parsed.pipeline || following === '|' || following === '|&',
           };
           const parent = groups.at(-1);
           if (parent) parent.calls.push(block);
@@ -1586,7 +1653,13 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
         executable = false;
       }
       if (!fish && separator === '(' && !casePattern)
-        groups.push({ subshell: true, calls: [], depth: 0 });
+        groups.push({
+          subshell: true,
+          calls: [],
+          depth: 0,
+          conditional,
+          statusTested: parsed.condition || parsed.negated,
+        });
     }
     if (executable) yield { parsed, separator };
     if (end === -1) break;
@@ -1748,6 +1821,11 @@ function shellWords(
     depth,
     branchStarts,
     loopBodies,
+    condition: ['if', 'elif', 'while', 'until'].includes(previousPrefix)
+      ? true
+      : ['then', 'else', 'do'].includes(previousPrefix)
+        ? false
+        : undefined,
     loopTest: previousPrefix === 'while' || previousPrefix === 'until' ? previousPrefix : undefined,
     negated,
     groupEnds,

@@ -957,6 +957,34 @@ it('counts the nested loops left by break and continue', () => {
   expect(agyCommand('for x in a; do while true; do break 2; done; agy; done')).toBeUndefined();
 });
 
+it('counts quoted loop items even when they contain spaces or are empty', () => {
+  for (const item of [
+    "'two words'",
+    '""',
+    '"*"',
+    "'$@'",
+    '"$HOME"',
+    '"$missing"',
+    '""$missing',
+    'a\\ b',
+    '"$@" "x y"',
+  ]) {
+    for (const step of ['break 2', 'continue 2']) {
+      const loop = `for x in a; do for y in ${item}; do ${step}; done; HOME=/wrong agy; done; `;
+      expect(agyCommand(loop + 'codex')).toBeUndefined();
+      expect(agyCommand(loop + 'HOME=/right agy')?.home).toBe('/right');
+    }
+  }
+  expect(
+    agyCommand(
+      "shopt -s nullglob; for a in x; do for b in '/missing/'*; do break 2; done; HOME=/right agy; done",
+    )?.home,
+  ).toBe('/right');
+  for (const item of ['"$@"', '"${@}"', '"${items[@]}"', '$missing', '*.txt']) {
+    expect(isAgyCommand(`for x in a; do for y in ${item}; do break 2; done; agy; done`)).toBe(true);
+  }
+});
+
 it('keeps outer launches when nested loops or their exits may be skipped', () => {
   for (const inner of [
     'for y in "$@"; do break 2; done',
@@ -1057,6 +1085,53 @@ it('respects errexit on an unguarded Bash failure', () => {
     'if false; then :; fi; agy',
   ])
     expect(agyCommand(`bash -ec '${step}'`)).toBeDefined();
+});
+
+it('applies errexit inside Bash functions unless the caller tests their status', () => {
+  const script = 'run() { false; HOME=/wrong agy; }; ';
+  for (const call of [
+    'run',
+    'outer() { run; }; outer',
+    'run | cat',
+    'run & wait',
+    'true && run',
+    'false || run',
+    'if true; then run; fi',
+    'for x in a; do run; done',
+  ]) {
+    expect(agyCommand('set -e; ' + script + call), call).toBeUndefined();
+  }
+  expect(agyCommand('run() { set -e; false; agy; }; run; agy')).toBeUndefined();
+  expect(agyCommand("bash -ec 'run() { false; }; run; agy'")).toBeUndefined();
+  expect(agyCommand("bash -ec 'run() { false; }; true && run; agy'")).toBeUndefined();
+  expect(agyCommand("bash -ec 'run() { false; }; (run); agy'")).toBeUndefined();
+  expect(agyCommand("bash -ec 'run() { false; }; (run) | cat; agy'")).toBeDefined();
+  expect(agyCommand("bash -ec 'run() { return 1; }; run; agy'")).toBeUndefined();
+  expect(agyCommand("bash -ec 'run() { return 1; }; run || agy'")).toBeDefined();
+  expect(
+    agyCommand("bash -ec 'run() { false; }; outer() { run || :; run; }; outer; agy'"),
+  ).toBeUndefined();
+  expect(agyCommand('set -e; run() { set +e; false; agy; }; run')).toBeDefined();
+  for (const call of [
+    '! run',
+    'run || :',
+    'run && :',
+    'if :; run; then :; fi',
+    'if : && run; then :; fi',
+    'if (run); then :; fi',
+    '! (run)',
+    '! { :; run; }',
+    'run | cat || :',
+    'if run; then :; fi',
+    'while run; do break; done',
+    '{ run; } || :',
+    '(run) || :',
+    'outer() { run; }; outer || :',
+  ]) {
+    expect(agyCommand('set -e; ' + script + call)?.home, call).toBe('/wrong');
+    expect(agyCommand('run() { set -e; false; agy; }; ' + call), call).toBeDefined();
+  }
+  expect(agyCommand('set -e; run() { false; }; run || HOME=/right agy')?.home).toBe('/right');
 });
 
 it('stops scanning when a noninteractive Bash script enables noexec mode', () => {
