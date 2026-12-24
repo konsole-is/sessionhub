@@ -998,7 +998,8 @@ export class Daemon {
       'reviews.openPullRequests': (params) => this.reviewSessions.openPullRequests(params),
       'reviews.requested': () => this.reviewSessions.requested(),
       'reviews.resolveLink': (params) => this.reviewSessions.resolveLink(params),
-      'reviews.start': (params) => this.reviewSessions.start(params),
+      'reviews.start': (params) =>
+        this.sessions.whileOpening(() => this.reviewSessions.start(params)),
       'reviews.get': ({ sessionId }) => this.reviewSessions.get(sessionId),
       'reviews.readFile': ({ sessionId, path, side, at }) =>
         this.reviewSessions.readFile(sessionId, path, side, at),

@@ -7281,6 +7281,19 @@ describe('daemon over its socket', () => {
     expect((await start).state).toBe('starting');
   });
 
+  it('does not stop as idle while a session waits for the cleanup of its folder', async () => {
+    const cleanup = Promise.withResolvers<void>();
+    const cleaning = daemon.sessions['cleaning'];
+    const folder = realpathSync(repo);
+    cleaning.set(folder, cleanup.promise);
+    const start = client.request('sessions.create', { cwd: repo });
+    start.catch(() => {});
+    expect(await client.request('daemon.stopIfIdle', {})).toBe(false);
+    cleaning.delete(folder);
+    cleanup.resolve();
+    expect((await start).state).toBe('starting');
+  });
+
   it('does not stop as idle while an ended session reopens', async () => {
     const { id: sessionId } = await client.request('sessions.create', { cwd: repo });
     await client.request('sessions.stop', { sessionId });
