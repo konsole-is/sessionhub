@@ -121,7 +121,12 @@ export function ProjectTrack({
         ) : (
           <strong>{view.project.name}</strong>
         )}
-        {named && <PlaceInPlan stop={named} view={view} steps={stops.length} />}
+        {named ? (
+          <PlaceInPlan stop={named} view={view} steps={stops.length} />
+        ) : (
+          // Keeps the height of the place, so that the track does not move when a stop is named.
+          stops.length > 0 && <span className={styles.place}>{'\u00a0'}</span>
+        )}
       </div>
       {stops.length > 0 && (
         <div
