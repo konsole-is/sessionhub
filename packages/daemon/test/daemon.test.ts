@@ -3686,11 +3686,18 @@ describe('daemon over its socket', () => {
         '(agy --server)',
         'env NO_COLOR=1 agy --server',
         'command agy --server',
+        'builtin command agy --server',
+        'case local in local) agy --server ;; esac',
         '"$HOME/agy" --server',
         '"$HOME/tools dir/agy.exe" --server',
         ...zshCommands,
       ])('never types an automatic message into %s during onboarding', async (command) => {
-        await useGemini(undefined, zshCommands.includes(command) ? zsh : undefined);
+        const shell = command.startsWith('builtin ')
+          ? '/bin/bash'
+          : zshCommands.includes(command)
+            ? zsh
+            : undefined;
+        await useGemini(undefined, shell);
         if (command.includes('agy.exe')) {
           const bin = join(home, 'tools dir');
           mkdirSync(bin);
@@ -3728,12 +3735,18 @@ describe('daemon over its socket', () => {
         await expectParentMessage(id);
       });
 
-      it('delivers messages to Codex when its home folder is named agy', async () => {
+      it.each([
+        'CODEX_HOME=~/agy codex',
+        'command -v agy >/dev/null && codex',
+        'agy() { echo unavailable; }; codex',
+        'case local in local) echo ready ;; agy) echo unavailable ;; esac; codex',
+      ])('delivers messages to Codex when %s mentions agy', async (command) => {
+        writeProgram(home, 'agy', 'exit 1');
         writeProgram(home, 'codex', `exec ${fakeAgentCommand} "$@"`);
         await restartDaemon(undefined, {
           env: { ...daemonEnv(), PATH: home + delimiter + process.env.PATH },
         });
-        await setConfig({ agents: { codex: { command: 'CODEX_HOME=~/agy codex', resume: null } } });
+        await setConfig({ agents: { codex: { command, resume: null } } });
         const { id } = await daemon.sessions.create({ cwd: repo, agent: 'codex' });
         await expectParentMessage(id);
       });

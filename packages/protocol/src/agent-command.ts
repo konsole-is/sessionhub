@@ -224,7 +224,14 @@ export function bashCommands(command: string) {
   }));
 }
 
+interface Heredoc {
+  delimiter: string;
+  stripTabs: boolean;
+}
+
 function* shellCommands(command: string, shell: string, mode: 'simple' | 'compound' = 'simple') {
+  const pending: Heredoc[] = [];
+  const cases: ('pattern' | 'body')[] = [];
   let start = 0;
   while (start < command.length) {
     const parsed = shellWords(command, shell, undefined, start, mode);
@@ -232,9 +239,37 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
     const end = command[stop] === '#' ? command.indexOf('\n', stop) : stop;
     const pair = command.slice(end, end + 2);
     const separator = pair === '||' || pair === '&&' ? pair : (command[end] ?? '');
-    if (words.length) yield { parsed, separator };
+    let executable = words.length > 0;
+    if (mode === 'compound' && shell !== 'fish') {
+      const first = parsed.spans[0];
+      const keyword = first && command.slice(first.start, first.end);
+      if (keyword === 'esac') cases.pop();
+      else if (keyword === 'case' && words.length > 1 && cases.at(-1) !== 'pattern')
+        cases.push('pattern');
+      if (cases.at(-1) === 'pattern') {
+        executable = false;
+        if (separator === ')') cases[cases.length - 1] = 'body';
+      } else if (cases.length && (pair === ';;' || pair === ';&')) {
+        cases[cases.length - 1] = 'pattern';
+      }
+      if (words.length === 1 && separator === '(' && /^\([ \t]*\)/.test(command.slice(end)))
+        executable = false;
+    }
+    if (executable) yield { parsed, separator };
     if (end === -1) break;
     start = end + separator.length;
+    pending.push(...parsed.heredocs);
+    if (separator !== '\n') continue;
+    for (const { delimiter, stripTabs } of pending) {
+      while (start < command.length) {
+        const newline = command.indexOf('\n', start);
+        if (newline < 0) return;
+        const line = command.slice(start, newline);
+        start = newline + 1;
+        if ((stripTabs ? line.replace(/^\t+/, '') : line) === delimiter) break;
+      }
+    }
+    pending.length = 0;
   }
 }
 
@@ -251,7 +286,8 @@ function shellWords(
   const spans: Span[] = [];
   const redirects: string[] = [];
   let fd = '';
-  let target = false;
+  const heredocs: Heredoc[] = [];
+  let target: string | undefined;
   let i = argumentsAt ?? start ?? /^[ \t\n]*/.exec(command)![0].length;
   let insertion = i;
   while (i < command.length) {
@@ -267,12 +303,12 @@ function shellWords(
     }
     if (shell === 'fish' && /^\d*>\|/.test(command.slice(i))) break;
     if (startsRedirect(command, i, shell) || (char === '&' && command[i + 1] === '>')) {
-      const redirect = /^(?:&>>?|>>?|<<?)[&|]?/.exec(command.slice(i))!;
+      const redirect = /^(?:&>>?|>>?|<<<|<<-?|<)[&|]?/.exec(command.slice(i))!;
       redirects.push(fd + redirect[0]);
       fd = '';
       i += redirect[0].length;
       insertion = i;
-      target = true;
+      target = redirect[0];
       continue;
     }
     const start = i;
@@ -282,6 +318,8 @@ function shellWords(
     const descriptor =
       /^\d+$/.test(command.slice(start, end)) && startsRedirect(command, end, shell);
     if (descriptor) fd = word;
+    if (mode === 'compound' && (target === '<<' || target === '<<-'))
+      heredocs.push({ delimiter: word, stripTabs: target === '<<-' });
     if (!target && !descriptor) {
       if (mode === 'compound' && !words.length && prefixes.has(command.slice(start, end))) continue;
       if (argumentsAt !== undefined && word === '--') break;
@@ -289,9 +327,9 @@ function shellWords(
       words.push(word);
     }
     insertion = end;
-    target = false;
+    target = undefined;
   }
-  return { shell, words, spans, end: insertion, stop: i, redirects };
+  return { shell, words, spans, end: insertion, stop: i, redirects, heredocs };
 }
 
 function agentCommand(
@@ -359,8 +397,11 @@ function agentCommand(
       exec = true;
       continue;
     }
+    if (shell === 'bash' && word === 'builtin' && words[index + 1] === 'command') continue;
     if (program !== 'command') break;
     zshModifiers = false;
+    while (words[index + 1] === '-p') index++;
+    if (/^-p*[vV]/.test(words[index + 1] ?? '')) break;
   }
   return { matches: false, home: null, exec: false };
 }

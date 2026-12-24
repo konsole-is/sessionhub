@@ -108,6 +108,46 @@ it.each([
   expect(isAgyCommand(command)).toBe(false);
 });
 
+it.each([
+  'case "$MODE" in local) echo ready ;; agy) echo unavailable ;; esac',
+  'case "$MODE" in\n  (local|agy) codex ;;\n  *) claude ;;\nesac',
+  'case "$MODE" in local) case "$X" in agy) echo no ;; esac ;; agy) codex ;; esac',
+  'agy() { echo unavailable; }; codex',
+  'agy ( ) { echo unavailable; }; claude',
+])('ignores shell syntax names in %s', (command) => {
+  expect(isAgyCommand(command)).toBe(false);
+});
+
+it.each([
+  'case "$MODE" in local) echo ready ;; other) agy --server ;; esac',
+  'case "$MODE" in local) (agy) ;; esac',
+  'case "$MODE" in agy) codex ;; esac; agy --server',
+  'helper() { echo ready; }; agy --server',
+])('recognizes a launch alongside shell syntax in %s', (command) => {
+  expect(isAgyCommand(command)).toBe(true);
+});
+
+it.each(['-v', '-V', '-pv', '-p -V'])('ignores a command %s lookup of agy', (flags) => {
+  expect(isAgyCommand('command ' + flags + ' agy >/dev/null && codex')).toBe(false);
+  expect(isAgyCommand('command ' + flags + ' agy && command -p agy --server')).toBe(true);
+});
+
+it('skips heredoc text and resumes scanning after the last delimiter', () => {
+  expect(isAgyCommand("cat <<'EOF'\nagy --server\nEOF\nclaude")).toBe(false);
+  const docs = 'cat <<ONE <<-"END-TWO" | cat\nagy\nONE\n\tagy --server\n\tEND-TWO\n';
+  expect(isAgyCommand(docs + 'codex')).toBe(false);
+  expect(isAgyCommand(docs + 'agy --server')).toBe(true);
+  expect(isAgyCommand("echo '<<EOF'\nagy --server")).toBe(true);
+  expect(isAgyCommand('cat <<< example\nagy --server')).toBe(true);
+});
+
+it('distinguishes Bash builtin command launches from lookups', () => {
+  expect(isAgyCommand('builtin command agy --server')).toBe(true);
+  expect(isAgyCommand('builtin command -v agy && codex')).toBe(false);
+  expect(isAgyCommand('builtin command codex --profile agy')).toBe(false);
+  expect(isAgyCommand('builtin command agy --server', 'fish')).toBe(false);
+});
+
 it('stops at the program that env runs', () => {
   expect(codexCommand('env FLAG=1 claude --add-dir /work/codex').matches).toBe(false);
   expect(codexCommand('env -C /work -u KEY /bin/codex --profile work').matches).toBe(true);
