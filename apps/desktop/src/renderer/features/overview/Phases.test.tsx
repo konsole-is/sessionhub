@@ -316,48 +316,37 @@ describe('Phases with links', () => {
 });
 
 describe('Phases with the steps of a project plan', () => {
-  const stepTitles = new Map([['step-1', 'Export button in the header']]);
   const linked: Phase = { title: 'Add the button', state: 'doing', stepId: 'step-1' };
-  const loose: Phase = { title: 'Fix a flaky test', state: 'done' };
-  const removed: Phase = { title: 'Old idea', state: 'done', stepId: 'gone' };
+  const mixed: Phase = {
+    title: 'Small fixes',
+    state: 'doing',
+    items: [
+      { title: 'Wire the click', state: 'doing', stepId: 'step-1' },
+      { title: 'Rename a file', state: 'done' },
+    ],
+  };
+  const stepTag = (id: string) => (id === 'step-1' ? 'Step 1' : null);
+  const row = (title: string) => screen.getByText(title).closest('li')!;
 
-  it('labels a phase with the title of its step', () => {
-    render(<Phases phases={[linked]} stepTitles={stepTitles} />);
-    expect(screen.getByText('Add the button').closest('li')).toHaveTextContent(
-      'Export button in the header',
-    );
+  it('tags a phase and an item with their own step, and no work without a known step', () => {
+    const removed: Phase = { title: 'Old idea', state: 'done', stepId: 'gone' };
+    render(<Phases compact phases={[linked, mixed, removed]} stepTag={stepTag} />);
+    expect(row('Add the button')).toHaveTextContent('Step 1');
+    expect(row('Wire the click')).toHaveTextContent('Step 1');
+    expect(row('Rename a file')).not.toHaveTextContent('Step 1');
+    expect(row('Old idea')).not.toHaveTextContent('Step 1');
   });
 
-  it('labels a phase without a step, or with a step that left the plan, as outside the plan', () => {
-    render(<Phases phases={[loose, removed]} stepTitles={stepTitles} />);
-    expect(screen.getByText('Fix a flaky test').closest('li')).toHaveTextContent(
-      'outside the plan',
-    );
-    expect(screen.getByText('Old idea').closest('li')).toHaveTextContent('outside the plan');
+  it('tags an item only when its step is not the step of its phase', () => {
+    render(<Phases compact phases={[{ ...mixed, stepId: 'step-1' }]} stepTag={stepTag} />);
+    expect(screen.getAllByText('Step 1')).toHaveLength(1);
+    expect(row('Wire the click')).not.toHaveTextContent('Step 1');
   });
 
-  it('labels an item with the title of its own step', () => {
-    const phase: Phase = {
-      title: 'Small fixes',
-      state: 'doing',
-      items: [
-        { title: 'Wire the click', state: 'doing', stepId: 'step-1' },
-        { title: 'Rename a file', state: 'done' },
-      ],
-    };
-    render(<Phases phases={[phase]} stepTitles={stepTitles} />);
-    expect(screen.getByText('Wire the click').closest('li')).toHaveTextContent(
-      'Export button in the header',
-    );
-    expect(screen.getByText('Rename a file').closest('li')).not.toHaveTextContent(
-      'Export button in the header',
-    );
-  });
-
-  it('shows no step labels without the map', () => {
-    render(<Phases phases={[linked, loose]} />);
-    expect(screen.queryByText(/outside the plan/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Export button/)).not.toBeInTheDocument();
+  it('dims nothing without a lit step', () => {
+    render(<Phases compact phases={[linked, mixed]} stepTag={stepTag} />);
+    expect(row('Add the button')).not.toHaveAttribute('data-dimmed');
+    expect(row('Rename a file')).not.toHaveAttribute('data-dimmed');
   });
 });
 

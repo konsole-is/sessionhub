@@ -78,6 +78,7 @@ interface SessionViewProps {
   reviewTarget?: ReviewTarget | null;
   onOverviewResult?: ((loaded: boolean) => void) | undefined;
   onShowSession: (sessionId: string) => void;
+  onOpenProject?: (projectId: string) => void;
   /** Opens the Changes tab at the review threads of `prUrl`, or at one of them. */
   onOpenThreads: (prUrl: string, hostThreadId?: string) => void;
   /** Opens Git, optionally at an item or a specific entry. */
@@ -119,6 +120,7 @@ export function SessionView({
   reviewTarget = null,
   onOverviewResult,
   onShowSession,
+  onOpenProject,
   onOpenThreads,
   onOpenGit,
   onOpenFile,
@@ -268,6 +270,7 @@ export function SessionView({
         >
           <TerminalView
             onShowSession={onShowSession}
+            {...(onOpenProject ? { onOpenProject } : {})}
             session={session}
             autoFocusAgent={autoFocusAgent}
             connectionEpoch={connectionEpoch}

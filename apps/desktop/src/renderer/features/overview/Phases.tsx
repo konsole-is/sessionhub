@@ -45,8 +45,9 @@ const phaseLabel: Record<Phase['state'], string> = {
  * the owner, until the owner opens or closes it. That choice stays with the title of the
  * phase across reports, also when phases are added or removed above it.
  *
- * With `stepTitles`, the titles of the project steps by id, a phase or a step that works on
- * a project step names it, and a phase that works on none shows as outside the plan.
+ * With `stepTag`, a phase or a step that works on a project step shows the tag of that step
+ * behind its title. With `litStep`, the id of a project step, all work for other project steps
+ * and for none is dimmed.
  *
  * From the keyboard, the toggles and the links are one Tab stop: Down, Up, Home and End move
  * between them. Right on a closed toggle opens its phase, and Left on an open one closes it.
@@ -54,19 +55,19 @@ const phaseLabel: Record<Phase['state'], string> = {
 export function Phases({
   compact = false,
   scope = 'session',
-  grouped = false,
   phases,
   links = {},
-  stepTitles,
+  stepTag,
+  litStep = null,
   revealStep,
 }: {
   phases: Phase[];
+  stepTag?: ((stepId: string) => ReactNode) | undefined;
+  litStep?: string | null;
   revealStep?: { id: string } | undefined;
   compact?: boolean;
   scope?: string;
-  grouped?: boolean;
   links?: PhaseLinkContext;
-  stepTitles?: ReadonlyMap<string, string> | undefined;
 }) {
   const local = useState<Map<string, boolean>>(new Map());
   const [chosen, setChosen] = useContext(PhaseChoices) ?? local;
@@ -94,11 +95,7 @@ export function Phases({
     target.scrollIntoView?.({ block: 'center' });
   });
   return (
-    <ol
-      ref={grouped ? undefined : list}
-      className={styles.phases}
-      data-compact={compact || undefined}
-    >
+    <ol ref={list} className={styles.phases} data-compact={compact || undefined}>
       {phases.map((phase, index) => {
         const key = keys[index]!;
         const open = chosen.get(key) ?? (phase.state === 'doing' || phase.state === 'waiting');
@@ -112,7 +109,8 @@ export function Phases({
               ...links,
               preservePhaseExpansion: () => setChosen(new Map(chosen).set(key, open)),
             }}
-            stepTitles={stepTitles}
+            stepTag={stepTag}
+            litStep={litStep}
             open={open}
             onToggle={() => setChosen(new Map(chosen).set(key, !open))}
           />
@@ -126,7 +124,7 @@ export function Phases({
  * A key for each phase that stays with it across reports, also when phases are added or
  * removed above it. Two phases with one title stay apart by how many came before.
  */
-export function phaseKeys(phases: Phase[]): string[] {
+function phaseKeys(phases: Phase[]): string[] {
   return occurrenceKeys(phases.map((phase) => phase.title));
 }
 
@@ -173,7 +171,8 @@ export function PhaseRow({
   children,
   phase,
   links,
-  stepTitles,
+  stepTag,
+  litStep = null,
   open,
   onToggle,
 }: {
@@ -182,7 +181,8 @@ export function PhaseRow({
   children?: ReactNode;
   phase: Phase;
   links: PhaseLinkContext;
-  stepTitles?: ReadonlyMap<string, string> | undefined;
+  stepTag?: ((stepId: string) => ReactNode) | undefined;
+  litStep?: string | null;
   open: boolean;
   onToggle: () => void;
 }) {
@@ -190,11 +190,19 @@ export function PhaseRow({
   const itemKeys = occurrenceKeys(items.map((item) => item.title));
   const listId = useId();
   const done = items.filter((item) => item.state === 'done').length;
+  const dimmed = (stepId: string | undefined) => litStep !== null && stepId !== litStep;
+  const phaseDimmed =
+    dimmed(phase.stepId) && items.every((item) => dimmed(item.stepId ?? phase.stepId));
+  const tagOf = (stepId: string | undefined) => {
+    const tag = stepId === undefined ? undefined : stepTag?.(stepId);
+    return tag ? <span className={styles.stepTag}> {tag}</span> : null;
+  };
   const title = compact ? (
     <>
       <StateMark state={phase.state} />
       <span>
         {phase.title}
+        {tagOf(phase.stepId)}
         {phase.state === 'waiting' && (
           <span className={styles.phaseWaiting}> · {phaseLabel[phase.state]}</span>
         )}
@@ -206,13 +214,17 @@ export function PhaseRow({
     </>
   );
   return (
-    <li className={styles.phase} data-phase-key={phaseKey} data-state={phase.state}>
+    <li
+      className={styles.phase}
+      data-phase-key={phaseKey}
+      data-state={phase.state}
+      data-dimmed={phaseDimmed || undefined}
+    >
       {!compact && <span className={styles.phaseMark} aria-hidden="true" />}
       <div className={styles.phaseBody}>
         {items.length === 0 ? (
           <div className={styles.phaseTitle}>
             {compact ? <div className={styles.phaseSummary}>{title}</div> : title}
-            <StepLabel stepId={phase.stepId} stepTitles={stepTitles} outside />
           </div>
         ) : (
           <>
@@ -249,7 +261,6 @@ export function PhaseRow({
                 <div style={{ width: (done / items.length) * 100 + '%' }} />
               </div>
             )}
-            <StepLabel stepId={phase.stepId} stepTitles={stepTitles} outside />
           </>
         )}
         <LinkLabels step={phase} context={links} />
@@ -264,7 +275,8 @@ export function PhaseRow({
                   compact={compact}
                   item={item}
                   links={links}
-                  stepTitles={stepTitles}
+                  label={item.stepId === phase.stepId ? null : tagOf(item.stepId)}
+                  dimmed={!phaseDimmed && dimmed(item.stepId ?? phase.stepId)}
                 />
               ))}
           </ol>
@@ -279,17 +291,22 @@ export function PhaseItemRow({
   compact = false,
   item,
   links,
-  stepTitles,
   label,
+  dimmed = false,
 }: {
   item: PhaseItem;
   links: PhaseLinkContext;
-  stepTitles?: ReadonlyMap<string, string> | undefined;
   compact?: boolean;
   label?: ReactNode;
+  dimmed?: boolean;
 }) {
   return (
-    <li className={styles.phaseItem} data-state={item.state} data-step-id={item.stepId}>
+    <li
+      className={styles.phaseItem}
+      data-state={item.state}
+      data-step-id={item.stepId}
+      data-dimmed={dimmed || undefined}
+    >
       {compact ? (
         <StateMark state={item.state} />
       ) : (
@@ -301,37 +318,10 @@ export function PhaseItemRow({
           <span className={styles.muted}> · {phaseLabel[item.state]}</span>
         )}
         {label}
-        <StepLabel stepId={item.stepId} stepTitles={stepTitles} />
         <LinkLabels step={item} context={links} />
         {item.note && <div className={styles.muted}>{item.note}</div>}
       </div>
     </li>
-  );
-}
-
-/**
- * The project step that a phase or a step works on, as a line under its title. With
- * `outside`, a phase whose step is not in the plan, or that has none, says so.
- */
-function StepLabel({
-  stepId,
-  stepTitles,
-  outside = false,
-}: {
-  stepId: string | undefined;
-  stepTitles: ReadonlyMap<string, string> | undefined;
-  outside?: boolean;
-}) {
-  if (!stepTitles) return null;
-  const title = stepId === undefined ? undefined : stepTitles.get(stepId);
-  if (title === undefined && !outside) return null;
-  return (
-    <>
-      {' '}
-      <span className={styles.stepLabel} data-outside={title === undefined || undefined}>
-        {title === undefined ? 'outside the plan' : `→ ${title}`}
-      </span>
-    </>
   );
 }
 

@@ -74,14 +74,9 @@ test('create a project from a session and see its plan', async () => {
   const dialog = window.getByRole('dialog', { name: 'New project from Export' });
   await dialog.getByRole('button', { name: 'Create' }).click();
   await expect(dialog).toBeHidden();
-  // The Phases column beside the terminal can show the plan of the new project.
-  await window
-    .getByRole('radiogroup', { name: 'Show' })
-    .getByRole('radio', { name: 'Project' })
-    .check();
-  await expect(
-    window.getByRole('list', { name: 'Project plan' }).locator('[data-step-id]'),
-  ).toHaveCount(2);
+  // The Phases side beside the terminal shows where the session is in the new project.
+  const track = window.getByRole('group', { name: 'Steps of the project' });
+  await expect(track.getByRole('button')).toHaveCount(2);
 
   const view = await openProject(window, 'Export');
   const plan = view.getByRole('region', { name: 'Plan' });
@@ -139,6 +134,7 @@ test('launches into a project and deletes the project without losing its session
   const project = await client.request('projects.create', { name: 'Export' });
   app = await launchApp(daemon);
   const { window } = app;
+  const sessions = window.getByRole('navigation', { name: 'Sessions' });
   const view = await openProject(window, 'Export');
   await window.keyboard.press('Control+Space');
   const picker = window.getByRole('dialog', { name: 'Open a repo' });
@@ -156,13 +152,13 @@ test('launches into a project and deletes the project without losing its session
   await window.keyboard.press('Control+Space');
   await expect(picker.getByRole('combobox', { name: 'Project' })).toHaveValue(project.id);
   await window.keyboard.press('Escape');
-  await window.getByRole('button', { name: /^Export/ }).click({ button: 'right' });
+  await sessions.getByRole('button', { name: /^Export/ }).click({ button: 'right' });
   await expect(window.getByRole('menuitem', { name: 'Delete project' })).toBeVisible();
   await window.keyboard.press('Control+Space');
   await expect(picker).toBeVisible();
   await expect(window.getByRole('menuitem', { name: 'Delete project' })).toBeHidden();
   await window.keyboard.press('Escape');
-  await window.getByRole('button', { name: /^Export/ }).click({ button: 'right' });
+  await sessions.getByRole('button', { name: /^Export/ }).click({ button: 'right' });
   await window.getByRole('menuitem', { name: 'Delete project' }).click();
   const dialog = window.getByRole('dialog', { name: /Delete “Export”/ });
   await dialog.getByRole('button', { name: 'Cancel' }).click();

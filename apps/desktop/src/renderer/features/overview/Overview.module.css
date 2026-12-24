@@ -222,14 +222,19 @@
   text-decoration: underline;
 }
 
-.stepLabel {
-  display: block;
-  color: var(--accent);
-  font-size: var(--text-xs);
+.stepTag {
+  margin-left: 4px;
+  white-space: nowrap;
 }
 
-.stepLabel[data-outside] {
-  color: var(--text-dim);
+.phase,
+.phaseItem {
+  transition: opacity 140ms;
+}
+
+.phase[data-dimmed],
+.phaseItem[data-dimmed] {
+  opacity: 0.35;
 }
 
 .phaseItems {

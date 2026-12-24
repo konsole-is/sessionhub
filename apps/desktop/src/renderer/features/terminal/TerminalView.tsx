@@ -249,6 +249,7 @@ export function TerminalView({
   onMinimized,
   overviewPanel,
   onShowSession,
+  onOpenProject,
   promptsOpen = false,
   onPrompts,
   onOpenPromptSettings,
@@ -276,6 +277,7 @@ export function TerminalView({
   minimized?: boolean;
   onMinimized?: (value: boolean) => void;
   onShowSession?: (id: string) => void;
+  onOpenProject?: (projectId: string) => void;
   /** When set, Overview takes the place of the agent terminal. */
   overviewPanel?: {
     onShowSession: (id: string) => void;
@@ -767,6 +769,7 @@ export function TerminalView({
             gitItems={gitItems ?? []}
             gitArtifacts={gitArtifacts}
             onShowSession={onShowSession}
+            onOpenProject={onOpenProject}
             links={phaseLinkContext(overview.data?.artifacts ?? [], gitItems ?? [], {
               cwd: session.cwd,
               asked: artifactRequest,

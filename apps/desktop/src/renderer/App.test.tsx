@@ -6272,7 +6272,6 @@ describe('Back in filtered views', () => {
     expect(screen.getByRole('searchbox')).toHaveValue('font');
   });
   it('keeps expansion independent for same-named phases on different project steps', async () => {
-    localStorage.setItem('phases.side.s1', 'project');
     const steps = ['a', 'b'].map((id) => projectStep({ id, sessionId: 's1' }));
     setup([session({ projectId: 'p1' })], {
       'projects.list': () => [projectView().project],
@@ -6296,6 +6295,39 @@ describe('Back in filtered views', () => {
     await userEvent.setup().click(toggles[0]!);
     expect(toggles[0]).toHaveAttribute('aria-expanded', 'true');
     expect(toggles[1]).toHaveAttribute('aria-expanded', 'false');
+  });
+  it('goes from the Phases tab to the phases with Shift+Down, past a track with no own step', async () => {
+    setup([session({ projectId: 'p1' })], {
+      'projects.list': () => [projectView().project],
+      'projects.get': () => projectView({ sessionIds: ['s1'], steps: [projectStep({ id: 'a' })] }),
+      'overview.get': () =>
+        overviewOf({
+          status: {
+            summary: 'Working',
+            diagram: null,
+            at: 1,
+            phases: [{ title: 'Build', state: 'done', items: [{ title: 'Test', state: 'done' }] }],
+          },
+        }),
+    });
+    await screen.findByRole('group', { name: 'Steps of the project' });
+    act(() => screen.getByRole('tab', { name: 'Phases' }).focus());
+    await userEvent.setup().keyboard('{Shift>}{ArrowDown}{/Shift}');
+    expect(screen.getByRole('button', { name: /Build/ })).toHaveFocus();
+  });
+  it('opens the project from the Phases side, and comes back to the session', async () => {
+    setup([session({ projectId: 'p1' })], {
+      'projects.list': () => [projectView().project],
+      'projects.get': () => projectView({ sessionIds: ['s1'] }),
+    });
+    const user = userEvent.setup();
+    const side = await screen.findByRole('region', { name: 'This session in the project' });
+    await user.click(within(side).getByRole('button', { name: 'Session export' }));
+    expect(await screen.findByRole('heading', { name: 'Session export' })).toBeVisible();
+    press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+    expect(
+      await screen.findByRole('region', { name: 'This session in the project' }),
+    ).toBeVisible();
   });
 });
 
