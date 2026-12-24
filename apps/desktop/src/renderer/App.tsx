@@ -638,7 +638,11 @@ export function App({
             )
           );
         });
-        if (!previous) return;
+        if (!previous) {
+          // Settings can open before the app decides that setup waits behind it.
+          if (view === 'settings' && setupAt !== null && selectedId === null) setView('setup');
+          return;
+        }
         setPendingNotice(null);
         pendingZone.current = null;
         setFocus(null);
@@ -771,6 +775,7 @@ export function App({
   }, [
     back,
     setupAt,
+    selectedId,
     reader,
     closeFile,
     remember,

@@ -323,7 +323,7 @@ describe('App setup', () => {
     expect(localStorage.getItem('sessionhub.lastSession')).toBeNull();
   });
 
-  it('stays unfinished when the owner opened Settings before the projects loaded', async () => {
+  it('comes back from Settings that the owner opened before the projects loaded', async () => {
     let answer = (_projects: never[]) => {};
     firstLaunch([outside], {
       'projects.list': () => new Promise((resolve) => void (answer = resolve)),
@@ -334,7 +334,7 @@ describe('App setup', () => {
     await act(async () => answer([]));
     await button('Back to setup');
     fireEvent.keyDown(window, { key: 'Backspace', code: 'Backspace', shiftKey: true });
-    await act(async () => {});
+    expect(await welcome()).toBeVisible();
     expect(localStorage.getItem('sessionhub.lastSession')).toBeNull();
   });
 
