@@ -2269,24 +2269,50 @@ describe('daemon over its socket', () => {
     expect(text).toContain('backup.sh');
   });
 
-  it('answers the first hook of a session within its wait when the main checkout never reads', async () => {
+  it('answers the first hook of a session at its limit when the main checkout never reads', async () => {
     let release = () => {};
     const hold = new Promise<void>((done) => (release = done));
+    let markRead = () => {};
+    const read = new Promise<void>((done) => (markRead = done));
     await restartDaemon(() => {}, {
       readMainCheckout: async (main) => {
         const state = await readMainCheckout(main);
+        markRead();
         await hold;
         return state;
       },
     });
     const session = await client.request('sessions.create', { cwd: linkedWorktree() });
-    const started = Date.now();
-    await client.request(
-      'hooks.event',
-      hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, { sessionEnv: session.id }),
-    );
-    expect(Date.now() - started).toBeLessThan(FIRST_SNAPSHOT_WAIT_MS + 250);
-    release();
+    // Only the test moves this clock, so the speed of the computer does not count.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const handling = 700;
+    const handle = daemon.claude.handle.bind(daemon.claude);
+    vi.spyOn(daemon.claude, 'handle').mockImplementation((...args) => {
+      const handled = handle(...args);
+      vi.advanceTimersByTime(handling);
+      return handled;
+    });
+    let answered = false;
+    const first = client
+      .request(
+        'hooks.event',
+        hookEvent('UserPromptSubmit', { prompt: 'Fix it' }, { sessionEnv: session.id }),
+      )
+      .then(() => (answered = true));
+    try {
+      await read;
+      vi.advanceTimersByTime(FIRST_SNAPSHOT_WAIT_MS - handling - 1);
+      // The answer to a later request comes after an answer that the daemon already sent.
+      await client.request('hello', { client: 'test' });
+      expect(answered).toBe(false);
+      vi.advanceTimersByTime(1);
+      await client.request('hello', { client: 'test' });
+      expect(answered).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      release();
+      await first;
+    }
   });
 
   it('gives no main checkout warning to a session whose folder is the main checkout', async () => {
