@@ -124,6 +124,38 @@ it('distinguishes explicit, inherited and uncertain Antigravity homes', () => {
   expect(agyCommand('USERPROFILE=C:/work agy', 'bash', 'USERPROFILE')).toEqual({ home: 'C:/work' });
 });
 
+it.each([
+  'launch() { agy --server; }',
+  'function launch { echo ready; agy --server; }',
+  'function launch() { { echo "}"; agy --server; }; }',
+  'launch ()\n{\n  HOME=/work agy --server\n}',
+  'launch() (agy --server)',
+])('only scans the function body when called in %s', (definition) => {
+  expect(isAgyCommand(definition + '; codex --profile launch')).toBe(false);
+  expect(isAgyCommand(definition + '; launch')).toBe(true);
+});
+
+it('uses the home at a shell function call and ignores unused assignments', () => {
+  const helper = 'launch() { agy --server; }; ';
+  expect(agyCommand(helper + 'HOME=/work launch')).toEqual({ home: '/work' });
+  expect(agyCommand(helper + 'HOME=/a launch; HOME=/b launch')).toEqual({ home: null });
+  expect(agyCommand('setup() { HOME=/work; }; agy')).toEqual({ home: undefined });
+  expect(agyCommand('run() { HOME=/other; agy; }; HOME=/work run')).toEqual({ home: null });
+  expect(agyCommand('run() { HOME=/inner agy; }; HOME=/work run')).toEqual({ home: '/inner' });
+  expect(agyCommand('run() { echo ok; }; HOME=/work run; agy')).toEqual({ home: undefined });
+  expect(isAgyCommand('run() { run; }; run; codex')).toBe(false);
+  expect(isAgyCommand('launch() { agy; }; run() { launch; }; run')).toBe(true);
+});
+
+it('checks every assignment before choosing the Gemini home', () => {
+  expect(agyCommand('A=1 HOME=/work; agy')).toEqual({ home: null });
+  expect(agyCommand('A=1 HOME="$WORK_HOME" && agy')).toEqual({ home: null });
+  expect(agyCommand('A=1 export HOME=/work; agy')).toEqual({ home: null });
+  expect(agyCommand('A=1 USERPROFILE=/work; agy', 'bash', 'USERPROFILE')).toEqual({ home: null });
+  expect(agyCommand('A=1 HOME=/work agy')).toEqual({ home: '/work' });
+  expect(agyCommand('echo HOME=/other; agy')).toEqual({ home: undefined });
+});
+
 it('skips heredoc text and resumes scanning after the last delimiter', () => {
   expect(isAgyCommand("cat <<'EOF'\nagy --server\nEOF\nclaude")).toBe(false);
   const docs = 'cat <<ONE <<-"END-TWO" | cat\nagy\nONE\n\tagy --server\n\tEND-TWO\n';

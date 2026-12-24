@@ -86,22 +86,49 @@ export function agyCommand(
   shell = 'bash',
   variable: 'HOME' | 'USERPROFILE' = 'HOME',
 ) {
-  let launch: { home: string | null | undefined } | undefined;
-  let changed = false;
-  for (const { parsed } of shellCommands(command, shell, 'compound')) {
-    const result = agentCommand(command, 'agy', parsed, variable);
-    const words = parsed.words;
-    if (result.matches) {
-      const home = result.home === undefined && changed ? null : result.home;
-      if (launch && launch.home !== home) return { home: null };
-      launch = { home };
-    } else if (
-      words[0]?.startsWith(variable + '=') ||
-      (['export', 'unset', 'set', 'declare', 'typeset'].includes(words[0]!) &&
-        words.some((word) => word === variable || word.startsWith(variable + '=')))
-    ) {
-      changed = true;
+  type Home = string | null | undefined;
+  const functions = new Map<string, ShellCall[]>();
+  const visited = new Map<ShellCall[], Map<Home, Home>>();
+  let launch: { home: Home } | undefined;
+  const visit = (parsed: ShellCall, inherited: Home): Home => {
+    const { words } = parsed;
+    let index = 0;
+    let assigned: string | undefined;
+    while (index < words.length && assignment.test(words[index]!)) {
+      const word = words[index++]!;
+      if (word.startsWith(variable + '=')) assigned = word.slice(variable.length + 1);
     }
+    const program = words[index];
+    if (program === undefined) return assigned === undefined ? inherited : null;
+    const body = functions.get(program);
+    if (body) {
+      const start = assigned ?? inherited;
+      const homes = visited.get(body) ?? new Map<Home, Home>();
+      if (!homes.has(start)) {
+        visited.set(body, homes);
+        homes.set(start, start);
+        let home = start;
+        for (const call of body) home = visit(call, home);
+        homes.set(start, home);
+      }
+      return assigned === undefined ? homes.get(start) : inherited;
+    }
+    const result = agentCommand(command, 'agy', parsed, variable);
+    if (result.matches) {
+      const home = result.home === undefined ? inherited : result.home;
+      launch = { home: launch && launch.home !== home ? null : home };
+    } else if (
+      ['export', 'unset', 'set', 'declare', 'typeset'].includes(program) &&
+      words.some((word) => word === variable || word.startsWith(variable + '='))
+    ) {
+      return null;
+    }
+    return inherited;
+  };
+  let home: Home;
+  for (const { parsed } of shellCommands(command, shell, functions)) {
+    visited.clear();
+    home = visit(parsed, home);
   }
   return launch;
 }
@@ -252,7 +279,14 @@ interface Heredoc {
   stripTabs: boolean;
 }
 
-function* shellCommands(command: string, shell: string, mode: 'simple' | 'compound' = 'simple') {
+type ShellCall = ReturnType<typeof shellWords>;
+const assignment = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const functionHeader =
+  /^(?:function[ \t]+([\w.-]+)(?:[ \t]*\([ \t]*\))?|([\w.-]+)[ \t]*\([ \t]*\))\s*([({])/;
+
+function* shellCommands(command: string, shell: string, functions?: Map<string, ShellCall[]>) {
+  const mode = functions ? 'compound' : 'simple';
+  let definition: { name: string; body: ShellCall[]; close: string; depth: number } | undefined;
   const pending: Heredoc[] = [];
   const cases: ('pattern' | 'body')[] = [];
   let start = 0;
@@ -263,9 +297,23 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
     const pair = command.slice(end, end + 2);
     const separator = pair === '||' || pair === '&&' ? pair : (command[end] ?? '');
     let executable = words.length > 0;
-    if (mode === 'compound' && shell !== 'fish') {
+    if (functions && shell !== 'fish') {
       const first = parsed.spans[0];
       const keyword = first && command.slice(first.start, first.end);
+      if (first && !definition && cases.at(-1) !== 'pattern') {
+        const header = functionHeader.exec(command.slice(first.start));
+        if (header) {
+          definition = {
+            name: header[1] ?? header[2]!,
+            body: [],
+            close: header[3] === '{' ? '}' : ')',
+            depth: 1,
+          };
+          start = first.start + header[0].length;
+          continue;
+        }
+      }
+      const pattern = cases.at(-1) === 'pattern';
       if (keyword === 'esac') cases.pop();
       else if (keyword === 'case' && words.length > 1 && cases.at(-1) !== 'pattern')
         cases.push('pattern');
@@ -277,6 +325,21 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
       }
       if (words.length === 1 && separator === '(' && /^\([ \t]*\)/.test(command.slice(end)))
         executable = false;
+      if (definition) {
+        if (definition.close === '}') {
+          definition.depth += parsed.braces;
+          if (keyword === '}') definition.depth--;
+        } else if (!pattern) {
+          if (separator === '(') definition.depth++;
+          if (separator === ')') definition.depth--;
+        }
+        if (executable && keyword !== '}') definition.body.push(parsed);
+        if (!definition.depth) {
+          functions.set(definition.name, definition.body);
+          definition = undefined;
+        }
+        executable = false;
+      }
     }
     if (executable) yield { parsed, separator };
     if (end === -1) break;
@@ -305,6 +368,7 @@ function shellWords(
   mode: 'simple' | 'compound' = 'simple',
 ) {
   const prefixes = shell === 'fish' ? fishPrefixes : shellPrefixes;
+  let braces = 0;
   const words: string[] = [];
   const spans: Span[] = [];
   const redirects: string[] = [];
@@ -344,7 +408,10 @@ function shellWords(
     if (mode === 'compound' && (target === '<<' || target === '<<-'))
       heredocs.push({ delimiter: word, stripTabs: target === '<<-' });
     if (!target && !descriptor) {
-      if (mode === 'compound' && !words.length && prefixes.has(command.slice(start, end))) continue;
+      if (mode === 'compound' && !words.length && prefixes.has(command.slice(start, end))) {
+        if (word === '{') braces++;
+        continue;
+      }
       if (argumentsAt !== undefined && word === '--') break;
       spans.push({ start, end });
       words.push(word);
@@ -352,7 +419,7 @@ function shellWords(
     insertion = end;
     target = undefined;
   }
-  return { words, spans, end: insertion, stop: i, redirects, heredocs };
+  return { words, spans, end: insertion, stop: i, redirects, heredocs, braces };
 }
 
 function agentCommand(
@@ -383,7 +450,7 @@ function agentCommand(
     if (word.startsWith('HOME=') || (env && ['-uHOME', '--unset=HOME'].includes(word)))
       changesHome = true;
     if (word.startsWith(variable + '=')) home = word.slice(variable.length + 1);
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) continue;
+    if (assignment.test(word)) continue;
     if (
       (exec && /^-[cl]*a$/.test(word)) ||
       (env && ['-C', '--chdir', '-a', '--argv0', '-P'].includes(word))

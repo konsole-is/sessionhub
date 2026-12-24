@@ -1434,6 +1434,28 @@ describe('daemon over its socket', () => {
     }
   });
 
+  it('chooses Gemini setup only when the profile calls its shell function', async () => {
+    const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
+    const work = join(home, 'work');
+    const helper = 'launch() { agy --server; }; ';
+    await restartDaemon(undefined, { env: { ...daemonEnv(), PATH: home } });
+    await setConfig({
+      agents: {
+        codex: { command: helper + 'codex', resume: null },
+        work: { command: helper + `FLAG=1 ${variable}="${work}" launch`, resume: null },
+        dynamic: { command: `FLAG=1 ${variable}="$WORK_HOME"; agy`, resume: null },
+      },
+    });
+    const check = (profile: string) => client.request('install.status', { profile });
+    expect(await check('codex')).toMatchObject([{ agent: 'codex' }]);
+    expect(await check('work')).toMatchObject([
+      { agent: 'gemini', configDir: join(work, '.gemini', 'config') },
+    ]);
+    expect(await check('dynamic')).toMatchObject([
+      { agent: 'gemini', configDir: '', problem: expect.stringContaining('--config-dir') },
+    ]);
+  });
+
   it('connects Gemini in the profile home and refuses to guess a dynamic home', async () => {
     const work = join(home, 'work home');
     const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
