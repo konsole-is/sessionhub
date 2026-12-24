@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -7,6 +7,7 @@ import {
   type ProjectStep,
   type ProjectView,
 } from '@sessionhub/protocol';
+import { keys } from '../../api/queries.ts';
 import { installBridge } from '../../test/bridge.ts';
 import { projectStep, projectView, session } from '../../test/fixtures.ts';
 import { renderWithQueries } from '../../test/render.tsx';
@@ -48,15 +49,13 @@ function setup(
     },
     'sessions.list': () => [session(), session({ id: 's2', title: 'Export CLI' })],
   });
-  const element = (reported: Phase[]) => (
+  return renderWithQueries(
     <SessionPhases
       session={session({ projectId })}
-      phases={reported}
+      phases={phases}
       onOpenProject={onOpenProject}
-    />
+    />,
   );
-  const result = renderWithQueries(element(phases));
-  return { ...result, report: (next: Phase[]) => result.rerender(element(next)) };
 }
 
 const area = () => screen.findByRole('region', { name: 'This session in the project' });
@@ -117,22 +116,35 @@ describe('SessionPhases', () => {
     expect(await area()).toHaveTextContent('Build, phase 2 of 2');
   });
 
-  it('counts a step as its own when the session only reported work for it', async () => {
-    const phase: Phase = {
-      title: 'Small fixes',
-      state: 'doing',
-      items: [{ title: 'Add a note', state: 'doing', stepId: 'notes' }],
-    };
-    setup([phase]);
-    expect(await own('Release notes')).toBeVisible();
+  it('goes by the plan for the session of a step, also when an older report still names it', async () => {
+    const reported: Phase[] = [
+      { title: 'Moved work', state: 'done', stepId: 'format' },
+      { title: 'Freed work', state: 'done', stepId: 'notes' },
+    ];
+    setup([...reported, drawButton]);
+    await waitFor(async () =>
+      expect(await stopNames()).toEqual([
+        'Step 1, File format, Done, Export CLI',
+        'Step 2, Export button, Doing, This session',
+        'Step 3, Release notes, Next, No session',
+        'Step 4, Write the guide, Next, This session',
+      ]),
+    );
+    expect(within(await track()).getAllByRole('button')).toHaveLength(2);
+    expect(row('Moved work')).not.toHaveTextContent('Step');
+    expect(row('Freed work')).not.toHaveTextContent('Step');
   });
 
-  it('names the new session of a step after a move, also while the old session reports it', async () => {
-    setup([{ title: 'Old work', state: 'done', stepId: 'format' }, drawButton]);
-    await waitFor(async () =>
-      expect((await stopNames())[0]).toBe('Step 1, File format, Done, Export CLI'),
-    );
-    expect(within(await track()).queryByRole('button', { name: /File format/ })).toBeNull();
+  it('says that a step waits, for the owner only when it is a step of this session', async () => {
+    const waiting = { state: 'waiting' } as const;
+    setup([], { view: withSteps({ ...format, ...waiting }, { ...button, ...waiting }) });
+    expect(await area()).toHaveTextContent('Waits for you');
+    const other = await screen.findByRole('img', {
+      name: 'Step 1, File format, Waiting, Export CLI',
+    });
+    await userEvent.setup().hover(other);
+    expect(await area()).toHaveTextContent('Waiting · Export CLI');
+    expect(await area()).not.toHaveTextContent('Waits for you');
   });
 
   it.each([
@@ -175,6 +187,18 @@ describe('SessionPhases', () => {
     expect(await area()).toHaveTextContent('Write the guide');
   });
 
+  it('follows the arrow keys while the pointer rests on a step, until the pointer moves', async () => {
+    setup([drawButton]);
+    const user = userEvent.setup();
+    const clicked = await own('Export button');
+    await user.click(clicked);
+    await user.keyboard('{ArrowRight}');
+    expect(await area()).toHaveTextContent('Release notes');
+    fireEvent.mouseMove(clicked);
+    expect(await area()).toHaveTextContent('Export button');
+    expect(await area()).not.toHaveTextContent('Release notes');
+  });
+
   it('dims the work for other steps after a click on a step, until the next click', async () => {
     setup([drawButton, outline, loose]);
     const user = userEvent.setup();
@@ -206,13 +230,13 @@ describe('SessionPhases', () => {
     expect(row('Describe the button')).not.toHaveAttribute('data-dimmed');
   });
 
-  it('dims nothing once the session no longer works on the clicked step', async () => {
-    const onNotes: Phase = { title: 'Collect the notes', state: 'doing', stepId: 'notes' };
-    const { report } = setup([onNotes, loose]);
-    await userEvent.setup().click(await own('Release notes'));
+  it('dims nothing once the session no longer has the clicked step', async () => {
+    const { client } = setup([drawButton, loose]);
+    await userEvent.setup().click(await own('Export button'));
     expect(row('Fix a flaky test')).toHaveAttribute('data-dimmed');
-    report([loose]);
-    expect(row('Fix a flaky test')).not.toHaveAttribute('data-dimmed');
+    const freed = withSteps(format, { ...button, sessionId: null }, notes, guide);
+    act(() => client.setQueryData(keys.project('p1'), freed));
+    await waitFor(() => expect(row('Fix a flaky test')).not.toHaveAttribute('data-dimmed'));
   });
 
   it('puts the number of its step behind a phase, and none behind work for no step', async () => {

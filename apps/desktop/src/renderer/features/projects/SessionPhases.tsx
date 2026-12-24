@@ -40,7 +40,7 @@ function PhasesInProject({
     () => new Map((sessions ?? []).map((item) => [item.id, item.title])),
     [sessions],
   );
-  const stops = view ? trackStops(view, session.id, phases) : [];
+  const stops = view ? trackStops(view, session.id) : [];
   const mine = new Map(stops.filter((stop) => stop.mine).map((stop) => [stop.step.id, stop]));
   // The session can lose the chosen step while the panel is open.
   const lit = chosen !== null && mine.has(chosen) ? chosen : null;

@@ -90,33 +90,40 @@
 
 .dot {
   flex: 1;
-  min-width: 5px;
+  min-width: 6px;
 }
 
+/* A ring for a next step, and a full dot for the other states. */
 .dot::after {
+  --mark: var(--text-dim);
+
   flex: none;
-  width: 5px;
-  height: 5px;
+  box-sizing: border-box;
+  width: 6px;
+  height: 6px;
+  border: 1px solid var(--mark);
   border-radius: 50%;
-  background: var(--border-strong);
+  background: var(--mark);
   content: '';
 }
 
-.dot[data-state='done']::after {
-  background: color-mix(in srgb, var(--done) 60%, var(--bg));
+.dot[data-state='next']::after {
+  background: var(--bg);
 }
 
-.dot[data-state='doing']::after {
-  background: var(--text-dim);
+.dot[data-state='done']::after {
+  --mark: color-mix(in srgb, var(--done) 60%, var(--bg));
 }
 
 .dot[data-state='waiting']::after {
-  background: var(--attention);
+  --mark: var(--attention);
 }
 
 .dot:hover::after,
 .dot:focus-visible::after {
-  background: var(--text);
+  --mark: var(--text);
+
+  background: var(--mark);
 }
 
 .stop:focus-visible,

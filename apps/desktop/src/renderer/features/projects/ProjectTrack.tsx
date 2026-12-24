@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import type { DesignPhase, Phase, ProjectStep, ProjectView } from '@sessionhub/protocol';
+import type { DesignPhase, ProjectStep, ProjectView } from '@sessionhub/protocol';
 import { useArrowList } from '../../keys/useArrowList.ts';
 import { StateMark } from '../overview/Phases.tsx';
 import styles from './ProjectTrack.module.css';
@@ -7,7 +7,7 @@ import styles from './ProjectTrack.module.css';
 const stateLabel: Record<ProjectStep['state'], string> = {
   done: 'Done',
   doing: 'Doing',
-  waiting: 'Waits for you',
+  waiting: 'Waiting',
   next: 'Next',
 };
 
@@ -18,7 +18,7 @@ export interface TrackStop {
   number: number;
   /** The phase of the project that holds the step, or undefined for a step in none. */
   phase: DesignPhase | undefined;
-  /** Whether the session holds the step, or reported work for a step that no session holds. */
+  /** Whether the session holds the step in the plan. */
   mine: boolean;
 }
 
@@ -26,21 +26,17 @@ export interface TrackStop {
  * The steps of the plan in the order of the project page: phase by phase, and then the steps
  * in no phase.
  */
-export function trackStops(view: ProjectView, sessionId: string, reported: Phase[]): TrackStop[] {
+export function trackStops(view: ProjectView, sessionId: string): TrackStop[] {
   const plan = view.design?.phases ?? [];
   const byStep = new Map(plan.flatMap((phase) => phase.stepIds.map((id) => [id, phase] as const)));
   const byPhase = Map.groupBy(view.steps, (step) => byStep.get(step.id));
-  const worksOn = new Set(
-    reported.flatMap((phase) => [phase.stepId, ...(phase.items ?? []).map((item) => item.stepId)]),
-  );
   return [...plan, undefined]
     .flatMap((phase) => (byPhase.get(phase) ?? []).map((step) => ({ step, phase })))
     .map(({ step, phase }, index) => ({
       step,
       phase,
       number: index + 1,
-      // The last report of a session can still name a step that another session holds now.
-      mine: step.sessionId === sessionId || (step.sessionId === null && worksOn.has(step.id)),
+      mine: step.sessionId === sessionId,
     }));
 }
 
@@ -61,8 +57,8 @@ export function StepNumber({ stop, lit }: { stop: TrackStop; lit: boolean }) {
 
 /**
  * The plan of the project as a line with one stop for each step. The steps of this session
- * show their number, and a click on one lights it. The line below names the stop under the
- * pointer, else the one with the focus, else the lit one, else the step that the session is at.
+ * show their number, and a click on one lights it. The line below names the stop that the
+ * pointer or the focus moved to last, else the lit one, else the step that the session is at.
  */
 export function ProjectTrack({
   view,
@@ -94,8 +90,12 @@ export function ProjectTrack({
     return sessionTitles.get(step.sessionId) ?? 'Another session';
   };
   const point = (stop: TrackStop) => ({
-    onMouseEnter: () => setHovered(stop.step.id),
-    onFocus: () => setFocused(stop.step.id),
+    // Not onMouseEnter: after a focus, a move within the same stop must name it again.
+    onMouseMove: () => setHovered(stop.step.id),
+    onFocus: () => {
+      setHovered(null);
+      setFocused(stop.step.id);
+    },
     onBlur: () => setFocused(null),
   });
   return (
@@ -156,9 +156,12 @@ export function ProjectTrack({
             <StateMark state={named.step.state} />
             <span>{named.step.title}</span>
             {named.mine && named.step.state === 'waiting' ? (
-              <small data-waits>{stateLabel.waiting}</small>
+              <small data-waits>Waits for you</small>
             ) : (
-              <small>{holderOf(named)}</small>
+              <small>
+                {named.step.state === 'waiting' && `${stateLabel.waiting} · `}
+                {holderOf(named)}
+              </small>
             )}
           </>
         ) : (
