@@ -51,9 +51,13 @@ async function countLines(bytes: Buffer): Promise<number> {
 
 /**
  * An untracked file as `git add` would store it: the target path of a symlink, or the content
- * of a regular file. Undefined for anything else, such as a FIFO, which git cannot add.
+ * of a regular file. Undefined for anything else, such as a FIFO, which git cannot add. `diff` is
+ * the value of that git attribute, which can say whether a regular file is binary.
  */
-export async function untrackedContent(full: string): Promise<UntrackedContent | undefined> {
+export async function untrackedContent(
+  full: string,
+  diff?: string,
+): Promise<UntrackedContent | undefined> {
   let stat;
   try {
     stat = lstatSync(full);
@@ -68,10 +72,11 @@ export async function untrackedContent(full: string): Promise<UntrackedContent |
     }
   }
   if (!stat.isFile()) return undefined;
+  if (diff === 'unset') return null;
   const countable = stat.size > MAX_UNTRACKED_BYTES && stat.size <= MAX_FILE_DIFF;
   const start = await readRegularFileAsync(full, countable ? MAX_FILE_DIFF : MAX_UNTRACKED_BYTES);
   if (!start) return undefined;
-  if (start.bytes.includes(0)) return null;
+  if (diff !== 'set' && start.bytes.includes(0)) return null;
   if (start.truncated) return { additions: 0 };
   if (countable) return { additions: await countLines(start.bytes) };
   return start.bytes.toString('utf8');
@@ -116,6 +121,8 @@ interface Entry extends ChangedPath {
   state: ReturnType<typeof stamp>;
   gitlinkHead: string | null;
   generated: boolean;
+  /** The value of the git attribute `diff`. */
+  diff: string | undefined;
   cached?: Cached;
 }
 
@@ -184,8 +191,8 @@ function* batches<
   if (batch.length) yield batch;
 }
 
-async function countUntracked(full: string): Promise<Cached['counts'] | null> {
-  const content = await untrackedContent(full);
+async function countUntracked(full: string, diff?: string): Promise<Cached['counts'] | null> {
+  const content = await untrackedContent(full, diff);
   if (content === undefined) return null;
   if (content !== null && typeof content === 'object')
     return { binary: false, deletions: 0, tooLarge: true, ...content };
@@ -331,6 +338,7 @@ export class FileSummaries {
         state,
         gitlinkHead: head,
         generated: generated === 'true' || generated === 'set',
+        diff: attrs?.get('diff'),
         cached: this.cache.get(version),
       });
     }
@@ -348,7 +356,7 @@ export class FileSummaries {
       const patches = await trackedPatches(root, base.commit!, pathsFor([file]));
       result = patches.get(path);
     } else {
-      const content = await untrackedContent(full);
+      const content = await untrackedContent(full, file.diff);
       if (content !== undefined) result = untrackedFileDiff(path, content);
     }
     if (!result || result.oldPath !== file.oldPath || stamp(full)?.id !== file.state?.id)
@@ -375,7 +383,7 @@ export class FileSummaries {
     const rows = new Map<string, SummaryRow>();
     for (const entry of entries) {
       if (!entry.cached && !entry.raw) {
-        const counts = await countUntracked(join(root, entry.path));
+        const counts = await countUntracked(join(root, entry.path), entry.diff);
         if (counts) entry.cached = { counts };
       }
       if (!entry.cached) continue;

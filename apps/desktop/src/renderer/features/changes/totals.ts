@@ -12,7 +12,8 @@ export interface KindTotal extends Lines {
 const prose = /\.(?:md|mdx|markdown|txt|rst|adoc)$/i;
 const data =
   /\.(?:json|jsonc|json5|ya?ml|toml|ini|cfg|conf|env|properties|xml|lock|csv|tsv|svg|patch|pbxproj)$/i;
-const support = /\.(?:config|stories)\.[^.]+$/i;
+const support =
+  /\.(?:config|stories)\.[^.]+$|^(?:package|composer|deno|[jt]sconfig(?:\..+)?)\.json$|^(?:pyproject|cargo)\.toml$/i;
 const testFolder =
   /^(?:tests?|__(?:tests|mocks|fixtures|snapshots)__|testdata|fixtures|e2e|cypress|.+\.tests?)$/i;
 const testName =

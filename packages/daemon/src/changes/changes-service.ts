@@ -29,6 +29,7 @@ import {
   headCommit,
   mergeBase,
   diffCommitsText,
+  diffAttributes,
   diffText,
   filesOnRef,
   generatedByAttributes,
@@ -186,8 +187,10 @@ async function workingFiles(root: string, base: Base): Promise<DiffFile[]> {
     for (const { index, ...lines } of tooLarge)
       Object.assign(files[index]!, lines, { tooLarge: true });
   }
-  for (const path of await untrackedFiles(root)) {
-    const content = await untrackedContent(join(root, path));
+  const untracked = await untrackedFiles(root);
+  const attributes = await diffAttributes(root, untracked);
+  for (const path of untracked) {
+    const content = await untrackedContent(join(root, path), attributes.get(path)?.get('diff'));
     if (content !== undefined) files.push(untrackedFileDiff(path, content));
   }
   return files;

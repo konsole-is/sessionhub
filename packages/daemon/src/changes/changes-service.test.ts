@@ -588,6 +588,33 @@ describe('loading a Changes list before opening a file', () => {
     }
   });
 
+  it('takes a file for binary by its diff attribute, the same before and after git add', async () => {
+    const { dir, git } = repo();
+    writeFileSync(join(dir, '.gitattributes'), '*.dat -diff\n*.raw diff\n');
+    git('add', '.');
+    git('commit', '-qm', 'attributes');
+    writeFileSync(join(dir, 'small.dat'), 'a\nb\n');
+    writeFileSync(join(dir, 'large.dat'), 'line of text\n'.repeat(100_000));
+    writeFileSync(join(dir, 'small.raw'), 'a\0\nb\n');
+    writeFileSync(join(dir, 'large.raw'), 'line\0of text\n'.repeat(100_000));
+    const { changes, session } = service(dir);
+    const counts = async (mode?: 'summary') => {
+      const [workspace] = (await changes.view(session, mode)).workspaces;
+      return workspace!.diff.map((file) => [file.path, file.additions, file.binary]).sort();
+    };
+    const expected = [
+      ['large.dat', 0, true],
+      ['large.raw', 100_000, false],
+      ['small.dat', 0, true],
+      ['small.raw', 2, false],
+    ];
+    expect(await counts()).toEqual(expected);
+    expect(await counts('summary')).toEqual(expected);
+    git('add', '.');
+    expect(await counts()).toEqual(expected);
+    expect(await counts('summary')).toEqual(expected);
+  });
+
   it('lets other work run while it counts the lines of a large untracked file', async () => {
     const { dir } = repo();
     const path = join(dir, 'large.txt');

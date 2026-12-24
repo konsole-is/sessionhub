@@ -57,6 +57,10 @@ describe('lineKind', () => {
     'tests/Button.stories.tsx',
     'tests/Makefile',
     'tests/.eslintrc.json',
+    'test/tsconfig.json',
+    'test/tsconfig.build.json',
+    'e2e/package.json',
+    'tests/pyproject.toml',
     'assets/logo.svg',
   ])('counts %s as other', (path) => {
     expect(lineKind(path)).toBe('other');
