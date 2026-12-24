@@ -519,6 +519,75 @@ it('limits Bash arithmetic writes to the affected scope and variable', () => {
     expect(agyCommand(setup + '; agy')).toEqual({ home: undefined });
 });
 
+it.each([
+  'items=([HOME=42]=v)',
+  "declare -a items='([HOME=42]=v)'",
+  'declare -a items=([0]=x [HOME=42]=v)',
+  'declare -a items; declare "items[HOME=42]=v"',
+  'items=(x); unset "items[HOME=42]"',
+  'printf -v "items[HOME=42]" hi',
+  'read "items[HOME=42]" <<< hi',
+  '[[ -v "items[HOME=42]" ]]',
+  'test -v "items[HOME=42]"',
+  'items=(x); echo "${#items[HOME=42]}"',
+  'items=(x); echo "${items[0]:HOME=42}"',
+])('leaves the Gemini folder unknown when Bash evaluates an array index in %s', (setup) => {
+  expect(agyCommand(setup + '; agy')).toEqual({ home: null });
+});
+
+it('keeps literal Bash array keys and isolated index writes out of the Gemini home', () => {
+  for (const setup of [
+    'declare -A items; items[HOME=42]=v',
+    'declare -A items=([HOME=42]=v)',
+    'declare -A items; echo "${items[HOME=42]}"',
+    'items=("literal [HOME=42]=v")',
+    "text='([HOME=42]=v)'",
+    'echo "items[HOME=42]=v"',
+    '[[ -n "items[HOME=42]" ]]',
+    'printf "%s" "items[HOME=42]"',
+    'items=([HOME=42]=v) | cat',
+    '(printf -v "items[HOME=42]" hi)',
+  ])
+    expect(agyCommand(setup + '; agy')?.home, setup).toBeUndefined();
+  expect(agyCommand('items=([HOME=42]=v); HOME=/fixed agy')?.home).toBe('/fixed');
+});
+
+it.each([
+  'while true; do HOME=/work; break; done',
+  'until false; do HOME=/work; break; done',
+  'print /work | while read HOME; do break; done',
+  'while true && true; do HOME=/work; break; done',
+  'while true; do while true; do HOME=/work; break; done; break; done',
+  'repeat 1 do HOME=/work; done',
+  'repeat 1 { HOME=/work; }',
+  'for HOME (/work) do :; done',
+  'while (( 1 )) { HOME=/work; break; }',
+  'repeat 1; do HOME=/work; done',
+  'repeat 1 ; do HOME=/work; done',
+  'for HOME (/work) ; do :; done',
+  'foreach HOME (/work)\n :\nend',
+  'for HOME (/work); do :; done',
+  'for HOME (/work) { :; }',
+  'for HOME in /work; { :; }',
+])('scopes the Zsh pipeline loop %s to its stage', (loop) => {
+  expect(agyCommand(loop + ' | cat; agy', 'zsh')).toEqual({ home: undefined });
+  expect(agyCommand(loop + '; agy', 'zsh')).toEqual({ home: null });
+});
+
+it('keeps the Zsh loop home inside a piped launch', () => {
+  expect(agyCommand('while (( 1 )) { break; }; for x in x; do :; done; agy', 'zsh')).toEqual({
+    home: undefined,
+  });
+  expect(agyCommand('for HOME (/work) : | cat; agy', 'zsh')).toEqual({ home: null });
+  expect(agyCommand('while read HOME; do agy; done | cat', 'zsh')).toEqual({ home: null });
+  expect(agyCommand('print /work | while read HOME; do :; done |& cat; agy', 'zsh')).toEqual({
+    home: undefined,
+  });
+  expect(agyCommand("zsh -c 'while true; do HOME=/work; break; done | cat; agy'")).toEqual({
+    home: undefined,
+  });
+});
+
 it('keeps Bash pipeline changes in the stage that made them', () => {
   const inherited = { home: undefined };
   expect(agyCommand('declare -gx HOME=/work | cat; agy')).toEqual(inherited);

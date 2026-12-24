@@ -165,6 +165,7 @@ function scanAgy(
     attributed?: boolean;
     arithmeticRefs: Set<string>;
     nameRefs: Set<string>;
+    associative: Set<string>;
     inFunction?: boolean;
     posix?: boolean | null;
     saved?: Home;
@@ -183,28 +184,54 @@ function scanAgy(
       expression
         .match(/[a-zA-Z_]\w*/g)
         ?.some((key) => scope.arithmeticRefs.has(key) || scope.nameRefs.has(key)));
+  const indexWrites = (scope: Scope, word: string) => {
+    const index = /^([a-zA-Z_]\w*)\[([^\]]+)\]/.exec(word);
+    return (
+      shell === 'bash' &&
+      !!index &&
+      !scope.associative.has(index[1]!) &&
+      !!writesInArithmetic(scope, index[2]!)
+    );
+  };
   const bashAssignments = (
     scope: Scope,
-    args: string[],
+    { words, spans, command }: ShellCall,
     conditional: boolean,
-    program?: string,
+    programIndex?: number,
   ) => {
+    const program = programIndex === undefined ? undefined : words[programIndex];
     const declaration = program === 'declare' || program === 'local' || program === 'typeset';
     let reference = false;
     let integer = false;
+    let associative = false;
     let i = 0;
-    if (program) {
-      while (/^[-+][a-zA-Z]+$/.test(args[i] ?? '')) {
-        const flags = args[i++]!;
+    if (programIndex !== undefined) {
+      i = programIndex + 1;
+      while (/^[-+][a-zA-Z]+$/.test(words[i] ?? '')) {
+        const flags = words[i++]!;
         if (declaration && flags.includes('n')) reference = flags.startsWith('-');
         if (declaration && flags.includes('i')) integer = flags.startsWith('-');
+        if (declaration && flags.includes('A')) associative = flags.startsWith('-');
       }
-      if (args[i] === '--') i++;
+      if (words[i] === '--') i++;
     }
-    for (const word of args.slice(i)) {
+    for (; i < words.length; i++) {
+      const word = words[i]!;
+      if ((!program || declaration || program === 'unset') && indexWrites(scope, word))
+        scope.home = null;
       const equals = word.indexOf('=');
       const key = equals < 0 ? word : word.slice(0, equals);
       const value = word.slice(equals + 1);
+      if (associative && !conditional) scope.associative.add(key);
+      if (program === 'unset') scope.associative.delete(key);
+      if (
+        value.startsWith('(') &&
+        (declaration || command.startsWith(key + '=(', spans[i]!.start)) &&
+        !scope.associative.has(key.replace(/\+$/, ''))
+      ) {
+        for (const item of value.matchAll(/"(?:[^"\\]|\\.)*"|'[^']*'|(?:\(|\s)\[([^\]]+)\]\+?=/g))
+          if (item[1] && writesInArithmetic(scope, item[1])) scope.home = null;
+      }
       if (reference && (equals < 0 || mayAssign(value, variable) || scope.nameRefs.has(value))) {
         scope.nameRefs.add(key);
         continue;
@@ -221,6 +248,7 @@ function scanAgy(
     home: scope.home,
     arithmeticRefs: new Set(scope.arithmeticRefs),
     nameRefs: new Set(scope.nameRefs),
+    associative: new Set(scope.associative),
     attributed: scope.attributed,
     inFunction: scope.inFunction,
     posix: scope.posix,
@@ -312,7 +340,10 @@ function scanAgy(
       define(group.name, group);
       return;
     }
-    if (parsed.arithmetic.some((expression) => writesInArithmetic(scope, expression)))
+    if (
+      parsed.arithmetic.some((expression) => writesInArithmetic(scope, expression)) ||
+      parsed.subscripts.some((word) => indexWrites(scope, word))
+    )
       scope.home = null;
     const value = (i: number, key = variable, base?: Home) => {
       const home = assignedHome(command, parsed.spans[i]!, words[i]!, key);
@@ -331,7 +362,6 @@ function scanAgy(
       if (!update && !assignment.test(word)) break;
       if (update === variable || scope.nameRefs.has(update || word.slice(0, word.indexOf('='))))
         assigned = null;
-      if (shell === 'bash' && match?.[2] && writesInArithmetic(scope, match[2])) scope.home = null;
       if (update === 'HOME') tildeBase = null;
       if (word.startsWith(variable + '='))
         assigned = scope.attributed ? null : value(index, variable, tildeBase);
@@ -425,6 +455,7 @@ function scanAgy(
             home: start,
             arithmeticRefs: body.subshell ? new Set(scope.arithmeticRefs) : scope.arithmeticRefs,
             nameRefs: body.subshell ? new Set(scope.nameRefs) : scope.nameRefs,
+            associative: new Set(scope.associative),
             inFunction: !!body.name || scope.inFunction,
             posix: scope.posix,
             attributed: scope.attributed,
@@ -474,8 +505,7 @@ function scanAgy(
     }
     const program = words[index];
     if (program === undefined) {
-      if (shell === 'bash')
-        bashAssignments(scope, words.slice(0, prefixEnd), conditionalCall || !!parsed.conditional);
+      if (shell === 'bash') bashAssignments(scope, parsed, conditionalCall || !!parsed.conditional);
       if (assigned !== undefined)
         scope.home =
           variable === 'PATH' && !parsed.conditional && !conditionalCall ? assigned : null;
@@ -602,12 +632,21 @@ function scanAgy(
       if (words.slice(index + 1).some((arg) => writesInArithmetic(scope, arg))) scope.home = null;
       return;
     }
+    const assigns = (word: string) =>
+      targets((key) => mayAssign(word, key)) || indexWrites(scope, word);
+    if (
+      shell === 'bash' &&
+      (program === 'test' || program === '[') &&
+      words[index + 1] === '-v' &&
+      indexWrites(scope, words[index + 2] ?? '')
+    )
+      scope.home = null;
     if (program === 'printf' && bashOrZsh(shell)) {
-      if (targets((key) => printfAssigns(words, index + 1, shell, key))) scope.home = null;
+      if (printfAssigns(words, index + 1, shell, assigns)) scope.home = null;
       return;
     }
     if (program === 'read') {
-      if (targets((key) => readAssigns(words, index + 1, shell, key))) scope.home = null;
+      if (readAssigns(words, index + 1, shell, assigns)) scope.home = null;
       return;
     }
     const removal = functionRemoval(shell, words, index);
@@ -649,12 +688,7 @@ function scanAgy(
         return;
       }
       if (shell === 'bash' && program !== 'set')
-        bashAssignments(
-          scope,
-          words.slice(index + 1),
-          conditionalCall || !!parsed.conditional,
-          program,
-        );
+        bashAssignments(scope, parsed, conditionalCall || !!parsed.conditional, index);
       const key = words.findLastIndex(
         (word, i) => i > index && (word === variable || word.startsWith(variable + '=')),
       );
@@ -719,6 +753,7 @@ function scanAgy(
     aliases: new Map(),
     arithmeticRefs: new Set(),
     nameRefs: new Set(),
+    associative: new Set(),
     home: unknownHome ? null : undefined,
     lastpipe: false,
   };
@@ -784,6 +819,7 @@ function shellWord(
   shell: string,
   mode: 'simple' | 'command' | 'argument',
   arithmetic: string[],
+  subscripts: string[],
 ) {
   const closers: string[] = [];
   let expansion: { arithmeticStart?: number; depth: number } | undefined;
@@ -818,6 +854,8 @@ function shellWord(
           numericTest = true;
         if (end || ((c === '&' || c === '|') && next === c)) {
           if (numericTest) arithmetic.push(line.slice(testStart, i));
+          const test = /^(?:\[\[)?[\s!(]*-v\s+['"]?(\w+\[[^\]]+\])/.exec(line.slice(testStart, i));
+          if (test) subscripts.push(test[1]!);
           testStart = i + 2;
           numericTest = false;
         }
@@ -894,10 +932,11 @@ function shellWord(
           } else if (next === '[') {
             expansion = { depth: closers.length, arithmeticStart: i + 2 };
           } else if (shell === 'bash') {
-            const parameter = /^[a-zA-Z_]\w*(?:\[([^\]]*)\]|:(?![-+=?])([^}]*))/.exec(
+            const parameter = /^[#!]?([a-zA-Z_]\w*(?:\[[^\]]*\])?)(?::(?![-+=?])([^}]*))?/.exec(
               line.slice(i + 2),
             );
-            if (parameter) arithmetic.push(parameter[1] ?? parameter[2]!);
+            if (parameter?.[1]?.includes('[')) subscripts.push(parameter[1]);
+            if (parameter?.[2]) arithmetic.push(parameter[2]);
           }
         }
         closers.push(next === '(' ? ')' : next === '[' ? ']' : '}');
@@ -942,7 +981,7 @@ type ShellCall = ReturnType<typeof shellWords> & {
   conditional?: boolean;
   pipeline?: boolean;
 };
-type GroupEnd = 'fi' | 'done' | 'esac' | '}';
+type GroupEnd = 'fi' | 'done' | 'esac' | '}' | 'end';
 interface ShellGroup {
   name?: string;
   end?: GroupEnd;
@@ -975,7 +1014,12 @@ function mayAssign(name: string, variable: string): boolean {
   return name === variable || name.startsWith(variable + '[') || /[$`]/.test(name);
 }
 
-function printfAssigns(words: string[], index: number, shell: string, variable: string): boolean {
+function printfAssigns(
+  words: string[],
+  index: number,
+  shell: string,
+  assigns: (word: string) => boolean,
+): boolean {
   let target: string | undefined;
   while (index < words.length) {
     const option = words[index]!;
@@ -984,12 +1028,16 @@ function printfAssigns(words: string[], index: number, shell: string, variable: 
     else break;
     index++;
   }
-  return !!target && index < words.length && mayAssign(target, variable);
+  return !!target && index < words.length && assigns(target);
 }
 
-function readAssigns(words: string[], index: number, shell: string, variable: string): boolean {
-  const target = (word: string) =>
-    mayAssign(shell === 'zsh' ? word.split('?', 1)[0]! : word, variable);
+function readAssigns(
+  words: string[],
+  index: number,
+  shell: string,
+  assigns: (word: string) => boolean,
+): boolean {
+  const target = (word: string) => assigns(shell === 'zsh' ? word.split('?', 1)[0]! : word);
   while (words[index]?.startsWith('-')) {
     const option = words[index++]!;
     if (option === '--') break;
@@ -1042,6 +1090,7 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
       pair === '||' || pair === '&&' || (pipelineGroups && pair === '|&')
         ? pair
         : (command[end] ?? '');
+    let nextStart = end + separator.length;
     let executable = words.length > 0;
     if (mode === 'compound') {
       parsed.separator = separator;
@@ -1135,19 +1184,30 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
       if (
         pipelineGroups &&
         !casePattern &&
-        (keyword === 'for' || keyword === 'select') &&
-        (separator === ';' || separator === '\n') &&
-        /^(?:\s|#[^\n]*\n)*do(?=[\s(<>])/.test(command.slice(end + 1))
+        (keyword === 'for' ||
+          keyword === 'select' ||
+          (shell === 'zsh' && (keyword === 'repeat' || keyword === 'foreach'))) &&
+        (separator === ';' || separator === '\n' || (shell === 'zsh' && /^[ \t{]$/.test(separator)))
       ) {
-        groups.push({
-          conditional,
-          end: 'done',
-          pipeline: parsed.pipeline,
-          calls: [],
-          subshell: false,
-          depth: 0,
-        });
-        parsed.pipeline = false;
+        const body = /^(?:\s|#[^\n]*\n)*(do|\{)(?=[\s(<>])/.exec(command.slice(nextStart));
+        let end: GroupEnd | undefined;
+        if (keyword === 'foreach') end = 'end';
+        else if (body?.[1] === 'do') end = 'done';
+        else if (shell === 'zsh' && (separator === '{' || body?.[1] === '{')) {
+          end = '}';
+          if (separator !== '{') nextStart += body![0].length;
+        }
+        if (end) {
+          groups.push({
+            conditional,
+            end,
+            pipeline: parsed.pipeline,
+            calls: [],
+            subshell: false,
+            depth: end === 'done' ? 0 : 1,
+          });
+          parsed.pipeline = false;
+        }
       }
       const group = groups.at(-1);
       if (group) {
@@ -1181,7 +1241,7 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
     }
     if (executable) yield { parsed, separator };
     if (end === -1) break;
-    start = end + separator.length;
+    start = nextStart;
     pending.push(...parsed.heredocs);
     if (separator !== '\n') continue;
     for (const { delimiter, stripTabs } of pending) {
@@ -1214,6 +1274,7 @@ function shellWords(
   const words: string[] = [];
   const spans: Span[] = [];
   const arithmetic: string[] = [];
+  const subscripts: string[] = [];
   const redirects: string[] = [];
   let fd = '';
   const heredocs: Heredoc[] = [];
@@ -1241,13 +1302,38 @@ function shellWords(
       target = redirect[0];
       continue;
     }
+    const zshLoop =
+      shell === 'zsh' && (words[0] === 'for' || words[0] === 'foreach' || words[0] === 'select');
+    if (shell === 'zsh' && mode === 'compound' && words.length) {
+      const condition = groupEnds.at(-1) === 'done';
+      if (condition && char === '{') {
+        groupEnds[groupEnds.length - 1] = '}';
+        break;
+      }
+      const list = zshLoop && words.at(-1)?.startsWith('(');
+      if (list && char === '{') break;
+      if (
+        /[ \t]/.test(command[i - 1]!) &&
+        (list ||
+          (words[0] === 'repeat' && words.length === 2) ||
+          (condition && /^(?:\[\[|\(\()/.test(words[0]!) && /^do\s/.test(command.slice(i))))
+      ) {
+        i--;
+        break;
+      }
+    }
     const start = i;
     const { word, end } = shellWord(
       command,
       start,
       shell,
-      mode === 'simple' ? 'simple' : words.length || target ? 'argument' : 'command',
+      mode === 'simple' || (zshLoop && char === '(')
+        ? 'simple'
+        : words.length || target
+          ? 'argument'
+          : 'command',
       arithmetic,
+      subscripts,
     );
     if (end === start) break;
     i = end;
@@ -1272,10 +1358,9 @@ function shellWords(
           if (shell === 'fish' ? word === 'and' || word === 'or' : word === 'if' || word === 'do')
             branchStarts++;
           if (word === '{') groupEnds.push('}');
-          if (blockShells.has(shell)) {
-            if (word === 'if') groupEnds.push('fi');
-            if (word === 'while' || word === 'until') groupEnds.push('done');
-          }
+          if (blockShells.has(shell) && word === 'if') groupEnds.push('fi');
+          if ((word === 'while' || word === 'until') && (blockShells.has(shell) || shell === 'zsh'))
+            groupEnds.push('done');
           if (word === 'do') loopBodies++;
           previousPrefix = word;
           continue;
@@ -1294,6 +1379,7 @@ function shellWords(
     words,
     spans,
     arithmetic,
+    subscripts,
     end: insertion,
     stop: i,
     redirects,
