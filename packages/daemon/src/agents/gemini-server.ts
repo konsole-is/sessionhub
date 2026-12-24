@@ -1,12 +1,19 @@
 import { spawn } from 'node:child_process';
-import { homedir } from 'node:os';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { closeSync, fstatSync, openSync, readSync, unlinkSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { RpcError } from '@sessionhub/protocol';
 import { commandFor, run } from '../processes/command.ts';
 import { childEnv } from '../sessions/child-process.ts';
 
-function startServer(env: NodeJS.ProcessEnv, cwd: string, timeout: number): Promise<string> {
+async function startServer(env: NodeJS.ProcessEnv, cwd: string, timeout: number): Promise<string> {
   const start = commandFor('agy', ['server', 'start'], { cwd, env });
-  return new Promise((resolve, reject) => {
+  const path = join(tmpdir(), `sessionhub-agy-${randomUUID()}.log`);
+  const fd = openSync(path, 'wx+', 0o600);
+  try {
+    unlinkSync(path);
     // The shared server must outlive the session and stay outside its process group.
     const child = spawn(start.command, start.args, {
       cwd,
@@ -15,23 +22,21 @@ function startServer(env: NodeJS.ProcessEnv, cwd: string, timeout: number): Prom
       windowsHide: true,
       timeout,
       killSignal: 'SIGKILL',
-      stdio: ['ignore', 'ignore', 'pipe'],
+      stdio: ['ignore', 'ignore', fd],
       ...start.options,
     });
-    let error = '';
-    child.stderr!.setEncoding('utf8').on('data', (text: string) => {
-      error = (error + text).slice(-2000);
-    });
-    child.on('error', reject);
-    child.on('exit', () => {
-      const drain = setTimeout(() => child.stderr?.destroy(), 100);
-      child.once('close', () => clearTimeout(drain));
-    });
-    child.on('close', (code) => {
-      if (child.killed) reject(new Error('agy server start timed out.'));
-      else resolve(error.trim() || (code === 0 ? '' : 'agy server start failed.'));
-    });
-  });
+    const [code] = await once(child, 'exit');
+    if (child.killed) throw new Error('agy server start timed out.');
+    const tail = Buffer.alloc(8000);
+    const startAt = Math.max(0, fstatSync(fd).size - tail.length);
+    const count = readSync(fd, tail, 0, tail.length, startAt);
+    return (
+      tail.toString('utf8', 0, count).slice(-2000).trim() ||
+      (code === 0 ? '' : 'agy server start failed.')
+    );
+  } finally {
+    closeSync(fd);
+  }
 }
 
 function errorMessage(error: unknown): string {
