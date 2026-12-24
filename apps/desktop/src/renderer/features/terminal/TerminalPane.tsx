@@ -8,7 +8,7 @@ import { afterDialogs, dialogOrInboxOpen } from '../../components/Dialog.tsx';
 import type { Zone } from '../../keys/focus-map.ts';
 import { useFocusZone } from '../../keys/FocusZones.tsx';
 import { platform } from '../../platform.ts';
-import { isTextField } from '../../shortcuts.ts';
+import { isInOpenPopup, isTextField } from '../../shortcuts.ts';
 import { token } from '../../styles/tokens.ts';
 import { onThemeChange } from '../themes/ThemeStyles.tsx';
 import { countCellsAsAgents } from './cell-widths.ts';
@@ -32,7 +32,7 @@ export interface TerminalPaneProps {
   rightClick: 'paste' | 'menu';
   /** Changes when the app reconnects to the daemon, so the pane attaches again. */
   connectionEpoch: number;
-  /** Focuses the terminal on open or reattach without interrupting typing or a dialog. */
+  /** Focuses the terminal on open or reattach without interrupting typing, a popup or a dialog. */
   autoFocus?: boolean;
   /** Keeps short conversations at the bottom, including Claude's full-screen view. */
   alignBottom?: 'claude' | 'codex';
@@ -657,7 +657,7 @@ export function TerminalPane({
         cancelFocus = afterDialogs(() => {
           if (focusOnOpen.current && document.activeElement === document.body) term.focus();
         });
-      } else if (!isTextField(active)) {
+      } else if (!isTextField(active) && !isInOpenPopup(active)) {
         term.focus();
       }
     }
