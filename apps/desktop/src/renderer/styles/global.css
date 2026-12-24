@@ -35,7 +35,7 @@ html[data-page='panel'] body {
 }
 
 a {
-  color: var(--accent);
+  color: var(--accent-text);
   text-decoration: none;
 }
 

@@ -18,16 +18,22 @@ const declarations = (css: string) =>
     .split(/[;{}]/)
     .filter((part) => /:/.test(part) && !/^\s*(?:-webkit-)?mask/.test(part));
 
+const css = (path: string) => declarations(readFileSync(join(root, path), 'utf8'));
+
 describe('the style files', () => {
   it('exist', () => expect(files.length).toBeGreaterThan(40));
 
   it.each(files.filter((path) => !pictures.includes(path)))(
     '%s takes its colors from the theme',
     (path) => {
-      const fixed = declarations(readFileSync(join(root, path), 'utf8')).filter((part) =>
-        part.match(fixedColor),
-      );
+      const fixed = css(path).filter((part) => part.match(fixedColor));
       expect(fixed.map((part) => part.trim())).toEqual([]);
     },
   );
+
+  it.each(files)('%s shows text only in shades that stay readable', (path) => {
+    const chosen =
+      /^\s*color:\s*var\(--(?:accent|attention|done|danger|recording|agent|private|state-[a-z-]+)\)/;
+    expect(css(path).filter((part) => chosen.test(part))).toEqual([]);
+  });
 });
