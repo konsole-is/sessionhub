@@ -22,6 +22,7 @@ import {
 import { closeOwnFolders } from './private-dir.ts';
 import {
   agyCommand,
+  isAgyExecutableName,
   claudeCommand,
   configSchema,
   FEATURES,
@@ -1203,7 +1204,7 @@ export class Daemon {
         : agy.home && literalFolder(agy.home, this.env.HOME);
     if (!home) return null;
     let executable = agy.executable;
-    if (executable && !/^agy(?:\.exe|\.cmd)?$/i.test(executable)) {
+    if (executable && !isAgyExecutableName(executable)) {
       executable = nativeShellPath(executable);
       if (!isAbsolute(executable) || /[$`]/.test(executable)) executable = null;
     }

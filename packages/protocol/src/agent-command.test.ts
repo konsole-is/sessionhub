@@ -1278,6 +1278,14 @@ it('limits Bash argument expansion to the next eligible unquoted word', () => {
   });
 });
 
+it.each(['agy.bat', 'AGY.COM', 'C:/Program Files/agy.bat', '/opt/bin/agy.com'])(
+  'recognizes the explicit Gemini launcher %s',
+  (name) => {
+    expect(agyCommand(`exec "${name}" --server`)?.executable).toBe(name);
+    expect(isAgyCommand(`echo "${name}"`)).toBe(false);
+  },
+);
+
 it('preserves launcher names and scoped search paths for Gemini sign-in', () => {
   for (const name of ['AGY', 'agy.exe', 'AgY.CMD'])
     expect(agyCommand(`exec ${name} --server`)?.executable).toBe(name);
@@ -1355,6 +1363,34 @@ it('leaves the Gemini folder unknown for Bash writes through variable references
     agyCommand('declare -n ref=USERPROFILE; ref=/work; agy', 'bash', 'USERPROFILE')?.home,
   ).toBeNull();
   expect(agyCommand('declare -n ref=PATH; ref=/bin; agy')?.searchPath).toBeNull();
+});
+
+it.each([
+  "declare -i count=0; count='HOME=42'",
+  'typeset -ix count; export count="HOME=42"',
+  'declare -i count; count+="HOME=42"',
+  'declare -i count; count[1]="HOME=42"',
+  'run() { local -i count; count="HOME=42"; }; run',
+  'setup() { declare -gi count; }; setup; count="HOME=42"',
+  'declare -i count; run() { count="HOME=42"; }; run',
+  'true && declare -i count; count="HOME=42"',
+  'run() { local count; declare -gi count="HOME=42"; }; run',
+  'declare -i count; run() { local count; declare -g count="HOME=42"; }; run',
+  'declare -i count; run() { local -I count; count="HOME=42"; }; run',
+])('leaves the Gemini folder unknown after a Bash integer write in %s', (setup) => {
+  expect(agyCommand(setup + '; agy')?.home).toBeNull();
+});
+
+it.each([
+  'declare -i count; declare +i count',
+  'declare -i count; unset count',
+  'run() { local -i count; }; run',
+  '(declare -i count)',
+  'declare -i other',
+  'run() { local -i count; declare -g count="HOME=42"; }; run',
+  'declare -i count; run() { local count; count="HOME=42"; }; run; declare +i count',
+])('keeps an ordinary Bash assignment literal after %s', (setup) => {
+  expect(agyCommand(setup + '; count="HOME=42"; agy')).toEqual({ home: undefined });
 });
 
 it('keeps literal Gemini folders and isolates unrelated Bash references', () => {

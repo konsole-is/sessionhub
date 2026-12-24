@@ -119,6 +119,10 @@ const specialBuiltins = new Set([
 const zshPrefixes = new Set(['noglob', 'nocorrect']);
 const fishPrefixes = new Set(['if', 'else', 'while', 'and', 'or', 'not', 'time']);
 
+export function isAgyExecutableName(name: string): boolean {
+  return /^agy(?:\.(?:exe|cmd|bat|com))?$/i.test(name);
+}
+
 /** Recognizes possible agy terminal launches in shell branches and groups, excluding known checks. */
 export function isAgyCommand(command: string, shell = 'bash'): boolean {
   return scanAgy(command, shell, 'HOME', false) !== undefined;
@@ -163,6 +167,7 @@ function scanAgy(
     jobControlOff?: boolean;
     home: Home;
     attributed?: boolean;
+    integerScopes: Map<string, boolean>[];
     arithmeticRefs: Set<string>;
     nameRefs: Set<string>;
     associative: Set<string>;
@@ -202,7 +207,9 @@ function scanAgy(
     const program = programIndex === undefined ? undefined : words[programIndex];
     const declaration = program === 'declare' || program === 'local' || program === 'typeset';
     let reference = false;
-    let integer = false;
+    let integer: boolean | undefined;
+    let inherit = false;
+    let global = false;
     let associative = false;
     let i = 0;
     if (programIndex !== undefined) {
@@ -211,6 +218,8 @@ function scanAgy(
         const flags = words[i++]!;
         if (declaration && flags.includes('n')) reference = flags.startsWith('-');
         if (declaration && flags.includes('i')) integer = flags.startsWith('-');
+        if (declaration && flags.includes('g')) global = flags.startsWith('-');
+        if (declaration && flags.includes('I')) inherit = flags.startsWith('-');
         if (declaration && flags.includes('A')) associative = flags.startsWith('-');
       }
       if (words[i] === '--') i++;
@@ -222,6 +231,17 @@ function scanAgy(
       const equals = word.indexOf('=');
       const key = equals < 0 ? word : word.slice(0, equals);
       const value = word.slice(equals + 1);
+      const name = assignmentUpdate.exec(word)?.[1] ?? key;
+      const frames = scope.integerScopes;
+      const visible = frames.findLast((frame) => frame.has(name)) ?? frames[0]!;
+      const binding = global ? frames[0]! : declaration ? frames.at(-1)! : visible;
+      const wasInteger = !!visible.get(name);
+      if (declaration && !binding.has(name))
+        binding.set(name, (inherit || conditional) && wasInteger);
+      if (integer) binding.set(name, true);
+      else if (!conditional && (integer === false || (program === 'unset' && name === key)))
+        binding.set(name, false);
+      if (wasInteger !== !!binding.get(name)) visited.clear();
       if (associative && !conditional) scope.associative.add(key);
       if (program === 'unset') scope.associative.delete(key);
       if (
@@ -240,12 +260,13 @@ function scanAgy(
       if (equals < 0) continue;
       if (writesInArithmetic(scope, value)) {
         scope.arithmeticRefs.add(key);
-        if (integer) scope.home = null;
+        if (binding.get(name)) scope.home = null;
       } else if (!conditional) scope.arithmeticRefs.delete(key);
     }
   };
   const fork = (scope: Scope): Scope => ({
     home: scope.home,
+    integerScopes: scope.integerScopes.map((frame) => new Map(frame)),
     arithmeticRefs: new Set(scope.arithmeticRefs),
     nameRefs: new Set(scope.nameRefs),
     associative: new Set(scope.associative),
@@ -453,6 +474,9 @@ function scanAgy(
           active.add(body);
           const child: Scope = {
             home: start,
+            integerScopes: body.subshell
+              ? scope.integerScopes.map((frame) => new Map(frame))
+              : [...scope.integerScopes, new Map()],
             arithmeticRefs: body.subshell ? new Set(scope.arithmeticRefs) : scope.arithmeticRefs,
             nameRefs: body.subshell ? new Set(scope.nameRefs) : scope.nameRefs,
             associative: new Set(scope.associative),
@@ -751,6 +775,7 @@ function scanAgy(
   const root: Scope = {
     functions: new Map(),
     aliases: new Map(),
+    integerScopes: [new Map()],
     arithmeticRefs: new Set(),
     nameRefs: new Set(),
     associative: new Set(),
@@ -1567,11 +1592,9 @@ function agentCommand(
     }
     if (zshModifiers && zshPrefixes.has(word)) continue;
     if (word.startsWith('-')) continue;
-    const program = word
-      .split(/[\\/]/)
-      .at(-1)!
-      .replace(/\.(exe|cmd)$/i, '');
-    const agy = agent === 'agy' && program.toLowerCase() === agent;
+    const filename = word.split(/[\\/]/).at(-1)!;
+    const program = filename.replace(/\.(exe|cmd)$/i, '');
+    const agy = agent === 'agy' && isAgyExecutableName(filename);
     if (agy && isAgyCheck(words, index + 1)) break;
     const wrapper =
       agent === 'agy' &&

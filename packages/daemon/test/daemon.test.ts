@@ -1570,6 +1570,17 @@ describe('daemon over its socket', () => {
     const status = async () => (await client.request('install.status', { profile: 'gemini' }))[0]!;
     await profile('agy --server');
     expect(await status()).toMatchObject({ available: true, auth: 'signed-in' });
+    if (windows) writeFileSync(join(home, 'agy.bat'), '@exit /b 1\r\n');
+    else writeProgram(home, 'agy.bat', 'exit 1');
+    await profile('agy.bat --server');
+    expect(await status()).toMatchObject({
+      ...target,
+      available: true,
+      auth: 'signed-out',
+      loginCommand: 'agy.bat',
+    });
+    await profile('agy.com --server');
+    expect(await status()).toMatchObject({ ...target, available: false, loginCommand: 'agy.com' });
     await profile('agy.exe --server');
     expect(await status()).toMatchObject(
       windows
@@ -1850,6 +1861,10 @@ describe('daemon over its socket', () => {
           resume: null,
         },
         arithmetic: { command: `bash -c 'let ${variable}=42; agy --server'`, resume: null },
+        integer: {
+          command: `bash -c 'declare -i count=0; count="${variable}=42"; agy --server'`,
+          resume: null,
+        },
         selection: {
           command: `ksh93 -c 'select ${variable} in /one /two; do agy --server; done'`,
           resume: null,
@@ -1879,6 +1894,7 @@ describe('daemon over its socket', () => {
       'unexported',
       'nested',
       'arithmetic',
+      'integer',
       'reference',
       'selection',
       'exported',
