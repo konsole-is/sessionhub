@@ -1,0 +1,170 @@
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { connectQueries } from '../../api/queries.ts';
+import { renderWithQueries } from '../../test/render.tsx';
+import { sessionsTour } from './sessions-tour.ts';
+import { startDemo } from './start-demo.ts';
+import { TourPage } from './TourPage.tsx';
+
+const printed = vi.hoisted((): string[] => []);
+// jsdom has no canvas, so xterm.js cannot draw. The fake keeps what the terminal prints.
+vi.mock('@xterm/xterm', () => ({
+  Terminal: class {
+    buffer = { active: { type: 'normal' }, onBufferChange() {} };
+    loadAddon() {}
+    open() {}
+    attachCustomKeyEventHandler() {}
+    registerLinkProvider() {
+      return { dispose() {} };
+    }
+    onData() {}
+    onResize() {}
+    focus() {}
+    hasSelection() {
+      return false;
+    }
+    write(data: string) {
+      printed.push(data);
+    }
+    dispose() {}
+  },
+}));
+vi.mock('@xterm/addon-fit', () => ({
+  FitAddon: class {
+    fit() {}
+  },
+}));
+vi.mock('@xterm/xterm/css/xterm.css', () => ({}));
+
+const { stops } = sessionsTour;
+const at = (id: string) => stops.findIndex((stop) => stop.id === id);
+
+let refused: string[];
+
+function show(startAt = 0) {
+  const fake = startDemo(sessionsTour);
+  const request = fake.bridge.request;
+  fake.bridge.request = async (method, params) => {
+    try {
+      return await request(method, params);
+    } catch (error) {
+      refused.push((error as Error).message);
+      throw error;
+    }
+  };
+  window.sessionhub = fake.bridge;
+  const onLeave = vi.fn();
+  const { client } = renderWithQueries(
+    <TourPage tour={sessionsTour} startAt={startAt} onLeave={onLeave} />,
+  );
+  connectQueries(client);
+  return { onLeave };
+}
+
+const layer = () => document.querySelector<HTMLElement>('[data-tour-layer]')!;
+const found = () => waitFor(() => expect(layer().dataset.tourLayer).toBe('shown'));
+/** The shown element of that name. A tab that does not show keeps its elements. */
+const part = (name: string) =>
+  [...document.querySelectorAll<HTMLElement>(`[data-tour="${name}"]`)].find(
+    (element) => !element.closest('[hidden]'),
+  )!;
+
+beforeEach(() => {
+  refused = [];
+  printed.length = 0;
+  localStorage.clear();
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe('the sessions tour', () => {
+  it('keeps to seven stops and two sentences in each', () => {
+    expect(stops.length).toBeLessThanOrEqual(7);
+    for (const { text } of stops) expect(text.match(/[.!?](\s|$)/g)!.length).toBeLessThanOrEqual(2);
+  });
+
+  it('finds the element of each stop, and gets an answer to each request', async () => {
+    const user = userEvent.setup();
+    const errors = vi.spyOn(console, 'error');
+    const { onLeave } = show();
+    await screen.findAllByText('Get the pull request merged');
+    for (const stop of stops) {
+      expect(screen.getByRole('heading', { name: stop.title })).toBeInTheDocument();
+      await found();
+      if (stop.live) await waitFor(() => expect(part(stop.live!)).toBeDefined());
+      await user.keyboard('{ArrowRight}');
+    }
+    expect(onLeave).toHaveBeenCalledExactlyOnceWith(null);
+    expect(refused).toEqual([]);
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it('goes back to the first stop through each place', async () => {
+    const user = userEvent.setup();
+    show(stops.length - 1);
+    for (const stop of stops.toReversed()) {
+      expect(screen.getByRole('heading', { name: stop.title })).toBeInTheDocument();
+      await found();
+      await user.keyboard('{ArrowLeft}');
+    }
+    expect(screen.getByRole('dialog', { name: 'Open a repo' })).toBeInTheDocument();
+  });
+
+  it('gives the answer of the user to the agent, which goes on', async () => {
+    const user = userEvent.setup();
+    show(at('answer'));
+    await waitFor(() => expect(part('session-question')).toBeDefined());
+    await user.click(within(part('session-question')).getByRole('button', { name: '30 days' }));
+    await waitFor(() => expect(part('session-question')).toBeUndefined());
+    await waitFor(
+      () => expect(printed.join('')).toMatch(/> 30 days[^]*cart now stays for 30 days/),
+      {
+        timeout: 3_000,
+      },
+    );
+    expect(layer().dataset.tourLayer).toBe('shown');
+    expect(refused).toEqual([]);
+  });
+
+  it('answers a comment on a line', async () => {
+    const user = userEvent.setup();
+    show(at('changes'));
+    const line = await screen.findByRole('button', { name: 'Select line 5' });
+    fireEvent.click(line, { detail: 0 });
+    await user.type(await screen.findByRole('textbox'), 'Why a map?');
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    expect(await screen.findByText('Why a map?')).toBeInTheDocument();
+    expect(
+      await screen.findByText(/^This answer is part of the demo/, {}, { timeout: 3_000 }),
+    ).toBeInTheDocument();
+    expect(refused).toEqual([]);
+  });
+
+  it('shows the comment that auto-fix handled as finished', async () => {
+    show(at('autofix'));
+    expect(await screen.findByText(/^You are right\./)).toBeInTheDocument();
+    expect(screen.queryByText(/works on it/)).not.toBeInTheDocument();
+  });
+
+  it('runs no shortcut of the app', async () => {
+    show(at('overview'));
+    await found();
+    act(() => void fireEvent.keyDown(document.body, { key: ' ', code: 'Space', ctrlKey: true }));
+    act(() => void fireEvent.keyDown(document.body, { key: '1', code: 'Digit1', altKey: true }));
+    act(() => void fireEvent.keyDown(document.body, { key: ',', code: 'Comma', ctrlKey: true }));
+    expect(screen.queryByRole('dialog', { name: 'Open a repo' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Settings' })).not.toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+  });
+});

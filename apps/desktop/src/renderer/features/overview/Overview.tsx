@@ -82,6 +82,7 @@ export function Overview({
   return (
     <div
       className={styles.sessionMain}
+      data-tour="session-overview"
       tabIndex={-1}
       data-main-scroller
       data-part-column

@@ -19,6 +19,8 @@ interface DialogProps {
   busy?: boolean;
   /** The id of the element that describes the dialog to screen readers. */
   describedBy?: string;
+  /** The name by which a stop of a tour finds the dialog. */
+  'data-tour'?: string;
   children: ReactNode;
 }
 
@@ -57,6 +59,7 @@ export function Dialog({
   top = false,
   busy = false,
   describedBy,
+  'data-tour': tourName,
   children,
 }: DialogProps) {
   const ref = useRef<HTMLDivElement>(null);
@@ -131,6 +134,7 @@ export function Dialog({
         aria-modal="true"
         aria-label={label}
         aria-describedby={describedBy}
+        data-tour={tourName}
         tabIndex={-1}
         className={styles.dialog}
         style={{ width }}

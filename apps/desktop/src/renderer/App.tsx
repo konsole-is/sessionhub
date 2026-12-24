@@ -59,6 +59,7 @@ import styles from './App.module.css';
 import { playAlertSound } from './features/alerts/sounds.ts';
 import type { GitTarget } from './features/git/target.ts';
 import { afterDialogs, dialogOrInboxOpen } from './components/Dialog.tsx';
+import type { TourPlace } from './features/tour/tour.ts';
 
 const LAST_SESSION = 'sessionhub.lastSession';
 const noSessions: Session[] = [];
@@ -100,7 +101,11 @@ function closeShell(zones: ZoneRegistry) {
   if (zone) zones.elementOf(zone)?.querySelector<HTMLButtonElement>('[data-close-shell]')?.click();
 }
 
-export function App() {
+/**
+ * The main window. While `tourPlace` is set, the app shows that place and runs no shortcut: a tour
+ * lies over it and owns the keys.
+ */
+export function App({ tourPlace }: { tourPlace?: TourPlace } = {}) {
   const connection = useConnection();
   const { data: sessions = noSessions, isFetching: loadingSessions } = useSessions();
   const projects = useProjects();
@@ -283,11 +288,26 @@ export function App() {
   // A clicked notification opens its entry once: the owner who leaves the Git tab or the
   // session and comes back sees the tab as they left it.
   if (gitTarget && (tab !== 'git' || shownId !== gitTarget.sessionId)) setGitTarget(null);
+  const touring = tourPlace !== undefined;
+  const [shownPlace, setShownPlace] = useState<TourPlace>();
+  // Until the sessions load, no session shows, and that drops a target in the Git tab.
+  if (tourPlace && tourPlace !== shownPlace && sessions !== noSessions) {
+    setShownPlace(tourPlace);
+    setLauncher(tourPlace.kind === 'launcher' ? 'session' : null);
+    if (tourPlace.kind === 'session') {
+      const { sessionId, tab, side, git } = tourPlace;
+      setView('session');
+      setSelectedId(sessionId);
+      setTab(tab);
+      setSides((all) => ({ ...all, [sessionId]: { request: null, ...all[sessionId], side } }));
+      setGitTarget((last) => (git ? { sessionId, ...git, nonce: (last?.nonce ?? 0) + 1 } : null));
+    }
+  }
   const switchTarget = useSessionSwitcher({
     active: order,
     // The project view shows no session, so Ctrl+Tab can open the one that was open before.
     current: view === 'project' ? null : currentId,
-    enabled: () => !dialogOrInboxOpen(),
+    enabled: () => !touring && !dialogOrInboxOpen(),
     onOpen: select,
   });
 
@@ -494,6 +514,7 @@ export function App() {
   );
 
   useEffect(() => {
+    if (touring) return;
     const openReadyTerminal = (id: string) => {
       pendingZone.current = agentZone;
       setTab('terminal');
@@ -731,9 +752,11 @@ export function App() {
     tab,
     talk,
     promptsFor,
+    touring,
   ]);
 
   useEffect(() => {
+    if (touring) return;
     const onKeyUp = (event: KeyboardEvent) => {
       const binding = shortcutMap.get('switchPanel')?.key;
       if (
@@ -760,7 +783,7 @@ export function App() {
       window.removeEventListener('keyup', onKeyUp, true);
       window.removeEventListener('blur', onBlur);
     };
-  }, [shortcutMap, talk, reader.file]);
+  }, [shortcutMap, talk, reader.file, touring]);
 
   const openSettings = useCallback(() => {
     if (view !== 'settings') remember();

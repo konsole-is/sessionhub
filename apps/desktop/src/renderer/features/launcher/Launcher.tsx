@@ -121,7 +121,7 @@ export function Launcher({ initialProjectId, onClose, onStart }: LauncherProps) 
   };
 
   return (
-    <Dialog label="Open a repo" onClose={onClose} top width={620}>
+    <Dialog label="Open a repo" onClose={onClose} top width={620} data-tour="launcher">
       {showProject && (
         <label className={styles.project} data-selected={destination ? 'true' : undefined}>
           <span>New session in</span>

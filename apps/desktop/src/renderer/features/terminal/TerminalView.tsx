@@ -645,7 +645,7 @@ export function TerminalView({
 
   const mainWidth = { flexGrow: minimized ? 1 : widths[0] };
   const workspace = (
-    <div ref={layout} className={styles.layout}>
+    <div ref={layout} className={styles.layout} data-tour="session-terminal">
       <section
         hidden={!!overviewPanel}
         className={styles.column}

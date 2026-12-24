@@ -59,7 +59,7 @@ Each line has its test in the step that owns the code.
 
 | Name                                                       | Producer | Consumer      | Realization                                 |
 | ---------------------------------------------------------- | -------- | ------------- | ------------------------------------------- |
-| `Tour`, `TourStop`, `TourPlace`, `DemoWorld`               | 1        | 2, 3, 8 to 11 | built in step 1                             |
+| `Tour`, `TourStop`, `TourPlace`, `startDemo`               | 1        | 2, 3, 8 to 11 | built in step 1                             |
 | `setup.folders`, `setup.github`, `pickFolder`, `lookAgain` | 4        | 5, 6          | step 5 uses the types below with story data |
 | `PageAddress`                                              | 1        | 3, 6, 9, 11   | built in step 1                             |
 
@@ -104,35 +104,41 @@ export interface FakeBridge {
   bridge: Bridge;
   emit<N extends NotificationName>(name: N, params: Notifications[N]): void;
 }
-export function createFakeBridge(options: StoryBridgeOptions): FakeBridge;
+export function createFakeBridge(options?: FakeBridgeOptions): FakeBridge;
 
 // features/tour/tour.ts
-export interface DemoWorld {
-  handlers: StoryHandlers;
-  /** Handlers call it after a change. It emits `changed` for the topic. */
-  onChange(listener: (topic: Topic, sessionId: string | null) => void): void;
-}
 export type TourPlace =
-  | { kind: 'session'; sessionId: string; tab: Tab }
-  | { kind: 'project'; projectId: string; tab: 'Overview' | 'Design' | 'Decisions' }
   | { kind: 'launcher' }
-  | { kind: 'startReview' };
+  // `side` is the column beside the terminal. `git` names the item and the entry to open.
+  | { kind: 'session'; sessionId: string; tab: Tab; side: Side; git?: Parameters<OpenGit>[0] };
+// The reviews tour adds { kind: 'startReview' }. The projects tour adds { kind: 'project', ... }.
 export interface TourStop {
   id: string;
   place: TourPlace;
-  target: string; // a data-tour value
+  target: string; // the data-tour value of the element that stays bright
+  live?: string; // the data-tour value of the one element that takes clicks and keys
+  corner?: 'left' | 'right'; // where the card goes when the target leaves no room beside it
   title: string;
   text: string;
   tryIt?: string; // the invitation, such as "Try it: pick an answer."
-  action?: { label: string; leave: PageAddress };
+  action?: { label: string; settings: SectionId };
 }
 export interface Tour {
   id: TourId;
   label: string;
-  summary: string; // one line, for the places that offer the tour
-  world(defaultAgent: string): DemoWorld;
-  stops(defaultAgent: string): TourStop[];
+  stops: TourStop[];
+  /** Makes the demo data of one run. The handlers change it, and `emit` tells the app. */
+  world(emit: FakeBridge['emit']): FakeHandlers;
 }
+// Step 3 adds `summary`, one line for the places that offer the tour.
+// Step 9 adds the default agent as an argument, because only the reviews tour needs it.
+
+// features/tour/start-demo.ts
+export function startDemo(tour: Tour): FakeBridge;
+
+// features/tour/TourPage.tsx: the app at the place of each stop, with the card over it
+TourPage({ tour, startAt?, onLeave }: { onLeave: (action: TourAction | null) => void, ... });
+
 export const tours: Partial<Record<TourId, Tour>>; // empty until step 3
 
 // features/tour/leave-tour.ts
@@ -159,11 +165,11 @@ onLeaveTour(listener: () => void): () => void;
 - [ ] Test `TourLayer`:
   - Next, Back, Right Arrow, Left Arrow and Enter change the stop. Escape and Leave tour call `onLeave`.
   - In a text field, Enter, the arrows and Escape do not reach the tour.
-  - A click outside the card and outside the target of a `tryIt` stop reaches nothing. Tab stays in the card and that target.
+  - A click outside the card and outside the `live` element of the stop reaches nothing. Tab stays in the card and that element.
   - A target that does not show within 2,000 ms gives a card in the middle, and Leave tour still works.
   - At a `launcher` or `startReview` place, the dialog of the app also takes the focus and Escape. The tour still gets its keys, and the dialog stays open.
   - The card has the role `dialog`, a name, and the focus on each stop.
-- [ ] Implement `TourLayer({ tour, defaultAgent, onPlace, onLeave })`. Do not use `Dialog.tsx`, because its `aria-modal` turns off keys that a `tryIt` stop needs. Measure the target again on resize and scroll.
+- [ ] Implement `TourLayer({ stops, index, onIndex, onLeave })`. Do not use `Dialog.tsx`, because its `aria-modal` turns off keys that a `live` element needs. Measure the target again on resize and scroll.
 - [ ] In the main process, handle a click on a notification and on the inbox during a tour. If the page is at a tour address, send `channels.leaveTour` to it. The pending `AlertNavigation` then opens the entry on the normal page. On `onShowSession`, the tour page calls `loadPage({ page: 'main', session })`. `App` opens the session or Settings tab of its address once and then clears the address. Test the renderer part with a fake live bridge.
 - [ ] Add a story of `TourLayer` over the real `App` with a stub tour of two stops. Run the desktop tests, lint, type check and build. Open a PR.
 

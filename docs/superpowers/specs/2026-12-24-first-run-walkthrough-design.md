@@ -141,8 +141,8 @@ Storybook and the tours share one fake bridge. It must learn to send change noti
 3. The terminal: the agent asks a question with answer buttons. The user can answer.
 4. Overview: the summary and the phases of the work.
 5. Changes: the files in groups, and a comment on a line. The user can send one, and the agent answers.
-6. Git: the pull request, its CI results, and a review comment.
-7. Auto-fix: the same comment, sent to the agent and answered. "Open this setting" leaves the tour and opens Settings at Auto-fix.
+6. Git: the pull request, its CI results, and a comment that waits for the user.
+7. Auto-fix: another review comment, sent to the agent and answered. "Open this setting" leaves the tour and opens Settings at Auto-fix.
 
 ### The reviews tour
 

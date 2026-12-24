@@ -453,6 +453,7 @@ export function Sidebar({
       <div ref={zone} className={styles.zone}>
         <div
           className={styles.list}
+          data-tour="sidebar-sessions"
           onBlur={(event) => {
             if (!event.currentTarget.contains(event.relatedTarget)) setFocusedId(null);
           }}
