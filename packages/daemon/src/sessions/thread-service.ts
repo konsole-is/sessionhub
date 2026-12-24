@@ -28,7 +28,12 @@ const REVIEW_GUIDE = [
   'An answer to the review text goes on the pull request as a new comment. If a part needs my decision, call ask_owner with its id.',
 ].join('\n');
 
-type ReviewBlock = { block: string; target?: { key: string; id: string }; record?: () => void };
+type ReviewBlock = {
+  block: string;
+  target?: { key: string; id: string };
+  comment?: { text: string; at: number };
+  record?: () => void;
+};
 
 /** The blocks of auto-fix for one item. */
 function groupReviewBlocks(
@@ -514,6 +519,7 @@ export class ThreadService {
           parts.push({
             entry,
             target,
+            comment: entry.kind === 'comment' ? quote : undefined,
             block: answer
               ? formatComment(
                   thread,
@@ -569,6 +575,18 @@ export class ThreadService {
         offset += partSummary(part).count;
         return ordered.slice(start, offset);
       });
+      const current = () => {
+        if (!parts[0]!.some(({ comment }) => comment)) return true;
+        const items = this.store.hostItems();
+        return parts[0]!.every(({ target, comment }) => {
+          if (!target || !comment) return true;
+          const latest = items.get(target.key)?.detail?.comments.find((c) => c.id === target.id);
+          if (latest?.body === comment.text && (latest.editedAt ?? latest.createdAt) === comment.at)
+            return true;
+          gitChanged(this.notifier, this.store, sessionId);
+          return false;
+        });
+      };
       let attempt: number;
       const finish = (accepted: boolean) => {
         this.store.transaction(() => {
@@ -584,6 +602,8 @@ export class ThreadService {
       };
       const delivery = this.sessions.sendBatchToAgent(sessionId, texts, {
         label: { from: 'sessionhub', purpose: AUTO_FIX_PURPOSE },
+        ready: current,
+        canSubmit: current,
         beforeSubmit: () => {
           attempt = Date.now();
           this.store.transaction(() => {

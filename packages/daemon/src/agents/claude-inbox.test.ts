@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ClaudeInbox, deliversIn } from './claude-inbox.ts';
 
 const servers: Server[] = [];
@@ -50,6 +50,19 @@ describe('ClaudeInbox', () => {
     const open = await new ClaudeInbox({ address, token: null }, dir).open();
     expect(await open!.send('hello')).toBe(true);
     expect(lines()).toEqual([{ type: 'user', message: { role: 'user', content: 'hello' } }]);
+  });
+
+  it('reports uncertain delivery if the socket times out before the write finishes', async () => {
+    const { dir, address } = await inbox();
+    const open = await new ClaudeInbox({ address, token: null }, dir).open();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const delivery = open!.send('hello');
+      vi.runOnlyPendingTimers();
+      await expect(delivery).rejects.toThrow('Claude inbox delivery is uncertain');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('does not open when no session listens on the socket', async () => {

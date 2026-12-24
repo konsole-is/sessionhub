@@ -1516,6 +1516,62 @@ describe('AutoFix', () => {
     },
   );
 
+  it.each(['inbox', 'Enter'])('rechecks edited feedback before %s submission', async (route) => {
+    const { autoFix, settings, add, sessions, terminals, reviews, store, typed } = await setup();
+    settings.reviews.autoFix = true;
+    await autoFix.run();
+    const original = comment('IC_new', 'erin', 'Old request.');
+    const other = comment('IC_other', 'erin', 'Unchanged request.');
+    await add(original, other);
+    const edited = { ...original, body: 'New request.', editedAt: original.createdAt + 5000 };
+    const pause = Promise.withResolvers<void>();
+    const waiting = Promise.withResolvers<void>();
+    const send = vi.fn(async (_text: string) => true);
+    const close = vi.fn();
+    if (route === 'inbox') {
+      sessions.setInbox('A', {
+        open: async () => {
+          waiting.resolve();
+          await pause.promise;
+          return { send, close };
+        },
+      });
+    } else {
+      vi.spyOn(terminals, 'refreshForeground').mockImplementation(async () => {
+        if (typed().includes('Old request.')) {
+          waiting.resolve();
+          await pause.promise;
+        }
+      });
+    }
+    const first = autoFix.run();
+    await waiting.promise;
+    await add(edited, other);
+    pause.resolve();
+    await first;
+    expect(send).not.toHaveBeenCalled();
+    if (route === 'inbox') expect(close).toHaveBeenCalledOnce();
+    else expect(terminals.written.at(-1)).toBe('\x15');
+    expect(terminals.written).not.toContain('\r');
+    expect(store.hostSends(true).get(KEY) ?? new Set()).not.toContain(original.id);
+    expect(reviews.autoFixDue().get('A')?.[0]?.entries).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: original.id, at: edited.editedAt }),
+        expect.objectContaining({ id: other.id }),
+      ]),
+    );
+    await autoFix.run();
+    await autoFix.run();
+    const delivered =
+      route === 'inbox'
+        ? send.mock.calls.map(([text]) => text).join('')
+        : typed().split('\x15').at(-1)!;
+    expect(delivered).not.toContain(original.body);
+    expect(delivered.match(/New request\./g)).toHaveLength(1);
+    expect(delivered.match(/Unchanged request\./g)).toHaveLength(1);
+    expect(store.hostSends().get(KEY)).toContain(original.id);
+  });
+
   it('records feedback once when an inbox accepts it after another scan', async () => {
     const { autoFix, settings, add, sessions, store, typed } = await setup();
     settings.reviews.autoFix = true;
