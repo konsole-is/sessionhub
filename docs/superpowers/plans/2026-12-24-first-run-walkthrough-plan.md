@@ -1,0 +1,268 @@
+# First-run walkthrough implementation plan
+
+> **For agentic workers:** Implement this plan with `feature-dev-workflow:developing-a-feature`. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Guide a new user through setup, and show sessions, reviews and projects in three tours with demo data.
+
+**Architecture:** A tour is a page load of the main window at `#tour=<id>`. That page runs the real `App` on a fake bridge with demo data, under a layer that draws the cards. Setup is a page of the live app and needs two new daemon requests, a folder dialog and a refresh of `PATH`.
+
+**Tech stack:** TypeScript, React, CSS modules, Electron, Vitest, Storybook, Playwright.
+
+**Spec:** [2026-12-24-first-run-walkthrough-design.md](../specs/2026-12-24-first-run-walkthrough-design.md)
+
+## Shape of the work
+
+Each row is one step of the project plan. A "ship" step is one pull request to `main`, useful on its own. An "agree" step ends with the approval of the stories by the owner. Its code merges with the "ship" step.
+
+| Step                                           | Result                                                                               | Needs    |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------ | -------- |
+| 1. Tour foundation                             | PR: the tour page, the fake bridge and the card layer, with no tour a user can reach |          |
+| 2. Agree on the sessions tour                  | Approved stories. They also settle the look of the card for all tours                | 1        |
+| 3. Ship the sessions tour                      | PR: the tour, and the Walkthrough group in Settings                                  | 2        |
+| 4. Setup requests                              | PR: `setup.folders`, `setup.github`, the folder dialog, Look again                   |          |
+| 5. Agree on setup                              | Approved stories of welcome, the three steps and the last screen                     |          |
+| 6. Ship setup                                  | PR: setup, and the welcome screen at first launch                                    | 3, 4, 5  |
+| 7. Agree on the reviews tour                   | Approved stories                                                                     | 2        |
+| 8. Ship the reviews tour                       | PR: the tour, and the line in the Reviews section                                    | 3, 7     |
+| 9. Agree on the projects tour                  | Approved stories                                                                     | 2        |
+| 10. Ship the projects tour                     | PR: the tour, and the line in the Projects section                                   | 3, 9     |
+| 11. Test the whole walkthrough and document it | PR: app test, README                                                                 | 6, 8, 10 |
+
+Steps 1, 4 and 5 can start at once. After step 2, steps 7 and 9 can run at the same time as step 3. The welcome screen waits for step 3, so that setup always ends with a tour to offer.
+
+## Global constraints
+
+- A tour never starts an agent, writes to a repository, calls GitHub or changes a setting of the user.
+- Auto-fix stays off until the user turns it on.
+- At most seven stops in a tour, and at most two short sentences in a stop.
+- The text of every screen names agents neutrally. The demo shows sessions of Claude Code and of Codex.
+- Every screen works at 960 by 600, with the keyboard alone, and with reduced motion.
+- Demo data uses `acme/storefront` and `acme/api`, and no name of a real person.
+- Setup saves settings only through `bridge().saveConfig`.
+- No real agent runs in a test.
+
+## Review focus
+
+Each line has its test in the step that owns the code.
+
+- The user leaves a tour and finds demo folds, widths or a demo session in the real app. (Step 1)
+- An existing user sees the welcome screen after an update, or after a failed read of the projects. (Step 6)
+- A notification or a session in the floating panel is clicked during a tour, and nothing opens. (Step 1)
+- The user types in a comment field during a "try it" action, and Enter or an arrow moves the tour. (Step 1)
+- A configured folder does not exist, holds thousands of folders, or appears twice through a link. (Step 4)
+
+## Contracts
+
+| Name                                                       | Producer | Consumer      | Realization                                 |
+| ---------------------------------------------------------- | -------- | ------------- | ------------------------------------------- |
+| `Tour`, `TourStop`, `TourPlace`, `DemoWorld`               | 1        | 2, 3, 7 to 10 | merged by step 1                            |
+| `setup.folders`, `setup.github`, `pickFolder`, `lookAgain` | 4        | 5, 6          | step 5 uses the types below with story data |
+| `PageAddress`                                              | 1        | 3, 6, 8, 10   | merged by step 1                            |
+
+## Conventions
+
+- Tour code lives in `apps/desktop/src/renderer/features/tour/`, setup in `features/setup/`. A tour is one file: `sessions-tour.ts`, `reviews-tour.ts`, `projects-tour.ts`.
+- An element that a stop explains carries `data-tour="<area>-<part>"`, such as `data-tour="sidebar-sessions"`. A tour never selects by class or text.
+- Stored keys start with `walkthrough.`: `walkthrough.setup`, `walkthrough.taken.<tour>`, `walkthrough.dismissed.<tour>`.
+- Demo data is built with the protocol types and no casts, so a change of a type breaks the type check.
+- In text for users: "setup", "tour", "demo data". Never "onboarding", "wizard" or "walkthrough mode". The Settings group is "Walkthrough".
+
+---
+
+## Step 1. Tour foundation
+
+**Files**
+
+- Create `apps/desktop/src/shared/page-address.ts` and its test
+- Create `apps/desktop/src/renderer/demo/fake-bridge.ts` and its test. `stories/storyBridge.ts` becomes a thin caller of it
+- Create `apps/desktop/src/renderer/start-app.tsx` (the current body of `main.tsx`)
+- Create in `features/tour/`: `tour.ts`, `TourLayer.tsx`, `TourLayer.module.css`, `start-tour.tsx`, `leave-tour.ts`, `taken.ts`, with tests, and `TourLayer.stories.tsx`
+- Modify `renderer/main.tsx`, `renderer/api/bridge.ts`, `renderer/platform.ts`, `renderer/App.tsx`, `features/projects/ProjectView.tsx`
+- Modify `shared/bridge.ts`, `preload/index.ts`, `main/index.ts`, `main/windows.ts`
+
+**Interfaces**
+
+```ts
+// shared/page-address.ts
+export type TourId = 'sessions' | 'reviews' | 'projects';
+export type PageAddress =
+  | { page: 'main'; session?: string; settings?: SectionId; setup?: true }
+  | { page: 'panel' }
+  | { page: 'tour'; tour: TourId; defaultAgent: string };
+export function readAddress(hash: string): PageAddress; // unknown text gives { page: 'main' }
+export function addressHash(address: PageAddress): string;
+
+// renderer/api/bridge.ts
+export function setBridge(bridge: Bridge): void; // bridge() returns it from then on
+
+// renderer/demo/fake-bridge.ts
+export interface FakeBridge {
+  bridge: Bridge;
+  emit<N extends NotificationName>(name: N, params: Notifications[N]): void;
+}
+export function createFakeBridge(options: StoryBridgeOptions): FakeBridge;
+
+// features/tour/tour.ts
+export interface DemoWorld {
+  handlers: StoryHandlers;
+  /** Handlers call it after a change. It emits `changed` for the topic. */
+  onChange(listener: (topic: Topic, sessionId: string | null) => void): void;
+}
+export type TourPlace =
+  | { kind: 'session'; sessionId: string; tab: Tab }
+  | { kind: 'project'; projectId: string; tab: 'Overview' | 'Design' | 'Decisions' }
+  | { kind: 'launcher' }
+  | { kind: 'startReview' };
+export interface TourStop {
+  id: string;
+  place: TourPlace;
+  target: string; // a data-tour value
+  title: string;
+  text: string;
+  tryIt?: string; // the invitation, such as "Try it: pick an answer."
+  action?: { label: string; leave: PageAddress };
+}
+export interface Tour {
+  id: TourId;
+  label: string;
+  summary: string; // one line, for the places that offer the tour
+  world(defaultAgent: string): DemoWorld;
+  stops(defaultAgent: string): TourStop[];
+}
+export const tours: Partial<Record<TourId, Tour>>; // empty until step 3
+
+// features/tour/leave-tour.ts
+export function loadPage(address: PageAddress): void; // sets location.hash, then location.reload()
+
+// features/tour/taken.ts
+export function tourState(tour: TourId): 'new' | 'taken' | 'dismissed';
+export function markTour(tour: TourId, state: 'taken' | 'dismissed'): void;
+
+// App gains one optional prop
+App({ tourPlace }: { tourPlace?: TourPlace });
+
+// Bridge gains
+onLeaveTour(listener: () => void): () => void;
+```
+
+**Tasks**
+
+- [ ] Test `readAddress` and `addressHash`: a round trip of each address, `''` and `#nonsense` give the main page, and an unknown tour gives the main page. Implement them. Use them in `main/windows.ts` in place of `'main'` and `'panel'`.
+- [ ] Test `createFakeBridge`: a listener of `on('changed')` gets what `emit` sends, and stops after it unsubscribes. A method without a handler rejects with its name. Move the code of `installStoryBridge` there. All existing stories must pass unchanged.
+- [ ] Add `setBridge`. Make `platform.ts` read through `bridge()`. Move the body of `main.tsx` to `start-app.tsx`. `main.tsx` then reads the address and loads `start-app.tsx` or `features/tour/start-tour.tsx` with a dynamic `import()`. No module of the app can run before the demo bridge is set.
+- [ ] Test `start-tour.tsx` with a stub tour. Seed the real `localStorage` with one key, run the tour, fold a project and change the sidebar width. Assert that the real storage holds only the seeded key and `walkthrough.taken.<tour>`. Assert that the live bridge got only `alerts.setShownSession(null)`, window calls and listeners. A notification sound still plays. Implement the in-memory storage with `Object.defineProperty(window, 'localStorage', …)`. Make sure in the running app that Electron accepts it. If it does not, stop and revise this step.
+- [ ] Test `App` with `tourPlace`: each kind shows its session tab, project tab or dialog, and a change of the prop moves there. While the prop is set, a shortcut such as the launcher key does nothing. Implement it with the setters that `App` has. `ProjectView` gets an optional `initialTab` that also follows changes.
+- [ ] Test `TourLayer`:
+  - Next, Back, Right Arrow, Left Arrow and Enter change the stop. Escape and Leave tour call `onLeave`.
+  - In a text field, Enter, the arrows and Escape do not reach the tour.
+  - A click outside the card and outside the target of a `tryIt` stop reaches nothing. Tab stays in the card and that target.
+  - A target that does not show within 2,000 ms gives a card in the middle, and Leave tour still works.
+  - At a `launcher` or `startReview` place, the dialog of the app also takes the focus and Escape. The tour still gets its keys, and the dialog stays open.
+  - The card has the role `dialog`, a name, and the focus on each stop.
+- [ ] Implement `TourLayer({ tour, defaultAgent, onPlace, onLeave })`. Do not use `Dialog.tsx`, because its `aria-modal` turns off keys that a `tryIt` stop needs. Measure the target again on resize and scroll.
+- [ ] In the main process, handle a click on a notification and on the inbox during a tour. If the page is at a tour address, send `channels.leaveTour` to it. The pending `AlertNavigation` then opens the entry on the normal page. On `onShowSession`, the tour page calls `loadPage({ page: 'main', session })`. `App` opens the session or Settings tab of its address once and then clears the address. Test the renderer part with a fake live bridge.
+- [ ] Add a story of `TourLayer` over the real `App` with a stub tour of two stops. Run the desktop tests, lint, type check and build. Open a PR.
+
+## Step 2. Agree on the sessions tour
+
+**Files:** `features/tour/sessions-tour.ts`, `features/tour/demo/world.ts`, `features/tour/demo/sessions.ts`, `features/tour/demo/terminal.ts`, `features/tour/SessionsTour.stories.tsx`
+
+- [ ] Build `demo/world.ts`: the shared story of `acme`, with people, sessions of both agents, one pull request with a review comment, and one project. Export `createWorld(parts)`, which merges handlers and refuses two handlers for one method.
+- [ ] Write the seven stops of the spec in `sessions-tour.ts`. The answers of the agent follow an action after 1,000 ms.
+- [ ] Add one story for each stop, one that starts at the first stop, and one of the first stop at 960 by 600.
+- [ ] Give the owner the links with `add_artifact` and `show_artifacts`. Ask about the text, the order and the card. Change the stories until the owner approves. The approved look of the card applies to all tours.
+
+## Step 3. Ship the sessions tour
+
+- [ ] Add the shared test `features/tour/tours.test.tsx`. For each tour in `tours`, it goes through every stop with Next, does every `tryIt` action, and asserts three things: the target of each stop is on the page, no request was without an answer, and no error was logged.
+- [ ] Register the sessions tour in `tours`.
+- [ ] Add the group `walkthrough` ("Walkthrough") to the General tab in `settings/tabs.ts`, and `settings/WalkthroughGroup.tsx`. It has one button for each registered tour. A click asks first: "Start the tour? Text that you did not send is lost. Your sessions keep running." Test the question, Cancel, and the address that Start loads.
+- [ ] Link the empty main area to the tour. This start does not ask.
+- [ ] Take the tour in the running app. Click a notification during it. Run all checks and open a PR.
+
+## Step 4. Setup requests
+
+**Files:** `packages/protocol/src/{methods,model,version}.ts`, `packages/daemon/src/launcher/setup-folders.ts`, `packages/daemon/src/hosts/github/github-ready.ts`, `packages/daemon/src/daemon.ts`, `apps/desktop/src/main/{index,renderer-methods}.ts`, `apps/desktop/src/main/look-again.ts`, `shared/bridge.ts`, `preload/index.ts`, each new file with a test
+
+**Interfaces**
+
+```ts
+// daemon methods, named in FEATURES as 'setup-checks'
+'setup.folders': { params: Record<string, never>; result: SetupFolder[] };
+'setup.github': { params: Record<string, never>; result: GithubReady };
+
+export interface SetupFolder {
+  path: string; // as in `roots`, or with ~ for a suggestion
+  configured: boolean;
+  exists: boolean;
+  repositories: number;
+}
+export interface GithubReady {
+  state: 'ready' | 'missing' | 'signed_out' | 'unreachable';
+  detail: string | null;
+}
+
+// Bridge gains
+pickFolder(): Promise<string | null>;
+/** Reads PATH again, and restarts the daemon when no session is live. Resolves whether it restarted. */
+lookAgain(): Promise<boolean>;
+```
+
+**Tasks**
+
+- [ ] Test `setupFolders(config, home)`: configured folders come first in their order, missing and empty ones included. A suggestion without a repository does not show. A suggestion that is the same real folder as a configured one, or lies inside one, does not show. `~/code` and `~/Code` on one real folder show once. Counts equal what `launcher.search` finds, so use `findRepositories` with `scanDepth` and one shared limiter.
+- [ ] Implement it. The suggestions are `code`, `Code`, `src`, `dev`, `Developer`, `projects`, `Projects`, `repos`, `git`, `workspace`, `work` and `source/repos`, below the home folder.
+- [ ] Test `githubReady()` with the fake `gh` of `github-host.test.ts`: exit 0 is `ready`, and no `gh` is `missing`. "gh auth login" in the error is `signed_out`. Any other failure, or a timeout of 15 seconds, is `unreachable`. Implement it with `gh api user --jq .login` and `unavailableReason`.
+- [ ] Register both methods, add them to `RENDERER_METHODS`, and add the feature name.
+- [ ] Test `lookAgain` with a fake daemon: it reads `PATH` before it restarts, and does not restart while `restart.status` lists a live session. Implement it. On Windows it reads no `PATH`.
+- [ ] Add `pickFolder` with `showOpenDialog` and `openDirectory`. Run all checks and open a PR.
+
+## Step 5. Agree on setup
+
+**Files:** in `features/setup/`: `SetupPage.tsx`, `SetupPage.module.css`, `Welcome.tsx`, `AgentsStep.tsx`, `FoldersStep.tsx`, `RecommendedStep.tsx`, `SetupDone.tsx`, `SetupPage.stories.tsx`
+
+- [ ] Build the screens on story data with the types of step 4. `SetupPage({ onClose, onOpenLauncher, onStartTour })` owns the current step. Reuse `useInstallStatus`, `useIntegrationChanges` and `useSave`. Move `useSave` out of `SettingsView.tsx` to `settings/useSave.ts`.
+- [ ] Add stories of the welcome screen, and of the last screen with one tour and with three. For agents: none found, only Codex, both, and Codex as default. For folders: repositories found, none found, and a missing folder. For the settings: GitHub ready, GitHub signed out, and auto-fix on. Each text that the spec asks for shows in one of them, such as `/hooks` for Codex and the access question of macOS.
+- [ ] Give the owner the links and change the stories until the owner approves.
+
+## Step 6. Ship setup
+
+- [ ] Test `isFirstLaunch({ sessions, projects, storage })` in `features/setup/first-launch.ts`. It is true for no sessions and for only `outside` sessions. It is false with a session of sessionhub (also an archived one), a project, `walkthrough.setup`, or `sessionhub.lastSession`.
+- [ ] Test in `App`: the decision waits for both reads, and a failed read of the projects does not show the welcome screen. A session that appears later does not close it. Opening a session, the launcher or Settings leaves it, and the empty main area then offers "Continue setup". The cards that connect an agent hide while it shows. `useProjects` hides its errors, so read the query state.
+- [ ] Add `'setup'` to the views of `App`, and open it for `{ page: 'main', setup: true }`.
+- [ ] Test the behavior of the steps: one found agent becomes `defaultAgent` with one save. Codex as default shows the note about reviews. A new folder is saved to `roots`, and its count shows. Auto-fix sends no save until the user turns it on. A daemon without `setup-checks` shows the folders without counts and hides the GitHub row.
+- [ ] Add "Run setup again" to the Walkthrough group.
+- [ ] Start the app with an empty profile and an empty configuration, and complete setup. Run all checks and open a PR.
+
+## Step 7. Agree on the reviews tour
+
+**Files:** `features/tour/reviews-tour.ts`, `features/tour/demo/reviews.ts`, `features/tour/ReviewsTour.stories.tsx`
+
+- [ ] Write the seven stops of the spec. The actions are: ask a question about a line, and accept, edit or reject a proposed comment. Submit changes only the demo.
+- [ ] If `defaultAgent` is not `claude`, the last stop adds that reviews need Claude Code as the default agent, with an action that opens Settings at Agents.
+- [ ] Add one story for each stop, and one of the last stop with `codex`. Give the owner the links and change the stories until the owner approves.
+
+## Step 8. Ship the reviews tour
+
+- [ ] Register the tour. The shared test of step 3 then covers it.
+- [ ] Add `features/tour/TourOffer.tsx`: "New to reviews? Take the tour", with a dismiss button. Show it in the empty Reviews section while `tourState('reviews')` is `new`. Test that a start asks first, that dismiss hides it for good, and that a review hides it.
+- [ ] Take the tour in the running app. Run all checks and open a PR.
+
+## Step 9. Agree on the projects tour
+
+**Files:** `features/tour/projects-tour.ts`, `features/tour/demo/projects.ts`, `features/tour/ProjectsTour.stories.tsx`
+
+- [ ] Write the six stops of the spec. The actions are: confirm the plan change that waits, and accept or reject the decision.
+- [ ] Add one story for each stop. Give the owner the links and change the stories until the owner approves.
+
+## Step 10. Ship the projects tour
+
+- [ ] Register the tour, and show `TourOffer` in the empty Projects section. If step 8 did not merge yet, create `TourOffer` here as step 8 describes it.
+- [ ] Take the tour in the running app. Run all checks and open a PR.
+
+## Step 11. Test the whole walkthrough and document it
+
+- [ ] Add `apps/desktop/e2e/walkthrough.spec.ts` on a test daemon with no session. The welcome screen shows. The test adds a folder with one repository and sees the count 1. It turns auto-fix on and reads it from the configuration. It takes the sessions tour to the end and lands on the normal page. The daemon then has no session, and a restart of the app shows no welcome screen.
+- [ ] Rewrite the start of the README section on connecting agents: open the app and follow setup. Keep the commands for people who prefer a terminal. Describe the tours in one paragraph. Add the rule for `data-tour` and demo data to `docs/development.md`.
+- [ ] Run `make check` and `make e2e-app`. Open a PR.
+- [ ] Delete this plan in the last commit, after every step is done.
