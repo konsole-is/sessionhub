@@ -1186,6 +1186,21 @@ describe('ThreadService.ask from the Git tab', () => {
       },
     );
 
+    it.runIf(mode === 'manual')(
+      'does not reopen an answered fix when the acknowledgment is lost',
+      async () => {
+        const { started, ack, send, id, threads, store, reviews } = handoff();
+        const request = send();
+        await started;
+        await threads.agentReply('A', id, 'Done.', true);
+        reviews.resolveDiscussion(KEY, 'T1');
+        ack.reject(new Error('lost acknowledgment'));
+        await expect(request).rejects.toThrow('Could not confirm delivery');
+        expect(store.hasDiscussion(KEY, 'T1')).toBe(false);
+        expect(store.getThread(id)).toMatchObject({ fix: false, resolved: true });
+      },
+    );
+
     it('ignores a private reply and a reply from another session before acknowledgment', async () => {
       const { started, ack, send, id, threads, store, operations } = handoff();
       const request = send();
@@ -1220,13 +1235,14 @@ describe('ThreadService.ask from the Git tab', () => {
     });
 
     it('drops public routing on inbox refusal when typing is blocked', async () => {
-      const { started, ack, send, id, threads, sessionService, operations } = handoff();
+      const { started, ack, send, id, threads, sessionService, operations, reviews } = handoff();
       sessionService['launches'].set('term-A', { command: 'wrapper', hasMessageRule: false });
       const request = send();
       await started;
       ack.resolve(false);
       if (mode === 'manual') await expect(request).rejects.toThrow('could not receive');
       else expect(await request).toEqual(new Map());
+      expect(reviews.canAutoFixEntry(KEY, 'T1')).toBe(true);
       await threads.agentReply('A', id, 'Local reply.', true);
       expect(operations()).toEqual([]);
     });

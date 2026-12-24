@@ -213,7 +213,7 @@ export class ThreadService {
         body,
         privateReply: !!host,
         instruction: host ? PRIVATE_DISCUSSION : undefined,
-        submitted: () => {
+        onDelivery: () => {
           if (!key || !ref) return;
           this.store.openDiscussion(key, ref, Date.now());
           this.reviews.touch(key);
@@ -404,10 +404,10 @@ export class ThreadService {
       privateReply: !params.fix,
       instruction: question ? `Your pending question: ${question}\n${instruction}` : instruction,
       ready,
-      submitted: () => {
+      onDelivery: (state: 'submitted' | 'uncertain') => {
         if (!ready()) return;
         this.store.openDiscussion(item.key, ref, Date.now());
-        if (params.fix) {
+        if (params.fix && state === 'submitted') {
           if (pending?.askedAt !== undefined)
             this.answerQuestion(item.key, ref, this.get(threadId), pending.askedAt);
           this.store.updateThread(threadId, { fix: true, resolved: false });
@@ -870,12 +870,12 @@ export class ThreadService {
       privateReply?: boolean;
       comment?: { author: string; text: string };
       ready?: () => boolean;
-      submitted?: () => void;
+      onDelivery?: (state: 'submitted' | 'uncertain') => void;
     },
   ): Promise<Thread> {
     let staged: StagedComment | undefined;
     const pending = this.store.transaction(() => {
-      const { threadId, body, instruction, privateReply, comment, ready, submitted, created } =
+      const { threadId, body, instruction, privateReply, comment, ready, onDelivery, created } =
         prepare();
       const thread = this.get(threadId);
       const edits = thread.host?.entry === 'comment' || thread.host?.entry === 'review';
@@ -923,7 +923,7 @@ export class ThreadService {
               this.changed(copy.sessionId);
             }
           }
-          submitted?.();
+          onDelivery?.('submitted');
         });
         this.changed(thread.sessionId);
       };
@@ -939,7 +939,10 @@ export class ThreadService {
         },
         onSubmitted: () => staged?.commit(),
       });
-      return { delivery, threadId, privateId, created, sessionId: thread.sessionId };
+      const unconfirmed = () => {
+        if (this.stagedComments.get(threadId) === record) onDelivery?.('uncertain');
+      };
+      return { delivery, threadId, privateId, created, sessionId: thread.sessionId, unconfirmed };
     });
     const { threadId } = pending;
     const requests = this.pendingComments.get(threadId) ?? {
@@ -952,6 +955,7 @@ export class ThreadService {
       if (await pending.delivery) return this.get(threadId);
       if (staged) {
         if (pending.privateId !== null) staged.commit();
+        else pending.unconfirmed();
         throw new RpcError(
           'Could not confirm delivery. Check the agent before resending.',
           'invalid',

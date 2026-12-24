@@ -1888,34 +1888,43 @@ describe('AutoFix', () => {
     await vi.waitFor(() => expect(typed()).toContain('Rename it.'));
   });
 
-  it('keeps an uncertain private delivery out of auto-fix until the owner closes the discussion', async () => {
-    const { autoFix, settings, add, sessions, reviews, threads, store, typed } = await setup();
-    settings.reviews.autoFix = true;
-    await autoFix.run();
-    await add(comment('IC_manual', 'erin', 'Rename it.'), comment('IC_other', 'erin', 'Keep it.'));
-    const send = vi.fn(async () => {
-      throw new Error('lost acknowledgment');
-    });
-    sessions.setInbox('A', { open: async () => ({ send, close: vi.fn() }) });
-    await expect(
-      threads.ask({
-        key: KEY,
-        sessionId: 'A',
-        entry: { kind: 'comment', id: 'IC_manual' },
-        body: 'Why?',
-        fix: false,
-      }),
-    ).rejects.toThrow('Could not confirm delivery');
-    sessions.setInbox('A', null);
-    await autoFix.run();
-    expect(typed()).toContain('Keep it.');
-    expect(typed()).not.toContain('Rename it.');
-    expect(store.hostSends(true).get(KEY)).not.toContain('IC_manual');
-    expect(store.hasDiscussion(KEY, 'IC_manual')).toBe(true);
-    expect(reviews.canAutoFixEntry(KEY, 'IC_manual')).toBe(false);
-    reviews.resolveDiscussion(KEY, 'IC_manual');
-    expect(reviews.canAutoFixEntry(KEY, 'IC_manual')).toBe(true);
-  });
+  it.each([false, true])(
+    'keeps an uncertain manual delivery out of auto-fix until the owner closes the discussion (fix=%s)',
+    async (fix) => {
+      const { autoFix, settings, add, sessions, reviews, threads, store, typed } = await setup();
+      settings.reviews.autoFix = true;
+      await autoFix.run();
+      await add(
+        comment('IC_manual', 'erin', 'Rename it.'),
+        comment('IC_other', 'erin', 'Keep it.'),
+      );
+      const send = vi.fn(async () => {
+        throw new Error('lost acknowledgment');
+      });
+      sessions.setInbox('A', { open: async () => ({ send, close: vi.fn() }) });
+      await expect(
+        threads.ask({
+          key: KEY,
+          sessionId: 'A',
+          entry: { kind: 'comment', id: 'IC_manual' },
+          body: fix ? 'Fix it.' : 'Why?',
+          fix,
+        }),
+      ).rejects.toThrow('Could not confirm delivery');
+      const thread = store.getThread(store.findHostThread('A', 'IC_manual')!)!;
+      expect(thread.fix).toBe(false);
+      expect(thread.messages.some((m) => m.author === 'you')).toBe(!fix);
+      sessions.setInbox('A', null);
+      await autoFix.run();
+      expect(typed()).toContain('Keep it.');
+      expect(typed()).not.toContain('Rename it.');
+      expect(store.hostSends(true).get(KEY)).not.toContain('IC_manual');
+      expect(store.hasDiscussion(KEY, 'IC_manual')).toBe(true);
+      expect(reviews.canAutoFixEntry(KEY, 'IC_manual')).toBe(false);
+      reviews.resolveDiscussion(KEY, 'IC_manual');
+      expect(reviews.canAutoFixEntry(KEY, 'IC_manual')).toBe(true);
+    },
+  );
 
   it('keeps a private delivery closed when the owner resolves it before acknowledgment', async () => {
     const { add, sessions, reviews, threads, store } = await setup();
