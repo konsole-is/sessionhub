@@ -945,6 +945,29 @@ it('skips unreachable commands after unconditional loop control', () => {
   ).toBe('/outer');
 });
 
+it('counts the nested loops left by break and continue', () => {
+  for (const step of ['break 2', 'continue 2', 'builtin break 2', '{ command continue 2; }']) {
+    const loop = `for x in a; do for y in b; do ${step}; done; HOME=/wrong agy; done; `;
+    expect(agyCommand(loop + 'codex')).toBeUndefined();
+    expect(isAgyCommand(loop + 'codex')).toBe(false);
+    expect(agyCommand(loop + 'HOME=/right agy')?.home).toBe('/right');
+  }
+  const inner = 'for y in b; do for z in c; do break 2; done; HOME=/wrong agy; done';
+  expect(agyCommand(`for x in a; do ${inner}; HOME=/outer agy; done`)?.home).toBe('/outer');
+  expect(agyCommand('for x in a; do while true; do break 2; done; agy; done')).toBeUndefined();
+});
+
+it('keeps outer launches when nested loops or their exits may be skipped', () => {
+  for (const inner of [
+    'for y in "$@"; do break 2; done',
+    'for y in b; do false && break 2; done',
+    'false && for y in b; do continue 2; done',
+    'while false; do break 2; done',
+    'for y in b; do break 2; done | cat',
+  ])
+    expect(isAgyCommand(`for x in a; do ${inner}; agy; done`)).toBe(true);
+});
+
 it('keeps launches after a conditional or isolated loop exit', () => {
   for (const step of [
     'false && break',

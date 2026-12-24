@@ -1741,6 +1741,15 @@ describe('daemon over its socket', () => {
     await setConfig({
       agents: {
         skipped: { command: 'for x in a; do break; agy; done; codex', resume: null },
+        absolute: { command: `exec "${join(bin, 'other')}"; agy`, resume: null },
+        explicit: {
+          command: `exec "${join(home, 'agy')}"; ${variable}="${work}" agy`,
+          resume: null,
+        },
+        nested: {
+          command: `for x in a; do for y in b; do break 2; done; agy; done; ${variable}="${work}" agy`,
+          resume: null,
+        },
         success: { command: `PATH="${bin}" exec other; agy`, resume: null },
         inherited: { command: `exec agy; ${variable}="${work}" agy`, resume: null },
         fallback: { command: `PATH="${bin}" exec agy; ${variable}="${work}" agy`, resume: null },
@@ -1748,6 +1757,13 @@ describe('daemon over its socket', () => {
     });
     const check = (profile: string) => client.request('install.status', { profile });
     expect(await check('skipped')).toEqual([]);
+    expect(await check('absolute')).toEqual([]);
+    expect(await check('explicit')).toMatchObject([
+      { agent: 'gemini', configDir: join(home, '.gemini', 'config') },
+    ]);
+    expect(await check('nested')).toMatchObject([
+      { agent: 'gemini', configDir: join(work, '.gemini', 'config') },
+    ]);
     expect(await check('success')).toEqual([]);
     expect(await check('inherited')).toMatchObject([
       { agent: 'gemini', configDir: join(home, '.gemini', 'config') },

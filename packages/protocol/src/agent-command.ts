@@ -367,13 +367,25 @@ function scanAgy(
       for (const [name, alias] of aliases) aliases.set(name, { ...alias, conditional: true });
     return aliases;
   };
+  const entersLoop = (group: ShellGroup, scope: Scope, aliases: Aliases) => {
+    const header = group.calls[0];
+    if (!header || header.redirects.length) return false;
+    const [name, , keyword, ...values] = header.words;
+    if (name === 'for' && keyword === 'in') return values.some((word) => /^[\w./-]+$/.test(word));
+    if (!name || scope.functions.has(name) || aliases.has(name) || !group.calls[1]?.loopBodies)
+      return false;
+    return (
+      (header.loopTest === 'while' && (name === 'true' || name === ':')) ||
+      (header.loopTest === 'until' && name === 'false')
+    );
+  };
   const visitList = (
     calls: ShellCall[],
     scope: Scope,
     conditionalCall = false,
     initial?: Aliases,
     loop = false,
-  ): 'loop-exit' | undefined => {
+  ): number | undefined => {
     let aliases = initial ?? visibleAliases(scope);
     for (let i = 0; i < calls.length;) {
       if (!initial && i && calls[i - 1]!.separator === '\n') aliases = visibleAliases(scope);
@@ -394,7 +406,7 @@ function scanAgy(
         const guarded = conditionalCall || conditionalPipeline || job.returned === 'possibly';
         const direct = loop && i === first && !background;
         const control = visit(call, job, guarded, aliases, direct);
-        if (control === 'loop-exit') return control;
+        if (typeof control === 'number') return control;
         if (job.returned === 'always') {
           if (!background) return;
           i = end + 1;
@@ -418,7 +430,7 @@ function scanAgy(
     conditionalCall: boolean,
     aliases: Aliases,
     directLoopStep = false,
-  ): 'loop-exit' | 'failed-exec' | undefined => {
+  ): number | 'failed-exec' | undefined => {
     const { words, group, command } = parsed;
     if (parsed.pipeline) {
       visited.clear();
@@ -438,7 +450,10 @@ function scanAgy(
     if (group && !group.name && !group.subshell) {
       if (directLoopStep && group.end === '}')
         return visitList(group.calls, scope, conditionalCall, aliases, true);
-      visitList(group.calls, scope, conditionalCall, aliases, group.end === 'done');
+      const loop = group.end === 'done';
+      const levels = visitList(group.calls, scope, conditionalCall, aliases, loop);
+      if (directLoopStep && loop && levels && levels > 1 && entersLoop(group, scope, aliases))
+        return levels - 1;
       return;
     }
     const define = (name: string, body: Binding, uncertain = false) => {
@@ -678,7 +693,7 @@ function scanAgy(
       (words.length === index + 1 ||
         (words.length === index + 2 && /^[1-9]\d*$/.test(words[index + 1]!)))
     )
-      return 'loop-exit';
+      return Number(words[index + 1] ?? 1);
     const target = shell === 'bash' && program === 'exec' && execTarget(words, index + 1);
     const canContinue = !scope.subshell && (scope.interactive || scope.execfail);
     const inheritedPath = scope.home === unsetPath ? '' : scope.home;
@@ -1678,6 +1693,7 @@ function shellWords(
     depth,
     branchStarts,
     loopBodies,
+    loopTest: previousPrefix === 'while' || previousPrefix === 'until' ? previousPrefix : undefined,
     negated,
     groupEnds,
   };

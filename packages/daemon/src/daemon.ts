@@ -1285,10 +1285,15 @@ export class Daemon {
   private geminiProfile(command: string) {
     const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
     const agy = agyCommand(command, this.sessions.shellName(), variable, (target, path) => {
-      const file = nativeShellPath(target);
-      if (isAbsolute(file)) return isExecutable(file);
-      if (path === null || /[\\/]/.test(target)) return undefined;
       const windows = process.platform === 'win32';
+      const extensions =
+        windows && !/\.(exe|cmd|bat|com)$/i.test(target)
+          ? ['', '.exe', '.cmd', '.bat', '.com']
+          : [''];
+      const runnable = (file: string) => extensions.some((ext) => isExecutable(file + ext));
+      const file = nativeShellPath(target);
+      if (isAbsolute(file)) return runnable(file);
+      if (path === null || /[\\/]/.test(target)) return undefined;
       const search =
         path === undefined
           ? windows
@@ -1297,10 +1302,9 @@ export class Daemon {
           : geminiSearchPath(path);
       if (!search) return undefined;
       const dirs = windows ? windowsPathEntries(search) : search.split(delimiter);
-      const extensions = windows ? ['', '.exe', '.cmd', '.bat', '.com'] : [''];
       for (const dir of dirs) {
         if (!isAbsolute(dir)) return undefined;
-        if (extensions.some((ext) => isExecutable(join(dir, target + ext)))) return true;
+        if (runnable(join(dir, target))) return true;
       }
       return false;
     });
