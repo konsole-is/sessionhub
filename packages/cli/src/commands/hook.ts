@@ -45,8 +45,8 @@ async function readPayload(): Promise<Record<string, unknown> | null> {
 /** Errors of an event that the daemon refused. It would refuse a spooled copy again. */
 const NOT_SPOOLED = new Set(['invalid', 'unknown_method']);
 
-/** How long a Stop hook waits for the daemon's answer, which can hold a reminder for the agent. */
-const STOP_ANSWER_MS = 2500;
+/** Stop can wait for a reminder. Gemini can wait for both a conversation and a checkout snapshot. */
+const LONG_ANSWER_MS = 2500;
 
 /** How long a hook of any other event waits for the daemon's answer. */
 export const HOOK_ANSWER_MS = 1500;
@@ -84,10 +84,10 @@ export async function hookCommand(agent: string, event: string): Promise<number>
     at: Date.now(),
   };
   try {
-    // With `ps` (1 s, off Linux), these limits take up to 3.3 s, 4.3 s for a Stop. The runtime start and
+    // With `ps` (1 s, off Linux), these limits take up to 4.3 s. The runtime start and
     // the stdin read come on top, and all of it must stay under the 5 s `timeout` that
     // withHooks writes into settings.json.
-    const timeoutMs = event === 'Stop' ? STOP_ANSWER_MS : HOOK_ANSWER_MS;
+    const timeoutMs = shared || event === 'Stop' ? LONG_ANSWER_MS : HOOK_ANSWER_MS;
     const client = await connectToDaemon(paths, 800, { timeoutMs });
     try {
       const answer = await client.request('hooks.event', {

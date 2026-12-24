@@ -266,8 +266,12 @@ export class GeminiAdapter {
     const id = launch.sessionId;
     const patch: Partial<SessionRecord> = { hooksSeen: true };
     const invocation = event.event === 'PreInvocation';
-    const instructions = !launch.instructed && (invocation || event.event === 'SessionStart');
-    if (instructions) launch.instructed = true;
+    const takeInstructions = () => {
+      if (!invocation && event.event !== 'SessionStart') return false;
+      if (launch.instructed || this.current(id) !== launch) return false;
+      launch.instructed = true;
+      return true;
+    };
     switch (event.event) {
       case 'SessionStart':
         break;
@@ -281,7 +285,7 @@ export class GeminiAdapter {
         const newPrompt =
           invocation &&
           launch.turn?.sawIdle &&
-          !launch.turn.reminded &&
+          Number(payload.invocationNum ?? 0) === 0 &&
           payload.continuationActive !== true &&
           Number(payload.executionNum ?? 0) === 0;
         if (!launch.turn || newPrompt) {
@@ -329,7 +333,7 @@ export class GeminiAdapter {
         return;
     }
     this.update(id, patch);
-    return { session: this.store.getSession(id)!, instructions, turn: launch.turn };
+    return { session: this.store.getSession(id)!, takeInstructions, turn: launch.turn };
   }
 
   finish(id: string, turns: TurnReports, at: number) {

@@ -803,3 +803,59 @@ it('never reminds twice if the reminder follows an idle sample', async () => {
   expect(await stop('a')).toBeNull();
   expect(a.session().state).toBe('idle');
 });
+
+it('waits for the same visible launch before using its instructions', async () => {
+  const a = await start();
+  await a.status('a');
+  const snapshot = Promise.withResolvers<void>();
+  const see = vi.spyOn(daemon['checkoutWatch'], 'see').mockReturnValueOnce(snapshot.promise);
+  const early = hook('a', 'SessionStart');
+  try {
+    await waitFor(() => see.mock.calls.length > 0);
+    await a.status('fork');
+  } finally {
+    see.mockRestore();
+    snapshot.resolve();
+  }
+  expect(await early).toBeNull();
+  await a.status('a');
+  expect((await invoke('a'))?.stdout).toContain('Act in this session.');
+  expect(await invoke('a')).toBeNull();
+});
+
+it('keeps a completed report when another end_turn arrives after Stop', async () => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  const report = {
+    waiting_for: 'done',
+    summary: 'Finished',
+    delivered: [{ item: 'A', delivered: 'B' }],
+  };
+  await call('a', 'end_turn', report);
+  await stop('a');
+  expect(a.session().done?.summary).toBe('Finished');
+  for (const late of [{ waiting_for: 'nothing' }, report]) {
+    await expect(call('a', 'end_turn', late)).rejects.toMatchObject({ code: 'invalid' });
+    expect(a.session().done?.summary).toBe('Finished');
+  }
+});
+
+it('starts a new owner turn after a reminder and a missed final Stop', async () => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  const reminder = await stop('a');
+  await a.status('a');
+  await hook('a', 'PreInvocation', {
+    lastUserInput: JSON.parse(reminder!.stdout).reason,
+    invocationNum: 1,
+  });
+  await call('a', 'end_turn', { waiting_for: 'answer', question: 'Old question?' });
+  await a.status('a');
+  await hook('a', 'PreInvocation', { lastUserInput: 'New prompt', invocationNum: 0 });
+  expect((await stop('a'))?.stdout).toContain('end_turn');
+  await stop('a', { continuationActive: true });
+  expect(a.session()).toMatchObject({ state: 'idle', attention: null });
+  expect(daemon.store.activityOf([a.id]).some((row) => row.text === 'New prompt')).toBe(true);
+});

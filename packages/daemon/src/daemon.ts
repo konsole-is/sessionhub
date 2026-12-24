@@ -640,10 +640,10 @@ export class Daemon {
         : undefined;
     if (event.agent === 'gemini') {
       if (!gemini) return null;
-      const { session, instructions } = gemini;
+      const { session } = gemini;
       if (event.event !== 'Stop') {
         await this.seeMainCheckout(session);
-        if (!instructions || !this.sessions.gemini.current(session.id)) return null;
+        if (!gemini.takeInstructions()) return null;
         return injectGeminiInstructions(
           this.sessions.launchInstructions(!!this.projects.projectOf(session.id), true),
         );

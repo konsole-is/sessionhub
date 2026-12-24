@@ -3459,6 +3459,7 @@ export class SessionService {
       let input = launch?.command ?? command;
       const name = this.shellName();
       const csh = ['csh', 'tcsh', 'bsd-csh'].includes(name);
+      if (gemini && csh) input = input.replaceAll('!', '\\!');
       if (sibling) {
         if (csh) {
           const folder = shellQuote(cwd).replaceAll('!', '\\!');

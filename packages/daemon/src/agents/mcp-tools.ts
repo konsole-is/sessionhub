@@ -212,6 +212,12 @@ export class McpTools {
   ): Promise<string> {
     // A late call of an agent that stopped must not change the report of the session.
     if (!this.canReport(session)) throw new RpcError('the session has stopped', 'invalid');
+    if (
+      session.agent === 'gemini' &&
+      this.sessions.gemini.ownsSession(session.id) &&
+      !this.sessions.gemini.current(session.id)?.turn
+    )
+      throw new RpcError('Gemini has no active turn for this report.', 'invalid');
     const question = args.question ?? '';
     const waitingOn = args.waiting_on ?? '';
     if ((args.waiting_for === 'answer') !== Boolean(question))
