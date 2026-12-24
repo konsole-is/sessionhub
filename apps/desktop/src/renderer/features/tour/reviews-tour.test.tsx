@@ -120,6 +120,25 @@ describe('the reviews tour', () => {
     expect(refused).toEqual([]);
   });
 
+  it('submits a suggestion with the text that the user gave it', async () => {
+    const user = userEvent.setup();
+    const { refused } = show('suggestions');
+    await found();
+    const suggestion = within((await entry().findAllByRole('article'))[0]!);
+    await user.click(suggestion.getByRole('button', { name: 'Edit' }));
+    const field = suggestion.getByRole('textbox');
+    await user.clear(field);
+    await user.type(field, 'Round this down.');
+    await user.click(suggestion.getByRole('button', { name: 'Save and accept' }));
+    expect(await entry().findByText('Round this down.')).toBeInTheDocument();
+    await user.click(within(layer()).getByRole('button', { name: 'Next' }));
+    await user.click(await screen.findByRole('button', { name: 'Submit review…' }));
+    await user.click(await screen.findByRole('menuitem', { name: /Request changes/ }));
+    expect(await entry().findByText('Changes requested')).toBeInTheDocument();
+    expect(entry().getByText('Round this down.')).toBeInTheDocument();
+    expect(refused).toEqual([]);
+  });
+
   it('shows the new answer of the author', async () => {
     show('answers');
     expect(
