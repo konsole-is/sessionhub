@@ -39,12 +39,12 @@ interface Launch {
   marker?: string;
   generation: number;
   status?: GeminiStatus;
-  lastAgentState?: string;
+  wasWorking?: boolean;
   instructed?: boolean;
   turn?: {
     reminded: boolean;
     hooksSeen: boolean;
-    recordedInput?: string;
+    recordedInput?: boolean;
     sawIdle?: boolean;
     done?: DoneReport;
   };
@@ -169,9 +169,12 @@ export class GeminiAdapter {
       patch.transcriptPath = transcriptPath;
     }
     const working = agentState === 'working' || agentState === 'tool_use';
-    const newWork = working && !launch.turn && launch.lastAgentState !== agentState;
-    launch.lastAgentState = agentState;
-    if (launch.turn && agentState === 'idle') launch.turn.sawIdle = true;
+    const newWork = working && !launch.turn && !launch.wasWorking;
+    if (working) launch.wasWorking = true;
+    if (agentState === 'idle') {
+      launch.wasWorking = false;
+      if (launch.turn) launch.turn.sawIdle = true;
+    }
     if (toolConfirmationPending) {
       if (session.attentionKind !== 'permission') {
         patch.state = 'needs_you';
@@ -279,8 +282,6 @@ export class GeminiAdapter {
           invocation &&
           launch.turn?.sawIdle &&
           !launch.turn.reminded &&
-          input &&
-          launch.turn.recordedInput !== input &&
           payload.continuationActive !== true &&
           Number(payload.executionNum ?? 0) === 0;
         if (!launch.turn || newPrompt) {
@@ -289,8 +290,9 @@ export class GeminiAdapter {
           resetTurn(id, at);
           patch.done = null;
         } else launch.turn.hooksSeen = true;
+        if (invocation) launch.turn.sawIdle = false;
         if (!launch.turn.recordedInput && input) {
-          launch.turn.recordedInput = input;
+          launch.turn.recordedInput = true;
           this.store.addOwnerMessage(id, input.replace(/\s+/g, ' ').slice(0, 160), at);
         }
         if (!launch.status?.toolConfirmationPending) {

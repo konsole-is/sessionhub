@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join, relative, resolve } from 'node:path';
@@ -666,24 +666,59 @@ it.each(['working', 'tool_use'])(
     await stop('a');
     await a.status('a', { agent_state });
     expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Where next?' });
+    await a.status('a', { agent_state: agent_state === 'working' ? 'tool_use' : 'working' });
+    expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Where next?' });
     await a.status('a');
     await a.status('a', { agent_state });
     expect(a.session()).toMatchObject({ state: 'working', attention: null });
   },
 );
 
-it('drops an old question after a missed Stop and a new prompt', async () => {
-  const a = await start();
-  await a.status('a');
-  await invoke('a');
-  await call('a', 'end_turn', { waiting_for: 'answer', question: 'Old question?' });
-  await a.status('a');
-  await hook('a', 'PreInvocation', { lastUserInput: 'New prompt', invocationNum: 0 });
-  expect((await stop('a'))?.stdout).toContain('end_turn');
-  await stop('a', { continuationActive: true });
-  expect(a.session()).toMatchObject({ state: 'idle', attention: null });
-  expect(daemon.store.activityOf([a.id]).some((row) => row.text === 'New prompt')).toBe(true);
-});
+it.each(['New prompt', 'Inspect this folder'])(
+  'drops an old question after a missed Stop and prompt "%s"',
+  async (prompt) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await call('a', 'end_turn', { waiting_for: 'answer', question: 'Old question?' });
+    await a.status('a');
+    await hook('a', 'PreInvocation', { lastUserInput: prompt, invocationNum: 0 });
+    expect((await stop('a'))?.stdout).toContain('end_turn');
+    await stop('a', { continuationActive: true });
+    expect(a.session()).toMatchObject({ state: 'idle', attention: null });
+    const prompts = daemon.store.activityOf([a.id]).filter((row) => row.kind === 'message');
+    expect(prompts).toHaveLength(2);
+    expect(prompts.some((row) => row.text === prompt)).toBe(true);
+  },
+);
+
+it.each(['SessionStart', 'PreInvocation', 'PreToolUse'])(
+  'warns about a main checkout edit immediately after the first %s in an existing worktree',
+  async (event) => {
+    const repo = join(home, 'repo');
+    mkdirSync(repo);
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: repo });
+    git('init', '-q', '-b', 'main');
+    git(
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@example.com',
+      'commit',
+      '-q',
+      '--allow-empty',
+      '-m',
+      'Initial',
+    );
+    git('worktree', 'add', '-q', '-b', 'session/wt', cwd());
+    const a = await start();
+    await a.status('a');
+    await hook('a', event);
+    writeFileSync(join(repo, 'backup.sh'), 'echo backup\n');
+    const { text } = await call('a', 'read_status', {});
+    expect(text).toContain('backup.sh');
+  },
+);
 
 it('keeps the active report during a continuation after an idle sample', async () => {
   const a = await start();

@@ -187,11 +187,7 @@ export class Daemon {
       config,
       env: this.env,
       gitHooksDir,
-      seeMainCheckout: (session) =>
-        Promise.race([
-          this.checkoutWatch.see(session),
-          new Promise<void>((done) => setTimeout(done, FIRST_SNAPSHOT_WAIT_MS).unref()),
-        ]),
+      seeMainCheckout: this.seeMainCheckout,
       ...(options.processFolders ? { processFolders: options.processFolders } : {}),
       forgetMainCheckout: (sessionId) => this.checkoutWatch.forget(sessionId),
       claimWorktrees: (session) => this.worktrees.claim(session),
@@ -573,6 +569,14 @@ export class Daemon {
     }
   }
 
+  private readonly seeMainCheckout = (session: SessionRecord) => {
+    // An edit that the agent makes before the first snapshot would not warn.
+    return Promise.race([
+      this.checkoutWatch.see(session),
+      new Promise<void>((done) => setTimeout(done, FIRST_SNAPSHOT_WAIT_MS).unref()),
+    ]);
+  };
+
   private readonly resetGeminiTurn = (id: string, startedAt: number | 'canceled') => {
     this.pendingStops.delete(id);
     this.mcp.newTurn(id);
@@ -598,11 +602,13 @@ export class Daemon {
     if (event.agent === 'gemini') {
       if (!gemini) return null;
       const { session, instructions } = gemini;
-      if (instructions)
+      if (event.event !== 'Stop') {
+        await this.seeMainCheckout(session);
+        if (!instructions || !this.sessions.gemini.current(session.id)) return null;
         return injectGeminiInstructions(
           this.sessions.launchInstructions(!!this.projects.projectOf(session.id), true),
         );
-      if (event.event !== 'Stop') return null;
+      }
       if (!gemini.turn) {
         this.projects.discussionEnded(session.id);
         this.reviewSessions.turnEnded(session.id, true);
@@ -639,11 +645,7 @@ export class Daemon {
         if (!current) return null;
       }
       const run = event.event === 'PostToolUse' ? agentRun() : undefined;
-      // An edit that the agent makes before the first snapshot would not warn.
-      await Promise.race([
-        this.checkoutWatch.see(session),
-        new Promise<null>((done) => setTimeout(done, FIRST_SNAPSHOT_WAIT_MS, null).unref()),
-      ]);
+      await this.seeMainCheckout(session);
       if (event.agent === 'codex' && event.event === 'SessionStart') {
         const additionalContext = this.sessions.launchInstructions(
           !!this.projects.projectOf(session.id),
