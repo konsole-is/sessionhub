@@ -68,6 +68,14 @@ describe('the Themes page', () => {
     });
   });
 
+  it('shows the saved themes for a search of one of their names', async () => {
+    const { user } = setup(withTheme({ saved: [own('ocean')] }));
+    await screen.findByRole('button', { name: 'Apply ocean' });
+    await user.type(screen.getByRole('searchbox', { name: 'Search settings' }), 'ocean');
+    expect(screen.getByRole('button', { name: 'Apply ocean' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Apply Neon' })).not.toBeInTheDocument();
+  });
+
   it('says what to do when the daemon is older than the app', async () => {
     const older = withTheme({});
     Reflect.deleteProperty(older, 'theme');

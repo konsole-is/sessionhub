@@ -220,7 +220,7 @@ export function ThemesSection({ config, save, errors }: SectionProps) {
   if (draft && searching)
     return (
       <>
-        <SettingsGroup id="your-themes" card={false}>
+        <SettingsGroup id="your-themes" card={false} names={[draft.theme.name]}>
           <p className={styles.description}>
             The editor holds “{draft.theme.name}”. Clear the search to go on with it.
           </p>
@@ -340,6 +340,7 @@ export function ThemesSection({ config, save, errors }: SectionProps) {
       <SettingsGroup
         id="your-themes"
         card={false}
+        names={saved.map(({ theme }) => theme.name)}
         description={`Make up to ${MAX_SAVED_THEMES} themes of your own. You have ${saved.length} of ${MAX_SAVED_THEMES}.`}
       >
         <div className={styles.ways}>
