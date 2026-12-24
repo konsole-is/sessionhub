@@ -26,8 +26,6 @@ Read the design and plan, inspect the worktree and compare the latest commit wit
 
 The branch includes the terminal query changes in #424. Twelve rounds found issues with resizing, terminal state, history expiry, page boundaries and keyboard focus. Each fix has a regression test. The thirteenth review covered 9fed5fac668817d7d6db21da4b00fc09364a9ccd through 4cb7d6f14837c352d9db73209b0ad3149c8ee9db and found no high or medium issues.
 
-One low priority limitation remains. If the owner opens a session during a split single-character CSI sequence (U+009B), the rest of that sequence may appear as text. The common ESC-prefixed form survives a split.
-
 ## Copilot review
 
 Review base a2f8e548665daa6e74c2674d4ab4b3f70099ec82. The first review found that a quoted launch task could count as the original and that reopening a link cleared the underline of later output. Regression tests cover both.
@@ -39,3 +37,5 @@ The third review confirmed the terminal fixes. A delayed owner message could cha
 The fourth review confirmed the delayed-message fix and asked for a closer look at character sets and resizing. Reopening a session now preserves national character sets and later shifts. When a snapshot exceeds the pane's scrollback limit, widening the pane no longer joins older pages across the discarded rows.
 
 The fifth review asked for validation with xterm 6 in Electron. A Playwright test now compares every visible row before and after reopening a live PTY on the normal and alternate screens. It checks typing and the top row after narrowing the pane, then checks the reading position again after a terminal reset. The test uses a Unix PTY because Windows ConPTY translates the control sequences.
+
+Further review found two differences from a live terminal. Repeating the current size could reset the scroll region and lose a pending line wrap in a long session. A long unfinished cursor command could print its remaining characters after the user reopened the session. The daemon now skips redundant resizes and keeps the parameters xterm can use for both forms of CSI, including U+009B.

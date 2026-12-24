@@ -194,10 +194,10 @@ export class Scrollback {
   }
 
   resize(cols: number, rows: number): void {
-    this.current.resize(cols, rows);
-    if (!this.size) return this.resizeScreen(cols, rows);
     const previous = this.currentSize;
     if (previous.cols === cols && previous.rows === rows) return;
+    this.current.resize(cols, rows);
+    if (!this.size) return this.resizeScreen(cols, rows);
     this.resizes.push({ offset: this.end, cols, rows });
     // The first resize resets margins, and the smallest dimensions clip
     // the cursor. xterm trims hidden columns when the width grows again.
@@ -368,11 +368,38 @@ const modeGroup = new Map([
   [1004, 'focus'],
   [2004, 'paste'],
 ]);
+const XTERM_PARAM_LIMIT = 32;
 // eslint-disable-next-line no-control-regex
-const modeSequence = /\x1bc|\x1b\[!p|\x1b\[\?([0-9;]+)([hl])/g;
+const modeSequence = /\x1bc|(?:\x1b\[|\x9b)(?:!p|\?([0-9;]+)([hl]))/g;
 const partialSequence =
   // eslint-disable-next-line no-control-regex
-  /\x1b(?:\[[0-?]*[ -/]*|[ -/]+|\][^\x07\x18\x1a\x1b\x9c]*\x1b?|[P^_X][^\x18\x1a\x1b\x9c]*\x1b?)?$/;
+  /(?:\x9b[ -?]*|\x1b(?:\[[ -?]*|[ -/]+|\][^\x07\x18\x1a\x1b\x9c]*\x1b?|[P^_X][^\x18\x1a\x1b\x9c]*\x1b?)?)$/;
+
+function compactCsi(sequence: string): string {
+  const prefix = sequence[2]! >= '<' ? 3 : 2;
+  const body = sequence.slice(prefix);
+  // An invalid parameter leaves xterm ignoring input up to the final byte.
+  if (/[<=>?]|[ -/][0-;]/.test(body)) return '\x1b[0?';
+  const start = body.search(/[ -/]/);
+  const params = start === -1 ? body : body.slice(0, start);
+  // xterm packs the last three intermediate bytes and the final byte into a 32-bit ID.
+  const intermediates = start === -1 ? '' : body.slice(start).slice(-3);
+  // Keep the first excess separator so later digits cannot extend the last stored value.
+  let result = sequence.slice(0, prefix);
+  let subparams = 0;
+  for (const [i, field] of params.split(';', XTERM_PARAM_LIMIT + 1).entries()) {
+    if (i) result += ';';
+    if (i === XTERM_PARAM_LIMIT) break;
+    for (const [j, value] of field.split(':', XTERM_PARAM_LIMIT + 2).entries()) {
+      if (j) {
+        result += ':';
+        if (++subparams > XTERM_PARAM_LIMIT) break;
+      }
+      if (value) result += Math.min(Number(value), 0x7fffffff);
+    }
+  }
+  return result + intermediates;
+}
 
 class TerminalModes {
   private readonly modes = new Map<string, number>();
@@ -381,7 +408,7 @@ class TerminalModes {
   update(chunk: string): string {
     const data = this.partial + chunk;
     for (const match of data.matchAll(modeSequence)) {
-      if (match[0] === '\x1b[!p') {
+      if (match[0].endsWith('!p')) {
         for (const group of ['cursor', 'wrap', 'paste', 'focus']) this.modes.delete(group);
         continue;
       }
@@ -389,7 +416,7 @@ class TerminalModes {
         this.modes.clear();
         continue;
       }
-      for (const mode of match[1].split(';').map(Number)) {
+      for (const mode of match[1].split(';', XTERM_PARAM_LIMIT).map(Number)) {
         const group = modeGroup.get(mode);
         if (!group) continue;
         if (match[2] === (group === 'cursor' || group === 'wrap' ? 'l' : 'h'))
@@ -403,7 +430,10 @@ class TerminalModes {
     if (partial.length > 8192) {
       // BEL ends only OSC. An invalid DCS parameter keeps xterm ignoring other strings until ST.
       if (partial[1] === ']') pending = '\x1b]99999;';
-      else pending = /^[P^_X]/.test(partial.slice(1)) ? '\x1bP0?' : '';
+      else if (/^[P^_X]/.test(partial.slice(1))) pending = '\x1bP0?';
+      else if (partial[0] === '\x9b') pending = compactCsi('\x1b[' + partial.slice(1));
+      else if (partial[1] === '[') pending = compactCsi(partial);
+      else pending = '\x1b' + partial.slice(-3);
       if (partial.endsWith('\x1b')) pending += '\x1b';
     }
     this.partial = pending;
