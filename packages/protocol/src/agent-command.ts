@@ -140,6 +140,7 @@ export function agyCommand(
   };
   const visit = (parsed: ShellCall, scope: Scope, conditionalCall = false) => {
     const { words, group } = parsed;
+    if (loopBinds(command, parsed, variable)) scope.home = null;
     if (parsed.pipeline) {
       visited.clear();
       visit({ ...parsed, pipeline: false }, fork(scope), conditionalCall);
@@ -492,6 +493,19 @@ const assignment = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const bashUpdate = /^([A-Za-z_]\w*)(?:\+|\[[^\]]+\]\+?)=/;
 const functionHeader =
   /^(?:function[ \t]+([\w.-]+)(?:[ \t]*\([ \t]*\))?|([\w.-]+)[ \t]*\([ \t]*\))\s*(?:#[^\n]*\n\s*)*([({])/;
+
+function loopBinds(command: string, { words, spans, shell }: ShellCall, variable: string): boolean {
+  const first = spans[0];
+  if (!first || shell === 'csh' || shell === 'tcsh') return false;
+  const keyword = command.slice(first.start, first.end);
+  if (keyword === 'select' && ['bash', 'zsh', 'ksh'].includes(shell)) return words[1] === variable;
+  if (keyword !== 'for' && !(shell === 'zsh' && keyword === 'foreach')) return false;
+  if (shell !== 'zsh') return words[1] === variable;
+  for (let i = 1; i < words.length && words[i] !== 'in'; i++) {
+    if (words[i] === variable) return true;
+  }
+  return false;
+}
 
 function readAssigns(words: string[], index: number, shell: string, variable: string): boolean {
   const target = (word: string) => {

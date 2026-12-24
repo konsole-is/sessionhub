@@ -1599,6 +1599,10 @@ describe('daemon over its socket', () => {
           command: `if test -n "$WORK"; then declare -x ${variable}="${work}"; fi; agy --server`,
           resume: null,
         },
+        loop: {
+          command: `for ${variable} in "${work}" "${home}"; do agy --server; done`,
+          resume: null,
+        },
         cleared: { command: 'exec -c agy --server', resume: null },
         quoted: { command: `${variable}='~/other' agy --server`, resume: null },
         dynamic: { command: `env ${variable}="$WORK_HOME" agy --server`, resume: null },
@@ -1613,7 +1617,15 @@ describe('daemon over its socket', () => {
     expect(await check('work')).toMatchObject([{ ...target, hooks: true }]);
     expect(await check('split')).toMatchObject([{ ...target, hooks: true }]);
     expect(existsSync(join(home, '.gemini'))).toBe(false);
-    for (const name of ['dynamic', 'unset', 'exported', 'cleared', 'quoted', 'conditional']) {
+    for (const name of [
+      'dynamic',
+      'unset',
+      'exported',
+      'cleared',
+      'quoted',
+      'conditional',
+      'loop',
+    ]) {
       expect(await check(name)).toMatchObject([
         { agent: 'gemini', configDir: '', problem: expect.stringContaining('--config-dir') },
       ]);

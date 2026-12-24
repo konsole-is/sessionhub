@@ -251,6 +251,34 @@ it('keeps only the final Zsh pipeline stage in the calling shell', () => {
   expect(agyCommand('echo /work | read HOME; agy', 'bash')).toEqual(inherited);
 });
 
+it('does not inherit a home bound by a shell loop', () => {
+  const unknown = { home: null };
+  for (const shell of ['bash', 'sh', 'dash', 'zsh', 'ksh']) {
+    expect(agyCommand('for HOME in /one /two; do agy --server; done', shell)).toEqual(unknown);
+    expect(agyCommand('for HOME; do :; done; agy', shell)).toEqual(unknown);
+    expect(agyCommand('for HOME in /work; do HOME=/fixed agy; done', shell)).toEqual({
+      home: '/fixed',
+    });
+  }
+  expect(agyCommand('for USERPROFILE in /one; do agy; done', 'bash', 'USERPROFILE')).toEqual(
+    unknown,
+  );
+  expect(agyCommand('select HOME in /one /two; do agy; done')).toEqual(unknown);
+  expect(agyCommand('for HOME in /one /two; agy; end', 'fish')).toEqual(unknown);
+  expect(agyCommand('for label HOME in work /dir; do agy; done', 'zsh')).toEqual(unknown);
+  expect(agyCommand('foreach HOME (/dir); agy; end', 'zsh')).toEqual(unknown);
+  expect(agyCommand('true | for HOME in /dir; do agy; done')).toEqual(unknown);
+});
+
+it('keeps loop data and isolated bindings out of the launch home', () => {
+  const inherited = { home: undefined };
+  expect(agyCommand('for label in HOME; do agy; done', 'zsh')).toEqual(inherited);
+  expect(agyCommand('echo for HOME in /work; agy')).toEqual(inherited);
+  expect(agyCommand('(for HOME in /work; do :; done); agy')).toEqual(inherited);
+  expect(agyCommand('unused() { for HOME in /work; do :; done; }; agy')).toEqual(inherited);
+  expect(agyCommand('for HOME in /work; do agy; done', 'bash', 'USERPROFILE')).toEqual(inherited);
+});
+
 it('does not guess a home assigned by read', () => {
   for (const shell of ['bash', 'zsh', 'sh']) {
     expect(agyCommand('IFS= read -r HOME < file; agy', shell)).toEqual({ home: null });
