@@ -286,7 +286,8 @@ it('keeps end_turn until a final idle Stop, including a continuation', async () 
   expect(a.session()).toMatchObject({
     state: 'needs_you',
     attention: 'Which branch?',
-    attentionOptions: ['A', 'B'],
+    attentionKind: 'question',
+    attentionOptions: null,
   });
 });
 
@@ -505,16 +506,37 @@ it.each([true, false])(
   },
 );
 
-it('refuses to type the selected answer in a fork', async () => {
+it('shows a native Gemini question without offering answer buttons', async () => {
   const a = await start();
   await a.status('a');
   await invoke('a');
-  await call('a', 'end_turn', {
+  const { text } = await call('a', 'end_turn', {
     waiting_for: 'answer',
     question: 'Which branch?',
-    options: ['original-only', 'other'],
+    options: ['main', 'release'],
   });
+  expect(text).toContain('Which branch?');
+  expect(text).not.toContain('button');
   await stop('a');
+  expect(a.session()).toMatchObject({
+    state: 'needs_you',
+    attentionKind: 'question',
+    attention: 'Which branch?',
+    attentionOptions: null,
+  });
+  expect(await rpc.request('sessions.choose', { sessionId: a.id, option: 0 })).toBe(false);
+  expect(a.session().attention).toBe('Which branch?');
+});
+
+it('refuses to type a previously saved answer option in a fork', async () => {
+  const a = await start();
+  await a.status('a');
+  daemon.store.updateSession(a.id, {
+    state: 'needs_you',
+    attentionKind: 'question',
+    attention: 'Which branch?',
+    attentionOptions: ['original-only', 'other'],
+  });
   await a.status('fork');
   expect(await daemon.sessions.chooseOption(a.id, 0)).toBe(false);
   expect(a.session().attention).toBe('Which branch?');
@@ -681,7 +703,7 @@ it('keeps a permission request while a blank state makes the binding unavailable
 it.each([
   {
     report: { waiting_for: 'answer', question: 'Where next?', options: ['A', 'B'] },
-    expected: { state: 'needs_you', attention: 'Where next?', attentionOptions: ['A', 'B'] },
+    expected: { state: 'needs_you', attention: 'Where next?', attentionOptions: null },
   },
   {
     report: { waiting_for: 'external', waiting_on: 'the build' },
@@ -761,6 +783,36 @@ it.each(['working', 'tool_use'])(
     expect(a.session()).toMatchObject({ state: 'working', attention: null });
   },
 );
+
+it.each(['PreInvocation', 'PreToolUse', 'PostToolUse'])(
+  'starts a new owner turn on %s without a Stop or an idle sample',
+  async (event) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await call('a', 'end_turn', { waiting_for: 'answer', question: 'Old question?' });
+    await hook('a', event, { lastUserInput: 'Second request', invocationNum: 0 });
+    await stop('a', { continuationActive: true });
+    expect(a.session()).toMatchObject({ state: 'idle', attention: null });
+    const prompts = daemon.store.activityOf([a.id]).filter((row) => row.kind === 'message');
+    expect(prompts).toHaveLength(2);
+    expect(prompts.some((row) => row.text === 'Second request')).toBe(true);
+  },
+);
+
+it('keeps the active report across repeated hooks and continuations without idle', async () => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  await call('a', 'end_turn', { waiting_for: 'external', waiting_on: 'the build' });
+  await invoke('a');
+  await hook('a', 'PreInvocation', { lastUserInput: 'Continue', continuationActive: true });
+  await hook('a', 'PreToolUse', { lastUserInput: 'Continue', executionNum: 1 });
+  await hook('a', 'PreInvocation', { lastUserInput: 'Continue', invocationNum: 1 });
+  await stop('a', { continuationActive: true });
+  expect(a.session()).toMatchObject({ state: 'waiting', attention: 'the build' });
+  expect(daemon.store.activityOf([a.id]).filter((row) => row.kind === 'message')).toHaveLength(1);
+});
 
 it.each(['New prompt', 'Inspect this folder'])(
   'drops an old question after a missed Stop and prompt "%s"',

@@ -212,11 +212,8 @@ export class McpTools {
   ): Promise<string> {
     // A late call of an agent that stopped must not change the report of the session.
     if (!this.canReport(session)) throw new RpcError('the session has stopped', 'invalid');
-    if (
-      session.agent === 'gemini' &&
-      this.sessions.gemini.ownsSession(session.id) &&
-      !this.sessions.gemini.current(session.id)?.turn
-    )
+    const nativeGemini = session.agent === 'gemini' && this.sessions.gemini.ownsSession(session.id);
+    if (nativeGemini && !this.sessions.gemini.current(session.id)?.turn)
       throw new RpcError('Gemini has no active turn for this report.', 'invalid');
     const question = args.question ?? '';
     const waitingOn = args.waiting_on ?? '';
@@ -267,7 +264,9 @@ export class McpTools {
         else if (previous !== key) this.clearArtifactFollowUp(session.id);
       }
       return `When the turn ends, the session waits for the owner: ${question}${
-        options.length > 0 ? ` The owner can answer with a button: ${options.join(' / ')}.` : ''
+        !nativeGemini && options.length > 0
+          ? ` The owner can answer with a button: ${options.join(' / ')}.`
+          : ''
       }`;
     }
     if (args.waiting_for === 'external')

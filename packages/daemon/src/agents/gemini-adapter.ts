@@ -295,10 +295,9 @@ export class GeminiAdapter {
           typeof payload.lastUserInput === 'string' && isFromOwner(payload.lastUserInput)
             ? payload.lastUserInput
             : undefined;
+        const previous = launch.turn?.recordedInput;
         const newPrompt =
-          launch.turn?.sawIdle &&
-          (invocation ||
-            (input && launch.turn.recordedInput && input !== launch.turn.recordedInput)) &&
+          ((invocation && launch.turn?.sawIdle) || (input && previous && input !== previous)) &&
           Number(payload.invocationNum ?? 0) === 0 &&
           payload.continuationActive !== true &&
           Number(payload.executionNum ?? 0) === 0;
@@ -365,7 +364,6 @@ export class GeminiAdapter {
       patch.state = 'needs_you';
       patch.attention = said.question.slice(0, 160);
       patch.attentionKind = 'question';
-      patch.attentionOptions = said.options;
       this.store.addActivity(id, patch.attention, 'attention', at);
     } else if (said?.waitingFor === 'external' && said.waitingOn) {
       patch.state = 'waiting';
