@@ -426,7 +426,12 @@ function agentCommand(
       exec = true;
       continue;
     }
-    if (shell === 'bash' && word === 'builtin' && words[index + 1] === 'command') continue;
+    if (shell === 'bash' && !env && !exec && word === 'builtin') {
+      if (words[index + 1] === '--') index++;
+      const name = words[index + 1];
+      if (name === 'command' || (agent === 'agy' && (name === 'exec' || name === 'builtin')))
+        continue;
+    }
     if (program !== 'command') break;
     zshModifiers = false;
     while (words[index + 1] === '-p') index++;

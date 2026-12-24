@@ -174,6 +174,18 @@ it('distinguishes Bash builtin command launches from lookups', () => {
   expect(isAgyCommand('builtin command agy --server', 'fish')).toBe(false);
 });
 
+it('recognizes Bash builtin exec without mistaking the process name for the executable', () => {
+  expect(isAgyCommand('(builtin exec agy --server)')).toBe(true);
+  expect(isAgyCommand('builtin -- exec -a helper "/tools dir/agy" --server')).toBe(true);
+  expect(isAgyCommand('command builtin exec env NO_COLOR=1 agy')).toBe(true);
+  expect(isAgyCommand('builtin builtin exec agy')).toBe(true);
+  expect(isAgyCommand('(builtin exec -a agy codex)')).toBe(false);
+  expect(isAgyCommand('builtin exec codex --profile agy')).toBe(false);
+  expect(isAgyCommand('builtin echo exec agy')).toBe(false);
+  expect(isAgyCommand('env builtin exec agy')).toBe(false);
+  expect(isAgyCommand('builtin exec agy', 'fish')).toBe(false);
+});
+
 it('stops at the program that env runs', () => {
   expect(codexCommand('env FLAG=1 claude --add-dir /work/codex').matches).toBe(false);
   expect(codexCommand('env -C /work -u KEY /bin/codex --profile work').matches).toBe(true);

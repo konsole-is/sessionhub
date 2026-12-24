@@ -3707,12 +3707,13 @@ describe('daemon over its socket', () => {
         ...(process.platform === 'win32' ? [] : ["env -S 'agy --server'"]),
         'command agy --server',
         'builtin command agy --server',
+        '(builtin exec agy --server)',
         'case local in local) agy --server ;; esac',
         '"$HOME/agy" --server',
         '"$HOME/tools dir/agy.exe" --server',
         ...zshCommands,
       ])('never types an automatic message into %s during onboarding', async (command) => {
-        const shell = command.startsWith('builtin ')
+        const shell = command.includes('builtin ')
           ? '/bin/bash'
           : zshCommands.includes(command)
             ? zsh
@@ -3757,6 +3758,7 @@ describe('daemon over its socket', () => {
 
       it.each([
         'CODEX_HOME=~/agy codex',
+        '(builtin exec -a agy codex)',
         'command -v agy >/dev/null && codex',
         'agy() { echo unavailable; }; codex',
         'case local in local) echo ready ;; agy) echo unavailable ;; esac; codex',
@@ -3764,7 +3766,11 @@ describe('daemon over its socket', () => {
         writeProgram(home, 'agy', 'exit 1');
         writeProgram(home, 'codex', `exec ${fakeAgentCommand} "$@"`);
         await restartDaemon(undefined, {
-          env: { ...daemonEnv(), PATH: home + delimiter + process.env.PATH },
+          env: {
+            ...daemonEnv(),
+            SHELL: command.includes('builtin ') ? '/bin/bash' : '/bin/sh',
+            PATH: home + delimiter + process.env.PATH,
+          },
         });
         await setConfig({ agents: { codex: { command, resume: null } } });
         const { id } = await daemon.sessions.create({ cwd: repo, agent: 'codex' });
