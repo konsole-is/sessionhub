@@ -1,6 +1,7 @@
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Button } from '../../components/Button.tsx';
 import { useHiddenBySearch } from './search.ts';
+import pickerStyles from '../../components/Picker.module.css';
 import styles from './Settings.module.css';
 
 /**
@@ -379,7 +380,7 @@ export function SelectSetting<T extends string | number>({
       <div className={styles.controlRow}>
         <select
           id={id}
-          className={withIcons ? `${styles.select} ${styles.selectIcons}` : styles.select}
+          className={withIcons ? `${styles.select} ${pickerStyles.picker}` : styles.select}
           value={String(value)}
           aria-describedby={description.describedBy}
           onChange={(event) => {
