@@ -123,6 +123,7 @@ describe('themeInUse', () => {
       use: KEPT_THEME,
       animations: true,
       kept: { ...neon, base, sections },
+      saved: [],
     });
     expect(resolveTheme(shown).clashes).toEqual([]);
     expect(shown.sections).toEqual({ git: sections.git });
