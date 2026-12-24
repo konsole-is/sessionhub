@@ -322,6 +322,17 @@ describe('App setup', () => {
     expect(await screen.findByRole('heading', { name: 'Find your repositories' })).toBeVisible();
   });
 
+  it('shows the same step again after the owner closes the launcher without a choice', async () => {
+    const { user } = firstLaunch();
+    await user.click(await button('Set up sessionhub'));
+    await user.click(await button('Continue'));
+    await user.click(screen.getByRole('button', { name: /^Open a repo/ }));
+    await screen.findByRole('dialog');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByRole('heading', { name: 'Find your repositories' })).toBeVisible();
+  });
+
   it('opens a session from the sidebar, which ends the first launch', async () => {
     const { user, unmount } = firstLaunch([outside]);
     await welcome();
