@@ -9,6 +9,7 @@ import type {
   SessionAlert,
   SpeechModelId,
 } from '@sessionhub/protocol';
+import type { ThemeSettings } from '@sessionhub/protocol/themes';
 
 export type NoticeSource =
   | ({ kind: 'git' } & Pick<GitAlert, 'sessionId' | 'key' | 'entry' | 'entries'>)
@@ -131,6 +132,8 @@ export interface Bridge {
    * main process, which asks the owner in a native dialog first when a command setting changed.
    */
   saveConfig(config: Config): Promise<SaveConfigResult>;
+  /** The theme settings of the configuration file when the page started, or null when unknown. */
+  startTheme: ThemeSettings | null;
   /** Brings the main window forward and shows a session in it. */
   showSession(sessionId: string): Promise<void>;
   onShowSession(listener: (sessionId: string) => void): () => void;
@@ -172,6 +175,8 @@ export const channels = {
   /** The main process tells a window that it was maximized (true) or restored (false). */
   windowMaximized: 'sessionhub:window-maximized',
   saveConfig: 'sessionhub:save-config',
+  /** The page asks for the theme settings before it draws. The answer is synchronous. */
+  startTheme: 'sessionhub:start-theme',
   /** The renderer asks the main process to show a session. */
   requestShowSession: 'sessionhub:request-show-session',
   /** The main process tells the main window to show a session. */

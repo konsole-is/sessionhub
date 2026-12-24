@@ -71,6 +71,7 @@ export function installStoryBridge({
       },
     },
     saveConfig,
+    startTheme: null,
     showSession: async () => {},
     onShowSession: none,
     speech: {

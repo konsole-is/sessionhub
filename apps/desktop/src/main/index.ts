@@ -41,7 +41,7 @@ import { needsX11Restart, readX11Setting, X11_SWITCH } from './x11-setting.ts';
 import { createMainWindow, createPanelWindow, isAppPage } from './windows.ts';
 import { toggleMaximize } from './window-frame.ts';
 import { MinimizeToPanel } from './minimize-to-panel.ts';
-import { readSetting, windowBackground } from './settings.ts';
+import { readSetting, readThemeSettings, windowBackground } from './settings.ts';
 import { panelPosition, readPanelPosition, savePanelPosition } from './panel-position.ts';
 import { deleteModel, ensureModel, listModels } from './speech/download.ts';
 import { allowCheck, allowRequest } from './speech/permissions.ts';
@@ -343,18 +343,18 @@ function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inb
   );
   // The window may not call config.set. A changed command runs a program, so only the owner
   // approves one, in a dialog that the page cannot draw or press.
-  handle(channels.saveConfig, async (event, next: unknown) => {
-    const result = await saveConfig(
+  handle(channels.saveConfig, (event, next: unknown) =>
+    saveConfig(
       {
         getConfig: () => connection.request('config.get', {}, event.sender.id),
         setConfig: (config) => connection.request('config.set', { config }, event.sender.id),
       },
       next,
       (changes) => confirmCommands(BrowserWindow.fromWebContents(event.sender), changes),
-    );
-    // The color shows beside the page while the window grows.
-    if (result.saved) mainWindow?.setBackgroundColor(windowBackground());
-    return result;
+    ),
+  );
+  ipcMain.on(channels.startTheme, (event) => {
+    event.returnValue = isAppPage(event.senderFrame?.url ?? '') ? readThemeSettings() : null;
   });
   handle(channels.clipboardRead, () => clipboard.readText());
   handle(channels.clipboardWrite, (_event, text: string) => clipboard.writeText(text));
@@ -507,9 +507,12 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
           // The next connection or change of a review retries unread notices.
         });
     };
+    // The color shows beside the page while the window grows.
+    const syncBackground = () => mainWindow?.setBackgroundColor(windowBackground());
     connection.on('state', (state) => {
       broadcast(channels.connection, state);
       if (state === 'connected') {
+        syncBackground();
         syncGit();
         syncReviews();
       }
@@ -517,9 +520,11 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
     connection.on('notification', (name, params) => {
       broadcast(channels.notification, name, params);
       if (name === 'changed') {
-        const { topic } = params as Notifications['changed'];
+        const { topic, sessionId } = params as Notifications['changed'];
         if (topic === 'git') syncGit();
         if (topic === 'reviews') syncReviews();
+        // A changed configuration arrives as this notice.
+        if (topic === 'sessions' && !sessionId) syncBackground();
       }
       if (name === 'git.alert' || name === 'session.alert')
         void showAlert(connection, params as GitAlert | SessionAlert, inbox);
