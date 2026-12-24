@@ -22,7 +22,8 @@ describe('readDrawing', () => {
   it('takes an animated drawing that uses only its own parts', () => {
     const text = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 9 9">
 <style>@keyframes fall { to { transform: translateY(9px) } } .a { animation: fall 2s steps(24) infinite }</style>
-<!-- one button -->
+<!-- one button, see https://a.example -->
+<title>Rain &#38; snow</title>
 <defs><linearGradient id="g"><stop stop-color="#fff"/></linearGradient><g id="s"><path d="M0 0h9"/></g></defs>
 <use href="#s" class="a" fill="url(#g)"/><use xlink:href="#s" fill="url('#g')"/>
 <circle r="2"><animate attributeName="r" values="1;2" dur="1s" repeatCount="indefinite"/></circle>
@@ -42,18 +43,30 @@ describe('readDrawing', () => {
 
   it.each([
     ['a script', svg('<script>alert(1)</script>'), 'a script'],
-    ['a script with a prefix', svg('<svg:script/>'), 'a script'],
+    ['a script with a prefix', svg('<é:script xmlns:é="http://www.w3.org/2000/svg"/>'), 'a script'],
     ['a javascript link', svg('<a href="javascript:x()"/>'), 'a script'],
     ['an event handler', svg('<g onload="x()"/>'), 'an event handler'],
-    ['a handler after a slash', svg('<g/onclick=x()>'), 'an event handler'],
+    [
+      'a handler inside what looks like a namespace',
+      svg(`<g id=' xmlns="' onload="x()" class='"'/>`),
+      'an event handler',
+    ],
+    [
+      'an HTML element',
+      svg('<img xmlns="http://www.w3.org/1999/xhtml" src="b"/>'),
+      'an HTML element',
+    ],
     ['foreign HTML', svg('<foreignObject/>'), 'a foreignObject'],
     ['an outside image', svg('<image href="//a.example/b.png"/>'), 'a link'],
     ['an embedded image', svg('<image href="data:image/png;base64,AA"/>'), 'a link'],
     ['an outside fill', svg('<g fill="url(b.svg#x)"/>'), 'a link'],
     ['another base for links', svg('<g xml:base="b.svg"><use href="#a"/></g>'), 'a link'],
     ['an import', svg('<style>@import "b.css"</style>'), 'a link'],
+    ['an import in two parts', svg('<style>@imp<!-- -->ort "b.css"</style>'), 'a link'],
+    ['an import around an element', svg('<style>@imp<g>x</g>ort "b.css"</style>'), 'a link'],
+    ['an import in CDATA', svg('<style><![CDATA[@import "b.css"]]></style>'), 'a link'],
     ['a hidden import', svg('<style>@\\69mport "b.css"</style>'), 'a link'],
-    ['a hidden handler', svg('<a href="&#106;avascript:x()"/>'), 'a character reference'],
+    ['a hidden handler', svg('<a href="&#106;avascript:x()"/>'), 'a script'],
     ['an entity', `<!DOCTYPE svg [<!ENTITY a "b">]>${svg('')}`, 'must start with <svg'],
     ['a style sheet link', svg('<?xml-stylesheet href="#a"?>'), 'a processing instruction'],
     [

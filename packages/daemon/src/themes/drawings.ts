@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { SaxesParser } from 'saxes';
+import { SaxesParser, type SaxesAttributeNS, type SaxesTagNS } from 'saxes';
 import { writeAtomically } from '../fs/atomic-write.ts';
 import { readRegularFile } from '../fs/regular-file.ts';
 
@@ -16,46 +16,75 @@ export interface Drawing {
 
 const storedName = /^drawing-[0-9a-f]{40}$/;
 
-/**
- * What a drawing cannot hold. The app shows a drawing as an image, which runs no scripts and loads
- * no files. These rules refuse such a file early, with a reason that its author can act on.
- */
-const refused: Array<[pattern: RegExp, what: string]> = [
-  [/<!(?!--|\[CDATA\[)/, 'a document type or an entity'],
-  [/<\?/, 'a processing instruction'],
-  [/&#/, 'a character reference such as &#65;'],
-  [/<(?:[\w.-]+:)?script(?![\w.-])|javascript\s*:/i, 'a script'],
-  [/<(?:[\w.-]+:)?foreignObject(?![\w.-])/i, 'a foreignObject element'],
-  [/[\s"'/](?:[\w.-]+:)?on[a-z]+\s*=/i, 'an event handler'],
-  [
-    /:\/\/|href\s*=\s*["']\s*[^#\s]|url\(\s*(?:["']\s*)?[^#"'\s]|xml:base|@import|image-set\(|\\/i,
-    'a link to something outside the file, or an embedded file',
-  ],
-  [/attributeName\s*=\s*["']\s*(?:[\w.-]+:)?href/i, 'an animation of a link'],
-];
+const SVG = 'http://www.w3.org/2000/svg';
+const XHTML = 'http://www.w3.org/1999/xhtml';
+const XMLNS = 'http://www.w3.org/2000/xmlns/';
 
-/** Returns why sessionhub does not take the text as a drawing, or null for one that it takes. */
-function problemOf(svg: string): string | null {
-  const root = /^<svg(?=[\s>])(?:"[^"]*"|'[^']*'|[^'">])*>/.exec(svg)?.[0];
-  if (!root || !svg.endsWith('</svg>'))
-    return 'must start with <svg, end with </svg>, and have no comment around them';
-  if (!/\sxmlns\s*=\s*["']http:\/\/www\.w3\.org\/2000\/svg["']/.test(root))
-    return 'needs xmlns="http://www.w3.org/2000/svg" on the svg element';
-  if (/\sopacity\s*=/.test(root))
-    return 'has an opacity on the svg element. Set the opacity of the scene instead';
-  if (/\sstyle\s*=/.test(root))
-    return 'has a style on the svg element. Use a style element in the file instead';
-  const content = svg.replace(/\sxmlns(?::[\w.-]+)?\s*=\s*(?:"[^"]*"|'[^']*')/g, '');
-  const found = refused.find(([pattern]) => pattern.test(content));
-  return found ? `holds ${found[1]}` : xmlProblem(svg);
+const LINK = 'a link to something outside the file, or an embedded file';
+const SCRIPT = 'a script';
+
+/** Style rules that reach outside the file. A backslash can hide one of the others. */
+const outside = /:\/\/|url\(\s*(?:["']\s*)?[^#"'\s]|@import|image-set\(|\\/i;
+
+function heldByElement({ local, uri }: SaxesTagNS): string | null {
+  if (/^script$/i.test(local)) return SCRIPT;
+  if (/^foreignObject$/i.test(local)) return 'a foreignObject element';
+  return uri === XHTML ? 'an HTML element' : null;
 }
 
-function xmlProblem(svg: string): string | null {
+function heldByAttribute({ local, prefix, uri, value }: SaxesAttributeNS): string | null {
+  if (uri === XMLNS) return null;
+  if (/^on/i.test(local)) return 'an event handler';
+  if (/javascript\s*:/i.test(value)) return SCRIPT;
+  if (local === 'attributeName' && /(?:^|:)href\s*$/i.test(value)) return 'an animation of a link';
+  const leaves = /^href$/i.test(local) && !value.trim().startsWith('#');
+  const newBase = prefix === 'xml' && local === 'base';
+  return leaves || newBase || outside.test(value) ? LINK : null;
+}
+
+function rootProblem({ uri, attributes }: SaxesTagNS): string | null {
+  if (uri !== SVG) return `needs xmlns="${SVG}" on the svg element`;
+  if (attributes.opacity)
+    return 'has an opacity on the svg element. Set the opacity of the scene instead';
+  if (attributes.style)
+    return 'has a style on the svg element. Use a style element in the file instead';
+  return null;
+}
+
+/**
+ * Returns why sessionhub does not take the text as a drawing, or null for one that it takes. The
+ * app shows a drawing as an image, which runs no scripts and loads no files. The rules refuse a
+ * file with such parts early, with a reason that its author can act on.
+ */
+function problemOf(svg: string): string | null {
+  if (!/^<svg[\s>]/.test(svg) || !svg.endsWith('</svg>'))
+    return 'must start with <svg, end with </svg>, and have no comment around them';
+  let problem: string | null = null;
+  const holds = (what: string | null) => {
+    if (what) problem ??= `holds ${what}`;
+  };
+  // The text directly in each open element. A comment or an element can cut a style rule in two.
+  const texts: string[] = [];
+  const addText = (text: string) => {
+    if (texts.length) texts.push(texts.pop() + text);
+  };
   const parser = new SaxesParser({ xmlns: true });
-  let first: Error | null = null;
-  parser.on('error', (error) => (first ??= error));
+  parser.on('error', ({ message }) => (problem ??= `is not valid XML. ${message}`));
+  parser.on('processinginstruction', () => holds('a processing instruction'));
+  parser.on('text', addText);
+  parser.on('cdata', addText);
+  parser.on('opentag', (tag) => {
+    if (!texts.length) problem ??= rootProblem(tag);
+    texts.push('');
+    holds(heldByElement(tag));
+    for (const attribute of Object.values(tag.attributes)) holds(heldByAttribute(attribute));
+  });
+  parser.on('closetag', ({ local }) => {
+    const text = texts.pop() ?? '';
+    if (/^style$/i.test(local) && outside.test(text)) holds(LINK);
+  });
   parser.write(svg).close();
-  return first && `is not valid XML. ${(first as Error).message}`;
+  return problem;
 }
 
 /** Reads an SVG file. Throws with the reason for one that cannot be a drawing. */
