@@ -718,7 +718,7 @@ export function TerminalView({
         )}
       </section>
       {overviewPanel && (
-        <div className={styles.column} style={mainWidth}>
+        <div data-section="overview" className={styles.column} style={mainWidth}>
           <Overview
             requests={requests}
             sessionId={session.id}

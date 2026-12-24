@@ -1,6 +1,6 @@
 .kbd {
   padding: 0 5px;
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius-sm);
   color: var(--text-dim);
   font-size: var(--text-xs);

@@ -227,6 +227,7 @@ export function TourLayer({
       <p className={styles.notice}>Demo data. Nothing here is real.</p>
       <div
         ref={card}
+        data-section="dialogs"
         role="dialog"
         aria-labelledby={`${id}-title`}
         aria-describedby={`${id}-text`}

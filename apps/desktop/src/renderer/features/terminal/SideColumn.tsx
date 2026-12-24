@@ -438,7 +438,7 @@ function SideTabs<T extends Panel>({
           {askedInMenu && <AskedDot />}
         </button>
         {expanded && (
-          <div ref={menu} className={styles.sideMenu}>
+          <div ref={menu} data-section="dialogs" className={styles.sideMenu}>
             {hidden.map((item) => (
               <button type="button" key={item} onClick={() => select(item)}>
                 {label(item)}

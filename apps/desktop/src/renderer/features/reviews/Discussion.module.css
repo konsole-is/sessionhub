@@ -45,7 +45,7 @@
   margin-top: var(--space-3);
   padding-left: var(--space-3);
   border-left: 2px solid var(--agent);
-  color: var(--agent);
+  color: var(--agent-text);
   font-size: var(--text-sm);
 }
 

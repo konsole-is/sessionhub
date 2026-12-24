@@ -195,7 +195,7 @@ export function ProjectView({
   };
   const waiting = design.decisions.filter((d) => d.status === 'pending');
   return (
-    <section ref={page} className={styles.view} aria-label={project.name}>
+    <section ref={page} data-section="projects" className={styles.view} aria-label={project.name}>
       {file && (
         <SharedFile
           key={file.id + ':' + file.version}

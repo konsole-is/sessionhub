@@ -7,7 +7,7 @@
 
 .heading {
   margin: 0 0 var(--space-2);
-  color: var(--attention);
+  color: var(--attention-text);
   font-size: var(--text-sm);
   font-weight: 500;
 }
@@ -65,10 +65,11 @@
   justify-content: space-between;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius-lg);
-  background: var(--surface);
+  background: var(--surface-fill);
   color: var(--text-soft);
+  box-shadow: var(--panel-shadow);
 }
 
 .notice p {

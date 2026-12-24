@@ -98,6 +98,7 @@ export function Notifications({
         ref={panel}
         id={id}
         popover="auto"
+        data-section="dialogs"
         data-inbox-open={open || undefined}
         role="dialog"
         aria-label="Notifications"

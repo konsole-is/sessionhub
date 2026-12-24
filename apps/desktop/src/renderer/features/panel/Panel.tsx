@@ -30,7 +30,7 @@ export function Panel() {
   const waiting = active.filter((session) => session.state === 'needs_you').length;
 
   return (
-    <div className={styles.panel}>
+    <div data-section="floating-panel" className={styles.panel}>
       <header className={styles.header} data-waiting={waiting > 0}>
         <span className={styles.grip}>
           <Icon name="grip" size={14} />

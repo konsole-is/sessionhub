@@ -2,11 +2,13 @@ import { createRef } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import type { Notifications, ResultOf } from '@sessionhub/protocol';
-import type { ILink, ILinkHandler, Terminal } from '@xterm/xterm';
+import { builtInThemes, midnight } from '@sessionhub/protocol/themes';
+import type { ILink, ITerminalOptions, Terminal } from '@xterm/xterm';
 import type { Bridge } from '../../../shared/bridge.ts';
 import type { TerminalHandle } from './TerminalPane.tsx';
 import type { FileLink, FileLinkSource } from './useFileLinks.tsx';
 import { installBridge } from '../../test/bridge.ts';
+import { ThemeStyles } from '../themes/ThemeStyles.tsx';
 
 const terminals: FakeTerminal[] = [];
 const fit = vi.fn();
@@ -65,8 +67,8 @@ class FakeTerminal {
     this.buffer.active.type = screen;
     this.screenChanged();
   }
-  options: { linkHandler?: ILinkHandler };
-  constructor(options: { linkHandler?: ILinkHandler }) {
+  options: ITerminalOptions;
+  constructor(options: ITerminalOptions) {
     this.options = options;
     terminals.push(this);
   }
@@ -959,6 +961,34 @@ describe('TerminalPane', () => {
     it('pastes nothing while the program in the terminal tracks the mouse', async () => {
       expect(await rightClick('any')).toEqual([]);
     });
+  });
+});
+
+describe('TerminalPane and the theme', () => {
+  const inTheme = (id: string) => (
+    <>
+      <ThemeStyles theme={builtInThemes.find((theme) => theme.id === id)!} />
+      <TerminalPane
+        terminalId="t1"
+        fontSize={13}
+        scrollback={100}
+        rightClick="paste"
+        connectionEpoch={1}
+      />
+    </>
+  );
+
+  it('shows the colors of a new theme in the terminal that is open', () => {
+    installBridge();
+    const { rerender } = render(inTheme('midnight'));
+    const term = terminals.at(-1)!;
+    expect(term.options.minimumContrastRatio).toBe(1);
+    expect(term.options.theme).toMatchObject({ background: midnight.base.background });
+    rerender(inTheme('daylight'));
+    expect(terminals.at(-1)).toBe(term);
+    expect(term.options.minimumContrastRatio).toBe(4.5);
+    expect(term.options.theme?.background).not.toBe(midnight.base.background);
+    expect(term.options.theme?.red).toMatch(/^#/);
   });
 });
 

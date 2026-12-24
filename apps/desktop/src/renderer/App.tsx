@@ -113,7 +113,7 @@ export function App({
 }: {
   tourPlace?: TourPlace;
   openAt?: { session?: string; settings?: SectionId };
-} = {}) {
+}) {
   const connection = useConnection();
   const { data: sessions = noSessions, isFetching: loadingSessions } = useSessions();
   const projects = useProjects();

@@ -133,6 +133,7 @@ export function Dialog({
     <div className={`${styles.backdrop} ${top ? styles.top : ''}`} onMouseDown={tryClose}>
       <div
         ref={ref}
+        data-section="dialogs"
         role="dialog"
         aria-modal={modal}
         aria-label={label}

@@ -204,7 +204,7 @@ export function SubmitBar({
           Submit review…
         </Button>
         {open && (
-          <div className={styles.popup} onKeyDown={onKeyDown}>
+          <div data-section="dialogs" className={styles.popup} onKeyDown={onKeyDown}>
             <section className={styles.overall} aria-label="Overall comment to send" tabIndex={0}>
               {overall ? (
                 <>

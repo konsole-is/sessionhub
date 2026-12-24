@@ -74,7 +74,7 @@
 .rename {
   height: 26px;
   padding: 0 8px;
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius);
   background: var(--bg);
   color: var(--text);
@@ -93,8 +93,8 @@
 .actions select:focus-visible,
 .add input:focus-visible,
 .rename:focus-visible {
-  border-color: var(--accent-line);
-  outline: none;
+  outline: 1px solid var(--focus);
+  outline-offset: -1px;
 }
 
 .add {
