@@ -1,0 +1,137 @@
+import { useId, useMemo, type CSSProperties } from 'react';
+import type { SessionState } from '@sessionhub/protocol';
+import type { SectionId, Theme } from '@sessionhub/protocol/themes';
+import { Badge } from '../../components/Badge.tsx';
+import { StateDot } from '../../components/StateDot.tsx';
+import { themeCss } from './css.ts';
+import styles from './ThemeSample.module.css';
+
+const rows: Array<{ title: string; meta: string; state: SessionState; done?: boolean }> = [
+  { title: 'Retry failed restores', meta: 'Working', state: 'working' },
+  { title: 'Write the restore tests', meta: 'Approve the test plan?', state: 'needs_you' },
+  { title: 'Fix the cache warmup', meta: 'Waiting: CI on #118', state: 'waiting' },
+  { title: 'Update the README', meta: 'Idle', state: 'idle' },
+  { title: 'Speed up the sync', meta: 'Done', state: 'idle', done: true },
+  { title: 'Rename the keys', meta: 'Ended', state: 'ended' },
+];
+
+/** The colors of xterm.js, which a theme without terminal colors keeps. */
+const xtermColors = {
+  '--xterm-1': '#cd3131',
+  '--xterm-2': '#0dbc79',
+  '--xterm-3': '#e5e510',
+  '--xterm-5': '#bc3fbc',
+  '--xterm-6': '#11a8cd',
+  '--xterm-10': '#23d18b',
+} as CSSProperties;
+
+/** A small picture of the app in a theme, whatever the theme of the page is. */
+export function ThemeSample({ theme }: { theme: Theme }) {
+  const scope = useId();
+  // The attribute counts twice, so these values win over those of the page.
+  const css = useMemo(
+    () => themeCss(theme, `[data-theme-scope='${scope}'][data-theme-scope]`),
+    [theme, scope],
+  );
+  const mark = (id: SectionId) => ({ 'data-section': id });
+  return (
+    <div aria-hidden="true" data-theme-scope={scope} className={styles.sample}>
+      <style>{css}</style>
+      <div {...mark('title-bar')} className={styles.titleBar}>
+        sessionhub
+      </div>
+      <div className={styles.body}>
+        <div {...mark('sidebar')} className={styles.sidebar}>
+          <div className={styles.launch}>
+            New session <kbd>Ctrl Space</kbd>
+          </div>
+          <div className={styles.group}>Sessions</div>
+          {rows.map((row, index) => (
+            <div key={row.title} className={styles.session} data-current={index === 0 || undefined}>
+              <StateDot state={row.state} done={row.done} />
+              <span>
+                <b>{row.title}</b>
+                <small>{row.meta}</small>
+              </span>
+            </div>
+          ))}
+        </div>
+        <div {...mark('session')} className={styles.session0}>
+          <div className={styles.head}>Retry failed restores</div>
+          <div className={styles.tabs}>
+            <span data-on>Terminal</span>
+            <span>Overview</span>
+            <span>Changes</span>
+            <span>Git</span>
+          </div>
+          <div className={styles.split}>
+            <div {...mark('terminals')} className={styles.terminal} style={xtermColors}>
+              <div>
+                <i data-c="10">$</i> make test
+              </div>
+              <div>
+                <i data-c="2">✓</i> retries after a timeout
+              </div>
+              <div>
+                <i data-c="2">✓</i> stops on a full disk
+              </div>
+              <div>
+                <i data-c="1">✗</i> cancels a retry
+              </div>
+              <div>
+                <i data-c="3">1 failed</i>, <i data-c="2">41 passed</i>
+              </div>
+              <div>
+                <i data-c="5">●</i> I will fix the <i data-c="6">cancel</i> case.
+              </div>
+              <div className={styles.cursor} />
+            </div>
+            <div className={styles.side}>
+              <div {...mark('overview')} className={styles.pane}>
+                <div className={styles.card}>
+                  <b>Retry failed restores</b>
+                  <p>A restore now tries again after a timeout.</p>
+                  <span className={styles.badges}>
+                    <Badge tone="done">2 done</Badge>
+                    <Badge tone="attention">1 waits</Badge>
+                    <Badge tone="accent">#120</Badge>
+                  </span>
+                </div>
+              </div>
+              <div {...mark('changes')} className={styles.pane}>
+                <pre className={styles.code}>
+                  <span>
+                    <i data-k="comment">// Try again, but not forever.</i>
+                  </span>
+                  <span data-line="del">
+                    <i data-k="keyword">return</i> <i data-k="function">restore</i>
+                    <i data-k="punctuation">(</i>
+                    <i data-k="variable">job</i>
+                    <i data-k="punctuation">)</i>
+                  </span>
+                  <span data-line="add">
+                    <i data-k="keyword">return</i> <i data-k="function">retry</i>
+                    <i data-k="punctuation">(</i>
+                    <i data-k="variable">job</i>
+                    <i data-k="punctuation">, </i>
+                    <i data-k="number">3</i>
+                    <i data-k="punctuation">, </i>
+                    <i data-k="string">'timeout'</i>
+                    <i data-k="punctuation">)</i>
+                  </span>
+                </pre>
+              </div>
+              <div {...mark('dialogs')} className={styles.dialog}>
+                <b>Merge #120?</b>
+                <span className={styles.buttons}>
+                  <span className={styles.button}>Cancel</span>
+                  <span className={`${styles.button} ${styles.primary}`}>Merge</span>
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

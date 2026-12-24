@@ -293,8 +293,10 @@ function resolveLook(theme: Theme, look: Look, place: Place) {
     values[`code-${name}`] = hex(readable(rgb(color), onCode, extreme));
   }
   // The colors of xterm.js are made for the ground of Midnight, so only there they stay as they are.
-  if (theme.terminal.palette || !shades) values['terminal-contrast'] = String(TEXT_CONTRAST);
-  theme.terminal.palette?.forEach((color, index) => (values[`terminal-${index}`] = color));
+  values['terminal-contrast'] = String(theme.terminal.palette || !shades ? TEXT_CONTRAST : 1);
+  // `initial` keeps out the color of a page in another theme, when this one shows inside it.
+  for (let index = 0; index < 16; index++)
+    values[`terminal-${index}`] = theme.terminal.palette?.[index] ?? 'initial';
   values['terminal-cursor'] = hex(readable(rgb(theme.terminal.cursor), terminals, extreme, 3));
   return { values, shifts, clashes };
 }

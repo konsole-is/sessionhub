@@ -6,6 +6,7 @@ import {
   DEFAULT_CI_RULE,
 } from './agent-instructions.ts';
 import { ALERT_SOUNDS, DEFAULT_REVIEW_INSTRUCTIONS } from './auto-fix-messages.ts';
+import { themeSettingsSchema } from './themes/settings.ts';
 
 /** The platform this code runs on. The renderer has no `process`, and uses the Linux defaults. */
 const platform = (globalThis as { process?: { platform?: string } }).process?.platform;
@@ -284,6 +285,8 @@ export const configSchema = z.preprocess(
      * the owner types it. The daemon does not read it.
      */
     prompts: z.array(z.object({ name: z.string(), text: z.string() })).default([]),
+    /** How the app looks. The daemon does not read it. */
+    theme: themeSettingsSchema,
     /** Where new sessions in a git repository start. */
     worktrees: z
       .object({

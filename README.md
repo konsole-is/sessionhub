@@ -28,6 +28,12 @@ Choose **Accept** or **Reject** for the entire proposal, with an optional commen
 
 To keep an original sketch for reference, open the project's **Artifacts** tab and choose **Share file**. Sessionhub saves a copy that survives edits to the original. Choose **Share new version** to add another copy while keeping earlier versions. Files you share only in a session stay in that session.
 
+## Themes
+
+Open **Settings** > **Themes** to change how sessionhub looks. Each theme shows a small picture of the app. Click **Apply** to change every window at once. Christmas has snow and other moving drawings. Turn off **Animate themes** to hide the drawings of every theme.
+
+sessionhub picks the text colors itself, so that text stays readable in each theme. If you want the default look back, run `sessionhub theme reset` in a terminal.
+
 ## Supported agents
 
 sessionhub supports Claude Code and Codex CLI. Use Codex with native hooks (tested with 0.178.0). For pull request reviews in untrusted worktrees, use the built-in Claude Code profile. Sessionhub requires a direct Claude command there so it can disable repository settings and MCP servers. It refuses Codex, shell wrappers and extra Claude flags in these worktrees.

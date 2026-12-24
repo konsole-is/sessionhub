@@ -41,7 +41,7 @@ import { needsX11Restart, readX11Setting, X11_SWITCH } from './x11-setting.ts';
 import { createMainWindow, createPanelWindow, isAppPage } from './windows.ts';
 import { toggleMaximize } from './window-frame.ts';
 import { MinimizeToPanel } from './minimize-to-panel.ts';
-import { readSetting } from './settings.ts';
+import { readSetting, windowBackground } from './settings.ts';
 import { panelPosition, readPanelPosition, savePanelPosition } from './panel-position.ts';
 import { deleteModel, ensureModel, listModels } from './speech/download.ts';
 import { allowCheck, allowRequest } from './speech/permissions.ts';
@@ -104,7 +104,7 @@ function broadcast(channel: string, ...args: unknown[]): void {
 
 function openMain(): BrowserWindow {
   if (!mainWindow || mainWindow.isDestroyed()) {
-    mainWindow = createMainWindow();
+    mainWindow = createMainWindow(windowBackground());
     mainWindow.on('closed', () => {
       mainWindow = null;
       // A hidden panel would keep the app running with no window to see.
@@ -343,16 +343,19 @@ function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inb
   );
   // The window may not call config.set. A changed command runs a program, so only the owner
   // approves one, in a dialog that the page cannot draw or press.
-  handle(channels.saveConfig, (event, next: unknown) =>
-    saveConfig(
+  handle(channels.saveConfig, async (event, next: unknown) => {
+    const result = await saveConfig(
       {
         getConfig: () => connection.request('config.get', {}, event.sender.id),
         setConfig: (config) => connection.request('config.set', { config }, event.sender.id),
       },
       next,
       (changes) => confirmCommands(BrowserWindow.fromWebContents(event.sender), changes),
-    ),
-  );
+    );
+    // The color shows beside the page while the window grows.
+    if (result.saved) mainWindow?.setBackgroundColor(windowBackground());
+    return result;
+  });
   handle(channels.clipboardRead, () => clipboard.readText());
   handle(channels.clipboardWrite, (_event, text: string) => clipboard.writeText(text));
   handle(

@@ -94,6 +94,6 @@ describe('resolveTheme', () => {
   it('lets the terminal raise the contrast of its text on every ground but the one of Midnight', () => {
     const light = resolveTheme(withBase({ background: '#ffffff', panel: '#ffffff' }));
     expect(light.values.terminals['terminal-contrast']).toBe('4.5');
-    expect(resolveTheme(midnight).values.terminals['terminal-contrast']).toBeUndefined();
+    expect(resolveTheme(midnight).values.terminals['terminal-contrast']).toBe('1');
   });
 });
