@@ -245,7 +245,7 @@
   --danger-text: var(--text-dim);
   --private: var(--text-dim);
   --private-text: var(--text-dim);
-  color: var(--text-dim);
+  color: var(--text);
 }
 
 .phaseItems {
