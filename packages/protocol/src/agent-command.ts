@@ -172,6 +172,7 @@ function scanAgy(
     nameRefs: Set<string>;
     associative: Set<string>;
     inFunction?: boolean;
+    returned?: 'possibly' | 'always';
     posix?: boolean | null;
     saved?: Home;
     parent?: Scope;
@@ -317,7 +318,13 @@ function scanAgy(
       for (; i <= end; i++) {
         if (scope === root) visited.clear();
         const call = calls[i]!;
-        visit(call, job, conditionalCall || conditionalPipeline, aliases);
+        const guarded = conditionalCall || conditionalPipeline || job.returned === 'possibly';
+        visit(call, job, guarded, aliases);
+        if (job.returned === 'always') {
+          if (!background) return;
+          i = end + 1;
+          break;
+        }
         conditionalPipeline =
           job.lastpipe !== false &&
           (call.separator === '|' || call.separator === '|&') &&
@@ -547,6 +554,13 @@ function scanAgy(
         conditionalCall || parsed.conditional || (variable !== 'PATH' && scope.home === null)
           ? null
           : assigned;
+    if (program === 'return' && scope.inFunction) {
+      scope.returned =
+        parsed.conditional || conditionalCall || bodies || parsed.redirects.length
+          ? 'possibly'
+          : 'always';
+      return;
+    }
     const previousMode = scope.posix;
     const option = words[index + 1];
     if (

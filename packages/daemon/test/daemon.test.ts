@@ -1709,6 +1709,10 @@ describe('daemon over its socket', () => {
         wrapped: { command: `sh -c '${variable}="${work}" exec agy --server'`, resume: null },
         skipped: { command: 'if false; then agy() { codex; }; fi; agy', resume: null },
         work: { command: `run() { local ${variable}="${work}"; agy; }; run`, resume: null },
+        returned: {
+          command: `setup() { return; declare -gx ${variable}="${work}"; }; setup; agy --server`,
+          resume: null,
+        },
         global: {
           command: `setup() { declare -gx ${variable}="${work}"; }; setup; agy --server`,
           resume: null,
@@ -1756,6 +1760,9 @@ describe('daemon over its socket', () => {
       { agent: 'gemini', configDir: join(work, '.gemini', 'config') },
     ]);
     expect(await check('skipped')).toMatchObject([
+      { agent: 'gemini', configDir: join(home, '.gemini', 'config') },
+    ]);
+    expect(await check('returned')).toMatchObject([
       { agent: 'gemini', configDir: join(home, '.gemini', 'config') },
     ]);
     expect(await check('global')).toMatchObject([

@@ -884,6 +884,39 @@ it('uses the home at a shell function call and ignores unused assignments', () =
   expect(isAgyCommand('launch() { agy; }; run() { launch; }; run')).toBe(true);
 });
 
+it.each(['return', 'return 1', 'builtin return', 'command return', '{ return; }'])(
+  'ignores declarations and launches after a function exits with %s',
+  (exit) => {
+    const setup = `setup() { ${exit}; declare -gx HOME=/wrong; agy; }; setup; `;
+    expect(agyCommand(setup + 'agy --server')).toEqual({ home: undefined });
+    expect(isAgyCommand(setup + 'codex')).toBe(false);
+  },
+);
+
+it('keeps changes made before a function returns and resumes its caller', () => {
+  const helper = 'setup() { declare -gx HOME=/work; return; declare -gx HOME=/wrong; }; ';
+  expect(agyCommand(helper + 'run() { setup; agy; }; run')?.home).toBe('/work');
+  expect(agyCommand(helper + 'setup; HOME=/fixed agy')?.home).toBe('/fixed');
+});
+
+it.each(['(return)', 'return | cat', 'true | return', 'return & wait', 'echo return'])(
+  'keeps scanning the function after %s',
+  (step) => {
+    expect(agyCommand(`setup() { ${step}; declare -gx HOME=/work; }; setup; agy`)?.home).toBe(
+      '/work',
+    );
+  },
+);
+
+it.each(['test -n "$MODE" && return', 'if test -n "$MODE"; then return; fi'])(
+  'leaves the Gemini folder unknown when a function might return early with %s',
+  (step) => {
+    const setup = `setup() { ${step}; declare -gx HOME=/work; }; setup; `;
+    expect(agyCommand(setup + 'agy')?.home).toBeNull();
+    expect(agyCommand(setup + 'HOME=/fixed agy')?.home).toBe('/fixed');
+  },
+);
+
 it.each(['unset HOME', 'export -n HOME'])(
   'checks which Bash declarations reach agy after %s',
   (setup) => {
