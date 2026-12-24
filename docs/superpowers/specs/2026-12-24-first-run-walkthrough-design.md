@@ -46,7 +46,7 @@ Each of these makes the feature a failure:
 2. A demo session in the daemon. More of the app is real. It needs a fake repository and a fake pull request, and every feature that counts, polls, restarts or notifies needs an exception for them.
 3. Slides with pictures. It is the least work. The user cannot try anything, and the pictures go out of date.
 
-This design uses the first approach. I recommended it on 2026-12-24, and the owner then asked for three tours and this document without choosing another. The owner confirms it with this document.
+This design uses the first approach. I recommended it on 2026-12-24, and the owner then asked for three tours and this document without choosing another. The owner approved it with this document.
 
 The first approach has three ways to keep the demo apart from the live app:
 
@@ -96,7 +96,7 @@ Step 3 is "Recommended settings".
 - Worktrees: a new session gets its own branch and folder beside the repository. It is on. Setup shows it because new folders beside a repository surprise people.
 - GitHub: the step shows whether the GitHub CLI (`gh`) is ready. If it is missing or not signed in, the step gives the command to run and "Look again". Pull requests, reviews and auto-fix need it.
 
-The last screen says that setup is done. It offers the sessions tour as the main action, the reviews and projects tours beside it, and "Open a repo", which opens the launcher.
+The last screen says that setup is done. It offers the sessions tour as the main action, the other tours that shipped beside it, and "Open a repo", which opens the launcher.
 
 ### How a tour works
 
@@ -110,7 +110,7 @@ A tour is a list of stops. Each stop names a place in the app, the element that 
 - With reduced motion, the highlight does not move with an animation.
 - The card is announced to screen readers and takes the focus on each stop.
 
-The last stop offers the next tour and "Back to sessionhub".
+The last stop offers "Back to sessionhub", and the next tour if one shipped.
 
 ### The demo page
 
@@ -167,7 +167,7 @@ If Claude Code is not the default agent, the last stop says that reviews need it
 
 ### Later entry points
 
-- Settings has a Walkthrough group in General: one button for each tour, and "Run setup again".
+- Settings has a Walkthrough group in General: one button for each tour that shipped, and "Run setup again".
 - The empty Reviews section of the sidebar shows "New to reviews? Take the tour", with a dismiss button. The Projects section does the same. The line goes away for good after the user takes the tour or dismisses the line. It also goes away while the section has a review or a project.
 - The empty main area links to the sessions tour.
 
@@ -178,6 +178,8 @@ An existing user sees only these entry points.
 - Demo data, and three tours: sessions, reviews and projects.
 - Setup covers the critical settings: the folders to search, and a recommendation to turn on auto-fix.
 - Storybook rounds for each tour are part of the plan.
+- The tours ship one at a time, sessions first, because they are the most polished. The projects tour waits until the owner finishes the evaluation of projects.
+- The owner approved this design and the plan on 2026-12-24.
 
 ## My calls
 

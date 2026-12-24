@@ -14,21 +14,23 @@
 
 Each row is one step of the project plan. A "ship" step is one pull request to `main`, useful on its own. An "agree" step ends with the approval of the stories by the owner. Its code merges with the "ship" step.
 
-| Step                                           | Result                                                                               | Needs    |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------ | -------- |
-| 1. Tour foundation                             | PR: the tour page, the fake bridge and the card layer, with no tour a user can reach |          |
-| 2. Agree on the sessions tour                  | Approved stories. They also settle the look of the card for all tours                | 1        |
-| 3. Ship the sessions tour                      | PR: the tour, and the Walkthrough group in Settings                                  | 2        |
-| 4. Setup requests                              | PR: `setup.folders`, `setup.github`, the folder dialog, Look again                   |          |
-| 5. Agree on setup                              | Approved stories of welcome, the three steps and the last screen                     |          |
-| 6. Ship setup                                  | PR: setup, and the welcome screen at first launch                                    | 3, 4, 5  |
-| 7. Agree on the reviews tour                   | Approved stories                                                                     | 2        |
-| 8. Ship the reviews tour                       | PR: the tour, and the line in the Reviews section                                    | 3, 7     |
-| 9. Agree on the projects tour                  | Approved stories                                                                     | 2        |
-| 10. Ship the projects tour                     | PR: the tour, and the line in the Projects section                                   | 3, 9     |
-| 11. Test the whole walkthrough and document it | PR: app test, README                                                                 | 6, 8, 10 |
+The tours ship one at a time (owner, 2026-12-24). Sessions come first, because they are the most polished. Setup then offers only the tours that shipped. Projects come last, and step 10 waits until the owner finishes the evaluation of projects.
 
-Steps 1, 4 and 5 can start at once. After step 2, steps 7 and 9 can run at the same time as step 3. The welcome screen waits for step 3, so that setup always ends with a tour to offer.
+| Step                                 | Result                                                                               | Needs                        |
+| ------------------------------------ | ------------------------------------------------------------------------------------ | ---------------------------- |
+| 1. Tour foundation                   | PR: the tour page, the fake bridge and the card layer, with no tour a user can reach |                              |
+| 2. Agree on the sessions tour        | Approved stories. They also settle the look of the card for all tours                | 1                            |
+| 3. Ship the sessions tour            | PR: the tour, and the Walkthrough group in Settings                                  | 2                            |
+| 4. Setup requests                    | PR: `setup.folders`, `setup.github`, the folder dialog, Look again                   |                              |
+| 5. Agree on setup                    | Approved stories of welcome, the three steps and the last screen                     |                              |
+| 6. Ship setup                        | PR: setup, and the welcome screen at first launch                                    | 3, 4, 5                      |
+| 7. Test and document the walkthrough | PR: app test, README                                                                 | 6                            |
+| 8. Agree on the reviews tour         | Approved stories                                                                     | 7                            |
+| 9. Ship the reviews tour             | PR: the tour, and the line in the Reviews section                                    | 8                            |
+| 10. Agree on the projects tour       | Approved stories                                                                     | 9, and the word of the owner |
+| 11. Ship the projects tour           | PR: the tour, and the line in the Projects section                                   | 10                           |
+
+After step 7, a new user has the complete first version: setup and the sessions tour. Steps 4 and 5 can run at the same time as steps 1 to 3.
 
 ## Global constraints
 
@@ -55,9 +57,9 @@ Each line has its test in the step that owns the code.
 
 | Name                                                       | Producer | Consumer      | Realization                                 |
 | ---------------------------------------------------------- | -------- | ------------- | ------------------------------------------- |
-| `Tour`, `TourStop`, `TourPlace`, `DemoWorld`               | 1        | 2, 3, 7 to 10 | merged by step 1                            |
+| `Tour`, `TourStop`, `TourPlace`, `DemoWorld`               | 1        | 2, 3, 8 to 11 | merged by step 1                            |
 | `setup.folders`, `setup.github`, `pickFolder`, `lookAgain` | 4        | 5, 6          | step 5 uses the types below with story data |
-| `PageAddress`                                              | 1        | 3, 6, 8, 10   | merged by step 1                            |
+| `PageAddress`                                              | 1        | 3, 6, 9, 11   | merged by step 1                            |
 
 ## Conventions
 
@@ -222,7 +224,7 @@ lookAgain(): Promise<boolean>;
 **Files:** in `features/setup/`: `SetupPage.tsx`, `SetupPage.module.css`, `Welcome.tsx`, `AgentsStep.tsx`, `FoldersStep.tsx`, `RecommendedStep.tsx`, `SetupDone.tsx`, `SetupPage.stories.tsx`
 
 - [ ] Build the screens on story data with the types of step 4. `SetupPage({ onClose, onOpenLauncher, onStartTour })` owns the current step. Reuse `useInstallStatus`, `useIntegrationChanges` and `useSave`. Move `useSave` out of `SettingsView.tsx` to `settings/useSave.ts`.
-- [ ] Add stories of the welcome screen, and of the last screen with one tour and with three. For agents: none found, only Codex, both, and Codex as default. For folders: repositories found, none found, and a missing folder. For the settings: GitHub ready, GitHub signed out, and auto-fix on. Each text that the spec asks for shows in one of them, such as `/hooks` for Codex and the access question of macOS.
+- [ ] Add stories of the welcome screen, and of the last screen with one tour and with two. For agents: none found, only Codex, both, and Codex as default. For folders: repositories found, none found, and a missing folder. For the settings: GitHub ready, GitHub signed out, and auto-fix on. Each text that the spec asks for shows in one of them, such as `/hooks` for Codex and the access question of macOS.
 - [ ] Give the owner the links and change the stories until the owner approves.
 
 ## Step 6. Ship setup
@@ -234,7 +236,13 @@ lookAgain(): Promise<boolean>;
 - [ ] Add "Run setup again" to the Walkthrough group.
 - [ ] Start the app with an empty profile and an empty configuration, and complete setup. Run all checks and open a PR.
 
-## Step 7. Agree on the reviews tour
+## Step 7. Test and document the walkthrough
+
+- [ ] Add `apps/desktop/e2e/walkthrough.spec.ts` on a test daemon with no session. The welcome screen shows. The test adds a folder with one repository and sees the count 1. It turns auto-fix on and reads it from the configuration. It takes the sessions tour to the end and lands on the normal page. The daemon then has no session, and a restart of the app shows no welcome screen.
+- [ ] Rewrite the start of the README section on connecting agents: open the app and follow setup. Keep the commands for people who prefer a terminal. Describe setup and the sessions tour in one paragraph. Steps 9 and 11 extend it. Add the rule for `data-tour` and demo data to `docs/development.md`.
+- [ ] Run `make check` and `make e2e-app`. Open a PR.
+
+## Step 8. Agree on the reviews tour
 
 **Files:** `features/tour/reviews-tour.ts`, `features/tour/demo/reviews.ts`, `features/tour/ReviewsTour.stories.tsx`
 
@@ -242,27 +250,21 @@ lookAgain(): Promise<boolean>;
 - [ ] If `defaultAgent` is not `claude`, the last stop adds that reviews need Claude Code as the default agent, with an action that opens Settings at Agents.
 - [ ] Add one story for each stop, and one of the last stop with `codex`. Give the owner the links and change the stories until the owner approves.
 
-## Step 8. Ship the reviews tour
+## Step 9. Ship the reviews tour
 
 - [ ] Register the tour. The shared test of step 3 then covers it.
 - [ ] Add `features/tour/TourOffer.tsx`: "New to reviews? Take the tour", with a dismiss button. Show it in the empty Reviews section while `tourState('reviews')` is `new`. Test that a start asks first, that dismiss hides it for good, and that a review hides it.
 - [ ] Take the tour in the running app. Run all checks and open a PR.
 
-## Step 9. Agree on the projects tour
+## Step 10. Agree on the projects tour
 
 **Files:** `features/tour/projects-tour.ts`, `features/tour/demo/projects.ts`, `features/tour/ProjectsTour.stories.tsx`
 
 - [ ] Write the six stops of the spec. The actions are: confirm the plan change that waits, and accept or reject the decision.
 - [ ] Add one story for each stop. Give the owner the links and change the stories until the owner approves.
 
-## Step 10. Ship the projects tour
+## Step 11. Ship the projects tour
 
-- [ ] Register the tour, and show `TourOffer` in the empty Projects section. If step 8 did not merge yet, create `TourOffer` here as step 8 describes it.
+- [ ] Register the tour, and show `TourOffer` in the empty Projects section.
 - [ ] Take the tour in the running app. Run all checks and open a PR.
-
-## Step 11. Test the whole walkthrough and document it
-
-- [ ] Add `apps/desktop/e2e/walkthrough.spec.ts` on a test daemon with no session. The welcome screen shows. The test adds a folder with one repository and sees the count 1. It turns auto-fix on and reads it from the configuration. It takes the sessions tour to the end and lands on the normal page. The daemon then has no session, and a restart of the app shows no welcome screen.
-- [ ] Rewrite the start of the README section on connecting agents: open the app and follow setup. Keep the commands for people who prefer a terminal. Describe the tours in one paragraph. Add the rule for `data-tour` and demo data to `docs/development.md`.
-- [ ] Run `make check` and `make e2e-app`. Open a PR.
 - [ ] Delete this plan in the last commit, after every step is done.
