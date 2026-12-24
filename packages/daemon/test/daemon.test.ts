@@ -1799,6 +1799,8 @@ describe('daemon over its socket', () => {
           resume: null,
         },
         afterSubshell: { command: `(echo /work) | read ${variable}; agy --server`, resume: null },
+        arrayInput: { command: `mapfile -t ${variable} <<< /work; agy`, resume: null },
+        pattern: { command: `exec /tools/[ab]/agy; ${variable}="${work}" agy`, resume: null },
         debugTrap: { command: `trap '${variable}=/other' DEBUG; agy`, resume: null },
         append: { command: `declare -n ref=${variable}; export ref+=/work; agy`, resume: null },
         successful: {
@@ -1875,7 +1877,7 @@ describe('daemon over its socket', () => {
       { agent: 'gemini', configDir: join(home, '.gemini', 'config'), hooks: false },
     ]);
     expect(await check('conditionalCall')).toEqual([]);
-    for (const profile of ['debugTrap', 'append', 'options']) {
+    for (const profile of ['debugTrap', 'append', 'options', 'arrayInput', 'pattern']) {
       expect(await check(profile)).toMatchObject([
         { agent: 'gemini', configDir: '', problem: expect.stringContaining('--config-dir') },
       ]);

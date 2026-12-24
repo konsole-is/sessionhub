@@ -13,6 +13,7 @@ export function fillTemplate(template: string, values: Record<string, string>): 
 
 /** Where a word is in its line. */
 interface Span {
+  pattern: boolean;
   start: number;
   end: number;
 }
@@ -125,7 +126,9 @@ export function isAgyExecutableName(name: string): boolean {
 
 /** Recognizes possible agy terminal launches in shell branches and groups, excluding known checks. */
 export function isAgyCommand(command: string, shell = 'bash'): boolean {
-  return scanAgy(command, shell, 'HOME', { includeExecFallback: true }) !== undefined;
+  return (
+    scanAgy(command, shell, 'HOME', { interactive: true, includeExecFallback: true }) !== undefined
+  );
 }
 
 type ExecProbe = (target: string, searchPath: string | null | undefined) => boolean | undefined;
@@ -202,6 +205,7 @@ function scanAgy(
     interactive?: boolean;
     subshell?: boolean;
     execfail?: boolean;
+    errexit?: boolean;
     home: Home;
     attributed?: boolean;
     integerScopes: Map<string, boolean>[];
@@ -366,6 +370,10 @@ function scanAgy(
     if (scope.expandAliases === null)
       for (const [name, alias] of aliases) aliases.set(name, { ...alias, conditional: true });
     return aliases;
+  };
+  const stopShell = (scope: Scope) => {
+    for (let frame: Scope | undefined = scope; frame; frame = frame.parent)
+      frame.returned = 'always';
   };
   const entersLoop = (group: ShellGroup, scope: Scope, aliases: Aliases) => {
     const header = group.calls[0];
@@ -615,6 +623,7 @@ function scanAgy(
             interactive: scope.interactive,
             subshell: body.subshell || scope.subshell,
             execfail: scope.execfail,
+            errexit: scope.errexit,
           };
           if (!body.subshell) child.parent = scope;
           if (assigned !== undefined) child.saved = scope.home;
@@ -631,6 +640,7 @@ function scanAgy(
             scope.lastpipe = child.lastpipe;
             scope.jobControlOff = child.jobControlOff;
             scope.execfail = child.execfail;
+            scope.errexit = child.errexit;
             if (child.debugTrap) scope.debugTrap = true;
             if (scope.posix !== child.posix) {
               scope.posix = child.posix;
@@ -679,6 +689,19 @@ function scanAgy(
     const unconditionalHere =
       !parsed.conditional && !bodies && !parsed.redirects.length && !scope.debugTrap;
     const unconditional = unconditionalHere && !conditionalCall;
+    if (
+      scope === root &&
+      scope.errexit &&
+      unconditional &&
+      !unbound &&
+      program === 'false' &&
+      !parsed.negated &&
+      parsed.separator !== '&&' &&
+      parsed.separator !== '||'
+    ) {
+      stopShell(scope);
+      return;
+    }
     const exits =
       program === 'exit' &&
       (words.length === index + 1 ||
@@ -694,7 +717,7 @@ function scanAgy(
         (words.length === index + 2 && /^[1-9]\d*$/.test(words[index + 1]!)))
     )
       return Number(words[index + 1] ?? 1);
-    const target = shell === 'bash' && program === 'exec' && execTarget(words, index + 1);
+    const target = shell === 'bash' && program === 'exec' && execTarget(parsed, index + 1);
     const canContinue = !scope.subshell && (scope.interactive || scope.execfail);
     const inheritedPath = scope.home === unsetPath ? '' : scope.home;
     const runnable =
@@ -710,8 +733,7 @@ function scanAgy(
         ? 'failed-exec'
         : undefined;
     if (unconditional && (exits || replacesShell)) {
-      for (let frame: Scope | undefined = scope; frame; frame = frame.parent)
-        frame.returned = 'always';
+      stopShell(scope);
       if (exits) return;
     }
     if (program === 'return' && scope.inFunction) {
@@ -749,13 +771,23 @@ function scanAgy(
       scope.posix = conditionalCall || parsed.conditional ? null : program === 'setopt';
     if (previousMode !== scope.posix) visited.clear();
     if (shell === 'bash' && program === 'set') {
+      let noexec = false;
       for (let i = index + 1; /^[-+][a-zA-Z]+$/.test(words[i] ?? ''); i++) {
         const flags = words[i]!;
-        const monitor = flags.includes('o') && words[++i] === 'monitor';
-        if (monitor || flags.includes('m')) {
+        const setting = flags.includes('o') ? words[++i] : undefined;
+        if (setting === 'errexit' || flags.includes('e')) {
+          scope.errexit = unconditional && flags.startsWith('-');
+          visited.clear();
+        }
+        if (setting === 'noexec' || flags.includes('n')) noexec = flags.startsWith('-');
+        if (setting === 'monitor' || flags.includes('m')) {
           scope.jobControlOff = !conditionalCall && !parsed.conditional && flags.startsWith('+');
           visited.clear();
         }
+      }
+      if (noexec && unconditional && !scope.interactive) {
+        stopShell(scope);
+        return;
       }
     }
     if (shell === 'bash' && program === 'shopt' && (option === '-u' || option === '-s')) {
@@ -862,6 +894,16 @@ function scanAgy(
         (assigns(destination, false) || assigns('OPTARG', false) || scope.nameRefs.has('OPTIND'))
       )
         scope.home = null;
+      return;
+    }
+    if (shell === 'bash' && (program === 'mapfile' || program === 'readarray')) {
+      let i = index + 1;
+      while (words[i]?.startsWith('-')) {
+        const flag = words[i++]!;
+        if (flag === '--') break;
+        if (/^-t*[cCdnOsu]$/.test(flag)) i++;
+      }
+      if (assigns(words[i] ?? 'MAPFILE', false)) scope.home = null;
       return;
     }
     if (program === 'read') {
@@ -1087,6 +1129,8 @@ function shellWord(
   let position: 'command' | 'argument' | 'inside' = 'command';
   let testStart = start;
   let numericTest = false;
+  let pattern = false;
+  let brace = false;
   let i = start;
   if (mode === 'command' && bashOrZsh(shell) && /^\[\[(?=\s)/.test(line.slice(start))) {
     closers.push(']]');
@@ -1098,6 +1142,11 @@ function shellWord(
     const next = line[i + 1];
     const close = closers.at(-1);
     if (!close && (/[ \t\n;|&]/.test(c) || startsRedirect(line, i, shell))) break;
+    if (!close && shell === 'bash') {
+      if (c === '{' || c === '}') brace = c === '{';
+      if ('*?['.includes(c) || (brace && (c === ',' || (c === '.' && next === '.'))))
+        pattern = true;
+    }
     if (close === '))' && c === ')') {
       if (next !== ')') return { word: '', end: start };
       arithmetic.push(line.slice(start + 2, i));
@@ -1228,7 +1277,7 @@ function shellWord(
     }
     word += c;
   }
-  return { word, end: i };
+  return { word, end: i, pattern };
 }
 
 /** Simple Bash commands with redirects and separators kept apart from arguments. Omit heredoc bodies first. */
@@ -1338,13 +1387,15 @@ function readAssigns(
   return words.slice(index).some(target);
 }
 
-function execTarget(words: string[], index: number) {
-  while (/^-[cl]*a?$/.test(words[index] ?? '')) {
-    if (words[index++]!.endsWith('a')) index++;
+function execTarget({ words, spans }: ShellCall, index: number) {
+  while (/^-[cl]*(?:a.*)?$/.test(words[index] ?? '')) {
+    if (/^-[cl]*a$/.test(words[index++]!)) index++;
   }
   if (words[index] === '--') index++;
   const target = words[index];
-  return target && !target.startsWith('-') && !/[$`*?]/.test(target) ? target : undefined;
+  return target && !target.startsWith('-') && !spans[index]?.pattern && !/[$`]/.test(target)
+    ? target
+    : undefined;
 }
 
 function functionRemoval(shell: string, words: string[], index: number) {
@@ -1624,7 +1675,11 @@ function shellWords(
       }
     }
     const start = i;
-    const { word, end } = shellWord(
+    const {
+      word,
+      end,
+      pattern = false,
+    } = shellWord(
       command,
       start,
       shell,
@@ -1671,7 +1726,7 @@ function shellWords(
         }
       }
       if (argumentsAt !== undefined && word === '--') break;
-      spans.push({ start, end });
+      spans.push({ start, end, pattern });
       words.push(word);
     }
     insertion = end;
@@ -1718,6 +1773,7 @@ function shellScript(shell: string, words: string[], index: number) {
   let monitor: boolean | undefined;
   let lastpipe = false;
   let execfail = false;
+  let errexit = false;
   let posix = false;
   let noexec = false;
   while (
@@ -1734,6 +1790,7 @@ function shellScript(shell: string, words: string[], index: number) {
         if (flag === 'c') commandString = true;
         if (flag === 'i') interactive = enabled;
         if (flag === 'm') monitor = enabled;
+        if (flag === 'e') errexit = enabled;
         if (flag === 'n') noexec = enabled;
         if (flag === 'o' || flag === 'O') {
           const name = words[index++];
@@ -1742,6 +1799,7 @@ function shellScript(shell: string, words: string[], index: number) {
           if (flag === 'O' && name === 'lastpipe') lastpipe = enabled;
           if (flag === 'o' && name === 'monitor') monitor = enabled;
           if (flag === 'o' && name === 'posix') posix = enabled;
+          if (flag === 'o' && name === 'errexit') errexit = enabled;
           if (flag === 'o' && name === 'noexec') noexec = enabled;
         }
       }
@@ -1770,6 +1828,7 @@ function shellScript(shell: string, words: string[], index: number) {
     if (noexec) return;
     if (posix) scripts.push('set -o posix');
     if (shell === 'bash' && !(monitor ?? interactive)) scripts.push('set +m');
+    if (errexit) scripts.push('set -e');
     if (execfail) scripts.push('shopt -s execfail');
     if (lastpipe) scripts.push('shopt -s lastpipe');
     if (shell === 'bash' && !(expandAliases ?? (interactive || posix)))
@@ -1839,6 +1898,7 @@ function agentCommand(
     }
     if (env && ['--ignore-environment', '-', `--unset=${variable}`, `-u${variable}`].includes(word))
       home = resetHome;
+    if (agent === 'agy' && shell === 'bash' && !env && assignment.test(word)) break;
     if (word.startsWith('HOME=') || (env && ['-uHOME', '--unset=HOME'].includes(word)))
       changesHome = true;
     if (word.startsWith(variable + '=')) {
@@ -1846,10 +1906,14 @@ function agentCommand(
         agent === 'agy'
           ? assignedHome(command, spans[index]!, word, variable)
           : word.slice(variable.length + 1);
-      if (agent === 'agy' && env && home?.startsWith('~') && (shell !== 'bash' || posix !== false))
+      if (
+        agent === 'agy' &&
+        env &&
+        (spans[index]?.pattern || (home?.startsWith('~') && (shell !== 'bash' || posix !== false)))
+      )
         home = null;
     }
-    if (agent === 'agy' && exec && /^-[cl]+a?$/.test(word) && word.includes('c')) home = null;
+    if (agent === 'agy' && exec && /^-l*c[cl]*(?:a.*)?$/.test(word)) home = null;
     if (assignment.test(word)) continue;
     if (bashOrZsh(shell) && agent === 'agy') {
       const update = assignmentUpdate.exec(word)?.[1];
@@ -1889,7 +1953,7 @@ function agentCommand(
       agent === 'agy' &&
       (variable === 'HOME' || variable === 'USERPROFILE' || variable === 'PATH') &&
       commandShells.has(program);
-    let executable: string | null = word;
+    let executable: string | null = agy && spans[index]?.pattern ? null : word;
     if (wrapper) {
       const nested = shellScript(program, words, index + 1);
       const unknown = home === undefined ? unknownHome : home === null;

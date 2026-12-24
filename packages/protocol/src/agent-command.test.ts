@@ -1005,6 +1005,69 @@ it('uses the PATH at each bare exec to decide whether Bash reaches a fallback', 
   });
 });
 
+it('distinguishes Bash exec arguments from environment assignments', () => {
+  expect(agyCommand('exec HOME=/wrong agy; codex')).toBeUndefined();
+  expect(agyCommand('command HOME=/wrong agy; codex')).toBeUndefined();
+  expect(agyCommand('exec HOME=/wrong agy; HOME=/right agy')?.home).toBe('/right');
+  expect(agyCommand('HOME=/work exec agy')?.home).toBe('/work');
+  expect(agyCommand('exec env HOME=/work agy')?.home).toBe('/work');
+  expect(agyCommand('exec -aname agy; HOME=/wrong agy')).toEqual({ home: undefined });
+  expect(agyCommand('exec -caname agy; HOME=/wrong agy')).toEqual({ home: null });
+  expect(agyCommand('exec -acustom agy')).toEqual({ home: undefined });
+});
+
+it('does not probe an expanded path as a literal Bash exec target', () => {
+  const scan = (script: string) => agyCommand(script, 'bash', 'HOME', () => false);
+  for (const dir of ['[ab]', 'a*', 'a?', '{a,b}']) {
+    const file = '/tools/' + dir + '/agy';
+    expect(scan(`exec ${file}; HOME=/fallback agy`)?.home).toBeNull();
+    expect(scan(`exec "${file}"; HOME=/fallback agy`)?.home).toBe('/fallback');
+    expect(scan(`${file} --server`)?.executable).toBeNull();
+    expect(scan(`"${file}" --server`)?.executable).toBe(file);
+    expect(scan(`env HOME=/work/${dir} agy`)?.home).toBeNull();
+    expect(scan(`env HOME="/work/${dir}" agy`)?.home).toBe('/work/' + dir);
+    expect(scan(`HOME=/work/${dir} agy`)?.home).toBe('/work/' + dir);
+  }
+  expect(scan('exec /tools/\\[ab\\]/agy; HOME=/fallback agy')?.home).toBe('/fallback');
+});
+
+it('tracks Bash array input that replaces an exported home', () => {
+  for (const name of ['mapfile', 'readarray']) {
+    expect(agyCommand(`${name} -t -n 1 HOME <<< /work; agy`)?.home).toBeNull();
+    expect(agyCommand(`declare -n dest=HOME; ${name} -t dest; agy`)?.home).toBeNull();
+    expect(agyCommand(`${name} -t USERPROFILE; agy`, 'bash', 'USERPROFILE')?.home).toBeNull();
+    expect(agyCommand(`${name} -d HOME values; agy`)?.home).toBeUndefined();
+    expect(agyCommand(`echo /work | ${name} -t HOME; agy`)?.home).toBeUndefined();
+    expect(agyCommand(`${name} HOME; HOME=/fixed agy`)?.home).toBe('/fixed');
+  }
+});
+
+it('respects errexit on an unguarded Bash failure', () => {
+  expect(agyCommand("bash -c 'set -e; false; agy'")).toBeUndefined();
+  expect(agyCommand("bash -ec 'false; agy'")).toBeUndefined();
+  expect(agyCommand("bash -o errexit -c 'false; agy'")).toBeUndefined();
+  for (const step of [
+    'false || agy',
+    'false && :; agy',
+    '! false; agy',
+    '(false || :); agy',
+    'false | true; agy',
+    'set +e; false; agy',
+    'false() { :; }; false; agy',
+    'if false; then :; fi; agy',
+  ])
+    expect(agyCommand(`bash -ec '${step}'`)).toBeDefined();
+});
+
+it('stops scanning when a noninteractive Bash script enables noexec mode', () => {
+  expect(agyCommand("bash -c 'set -n; agy'")).toBeUndefined();
+  expect(agyCommand("bash -c 'set -o noexec; agy'")).toBeUndefined();
+  expect(agyCommand("bash -c 'false && set -n; agy'")).toBeDefined();
+  expect(agyCommand("bash -c '(set -n); agy'")).toBeDefined();
+  expect(agyCommand('set -n; agy')).toBeDefined();
+  expect(isAgyCommand('set -n; agy')).toBe(true);
+});
+
 it('skips the success branch after a failed exec in a command chain', () => {
   const scan = (script: string) => agyCommand(script, 'bash', 'HOME', () => false);
   expect(scan('exec /missing && agy; codex')).toBeUndefined();
