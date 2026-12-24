@@ -51,8 +51,9 @@ describe('a look to try', () => {
     let release = () => {};
     let wait = Promise.resolve();
     const { tryTheme } = installBridge({ 'config.get': () => wait.then(() => answer) });
+    window.sessionhub!.startTheme = themeSettingsSchema.parse({ use: 'phosphor' });
     renderWithQueries(<AppTheme />);
-    await waitFor(() => expect(localStorage.getItem('sessionhub.theme')).not.toBeNull());
+    await waitFor(() => expect(accent()).toBe(midnightAccent));
     act(() => tryTheme(neon, false));
     wait = new Promise((resolve) => (release = resolve));
     answer = withTheme({ use: 'kept', kept: { ...neon, base: { ...neon.base, corners: 0 } } });
@@ -65,9 +66,11 @@ describe('a look to try', () => {
   });
 
   it('moves only when animations are on', async () => {
-    const { tryTheme } = installBridge({ 'config.get': () => withTheme({ animations: false }) });
+    const { tryTheme } = installBridge({
+      'config.get': () => withTheme({ use: 'phosphor', animations: false }),
+    });
     renderWithQueries(<AppTheme />);
-    await waitFor(() => expect(localStorage.getItem('sessionhub.theme')).toContain('false'));
+    await waitFor(() => expect(accent()).toBe(phosphorAccent));
     act(() =>
       tryTheme(
         builtInThemes.find(({ id }) => id === 'christmas')!,

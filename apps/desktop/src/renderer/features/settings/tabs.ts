@@ -1,3 +1,5 @@
+import { builtInThemes } from '@sessionhub/protocol/themes';
+
 /** The tabs of Settings, in the order of the sidebar. */
 export type SectionId =
   | 'general'
@@ -90,7 +92,15 @@ export const settingsTabs: readonly SettingsTab[] = [
         id: 'built-in-themes',
         title: 'Built in',
         description: 'Apply a theme to change the whole app at once.',
-        words: ['theme', 'color', 'dark', 'light', 'look', 'style'],
+        words: [
+          'theme',
+          'color',
+          'dark',
+          'light',
+          'look',
+          'style',
+          ...builtInThemes.map(({ name }) => name),
+        ],
       },
       {
         id: 'your-themes',

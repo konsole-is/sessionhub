@@ -6,8 +6,8 @@ import styles from './Settings.module.css';
 /**
  * One titled group of a Settings tab, with the title and description that `settingsTabs` gives
  * it. `description` takes the place of that description, for one that changes with the
- * settings. Without `card`, the children show without the frame, for an editor that draws its
- * own.
+ * settings. A search also finds the group by `names`, which only a group with words can have.
+ * Without `card`, the children show without the frame, for an editor that draws its own.
  *
  * During a search, the group shows whole when its title, its description, its words or the
  * label of its tab match. Otherwise it shows only its matching settings, and it hides when none
@@ -17,11 +17,13 @@ import styles from './Settings.module.css';
 export function SettingsGroup({
   id,
   description,
+  names = [],
   card = true,
   children,
 }: {
   id: GroupId;
   description?: ReactNode;
+  names?: readonly string[];
   card?: boolean;
   children: ReactNode;
 }) {
@@ -31,7 +33,7 @@ export function SettingsGroup({
   const text = description ?? group.description;
   const { query } = useSettingsSearch();
   const searching = query.trim() !== '';
-  const whole = searching && matches(query, group.title, text, tab.label, group.words ?? []);
+  const whole = searching && matches(query, group.title, text, tab.label, group.words ?? [], names);
   const [empty, setEmpty] = useState(false);
   useLayoutEffect(() => {
     if (!searching || whole || group.words) return;
