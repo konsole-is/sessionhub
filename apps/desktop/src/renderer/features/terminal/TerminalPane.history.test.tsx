@@ -367,6 +367,34 @@ describe('terminal history on demand', () => {
     expect(reads()).toHaveLength(1);
   });
 
+  it.each([
+    ['abcdefghijk你0123456789Xanchor', 78, 8, 'Xanchor', '3456789X'],
+    ['abcdefghijk 你0123456789Xanchor', 78, 8, 'Xanchor', 'Xanchor'],
+    ['abcdefghij你界0123456789Xanchor', 78, 8, 'Xanchor', 'Xanchor'],
+    ['abcdefghijkl你0123456789🤔anchor', 118, 13, '🤔anchor', '🤔anchor'],
+  ] as const)(
+    'keeps the first visible character when resizing during a history read (case %#)',
+    async (line, width, cols, before, after) => {
+      const page = Promise.withResolvers<Page>();
+      const { term, live, reads } = await open(() => page.promise, line + '\r\nprompt');
+      await live('\r\nnext');
+      term.scrollToLine(2);
+      const top = () => text(term, term.buffer.normal.viewportY);
+      expect(top()).toBe(before);
+      expect(reads()).toHaveLength(1);
+      await live('!');
+      fitTo(term, width, 32);
+      await waitFor(() => expect(term.cols).toBe(cols));
+      expect(top()).toBe(after);
+      page.resolve({ cols: 12, rows: 1, buffer: 'older' });
+      await waitFor(() => expect(text(term, 0)).toBe('older'));
+      expect(top()).toBe(after);
+      term.scrollToBottom();
+      await live('?');
+      expect(text(term, term.buffer.normal.baseY + term.buffer.normal.cursorY)).toBe('next!?');
+    },
+  );
+
   it('lets a newer jump reuse the pending page and own the final position', async () => {
     const page = Promise.withResolvers<Page>();
     const { term, pane, reads } = await open(() => page.promise);

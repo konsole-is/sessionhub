@@ -135,6 +135,15 @@ async function prepend(term: Terminal, page: Page, current: () => boolean) {
   }
 }
 
+function wrappedColumns(term: Terminal, row: number): number {
+  const { cols, buffer } = term;
+  const last = buffer.normal.getLine(row)?.getCell(cols - 1);
+  if (last?.getWidth() !== 1 || last.getChars()) return cols;
+  // xterm skips the empty final cell when a two-cell character wraps to the next row.
+  const next = buffer.normal.getLine(row + 1)?.getCell(0);
+  return next?.getWidth() === 2 ? cols - 1 : cols;
+}
+
 /** Shares one read between scrolling and message jumps. Dispose on exit or detach. */
 export function openScrollback(
   term: Terminal,
@@ -229,16 +238,23 @@ export function openScrollback(
       if (view.type === 'alternate' || view.viewportY === view.baseY) return resize();
       // Only a marker on the first row of a logical line survives unwrapping.
       let start = view.viewportY;
-      while (start && view.getLine(start)?.isWrapped) start--;
-      const offset = (view.viewportY - start) * term.cols;
+      let offset = 0;
+      while (start && view.getLine(start)?.isWrapped) {
+        start--;
+        offset += wrappedColumns(term, start);
+      }
       const marker = normalBuffer(term).addMarker(start);
       moving = true;
       try {
         resize();
         if (marker.isDisposed) return;
         let line = marker.line;
-        const last = line + Math.floor(offset / term.cols);
-        while (line < last && view.getLine(line + 1)?.isWrapped) line++;
+        while (offset > 0 && view.getLine(line + 1)?.isWrapped) {
+          const columns = wrappedColumns(term, line);
+          if (offset < columns) break;
+          offset -= columns;
+          line++;
+        }
         coreOf(term)._bufferService.scrollLines(line - view.viewportY);
       } finally {
         marker.dispose();

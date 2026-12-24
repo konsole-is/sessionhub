@@ -39,3 +39,5 @@ The fourth review confirmed the delayed-message fix and asked for a closer look 
 The fifth review asked for validation with xterm 6 in Electron. A Playwright test now compares every visible row before and after reopening a live PTY on the normal and alternate screens. It checks typing and the top row after narrowing the pane, then checks the reading position again after a terminal reset. The test uses a Unix PTY because Windows ConPTY translates the control sequences.
 
 Further review found two differences from a live terminal. Repeating the current size could reset the scroll region and lose a pending line wrap in a long session. A long unfinished cursor command could print its remaining characters after the user reopened the session. The daemon now skips redundant resizes and keeps the parameters xterm can use for both forms of CSI, including U+009B.
+
+Resizing while reading a wrapped line could move the viewport by a row. The desktop now excludes the empty cell that xterm leaves when a wide character wraps. Tests cover narrower and wider panes with live output arriving during a history read.
