@@ -573,6 +573,13 @@ export class Daemon {
     }
   }
 
+  private readonly resetGeminiTurn = (id: string, startedAt: number | 'canceled') => {
+    this.pendingStops.delete(id);
+    this.mcp.newTurn(id);
+    if (startedAt === 'canceled') this.turns.forget(id);
+    else void this.turns.start(id, startedAt);
+  };
+
   /**
    * Applies a hook event that came over the socket. At the end of a turn that left work
    * unreported or changed the main checkout, the answer asks Claude Code to keep the agent
@@ -586,10 +593,7 @@ export class Daemon {
     if (this.stopping && event.agent === 'gemini') return null;
     const gemini =
       event.agent === 'gemini'
-        ? await this.sessions.gemini.handle(event, this.turns, (id) => {
-            this.pendingStops.delete(id);
-            this.mcp.newTurn(id);
-          })
+        ? await this.sessions.gemini.handle(event, this.turns, this.resetGeminiTurn)
         : undefined;
     if (event.agent === 'gemini') {
       if (!gemini) return null;
@@ -685,10 +689,12 @@ export class Daemon {
           event.payload.continuationActive === true ||
           Number(event.payload.executionNum) > 0
         : event.payload.stop_hook_active === true;
+      const skipReminder =
+        again || !this.config.remindToReport || gemini?.turn?.hooksSeen === false;
       const [warning, reminder] = await Promise.all([
         this.checkoutWatch.check(session, this.reminderTimeoutMs),
         Promise.race([
-          this.turns.end(session.id, again || !this.config.remindToReport),
+          this.turns.end(session.id, skipReminder),
           new Promise<null>((done) => setTimeout(done, this.reminderTimeoutMs, null).unref()),
         ]).catch(() => null),
       ]);
@@ -1147,7 +1153,7 @@ export class Daemon {
             removed.mcpError ?? `Remove sessionhub from ${removed.mcpLeftIn} manually.`;
         return status;
       },
-      'gemini.status': (params) => this.sessions.gemini.report(params),
+      'gemini.status': (params) => this.sessions.gemini.report(params, this.resetGeminiTurn),
       'hooks.event': (event) => this.answerHook(event),
       'mcp.call': (params) => this.callMcp(params),
       'daemon.stop': () => {

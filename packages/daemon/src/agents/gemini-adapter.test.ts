@@ -589,3 +589,49 @@ it('keeps a permission request while a blank state makes the binding unavailable
   expect(a.session()).toMatchObject({ state: 'needs_you', attentionKind: 'permission' });
   expect(daemon.sessions.geminiStatus(a.id)).toBeUndefined();
 });
+
+it.each([
+  {
+    report: { waiting_for: 'answer', question: 'Where next?', options: ['A', 'B'] },
+    expected: { state: 'needs_you', attention: 'Where next?', attentionOptions: ['A', 'B'] },
+  },
+  {
+    report: { waiting_for: 'external', waiting_on: 'the build' },
+    expected: { state: 'waiting', attention: 'the build' },
+  },
+  {
+    report: {
+      waiting_for: 'done',
+      summary: 'Finished',
+      delivered: [{ item: 'A', delivered: 'B' }],
+    },
+    expected: { state: 'idle', done: { summary: 'Finished' } },
+  },
+])(
+  'applies a fresh $report.waiting_for report after both startup hooks timed out',
+  async ({ report, expected }) => {
+    const a = await start();
+    expect(await invoke('a')).toBeNull();
+    expect(await hook('a', 'PreToolUse')).toBeNull();
+    await a.status('a', { agent_state: 'working' });
+    await call('a', 'end_turn', report);
+    await a.status('a', { agent_state: 'working' });
+    await stop('a', { fullyIdle: false });
+    expect(a.session()).toMatchObject({ state: 'working', attention: null, done: null });
+    expect(await stop('a')).toBeNull();
+    expect(a.session()).toMatchObject(expected);
+  },
+);
+
+it('records the owner message once without losing a report when status precedes invocation', async () => {
+  const a = await start();
+  await a.status('a', { agent_state: 'working' });
+  await call('a', 'end_turn', { waiting_for: 'answer', question: 'New question?' });
+  await invoke('a');
+  await invoke('a');
+  expect(
+    daemon.store.activityOf([a.id]).filter((item) => item.text === 'Inspect this folder'),
+  ).toHaveLength(1);
+  expect(await stop('a')).toBeNull();
+  expect(a.session().attention).toBe('New question?');
+});
