@@ -62,6 +62,23 @@ describe('the style files', () => {
     },
   );
 
+  it.each(files)('%s keeps an outline on what the keyboard reaches', (path) => {
+    const rules =
+      readFileSync(join(root, path), 'utf8').match(/[^{}]*:focus-visible[^{}]*\{[^{}]*\}/g) ?? [];
+    expect(rules.filter((rule) => /outline: (?:none|0)\b/.test(rule))).toEqual([]);
+  });
+
+  it.each(files.filter((path) => !pictures.includes(path)))(
+    '%s fades no text with opacity, which lowers its contrast',
+    (path) => {
+      const rules =
+        readFileSync(join(root, path), 'utf8').match(/[^{}]*\{[^{}]*\bopacity: 0?\.\d[^{}]*\}/g) ??
+        [];
+      const withoutText = /disabled|\d%|\.arrow|\.wave/;
+      expect(rules.filter((rule) => !withoutText.test(rule.split('{')[0]!))).toEqual([]);
+    },
+  );
+
   it.each(files)('%s shows text only in shades that stay readable', (path) => {
     // xterm.js raises the contrast of the terminal colors itself.
     const readable =
