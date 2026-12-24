@@ -80,6 +80,7 @@ export function installBridge(handlers: Handlers = {}) {
     saveConfig,
     showSession: async () => {},
     onShowSession: () => () => {},
+    onLeaveTour: () => () => {},
     speech: speech.speech,
     onThemeTrial(listener: typeof tryTheme) {
       themeTrials.add(listener);

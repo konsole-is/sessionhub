@@ -415,6 +415,7 @@ export function ChangesView({
       <div
         ref={layout}
         className={styles.layout}
+        data-tour="session-changes"
         style={{
           gridTemplateColumns: resizable
             ? `${fileListWidth}px auto minmax(0, 1fr)`
@@ -444,6 +445,7 @@ export function ChangesView({
         <div
           ref={mainScroller}
           className={styles.main}
+          data-tour="changes-file"
           tabIndex={-1}
           data-main-scroller
           data-part-column

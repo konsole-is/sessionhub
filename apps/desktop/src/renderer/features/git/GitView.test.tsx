@@ -530,6 +530,15 @@ describe('GitView with the keyboard', () => {
     expect(rowOf(/#5/)).toHaveFocus();
   });
 
+  it('opens an item at its Summary again for a target that asks for it', async () => {
+    installBridge({ 'git.get': () => view([prItem(5)]) });
+    const target = { key: prItem(5).key, nonce: 1 };
+    const { rerender } = renderWithQueries(<GitView sessionId="s1" target={target} />);
+    await userEvent.setup().click(await screen.findByRole('tab', { name: 'Checks' }));
+    rerender(<GitView sessionId="s1" target={{ ...target, summary: true, nonce: 2 }} />);
+    expect(screen.getByRole('tab', { name: 'Summary' })).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('walks the Summary actions with Down and Up', async () => {
     show(view([prItem(5, { waiting: [waitingComment()] })]));
     const actions = within(await screen.findByRole('tabpanel')).getAllByRole('button', {
