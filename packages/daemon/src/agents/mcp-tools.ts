@@ -322,7 +322,7 @@ export class McpTools {
       record ? JSON.stringify([record.cwd, ...record.workspaces]) : null;
     const run = this.agentRun(session.id);
     const turn =
-      session.agent === 'gemini' ? this.sessions.gemini.activeTurn(session.id) : undefined;
+      session.agent === 'gemini' ? this.sessions.gemini.current(session.id)?.turn : undefined;
     try {
       return await this.checkDone(session, args, call, deadline, folders, run);
     } catch (error) {
@@ -331,7 +331,7 @@ export class McpTools {
       const now = this.store.getSession(session.id);
       if (
         this.endTurns.get(session.id) === call &&
-        (!turn || this.sessions.gemini.activeTurn(session.id) === turn) &&
+        (!turn || this.sessions.gemini.current(session.id)?.turn === turn) &&
         this.agentRun(session.id) === run &&
         now &&
         this.canReport(now)

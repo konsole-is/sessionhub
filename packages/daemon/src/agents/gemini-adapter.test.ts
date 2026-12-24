@@ -1107,6 +1107,34 @@ it('withdraws the earlier completion when a second check fails during the same t
   expect(a.session()).toMatchObject({ state: 'idle', done: null });
 });
 
+it.each(['a fork', 'a second terminal'])(
+  'keeps the accepted completion when %s interrupts the next Git check',
+  async (interruption) => {
+    const a = await start();
+    const other = interruption === 'a second terminal' ? await start() : null;
+    await a.status('a');
+    await other?.status('other');
+    await invoke('a');
+    await call('a', 'end_turn', completionReport);
+    const own = vi.spyOn(daemon.changes, 'ownRoots').mockImplementationOnce(async (session) => {
+      if (other) await other.status('a');
+      else await a.status('fork');
+      return { session, roots: [] };
+    });
+    try {
+      await expect(
+        call('a', 'end_turn', { ...completionReport, summary: 'Later report' }),
+      ).rejects.toMatchObject({ code: 'invalid' });
+    } finally {
+      own.mockRestore();
+    }
+    if (other) await other.status('other');
+    else await a.status('a');
+    await stop('a');
+    expect(a.session().done?.summary).toBe('Finished');
+  },
+);
+
 it('keeps the finalized report when Stop overtakes a second completion check', async () => {
   const a = await start();
   await a.status('a');
