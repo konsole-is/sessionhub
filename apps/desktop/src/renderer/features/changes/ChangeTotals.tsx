@@ -26,6 +26,9 @@ function Mix({ kinds }: { kinds: KindTotal[] }) {
   );
 }
 
+/** How long the pointer rests on an entry before its table opens, so crossing the strip opens none. */
+const REST_MS = 300;
+
 /**
  * One folder of the strip. Its table opens when the pointer stops on the entry or the keyboard
  * focuses it, and stays open while the pointer is on the table.
@@ -40,9 +43,20 @@ function Entry({
   onOpen: () => void;
 }) {
   const id = useId();
-  const [table, setTable] = useState<'pointer' | 'focus' | null>(null);
+  const [pointer, setPointer] = useState<'waits' | 'rests' | null>(null);
+  const [focused, setFocused] = useState(false);
+  const open = focused || pointer === 'rests';
+  const close = () => {
+    setPointer(null);
+    setFocused(false);
+  };
   useEffect(() => {
-    if (!table) return;
+    if (pointer !== 'waits') return;
+    const timer = setTimeout(() => setPointer('rests'), REST_MS);
+    return () => clearTimeout(timer);
+  }, [pointer]);
+  useEffect(() => {
+    if (!open) return;
     // In the capture phase, so that Escape closes the table and does nothing else.
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.isComposing) return;
@@ -50,17 +64,17 @@ function Entry({
       if (isInOpenPopup(event.target) || dialogOrInboxOpen()) return;
       event.preventDefault();
       event.stopPropagation();
-      setTable(null);
+      close();
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [table]);
+  }, [open]);
   const { additions, deletions, kinds, uncounted } = lineTotals(workspace);
   return (
     <li
       className={styles.entry}
-      onPointerEnter={() => setTable((shown) => shown ?? 'pointer')}
-      onPointerLeave={() => setTable((shown) => (shown === 'pointer' ? null : shown))}
+      onPointerEnter={() => setPointer('waits')}
+      onPointerLeave={() => setPointer(null)}
     >
       <button
         type="button"
@@ -68,11 +82,11 @@ function Entry({
         aria-current={current ? 'true' : undefined}
         aria-describedby={id}
         onFocus={(event) => {
-          if (event.target.matches(':focus-visible')) setTable('focus');
+          if (event.target.matches(':focus-visible')) setFocused(true);
         }}
-        onBlur={() => setTable(null)}
+        onBlur={() => setFocused(false)}
         onClick={() => {
-          setTable(null);
+          close();
           onOpen();
         }}
       >
@@ -82,13 +96,7 @@ function Entry({
         {uncounted > 0 && <span>incomplete</span>}
         <Mix kinds={kinds} />
       </button>
-      <div
-        className={styles.breakdown}
-        role="tooltip"
-        id={id}
-        hidden={!table}
-        data-opened-by={table ?? undefined}
-      >
+      <div className={styles.breakdown} role="tooltip" id={id} hidden={!open}>
         <table>
           <tbody>
             {kinds.map(({ kind, files, additions, deletions }) => (

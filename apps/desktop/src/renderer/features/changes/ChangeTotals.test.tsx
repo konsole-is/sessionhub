@@ -1,6 +1,6 @@
-import { screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installBridge } from '../../test/bridge.ts';
 import {
   change,
@@ -112,16 +112,48 @@ describe('the totals of the Changes tab', () => {
 
   describe('the table of an entry', () => {
     const table = () => screen.queryByRole('tooltip');
+    afterEach(() => void vi.useRealTimers());
+
+    /** Stops the clock once the strip shows, so the pointer rests only as long as a test says. */
+    const showWithClock = async () => {
+      show([api]);
+      const button = await entry(/#120/);
+      vi.useFakeTimers();
+      return { button, rest: (ms: number) => act(() => vi.advanceTimersByTime(ms)) };
+    };
+
+    it('stays closed under a pointer that only crosses the strip, and leaves Escape alone', async () => {
+      const { button, rest } = await showWithClock();
+      const onKey = vi.fn();
+      window.addEventListener('keydown', onKey);
+      fireEvent.pointerEnter(button);
+      rest(200);
+      expect(table()).not.toBeInTheDocument();
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(onKey).toHaveBeenCalled();
+      window.removeEventListener('keydown', onKey);
+      fireEvent.pointerLeave(button);
+      rest(1000);
+      expect(table()).not.toBeInTheDocument();
+    });
+
+    it('stays open under the pointer when the focus leaves the entry', async () => {
+      const { button, rest } = await showWithClock();
+      act(() => button.focus());
+      fireEvent.pointerEnter(button);
+      rest(1000);
+      act(() => button.blur());
+      expect(table()).toBeInTheDocument();
+    });
 
     it('stays open while the pointer goes from the entry to the table, and closes after', async () => {
-      show([api]);
-      const user = userEvent.setup();
-      expect(await entry(/#120/)).toBeInTheDocument();
+      const { button, rest } = await showWithClock();
       expect(table()).not.toBeInTheDocument();
-      await user.hover(await entry(/#120/));
-      await user.hover(table()!);
+      fireEvent.pointerEnter(button);
+      rest(1000);
+      fireEvent.pointerOut(button, { relatedTarget: table() });
       expect(table()).toBeInTheDocument();
-      await user.unhover(table()!);
+      fireEvent.pointerOut(table()!, { relatedTarget: document.body });
       expect(table()).not.toBeInTheDocument();
     });
 
@@ -137,8 +169,12 @@ describe('the totals of the Changes tab', () => {
     });
 
     it('closes on a click, so it does not cover the file list', async () => {
-      show([api]);
-      await userEvent.setup().click(await entry(/#120/));
+      const { button, rest } = await showWithClock();
+      fireEvent.pointerEnter(button);
+      rest(1000);
+      expect(table()).toBeInTheDocument();
+      fireEvent.click(button);
+      rest(1000);
       expect(table()).not.toBeInTheDocument();
     });
 
@@ -150,6 +186,7 @@ describe('the totals of the Changes tab', () => {
       const file = await screen.findByTitle('retry.go');
       file.focus();
       await user.hover(await entry(/#120/));
+      await screen.findByRole('tooltip');
       await user.keyboard('{Escape}');
       expect(table()).not.toBeInTheDocument();
       expect(file).toHaveFocus();
@@ -168,6 +205,7 @@ describe('the totals of the Changes tab', () => {
       const onKey = vi.fn();
       item.addEventListener('keydown', onKey);
       await user.hover(await entry(/#120/));
+      await screen.findByRole('tooltip');
       item.focus();
       await user.keyboard('{Escape}');
       expect(onKey).toHaveBeenCalled();
@@ -181,6 +219,7 @@ describe('the totals of the Changes tab', () => {
       const onKey = vi.fn();
       field.addEventListener('keydown', onKey);
       await user.hover(await entry(/#120/));
+      await screen.findByRole('tooltip');
       field.focus();
       await user.keyboard('{Escape}');
       expect(onKey).toHaveBeenCalled();

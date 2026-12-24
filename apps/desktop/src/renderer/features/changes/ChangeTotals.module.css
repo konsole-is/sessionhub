@@ -90,17 +90,6 @@
   font-size: var(--text-sm);
 }
 
-/* The wait keeps the table closed under a pointer that only crosses the strip to the files. */
-.breakdown[data-opened-by='pointer'] {
-  animation: open 1ms 300ms backwards;
-}
-
-@keyframes open {
-  from {
-    visibility: hidden;
-  }
-}
-
 .breakdown th,
 .breakdown td {
   padding: 2px 0 2px var(--space-4);
