@@ -1116,8 +1116,10 @@ function shellWords(
 
 function assignedHome(command: string, span: Span, word: string, variable: string) {
   const value = word.slice(variable.length + 1);
-  if (command.startsWith(variable + '=(', span.start) || value.includes(':~')) return null;
-  if (value.startsWith('~') && !command.startsWith(variable + '=~', span.start)) return null;
+  const raw = command.slice(span.start, span.end);
+  if (raw.startsWith(variable + '=(') || value.includes(':~')) return null;
+  if (value.startsWith('~') && raw !== variable + '=~' && !raw.startsWith(variable + '=~/'))
+    return null;
   return value;
 }
 
@@ -1197,17 +1199,20 @@ function agentCommand(
   let env = false;
   let exec = false;
   for (let index = 0; index < words.length; index++) {
-    const word = words[index]!;
+    let word = words[index]!;
+    const flags = env && /^-[iv]+(?=[uCaPS]|$)/.exec(word)?.[0];
+    if (flags) {
+      if (flags.includes('i')) home = resetHome;
+      if (flags === word) continue;
+      word = '-' + word.slice(flags.length);
+    }
     if (env && (word === '-u' || word === '--unset')) {
       const key = words[++index];
       if (key === 'HOME') changesHome = true;
       if (key === variable) home = resetHome;
       continue;
     }
-    if (
-      env &&
-      ['-i', '--ignore-environment', '-', `--unset=${variable}`, `-u${variable}`].includes(word)
-    )
+    if (env && ['--ignore-environment', '-', `--unset=${variable}`, `-u${variable}`].includes(word))
       home = resetHome;
     if (word.startsWith('HOME=') || (env && ['-uHOME', '--unset=HOME'].includes(word)))
       changesHome = true;
@@ -1235,13 +1240,12 @@ function agentCommand(
       continue;
     }
     if (env && agent === 'agy') {
-      const split = /^(?:-([iv]*)S|--split-string(?:=|$))/.exec(word);
+      const split = /^(?:-S|--split-string(?:=|$))/.exec(word);
       if (split) {
         const separate = split[0] === word && !word.endsWith('=');
         const value = separate ? words[index + 1] : word.slice(split[0].length);
         if (value === undefined) break;
         const args = splitWords(value, 'env');
-        if (split[1]?.includes('i')) args.unshift('-i');
         const end = index + (separate ? 2 : 1);
         const span = spans[end - 1]!;
         words = [...args, ...words.slice(end)];

@@ -951,6 +951,25 @@ it('retains the configured agy executable through wrappers and distinguishes amb
   expect(agyCommand('/one/agy || /two/agy')).toEqual({ home: undefined, executable: null });
 });
 
+it('clears inherited Gemini paths when env groups the reset with other flags', () => {
+  for (const flags of ['-iv', '-vi', '-vvi', '-ivC /tmp']) {
+    expect(agyCommand(`env ${flags} agy --server`)).toEqual({ home: null });
+    expect(agyCommand(`env ${flags} HOME=/work agy`)).toEqual({ home: '/work', searchPath: null });
+  }
+  expect(agyCommand('env -vi HOME=/work PATH=/tools agy')).toEqual({
+    home: '/work',
+    searchPath: '/tools',
+  });
+  expect(agyCommand('env -v -C/dir agy')).toStrictEqual(agyCommand('agy'));
+});
+
+it('requires an unquoted tilde and separator before expanding the Gemini home', () => {
+  for (const value of ['~"/work"', "~'/'work", '~\\/work', '~""'])
+    expect(agyCommand(`HOME=${value} agy`)).toEqual({ home: null });
+  expect(agyCommand('HOME=~ agy')?.home).toBe('~');
+  expect(agyCommand('HOME=~/"work dir" agy')?.home).toBe('~/work dir');
+});
+
 it('only expands a tilde passed through env when the shell expands assignment arguments', () => {
   for (const shell of ['bash', 'dash', 'sh', 'ksh', 'fish', 'zsh']) {
     expect(agyCommand('HOME=~/work agy', shell)?.home).toBe('~/work');
