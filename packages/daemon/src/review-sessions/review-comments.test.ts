@@ -300,6 +300,50 @@ describe('drafts and comment actions', manyGitCommands, () => {
       await env.client.request('reviews.propose', { sessionId: session.id });
     });
 
+    it('keeps completed proposals from a new request across a delayed inbox acknowledgment', async () => {
+      const reviews = env.daemon.reviewSessions;
+      await reviews.storeProposals(session.id, [row(), row()]);
+      reviews.turnEnded(session.id, false);
+      const previous = await requested();
+      const started = Promise.withResolvers<void>();
+      const ack = Promise.withResolvers<boolean>();
+      env.daemon.sessions.setInbox(session.id, {
+        open: async () => ({
+          send: async () => {
+            started.resolve();
+            return ack.promise;
+          },
+          close: vi.fn(),
+        }),
+      });
+      const sent = reviews.propose(session.id);
+      await started.promise;
+      reviews.promptStarted(session.id, await request());
+      await reviews.storeProposals(session.id, [row()]);
+      reviews.turnEnded(session.id, false);
+      const completed = await requested();
+      ack.resolve(true);
+      expect(await sent).toBe(true);
+      expect(await requested()).toEqual(completed);
+      expect(completed).toMatchObject({ state: 'done', found: 1 });
+      expect(completed!.at).toBeGreaterThan(previous!.at);
+    });
+
+    it('restores the previous suggestion count on a refused handoff', async () => {
+      await env.daemon.reviewSessions.storeProposals(session.id, [row()]);
+      env.daemon.reviewSessions.turnEnded(session.id, false);
+      const previous = await requested();
+      vi.spyOn(env.daemon.sessions, 'deliverToAgent').mockImplementationOnce(
+        async (_id, _text, options) => {
+          options.beforeSubmit?.();
+          options.onInboxRejected?.();
+          return false;
+        },
+      );
+      expect(await env.daemon.reviewSessions.propose(session.id)).toBe(false);
+      expect(await requested()).toEqual(previous);
+    });
+
     it('counts what the session proposes, and is done when its turn ends', async () => {
       await env.daemon.reviewSessions.storeProposals(session.id, [row(), row()]);
       expect(await requested()).toMatchObject({ state: 'asked', found: 2 });

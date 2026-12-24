@@ -1071,6 +1071,123 @@ describe('ThreadService.ask from the Git tab', () => {
     expect(operations()).toEqual([]);
   });
 
+  describe.each(['manual', 'automatic'])('%s fix before acknowledgment', (mode) => {
+    function handoff() {
+      const fixture = withItem([{ id: 'A' }], ['A']);
+      const { threads, reopen, sessionService, reviews, copyOf } = fixture;
+      reopen('A');
+      const started = Promise.withResolvers<void>();
+      const ack = Promise.withResolvers<boolean>();
+      sessionService.setInbox('A', {
+        open: async () => ({
+          send: async () => {
+            started.resolve();
+            return ack.promise;
+          },
+          close: vi.fn(),
+        }),
+      });
+      const item = reviews.gitView('A').items[0]!;
+      const send = () =>
+        mode === 'manual'
+          ? threads.ask({
+              key: KEY,
+              sessionId: 'A',
+              entry: { kind: 'thread', id: 'T1' },
+              body: 'Fix it.',
+              fix: true,
+            })
+          : threads.sendAutoFix(
+              'A',
+              [
+                {
+                  item,
+                  entries: [{ kind: 'thread', threadId: 'T1', id: 'C1', author: null, at: 1 }],
+                },
+              ],
+              '',
+            );
+      return { ...fixture, started: started.promise, ack, send, id: copyOf['A']! };
+    }
+
+    it.each(['delayed', 'lost'])(
+      'posts one reply and stays resolved with a %s inbox acknowledgment',
+      async (outcome) => {
+        const { started, ack, send, id, store, threads, operations, mutations } = handoff();
+        const request = send();
+        await started;
+        expect(store.getThread(id)?.fix).toBe(false);
+        if (outcome === 'lost') {
+          ack.reject(new Error('lost acknowledgment'));
+          if (mode === 'manual')
+            await expect(request).rejects.toThrow('Could not confirm delivery');
+          else expect(await request).toEqual(new Map());
+          expect(store.getThread(id)?.messages.some((m) => m.author === 'you')).toBe(false);
+        }
+        await threads.agentReply('A', id, 'Done.', true);
+        if (outcome === 'delayed') {
+          ack.resolve(true);
+          await request;
+        }
+        expect(operations()).toEqual(['addPullRequestReviewThreadReply', 'resolveReviewThread']);
+        expect(mutations[0]?.body).toBe(
+          (mode === 'manual' ? '[Claude]' : '[Claude Autofix]') + '\n\nDone.',
+        );
+        expect(store.getThread(id)).toMatchObject({ fix: false, resolved: true });
+        expect(store.getThread(id)?.messages.map((m) => m.author)).toEqual([
+          'host',
+          'you',
+          'agent',
+        ]);
+      },
+    );
+
+    it('ignores a private reply and a reply from another session before acknowledgment', async () => {
+      const { started, ack, send, id, threads, store, operations } = handoff();
+      const request = send();
+      await started;
+      const privateId = store.addMessage({
+        threadId: id,
+        author: 'you',
+        authorName: 'You',
+        body: 'Explain it.',
+        privateReplyPending: true,
+      });
+      await threads.agentReply('A', -privateId, 'Private.', true);
+      await expect(threads.agentReply('B', id, 'Other.', true)).rejects.toThrow('another session');
+      expect(store.getThread(id)?.fix).toBe(false);
+      expect(operations()).toEqual([]);
+      await threads.agentReply('A', id, 'Public.', true);
+      ack.resolve(true);
+      await request;
+      expect(operations()).toEqual(['addPullRequestReviewThreadReply', 'resolveReviewThread']);
+    });
+
+    it('keeps a question open when it arrives before acknowledgment', async () => {
+      const { started, ack, send, id, store, threads } = handoff();
+      const request = send();
+      await started;
+      threads.askOwner('A', id, 'Which file?');
+      ack.resolve(true);
+      await request;
+      expect(store.openHostQuestion(KEY, 'T1')?.question).toBe('Which file?');
+      expect(store.getThread(id)?.fix).toBe(false);
+      expect(store.getThread(id)?.messages.at(-1)?.body).toBe('Which file?');
+    });
+
+    it('drops public routing on inbox refusal when typing is blocked', async () => {
+      const { started, ack, send, id, threads, sessionService, operations } = handoff();
+      sessionService['launches'].set('term-A', { command: 'wrapper', hasMessageRule: false });
+      const request = send();
+      await started;
+      ack.resolve(false);
+      if (mode === 'manual') await expect(request).rejects.toThrow('could not receive');
+      else expect(await request).toEqual(new Map());
+      await threads.agentReply('A', id, 'Local reply.', true);
+      expect(operations()).toEqual([]);
+    });
+  });
+
   it('labels automatic GitHub replies with the agent and keeps the private answer clean', async () => {
     const { threads, reopen, reviews, mutations, store, copyOf } = withItem([{ id: 'A' }], ['A']);
     store.updateSession('A', { agent: 'codex' });

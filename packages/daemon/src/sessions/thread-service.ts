@@ -28,7 +28,11 @@ const REVIEW_GUIDE = [
   'An answer to the review text goes on the pull request as a new comment. If a part needs my decision, call ask_owner with its id.',
 ].join('\n');
 
+type PendingFix = { confirm: () => void; reject: () => void };
+
 type ReviewBlock = {
+  threadId?: number;
+  fix?: PendingFix;
   block: string;
   target?: { key: string; id: string; ref: string; acceptsAnswer?: () => boolean };
   comment?: { text: string; at: number };
@@ -141,6 +145,7 @@ export class ThreadService {
   private readonly store: Store;
   private readonly sessions: SessionService;
   private readonly reviews: ReviewService;
+  private readonly pendingFixes = new Map<number, () => void>();
   private readonly pendingComments = new Map<number, { count: number; provisional: boolean }>();
   private readonly notifier: Notifier;
 
@@ -500,7 +505,6 @@ export class ThreadService {
       throw new RpcError('the session has no running terminal', 'invalid');
     if (!this.sessions.canAutoFix(sessionId)) return new Map();
     const agent = agentName(this.sessions.get(sessionId).agent);
-    const superseded = new Set<number>();
     const sent = new Map<string, string[]>();
     const { delivery } = this.store.transaction(() => {
       const items: AutoFixItem[] = [];
@@ -548,6 +552,7 @@ export class ThreadService {
           parts.push({
             entry,
             target,
+            threadId,
             comment: entry.kind === 'comment' ? quote : undefined,
             block: answer
               ? formatComment(
@@ -558,7 +563,7 @@ export class ThreadService {
                 )
               : formatComment(thread, '', quote),
             record: () => {
-              if (this.posting.has(threadId)) superseded.add(threadId);
+              this.posting.delete(threadId);
               this.store.updateThread(threadId, { fix: true, resolved: false });
               if (entry.kind === 'comment' || entry.kind === 'review')
                 this.refreshQuote(threadId, quote);
@@ -633,12 +638,16 @@ export class ThreadService {
       let attempt: number;
       const finish = (accepted: boolean) => {
         this.store.transaction(() => {
-          for (const { target, record } of parts[0]!) {
+          for (const { target, record, fix } of parts[0]!) {
             if (!target) continue;
             const { key, id } = target;
             this.store.finishHostSend(key, id, attempt, accepted);
-            if (!accepted) continue;
-            if (target.acceptsAnswer?.() !== false) record?.();
+            if (!accepted) {
+              fix?.reject();
+              continue;
+            }
+            if (fix) fix.confirm();
+            else if (target.acceptsAnswer?.() !== false) record?.();
             sent.set(key, [...(sent.get(key) ?? []), id]);
           }
         });
@@ -654,13 +663,18 @@ export class ThreadService {
               if (target) this.store.reserveHostSend(target.key, target.id, attempt);
             }
           });
+          for (const part of parts[0]!) {
+            const { threadId, target, record } = part;
+            if (threadId === undefined) continue;
+            part.fix = this.stageFix(threadId, () => {
+              if (target?.acceptsAnswer?.() !== false) record?.();
+            });
+          }
         },
         onInboxRejected: () => finish(false),
         onSubmitted: () => {
           finish(true);
           parts.shift();
-          for (const id of superseded) this.posting.delete(id);
-          superseded.clear();
           this.changed(sessionId);
         },
       });
@@ -689,12 +703,37 @@ export class ThreadService {
     });
   }
 
+  private stageFix(threadId: number, record: () => void): PendingFix {
+    const previous = this.pendingFixes.get(threadId);
+    this.pendingFixes.set(threadId, record);
+    return {
+      confirm: () => {
+        if (this.pendingFixes.get(threadId) !== record) return;
+        record();
+        this.pendingFixes.delete(threadId);
+      },
+      reject: () => {
+        if (this.pendingFixes.get(threadId) !== record) return;
+        if (previous) this.pendingFixes.set(threadId, previous);
+        else this.pendingFixes.delete(threadId);
+      },
+    };
+  }
+
   /** Negative ids name private messages. Positive ids name threads. */
-  private replyContext(commentId: number) {
+  private replyContext(sessionId: string, commentId: number) {
     const message = commentId < 0 ? this.store.getMessage(-commentId) : null;
     if (commentId < 0 && message?.author !== 'you')
       throw new RpcError(`no private message ${commentId}`, 'not_found');
-    const thread = this.get(message?.threadId ?? commentId);
+    let thread = this.get(message?.threadId ?? commentId);
+    if (thread.sessionId !== sessionId)
+      throw new RpcError(`comment ${thread.id} belongs to another session`, 'invalid');
+    const record = this.pendingFixes.get(commentId);
+    if (record) {
+      this.store.transaction(record);
+      this.pendingFixes.delete(commentId);
+      thread = this.get(commentId);
+    }
     const request = thread.messages.findLast(
       (m) => m.author === 'you' && m.privateReplyPending === undefined,
     );
@@ -709,10 +748,8 @@ export class ThreadService {
    * through ask_owner. A question about a fix pauses it. A private question leaves it alone.
    */
   askOwner(sessionId: string, commentId: number, question: string): void {
-    const { thread, quote } = this.replyContext(commentId);
+    const { thread, quote } = this.replyContext(sessionId, commentId);
     const threadId = thread.id;
-    if (thread.sessionId !== sessionId)
-      throw new RpcError(`comment ${threadId} belongs to another session`, 'invalid');
     const key = thread.host ? this.reviews.keyOf(thread.host.prUrl) : null;
     if (!thread.host || !key)
       throw new RpcError(
@@ -876,28 +913,35 @@ export class ThreadService {
             : 'the session has no running terminal; reopen it first',
           'invalid',
         );
+      let fix: PendingFix | undefined;
+      const record = () => {
+        this.store.transaction(() => {
+          if (!privateReply) {
+            this.store.addMessage(message);
+            for (const copy of this.copiesOf(this.get(threadId))) {
+              if (!copy.resolved) continue;
+              this.store.updateThread(copy.id, { resolved: false });
+              this.changed(copy.sessionId);
+            }
+          }
+          submitted?.();
+        });
+        this.changed(thread.sessionId);
+      };
       const delivery = this.sessions.deliverToAgent(thread.sessionId, text, {
         label,
         ...(ready ? { ready, canSubmit: ready } : {}),
         beforeSubmit: () => {
           submitting = true;
+          if (thread.host && !privateReply) fix = this.stageFix(threadId, record);
         },
         onInboxRejected: () => {
+          fix?.reject();
           submitting = false;
         },
         onSubmitted: () => {
-          this.store.transaction(() => {
-            if (!privateReply) {
-              this.store.addMessage(message);
-              for (const copy of this.copiesOf(this.get(threadId))) {
-                if (!copy.resolved) continue;
-                this.store.updateThread(copy.id, { resolved: false });
-                this.changed(copy.sessionId);
-              }
-            }
-            submitted?.();
-          });
-          this.changed(thread.sessionId);
+          if (fix) fix.confirm();
+          else record();
         },
       });
       return { delivery, threadId, privateId, created, sessionId: thread.sessionId };
@@ -943,10 +987,8 @@ export class ThreadService {
     text: string,
     resolve: boolean,
   ): Promise<string> {
-    const { thread, quote } = this.replyContext(commentId);
+    const { thread, quote } = this.replyContext(sessionId, commentId);
     const threadId = thread.id;
-    if (thread.sessionId !== sessionId)
-      throw new RpcError(`comment ${threadId} belongs to another session`, 'invalid');
     const session = this.sessions.get(sessionId);
     const name = agentName(session.agent);
     const replyId = this.store.addAgentReply(commentId, {

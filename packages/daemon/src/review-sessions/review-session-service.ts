@@ -1105,13 +1105,22 @@ export class ReviewSessionService {
       this.store.reviewComments(sessionId),
     );
     const label = { from: 'owner', purpose: 'a request to propose review comments' } as const;
+    let previous: SuggestionRequest | null;
+    let at: number;
     return this.sessions.deliverToAgent(sessionId, message, {
       label,
+      beforeSubmit: () => {
+        previous = this.reviewOf(sessionId).suggestions;
+        at = Math.max(Date.now(), (previous?.at ?? 0) + 1);
+        this.updateSuggestions(sessionId, { state: 'asked', at, found: 0 });
+      },
+      onInboxRejected: () => {
+        const current = this.store.review(sessionId)?.suggestions;
+        if (current?.at === at && current.state === 'asked' && current.found === 0)
+          this.updateSuggestions(sessionId, previous);
+      },
       onSubmitted: () => {
-        this.store.updateReview(sessionId, {
-          proposedOnce: true,
-          suggestions: { state: 'asked', at: Date.now(), found: 0 },
-        });
+        this.store.updateReview(sessionId, { proposedOnce: true });
         this.notifier.changed('reviews', sessionId);
       },
     });
