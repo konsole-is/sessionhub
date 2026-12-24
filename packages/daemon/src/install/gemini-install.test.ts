@@ -4,6 +4,7 @@ import {
   mkdtempSync,
   readFileSync,
   readlinkSync,
+  renameSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
@@ -12,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { beforeEach, expect, it } from 'vitest';
 import { writeProgram } from '../../test/fake-program.ts';
+import { installCodex } from './codex-install.ts';
 import { geminiAvailability, geminiSetup } from './gemini-install.ts';
 
 const cli = { command: 'sessionhub', args: [] };
@@ -225,3 +227,38 @@ it('preserves strings that contain JSON keys and colons', () => {
   expect(geminiSetup(config, cli, 'install').mcp).toBe(true);
   expect(json(mcp).mcpServers.other).toEqual(other);
 });
+
+it
+  .skipIf(process.platform === 'win32')
+  .each(['skills', 'skills/sessionhub', 'skills/sessionhub/SKILL.md'])(
+  'keeps the Codex skill when %s becomes a symbolic link',
+  (part) => {
+    installCodex(join(home, '.codex'), cli, home);
+    geminiSetup(config, cli, 'install');
+    const target = join(home, '.agents', part);
+    const codexSkill = join(home, '.agents', 'skills', 'sessionhub', 'SKILL.md');
+    const before = read(codexSkill);
+    const link = join(config, part);
+    renameSync(link, join(home, 'saved'));
+    symlinkSync(target, link);
+    for (const action of ['status', 'install', 'remove'] as const) {
+      const status = geminiSetup(config, cli, action);
+      expect.soft(status.skills).toBe(false);
+      expect.soft(status.problem).toContain(link);
+      expect(read(codexSkill)).toEqual(before);
+      expect(readlinkSync(link)).toEqual(target);
+    }
+  },
+);
+
+it.each(['9007199254740993', '0.1234567890123456789', '1e400', '-0'])(
+  'keeps the exact numeric value %s in unrelated settings',
+  (number) => {
+    mkdirSync(config, { recursive: true });
+    writeFileSync(mcp, '{"options":{"id":' + number + '}}');
+    for (const action of ['install', 'remove'] as const) {
+      expect(geminiSetup(config, cli, action).problem).toBeUndefined();
+      expect(read(mcp).replace(/\s/g, '')).toContain('"id":' + number + '}');
+    }
+  },
+);

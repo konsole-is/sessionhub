@@ -1,4 +1,5 @@
-import { join, resolve } from 'node:path';
+import { lstatSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { InstallStatus } from '@sessionhub/protocol';
 import { availableAgents, shellQuote, type CliCommand } from '@sessionhub/protocol/node';
@@ -12,15 +13,29 @@ const registry = z.strictObject({
   skills: z.record(z.string(), z.string()),
 });
 
+const nativeJSON = JSON as JSON & {
+  rawJSON(source: string): unknown;
+  isRawJSON(value: unknown): boolean;
+};
+
 function object(value: unknown): Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value))
+  if (
+    typeof value !== 'object' ||
+    value === null ||
+    Array.isArray(value) ||
+    nativeJSON.isRawJSON(value)
+  )
     throw new Error('Expected a JSON object.');
   return value as Record<string, unknown>;
 }
 
 function parseSettings(raw: string): Record<string, unknown> {
   let parsedKeys = 0;
-  const data: unknown = JSON.parse(raw, (_key, value: unknown) => {
+  const data: unknown = JSON.parse(raw, (_key, value: unknown, context?: { source?: string }) => {
+    if (typeof value === 'number') {
+      if (!context?.source) throw new Error('Cannot preserve the original JSON number.');
+      return nativeJSON.rawJSON(context.source);
+    }
     if (value !== null && typeof value === 'object' && !Array.isArray(value))
       parsedKeys += Object.keys(value).length;
     return value;
@@ -88,8 +103,20 @@ export function geminiSetup(
   status.managed = managed();
   const problems: string[] = [];
   const changes: { file: string; before: string | undefined; after: string | undefined }[] = [];
+  const skillRoot = join(configDir, 'skills');
+  function checkSkillPath(file: string) {
+    if (dirname(dirname(file)) !== skillRoot) return;
+    for (const part of [skillRoot, dirname(file), file]) {
+      if (lstatSync(part, { throwIfNoEntry: false })?.isSymbolicLink())
+        throw new Error(
+          'The skill path contains a symbolic link. Restore the original path and retry.',
+        );
+    }
+  }
+
   function inspect(file: string, check: (raw: string | undefined) => boolean) {
     try {
+      checkSkillPath(file);
       return check(read(file));
     } catch (error) {
       problems.push(
@@ -158,7 +185,7 @@ export function geminiSetup(
   });
 
   const installed = skills.map(([name, markdown]) => {
-    const file = join(configDir, 'skills', name, 'SKILL.md');
+    const file = join(skillRoot, name, 'SKILL.md');
     return inspect(file, (raw) => {
       if (raw !== undefined && hash(raw) !== owned.skills[name])
         throw new Error('Skill conflicts or was edited.');
@@ -181,12 +208,14 @@ export function geminiSetup(
     const written: typeof changes = [];
     for (const change of changes) {
       try {
+        checkSkillPath(change.file);
         update(change.file, change.before, change.after);
         written.push(change);
       } catch (error) {
         problems.push(change.file + ': ' + (error as Error).message);
         for (const { file, before, after } of written.reverse()) {
           try {
+            checkSkillPath(file);
             update(file, after, before);
           } catch {
             problems.push('Could not restore ' + file);
