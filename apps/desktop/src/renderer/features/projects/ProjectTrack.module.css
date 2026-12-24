@@ -64,10 +64,8 @@
   position: relative;
   display: flex;
   align-items: center;
-  height: 28px;
   overflow: auto hidden;
-  scrollbar-width: thin;
-  background: linear-gradient(var(--border-strong), var(--border-strong)) center / 100% 1px
+  background: linear-gradient(var(--border-strong), var(--border-strong)) 0 13.5px / 100% 1px
     no-repeat;
 }
 

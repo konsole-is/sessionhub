@@ -86,7 +86,8 @@ export function ProjectTrack({
   const at = currentStop(stops);
   const named = byId(hovered) ?? byId(focused) ?? byId(lit) ?? at;
   const atId = at?.step.id;
-  const order = stops.map((stop) => stop.step.id).join();
+  // All that decides where each stop is in the track.
+  const layout = JSON.stringify(stops.map(({ step, mine, phase }) => [step.id, mine, phase?.id]));
   // The focus goes away with the element of a step that leaves the plan, or that the session
   // takes or loses. React reports no blur for that, so `focused` still names the step.
   useLayoutEffect(() => {
@@ -111,7 +112,7 @@ export function ProjectTrack({
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [atId, order]);
+  }, [atId, layout]);
   const holderOf = ({ step, mine }: TrackStop) => {
     if (mine) return 'This session';
     if (step.sessionId === null) return 'No session';

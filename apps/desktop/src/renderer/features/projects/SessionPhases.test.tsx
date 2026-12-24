@@ -184,6 +184,16 @@ describe('SessionPhases', () => {
       expect((await track()).scrollLeft).toBe(160);
     });
 
+    it('goes back to the step with the focus when another step becomes one of this session', async () => {
+      const { client } = setup([drawButton]);
+      const free = await screen.findByRole('img', { name: /Release notes/ });
+      act(() => free.focus());
+      const taken = withSteps({ ...format, sessionId: 's1' }, button, notes, guide);
+      act(() => client.setQueryData(keys.project('p1'), taken));
+      expect(await own('File format')).toBeVisible();
+      expect((await track()).scrollLeft).toBe(160);
+    });
+
     it('keeps the step with the focus in the middle when the steps change their order', async () => {
       const { client } = setup([drawButton]);
       const free = await screen.findByRole('img', { name: /Release notes/ });
