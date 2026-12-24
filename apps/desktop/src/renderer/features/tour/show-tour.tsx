@@ -1,3 +1,4 @@
+import type { Theme } from '@sessionhub/protocol/themes';
 import type { Bridge } from '../../../shared/bridge.ts';
 import type { TourId } from '../../../shared/page-address.ts';
 import { setBridge } from '../../api/bridge.ts';
@@ -22,11 +23,19 @@ export async function showTour(id: TourId, live: Bridge): Promise<void> {
     ...bridge,
     platform: live.platform,
     startTheme,
-    // The configuration of the demo never gets a look that the user kept, so the tried one stays.
-    onThemeTrial: (listener) =>
-      live.onThemeTrial((theme, kept) => {
-        if (!kept) listener(theme, kept);
-      }),
+    // The configuration of the demo never gets a look that the user kept, so the tour remembers it.
+    onThemeTrial: (listener) => {
+      let tried: Theme | null = null;
+      let keptLook: Theme | null = null;
+      return live.onThemeTrial((theme, kept) => {
+        if (kept) {
+          keptLook = tried;
+          return;
+        }
+        tried = theme;
+        listener(theme ?? keptLook, false);
+      });
+    },
     appWindow: live.appWindow,
     alerts: { ...bridge.alerts, onPlaySound: live.alerts.onPlaySound },
   });

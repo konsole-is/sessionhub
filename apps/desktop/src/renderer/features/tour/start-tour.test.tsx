@@ -106,6 +106,11 @@ it('runs the tour apart from the live app, and leaves for a place in it', async 
   act(() => live.listeners.onThemeTrial!(theme('neon'), false));
   await act(async () => live.listeners.onThemeTrial!(null, true));
   expect(accent()).toBe(theme('neon').base.accent);
+  // The kept look is also the one that returns when the user declines the next.
+  act(() => live.listeners.onThemeTrial!(theme('daylight'), false));
+  expect(accent()).toBe(theme('daylight').base.accent);
+  act(() => live.listeners.onThemeTrial!(null, false));
+  expect(accent()).toBe(theme('neon').base.accent);
   // The app of the tour stored the demo session that it shows, and the live storage kept its own.
   await waitFor(() =>
     expect(window.localStorage.getItem('sessionhub.lastSession')).toMatch(/^demo-/),
