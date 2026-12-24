@@ -534,7 +534,11 @@ export class Daemon {
         !status && session.transcriptPath
           ? (lastAssistantMessage(
               session.transcriptPath,
-              this.sessions.isCodexSession(session) ? 'codex' : session.agent,
+              this.sessions.isCodexSession(session)
+                ? 'codex'
+                : this.sessions.gemini.ownsTranscript(session)
+                  ? 'gemini'
+                  : 'claude',
             )?.text ?? null)
           : null,
       children: this.shown(children.map(publicSession)),

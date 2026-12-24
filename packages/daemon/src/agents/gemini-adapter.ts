@@ -16,6 +16,8 @@ import type { SessionRecord, Store } from '../store/store.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { TurnReports } from './turn-reports.ts';
 
+const transcriptKey = (id: string) => 'gemini-transcript:' + id;
+
 const launchSchema = z.object({
   sessionId: z.string(),
   launchId: z.string(),
@@ -106,6 +108,14 @@ export class GeminiAdapter {
     return this.has(this.sessions.agentTerminal(sessionId)?.id ?? '');
   }
 
+  ownsTranscript(session: SessionRecord) {
+    return (
+      session.agent === 'gemini' &&
+      !!session.transcriptPath &&
+      this.store.value(transcriptKey(session.id)) === session.transcriptPath
+    );
+  }
+
   private live(terminalId: string, id: string) {
     return (
       this.sessions.agentTerminal(id)?.id === terminalId &&
@@ -141,8 +151,10 @@ export class GeminiAdapter {
     if (known && known.id !== id) return null;
     const patch: Partial<SessionRecord> = {};
     if (!session.agentSessionId) patch.agentSessionId = conversationId;
-    if (transcriptPath && session.transcriptPath !== transcriptPath)
+    if (transcriptPath && session.transcriptPath !== transcriptPath) {
+      this.store.setValue(transcriptKey(id), transcriptPath);
       patch.transcriptPath = transcriptPath;
+    }
     if (toolConfirmationPending) {
       if (session.attentionKind !== 'permission') {
         patch.state = 'needs_you';
@@ -224,7 +236,7 @@ export class GeminiAdapter {
     if (!launch && event.event === 'Stop') {
       const original = this.store.findSessionByAgentId('gemini', rootConversationId);
       if (original) launch = this.running(original.id);
-      if (!launch?.turn || launch.status?.conversationId === rootConversationId) return;
+      if (!launch?.turn) return;
     }
     if (!launch) return;
     const id = launch.sessionId;

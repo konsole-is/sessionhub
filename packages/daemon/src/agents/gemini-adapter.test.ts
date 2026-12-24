@@ -471,3 +471,74 @@ it.each(['', '{', 'null'])(
     expect(daemon.sessions.geminiStatus(a.id)).toBeUndefined();
   },
 );
+
+it('discards a canceled turn while another client shows the same conversation', async () => {
+  const a = await start();
+  const b = await start();
+  await a.status('a');
+  await b.status('b');
+  await invoke('b');
+  await call('b', 'end_turn', {
+    waiting_for: 'done',
+    summary: 'Canceled work',
+    delivered: [{ item: 'A', delivered: 'B' }],
+  });
+  await a.status('b');
+  expect(await stop('b', { terminationReason: 'USER_CANCELED' })).toBeNull();
+  await expect(call('b', 'read_status', {})).rejects.toMatchObject({ code: 'unknown_session' });
+  await a.status('a');
+  await invoke('b');
+  const reminder = await stop('b');
+  expect(b.session().done).toBeNull();
+  expect(reminder?.stdout).toContain('end_turn');
+  expect(a.session()).toMatchObject({ state: 'idle', agentSessionId: 'a' });
+});
+
+it('keeps the last Claude message for a custom Gemini profile after the session ends', async () => {
+  const config = JSON.parse(readFileSync(paths.config, 'utf8'));
+  config.agents.gemini = { command: fakeAgentCommand };
+  writeFileSync(paths.config, JSON.stringify(config));
+  daemon.reloadConfig();
+  const { id } = await rpc.request('sessions.create', { cwd: cwd() });
+  const terminal = daemon.sessions.agentTerminal(id)!;
+  await waitForAgentArgs(() => daemon.host.buffer(terminal.id));
+  const file = join(home, 'claude.jsonl');
+  writeFileSync(
+    file,
+    JSON.stringify({
+      type: 'assistant',
+      message: { role: 'assistant', content: 'Claude reply' },
+    }),
+  );
+  await rpc.request('hooks.event', {
+    agent: 'claude',
+    event: 'SessionStart',
+    sessionEnv: id,
+    configDir: null,
+    ancestors: [],
+    at: Date.now(),
+    payload: { session_id: 'custom', transcript_path: file },
+  });
+  expect(daemon.overview(id).lastMessage).toBe('Claude reply');
+  await daemon.sessions.stop(id);
+  expect(daemon.overview(id).lastMessage).toBe('Claude reply');
+});
+
+it('keeps the last native Gemini message after the session ends', async () => {
+  const a = await start();
+  const file = join(home, 'native.jsonl');
+  writeFileSync(
+    file,
+    JSON.stringify({
+      type: 'PLANNER_RESPONSE',
+      source: 'MODEL',
+      content: 'Gemini reply',
+      status: 'DONE',
+      created_at: '2026-12-24T00:42:32Z',
+    }),
+  );
+  await a.status('a', { transcript_path: file });
+  expect(daemon.overview(a.id).lastMessage).toBe('Gemini reply');
+  await daemon.sessions.stop(a.id);
+  expect(daemon.overview(a.id).lastMessage).toBe('Gemini reply');
+});
