@@ -1367,6 +1367,8 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
             ...parsed,
             words: [],
             spans: [],
+            arithmetic: [],
+            subscripts: [],
             parameterWrites: [],
             group,
             conditional: group.conditional,

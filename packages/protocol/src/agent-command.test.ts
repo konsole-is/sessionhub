@@ -460,6 +460,19 @@ it('distinguishes Bash arithmetic from a subshell launch', () => {
   expect(agyCommand('( (HOME=/work agy) )')).toEqual({ home: '/work' });
 });
 
+it.each(['((HOME=42))', 'echo "$((HOME=42))"', '[[ HOME=42 -eq 42 ]]', ': "${items[HOME=42]}"'])(
+  'keeps the final arithmetic write in a Bash subshell local to that shell in %s',
+  (write) => {
+    expect(agyCommand('( ' + write + ' ); agy')).toEqual({ home: undefined });
+    expect(agyCommand('( ' + write + '; agy )')).toEqual({ home: null });
+    expect(agyCommand('{ ' + write + '; }; agy')).toEqual({ home: null });
+  },
+);
+
+it('preserves the caller’s launcher path after a subshell evaluates an arithmetic expression', () => {
+  expect(agyCommand('PATH=/bin; ( ((PATH=42)) ); agy')?.searchPath).toBe('/bin');
+});
+
 it('tracks writes inside embedded arithmetic expansions', () => {
   expect(agyCommand('echo "prefix $(( HOME = 42 ))"; agy')).toEqual({ home: null });
   expect(agyCommand('v=prefix$((HOME=1))suffix; agy')).toEqual({ home: null });
