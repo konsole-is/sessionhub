@@ -224,6 +224,26 @@ describe('CiSender', () => {
     },
   );
 
+  it('sends CI and a merge to the queue of a resumed Codex that ran no hook yet', async () => {
+    const { store, sender, sessions, settle, typed } = await setup([5], {
+      state: 'waiting',
+      agent: 'codex',
+      agentSessionId: 'original',
+      hooksSeen: false,
+    });
+    const send = vi.fn(async (_text: string) => true);
+    sessions.setInbox('A', { open: async () => ({ send, close: () => {} }) });
+    await settle({ 5: ciRead(passing) });
+    await sender.run();
+    await vi.waitFor(() => expect(store.ciResult(key(5))?.status).toBe('sent'));
+    await settle({ 5: ciRead(passing, '3f2a9c1d0e', 'MERGED') });
+    await sender.run();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(send.mock.calls[0]![0]).toContain('CI results:');
+    expect(send.mock.calls[1]![0]).toContain('acme/widgets #5 was merged.');
+    expect(typed()).toBe('');
+  });
+
   it.each(['claude', 'codex'])(
     'holds a failure when %s has yet to report a conversation ID',
     async (agent) => {
@@ -504,7 +524,8 @@ describe('CiSender', () => {
     expect(terminals.written[0]).toContain('All 2 checks passed.');
     sender.stop();
     await vi.waitFor(() => expect(terminals.written).toHaveLength(2), 3000);
-    expect(terminals.written[1]).toBe('\x15');
+    const lines = terminals.written[0]!.split('\x1b\r');
+    expect(terminals.written[1]).toBe(lines.map(() => '\x15').join('\x7f'));
     expect(store.ciResult(key(5))?.status).toBe('due');
   });
 

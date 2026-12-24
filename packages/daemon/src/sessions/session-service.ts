@@ -13,12 +13,15 @@ import type {
   Session,
   Terminal,
   TerminalHistory,
+  SessionState,
 } from '@sessionhub/protocol';
 import {
   agentInstructionsText,
   addAgentArguments,
   claudeCommand,
   codexCommand,
+  DEFAULT_AGENTS,
+  isAgyCommand,
   modelTemplate,
   RpcError,
   resolveWorktreeSettings,
@@ -30,9 +33,11 @@ import { geminiSettings } from '../agents/gemini-status.ts';
 import { codexLaunchPrompt } from '../agents/codex-events.ts';
 import { terminalHistoryOf } from '../agents/terminal-history.ts';
 import { preparerFor } from '../agents/worktree-preparers.ts';
-import type { AgentLaunch } from '../agents/inbox-of.ts';
+import { codexInbox, type AgentLaunch } from '../agents/inbox-of.ts';
 import { instructionsFor, isDirectClaude } from '../agents/launch-instructions.ts';
 import { PROJECT_LAUNCH_RULE } from '../agents/project-skill.ts';
+import { GeminiServer } from '../agents/gemini-server.ts';
+import { watchGeminiExit } from '../agents/gemini-exit.ts';
 import { checkedModel, modelArgs } from '../agents/model-args.ts';
 import { removeAllCiLogs } from '../review/ci-logs.ts';
 import { expandHome, fillTemplate, literalFolder } from '../config.ts';
@@ -54,6 +59,7 @@ import {
 import { makePrivateDir } from '../private-dir.ts';
 import {
   readProcesses,
+  runsAntigravity,
   runsBackgroundCommands,
   type ProcessRow,
 } from '../pty/background-commands.ts';
@@ -65,7 +71,7 @@ import type { SpawnOptions, TerminalHost } from '../pty/terminal-host.ts';
 import type { SessionRecord, Store, TerminalRecord } from '../store/store.ts';
 import { childEnv, spawnDetached } from './child-process.ts';
 import { RepositoryNames } from './repository-names.ts';
-import { ANY_CONTROL_CHARACTER, SUBMIT, toInputText } from './terminal-input.ts';
+import { ANY_CONTROL_CHARACTER, SOFT_NEWLINE, SUBMIT, toInputText } from './terminal-input.ts';
 import { DraftTracker } from './draft-tracker.ts';
 import { takesInput } from '../review/takes-input.ts';
 import type { AgentInbox } from '../agents/agent-inbox.ts';
@@ -75,6 +81,7 @@ import {
   type HostedLaunch,
   type McpLaunch,
 } from '../agents/mcp-launch.ts';
+import { CodexInbox } from '../agents/codex-inbox.ts';
 import { codexLaunchArgs } from '../agents/codex-launch.ts';
 import { labelled, messageRule, type MessageLabel } from '../agents/message-label.ts';
 import {
@@ -147,6 +154,8 @@ const SETTLE_STARTS_MS = 4000;
 const PROCESSES_FRESH_MS = 2000;
 
 const pendingLaunchKey = (id: string) => `pendingSiblingLaunch:${id}`;
+/** The PATH that the hooks of the last Codex in the session gave. */
+const codexPathKey = (id: string) => `codexPath:${id}`;
 const siblingCheckoutKey = (id: string) => `pendingSiblingCheckout:${id}`;
 const pendingTrustKey = (id: string) => `pendingWorktreeTrust:${id}`;
 const untrustedWorktreeKey = (path: string) => `untrustedWorktree:${path}`;
@@ -248,9 +257,12 @@ export interface InternalCreateOptions {
 
 export interface SendOptions {
   label: MessageLabel;
+  signal?: AbortSignal;
   /** Tells, just before each try to send the message, if it still has to go out. */
   ready?: () => boolean;
   canSubmit?: () => boolean;
+  /** Runs after the final checks, immediately before sending to the inbox or writing Enter. */
+  beforeSubmit?: () => void;
   onInboxRejected?: () => void;
   /** Runs when the inbox accepts the message or the terminal writes Enter, before the next message can start. */
   onSubmitted?: () => void;
@@ -306,9 +318,16 @@ function siblingIdentity(cwd: string, worktrees: string[]) {
 /** How long sendToAgent waits after the text before it presses Enter, and after the Enter. */
 export const SUBMIT_DELAY_MS = 300;
 
+/** How often, and how many times, a reopen looks whether the resumed Codex runs. */
+const RESUME_CHECK_MS = 200;
+const RESUME_CHECKS = 100;
+
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref());
 
 type StopScan = 'closing' | 'skipped' | 'failed';
+
+const isLive = ({ state }: { state: SessionState }) =>
+  ['starting', 'working', 'needs_you', 'idle', 'waiting'].includes(state);
 
 /** Starts, stops and reopens sessions, and runs their terminals. */
 export class SessionService {
@@ -326,16 +345,19 @@ export class SessionService {
   /** What waits for the draft in each agent terminal, as the activity log names it. */
   private readonly waitsForDraft = new Map<string, Set<string>>();
   /** Wakes each message that waits, when a session changes. */
-  private readonly wakes: (() => void)[] = [];
+  private readonly wakes = new Set<() => void>();
   /** The code that the agent of each session knows the messages of sessionhub by. */
   private readonly messageCodes = new Map<string, string>();
   private readonly continuations = new Map<string, { conversation: string; queued: boolean }>();
   readonly gemini: GeminiAdapter;
   /** How the agent of each agent terminal was started, by terminal id. */
   private readonly launches = new Map<string, AgentLaunch>();
+  private readonly blockedAutoFix = new WeakSet<AgentLaunch>();
   /** How to move through the history of the agent in each agent terminal, by terminal id. */
   private readonly histories = new Map<string, TerminalHistory>();
   private readonly repositories: RepositoryNames;
+  private readonly geminiServer = new GeminiServer();
+  private readonly geminiExits = new Map<string, ReturnType<typeof watchGeminiExit>>();
   private readonly recordPermissionAnswer: NonNullable<
     SessionServiceOptions['recordPermissionAnswer']
   >;
@@ -365,6 +387,8 @@ export class SessionService {
   private readonly reopening = new Map<string, string>();
   /** The starts that have not launched their agent, failed or given up yet. */
   private readonly placings = new Set<Promise<unknown>>();
+  /** How many calls of whileOpening run. Their sessions can be missing from the store, or show as ended. */
+  private opening = 0;
   /** Reopening a session waits for its first launch, including worktree placement. */
   private readonly starts = new Map<string, Promise<void>>();
   private readonly startingSiblings = new Map<string, StartingSibling>();
@@ -403,7 +427,7 @@ export class SessionService {
     this.notifier = options.notifier;
     this.gemini = new GeminiAdapter(this.store, this, this.notifier);
     this.notifier.on('changed', ({ topic }) => {
-      if (topic === 'sessions') for (const wake of this.wakes.splice(0)) wake();
+      if (topic === 'sessions') for (const wake of this.wakes) wake();
     });
     this.config = options.config;
     this.env = options.env ?? process.env;
@@ -480,9 +504,19 @@ export class SessionService {
     titleBy: 'owner' | 'agent' = 'owner',
     internal: InternalCreateOptions = {},
   ): Promise<Session> {
-    return withGitSignal(this.startDeadline.signal, () =>
-      this.createNow(params, titleBy, internal),
+    return this.whileOpening(() =>
+      withGitSignal(this.startDeadline.signal, () => this.createNow(params, titleBy, internal)),
     );
+  }
+
+  /** Runs `open`, which starts or reopens a session. Until it settles, the daemon is not idle. */
+  async whileOpening<T>(open: () => Promise<T>): Promise<T> {
+    this.opening++;
+    try {
+      return await open();
+    } finally {
+      this.opening--;
+    }
   }
 
   private async createNow(
@@ -555,6 +589,8 @@ export class SessionService {
     const placing = (async () => {
       const originalFolder = siblingOf ? captureFolder(folder) : undefined;
       const originalLayout = siblingOf ? gitLayout(folder) : null;
+      if (agent === 'gemini' && agentConfig.command === DEFAULT_AGENTS.gemini!.command)
+        await this.geminiServer.ensure(this.env);
       const repo = await this.repositoryOf(folder);
       const linked = repo?.worktree ? realPath(repo.worktree) : null;
       // A sibling reserves the checkout at insertion and transfers the marker at launch.
@@ -1559,7 +1595,11 @@ export class SessionService {
    * for a missing folder or a worktree reserved by a launch, or if restarting would
    * exceed the independent session limit or need a model the agent can no longer pass.
    */
-  async reopen(sessionId: string, interrupted?: string): Promise<Session> {
+  reopen(sessionId: string, interrupted?: string): Promise<Session> {
+    return this.whileOpening(() => this.reopenInTurn(sessionId, interrupted));
+  }
+
+  private async reopenInTurn(sessionId: string, interrupted?: string): Promise<Session> {
     if (this.archiving.has(sessionId))
       throw new RpcError('the session is being archived', 'invalid');
     const starting = this.starts.get(sessionId);
@@ -1615,7 +1655,11 @@ export class SessionService {
     const agentTerminal = terminals.find((terminal) => terminal.kind === 'agent');
     await this.refreshAgents();
     if (this.stopping) throw new RpcError('sessionhub is stopping', 'unavailable');
-    if (!agentTerminal || !this.agentProcessRunning(sessionId)) {
+    const running = agentTerminal && this.agentProcessRunning(sessionId);
+    const busyGeminiShell = () =>
+      new RpcError('Finish the running command before retrying Gemini.', 'invalid');
+    if (running && this.geminiExits.get(agentTerminal.id)?.failed) throw busyGeminiShell();
+    if (!running) {
       if (
         session.usesCodex !== undefined &&
         (session.usesCodex !== codex || (codex && !agentConfig && session.agent !== 'codex'))
@@ -1634,6 +1678,19 @@ export class SessionService {
       if (origin && current.state === 'ended') this.checkIndependentStart(origin);
       if (origin) this.reopening.set(sessionId, origin);
       try {
+        if (
+          session.agent === 'gemini' &&
+          (agentSessionId && agentConfig?.resume
+            ? agentConfig.resume === DEFAULT_AGENTS.gemini!.resume
+            : agentConfig?.command === DEFAULT_AGENTS.gemini!.command)
+        ) {
+          await this.geminiServer.ensure(this.env);
+          if (agentTerminal) {
+            await this.refreshAgents();
+            if (this.agentProcessRunning(sessionId)) throw busyGeminiShell();
+          }
+          if (this.stopping) throw new RpcError('sessionhub is stopping', 'unavailable');
+        }
         if (agentTerminal) {
           // The shell of an agent that exited stays open.
           this.host.kill(agentTerminal.id);
@@ -1708,6 +1765,19 @@ export class SessionService {
       if (terminal && terminal.id !== agentTerminal?.id)
         this.continuations.set(terminal.id, { conversation: interrupted, queued: false });
     }
+    const resumed = this.agentTerminal(sessionId);
+    if (
+      codex &&
+      agentSessionId &&
+      agentConfig?.resume?.includes('{id}') &&
+      resumed &&
+      resumed.id !== agentTerminal?.id
+    )
+      void this.openResumedQueue(sessionId, resumed.id, agentSessionId).catch((error: Error) => {
+        process.stderr.write(
+          `could not open the queue of session ${sessionId}: ${error.message}\n`,
+        );
+      });
     this.store.addActivity(sessionId, 'Reopened');
     this.notifier.changed('sessions');
     terminalsChanged(this.notifier, this.store, sessionId);
@@ -1749,6 +1819,16 @@ export class SessionService {
     this.stopSignal.abort();
     for (const { launch } of this.mcpCallers.values()) launch.remove();
     this.mcpCallers.clear();
+  }
+
+  /** beginStop, unless a session or terminal is live or a session starts. Returns whether it began. */
+  beginStopIfIdle(): boolean {
+    // The user can open a shell in an ended session.
+    if (this.opening > 0 || this.host.anyAlive()) return false;
+    if (this.store.listSessions().some((session) => !session.outside && isLive(session)))
+      return false;
+    this.beginStop();
+    return true;
   }
 
   /** After beginStop, wait up to `limitMs` for starts and stops. Restart handles unfinished registrations. */
@@ -1833,6 +1913,7 @@ export class SessionService {
       return {
         ...terminal,
         alive: this.host.isAlive(terminal.id),
+        ...(this.geminiExits.get(terminal.id)?.failed && { geminiFailed: true }),
         ...(launch && { usesClaude: claudeCommand(launch.command, launch.shell).matches }),
         ...(history && { history }),
       };
@@ -1988,12 +2069,24 @@ export class SessionService {
     return literalFolder(home ?? (this.env.CODEX_HOME || '~/.codex'), this.env.HOME);
   }
 
+  /** True when a resumed Codex takes messages in its queue, though it ran no hook yet. */
+  queueOpen(sessionId: string): boolean {
+    const session = this.store.getSession(sessionId);
+    return (
+      !!session &&
+      !session.hooksSeen &&
+      this.isCodexSession(session) &&
+      this.inboxes.has(this.agentTerminal(sessionId)?.id ?? '')
+    );
+  }
+
   /** True when the agent of the session reports the start and end of each turn. */
   tracksTurns(sessionId: string): boolean {
     const session = this.store.getSession(sessionId);
     const command = session && this.agentConfig(session.agent)?.command;
-    if (session && (this.isCodexSession(session) || this.gemini.ownsSession(sessionId)))
-      return session.hooksSeen;
+    if (session && this.gemini.ownsSession(sessionId)) return session.hooksSeen;
+    if (session && this.isCodexSession(session))
+      return session.hooksSeen || this.queueOpen(sessionId);
     return !!command && (instructionsFor(command, this.shellName())?.tracksTurns ?? false);
   }
 
@@ -2051,7 +2144,50 @@ export class SessionService {
     if (!terminal) return;
     if (inbox) this.inboxes.set(terminal.id, inbox);
     else this.inboxes.delete(terminal.id);
-    if (inbox) this.draftGone(sessionId, terminal.id);
+    if (inbox) {
+      this.draftGone(sessionId, terminal.id);
+      if (this.dialogOpen(sessionId)) this.notifier.changed('sessions', sessionId);
+    }
+    if (inbox instanceof CodexInbox && inbox.searchPath) {
+      const key = codexPathKey(sessionId);
+      if (this.store.value(key) !== inbox.searchPath) this.store.setValue(key, inbox.searchPath);
+    }
+  }
+
+  /**
+   * Opens the message queue of the Codex that resumed the conversation `threadId` in the terminal
+   * `terminalId`, once it runs. Codex runs its first hook when a turn starts, so without the queue
+   * a message for an idle Codex would wait for a hook that only a message can cause.
+   */
+  private async openResumedQueue(
+    sessionId: string,
+    terminalId: string,
+    threadId: string,
+  ): Promise<void> {
+    const searchPath = this.store.value(codexPathKey(sessionId));
+    if (!searchPath) return;
+    for (let check = 0; check < RESUME_CHECKS; check++) {
+      await this.refreshAgents();
+      if (this.stopping) return;
+      const session = this.store.getSession(sessionId);
+      if (!session || session.hooksSeen || this.agentTerminal(sessionId)?.id !== terminalId) return;
+      if (!this.agentRunning(sessionId)) {
+        await pause(RESUME_CHECK_MS);
+        continue;
+      }
+      const launch = this.launches.get(terminalId);
+      const { configDir } = session;
+      const inbox =
+        launch && codexInbox(session, launch, threadId, { searchPath, configDir }, this.env);
+      if (!inbox) return;
+      this.inboxes.set(terminalId, inbox);
+      if (session.state === 'starting')
+        this.store.updateSession(sessionId, { state: 'idle', attention: null });
+      this.notifier.changed('sessions');
+      const pending = this.continuations.get(terminalId);
+      if (pending && !pending.queued) await this.sendContinuation(sessionId, terminalId, pending);
+      return;
+    }
   }
 
   /** Writes what the owner types in the app into a terminal. */
@@ -2087,6 +2223,41 @@ export class SessionService {
       await this.nextChange();
     }
     this.heldKeys.delete(terminalId);
+  }
+
+  private blocksMessages(id: string): boolean {
+    const launch = this.launches.get(id);
+    return !!(launch && isAgyCommand(launch.command, launch.shell)) || this.agyInForeground(id);
+  }
+
+  /** Checks the live jobs of sessions with pending feedback before auto-fix records a send. */
+  async refreshAutoFixTargets(sessionIds: Iterable<string>): Promise<void> {
+    await this.refreshAgents();
+    const jobs = [];
+    for (const sessionId of sessionIds) {
+      const id = this.agentTerminal(sessionId)?.id;
+      if (!id || !this.agentRunning(sessionId)) continue;
+      const launch = this.launches.get(id);
+      if (!launch || this.blocksMessages(id) || this.inboxes.has(id)) continue;
+      jobs.push({ launch, pid: this.host.pid(id) });
+    }
+    if (!jobs.length) return;
+    const rows = await this.readProcesses();
+    for (const { launch, pid } of jobs) {
+      if (pid && runsAntigravity(rows, pid) === false) this.blockedAutoFix.delete(launch);
+      else this.blockedAutoFix.add(launch);
+    }
+  }
+
+  /** False when feedback must stay with the owner. Refresh auto-fix targets before sending. */
+  canAutoFix(sessionId: string): boolean {
+    if (!this.agentRunning(sessionId)) return false;
+    const id = this.agentTerminal(sessionId)!.id;
+    const launch = this.launches.get(id);
+    return (
+      !this.blocksMessages(id) &&
+      (!launch || this.inboxes.has(id) || !this.blockedAutoFix.has(launch))
+    );
   }
 
   /** Tells those that wait for the draft in the terminal to look again. */
@@ -2126,9 +2297,17 @@ export class SessionService {
     return session?.state === 'needs_you' && !takesInput(session, 'now');
   }
 
-  /** Resolves at the next change of a session. */
-  private nextChange(): Promise<void> {
-    return new Promise((resolve) => this.wakes.push(resolve));
+  /** Waits for a session change or cancellation. */
+  private nextChange(signal?: AbortSignal): Promise<void> {
+    return new Promise((resolve) => {
+      const wake = () => {
+        this.wakes.delete(wake);
+        signal?.removeEventListener('abort', wake);
+        resolve();
+      };
+      this.wakes.add(wake);
+      signal?.addEventListener('abort', wake, { once: true });
+    });
   }
 
   /**
@@ -2136,25 +2315,24 @@ export class SessionService {
    * while the input box holds a draft of the owner or a dialog is open. The message can also
    * wait behind others: `ready`, when given, runs just before the message goes out, and again
    * before the typing when the inbox did not take it. When it returns false, nothing is sent.
-   * Returns false when the agent does not run. Await refreshAgents first, so that no text
-   * reaches a shell whose agent just exited.
+   * True means queued. Use deliverToAgent to confirm delivery. Await refreshAgents first.
    */
   sendToAgent(sessionId: string, text: string, options: SendOptions): boolean {
-    return this.queueMessage(sessionId, text, options) !== null;
+    return this.sendBatchToAgent(sessionId, [text], options) !== null;
   }
 
   /**
-   * Sends a message as `sendToAgent` does, and resolves when it is out: true when the agent
-   * got it, false when it did not. Await refreshAgents first.
+   * True once the inbox accepts the message or the terminal writes Enter. False means
+   * delivery was refused or could not be confirmed. Await refreshAgents first.
    */
   deliverToAgent(sessionId: string, text: string, options: SendOptions): Promise<boolean> {
-    return this.queueMessage(sessionId, text, options) ?? Promise.resolve(false);
+    return this.sendBatchToAgent(sessionId, [text], options) ?? Promise.resolve(false);
   }
 
-  /** Queues a message behind those that wait, or gives null when the agent does not run. */
-  private queueMessage(
+  /** Null on refusal. Stops at the first failed message and calls onSubmitted per successful part. */
+  sendBatchToAgent(
     sessionId: string,
-    text: string,
+    texts: string[],
     options: SendOptions,
   ): Promise<boolean> | null {
     if (!this.agentRunning(sessionId)) {
@@ -2163,22 +2341,29 @@ export class SessionService {
     }
     const id = this.agentTerminal(sessionId)!.id;
     if (this.gemini.has(id)) return null;
+    if (this.blocksMessages(id)) return null;
+    let sent = null;
+    for (const text of texts)
+      sent = this.enqueueMessage(sessionId, id, text, options, sent !== null);
+    return sent;
+  }
+
+  private enqueueMessage(
+    sessionId: string,
+    id: string,
+    text: string,
+    options: SendOptions,
+    requiresPrevious: boolean,
+  ): Promise<boolean> {
     const before = this.messages.get(id);
     const mustWait =
       before || this.typing.has(id) || this.drafts.has(id) || this.dialogOpen(sessionId);
-    const atOnce =
-      !mustWait && !this.inboxes.has(id)
-        ? this.queueTyping(
-            sessionId,
-            text,
-            true,
-            options.ready ?? (() => true),
-            options.canSubmit,
-            options.onSubmitted,
-          )
-        : null;
     const sent = (
-      atOnce ?? (before ?? Promise.resolve()).then(() => this.deliver(sessionId, id, text, options))
+      !mustWait && !this.inboxes.has(id)
+        ? this.deliver(sessionId, id, text, options, true)
+        : (before ?? Promise.resolve(true)).then((delivered) =>
+            requiresPrevious && !delivered ? false : this.deliver(sessionId, id, text, options),
+          )
     ).catch((error: Error) => {
       process.stderr.write(`a message to session ${sessionId} failed: ${error.message}\n`);
       return false;
@@ -2194,17 +2379,20 @@ export class SessionService {
     sessionId: string,
     terminalId: string,
     text: string,
-    { label, ready, canSubmit, onInboxRejected, onSubmitted }: SendOptions,
+    { label, signal, ready, canSubmit, beforeSubmit, onInboxRejected, onSubmitted }: SendOptions,
+    atOnce = false,
   ): Promise<boolean> {
-    const due = ready ?? (() => true);
+    const due = () => !signal?.aborted && (ready?.() ?? true);
     let failed: AgentInbox | undefined;
     for (;;) {
+      if (signal?.aborted) return false;
       const inbox = this.inboxes.get(terminalId);
       const open = inbox && inbox !== failed ? await inbox.open() : null;
-      if (!(await this.stillRuns(sessionId, terminalId))) {
+      if (!atOnce && !(await this.stillRuns(sessionId, terminalId))) {
         open?.close();
         return false;
       }
+      atOnce = false;
       // A hook can change where the agent takes messages during the waits.
       if (this.inboxes.get(terminalId) !== inbox) {
         open?.close();
@@ -2216,6 +2404,12 @@ export class SessionService {
           return false;
         }
         const message = labelled(text, label, this.messageCodes.get(sessionId) ?? null);
+        try {
+          beforeSubmit?.();
+        } catch (error) {
+          open.close();
+          throw error;
+        }
         const submission = open.send(message).then((accepted) => {
           if (accepted) onSubmitted?.();
           return accepted;
@@ -2230,10 +2424,13 @@ export class SessionService {
         if (this.stopping) return false;
       }
       failed = inbox;
-      const waits = () => this.drafts.has(terminalId) || this.dialogOpen(sessionId);
+      // Before the first hook, a login or trust dialog can be open that no event tells of.
+      const waits = () =>
+        this.drafts.has(terminalId) || this.dialogOpen(sessionId) || this.queueOpen(sessionId);
       if (waits()) {
         if (this.drafts.has(terminalId)) this.noteWait(sessionId, terminalId, label.purpose);
-        await this.nextChange();
+        if (signal?.aborted) return false;
+        await this.nextChange(signal);
         continue;
       }
       let held = false;
@@ -2242,14 +2439,20 @@ export class SessionService {
         text,
         true,
         () => {
-          held = waits();
+          held = waits() || this.inboxes.get(terminalId) !== inbox;
           return !held && due();
         },
-        canSubmit,
+        () => !signal?.aborted && (canSubmit?.() ?? true),
+        beforeSubmit,
         onSubmitted,
+        signal,
       );
       if (!held) return typed === true;
     }
+  }
+
+  private agyInForeground(id: string): boolean {
+    return /(?:^|[\\/])agy(?:\.exe|\.cmd)?$/i.test(this.host.foreground(id) ?? '');
   }
 
   /** True when the agent still runs in the same terminal, from a fresh read. */
@@ -2268,20 +2471,31 @@ export class SessionService {
     submit: boolean,
     ready?: () => boolean,
     canSubmit?: () => boolean,
+    beforeSubmit?: () => void,
     onSubmitted?: () => void,
+    signal?: AbortSignal,
   ): Promise<boolean> | null {
     if (!this.agentRunning(sessionId)) {
       this.noteUnreadableGroups(sessionId);
       return null;
     }
     const id = this.agentTerminal(sessionId)!.id;
+    const cancelled = signal && Promise.withResolvers<boolean>();
+    const checkJob = ready && this.launches.has(id);
+    const canWrite = async () => {
+      if (checkJob) {
+        const pid = this.host.pid(id);
+        if (!pid || runsAntigravity(await this.readProcesses(), pid) !== false) return false;
+      }
+      return this.stillRuns(sessionId, id);
+    };
     // Claude Code takes text and an Enter that arrive in one write as a paste, and does not
     // submit it. A separate write a moment later is a key press. A message waits for the one
     // before it, so that two messages do not run together. The agent can exit during a wait,
     // and the shell that stays must not get the text, so a write after a wait checks it again.
     const type = async (waited: boolean): Promise<boolean> => {
-      if (waited && !(await this.stillRuns(sessionId, id))) return false;
-      if (ready && !ready()) return false;
+      if ((waited || checkJob) && !(await canWrite())) return false;
+      if (ready && (this.agyInForeground(id) || !ready())) return false;
       const input = toInputText(text);
       this.host.write(id, input);
       if (!submit) {
@@ -2292,16 +2506,27 @@ export class SessionService {
       this.heldKeys.set(id, []);
       await pause(SUBMIT_DELAY_MS);
       for (;;) {
-        if (!(await this.stillRuns(sessionId, id))) return false;
+        if (!(await canWrite()) || (ready && this.agyInForeground(id))) {
+          if (ready && this.launches.has(id)) this.drafts.typed(id, input);
+          return false;
+        }
         // No wait can come between this look and the Enter, which would answer a dialog.
         if (!ready || !this.dialogOpen(sessionId)) break;
-        await this.nextChange();
+        if (signal?.aborted) cancelled?.resolve(false);
+        await this.nextChange(signal?.aborted ? undefined : signal);
       }
       if (canSubmit && !canSubmit()) {
-        this.host.write(id, '\x15');
+        const breaks = input.split(SOFT_NEWLINE).length - 1;
+        this.host.write(id, '\x15' + '\x7f\x15'.repeat(breaks));
         return false;
       }
-      this.host.write(id, SUBMIT);
+      try {
+        beforeSubmit?.();
+        this.host.write(id, SUBMIT);
+      } catch (error) {
+        this.drafts.typed(id, input);
+        throw error;
+      }
       this.drafts.typed(id, SUBMIT);
       this.draftGone(sessionId, id);
       onSubmitted?.();
@@ -2319,7 +2544,8 @@ export class SessionService {
       if (this.typing.get(id) === released) this.typing.delete(id);
     };
     void released.then(done, done);
-    return typed.catch(() => false);
+    const result = typed.catch(() => false);
+    return cancelled ? Promise.race([result, cancelled.promise]) : result;
   }
 
   /**
@@ -2403,9 +2629,7 @@ export class SessionService {
   async restartStatus(): Promise<RestartStatus> {
     const records = this.store.listSessions().filter((session) => !session.outside);
     const sessions = records.map(publicSession);
-    const live = sessions.filter((session) =>
-      ['starting', 'working', 'needs_you', 'idle', 'waiting'].includes(session.state),
-    );
+    const live = sessions.filter(isLive);
     // A session that waits on a question that it asked with end_turn, or whose wait on
     // outside work ran out, ended its turn.
     const betweenTurns = (session: Session) =>
@@ -2556,23 +2780,30 @@ export class SessionService {
       this.continuations.delete(terminal.id);
       return;
     }
-    if (pending.queued) return;
+    if (!pending.queued) await this.sendContinuation(session.id, terminal.id, pending);
+  }
+
+  private async sendContinuation(
+    sessionId: string,
+    terminalId: string,
+    pending: { conversation: string; queued: boolean },
+  ): Promise<void> {
     pending.queued = true;
     const ready = () => {
-      const current = this.store.getSession(session.id);
+      const current = this.store.getSession(sessionId);
       return (
         !this.stopping &&
-        this.continuations.get(terminal.id) === pending &&
+        this.continuations.get(terminalId) === pending &&
         current?.state === 'idle' &&
         current.agentSessionId === pending.conversation &&
-        this.agentTerminal(session.id)?.id === terminal.id
+        this.agentTerminal(sessionId)?.id === terminalId
       );
     };
     try {
       await this.refreshAgents();
       if (ready())
         await this.deliverToAgent(
-          session.id,
+          sessionId,
           '[sessionhub restart] Sessionhub restarted and interrupted your turn. Check what already finished, then continue where you left off. Ask the owner if you need approval.',
           {
             label: { from: 'sessionhub', purpose: 'resume interrupted work' },
@@ -2581,7 +2812,7 @@ export class SessionService {
           },
         );
     } finally {
-      this.continuations.delete(terminal.id);
+      this.continuations.delete(terminalId);
     }
   }
 
@@ -3226,9 +3457,10 @@ export class SessionService {
       }
       if (launch) this.mcpCallers.set(launch.token, { record, launch });
       let input = launch?.command ?? command;
+      const name = this.shellName();
+      const csh = ['csh', 'tcsh', 'bsd-csh'].includes(name);
       if (sibling) {
-        const name = this.shellName();
-        if (['csh', 'tcsh', 'bsd-csh'].includes(name)) {
+        if (csh) {
           const folder = shellQuote(cwd).replaceAll('!', '\\!');
           input = `unalias cd\rcd ${folder} && ( ${input} )`;
         } else {
@@ -3238,6 +3470,15 @@ export class SessionService {
         }
       }
       try {
+        if (gemini) {
+          rejectControlCharacters(resolve(this.shellStateDir), 'runtime folder');
+          const exit = watchGeminiExit(this.shellStateDir, record.id, () => {
+            this.gemini.detach(record.id);
+            this.notifier.changed('terminals', record.sessionId);
+          });
+          this.geminiExits.set(record.id, exit);
+          input += csh ? exit.suffix.replaceAll('!', '\\!') : exit.suffix;
+        }
         this.host.write(record.id, input + '\r');
       } catch (error) {
         undoClaim?.();
@@ -3272,6 +3513,8 @@ export class SessionService {
         launch.remove();
         this.mcpCallers.delete(token);
       }
+    this.geminiExits.get(terminalId)?.close();
+    this.geminiExits.delete(terminalId);
     this.histories.delete(terminalId);
     this.launches.delete(terminalId);
     this.gemini.forget(terminalId);

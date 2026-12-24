@@ -54,7 +54,9 @@ const daemon = (patch: StoryBridgeOptions = {}): StoryBridgeOptions => ({
             { value: 'sonnet', label: 'Sonnet' },
             { value: 'opus', label: 'Opus' },
           ]
-        : [{ value: 'codex-example', label: 'Codex example' }],
+        : agent === 'gemini'
+          ? [{ value: 'gemini-example', label: 'Gemini example' }]
+          : [{ value: 'codex-example', label: 'Codex example' }],
     'repositories.list': () => repositories,
     ...integrationAnswers([claudeConnected, codexConnected]),
     ...patch.handlers,
@@ -100,7 +102,25 @@ export const Notifications: Story = { args: { initialSection: 'notifications' } 
 
 export const Git: Story = { args: { initialSection: 'git' } };
 
-export const AutoFix: Story = { args: { initialSection: 'autofix' } };
+const autoFixStory = (sendWhen: Config['reviews']['sendWhen']): Story => ({
+  args: { initialSection: 'autofix' },
+  parameters: {
+    bridge: daemon({
+      handlers: {
+        'config.get': () => {
+          const base = config();
+          return { ...base, reviews: { ...base.reviews, autoFix: true, sendWhen } };
+        },
+      },
+    }),
+  },
+});
+
+export const AutoFix: Story = autoFixStory('idle');
+
+export const AutoFixAtOnce: Story = autoFixStory('now');
+
+export const AutoFixOff: Story = { args: { initialSection: 'autofix' } };
 
 export const Reviews: Story = { args: { initialSection: 'reviews' } };
 

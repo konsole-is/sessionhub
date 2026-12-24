@@ -61,6 +61,7 @@ export interface WaitingOptions {
 export interface DueEntry extends WaitingEntry {
   /** Set when the owner answered a question of the session in the review thread on the host. */
   answer?: {
+    askedAt: number;
     question: string;
     text: string;
     sessionId: string;
@@ -102,6 +103,7 @@ export function hostAnswers(
         author: last.author,
         at: last.createdAt,
         answer: {
+          askedAt: question.askedAt,
           question: question.text,
           sessionId: question.sessionId,
           privateId: question.privateId,

@@ -825,6 +825,7 @@ describe('The private chat with the session', () => {
       entry: { kind: 'comment', id: 'IC_1' },
       body: 'Is it?',
       fix: false,
+      askedAt: null,
     });
   });
 
@@ -1384,7 +1385,12 @@ describe('The private chat with the session', () => {
       await user.click(within(chat).getByRole('button', { name: 'Go ahead' }));
       await waitFor(() => expect(asks).toHaveLength(2));
       expect(asks).toEqual([
-        expect.objectContaining({ entry: { kind: 'thread', id: 'T1' }, body: 'No.', fix: false }),
+        expect.objectContaining({
+          entry: { kind: 'thread', id: 'T1' },
+          body: 'No.',
+          fix: false,
+          askedAt: 35,
+        }),
         expect.objectContaining({ body: 'Yes, go ahead as you propose.', fix: true, askedAt: 35 }),
       ]);
     });

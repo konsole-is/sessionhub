@@ -135,6 +135,7 @@ export interface Terminal {
   alive: boolean;
   /** Whether the launch command started Claude, even if the profile has since changed. */
   usesClaude?: boolean;
+  geminiFailed?: boolean;
   /** Left out for a shell, for an agent without it, and by an older daemon. */
   history?: TerminalHistory;
 }
@@ -978,6 +979,23 @@ export interface LauncherEntry {
   path: string;
   name: string;
   kind: 'repo' | 'pinned' | 'folder';
+  detail: string;
+}
+
+/** A folder that setup lists, with what the launcher finds in it. */
+export interface SetupFolder {
+  /** As in `roots` of the configuration, or with ~ for a suggestion. */
+  path: string;
+  /** False for a common folder that the launcher does not search yet. */
+  configured: boolean;
+  exists: boolean;
+  repositories: number;
+}
+
+/** Whether sessionhub can read GitHub through the gh command line tool. */
+export interface GithubReady {
+  state: 'ready' | 'missing' | 'signed_out' | 'unreachable';
+  /** The login of the user when ready, else why not. */
   detail: string;
 }
 

@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { defaultConfig, type Config } from '@sessionhub/protocol';
+import type { SaveConfigResult } from '../../../shared/bridge.ts';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { SettingsView } from './SettingsView.tsx';
@@ -55,6 +56,37 @@ describe('ShortcutsSection', () => {
     const stop = within(letters).getByRole('row', { name: /^Stop or reopen/ });
     await user.click(within(stop).getByRole('button', { name: 'Turn off' }));
     expect(saveConfig.mock.calls.at(-1)![0].shortcuts).toEqual({ rename: 'Alt+N' });
+  });
+
+  describe('a change that waits for another save', () => {
+    /** Turns off Archive and gives Rename Alt+N, and then ends the first save with `shortcuts`. */
+    const changeTwo = async (shortcuts: Config['shortcuts']) => {
+      const { user, saveConfig } = await setup();
+      let end!: (result: SaveConfigResult) => void;
+      saveConfig.mockReturnValueOnce(new Promise((resolve) => (end = resolve)));
+      await user.click(
+        within(row('Archive the session')).getByRole('button', { name: 'Turn off' }),
+      );
+      await user.click(within(row('Rename the session')).getByRole('button', { name: 'Change' }));
+      press({ code: 'KeyN', altKey: true });
+      end({ saved: true, config: { ...defaultConfig(), shortcuts } });
+      return saveConfig;
+    };
+
+    it('keeps the shortcuts that changed in the meantime', async () => {
+      const changed = { archive: null, stop: 'Alt+Q' };
+      const saveConfig = await changeTwo(changed);
+      await waitFor(() => expect(saveConfig).toHaveBeenCalledTimes(2));
+      expect(saveConfig.mock.lastCall![0].shortcuts).toEqual({ ...changed, rename: 'Alt+N' });
+    });
+
+    it('does not take a key that another action got in the meantime', async () => {
+      const saveConfig = await changeTwo({ archive: null, stop: 'Alt+N' });
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Alt N is the key of Stop or reopen the session.',
+      );
+      expect(saveConfig).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('warns that the terminal does not get the keys of the actions', async () => {

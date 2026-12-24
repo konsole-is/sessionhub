@@ -421,6 +421,9 @@ const migrations: string[] = [
   ALTER TABLE reviews ADD COLUMN notified_comments TEXT;
   ALTER TABLE reviews ADD COLUMN new_since INTEGER;
   UPDATE reviews SET new_since = unixepoch() * 1000;`,
+  `ALTER TABLE threads ADD COLUMN pending_fix TEXT;`,
+  `ALTER TABLE threads RENAME COLUMN pending_fix TO pending_comment;
+  ALTER TABLE messages ADD COLUMN pending_answer TEXT;`,
 ];
 
 export type Database = DatabaseSync;

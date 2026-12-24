@@ -43,6 +43,11 @@ export function installBridge(handlers: Handlers = {}) {
   }));
   const speech = fakeSpeech();
   const openUrl = vi.fn(async (_url: string) => {});
+  const themeTrials = new Set<Parameters<Bridge['onThemeTrial']>[0]>();
+  /** Tells the page about a look to try, as the main process does. */
+  const tryTheme: Parameters<Bridge['onThemeTrial']>[0] = (theme, kept) => {
+    for (const listener of themeTrials) listener(theme, kept);
+  };
   const alerts = {
     setShownSession: vi.fn((_sessionId: string | null) => {}),
     mark: vi.fn(),
@@ -55,11 +60,14 @@ export function installBridge(handlers: Handlers = {}) {
   };
   const bridge = {
     platform: 'linux',
+    startTheme: null,
     request,
     on: () => () => {},
     onConnection: () => () => {},
     daemonInfo: async () => ({ app: '0.0.0', daemon: '0.0.0', features: [...FEATURES] }),
     restartDaemon: vi.fn(async () => true),
+    lookAgain: async () => false,
+    pickFolder: async () => null,
     clipboard: {
       readText: async () => '',
       writeText: async () => {},
@@ -74,7 +82,12 @@ export function installBridge(handlers: Handlers = {}) {
     saveConfig,
     showSession: async () => {},
     onShowSession: () => () => {},
+    onLeaveTour: () => () => {},
     speech: speech.speech,
+    onThemeTrial(listener: typeof tryTheme) {
+      themeTrials.add(listener);
+      return () => void themeTrials.delete(listener);
+    },
     alerts: {
       showInbox: () => {},
       onInbox: (listener: (items: Notice[]) => void) => {
@@ -91,5 +104,15 @@ export function installBridge(handlers: Handlers = {}) {
     },
   } as unknown as Bridge;
   window.sessionhub = bridge;
-  return { request, appWindow, openMain, setMaximized, saveConfig, speech, openUrl, alerts };
+  return {
+    request,
+    appWindow,
+    openMain,
+    setMaximized,
+    saveConfig,
+    speech,
+    openUrl,
+    alerts,
+    tryTheme,
+  };
 }

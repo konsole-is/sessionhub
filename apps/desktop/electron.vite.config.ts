@@ -26,6 +26,7 @@ export default defineConfig({
         input: {
           index: resolve(import.meta.dirname, 'src/preload/index.ts'),
           confirm: resolve(import.meta.dirname, 'src/preload/confirm.ts'),
+          theme: resolve(import.meta.dirname, 'src/preload/theme.ts'),
         },
         output: { format: 'cjs', entryFileNames: '[name].cjs' },
       },

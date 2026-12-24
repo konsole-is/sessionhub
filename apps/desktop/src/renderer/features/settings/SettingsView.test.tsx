@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { defaultConfig, DEFAULT_AGENT_INSTRUCTIONS, type Config } from '@sessionhub/protocol';
+import type { SaveConfigResult } from '../../../shared/bridge.ts';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { SettingsView } from './SettingsView.tsx';
@@ -47,6 +48,19 @@ describe('SettingsView', () => {
     const claude = within(screen.getByRole('group', folders));
     await user.type(claude.getByRole('textbox', { name: 'New folder' }), '~/work-claude{Enter}');
     expect(savedConfig(saveConfig).claudeConfigDirs).toEqual(['~/.claude', '~/work-claude']);
+  });
+
+  it('adds and removes folders in the newest list when the save waits for another one', async () => {
+    const { user, saveConfig } = setup();
+    let end!: (result: SaveConfigResult) => void;
+    saveConfig.mockReturnValueOnce(new Promise((resolve) => (end = resolve)));
+    await user.click(await screen.findByRole('switch', { name: 'Session loading animations' }));
+    const pinned = within(screen.getByRole('group', { name: 'Pinned folders' }));
+    await user.type(pinned.getByRole('textbox', { name: 'New folder' }), '~/new{Enter}');
+    await user.click(pinned.getByRole('button', { name: 'Remove ~/Documents/widgets-api' }));
+    end({ saved: true, config: config({ pinned: ['~/Documents/widgets-api', '~/other'] }) });
+    await waitFor(() => expect(saveConfig).toHaveBeenCalledTimes(3));
+    expect(savedConfig(saveConfig).pinned).toEqual(['~/other', '~/new']);
   });
 
   it('keeps Agents usable when an older daemon omits Codex folders', async () => {
@@ -98,8 +112,8 @@ describe('SettingsView', () => {
     await screen.findByRole('spinbutton', { name: 'Search depth' });
     tabButton('General').focus();
     await user.keyboard('{ArrowDown}');
-    expect(tabButton('Agents')).toHaveFocus();
-    expect(tabButton('Agents')).toHaveAttribute('aria-current', 'page');
+    expect(tabButton('Themes')).toHaveFocus();
+    expect(tabButton('Themes')).toHaveAttribute('aria-current', 'page');
   });
 
   it('saves a folder added to the folders that the launcher searches', async () => {
@@ -212,12 +226,17 @@ describe('SettingsView', () => {
   });
 
   it('shows each agent on one closed line with its start command', async () => {
-    const { user } = setup();
+    const current = config();
+    current.agents.local = { command: 'my-agent', resume: null };
+    const { user } = setup(current);
     await openSection(user, 'Agents');
     const claude = screen.getByRole('button', { name: 'claude' });
     expect(claude).toHaveAttribute('aria-expanded', 'false');
     expect(claude).toHaveAccessibleDescription(/Default.*claude/);
     expect(screen.getByRole('button', { name: 'gemini' })).toHaveAccessibleDescription(
+      'agy --server',
+    );
+    expect(screen.getByRole('button', { name: 'local' })).toHaveAccessibleDescription(
       /cannot resume/,
     );
     expect(screen.queryByRole('textbox', { name: 'Start command' })).not.toBeInTheDocument();

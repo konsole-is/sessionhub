@@ -197,7 +197,7 @@ function Provider({
             )
           }
         />
-        {open && (agent === 'claude' || agent === 'codex') && (
+        {open && (agent === 'claude' || agent === 'codex' || agent === 'gemini') && (
           <DefaultModel
             agent={agent}
             command={settings.command}

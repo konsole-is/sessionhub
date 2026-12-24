@@ -10,7 +10,7 @@
   min-width: 0;
   overflow: auto;
   padding: var(--space-3) var(--space-2);
-  border-right: 1px solid var(--border);
+  border-right: var(--border-width) var(--border-style) var(--border);
 }
 
 .main {
@@ -26,7 +26,7 @@
 
 .filters button {
   padding: 2px var(--space-2);
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius-lg);
   background: none;
   color: var(--text-muted);
@@ -74,7 +74,7 @@
   gap: var(--space-2);
   margin-bottom: var(--space-1);
   padding: var(--space-1) var(--space-2);
-  border-bottom: 1px solid var(--border);
+  border-bottom: var(--border-width) var(--border-style) var(--border);
 }
 
 .groupTitle {
@@ -151,7 +151,7 @@
   align-items: center;
   gap: 2px;
   margin-left: var(--space-2);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: var(--text-sm);
 }
 .stateToggle:hover span {
@@ -173,12 +173,12 @@
 }
 
 .stateColor[data-state='open'] {
-  color: var(--done);
+  color: var(--done-text);
 }
 
 .stateColor[data-state='merged'],
 .stateColor[data-state='completed'] {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .stateColor[data-state='not_planned'] {
@@ -186,7 +186,7 @@
 }
 
 .stateColor[data-state='closed'] {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 .number {
@@ -217,13 +217,13 @@
 
 .count[data-kind='waiting'] {
   background: var(--attention);
-  color: var(--bg);
+  color: var(--on-attention);
 }
 
 .count[data-kind='fixed'] {
   border-color: var(--accent-line);
   background: var(--accent-tint);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .actionValue {
@@ -257,7 +257,7 @@
 }
 
 .banner[data-tone='not_planned'] {
-  border: 1px solid var(--border-strong);
+  border: var(--border-width) var(--border-style) var(--border-strong);
   background: var(--surface-raised);
 }
 
@@ -285,7 +285,7 @@
   padding: 0;
   border: 0;
   background: none;
-  color: var(--accent);
+  color: var(--accent-text);
   font: inherit;
   cursor: pointer;
 }
@@ -304,7 +304,7 @@
 
 .chip {
   padding: 1px var(--space-2);
-  border: 1px solid var(--border-strong);
+  border: var(--border-width) var(--border-style) var(--border-strong);
   border-radius: var(--radius-lg);
   color: var(--text-soft);
   font-size: var(--text-sm);
@@ -319,7 +319,7 @@
 .itemTabs {
   display: flex;
   gap: var(--space-1);
-  border-bottom: 1px solid var(--border);
+  border-bottom: var(--border-width) var(--border-style) var(--border);
 }
 
 .itemTabs button {
@@ -341,13 +341,13 @@
   flex-direction: column;
   margin: 0 0 var(--space-4);
   padding: 0;
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius);
   list-style: none;
 }
 
 .actions li + li {
-  border-top: 1px solid var(--border);
+  border-top: var(--border-width) var(--border-style) var(--border);
 }
 
 .action {
@@ -379,22 +379,22 @@
 
 .action[data-tone='waiting'] .actionValue,
 .action[data-tone='bad'] .actionValue {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 .action[data-tone='fixed'] .actionValue {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .action[data-tone='good'] .actionValue {
-  color: var(--done);
+  color: var(--done-text);
 }
 
 .actionHint {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: var(--text-sm);
 }
 
@@ -419,7 +419,7 @@
 .editor textarea {
   width: 100%;
   padding: var(--space-2);
-  border: 1px solid var(--border-strong);
+  border: var(--border-width) var(--border-style) var(--border-strong);
   border-radius: var(--radius);
   background: var(--bg-sunken);
   color: var(--text);
@@ -462,7 +462,7 @@
   align-items: baseline;
   gap: var(--space-3);
   padding: var(--space-1) 0;
-  border-bottom: 1px solid var(--border);
+  border-bottom: var(--border-width) var(--border-style) var(--border);
 }
 
 .oid {
@@ -484,15 +484,15 @@
 }
 
 .checkState[data-state='passed'] {
-  color: var(--done);
+  color: var(--done-text);
 }
 
 .checkState[data-state='failed'] {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 .checkState[data-state='running'] {
-  color: var(--attention);
+  color: var(--attention-text);
 }
 
 .checks a {
@@ -516,10 +516,10 @@
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-3);
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius);
 
-  background: var(--surface);
+  background: var(--surface-fill);
 }
 
 .chat[data-needs-you] {
@@ -533,7 +533,7 @@
 }
 
 .chat[data-needs-you] .chatStatus {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 .chatBody {
@@ -629,7 +629,7 @@
 .total button {
   background: none;
   border: 0;
-  color: var(--accent);
+  color: var(--accent-text);
   cursor: pointer;
   padding: var(--space-1);
 }
@@ -638,7 +638,7 @@
   border-bottom: 2px solid transparent;
 }
 .grouping button[aria-pressed='true'] {
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: currentColor;
 }
 .subhead {

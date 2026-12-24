@@ -48,17 +48,27 @@ export function AutoFixSection({ config, save, errors }: SectionProps) {
       <SettingsGroup id="review-feedback">
         <CheckSetting
           label="Send new review feedback to the session to fix"
-          hint="As Send to fix does, with your instructions. What waits when you turn it on is not sent. The session posts its answer, or hands an entry back to you with a question."
+          hint="The agent posts replies under your account or asks you a question. Replies about merge conflicts stay in sessionhub. Only new feedback goes to the agent."
           checked={reviews.autoFix}
           error={errors['reviews.autoFix']}
           onSave={(value) => set('autoFix', value)}
         />
         <RadioSetting
-          label="Send it"
+          label="When to send"
           value={reviews.sendWhen}
           options={[
-            { value: 'idle', label: 'When the agent waits for input' },
-            { value: 'now', label: 'At once' },
+            {
+              value: 'idle',
+              label: 'When the agent waits for input',
+              description:
+                'Send pending feedback together when the agent’s turn ends, even if the agent is waiting for CI.',
+            },
+            {
+              value: 'now',
+              label: 'At once',
+              description:
+                'Send feedback as it arrives. Codex queues it for the next turn. Claude Code can read it mid-turn.',
+            },
           ]}
           error={errors['reviews.sendWhen']}
           faded={!reviews.autoFix}
@@ -167,7 +177,7 @@ function Instructions({
         </div>
       )}
       <span id={previewId} className={styles.label}>
-        A message of auto-fix
+        Message preview
       </span>
       <pre aria-labelledby={previewId} className={styles.preview}>
         {preview}

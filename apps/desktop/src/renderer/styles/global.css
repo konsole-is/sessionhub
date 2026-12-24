@@ -14,7 +14,7 @@ body,
 }
 
 body {
-  background: var(--bg);
+  background: var(--ground);
   color: var(--text);
   font-family: var(--font-sans);
   font-size: var(--text-md);
@@ -23,12 +23,19 @@ body {
   overflow: hidden;
 }
 
+/* No specificity, so the styles of a section win over these. */
+:where([data-section]) {
+  background: var(--ground);
+  color: var(--text);
+  font-family: var(--font-sans);
+}
+
 html[data-page='panel'] body {
   background: transparent;
 }
 
 a {
-  color: var(--accent);
+  color: var(--accent-text);
   text-decoration: none;
 }
 
@@ -50,7 +57,7 @@ kbd {
 }
 
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: 1px;
 }
 

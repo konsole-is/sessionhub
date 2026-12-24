@@ -1,11 +1,13 @@
 import type { DesignCommand, ProjectFile } from './project-design.ts';
 import type { Config } from './config.ts';
+import type { Theme } from './themes/theme.ts';
 import type {
   ChangesView,
   DiffFile,
   FileLocation,
   GitAlert,
   GitView,
+  GithubReady,
   InstallStatus,
   LauncherEntry,
   Overview,
@@ -23,6 +25,7 @@ import type {
   ReviewView,
   Session,
   SessionAlert,
+  SetupFolder,
   Terminal,
   Thread,
   ReviewReplyTarget,
@@ -601,12 +604,24 @@ export interface Methods {
    * repository with an entry in `worktrees.repositories`, sorted by path.
    */
   'repositories.list': { params: Record<string, never>; result: RepositoryRow[] };
+  /**
+   * The folders of `roots`, then the common folders in the home folder that hold a repository. A
+   * daemon that does not name the feature 'setup-checks' has no `setup` methods.
+   */
+  'setup.folders': { params: Record<string, never>; result: SetupFolder[] };
+  /** Asks GitHub, so it can take some seconds. */
+  'setup.github': { params: Record<string, never>; result: GithubReady };
   'agents.models': {
-    params: { agent: 'claude' | 'codex' };
+    params: { agent: 'claude' | 'codex' | 'gemini' };
     result: Array<{ value: string; label: string }>;
   };
   'config.get': { params: Record<string, never>; result: Config };
-  'config.set': { params: { config: Config }; result: Config };
+  /**
+   * Saves the configuration. With `base`, the configuration that the caller changed, only the
+   * settings that differ from it are saved. It then fails as `stale` when one of these settings
+   * changed since.
+   */
+  'config.set': { params: { config: Config; base?: Config }; result: Config };
   'install.status': {
     params: { profile?: string; configDir?: string; agent?: 'claude' | 'codex' | 'both' };
     result: InstallStatus[];
@@ -618,8 +633,15 @@ export interface Methods {
   'install.remove': Methods['install.run'];
   'gemini.status': { params: GeminiStatusParams; result: null };
   'hooks.event': { params: HookEventParams; result: HookAnswer | null };
+  /** What the app says about the look of a proposal. Rejects for a proposal that ended. */
+  'theme.answer': { params: { proposalId: string; answer: ThemeAnswer }; result: null };
   'mcp.call': { params: McpCallParams; result: { text: string } };
   'daemon.stop': { params: Record<string, never>; result: null };
+  /**
+   * Stops the daemon unless a session or a terminal is live, or a session starts. Answers whether
+   * it stops. From that answer on, the daemon refuses new sessions.
+   */
+  'daemon.stopIfIdle': { params: Record<string, never>; result: boolean };
 }
 
 export type MethodName = keyof Methods;
@@ -630,6 +652,24 @@ export type ResultOf<M extends MethodName> = Methods[M]['result'];
 export type Topic =
   'sessions' | 'overview' | 'changes' | 'terminals' | 'worktrees' | 'git' | 'reviews' | 'projects';
 
+/** A look that an agent proposes. The app shows it, and the owner keeps it or not. */
+export interface ThemeProposal {
+  id: string;
+  /** The title of the session that proposes it. */
+  session: string;
+  theme: Theme;
+  /** The name of the saved theme that takes the look, or null for a look that is not saved. */
+  updates: string | null;
+  /** How long the owner has to keep it. */
+  seconds: number;
+}
+
+/**
+ * `shown` starts the time of the owner, and each other answer ends the proposal. `hidden` is for a
+ * look that the owner cannot see now.
+ */
+export type ThemeAnswer = 'shown' | 'hidden' | 'keep' | 'change-back' | 'no-answer';
+
 export interface Notifications {
   changed: { topic: Topic; sessionId: string | null };
   /** `start` is the position of `data` in all the output of the terminal, in UTF-16 code units. */
@@ -639,6 +679,8 @@ export interface Notifications {
   'git.alert': GitAlert;
   /** One alert per new or changed prompt while a session needs the owner outside Git. */
   'session.alert': SessionAlert;
+  'theme.proposed': ThemeProposal;
+  'theme.ended': { proposalId: string };
 }
 
 export type NotificationName = keyof Notifications;

@@ -12,12 +12,80 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { windowsLacks } from '../../../test/platform.ts';
 import { defaultConfig } from '@sessionhub/protocol';
 import { expandHome, fillTemplate, literalFolder, loadConfig, saveConfig } from './config.ts';
 
 describe('loadConfig', () => {
+  it.each([{ command: 'gemini' }, { command: 'gemini', resume: null, model: '--model {model}' }])(
+    'upgrades the stock Gemini profile once and keeps later edits (%j)',
+    (gemini) => {
+      const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-config-')), 'config.json');
+      const other = { command: 'my-agent', extra: 1 };
+      writeFileSync(file, JSON.stringify({ agents: { gemini, other }, defaultAgent: 'other' }));
+      const config = loadConfig(file);
+      expect(config.agents.gemini?.command).toBe('agy --server');
+      expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({
+        defaultAgent: 'other',
+        agents: { gemini: { command: 'agy --server' }, other },
+      });
+      config.agents.gemini = { command: 'gemini', resume: null };
+      saveConfig(file, config);
+      expect(loadConfig(file).agents.gemini?.command).toBe('gemini');
+    },
+  );
+
+  it('keeps the launcher profile order when the Gemini upgrade is reloaded', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-config-')), 'config.json');
+    const agents = {
+      work: { command: 'my-agent' },
+      gemini: { command: 'gemini' },
+      codex: { command: 'codex' },
+    };
+    writeFileSync(file, JSON.stringify({ agents }));
+    const upgraded = loadConfig(file);
+    expect(upgraded.agents.gemini?.command).toBe('agy --server');
+    expect(Object.keys(upgraded.agents)).toEqual(Object.keys(agents));
+    expect(Object.keys(loadConfig(file).agents)).toEqual(Object.keys(agents));
+  });
+
+  it.skipIf(windowsLacks('file modes') || process.getuid?.() === 0)(
+    'upgrades the stock Gemini profile in memory when the config folder is read-only',
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), 'sessionhub-config-'));
+      const file = join(dir, 'config.json');
+      const original = JSON.stringify({ agents: { gemini: { command: 'gemini' } } });
+      writeFileSync(file, original);
+      chmodSync(dir, 0o555);
+      const warning = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+      try {
+        expect(loadConfig(file).agents.gemini?.command).toBe('agy --server');
+        expect(warning).toHaveBeenCalledWith(expect.stringContaining(file));
+        expect(readFileSync(file, 'utf8')).toBe(original);
+      } finally {
+        warning.mockRestore();
+        chmodSync(dir, 0o755);
+      }
+    },
+  );
+
+  it.each([
+    undefined,
+    { command: 'my-gemini' },
+    { command: 'gemini', resume: 'restore {id}' },
+    { command: 'gemini', model: '-m {model}' },
+    { command: 'gemini', defaultModel: 'my-choice' },
+    { command: 'gemini', prompt: '{prompt}' },
+    { command: 'gemini', extra: 'custom' },
+  ])('keeps an edited or removed Gemini profile (%j)', (gemini) => {
+    const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-config-')), 'config.json');
+    const original = JSON.stringify({ agents: { gemini } });
+    writeFileSync(file, original);
+    expect(loadConfig(file).agents.gemini?.command).toBe(gemini?.command);
+    expect(readFileSync(file, 'utf8')).toBe(original);
+  });
+
   it('loads a file whose shortcuts hold a value of the wrong type', () => {
     const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-config-')), 'config.json');
     writeFileSync(file, JSON.stringify({ editor: 'zed {file}', shortcuts: { archive: false } }));

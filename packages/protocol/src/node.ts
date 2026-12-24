@@ -16,6 +16,7 @@ import { delimiter, join } from 'node:path';
 import { RpcClient, type RequestOptions, type Transport } from './rpc.ts';
 import { requireProof } from './server-proof.ts';
 
+export { applyConfigChanges } from './config-changes.ts';
 export { answerChallenge, requireProof } from './server-proof.ts';
 export { macProcessInfo, macProcessVariable, watchMacForks } from './macos.ts';
 

@@ -1,6 +1,5 @@
 import { claudePreparer } from './claude-trust.ts';
 import { codexPreparer } from './codex-trust.ts';
-import { geminiPreparer } from './gemini-trust.ts';
 
 /** What one agent needs in a new session worktree before it starts there. */
 export interface WorktreePreparer {
@@ -28,7 +27,6 @@ export interface WorktreePreparer {
 const PREPARERS: Record<string, WorktreePreparer> = {
   claude: claudePreparer,
   codex: codexPreparer,
-  gemini: geminiPreparer,
 };
 
 /** The preparer of the agent called `agent`, or null when the agent needs none. */

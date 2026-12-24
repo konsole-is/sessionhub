@@ -13,15 +13,23 @@ import type {
   Overview,
   Session,
 } from '@sessionhub/protocol';
-import { availableAgents, type CliCommand, type Paths } from '@sessionhub/protocol/node';
+import {
+  applyConfigChanges,
+  availableAgents,
+  type CliCommand,
+  type Paths,
+} from '@sessionhub/protocol/node';
 import { closeOwnFolders } from './private-dir.ts';
 import {
   claudeCommand,
+  configSchema,
   FEATURES,
   RpcError,
   VERSION,
   type InstallStatus,
 } from '@sessionhub/protocol';
+import { KEPT_THEME, saveTheme } from '@sessionhub/protocol/themes';
+import { ThemeProposals } from './themes/theme-proposals.ts';
 import { ClaudeAdapter, collectTranscriptReplies } from './agents/claude-adapter.ts';
 import { injectGeminiInstructions } from './agents/gemini-adapter.ts';
 import { inboxOf } from './agents/inbox-of.ts';
@@ -35,6 +43,7 @@ import { ChangesService } from './changes/changes-service.ts';
 import { expandHome, literalFolder, loadConfig, saveConfig } from './config.ts';
 import { fetchBranch } from './git/git.ts';
 import { GithubHost } from './hosts/github/github-host.ts';
+import { githubReady } from './hosts/github/github-ready.ts';
 import { HostRegistry } from './hosts/registry.ts';
 import { loadIdentity } from './projects/identity.ts';
 import { ChangeNotes } from './projects/change-notes.ts';
@@ -53,6 +62,7 @@ import {
 } from './install/codex-install.ts';
 import { install, installStatus, uninstall } from './install/claude-install.ts';
 import { Launcher } from './launcher/launcher.ts';
+import { setupFolders } from './launcher/setup-folders.ts';
 import { changesChanged, gitChanged, Notifier, overviewChanged } from './notifier.ts';
 import { readProcesses, type ProcessRow } from './pty/background-commands.ts';
 import { TerminalHost } from './pty/terminal-host.ts';
@@ -140,6 +150,7 @@ export class Daemon {
   private readonly checkoutWatch: MainCheckoutWatch;
   readonly launcher: Launcher;
   private readonly server: SocketServer;
+  private readonly themes: ThemeProposals;
   private readonly paths: Paths;
   private readonly env: NodeJS.ProcessEnv;
   private readonly cliCommand: CliCommand;
@@ -270,7 +281,24 @@ export class Daemon {
       mirrors,
       (session, ownOnly) => this.worktrees.claim(session, ownOnly),
     );
+    this.themes = new ThemeProposals({
+      settings: () => this.config.theme,
+      keep: (theme) => {
+        const settings = this.config.theme;
+        const saved = settings.saved.some(({ id }) => id === theme.id);
+        if (!saved && theme.id !== KEPT_THEME)
+          throw new RpcError('The owner deleted the saved theme.', 'gone');
+        this.setConfig({
+          ...this.config,
+          theme: saved
+            ? saveTheme(settings, theme, { apply: true })
+            : { ...settings, use: KEPT_THEME, kept: { ...theme } },
+        });
+      },
+      send: (name, params) => this.server.broadcast(name, params),
+    });
     this.mcp = new McpTools({
+      themes: this.themes,
       storeProposals: (sessionId, rows, overall) =>
         this.reviewSessions.storeProposals(sessionId, rows, overall),
       updateDiscussed: (sessionId, threadId, readId, body) =>
@@ -476,12 +504,23 @@ export class Daemon {
     }
   }
 
+  private setConfig(config: Config): Config {
+    this.config = saveConfig(this.paths.config, config);
+    this.launcher.invalidate();
+    // The file watch notices the write too, but only after its next poll. What waits in
+    // the Git tab follows the Review alerts.
+    this.notifier.changed('sessions');
+    this.notifier.changed('git');
+    return this.config;
+  }
+
   stop(): Promise<void> {
     this.stopping ??= (async () => {
       try {
         unwatchFile(this.paths.config, this.onConfigFileChange);
         if (this.spoolTimer) clearInterval(this.spoolTimer);
         if (this.waitTimer) clearInterval(this.waitTimer);
+        this.themes.stop();
         this.changeNotes.stop();
         this.ciSender.stop();
         this.reviews.stop();
@@ -1028,7 +1067,8 @@ export class Daemon {
       'reviews.openPullRequests': (params) => this.reviewSessions.openPullRequests(params),
       'reviews.requested': () => this.reviewSessions.requested(),
       'reviews.resolveLink': (params) => this.reviewSessions.resolveLink(params),
-      'reviews.start': (params) => this.reviewSessions.start(params),
+      'reviews.start': (params) =>
+        this.sessions.whileOpening(() => this.reviewSessions.start(params)),
       'reviews.get': ({ sessionId }) => this.reviewSessions.get(sessionId),
       'reviews.readFile': ({ sessionId, path, side, at }) =>
         this.reviewSessions.readFile(sessionId, path, side, at),
@@ -1079,8 +1119,10 @@ export class Daemon {
       'restart.status': () => this.sessions.restartStatus(),
       'launcher.search': ({ query }) => this.launcher.search(query),
       'repositories.list': () => this.launcher.settingsRepositories(),
+      'setup.folders': () => setupFolders(this.config),
+      'setup.github': () => githubReady(),
       'agents.models': ({ agent }) => {
-        if (agent !== 'claude' && agent !== 'codex')
+        if (agent !== 'claude' && agent !== 'codex' && agent !== 'gemini')
           throw new RpcError('Unknown model provider', 'invalid');
         const settings = this.config.agents[agent];
         if (!settings) throw new RpcError('Unknown agent', 'invalid');
@@ -1090,15 +1132,13 @@ export class Daemon {
         });
       },
       'config.get': () => this.config,
-      'config.set': ({ config }) => {
-        this.config = saveConfig(this.paths.config, config);
-        this.launcher.invalidate();
-        // The file watch notices the write too, but only after its next poll. What waits in
-        // the Git tab follows the Review alerts.
-        this.notifier.changed('sessions');
-        this.notifier.changed('git');
-        return this.config;
-      },
+      'config.set': ({ config, base }) =>
+        this.setConfig(
+          base
+            ? applyConfigChanges(configSchema.parse(base), configSchema.parse(config), this.config)
+            : config,
+        ),
+      'theme.answer': (params) => (this.themes.answer(params), null),
       'install.status': ({ configDir, agent, profile }) => {
         if (profile !== undefined) return this.profileStatus(profile || this.config.defaultAgent);
         const dirs = configDir ? [configDir] : this.knownConfigDirs();
@@ -1161,6 +1201,11 @@ export class Daemon {
       'daemon.stop': () => {
         setImmediate(() => void this.stop());
         return null;
+      },
+      'daemon.stopIfIdle': () => {
+        const stops = this.sessions.beginStopIfIdle();
+        if (stops) setImmediate(() => void this.stop());
+        return stops;
       },
     };
   }

@@ -42,7 +42,9 @@ import { NotificationsSection } from './NotificationsSection.tsx';
 import { SearchContext } from './search.ts';
 import { SettingsGroup } from './SettingsGroup.tsx';
 import { SpeechSection } from './SpeechSection.tsx';
+import { ThemesSection } from '../themes/ThemesSection.tsx';
 import { settingsTabs, type SectionId } from './tabs.ts';
+import { WalkthroughGroup } from './WalkthroughGroup.tsx';
 import styles from './Settings.module.css';
 
 export type { SectionId };
@@ -66,7 +68,7 @@ function useSave() {
         if (!current) return 'refused';
         let result: SaveConfigResult;
         try {
-          result = await bridge().saveConfig(change(current));
+          result = await bridge().saveConfig(change(current), current);
         } catch (error) {
           result = { saved: false, config: null, error: (error as Error).message };
         }
@@ -209,7 +211,7 @@ export function SettingsView({
   const current = sections.find((item) => item.id === section)!;
   const total = Object.values(counts).reduce((sum, count) => sum + (count ?? 0), 0);
   return (
-    <main ref={page} className={styles.page}>
+    <main ref={page} data-section="settings" className={styles.page}>
       <header className={styles.header}>
         <Button variant="ghost" size="sm" onClick={onClose}>
           <Icon name="back" size={14} />
@@ -378,6 +380,8 @@ function Section({
   switch (id) {
     case 'general':
       return <General {...props} />;
+    case 'themes':
+      return <ThemesSection {...props} />;
     case 'agents':
       return <Agents {...props} />;
     case 'terminal':
@@ -425,7 +429,9 @@ function Section({
           <ShortcutsSection
             shortcuts={config.shortcuts}
             error={errors.shortcuts}
-            onSave={(shortcuts) => save('shortcuts', (current) => ({ ...current, shortcuts }))}
+            onSave={(edit) =>
+              save('shortcuts', (current) => ({ ...current, shortcuts: edit(current.shortcuts) }))
+            }
           />
         </SettingsGroup>
       );
@@ -440,7 +446,9 @@ function General({ config, save, errors }: SectionProps) {
           label="Folders that the launcher searches"
           folders={config.roots}
           error={errors.roots}
-          onSave={(roots) => save('roots', (current) => ({ ...current, roots }))}
+          onSave={(edit) =>
+            save('roots', (current) => ({ ...current, roots: edit(current.roots) }))
+          }
         />
         <NumberSetting
           label="Search depth"
@@ -454,7 +462,9 @@ function General({ config, save, errors }: SectionProps) {
           hint="The launcher always lists these folders, git repositories or not."
           folders={config.pinned}
           error={errors.pinned}
-          onSave={(pinned) => save('pinned', (current) => ({ ...current, pinned }))}
+          onSave={(edit) =>
+            save('pinned', (current) => ({ ...current, pinned: edit(current.pinned) }))
+          }
         />
         {config.sessionLoadingAnimations !== undefined && (
           <CheckSetting
@@ -491,6 +501,7 @@ function General({ config, save, errors }: SectionProps) {
           }
         />
       </SettingsGroup>
+      <WalkthroughGroup />
     </>
   );
 }
@@ -508,8 +519,11 @@ function Agents(props: SectionProps) {
           hint="sessionhub reads the sessions of these folders and checks their hooks."
           folders={config.claudeConfigDirs}
           error={errors.claudeConfigDirs}
-          onSave={(claudeConfigDirs) =>
-            save('claudeConfigDirs', (current) => ({ ...current, claudeConfigDirs }))
+          onSave={(edit) =>
+            save('claudeConfigDirs', (current) => ({
+              ...current,
+              claudeConfigDirs: edit(current.claudeConfigDirs),
+            }))
           }
         />
       </SettingsGroup>
@@ -520,8 +534,11 @@ function Agents(props: SectionProps) {
             hint="Add folders such as ~/.codex-work to check them in Integrations. Removing a folder here leaves its integration in place."
             folders={config.codexConfigDirs}
             error={errors.codexConfigDirs}
-            onSave={(codexConfigDirs) =>
-              save('codexConfigDirs', (current) => ({ ...current, codexConfigDirs }))
+            onSave={(edit) =>
+              save('codexConfigDirs', (current) => ({
+                ...current,
+                codexConfigDirs: edit(current.codexConfigDirs),
+              }))
             }
           />
         </SettingsGroup>

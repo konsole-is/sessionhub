@@ -8,7 +8,7 @@
   scroll-margin-top: 40px;
 }
 .discussion {
-  border-top: 1px solid var(--border);
+  border-top: var(--border-width) var(--border-style) var(--border);
   padding-top: 18px;
   margin-top: 16px;
 }
@@ -43,7 +43,7 @@
   margin-top: 20px;
 }
 .group details {
-  border-top: 1px solid var(--border);
+  border-top: var(--border-width) var(--border-style) var(--border);
   scroll-margin-top: 12px;
 }
 .designDiff {
@@ -68,13 +68,13 @@
 .designDiff li del,
 .phaseDiff [data-sign='−'] {
   background: var(--diff-del);
-  color: var(--danger);
+  color: var(--danger-text);
 }
 .designDiff table tr:has(ins) td,
 .designDiff li ins,
 .phaseDiff [data-sign='+'] {
   background: var(--diff-add);
-  color: var(--done);
+  color: var(--done-text);
 }
 .designDiff table tr:has(del) td:nth-child(2),
 .designDiff table tr:has(ins) td:nth-child(2) {
@@ -99,7 +99,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
-  border-top: 1px solid var(--border);
+  border-top: var(--border-width) var(--border-style) var(--border);
 }
 .contextControls button {
   padding: 8px 0;
@@ -193,7 +193,7 @@
   max-width: 100%;
 }
 .stepLinks a:not([data-pr-state]) {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .phaseDiff .reason {
   line-height: 1.5;
@@ -258,7 +258,7 @@
   padding-block: var(--space-2);
 }
 .source {
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: var(--text-sm);
 }
 .page .eventTime {
@@ -342,7 +342,7 @@
 }
 .sessionTop {
   padding-bottom: var(--space-4);
-  border-bottom: 1px solid var(--border);
+  border-bottom: var(--border-width) var(--border-style) var(--border);
   outline: none;
 }
 .notification {

@@ -4,6 +4,7 @@ import { AgentRequest, useAgentRequests } from './AgentRequest.tsx';
 import type { OpenGit } from '../git/target.ts';
 import { useGit, useOverview } from '../../api/queries.ts';
 import { isDone, stateLabel } from '../../components/sessionState.ts';
+import { LoadingDots } from '../../components/LoadingDots.tsx';
 import { StateDot } from '../../components/StateDot.tsx';
 import { ago } from '../../components/format.ts';
 import { useNow } from '../../components/useNow.ts';
@@ -71,6 +72,9 @@ export function Overview({
   if (error) return <p className={styles.empty}>{error.message}</p>;
   if (!overview) return null;
   const { session, status, lastMessage, children, artifacts } = overview;
+  // The start prompt of a review session asks for the overview, so a busy one is writing it.
+  const loading =
+    !status && session.review && (session.state === 'starting' || session.state === 'working');
   const links = phaseLinkContext(artifacts, git?.items ?? [], {
     cwd: session.cwd,
     asked: overview.artifactRequest,
@@ -82,6 +86,7 @@ export function Overview({
   return (
     <div
       className={styles.sessionMain}
+      data-tour="session-overview"
       tabIndex={-1}
       data-main-scroller
       data-part-column
@@ -112,6 +117,16 @@ export function Overview({
             text={status.summary}
             reserve={phasesRef}
           />
+        ) : loading ? (
+          <div role="status">
+            <p className={styles.summary}>
+              The agent is reading the pull request
+              <LoadingDots />
+            </p>
+            <p className={styles.muted}>
+              The overview appears here when it is ready. You can read the changes in the meantime.
+            </p>
+          </div>
         ) : lastMessage ? (
           <>
             <ClampedMarkdown

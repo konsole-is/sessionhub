@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useImperativeHandle,
   useRef,
   useState,
@@ -28,9 +29,9 @@ import { Overview } from '../overview/Overview.tsx';
 import { SharedFileContext } from '../overview/FilePage.tsx';
 import type { ArtifactFocus } from '../overview/Artifacts.tsx';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
-import { isTextField, shellTabStep } from '../../shortcuts.ts';
+import { isInOpenPopup, isTextField, shellTabStep } from '../../shortcuts.ts';
 import { newerAlike, type MessageJump } from '../overview/Activity.tsx';
-import { PhaseChoices, phaseLinkContext } from '../overview/Phases.tsx';
+import { PhaseChoices, phaseLinkContext, usePhaseKeys } from '../overview/Phases.tsx';
 import { PromptBar, PromptButton } from '../prompts/PromptBar.tsx';
 import { SpeechControls } from '../speech/SpeechControls.tsx';
 import { placeShells, selectShell, type Placement } from './placement.ts';
@@ -249,6 +250,7 @@ export function TerminalView({
   onMinimized,
   overviewPanel,
   onShowSession,
+  onOpenProject,
   promptsOpen = false,
   onPrompts,
   onOpenPromptSettings,
@@ -276,6 +278,7 @@ export function TerminalView({
   minimized?: boolean;
   onMinimized?: (value: boolean) => void;
   onShowSession?: (id: string) => void;
+  onOpenProject?: (projectId: string) => void;
   /** When set, Overview takes the place of the agent terminal. */
   overviewPanel?: {
     onShowSession: (id: string) => void;
@@ -297,6 +300,7 @@ export function TerminalView({
   const terminals = listed ?? [];
   const config = useConfig().data;
   const action = useAction();
+  const retryWarning = useId();
   const agent = terminals.find((terminal) => terminal.kind === 'agent' && terminal.alive);
   const shells = useMemo(
     () => listed?.filter((terminal) => terminal.kind === 'shell' && terminal.alive) ?? [],
@@ -348,6 +352,7 @@ export function TerminalView({
     return times;
   }, [requests, current, gitItems, seen]);
   const phases = overview.data?.status?.phases ?? [];
+  const phaseKeys = usePhaseKeys(phases);
   // A failed read of the overview counts as no phases, so the shells show as before.
   const phasesKnown = overview.isSuccess || overview.isError;
   // A project session can show its plan even before it reports phases.
@@ -477,7 +482,8 @@ export function TerminalView({
     if (!pendingShell.current || sideShown !== 'shells') return;
     const row = shown.findIndex(({ active }) => active === pendingShell.current);
     pendingShell.current = undefined;
-    if (row >= 0 && !dialogOrInboxOpen() && !isTextField(document.activeElement))
+    const focused = document.activeElement;
+    if (row >= 0 && !dialogOrInboxOpen() && !isTextField(focused) && !isInOpenPopup(focused))
       zones?.focusZone({ kind: 'shell', row });
   }, [listed, shells, choose, minimized, reading, visible, sideShown, shown, zones]);
 
@@ -645,7 +651,7 @@ export function TerminalView({
 
   const mainWidth = { flexGrow: minimized ? 1 : widths[0] };
   const workspace = (
-    <div ref={layout} className={styles.layout}>
+    <div ref={layout} className={styles.layout} data-tour="session-terminal">
       <section
         hidden={!!overviewPanel}
         className={styles.column}
@@ -654,19 +660,44 @@ export function TerminalView({
       >
         {outside || (
           <>
-            <header ref={agentBar} className={styles.bar}>
-              <AgentIcon agent={session.agent} command={command} />
-              <span>{session.agent}</span>
-              {agent && !session.hooksSeen && usesCodex && (
-                <span role="status">No hook events yet. Check /hooks.</span>
-              )}
-              <span className={styles.cwd}>{session.cwd}</span>
-              <span className={styles.tools}>
-                {agent && onPrompts && (
-                  <PromptButton open={promptsOpen} onToggle={() => onPrompts(!promptsOpen, true)} />
+            <header ref={agentBar}>
+              <div className={styles.bar}>
+                <AgentIcon agent={session.agent} command={command} />
+                <span>{session.agent}</span>
+                {agent && !session.hooksSeen && usesCodex && (
+                  <span role="status">No hook events yet. Check /hooks.</span>
                 )}
-                <SpeechControls sessionId={session.id} microphone={!!agent} />
-              </span>
+                <span className={styles.cwd}>{session.cwd}</span>
+                <span className={styles.tools}>
+                  {agent && onPrompts && (
+                    <PromptButton
+                      open={promptsOpen}
+                      onToggle={() => onPrompts(!promptsOpen, true)}
+                    />
+                  )}
+                  <SpeechControls sessionId={session.id} microphone={!!agent} />
+                </span>
+              </div>
+              {agent?.geminiFailed && (
+                <div className={styles.retry}>
+                  <div>
+                    <ErrorText error={action.error ?? 'Antigravity exited with an error.'} />
+                    <span id={retryWarning}>
+                      Retry replaces this shell and may stop its background or suspended jobs.
+                    </span>
+                  </div>
+                  <Button
+                    size="sm"
+                    aria-describedby={retryWarning}
+                    disabled={action.busy}
+                    onClick={() =>
+                      void action.run(() => request('sessions.reopen', { sessionId: session.id }))
+                    }
+                  >
+                    Retry
+                  </Button>
+                </div>
+              )}
             </header>
             {agent ? (
               <div className={styles.agentArea}>
@@ -718,7 +749,7 @@ export function TerminalView({
         )}
       </section>
       {overviewPanel && (
-        <div className={styles.column} style={mainWidth}>
+        <div data-section="overview" className={styles.column} style={mainWidth}>
           <Overview
             requests={requests}
             sessionId={session.id}
@@ -767,6 +798,7 @@ export function TerminalView({
             gitItems={gitItems ?? []}
             gitArtifacts={gitArtifacts}
             onShowSession={onShowSession}
+            onOpenProject={onOpenProject}
             links={phaseLinkContext(overview.data?.artifacts ?? [], gitItems ?? [], {
               cwd: session.cwd,
               asked: artifactRequest,
@@ -824,7 +856,7 @@ export function TerminalView({
     </div>
   );
   return (
-    <PhaseChoices value={choices}>
+    <PhaseChoices value={[...choices, phaseKeys]}>
       <RepositoryChoices value={[repositories[0], selectRepository]}>{workspace}</RepositoryChoices>
     </PhaseChoices>
   );

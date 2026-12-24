@@ -26,6 +26,8 @@ const NOTIFICATIONS: NotificationName[] = [
   'terminal.exit',
   'git.alert',
   'session.alert',
+  'theme.proposed',
+  'theme.ended',
 ];
 
 /**
@@ -177,6 +179,18 @@ export class DaemonConnection extends EventEmitter<{
     this.lastStart = -Infinity;
     // The daemon can end before its answer arrives.
     await client.request('daemon.stop', {}).catch(() => {});
+  }
+
+  /** Restarts the daemon unless `daemon.stopIfIdle` refuses. Resolves whether it restarts. */
+  async restartIfIdle(): Promise<boolean> {
+    const client = this.client;
+    if (!client) throw new RpcError('sessionhub is not connected to its daemon', 'disconnected');
+    this.lastStart = -Infinity;
+    return client.request('daemon.stopIfIdle', {}).catch((error: unknown) => {
+      // The daemon can end before its answer arrives.
+      if (error instanceof RpcError && error.code === 'closed') return true;
+      throw error;
+    });
   }
 
   close(): void {
