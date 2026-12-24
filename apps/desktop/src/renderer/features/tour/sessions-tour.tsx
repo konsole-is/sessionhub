@@ -56,7 +56,7 @@ export const sessionsTour: Tour = {
       target: 'session-overview',
       live: 'session-question',
       title: 'See where the work stands',
-      text: 'The agent keeps a summary and its phases up to date. Come back a day later, and you still know what happened.',
+      text: 'The agent keeps a summary and its phases up to date, so you can come back days later. Each step links to its pull request, files and results.',
     },
     {
       id: 'changes',

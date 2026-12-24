@@ -162,6 +162,29 @@ describe('TourLayer', () => {
     expect(answered).not.toHaveBeenCalled();
   });
 
+  it('scrolls the element that the stop explains, and nothing else', () => {
+    const { container } = render(<Page />);
+    const shield = container.querySelector('[data-tour-shield]')!;
+    const scroller = (name: string) => {
+      const element = container.querySelector<HTMLElement>(`[data-tour="${name}"]`)!;
+      element.style.overflowY = 'auto';
+      Object.defineProperty(element, 'scrollHeight', { value: 500 });
+      Object.defineProperty(element, 'clientHeight', { value: 100 });
+      return element;
+    };
+    const wheelOver = (element: HTMLElement) => {
+      // jsdom has no layout, so it cannot find an element by its point.
+      document.elementsFromPoint = () => [shield, element.querySelector('button')!, element];
+      fireEvent.wheel(shield, { deltaY: 40 });
+    };
+    const list = scroller('list');
+    const side = scroller('side');
+    wheelOver(list);
+    wheelOver(side);
+    expect(list.scrollTop).toBe(40);
+    expect(side.scrollTop).toBe(0);
+  });
+
   it('leaves the window buttons in use', () => {
     const close = vi.fn();
     render(

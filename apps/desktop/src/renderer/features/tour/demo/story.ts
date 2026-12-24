@@ -1,4 +1,10 @@
-import type { HostItem, LauncherEntry, Session, StatusReport } from '@sessionhub/protocol';
+import type {
+  Artifact,
+  HostItem,
+  LauncherEntry,
+  Session,
+  StatusReport,
+} from '@sessionhub/protocol';
 
 // The tours share one made-up shop: acme/storefront and acme/api.
 
@@ -126,6 +132,35 @@ export const launcherEntries: LauncherEntry[] = [
   },
 ];
 
+const CAUSE = 1;
+const PREVIEW = 2;
+const pullRequestLink = { kind: 'pr', url: PULL_REQUEST.url, number: 214 } as const;
+
+/** What the cart session made for the user, apart from its pull request. */
+export function cartArtifacts(now: number): Artifact[] {
+  const shared = { sessionId: CART, savedCopy: false, pr: null };
+  return [
+    {
+      ...shared,
+      id: CAUSE,
+      kind: 'file',
+      title: 'Why the cart is lost at sign-in',
+      url: null,
+      path: `${STOREFRONT}/docs/cart-at-sign-in.md`,
+      createdAt: now - 80 * minute,
+    },
+    {
+      ...shared,
+      id: PREVIEW,
+      kind: 'other',
+      title: 'Preview: the merged cart',
+      url: 'http://localhost:5173/cart',
+      path: null,
+      createdAt: now - 45 * minute,
+    },
+  ];
+}
+
 /** The report of the cart session, before and after the user answers its question. */
 export const cartStatus = (now: number, answer: string | null): StatusReport => ({
   summary:
@@ -138,11 +173,12 @@ export const cartStatus = (now: number, answer: string | null): StatusReport => 
     {
       title: 'Find out why the cart is lost',
       state: 'done',
+      links: [{ kind: 'artifact', artifactId: CAUSE }],
     },
     {
       title: 'Merge the two carts at sign-in',
       state: 'done',
-      links: [{ kind: 'pr', url: PULL_REQUEST.url, number: 214 }],
+      links: [pullRequestLink],
       items: [
         { title: 'Add up the quantities of the same product', state: 'done' },
         { title: 'Stop at the stock that is left', state: 'done' },
@@ -151,9 +187,35 @@ export const cartStatus = (now: number, answer: string | null): StatusReport => 
     {
       title: 'Keep the cart of a guest',
       state: answer === null ? 'waiting' : 'done',
-      note: answer === null ? 'You decide how long a guest cart stays.' : `It stays for ${answer}.`,
+      items: [
+        {
+          title: 'Keep the cart when the browser closes',
+          state: 'done',
+          links: [
+            pullRequestLink,
+            { kind: 'file', path: 'src/cart/guest-cart.ts' },
+            { kind: 'artifact', artifactId: PREVIEW },
+          ],
+        },
+        {
+          title: 'Decide how long a guest cart stays',
+          state: answer === null ? 'waiting' : 'done',
+          ...(answer === null ? {} : { note: `It stays for ${answer}.` }),
+        },
+      ],
     },
-    { title: 'Get the pull request merged', state: answer === null ? 'next' : 'doing' },
+    {
+      title: 'Get the pull request merged',
+      state: answer === null ? 'next' : 'doing',
+      items: [
+        {
+          title: 'Answer the review comments',
+          state: answer === null ? 'next' : 'doing',
+          links: [pullRequestLink],
+        },
+        { title: 'Merge after the approval', state: 'next' },
+      ],
+    },
   ],
   diagram: null,
   at: now - 2 * minute,

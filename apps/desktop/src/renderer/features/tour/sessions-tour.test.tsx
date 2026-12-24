@@ -137,6 +137,14 @@ describe('the sessions tour', () => {
     expect(screen.getByRole('dialog', { name: 'Open a repo' })).toBeInTheDocument();
   });
 
+  it('shows the Artifacts tab beside the terminal', async () => {
+    show(at('answer'));
+    await found();
+    expect(
+      await within(part('session-terminal')).findByRole('tab', { name: /^Artifacts/ }),
+    ).toBeInTheDocument();
+  });
+
   it('gives the answer of the user to the agent, which goes on', async () => {
     const user = userEvent.setup();
     show(at('answer'));
@@ -151,6 +159,23 @@ describe('the sessions tour', () => {
     );
     expect(layer().dataset.tourLayer).toBe('shown');
     expect(refused).toEqual([]);
+  });
+
+  it('shows an open phase with links, before and after the answer', async () => {
+    const user = userEvent.setup();
+    show(at('overview'));
+    await found();
+    const overview = () => within(part('session-overview'));
+    const steps = (name: string) => within(overview().getByRole('list', { name }));
+    const waiting = steps('Keep the cart of a guest');
+    for (const name of ['acme/storefront#214', 'Preview: the merged cart', 'guest-cart.ts'])
+      expect(waiting.getByRole('link', { name })).toBeInTheDocument();
+    await user.click(overview().getByRole('button', { name: '30 days' }));
+    await waitFor(() =>
+      expect(
+        steps('Get the pull request merged').getByRole('link', { name: 'acme/storefront#214' }),
+      ).toBeInTheDocument(),
+    );
   });
 
   it('answers a comment on a line', async () => {

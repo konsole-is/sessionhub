@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type WheelEvent } from 'react';
 import { Button } from '../../components/Button.tsx';
 import { isTextField } from '../../shortcuts.ts';
 import { placeCard, type Box } from './place-card.ts';
@@ -62,6 +62,21 @@ function measure(stop: TourStop, card: HTMLElement, waited: number): View {
       stop.corner,
     ),
   };
+}
+
+/** Scrolls what is under the pointer in `target`, because the shield takes the wheel. */
+function scrollUnder(target: HTMLElement | null, event: WheelEvent<HTMLElement>) {
+  let under: Element | null | undefined = document
+    .elementsFromPoint(event.clientX, event.clientY)
+    .find((found) => target?.contains(found));
+  while (under && target?.contains(under)) {
+    const scrolls = /auto|scroll/.test(getComputedStyle(under).overflowY);
+    if (scrolls && under.scrollHeight > under.clientHeight) {
+      under.scrollTop += event.deltaY;
+      return;
+    }
+    under = under.parentElement;
+  }
 }
 
 /** Covers `area` except `hole`. A part that a clip path cuts away takes no pointer events. */
@@ -191,7 +206,12 @@ export function TourLayer({
     <div className={styles.layer} data-tour-layer={view?.state ?? 'searching'}>
       {view && (
         <div className={styles.area} style={view.area}>
-          <div className={styles.shield} style={{ clipPath: clipAround(view.area, view.live) }} />
+          <div
+            data-tour-shield
+            className={styles.shield}
+            style={{ clipPath: clipAround(view.area, view.live) }}
+            onWheel={(event) => scrollUnder(element(stop.target), event)}
+          />
           <div
             className={view.target ? styles.light : styles.dark}
             style={
