@@ -44,7 +44,7 @@ interface Launch {
   turn?: {
     reminded: boolean;
     hooksSeen: boolean;
-    recordedInput?: boolean;
+    recordedInput?: string;
     sawIdle?: boolean;
     done?: DoneReport;
   };
@@ -286,13 +286,14 @@ export class GeminiAdapter {
             ? payload.lastUserInput
             : undefined;
         const newPrompt =
-          invocation &&
           launch.turn?.sawIdle &&
+          (invocation ||
+            (input && launch.turn.recordedInput && input !== launch.turn.recordedInput)) &&
           Number(payload.invocationNum ?? 0) === 0 &&
           payload.continuationActive !== true &&
           Number(payload.executionNum ?? 0) === 0;
         if (!launch.turn || newPrompt) {
-          if (event.event === 'PostToolUse') return;
+          if (!launch.turn && event.event === 'PostToolUse') return;
           launch.wasWorking = true;
           launch.turn = { reminded: false, hooksSeen: true };
           resetTurn(id, at);
@@ -300,7 +301,7 @@ export class GeminiAdapter {
         } else launch.turn.hooksSeen = true;
         if (invocation) launch.turn.sawIdle = false;
         if (!launch.turn.recordedInput && input) {
-          launch.turn.recordedInput = true;
+          launch.turn.recordedInput = input;
           this.store.addOwnerMessage(id, input.replace(/\s+/g, ' ').slice(0, 160), at);
         }
         if (this.store.getSession(id)?.attentionKind !== 'permission') {

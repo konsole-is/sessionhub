@@ -1013,3 +1013,64 @@ it('starts working immediately after a canceled permission wait', async () => {
   await a.status('a', { agent_state: 'working' });
   expect(a.session().state).toBe('working');
 });
+
+it('keeps project tools and artifacts with their original Gemini caller', async () => {
+  const a = await start(),
+    b = await start();
+  await a.status('a');
+  await b.status('b');
+  for (const [name, s] of [
+    ['a', a],
+    ['b', b],
+  ] as const) {
+    await rpc.request('projects.create', { name: 'Project ' + name, fromSessionId: s.id });
+    await call(name, 'add_artifact', {
+      kind: 'other',
+      title: 'Report ' + name,
+      url: 'https://example.com/' + name,
+    });
+  }
+  for (const [name, s] of [
+    ['a', a],
+    ['b', b],
+  ] as const) {
+    expect(JSON.parse((await call(name, 'read_project', {})).text).project.name).toBe(
+      'Project ' + name,
+    );
+    expect(daemon.store.artifactsOf([s.id]).map((x) => x.title)).toEqual(['Report ' + name]);
+  }
+});
+
+it.each(['PreToolUse', 'PostToolUse'])(
+  'starts fresh on %s with a new prompt after a missed Stop and invocation',
+  async (event) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await call('a', 'end_turn', { waiting_for: 'answer', question: 'Old question?' });
+    await a.status('a');
+    await a.status('fork');
+    await hook('a', 'PreInvocation', { lastUserInput: 'New prompt', invocationNum: 0 });
+    await a.status('a', { agent_state: 'working' });
+    await hook('a', event, { lastUserInput: 'New prompt' });
+    await stop('a', { continuationActive: true });
+    expect(a.session()).toMatchObject({ state: 'idle', attention: null });
+    expect(
+      daemon.store
+        .activityOf([a.id])
+        .filter((row) => row.kind === 'message')
+        .map((row) => row.text),
+    ).toContain('New prompt');
+  },
+);
+
+it('keeps the active report when a tool repeats the current prompt after idle', async () => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  await call('a', 'end_turn', { waiting_for: 'answer', question: 'Current question?' });
+  await a.status('a');
+  await hook('a', 'PreToolUse', { lastUserInput: 'Inspect this folder' });
+  await stop('a');
+  expect(a.session().attention).toBe('Current question?');
+});
