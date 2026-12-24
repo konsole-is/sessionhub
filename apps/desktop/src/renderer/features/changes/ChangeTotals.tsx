@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import type { Workspace } from '@sessionhub/protocol';
 import { plural } from '../../components/format.ts';
 import { dialogOrInboxOpen } from '../../components/Dialog.tsx';
@@ -69,7 +69,10 @@ function Entry({
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [open]);
-  const { additions, deletions, kinds, uncounted } = lineTotals(workspace);
+  const { additions, deletions, kinds, uncounted } = useMemo(
+    () => lineTotals(workspace),
+    [workspace],
+  );
   return (
     <li
       className={styles.entry}
