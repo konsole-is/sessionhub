@@ -595,7 +595,7 @@ export interface Methods {
   /** Asks GitHub, so it can take some seconds. */
   'setup.github': { params: Record<string, never>; result: GithubReady };
   'agents.models': {
-    params: { agent: 'claude' | 'codex' };
+    params: { agent: 'claude' | 'codex' | 'gemini' };
     result: Array<{ value: string; label: string }>;
   };
   'config.get': { params: Record<string, never>; result: Config };

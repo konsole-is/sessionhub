@@ -1,3 +1,4 @@
+import type { ParamsOf } from '@sessionhub/protocol';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { bridge, request } from '../../api/bridge.ts';
@@ -16,7 +17,7 @@ export function DefaultModel({
   error,
   onSave,
 }: {
-  agent: 'claude' | 'codex';
+  agent: ParamsOf<'agents.models'>['agent'];
   command: string;
   value: string;
   error?: string;

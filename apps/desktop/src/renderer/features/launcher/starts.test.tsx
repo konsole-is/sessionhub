@@ -76,6 +76,31 @@ describe('useStarts', () => {
     expect(result.current.list[0]?.sessionId).toBe('r1');
   });
 
+  it('retries Gemini server startup in the selected checkout', async () => {
+    let calls = 0;
+    const { request } = installBridge({
+      'sessions.create': () => {
+        if (++calls === 1)
+          throw Object.assign(new Error('Antigravity failed'), { code: 'gemini_server_failed' });
+        return session();
+      },
+    });
+    const { result } = setup();
+    await act(async () => {
+      result.current.begin({ cwd: '/work', name: 'work', agent: 'gemini', inMainCheckout: true });
+    });
+    const start = result.current.list[0]!;
+    expect(start.retry?.label).toBe('Retry');
+    await act(async () => result.current.retry(start.key));
+    expect(request).toHaveBeenLastCalledWith('sessions.create', {
+      cwd: '/work',
+      agent: 'gemini',
+      inMainCheckout: true,
+      warnIfWorktreeInUse: true,
+    });
+    expect(result.current.list[0]?.sessionId).toBe('s1');
+  });
+
   it('chooses the USB animation for one percent of starts and keeps it through a retry', async () => {
     let attempts = 0;
     installBridge({

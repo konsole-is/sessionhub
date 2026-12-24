@@ -57,12 +57,19 @@ export const DEFAULT_AGENTS: Readonly<Record<string, AgentConfig>> = {
     model: '--model {model}',
   },
   codex: { command: 'codex', resume: 'codex resume {id}', model: '--model {model}' },
-  gemini: { command: 'gemini', resume: null, model: '--model {model}' },
+  gemini: {
+    command: 'agy --server',
+    resume: 'agy --server --conversation {id}',
+    prompt: '--prompt-interactive {prompt}',
+    model: '--model {model}',
+  },
 };
 
 /** The model arguments for a launch, or undefined if this command cannot take a model. */
 export function modelTemplate(agent: string, settings: AgentConfig): string | undefined {
   if (settings.model?.includes('{model}')) return settings.model;
+  // Edited Gemini CLI profiles can still rely on the implicit model flag.
+  if (agent === 'gemini' && settings.command === 'gemini') return '--model {model}';
   const builtIn = Object.hasOwn(DEFAULT_AGENTS, agent) ? DEFAULT_AGENTS[agent] : undefined;
   return builtIn?.command === settings.command ? builtIn.model : undefined;
 }

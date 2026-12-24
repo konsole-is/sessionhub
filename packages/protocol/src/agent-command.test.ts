@@ -128,6 +128,36 @@ it.each([
   expect(isAgyCommand(command)).toBe(true);
 });
 
+it.each([
+  'agy --version',
+  'env NO_COLOR=1 /opt/bin/agy --help',
+  'command agy models',
+  'agy --server models',
+  'agy --model abc models',
+  'agy --project=work server status',
+  'agy usage --json',
+  'agy login --status',
+  'agy server status',
+  'agy conversations list',
+  "bash -c 'agy mcp list'",
+])('ignores preliminary agy checks before Codex in %s', (check) => {
+  expect(isAgyCommand(check + ' >/dev/null 2>&1 && exec codex')).toBe(false);
+  expect(isAgyCommand(check + ' && exec agy --server')).toBe(true);
+});
+
+it.each([
+  'agy --server --model models',
+  'agy --model --version',
+  'agy --model $OPTIONAL models',
+  'agy login --status=false',
+  'agy --prompt-interactive "server status"',
+  'agy -- models',
+  'agy agentview',
+  'agy login',
+])('keeps protecting interactive commands in %s', (command) => {
+  expect(isAgyCommand(command + ' && codex')).toBe(true);
+});
+
 it.each(['-v', '-V', '-pv', '-p -V'])('ignores a command %s lookup of agy', (flags) => {
   expect(isAgyCommand('command ' + flags + ' agy >/dev/null && codex')).toBe(false);
   expect(isAgyCommand('command ' + flags + ' agy && command -p agy --server')).toBe(true);
@@ -147,6 +177,122 @@ it('keeps command -p launches in Bash and plain command launches in Fish', () =>
   expect(isAgyCommand('command agy --server', 'fish')).toBe(true);
 });
 
+it.each([
+  'launch() { agy --server; }',
+  'function launch { echo ready; agy --server; }',
+  'function launch() { { echo "}"; agy --server; }; }',
+  'launch ()\n{\n  HOME=/work agy --server\n}',
+  'launch() (agy --server)',
+  'launch() # optional Gemini helper\n{ agy --server; }',
+])('only scans the function body when called in %s', (definition) => {
+  expect(isAgyCommand(definition + '; codex --profile launch')).toBe(false);
+  expect(isAgyCommand(definition + '; launch')).toBe(true);
+});
+
+it('keeps nested function braces inside the outer definition', () => {
+  const helper = 'outer() { { inner() { agy --server; }; }; inner; }; ';
+  expect(isAgyCommand(helper + 'outer')).toBe(true);
+  expect(isAgyCommand(helper + 'codex')).toBe(false);
+  const unused = 'outer() { { inner() { codex; }; }; agy --server; }; ';
+  expect(isAgyCommand(unused + 'codex')).toBe(false);
+  expect(isAgyCommand(unused + 'outer')).toBe(true);
+  expect(isAgyCommand('outer() { { inner() { codex; }; }; agy() { codex; }; }; agy')).toBe(true);
+});
+
+it('checks the script in literal shell wrappers and ignores other arguments', () => {
+  expect(isAgyCommand("env FLAG=1 /bin/bash -lc 'exec agy --server'")).toBe(true);
+  expect(isAgyCommand("command sh -c 'exec agy --server'")).toBe(true);
+  expect(isAgyCommand("bash --norc -c -- 'launch() { agy; }; launch'")).toBe(true);
+  expect(isAgyCommand("zsh -fc 'noglob agy'")).toBe(true);
+  expect(isAgyCommand("fish --no-config -c 'command -q agy; and codex'")).toBe(false);
+  expect(isAgyCommand("fish --no-config -c 'command agy --server'")).toBe(true);
+  expect(isAgyCommand("fish -Nc 'agy --server'")).toBe(true);
+  expect(isAgyCommand("fish -c 'echo ok' --command='agy'")).toBe(true);
+  expect(isAgyCommand("fish -c 'agy' -n; codex")).toBe(false);
+  expect(isAgyCommand("bash -c 'exec codex' agy")).toBe(false);
+  expect(isAgyCommand("bash -c 'echo agy; codex'")).toBe(false);
+  expect(isAgyCommand("bash -n -c 'agy'; codex")).toBe(false);
+  expect(isAgyCommand('sh script.sh -c agy')).toBe(false);
+  expect(isAgyCommand("echo sh -c 'exec agy'")).toBe(false);
+  expect(isAgyCommand("agy() { codex; }; sh -c 'agy'")).toBe(true);
+});
+
+it('keeps shell functions in the scope that defined them', () => {
+  expect(isAgyCommand('(codex() { agy; }); codex')).toBe(false);
+  expect(isAgyCommand('(agy() { codex; }); agy --server')).toBe(true);
+  expect(isAgyCommand('(run() { agy; }; run)')).toBe(true);
+  expect(isAgyCommand('run() { agy; }; (run() { codex; }); run')).toBe(true);
+  expect(isAgyCommand('agy() { codex; }; unset -f agy; agy')).toBe(true);
+  expect(isAgyCommand('run() { helper() { agy; }; codex; }; run')).toBe(false);
+  expect(isAgyCommand('run() { helper() { agy; }; helper; }; run')).toBe(true);
+  expect(
+    isAgyCommand('helper() { codex; }; run() { helper; }; (run; helper() { agy; }; run)'),
+  ).toBe(true);
+  expect(
+    isAgyCommand('run() { helper; }; helper() { agy; }; ((helper() { codex; }; run); run)'),
+  ).toBe(true);
+});
+
+it('follows function calls with assignments, nested helpers and recursion', () => {
+  expect(isAgyCommand('launch() { agy; }; HOME=/work launch')).toBe(true);
+  expect(isAgyCommand('launch() { agy; }; noglob launch', 'zsh')).toBe(true);
+  expect(isAgyCommand('launch() { agy; }; nocorrect launch', 'zsh')).toBe(true);
+  expect(isAgyCommand('launch() { agy; }; run() { launch; }; run')).toBe(true);
+  expect(isAgyCommand('run() { run; }; run; codex')).toBe(false);
+  expect(isAgyCommand('launch() { agy; }; unset -f launch; launch')).toBe(false);
+});
+
+it.each([
+  'builtin',
+  'command',
+  'builtin --',
+  'command -p --',
+  'builtin command',
+  'command builtin',
+])('tracks function removal through a wrapped unset using %s', (wrapper) => {
+  const remove = wrapper + ' unset -f agy';
+  const shadow = 'agy() { codex; }; ';
+  expect(isAgyCommand(shadow + remove + '; agy --server')).toBe(true);
+  expect(isAgyCommand(shadow + '(' + remove + '); agy --server')).toBe(false);
+  expect(isAgyCommand(shadow + wrapper + ' unset -v agy; agy')).toBe(false);
+});
+
+it('allows for both variable and function removal after a bare Bash unset', () => {
+  const shadow = 'agy() { codex; }; ';
+  expect(isAgyCommand(shadow + 'unset agy; agy --server')).toBe(true);
+  expect(isAgyCommand(shadow + 'builtin unset -- other agy; agy')).toBe(true);
+  expect(isAgyCommand(shadow + 'command unset agy; agy', 'sh')).toBe(true);
+  expect(isAgyCommand('launch() { agy; }; launch=1; unset launch; launch')).toBe(true);
+  expect(isAgyCommand(shadow + '(unset agy); agy')).toBe(false);
+  expect(isAgyCommand(shadow + 'unset -n agy; agy')).toBe(false);
+  expect(isAgyCommand(shadow + 'unset -f -f agy; agy')).toBe(true);
+  expect(isAgyCommand(shadow + 'unset -nf agy; agy')).toBe(true);
+  expect(isAgyCommand(shadow + 'unset agy; agy', 'zsh')).toBe(false);
+  expect(isAgyCommand('launch() { agy; }; unset -f -- launch; launch')).toBe(false);
+});
+
+it('distinguishes a wrapped unset in Zsh from an external command', () => {
+  const shadow = 'agy() { codex; }; ';
+  expect(isAgyCommand(shadow + 'builtin unset -f agy; agy', 'zsh')).toBe(true);
+  expect(isAgyCommand(shadow + 'command unset -f agy; agy', 'zsh')).toBe(false);
+});
+
+it('ignores a wrapped unset in a lookup or argument', () => {
+  const shadow = 'agy() { codex; }; ';
+  expect(isAgyCommand(shadow + 'command -v unset -f agy; agy')).toBe(false);
+  expect(isAgyCommand(shadow + 'echo builtin unset -f agy; agy')).toBe(false);
+});
+
+it('resolves functions after Bash timing options', () => {
+  const launch = 'launch() { agy --server; }; ';
+  expect(isAgyCommand(launch + 'time -p launch')).toBe(true);
+  expect(isAgyCommand(launch + 'time -p -- NO_COLOR=1 launch')).toBe(true);
+  expect(isAgyCommand(launch + 'time -- launch')).toBe(true);
+  expect(isAgyCommand(launch + 'time -p codex launch')).toBe(false);
+  expect(isAgyCommand(launch + 'time "-p" launch')).toBe(false);
+  expect(isAgyCommand(launch + 'time -p launch', 'fish')).toBe(false);
+});
+
 it('only scans a Fish function when the profile calls it', () => {
   const definition = 'function launch; if true; echo ready; end; agy --server; end; ';
   expect(isAgyCommand(definition + 'codex', 'fish')).toBe(false);
@@ -154,6 +300,92 @@ it('only scans a Fish function when the profile calls it', () => {
   expect(isAgyCommand(definition + 'functions -e launch; launch', 'fish')).toBe(false);
   expect(isAgyCommand(definition + 'agy --server', 'fish')).toBe(true);
   expect(isAgyCommand('function --help; agy --server', 'fish')).toBe(true);
+});
+
+it.each([
+  'if false; then agy() { codex; }; fi; agy --server',
+  'false && agy() { codex; }; agy --server',
+  'true || { echo skip; agy() { codex; }; }; agy --server',
+  'case no in yes) agy() { codex; } ;; esac; agy --server',
+  'while false; do agy() { codex; }; done; agy --server',
+  'setup() { agy() { codex; }; }; false && setup; agy --server',
+  'launch() { agy --server; }; if false; then launch() { codex; }; fi; launch',
+  'launch() { agy --server; }; false && unset -f launch; launch',
+  'if test -n "$WORK"; then launch() { agy; }; else launch() { codex; }; fi; launch',
+])('keeps possible agy launches after a conditional function change in %s', (profile) => {
+  expect(isAgyCommand(profile)).toBe(true);
+});
+
+it('keeps the external command available after a skipped branch in Fish and Zsh', () => {
+  expect(isAgyCommand('if false; function agy; codex; end; end; agy --server', 'fish')).toBe(true);
+  expect(isAgyCommand('false; and function agy; codex; end; agy --server', 'fish')).toBe(true);
+  expect(isAgyCommand('true; or function agy; codex; end; agy --server', 'fish')).toBe(true);
+  expect(isAgyCommand('if false; then agy() { codex; }; fi; agy --server', 'zsh')).toBe(true);
+});
+
+it('ignores unused conditional functions and honors definite replacements', () => {
+  expect(isAgyCommand('if false; then launch() { agy; }; fi; codex')).toBe(false);
+  expect(isAgyCommand('agy() { codex; }; agy --server')).toBe(false);
+  expect(isAgyCommand('run() { false && { echo ignored; }; agy() { codex; }; agy; }; run')).toBe(
+    false,
+  );
+  expect(isAgyCommand('if test -n "$X"; then run() { agy; }; fi; run() { codex; }; run')).toBe(
+    false,
+  );
+});
+
+it('skips heredoc text and resumes scanning after the last delimiter', () => {
+  expect(isAgyCommand("cat <<'EOF'\nagy --server\nEOF\nclaude")).toBe(false);
+  const docs = 'cat <<ONE <<-"END-TWO" | cat\nagy\nONE\n\tagy --server\n\tEND-TWO\n';
+  expect(isAgyCommand(docs + 'codex')).toBe(false);
+  expect(isAgyCommand(docs + 'agy --server')).toBe(true);
+  expect(isAgyCommand("echo '<<EOF'\nagy --server")).toBe(true);
+  expect(isAgyCommand('cat <<< example\nagy --server')).toBe(true);
+});
+
+it.each([
+  "env -S 'agy --server'",
+  'env -S"NO_COLOR=1 agy --server"',
+  "env --split-string 'agy --server'",
+  "env -iS'/opt/agy --server'",
+  "env --split-string='-u COLOR /opt/agy --server'",
+  'env -S \'"/tools dir/agy" --server\'',
+  "env -S 'agy\\_--server'",
+  "exec /usr/bin/env -S '-C /work agy' --server",
+])('recognizes the Antigravity program inside %s', (command) => {
+  expect(isAgyCommand(command)).toBe(true);
+});
+
+it.each([
+  "env -S 'codex --profile agy'",
+  "env --split-string='echo ; agy --server'",
+  "env -S 'LABEL=agy codex'",
+  "env -S '-a agy codex'",
+  "env -S '# agy --server' codex",
+  "env -S '-C /opt/agy codex'",
+  "echo env -S 'agy --server'",
+  "env -S 'codex' -S 'agy --server'",
+])('ignores mentions of agy in %s', (command) => {
+  expect(isAgyCommand(command)).toBe(false);
+});
+
+it('distinguishes Bash builtin command launches from lookups', () => {
+  expect(isAgyCommand('builtin command agy --server')).toBe(true);
+  expect(isAgyCommand('builtin command -v agy && codex')).toBe(false);
+  expect(isAgyCommand('builtin command codex --profile agy')).toBe(false);
+  expect(isAgyCommand('builtin command agy --server', 'fish')).toBe(false);
+});
+
+it('recognizes Bash builtin exec without mistaking the process name for the executable', () => {
+  expect(isAgyCommand('(builtin exec agy --server)')).toBe(true);
+  expect(isAgyCommand('builtin -- exec -a helper "/tools dir/agy" --server')).toBe(true);
+  expect(isAgyCommand('command builtin exec env NO_COLOR=1 agy')).toBe(true);
+  expect(isAgyCommand('builtin builtin exec agy')).toBe(true);
+  expect(isAgyCommand('(builtin exec -a agy codex)')).toBe(false);
+  expect(isAgyCommand('builtin exec codex --profile agy')).toBe(false);
+  expect(isAgyCommand('builtin echo exec agy')).toBe(false);
+  expect(isAgyCommand('env builtin exec agy')).toBe(false);
+  expect(isAgyCommand('builtin exec agy', 'fish')).toBe(false);
 });
 
 it('resolves shell-specific Gemini launches and home changes', () => {
@@ -476,17 +708,6 @@ it('distinguishes explicit, inherited and uncertain Antigravity homes', () => {
   expect(agyCommand('USERPROFILE=C:/work agy', 'bash', 'USERPROFILE')).toEqual({ home: 'C:/work' });
 });
 
-it.each([
-  'launch() { agy --server; }',
-  'function launch { echo ready; agy --server; }',
-  'function launch() { { echo "}"; agy --server; }; }',
-  'launch ()\n{\n  HOME=/work agy --server\n}',
-  'launch() (agy --server)',
-])('only scans the function body when called in %s', (definition) => {
-  expect(isAgyCommand(definition + '; codex --profile launch')).toBe(false);
-  expect(isAgyCommand(definition + '; launch')).toBe(true);
-});
-
 it('uses the home at a shell function call and ignores unused assignments', () => {
   const helper = 'launch() { agy --server; }; ';
   expect(agyCommand(helper + 'HOME=/work launch')).toEqual({ home: '/work' });
@@ -497,22 +718,6 @@ it('uses the home at a shell function call and ignores unused assignments', () =
   expect(agyCommand('run() { echo ok; }; HOME=/work run; agy')).toEqual({ home: undefined });
   expect(isAgyCommand('run() { run; }; run; codex')).toBe(false);
   expect(isAgyCommand('launch() { agy; }; run() { launch; }; run')).toBe(true);
-});
-
-it('keeps shell functions in the scope that defined them', () => {
-  expect(isAgyCommand('(codex() { agy; }); codex')).toBe(false);
-  expect(isAgyCommand('(agy() { codex; }); agy --server')).toBe(true);
-  expect(isAgyCommand('(run() { agy; }; run)')).toBe(true);
-  expect(isAgyCommand('run() { agy; }; (run() { codex; }); run')).toBe(true);
-  expect(isAgyCommand('agy() { codex; }; unset -f agy; agy')).toBe(true);
-  expect(isAgyCommand('run() { helper() { agy; }; codex; }; run')).toBe(false);
-  expect(isAgyCommand('run() { helper() { agy; }; helper; }; run')).toBe(true);
-  expect(
-    isAgyCommand('helper() { codex; }; run() { helper; }; (run; helper() { agy; }; run)'),
-  ).toBe(true);
-  expect(
-    isAgyCommand('run() { helper; }; helper() { agy; }; ((helper() { codex; }; run); run)'),
-  ).toBe(true);
 });
 
 it.each(['unset HOME', 'export -n HOME'])(
@@ -613,41 +818,6 @@ it('checks every assignment before choosing the Gemini home', () => {
   expect(agyCommand('echo HOME=/other; agy')).toEqual({ home: undefined });
 });
 
-it('skips heredoc text and resumes scanning after the last delimiter', () => {
-  expect(isAgyCommand("cat <<'EOF'\nagy --server\nEOF\nclaude")).toBe(false);
-  const docs = 'cat <<ONE <<-"END-TWO" | cat\nagy\nONE\n\tagy --server\n\tEND-TWO\n';
-  expect(isAgyCommand(docs + 'codex')).toBe(false);
-  expect(isAgyCommand(docs + 'agy --server')).toBe(true);
-  expect(isAgyCommand("echo '<<EOF'\nagy --server")).toBe(true);
-  expect(isAgyCommand('cat <<< example\nagy --server')).toBe(true);
-});
-
-it.each([
-  "env -S 'agy --server'",
-  'env -S"NO_COLOR=1 agy --server"',
-  "env --split-string 'agy --server'",
-  "env -iS'/opt/agy --server'",
-  "env --split-string='-u COLOR /opt/agy --server'",
-  'env -S \'"/tools dir/agy" --server\'',
-  "env -S 'agy\\_--server'",
-  "exec /usr/bin/env -S '-C /work agy' --server",
-])('recognizes the Antigravity program inside %s', (command) => {
-  expect(isAgyCommand(command)).toBe(true);
-});
-
-it.each([
-  "env -S 'codex --profile agy'",
-  "env --split-string='echo ; agy --server'",
-  "env -S 'LABEL=agy codex'",
-  "env -S '-a agy codex'",
-  "env -S '# agy --server' codex",
-  "env -S '-C /opt/agy codex'",
-  "echo env -S 'agy --server'",
-  "env -S 'codex' -S 'agy --server'",
-])('ignores mentions of agy in %s', (command) => {
-  expect(isAgyCommand(command)).toBe(false);
-});
-
 it.each(['bash', 'zsh'])('treats a sourced script as an unknown home in its %s scope', (shell) => {
   const scan = (command: string) => agyCommand(command, shell);
   expect(scan('source ./profile && agy --server')).toEqual({ home: null });
@@ -705,25 +875,6 @@ it('includes the command after a Bash alias and keeps declarations in the same s
   expect(agyCommand("alias work='HOME=/work'\nwork agy --server")).toEqual({ home: '/work' });
   expect(agyCommand("alias work='env HOME=/work'\nwork agy")).toEqual({ home: '/work' });
   expect(agyCommand("alias setup='declare -x HOME=/other'\nsetup\nagy")).toEqual({ home: null });
-});
-
-it('distinguishes Bash builtin command launches from lookups', () => {
-  expect(isAgyCommand('builtin command agy --server')).toBe(true);
-  expect(isAgyCommand('builtin command -v agy && codex')).toBe(false);
-  expect(isAgyCommand('builtin command codex --profile agy')).toBe(false);
-  expect(isAgyCommand('builtin command agy --server', 'fish')).toBe(false);
-});
-
-it('recognizes Bash builtin exec without mistaking the process name for the executable', () => {
-  expect(isAgyCommand('(builtin exec agy --server)')).toBe(true);
-  expect(isAgyCommand('builtin -- exec -a helper "/tools dir/agy" --server')).toBe(true);
-  expect(isAgyCommand('command builtin exec env NO_COLOR=1 agy')).toBe(true);
-  expect(isAgyCommand('builtin builtin exec agy')).toBe(true);
-  expect(isAgyCommand('(builtin exec -a agy codex)')).toBe(false);
-  expect(isAgyCommand('builtin exec codex --profile agy')).toBe(false);
-  expect(isAgyCommand('builtin echo exec agy')).toBe(false);
-  expect(isAgyCommand('env builtin exec agy')).toBe(false);
-  expect(isAgyCommand('builtin exec agy', 'fish')).toBe(false);
 });
 
 it('reads Gemini home changes in a split environment', () => {
@@ -949,6 +1100,12 @@ it('retains the configured agy executable through wrappers and distinguishes amb
     executable: '/my tools/agy',
   });
   expect(agyCommand('/one/agy || /two/agy')).toEqual({ home: undefined, executable: null });
+});
+
+it('uses the interactive Gemini profile after a check in a different home', () => {
+  const check = 'HOME=/check /opt/bin/agy models && ';
+  expect(agyCommand(check + 'exec codex')).toBeUndefined();
+  expect(agyCommand(check + 'HOME=/work agy --server')).toEqual({ home: '/work' });
 });
 
 it('clears inherited Gemini paths when env groups the reset with other flags', () => {

@@ -138,7 +138,7 @@ export function SessionChat({
       entry,
       body,
       fix,
-      ...(fix ? { askedAt } : {}),
+      askedAt,
     });
   };
   const Name = name.charAt(0).toUpperCase() + name.slice(1);

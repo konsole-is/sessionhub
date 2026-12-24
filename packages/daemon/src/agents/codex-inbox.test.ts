@@ -21,6 +21,32 @@ it.each([
   }
 });
 
+it.each([
+  ['timeout', 'setInterval(() => {}, 1000)'],
+  ...(process.platform === 'win32'
+    ? []
+    : [['termination', 'process.kill(process.pid, "SIGTERM")']]),
+])(
+  'reports uncertain delivery after queue %s without exposing the message',
+  async (failure, script) => {
+    const cwd = mkdtempSync(join(tmpdir(), 'codex-queue-'));
+    writeFileSync(join(cwd, 'queue'), script!);
+    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    try {
+      const options = { program: process.execPath, threadId: 'T', cwd, env: process.env };
+      const inbox = await new CodexInbox(options).open();
+      if (failure === 'timeout') vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const delivery = inbox.send('private message');
+      if (failure === 'timeout') vi.runOnlyPendingTimers();
+      await expect(delivery).rejects.toThrow(/^codex queue delivery is uncertain$/);
+      expect(stderr.mock.calls.join()).not.toContain('private message');
+    } finally {
+      vi.useRealTimers();
+      stderr.mockRestore();
+    }
+  },
+);
+
 it('explains why a batch launcher cannot queue a multiline message without logging it', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'codex-queue-'));
   writeFileSync(join(cwd, 'codex.cmd'), '@echo %*');

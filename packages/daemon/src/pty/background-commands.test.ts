@@ -1,6 +1,11 @@
 import { spawn } from 'node:child_process';
 import { describe, expect, it, vi } from 'vitest';
-import { readProcesses, runsBackgroundCommands, type ProcessRow } from './background-commands.ts';
+import {
+  readProcesses,
+  runsAntigravity,
+  runsBackgroundCommands,
+  type ProcessRow,
+} from './background-commands.ts';
 
 const row = (pid: number, ppid: number, pgid: number, tpgid = 0, zombie = false): ProcessRow => ({
   pid,
@@ -8,6 +13,26 @@ const row = (pid: number, ppid: number, pgid: number, tpgid = 0, zombie = false)
   pgid,
   tpgid,
   zombie,
+});
+
+describe('runsAntigravity', () => {
+  it('only counts a live agy in the foreground group on Unix', () => {
+    const shell = row(10, 1, 10, 20);
+    const wrapper = row(20, 10, 20);
+    const agy = { ...row(21, 20, 20), name: 'agy' };
+    expect(runsAntigravity([shell, wrapper, agy], 10, 'darwin')).toBe(true);
+    expect(runsAntigravity([shell, wrapper, { ...agy, pgid: 21 }], 10, 'linux')).toBe(false);
+    expect(runsAntigravity([shell, wrapper, { ...agy, zombie: true }], 10, 'linux')).toBe(false);
+    expect(runsAntigravity([], 10, 'linux')).toBeNull();
+  });
+
+  it('follows Windows launchers without crossing terminals or looping on reused ids', () => {
+    const shell = row(10, 1, 0);
+    const wrapper = row(20, 10, 0);
+    const agy = { ...row(21, 20, 0), name: 'AGY' };
+    expect(runsAntigravity([shell, wrapper, agy], 10, 'win32')).toBe(true);
+    expect(runsAntigravity([shell, { ...wrapper, ppid: 21 }, agy], 10, 'win32')).toBe(false);
+  });
 });
 
 describe('runsBackgroundCommands', () => {

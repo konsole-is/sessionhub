@@ -31,6 +31,52 @@ function storeWithReview() {
 }
 
 describe('the reviews of the store', () => {
+  it('preserves a pending fix when upgrading to recover other comments', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sessionhub-pending-'));
+    const file = join(dir, 'db.sqlite');
+    const old = new Store(openDatabase(file));
+    old.insertSession(sessionRecord({ id: 'A' }));
+    const id = old.createThread({ sessionId: 'A', root: '/r', path: 'a', fromLine: 1, toLine: 1 });
+    const fix = { key: 'pr', ref: 'T1', askedAt: 123, body: 'Fix it.' };
+    const version = Number(old.db.prepare('PRAGMA user_version').get()!.user_version);
+    old.db.exec(`ALTER TABLE threads RENAME COLUMN pending_comment TO pending_fix;
+      ALTER TABLE messages DROP COLUMN pending_answer;
+      PRAGMA user_version = ${version - 1};`);
+    old.db.prepare('UPDATE threads SET pending_fix = ? WHERE id = ?').run(JSON.stringify(fix), id);
+    old.db.close();
+    const upgraded = new Store(openDatabase(file));
+    try {
+      expect(upgraded.pendingComment(id)).toEqual(fix);
+      expect(upgraded.getThread(id)?.fix).toBe(false);
+    } finally {
+      upgraded.db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps an uncertain auto-fix delivery out of retries across a restart', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sessionhub-host-send-'));
+    const file = join(dir, 'db.sqlite');
+    const store = new Store(openDatabase(file));
+    store.reserveHostSend('pr', 'C1', 42);
+    store.db.close();
+    const restarted = new Store(openDatabase(file));
+    try {
+      restarted.replaceHostSkips(new Map(), 43);
+      expect(restarted.hostSends(true).get('pr')).toContain('C1');
+      expect(restarted.hostSends().has('pr')).toBe(false);
+      restarted.removeHostSend('pr', 'C1');
+      restarted.reserveHostSend('pr', 'C1', 44);
+      restarted.finishHostSend('pr', 'C1', 42, false);
+      expect(restarted.hostSends(true).get('pr')).toContain('C1');
+      restarted.finishHostSend('pr', 'C1', 44, true);
+      expect(restarted.hostSends().get('pr')).toContain('C1');
+    } finally {
+      restarted.db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('reads back a review as it was inserted', () => {
     const store = storeWithReview();
     expect(store.review('review-1')).toEqual(reviewRecord());
@@ -248,7 +294,8 @@ describe('the migration of the heads of private threads', () => {
         ALTER TABLE host_questions DROP COLUMN session_id; ALTER TABLE host_questions DROP COLUMN comment_id; ALTER TABLE host_questions DROP COLUMN answers_from; ALTER TABLE host_questions DROP COLUMN closed_at;
         ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions;
         ALTER TABLE host_questions DROP COLUMN reply_id; ALTER TABLE reviews DROP COLUMN overall; ALTER TABLE reviews DROP COLUMN host_data; ALTER TABLE review_comments DROP COLUMN host_review_id; ALTER TABLE reviews DROP COLUMN seen_comments; ALTER TABLE reviews DROP COLUMN notified_comments; ALTER TABLE reviews DROP COLUMN new_since; ALTER TABLE reviews DROP COLUMN suggestions; ALTER TABLE review_comments DROP COLUMN rejected_from; ALTER TABLE review_comments DROP COLUMN previous; ALTER TABLE threads DROP COLUMN about; ALTER TABLE threads DROP COLUMN applied_at; DROP TABLE thread_ids;
-        PRAGMA user_version = ${version - 18};`,
+        ALTER TABLE threads DROP COLUMN pending_comment; ALTER TABLE messages DROP COLUMN pending_answer;
+        PRAGMA user_version = ${version - 20};`,
       );
       store.db.close();
       const migrated = new Store(openDatabase(file));
@@ -276,7 +323,8 @@ it('keeps only pending questions as open discussions across an upgrade and resta
        ALTER TABLE host_questions DROP COLUMN session_id; ALTER TABLE host_questions DROP COLUMN comment_id; ALTER TABLE host_questions DROP COLUMN answers_from; ALTER TABLE host_questions DROP COLUMN closed_at;
        DROP TABLE turn_results; ALTER TABLE messages DROP COLUMN private_reply_pending; ALTER TABLE messages DROP COLUMN quote_id; DROP TABLE host_discussions;
        ALTER TABLE host_questions DROP COLUMN reply_id; ALTER TABLE reviews DROP COLUMN overall; ALTER TABLE reviews DROP COLUMN host_data; ALTER TABLE review_comments DROP COLUMN host_review_id; ALTER TABLE reviews DROP COLUMN seen_comments; ALTER TABLE reviews DROP COLUMN notified_comments; ALTER TABLE reviews DROP COLUMN new_since; ALTER TABLE reviews DROP COLUMN suggestions; ALTER TABLE review_comments DROP COLUMN rejected_from; ALTER TABLE review_comments DROP COLUMN previous; ALTER TABLE threads DROP COLUMN about; ALTER TABLE threads DROP COLUMN applied_at; DROP TABLE thread_ids;
-       PRAGMA user_version = ${version - 11};`,
+       ALTER TABLE threads DROP COLUMN pending_comment; ALTER TABLE messages DROP COLUMN pending_answer;
+       PRAGMA user_version = ${version - 13};`,
     );
     old.db
       .prepare('INSERT INTO host_items (key,detail) VALUES (?,?)')

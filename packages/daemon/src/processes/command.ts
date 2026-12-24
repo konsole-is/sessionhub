@@ -111,13 +111,14 @@ export function run(
   args: string[],
   options: {
     env?: NodeJS.ProcessEnv;
+    cwd?: string;
     timeout?: number;
     killSignal?: NodeJS.Signals;
     maxBuffer?: number;
   } = {},
 ): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
-    const start = commandFor(command, args, { env: options.env });
+    const start = commandFor(command, args, options);
     const { timeout, ...rest } = options;
     const settings = { ...rest, windowsHide: true, ...start.options };
     const job = process.platform === 'win32' ? windowsJob() : null;

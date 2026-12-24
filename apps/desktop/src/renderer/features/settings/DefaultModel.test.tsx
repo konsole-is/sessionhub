@@ -10,7 +10,9 @@ const setup = (current = defaultConfig()) => {
   const models = vi.fn(({ agent }: ParamsOf<'agents.models'>) =>
     agent === 'claude'
       ? [{ value: 'sonnet', label: 'Sonnet' }]
-      : [{ value: 'codex-test', label: 'Codex test' }],
+      : agent === 'gemini'
+        ? [{ value: 'gemini-pro', label: 'Gemini Pro' }]
+        : [{ value: 'codex-test', label: 'Codex test' }],
   );
   const { saveConfig } = installBridge({ 'config.get': () => current, 'agents.models': models });
   const user = userEvent.setup();
@@ -42,28 +44,31 @@ it('loads each list on demand and saves or clears just that agent’s default', 
   expect(saved().codex?.defaultModel).toBe('codex-test');
 });
 
-it('keeps an unlisted ID through failure and retry and allows a custom model', async () => {
-  const config = defaultConfig();
-  config.agents.codex!.defaultModel = 'previous';
-  const { user, expand, models, saveConfig, saved } = setup(config);
-  models.mockImplementationOnce(() => {
-    throw new Error('CLI missing');
-  });
-  const codex = await expand('codex');
-  const retry = await codex.findByRole('button', { name: 'Retry' });
-  const select = codex.getByRole('combobox', { name: 'Default model' });
-  expect(select).toHaveDisplayValue('previous');
-  await user.click(retry);
-  await codex.findByRole('option', { name: 'Codex test' });
-  expect(select).toHaveDisplayValue('previous');
-  await user.selectOptions(select, 'Custom model…');
-  expect(saveConfig).not.toHaveBeenCalled();
-  const input = codex.getByRole('textbox', { name: 'Custom model' });
-  await user.clear(input);
-  await user.type(input, 'custom/id{Enter}');
-  expect(saved().codex?.defaultModel).toBe('custom/id');
-  expect(select).toHaveDisplayValue('custom/id');
-});
+it.each(['codex', 'gemini'])(
+  'keeps an unlisted %s ID through failure and retry and allows a custom model',
+  async (agent) => {
+    const config = defaultConfig();
+    config.agents[agent]!.defaultModel = 'previous';
+    const { user, expand, models, saveConfig, saved } = setup(config);
+    models.mockImplementationOnce(() => {
+      throw new Error('CLI missing');
+    });
+    const group = await expand(agent);
+    const retry = await group.findByRole('button', { name: 'Retry' });
+    const select = group.getByRole('combobox', { name: 'Default model' });
+    expect(select).toHaveDisplayValue('previous');
+    await user.click(retry);
+    await group.findByRole('option', { name: agent === 'codex' ? 'Codex test' : 'Gemini Pro' });
+    expect(select).toHaveDisplayValue('previous');
+    await user.selectOptions(select, 'Custom model…');
+    expect(saveConfig).not.toHaveBeenCalled();
+    const input = group.getByRole('textbox', { name: 'Custom model' });
+    await user.clear(input);
+    await user.type(input, 'custom/id{Enter}');
+    expect(saved()[agent]?.defaultModel).toBe('custom/id');
+    expect(select).toHaveDisplayValue('custom/id');
+  },
+);
 
 it('refreshes the choices when the agent command changes profiles', async () => {
   const { user, expand, models } = setup();
