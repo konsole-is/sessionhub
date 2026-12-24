@@ -7318,12 +7318,12 @@ describe('daemon over its socket', () => {
   describe('a resumed Codex before its first hook', () => {
     const threadId = '01a289eb-65e1-7433-8a5f-46b2d51483c5';
     const label = { from: 'sessionhub', purpose: 'test' } as const;
-    const checkIn = (sessionId: string, searchPath?: string) =>
+    const checkIn = (sessionId: string, searchPath?: string, event = 'SessionStart') =>
       client.request('hooks.event', {
         ...hookEvent(
-          'SessionStart',
+          event,
           { session_id: threadId, source: 'resume' },
-          { agent: 'codex', sessionEnv: sessionId },
+          { agent: 'codex', sessionEnv: sessionId, ...agentChain(sessionId) },
         ),
         ...(searchPath ? { searchPath } : {}),
       });
@@ -7389,6 +7389,17 @@ describe('daemon over its socket', () => {
       await waitFor(() => daemon.sessions.get(id).state === 'idle');
       expect(await deliver(id, 'Rename it.')).toBe(true);
       expect(queued()).toContain('--message=Rename it.');
+    });
+
+    it('tracks the turns of the new process after the owner reopens it', async () => {
+      const id = await start();
+      await client.request('sessions.stop', { sessionId: id });
+      await client.request('sessions.reopen', { sessionId: id });
+      await waitFor(() => daemon.sessions.get(id).state === 'idle');
+      await checkIn(id, process.env.PATH);
+      expect(daemon.sessions.get(id).hooksSeen).toBe(true);
+      await checkIn(id, process.env.PATH, 'UserPromptSubmit');
+      expect(daemon.sessions.get(id).state).toBe('working');
     });
 
     it('never gets a message as typed text when its queue fails', async () => {

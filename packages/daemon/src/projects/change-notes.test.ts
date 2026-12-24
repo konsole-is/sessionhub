@@ -22,9 +22,9 @@ describe('change notes', () => {
   /** The sessions whose owner writes a draft. */
   let drafting: Set<string>;
   /** Whether a note reaches the agent. */
-  let queues: Set<string>;
   let reached: boolean;
 
+  let queues: Set<string>;
   let delayTyping: boolean;
   let beforeSubmit: (() => void) | undefined;
   let pendingTyping: Array<() => void>;
