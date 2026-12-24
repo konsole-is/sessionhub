@@ -59,6 +59,15 @@ it('stores a look that an agent proposes only when the owner keeps it', async ({
       expect({ use, kept }).toMatchObject({ use: 'ocean', kept: { name: 'Deep water' } });
       expect(theme.saved).toMatchObject([{ id: 'ocean', name: 'Ocean', base: { corners: 0 } }]);
 
+      // A window that still has the old configuration cannot undo the look, and can save the rest.
+      const older = { ...config.theme, kept: null };
+      await expect(
+        client.request('config.set', { config: { ...config, theme: older }, base: config }),
+      ).rejects.toMatchObject({ code: 'stale' });
+      const next = { ...config, scanDepth: 5 };
+      const result = await client.request('config.set', { config: next, base: config });
+      expect(result).toMatchObject({ scanDepth: 5, theme: { use, kept } });
+
       press = 'change-back';
       await agent.call('propose_theme', { ...update, changes: { base: { corners: 3 } } });
       expect((await client.request('config.get', {})).theme.saved).toEqual(theme.saved);

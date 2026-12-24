@@ -104,7 +104,7 @@ const bridge: Bridge = {
       return subscribe(channels.windowMaximized, listener);
     },
   },
-  saveConfig: (config) => ipcRenderer.invoke(channels.saveConfig, config),
+  saveConfig: (config, base) => ipcRenderer.invoke(channels.saveConfig, config, base),
   startTheme: ipcRenderer.sendSync(channels.startTheme) as Bridge['startTheme'],
   showSession: (sessionId) => ipcRenderer.invoke(channels.requestShowSession, sessionId),
   onShowSession: (listener) => subscribe(channels.showSession, listener),

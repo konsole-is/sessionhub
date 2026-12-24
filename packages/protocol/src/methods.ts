@@ -590,7 +590,12 @@ export interface Methods {
     result: Array<{ value: string; label: string }>;
   };
   'config.get': { params: Record<string, never>; result: Config };
-  'config.set': { params: { config: Config }; result: Config };
+  /**
+   * Saves the configuration. With `base`, the configuration that the caller changed, only the
+   * settings that differ from it are saved. It then fails as `stale` when one of these settings
+   * changed since.
+   */
+  'config.set': { params: { config: Config; base?: Config }; result: Config };
   'install.status': {
     params: { profile?: string; configDir?: string; agent?: 'claude' | 'codex' | 'both' };
     result: InstallStatus[];

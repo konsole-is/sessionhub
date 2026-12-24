@@ -362,13 +362,15 @@ function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inb
   );
   // The window may not call config.set. A changed command runs a program, so only the owner
   // approves one, in a dialog that the page cannot draw or press.
-  handle(channels.saveConfig, (event, next: unknown) =>
+  handle(channels.saveConfig, (event, next: unknown, base: unknown) =>
     saveConfig(
       {
         getConfig: () => connection.request('config.get', {}, event.sender.id),
-        setConfig: (config) => connection.request('config.set', { config }, event.sender.id),
+        setConfig: (config, base) =>
+          connection.request('config.set', { config, base }, event.sender.id),
       },
       next,
+      base,
       (changes) => confirmCommands(BrowserWindow.fromWebContents(event.sender), changes),
     ),
   );

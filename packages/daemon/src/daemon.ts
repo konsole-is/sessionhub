@@ -13,10 +13,16 @@ import type {
   Overview,
   Session,
 } from '@sessionhub/protocol';
-import { availableAgents, type CliCommand, type Paths } from '@sessionhub/protocol/node';
+import {
+  applyConfigChanges,
+  availableAgents,
+  type CliCommand,
+  type Paths,
+} from '@sessionhub/protocol/node';
 import { closeOwnFolders } from './private-dir.ts';
 import {
   claudeCommand,
+  configSchema,
   FEATURES,
   RpcError,
   VERSION,
@@ -1067,7 +1073,12 @@ export class Daemon {
         });
       },
       'config.get': () => this.config,
-      'config.set': ({ config }) => this.setConfig(config),
+      'config.set': ({ config, base }) =>
+        this.setConfig(
+          base
+            ? applyConfigChanges(configSchema.parse(base), configSchema.parse(config), this.config)
+            : config,
+        ),
       'theme.answer': (params) => (this.themes.answer(params), null),
       'install.status': ({ configDir, agent, profile }) => {
         if (profile !== undefined) return this.profileStatus(profile || this.config.defaultAgent);
