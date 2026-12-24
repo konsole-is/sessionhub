@@ -234,6 +234,10 @@ export class GeminiAdapter {
     return launch?.sessionId === id ? launch : undefined;
   }
 
+  get turnRevision() {
+    return this.revision;
+  }
+
   /** A startup hook can precede the visible client's first status line. */
   async waitFor(root: unknown, conversation: unknown) {
     if (typeof root !== 'string' || !root || root !== conversation) return;

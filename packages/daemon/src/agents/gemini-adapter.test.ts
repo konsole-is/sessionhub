@@ -1331,7 +1331,7 @@ it.each(['USER_CANCELED', 'NO_TOOL_CALL'])(
     const a = await start();
     await a.status('a');
     await invoke('a');
-    await delayHook(
+    await delayRefresh(
       () => stop('a', { terminationReason }),
       async () => {
         await hook('a', 'PreInvocation', { lastUserInput: 'Second request', invocationNum: 0 });
@@ -1344,11 +1344,89 @@ it.each(['USER_CANCELED', 'NO_TOOL_CALL'])(
   },
 );
 
+it.each(finalReports)(
+  'rejects a delayed $report.waiting_for tool call after cancellation and a new prompt',
+  async ({ report }) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    const stale = delayRefresh(
+      () => call('a', 'end_turn', report),
+      async () => {
+        await stop('a', { terminationReason: 'USER_CANCELED' });
+        await hook('a', 'PreInvocation', { lastUserInput: 'Second request', invocationNum: 0 });
+        await call('a', 'end_turn', { waiting_for: 'answer', question: 'New question?' });
+      },
+    );
+    await expect(stale).rejects.toMatchObject({ code: 'unknown_session' });
+    await stop('a');
+    expect(a.session()).toMatchObject({
+      state: 'needs_you',
+      attention: 'New question?',
+      done: null,
+    });
+  },
+);
+
+it('rejects a delayed tool call when a later status starts new work', async () => {
+  const a = await start();
+  await a.status('a');
+  const stale = delayRefresh(
+    () => call('a', 'end_turn', { waiting_for: 'answer', question: 'Old question?' }),
+    () => a.status('a', { agent_state: 'working' }),
+  );
+  await expect(stale).rejects.toMatchObject({ code: 'unknown_session' });
+  await stop('a');
+  expect(a.session()).toMatchObject({ state: 'idle', attention: null });
+});
+
+it('rejects a delayed tool call after the same conversation reopens', async () => {
+  const a = await start();
+  await a.status('a');
+  const stale = delayRefresh(
+    () => call('a', 'report_status', { summary: 'Old terminal' }),
+    async () => {
+      await daemon.sessions.stop(a.id);
+      await daemon.sessions.reopen(a.id);
+      const resumed = await waitForLaunch(a.id);
+      await resumed.status('a');
+      await call('a', 'report_status', { summary: 'New terminal' });
+    },
+  );
+  await expect(stale).rejects.toMatchObject({ code: 'unknown_session' });
+  expect(daemon.store.getStatus(a.id)?.summary).toBe('New terminal');
+});
+
+it('accepts a delayed tool call when only another conversation changes turns', async () => {
+  const a = await start();
+  const b = await start();
+  await a.status('a');
+  await b.status('b');
+  await invoke('a');
+  await delayRefresh(
+    () => call('a', 'end_turn', { waiting_for: 'answer', question: 'Continue?' }),
+    () => invoke('b'),
+  );
+  await stop('a');
+  expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Continue?' });
+  expect(b.session().state).toBe('working');
+});
+
+it('accepts a startup tool call while the first status reports work', async () => {
+  const a = await start();
+  await delayRefresh(
+    () => call('a', 'end_turn', { waiting_for: 'answer', question: 'Continue?' }),
+    () => a.status('a', { agent_state: 'working' }),
+  );
+  await stop('a');
+  expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Continue?' });
+});
+
 it('ignores a delayed tool hook after cancellation', async () => {
   const a = await start();
   await a.status('a');
   await invoke('a');
-  await delayHook(
+  await delayRefresh(
     () => hook('a', 'PreToolUse', { toolCall: { name: 'stale_tool' } }),
     () => stop('a', { terminationReason: 'USER_CANCELED' }),
   );
@@ -1360,7 +1438,7 @@ it('ignores a delayed tool hook after cancellation', async () => {
 it('ignores a delayed Stop when a later status starts new work', async () => {
   const a = await start();
   await a.status('a');
-  await delayHook(
+  await delayRefresh(
     () => stop('a', { terminationReason: 'USER_CANCELED' }),
     () => a.status('a', { agent_state: 'working' }),
   );
@@ -1372,7 +1450,7 @@ it('accepts a delayed Stop across a status update for the same turn', async () =
   await a.status('a');
   await invoke('a');
   await call('a', 'end_turn', { waiting_for: 'answer', question: 'Continue?' });
-  await delayHook(
+  await delayRefresh(
     () => stop('a'),
     () => a.status('a'),
   );
@@ -1381,7 +1459,7 @@ it('accepts a delayed Stop across a status update for the same turn', async () =
 
 it('accepts a startup invocation while the first status reports work', async () => {
   const a = await start();
-  const result = await delayHook(
+  const result = await delayRefresh(
     () => invoke('a'),
     () => a.status('a', { agent_state: 'working' }),
   );
@@ -1391,7 +1469,7 @@ it('accepts a startup invocation while the first status reports work', async () 
   );
 });
 
-async function delayHook<T>(send: () => Promise<T>, during: () => Promise<unknown>) {
+async function delayRefresh<T>(send: () => Promise<T>, during: () => Promise<unknown>) {
   const pending = Promise.withResolvers<void>();
   const refresh = vi.spyOn(daemon.sessions, 'refreshAgents').mockReturnValueOnce(pending.promise);
   const old = send();

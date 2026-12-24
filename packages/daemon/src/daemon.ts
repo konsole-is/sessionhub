@@ -1214,11 +1214,22 @@ export class Daemon {
   }
 
   private async callMcp({ caller, tool, args }: McpCallParams) {
-    if (caller.gemini)
-      await this.sessions.gemini.waitFor(
-        caller.gemini.rootConversationId,
-        caller.gemini.conversationId,
-      );
+    if (caller.gemini) {
+      const { rootConversationId, conversationId } = caller.gemini;
+      const { gemini } = this.sessions;
+      const revision = gemini.turnRevision;
+      const launch = await gemini.waitFor(rootConversationId, conversationId);
+      if (
+        !launch ||
+        launch.turnRevision > revision ||
+        (launch.turn?.statusStartRevision ?? 0) > revision ||
+        gemini.find(rootConversationId) !== launch
+      )
+        throw new RpcError(
+          'Sessionhub cannot identify a live Gemini turn for this call.',
+          'unknown_session',
+        );
+    }
     let session: SessionRecord | null = null;
     try {
       session = this.mcp.resolveCaller(caller);
