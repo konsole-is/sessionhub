@@ -69,14 +69,15 @@ const meanings = [
 
 /**
  * The editor of one theme. The sample follows each edit, and the app keeps its look.
- * `onSaveAsNew` is set for the theme in use: the app follows that theme, so it has no save that
- * leaves the app as it is.
+ * `onSaveAsNew` takes the place of the plain save. It is set when that save would change the look of
+ * the app, or a theme that changed after the owner opened it.
  */
 export function ThemeEditor({
   theme,
   animated,
   busy,
   error,
+  notice,
   onChange,
   onCancel,
   onSave,
@@ -86,6 +87,7 @@ export function ThemeEditor({
   animated: boolean;
   busy: boolean;
   error: string | null;
+  notice: string | null;
   onChange: (theme: Theme) => void;
   onCancel: () => void;
   onSave: (apply: boolean) => void;
@@ -191,6 +193,11 @@ export function ThemeEditor({
             <i style={{ background: clash.colors[0] }} /> {clash.colors[0]} and{' '}
             <i style={{ background: clash.colors[1] }} /> {clash.colors[1]}. Bring the two closer
             together to save this theme.
+          </p>
+        )}
+        {notice && (
+          <p role="status" className={styles.description}>
+            {notice}
           </p>
         )}
         <ErrorText error={error} />

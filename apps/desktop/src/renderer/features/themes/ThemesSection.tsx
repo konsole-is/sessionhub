@@ -7,6 +7,7 @@ import {
   savedThemes,
   saveTheme,
   themeInUse,
+  type OwnTheme,
   type Theme,
   type ThemeSettings,
 } from '@sessionhub/protocol/themes';
@@ -83,16 +84,21 @@ function ThemeCard({
   );
 }
 
+const themeOf = (themes: OwnTheme[], id: string) =>
+  themes.find(({ theme }) => theme.id === id)?.theme;
+
 /** The look that the owner kept from an agent, as the settings hold it. */
 type Kept = ThemeSettings['kept'];
 
-const sameLook = (one: Kept, other: Kept) => JSON.stringify(one) === JSON.stringify(other);
+const sameLook = (one: unknown, other: unknown) => JSON.stringify(one) === JSON.stringify(other);
 
 interface Saving {
   theme: Theme;
   apply: boolean;
   /** Set when `theme` is a copy of this kept look, which then leaves the settings. */
   kept?: Kept;
+  /** Set when `theme` is an edit of this saved theme. The save fails when that changed since. */
+  start?: Theme;
 }
 
 /** What the owner has to answer before the page goes on. */
@@ -127,8 +133,10 @@ export function ThemesSection({ config, save, errors }: SectionProps) {
     setDraft(null);
     setClosed(theme);
   };
-  const store = async ({ theme, apply, kept }: Saving, replace?: string) => {
+  const store = async ({ theme, apply, kept, start }: Saving, replace?: string) => {
     const outcome = await change((current) => {
+      if (start && !sameLook(start, themeOf(savedThemes(current), start.id)))
+        throw new Error(`“${start.name}” is not the same any more. Nothing was saved.`);
       const target = current.saved.find(({ id }) => id === (replace ?? theme.id));
       if (target && !apply && current.use === target.id)
         throw new Error(
@@ -275,6 +283,14 @@ export function ThemesSection({ config, save, errors }: SectionProps) {
 
   if (draft) {
     const theme = { ...draft.theme, name: draft.theme.name.trim() };
+    const stored = themeOf(saved, draft.from);
+    const start = draft.from === theme.id ? draft.start : undefined;
+    const overtaken = !busy && start && !sameLook(start, stored);
+    const saveAsNew = (apply: boolean) => {
+      const name =
+        stored && theme.name === draft.start.name ? `${theme.name.slice(0, 38)} 2` : theme.name;
+      askOrStore({ theme: copyOf(theme, name), apply });
+    };
     return (
       <>
         <ThemeEditor
@@ -282,25 +298,19 @@ export function ThemesSection({ config, save, errors }: SectionProps) {
           animated={settings.animations}
           busy={busy}
           error={error}
+          notice={
+            overtaken
+              ? `“${start.name}” ${stored ? 'changed' : 'was deleted'} after you opened it. When you save, your edit becomes a new theme.`
+              : null
+          }
           onChange={(next) => setDraft({ ...draft, theme: next })}
           onCancel={() =>
             JSON.stringify(draft.theme) === JSON.stringify(draft.start)
               ? closeEditor(draft.from)
               : setQuestion({ ask: 'discard' })
           }
-          onSave={(apply) => askOrStore({ theme, apply })}
-          onSaveAsNew={
-            theme.id === used
-              ? () =>
-                  askOrStore({
-                    theme: copyOf(
-                      theme,
-                      theme.name === draft.start.name ? `${theme.name.slice(0, 38)} 2` : theme.name,
-                    ),
-                    apply: false,
-                  })
-              : null
-          }
+          onSave={(apply) => (overtaken ? saveAsNew(apply) : askOrStore({ theme, apply, start }))}
+          onSaveAsNew={overtaken || theme.id === used ? () => saveAsNew(false) : null}
         />
         {dialog}
       </>

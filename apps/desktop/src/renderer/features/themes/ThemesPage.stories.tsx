@@ -62,7 +62,7 @@ const meta = {
   parameters: using({}),
   beforeEach: ({ parameters }) => {
     const theme = parameters.draft as Theme | undefined;
-    const draft = theme && { theme, start: theme, from: theme.id };
+    const draft = theme && { theme, start: theme, from: theme.id === 'draft' ? 'neon' : theme.id };
     if (draft) sessionStorage.setItem(OPEN_DRAFT, JSON.stringify(draft));
     return () => sessionStorage.removeItem(OPEN_DRAFT);
   },
@@ -108,6 +108,11 @@ export const UnreadableTheme: Story = {
 /** Pick a section in the list or in the picture, and change its values. */
 export const Editor: Story = {
   parameters: using({}, { ...builtIn('neon'), id: 'draft', name: 'My Neon' }),
+};
+
+/** An agent changed the saved theme after the owner opened it, so a save makes a new theme. */
+export const EditorOfAChangedTheme: Story = {
+  parameters: using({ saved: [ocean] }, { ...ocean, base: { ...ocean.base, corners: 0 } }),
 };
 
 /** White panels on a black background leave no readable text color, so there is no way to save. */
