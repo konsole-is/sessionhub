@@ -55,6 +55,7 @@ export function ThemesSection({ config, save, errors }: SectionProps) {
   const used = themeInUse(settings);
   return (
     <>
+      <ErrorText error={errors.theme ?? null} />
       <SettingsGroup id="built-in-themes" card={false}>
         <ul className={styles.grid}>
           {builtInThemes.map((theme) => {
@@ -81,7 +82,6 @@ export function ThemesSection({ config, save, errors }: SectionProps) {
             replace it.
           </p>
         )}
-        <ErrorText error={errors.theme ?? null} />
       </SettingsGroup>
       <SettingsGroup id="theme-animations">
         <CheckSetting
