@@ -69,7 +69,7 @@ describe('the built-in themes', () => {
     const names = Object.keys(values);
     check(
       [...names.filter((name) => isText(name) && name !== 'on-text'), 'accent-hover'],
-      [...solid, ...plain, ...tinted],
+      [...solid, ...plain, ...tinted, ...code],
     );
     check(
       names.filter((name) => name.startsWith('code-')),

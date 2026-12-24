@@ -21,6 +21,7 @@ select.picker::picker(select) {
     0 8px 24px color-mix(in srgb, var(--popup-shadow) 50%, transparent),
     var(--glow);
   color: var(--text);
+  font-family: var(--font-sans);
   /* The ::-webkit-scrollbar rules of the app do not reach this list. */
   scrollbar-color: var(--border-strong) transparent;
   scrollbar-width: thin;
