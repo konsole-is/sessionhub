@@ -796,7 +796,7 @@ export interface DiffFile {
   oldPath: string | null;
   status: FileStatus;
   binary: boolean;
-  /** The diff is too large to show, so `hunks` is empty. An older daemon gives 0 for both counts. */
+  /** The diff is too large to show, so `hunks` is empty. Both counts are 0 when the daemon did not count the lines. */
   tooLarge?: boolean;
   additions: number;
   deletions: number;

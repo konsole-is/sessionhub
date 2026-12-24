@@ -559,6 +559,30 @@ describe('loading a Changes list before opening a file', () => {
     }
   });
 
+  it('counts the lines of a large untracked text file, up to 8 MiB', async () => {
+    const { dir } = repo();
+    writeFileSync(join(dir, 'open.txt'), 'line of text\n'.repeat(100_000) + 'last');
+    writeFileSync(join(dir, 'huge.txt'), 'line of text\n'.repeat(700_000));
+    writeFileSync(join(dir, 'blob'), Buffer.alloc(2_000_000));
+    writeFileSync(join(dir, 'huge-blob'), Buffer.alloc(9 * 1024 * 1024));
+    const { changes, session } = service(dir);
+    for (const mode of [undefined, 'summary'] as const) {
+      const [workspace] = (await changes.view(session, mode)).workspaces;
+      const found = workspace!.diff.map(({ path, additions, binary, tooLarge }) => [
+        path,
+        additions,
+        binary,
+        tooLarge ?? false,
+      ]);
+      expect(found.sort()).toEqual([
+        ['blob', 0, true, false],
+        ['huge-blob', 0, true, false],
+        ['huge.txt', 0, false, true],
+        ['open.txt', 100_001, false, true],
+      ]);
+    }
+  });
+
   it('keeps review context while computing import folds, landed edits and coverage in the background', async () => {
     const { dir, git } = repo();
     writeFileSync(join(dir, 'old.ts'), 'export const a = 1;\n');

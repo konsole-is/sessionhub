@@ -133,17 +133,24 @@ export function parseDiff(text: string): DiffFile[] {
   return files;
 }
 
+/**
+ * The text of a file that git does not track yet. Null for a binary file. For a text that is too
+ * large to show, only its number of lines, which is 0 when nobody counted them.
+ */
+export type UntrackedContent = string | { additions: number } | null;
+
 /** A diff entry for a file that git does not track yet: every line is added. */
-export function untrackedFileDiff(path: string, content: string | null): DiffFile {
-  if (content === null) {
+export function untrackedFileDiff(path: string, content: UntrackedContent): DiffFile {
+  if (typeof content !== 'string') {
     return {
       path,
       oldPath: null,
       status: 'added',
-      binary: true,
-      additions: 0,
+      binary: content === null,
+      additions: content?.additions ?? 0,
       deletions: 0,
       hunks: [],
+      ...(content && { tooLarge: true }),
     };
   }
   const lines = content.endsWith('\n') ? content.slice(0, -1).split('\n') : content.split('\n');

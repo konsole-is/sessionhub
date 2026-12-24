@@ -45,7 +45,7 @@ const pathsOf = (files: DiffFile[]) => new Set(files.map((file) => file.path));
 export interface LineTotals extends Lines {
   /** In a fixed order, also a kind without files. */
   kinds: KindTotal[];
-  /** How many files have lines that the totals miss, because an older daemon did not count them. */
+  /** How many files have lines that the totals miss, because the daemon did not count them. */
   uncounted: number;
 }
 
