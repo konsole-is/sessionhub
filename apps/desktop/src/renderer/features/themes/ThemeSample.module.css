@@ -271,7 +271,7 @@
   border: var(--border-width) var(--border-style) var(--border-strong);
   border-radius: var(--radius-lg);
   box-shadow:
-    0 10px 28px color-mix(in srgb, var(--shadow) 45%, transparent),
+    0 10px 28px color-mix(in srgb, var(--popup-shadow) 45%, transparent),
     var(--glow);
 }
 
