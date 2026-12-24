@@ -55,6 +55,15 @@ describe('themeCss', () => {
       expect(css).toContain(`stroke%3D%22${encodeURIComponent(color!)}%22`);
   });
 
+  it('gives the open list of a select the look of the dialogs in every section', () => {
+    const line = themeCss(christmas)
+      .split('\n')
+      .find((rule) => rule.startsWith(':root select::picker(select){'));
+    const { values } = resolveTheme(christmas);
+    expect(line).toContain(`--surface-raised:${values.dialogs['surface-raised']};`);
+    expect(values.dialogs['surface-raised']).not.toBe(values.settings['surface-raised']);
+  });
+
   it.each(['gone', 'constructor'])('leaves out a drawing called %s', (drawing) => {
     const theme: Theme = {
       ...midnight,

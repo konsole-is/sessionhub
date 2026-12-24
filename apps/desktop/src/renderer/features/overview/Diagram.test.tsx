@@ -1,5 +1,5 @@
 import { render, screen, waitFor } from '@testing-library/react';
-import { builtInThemes, type Theme } from '@sessionhub/protocol/themes';
+import { builtInThemes, contrast, rgb, type Theme } from '@sessionhub/protocol/themes';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { ThemeStyles } from '../themes/ThemeStyles.tsx';
 import { Diagram } from './Diagram.tsx';
@@ -43,6 +43,18 @@ it('keeps the diagram on the page while it draws it again', async () => {
   await waitFor(() => expect(draw).toHaveBeenCalledTimes(2));
   expect(draw.mock.calls[1]![0]).not.toBe(draw.mock.calls[0]![0]);
 });
+
+it.each(builtInThemes.map((look) => [look.name, look] as const))(
+  'keeps the text on bars and rows readable in %s',
+  async (_, look) => {
+    render(inTheme(look));
+    await waitFor(() => expect(draw).toHaveBeenCalled());
+    const fills = ['activeTaskBkgColor', 'doneTaskBkgColor', 'critBkgColor', 'rowOdd', 'rowEven'];
+    for (const fill of fills)
+      for (const text of ['textColor', 'taskTextClickableColor'])
+        expect(contrast(rgb(variables[text]!), rgb(variables[fill]!))).toBeGreaterThanOrEqual(4.5);
+  },
+);
 
 it('shows the source when it does not parse', async () => {
   draw.mockRejectedValue(new Error('Parse error'));

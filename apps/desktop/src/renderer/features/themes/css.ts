@@ -67,6 +67,8 @@ export function themeCss(
   return [
     block(scope, 'base'),
     ...sectionIds.map((id) => block(`${scope} [data-section='${id}']`, id)),
+    // The open list of a select is a popup, so it takes the look of the dialogs in every section.
+    block(`${scope} select::picker(select)`, 'dialogs'),
     ...sceneCss(theme, scope, drawings),
   ].join('\n');
 }
