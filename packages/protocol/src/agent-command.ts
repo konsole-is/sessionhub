@@ -252,6 +252,10 @@ export function agyCommand(
       if (assigned !== undefined) scope.home = previous;
       return;
     }
+    if (program === 'printf' && bashOrZsh(shell)) {
+      if (printfAssigns(words, index + 1, shell, variable)) scope.home = null;
+      return;
+    }
     if (program === 'read') {
       if (readAssigns(words, index + 1, shell, variable)) scope.home = null;
       return;
@@ -538,11 +542,25 @@ function loopBinds(command: string, { words, spans, shell }: ShellCall, variable
   return false;
 }
 
+function mayAssign(name: string, variable: string): boolean {
+  return name === variable || name.startsWith(variable + '[') || /[$`]/.test(name);
+}
+
+function printfAssigns(words: string[], index: number, shell: string, variable: string): boolean {
+  let target: string | undefined;
+  while (index < words.length) {
+    const option = words[index]!;
+    if (option === '-v') target = words[++index];
+    else if (shell === 'bash' && option.startsWith('-v')) target = option.slice(2);
+    else break;
+    index++;
+  }
+  return !!target && index < words.length && mayAssign(target, variable);
+}
+
 function readAssigns(words: string[], index: number, shell: string, variable: string): boolean {
-  const target = (word: string) => {
-    const name = shell === 'zsh' ? word.split('?', 1)[0]! : word;
-    return name === variable || name.startsWith(variable + '[') || /[$`]/.test(name);
-  };
+  const target = (word: string) =>
+    mayAssign(shell === 'zsh' ? word.split('?', 1)[0]! : word, variable);
   while (words[index]?.startsWith('-')) {
     const option = words[index++]!;
     if (option === '--') break;

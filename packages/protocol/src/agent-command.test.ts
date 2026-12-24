@@ -390,6 +390,32 @@ it('does not guess a home assigned by read', () => {
   expect(agyCommand('read "HOME[0]"; agy')).toEqual({ home: null });
 });
 
+it.each(['bash', 'zsh'])('checks the destination of printf -v in %s', (shell) => {
+  const scan = (command: string) => agyCommand(command + '; agy --server', shell);
+  const unknown = { home: null };
+  const inherited = { home: undefined };
+  expect(scan('printf -v HOME "%s" /work')).toEqual(unknown);
+  expect(scan('builtin printf -v "HOME" "%s/%s" /work account')).toEqual(unknown);
+  expect(scan('printf -v OTHER -v HOME -- "%s" /work')).toEqual(unknown);
+  expect(scan('printf -v HOME -v OTHER "%s" /work')).toEqual(inherited);
+  expect(scan('printf -v "$dest" "%s" /work')).toEqual(unknown);
+  expect(scan('printf -v "HOME[0]" "%s" /work')).toEqual(unknown);
+  expect(scan('printf -v OTHER "%s" HOME')).toEqual(inherited);
+  expect(scan('printf "%s" -v HOME')).toEqual(inherited);
+  expect(scan('printf -- -v HOME')).toEqual(inherited);
+  expect(scan('(printf -v HOME /work)')).toEqual(inherited);
+  expect(scan('printf -v HOME /work | cat')).toEqual(inherited);
+  expect(agyCommand('printf -v HOME /work; HOME=/fixed agy', shell)).toEqual({ home: '/fixed' });
+});
+
+it('recognizes the attached Bash printf destination and the Windows profile variable', () => {
+  expect(agyCommand('command printf -vHOME /work; agy')).toEqual({ home: null });
+  expect(agyCommand('printf -vHOME /work; agy', 'zsh')).toEqual({ home: undefined });
+  expect(agyCommand('printf -v USERPROFILE /work; agy', 'bash', 'USERPROFILE')).toEqual({
+    home: null,
+  });
+});
+
 it('distinguishes read targets from prompts, input and ordinary arguments', () => {
   const inherited = { home: undefined };
   expect(agyCommand('read -rp HOME response; agy')).toEqual(inherited);
