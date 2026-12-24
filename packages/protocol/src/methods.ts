@@ -615,8 +615,8 @@ export interface Methods {
   'mcp.call': { params: McpCallParams; result: { text: string } };
   'daemon.stop': { params: Record<string, never>; result: null };
   /**
-   * Stops the daemon unless a session is live or starts, and answers whether it stops. From that
-   * answer on, the daemon refuses new sessions.
+   * Stops the daemon unless a session or a terminal is live, or a session starts. Answers whether
+   * it stops. From that answer on, the daemon refuses new sessions.
    */
   'daemon.stopIfIdle': { params: Record<string, never>; result: boolean };
 }

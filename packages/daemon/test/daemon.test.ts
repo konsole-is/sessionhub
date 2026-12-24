@@ -7294,6 +7294,17 @@ describe('daemon over its socket', () => {
     expect((await start).state).toBe('starting');
   });
 
+  it('does not stop as idle while an ended session has a live shell', async () => {
+    const { id: sessionId } = await client.request('sessions.create', { cwd: repo });
+    await client.request('sessions.stop', { sessionId });
+    const shell = await client.request('terminals.openShell', { sessionId });
+    expect(await client.request('daemon.stopIfIdle', {})).toBe(false);
+    await client.request('terminals.close', { terminalId: shell.id });
+    await waitFor(() => !daemon.sessions['host'].isAlive(shell.id));
+    expect(await client.request('daemon.stopIfIdle', {})).toBe(true);
+    await daemon.stopped;
+  });
+
   it('does not stop as idle while an ended session reopens', async () => {
     const { id: sessionId } = await client.request('sessions.create', { cwd: repo });
     await client.request('sessions.stop', { sessionId });

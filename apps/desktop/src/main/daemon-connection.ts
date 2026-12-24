@@ -181,7 +181,7 @@ export class DaemonConnection extends EventEmitter<{
     await client.request('daemon.stop', {}).catch(() => {});
   }
 
-  /** Restarts the daemon unless a session is live or starts. Resolves whether it restarts. */
+  /** Restarts the daemon unless `daemon.stopIfIdle` refuses. Resolves whether it restarts. */
   async restartIfIdle(): Promise<boolean> {
     const client = this.client;
     if (!client) throw new RpcError('sessionhub is not connected to its daemon', 'disconnected');

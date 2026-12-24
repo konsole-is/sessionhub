@@ -1767,9 +1767,10 @@ export class SessionService {
     this.mcpCallers.clear();
   }
 
-  /** beginStop, unless a session is live or starts. Returns whether the stop began. */
+  /** beginStop, unless a session or terminal is live or a session starts. Returns whether it began. */
   beginStopIfIdle(): boolean {
-    if (this.opening > 0) return false;
+    // The user can open a shell in an ended session.
+    if (this.opening > 0 || this.host.anyAlive()) return false;
     if (this.store.listSessions().some((session) => !session.outside && isLive(session)))
       return false;
     this.beginStop();
