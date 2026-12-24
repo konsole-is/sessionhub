@@ -61,6 +61,11 @@ const waitingLook = (count: number) =>
 /** How the daemon last reached a code host. */
 type HostReach = Omit<HostState, 'host' | 'hostName'>;
 
+export interface ManualRequest {
+  beforeSubmit(): void;
+  onInboxRejected(): void;
+}
+
 export interface ReviewServiceOptions {
   store: Store;
   notifier: Notifier;
@@ -136,7 +141,12 @@ export class ReviewService {
   private readonly viewers = new Map<string, string>();
   /** Messages whose post to the code host has not returned yet. */
   private readonly posting = new Set<number>();
-  private readonly manualRequests = new Set<{ key: string; ref: string; closed: boolean }>();
+  private readonly manualRequests = new Set<{
+    key: string;
+    ref: string;
+    closed: boolean;
+    provisional: boolean;
+  }>();
   /**
    * Messages whose post failed, which the code host may still have taken, as after a timeout, with
    * the time the first post started.
@@ -767,16 +777,36 @@ export class ReviewService {
   async withManualRequest<T>(
     key: string,
     ref: string,
-    send: (openDiscussion: () => void) => Promise<T>,
+    send: (request: ManualRequest) => Promise<T>,
   ): Promise<T> {
-    const request = { key, ref, closed: false };
+    const request = { key, ref, closed: false, provisional: false };
+    const provisional = () =>
+      [...this.manualRequests].filter(
+        (other) => other.key === key && other.ref === ref && !other.closed && other.provisional,
+      );
     this.manualRequests.add(request);
     try {
-      return await send(() => {
-        if (!request.closed) this.store.openDiscussion(key, ref, Date.now());
+      return await send({
+        beforeSubmit: () => {
+          if (request.closed) return;
+          if (!this.store.hasDiscussion(key, ref)) {
+            this.store.openDiscussion(key, ref, Date.now());
+            request.provisional = true;
+          } else {
+            request.provisional = provisional().length > 0;
+          }
+        },
+        onInboxRejected: () => {
+          if (!request.provisional || request.closed) return;
+          request.provisional = false;
+          if (!provisional().length && !this.store.openHostQuestion(key, ref))
+            this.store.closeDiscussion(key, ref);
+        },
       });
     } finally {
       this.manualRequests.delete(request);
+      if (request.provisional && !request.closed)
+        for (const other of provisional()) other.provisional = false;
       if (this.canAutoFixEntry(key, ref)) this.notifier.changed('git');
     }
   }

@@ -1282,6 +1282,164 @@ describe('ThreadService.ask from the Git tab', () => {
       return { ...fixture, snapshot };
     }
 
+    it.each(['git.ask', 'threads.reply'])(
+      'keeps a private %s out of auto-fix after restart',
+      async (method) => {
+        const { threads, copyOf, snapshot } = handoff();
+        const request =
+          method === 'git.ask'
+            ? threads.ask({
+                key: KEY,
+                sessionId: 'A',
+                entry: { kind: 'thread', id: 'T1' },
+                body: 'Why?',
+                fix: false,
+              })
+            : threads.reply(copyOf['A']!, 'Why?');
+        const restored = await snapshot();
+        try {
+          const { id } = await request;
+          const message = restored.store.getThread(id)!.messages.at(-1)!;
+          expect(message.body).toBe('Why?');
+          expect(restored.reviews.canAutoFixEntry(KEY, 'T1')).toBe(false);
+          await restored.threads.agentReply('A', -message.id, 'Private.', true);
+          expect(restored.queries).toEqual([]);
+          expect(restored.reviews.canAutoFixEntry(KEY, 'T1')).toBe(false);
+          restored.reviews.resolveDiscussion(KEY, 'T1');
+          expect(restored.reviews.canAutoFixEntry(KEY, 'T1')).toBe(true);
+        } finally {
+          restored.close();
+        }
+      },
+    );
+
+    it.each([false, true])(
+      'restores the prior discussion on private refusal (open=%s)',
+      async (open) => {
+        const { store, threads, copyOf, sessionService, started, ack, reviews } = delayedInbox();
+        if (open) store.openDiscussion(KEY, 'T1', 42);
+        sessionService['launches'].set('term-A', { command: 'wrapper', hasMessageRule: false });
+        const request = threads.reply(copyOf['A']!, 'Why?');
+        await started;
+        expect(store.hasDiscussion(KEY, 'T1')).toBe(true);
+        ack.resolve(false);
+        await expect(request).rejects.toThrow('could not receive');
+        expect(store.discussions(KEY).get('T1')).toBe(open ? 42 : undefined);
+        expect(reviews.canAutoFixEntry(KEY, 'T1')).toBe(!open);
+      },
+    );
+
+    it.each([false, true])(
+      'shares the guard across sessions until both finish (first accepted=%s)',
+      async (accepted) => {
+        const { threads, store, sessionService, reopen, copyOf, reviews } = withItem(
+          [{ id: 'A' }, { id: 'B' }],
+          ['A', 'B'],
+        );
+        const start = async (id: string) => {
+          reopen(id);
+          const started = Promise.withResolvers<void>();
+          const ack = Promise.withResolvers<boolean>();
+          sessionService['launches'].set('term-' + id, {
+            command: 'wrapper',
+            hasMessageRule: false,
+          });
+          sessionService.setInbox(id, {
+            open: async () => ({
+              send: () => {
+                started.resolve();
+                return ack.promise;
+              },
+              close: vi.fn(),
+            }),
+          });
+          const request = threads.reply(copyOf[id]!, 'Why?');
+          await started.promise;
+          return { request, ack };
+        };
+        const first = await start('A');
+        const second = await start('B');
+        first.ack.resolve(accepted);
+        if (accepted) await first.request;
+        else await expect(first.request).rejects.toThrow('could not receive');
+        expect(store.hasDiscussion(KEY, 'T1')).toBe(true);
+        second.ack.resolve(false);
+        await expect(second.request).rejects.toThrow('could not receive');
+        expect(reviews.canAutoFixEntry(KEY, 'T1')).toBe(!accepted);
+      },
+    );
+
+    it('recovers the first local comment when the follow-up is refused', async () => {
+      const { threads, snapshot } = handoff();
+      const request = threads.create({
+        sessionId: 'A',
+        root: '/r',
+        path: 'a.go',
+        fromLine: 1,
+        toLine: 1,
+        body: 'Original.',
+      });
+      const restored = await snapshot();
+      try {
+        const { id } = await request;
+        restored.reopen('A');
+        restored.sessionService['launches'].set('term-A', {
+          command: 'wrapper',
+          hasMessageRule: false,
+        });
+        restored.sessionService.setInbox('A', {
+          open: async () => ({ send: async () => false, close: vi.fn() }),
+        });
+        await expect(restored.threads.reply(id, 'Later.')).rejects.toThrow('could not receive');
+        await restored.threads.agentReply('A', id, 'Done.', true);
+        expect(restored.store.getThread(id)?.messages.map((m) => m.body)).toEqual([
+          'Original.',
+          'Done.',
+        ]);
+      } finally {
+        restored.close();
+      }
+    });
+
+    it('retains earlier unconfirmed local messages when a follow-up succeeds after restart', async () => {
+      const { threads, snapshot } = handoff();
+      const request = threads.create({
+        sessionId: 'A',
+        root: '/r',
+        path: 'a.go',
+        fromLine: 1,
+        toLine: 1,
+        body: 'First.',
+      });
+      const restored = await snapshot();
+      try {
+        const { id } = await request;
+        restored.reopen('A');
+        const send = vi
+          .fn()
+          .mockRejectedValueOnce(new Error('lost acknowledgment'))
+          .mockResolvedValue(true);
+        restored.sessionService.setInbox('A', { open: async () => ({ send, close: vi.fn() }) });
+        await expect(restored.threads.reply(id, 'Second.')).rejects.toThrow('Could not confirm');
+        const followUp = await restored.threads.reply(id, 'Third.');
+        expect(followUp.messages).toMatchObject([
+          { body: 'First.', authorName: 'You (delivery unconfirmed)' },
+          { body: 'Second.', authorName: 'You (delivery unconfirmed)' },
+          { body: 'Third.', authorName: 'You' },
+        ]);
+        await restored.threads.agentReply('A', id, 'Done.', true);
+        expect(restored.store.getThread(id)?.messages.map((m) => m.body)).toEqual([
+          'First.',
+          'Second.',
+          'Third.',
+          'Done.',
+        ]);
+        expect(send).toHaveBeenCalledTimes(2);
+      } finally {
+        restored.close();
+      }
+    });
+
     it('recovers the local comment exactly once before the agent reply', async () => {
       const { threads, snapshot } = handoff();
       const request = threads.create({

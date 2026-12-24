@@ -71,7 +71,7 @@ export interface HostFix {
 
 export type PendingComment =
   | PendingFix
-  | { local: string }
+  | { local: string; at?: number; earlier?: Array<{ body: string; at: number }> }
   | {
       privateAnswer: {
         key: string;

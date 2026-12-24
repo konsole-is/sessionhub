@@ -13,7 +13,7 @@ import {
   RpcError,
 } from '@sessionhub/protocol';
 
-import { lastHostText, type ReviewService } from '../review/review-service.ts';
+import { lastHostText, type ManualRequest, type ReviewService } from '../review/review-service.ts';
 import type { DueEntry } from '../review/waiting.ts';
 import { replyCopy } from '../changes/thread-copies.ts';
 import { changesChanged, gitChanged, type Notifier } from '../notifier.ts';
@@ -207,16 +207,15 @@ export class ThreadService {
     const key = host && this.reviews.keyOf(host.prUrl);
     const ref = host?.entry === 'conflict' ? 'conflict' : host?.threadId;
     if (thread.about) return this.discuss(thread.sessionId, thread.about, body);
-    const send = (openDiscussion?: () => void) =>
+    const send = (manual?: ManualRequest) =>
       this.sendComment(() => ({
         threadId: target,
         body,
         privateReply: !!host,
         instruction: host ? PRIVATE_DISCUSSION : undefined,
+        ...(manual && { manual }),
         onDelivery: () => {
-          if (!key || !ref) return;
-          openDiscussion?.();
-          this.reviews.touch(key);
+          if (key && ref) this.reviews.touch(key);
         },
       }));
     return key && ref ? this.reviews.withManualRequest(key, ref, send) : send();
@@ -361,16 +360,12 @@ export class ThreadService {
   async ask(params: AskParams): Promise<Thread> {
     if (!params.fix && !params.body.trim()) throw new RpcError('the question is empty', 'invalid');
     const ref = params.entry.kind === 'conflict' ? 'conflict' : params.entry.id;
-    return this.reviews.withManualRequest(params.key, ref, (open) =>
-      this.askEntry(params, ref, open),
+    return this.reviews.withManualRequest(params.key, ref, (manual) =>
+      this.askEntry(params, ref, manual),
     );
   }
 
-  private async askEntry(
-    params: AskParams,
-    ref: string,
-    openDiscussion: () => void,
-  ): Promise<Thread> {
+  private async askEntry(params: AskParams, ref: string, manual: ManualRequest): Promise<Thread> {
     await this.sessions.refreshAgents();
     const item = this.reviews.gitView(params.sessionId).items.find((i) => i.key === params.key);
     if (!item) throw new RpcError('This pull request or issue is no longer listed.', 'not_found');
@@ -408,10 +403,9 @@ export class ThreadService {
       instruction: question ? `Your pending question: ${question}\n${instruction}` : instruction,
       ready,
       ...(params.fix && { fix: { key: item.key, ref, askedAt: pending?.askedAt ?? null, body } }),
+      manual,
       onDelivery: () => {
-        if (!ready()) return;
-        openDiscussion();
-        this.reviews.touch(item.key);
+        if (ready()) this.reviews.touch(item.key);
       },
     });
     if (params.entry.kind === 'thread') {
@@ -702,6 +696,15 @@ export class ThreadService {
   private confirmComment(commentId: number, pending: PendingComment): void {
     this.store.setPendingComment(commentId, null);
     if ('local' in pending) {
+      for (const { body, at } of pending.earlier ?? []) {
+        this.store.addMessage({
+          threadId: commentId,
+          author: 'you',
+          authorName: 'You (delivery unconfirmed)',
+          body,
+          at,
+        });
+      }
       this.recordOwnerMessage(commentId, pending.local);
     } else if ('privateAnswer' in pending) {
       const { key, ref, id, askedAt, at, attempt } = pending.privateAnswer;
@@ -757,6 +760,12 @@ export class ThreadService {
   ): StagedComment {
     const previous = this.stagedComments.get(commentId);
     const prior = pending ? this.store.pendingComment(commentId) : null;
+    if (pending && 'local' in pending && prior && 'local' in prior) {
+      pending.earlier = [
+        ...(prior.earlier ?? []),
+        { body: prior.local, at: prior.at ?? Date.now() },
+      ];
+    }
     if (pending) this.store.setPendingComment(commentId, pending);
     this.stagedComments.set(commentId, record);
     return {
@@ -929,6 +938,7 @@ export class ThreadService {
       comment?: { author: string; text: string };
       ready?: () => boolean;
       fix?: PendingFix;
+      manual?: ManualRequest;
       onDelivery?: () => void;
     },
   ): Promise<Thread> {
@@ -941,6 +951,7 @@ export class ThreadService {
         privateReply,
         comment,
         ready,
+        manual,
         onDelivery,
         created,
         fix,
@@ -981,7 +992,8 @@ export class ThreadService {
             : 'the session has no running terminal; reopen it first',
           'invalid',
         );
-      const request = privateReply ? undefined : (fix ?? { local: message.body });
+      const commentId = privateId === null ? threadId : -privateId;
+      let request: PendingComment | undefined;
       const record = () => {
         this.store.transaction(() => {
           onDelivery?.();
@@ -993,10 +1005,17 @@ export class ThreadService {
         label,
         ...(ready ? { ready, canSubmit: ready } : {}),
         beforeSubmit: () => {
-          staged = this.stageComment(privateId === null ? threadId : -privateId, record, request);
+          request = privateReply ? undefined : (fix ?? { local: message.body, at: Date.now() });
+          staged = this.store.transaction(() => {
+            manual?.beforeSubmit();
+            return this.stageComment(commentId, record, request);
+          });
         },
         onInboxRejected: () => {
-          staged?.reject();
+          this.store.transaction(() => {
+            if (this.stagedComments.get(commentId) === record) manual?.onInboxRejected();
+            staged?.reject();
+          });
           staged = undefined;
         },
         onSubmitted: () => staged?.commit(),
