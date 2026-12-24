@@ -12,7 +12,7 @@ export const sessionsTour: Tour = {
   stops: [
     {
       id: 'launcher',
-      place: { kind: 'launcher' },
+      place: { kind: 'launcher', starts: 'session' },
       target: 'launcher',
       title: 'Open a repository',
       text: 'Pick a repository, and sessionhub starts your agent in it. The list comes from the folders that you choose in Settings.',

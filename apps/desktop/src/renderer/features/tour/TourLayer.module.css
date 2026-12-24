@@ -109,6 +109,13 @@
   height: 1.5em;
 }
 
+.kind {
+  width: 4px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--kind);
+}
+
 .label {
   color: var(--text);
   white-space: nowrap;

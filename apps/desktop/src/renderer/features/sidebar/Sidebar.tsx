@@ -637,28 +637,30 @@ export function Sidebar({
                 ))}
             </>
           )}
-          <div className={styles.sectionHeader}>
-            <div className={styles.section}>Reviews</div>
-            <button
-              type="button"
-              className={styles.add}
-              aria-label="Start a review"
-              title="Start a review"
-              onClick={() => onOpenLauncher('review')}
-            >
-              <Icon name="plus" size={12} />
-            </button>
+          <div data-tour="sidebar-reviews">
+            <div className={styles.sectionHeader}>
+              <div className={styles.section}>Reviews</div>
+              <button
+                type="button"
+                className={styles.add}
+                aria-label="Start a review"
+                title="Start a review"
+                onClick={() => onOpenLauncher('review')}
+              >
+                <Icon name="plus" size={12} />
+              </button>
+            </div>
+            <ul className={styles.reviews} aria-label="Reviews">
+              {reviewStarts.map((start) => (
+                <li key={start.key}>{startRow(start)}</li>
+              ))}
+              {reviews.map((session) => (
+                <li key={session.id}>
+                  <SessionLink {...row(session)} />
+                </li>
+              ))}
+            </ul>
           </div>
-          <ul className={styles.reviews} aria-label="Reviews">
-            {reviewStarts.map((start) => (
-              <li key={start.key}>{startRow(start)}</li>
-            ))}
-            {reviews.map((session) => (
-              <li key={session.id}>
-                <SessionLink {...row(session)} />
-              </li>
-            ))}
-          </ul>
         </div>
         <div className={styles.footer}>
           {restart && (

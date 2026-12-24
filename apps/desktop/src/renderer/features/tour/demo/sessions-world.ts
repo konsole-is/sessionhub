@@ -4,10 +4,8 @@ import {
   type Activity,
   type ChangeFile,
   type GitView,
-  type Message,
   type Overview,
   type Terminal,
-  type Thread,
 } from '@sessionhub/protocol';
 import type { FakeBridge, FakeHandlers } from '../../../demo/fake-bridge.ts';
 import { cartFiles, cartWorkspace } from './cart-code.ts';
@@ -24,12 +22,9 @@ import {
   launcherEntries,
 } from './story.ts';
 import { answerLines, cartScreen, resultLines } from './terminal.ts';
-
-/** How long the agent takes for an answer. */
-const ANSWER_MS = 1_000;
+import { AGENT, ANSWER_MS, demoThreads } from './threads.ts';
 
 const TERMINAL = 'demo-terminal';
-const AGENT = 'Claude';
 
 const agentTerminal: Terminal = {
   id: TERMINAL,
@@ -47,13 +42,18 @@ export function sessionsWorld(emit: FakeBridge['emit']): FakeHandlers {
   let sessions = demoSessions(now);
   let answer: string | null = null;
   let screen = cartScreen;
-  let threads: Thread[] = [];
   let workspace = cartWorkspace;
-  let lastId = 100;
-  const nextId = () => ++lastId;
+  let lastId = 0;
+  const threads = demoThreads({
+    sessionId: CART,
+    root: STOREFRONT,
+    answer:
+      'This answer is part of the demo. In your own session, the agent changes the code or answers here.',
+    emit,
+  });
 
   const event = (minutes: number, text: string, kind: Activity['kind'] = 'event'): Activity => ({
-    id: nextId(),
+    id: ++lastId,
     sessionId: CART,
     at: now - minutes * 60_000,
     text,
@@ -66,37 +66,7 @@ export function sessionsWorld(emit: FakeBridge['emit']): FakeHandlers {
     event(95, 'Shoppers lose their cart when they sign in. Find out why and fix it.', 'message'),
   ];
 
-  const message = (
-    threadId: number,
-    author: 'you' | 'agent',
-    body: string,
-    patch: Partial<Message> = {},
-  ): Message => ({
-    id: nextId(),
-    threadId,
-    author,
-    authorName: author === 'you' ? 'You' : AGENT,
-    body,
-    at: Date.now(),
-    postedToHost: false,
-    fromTranscript: false,
-    ...patch,
-  });
-  const newThread = (patch: Partial<Thread>): Thread => ({
-    id: nextId(),
-    sessionId: CART,
-    root: STOREFRONT,
-    path: '',
-    fromLine: null,
-    toLine: null,
-    resolved: false,
-    host: null,
-    fix: false,
-    createdAt: now,
-    messages: [],
-    ...patch,
-  });
-  const fixed = newThread({
+  const fixed = threads.thread({
     path: 'src/cart/merge-carts.ts',
     resolved: true,
     host: {
@@ -108,11 +78,11 @@ export function sessionsWorld(emit: FakeBridge['emit']): FakeHandlers {
     },
   });
   fixed.messages = [
-    message(fixed.id, 'you', `Auto-fix sent this to ${AGENT}.`, {
+    threads.message(fixed.id, 'you', `Auto-fix sent this to ${AGENT}.`, {
       authorName: AUTO_FIX_AUTHOR,
       at: now - 20 * 60_000,
     }),
-    message(
+    threads.message(
       fixed.id,
       'agent',
       'You are right. The quantity now stops at the stock that is left, and a test covers it. Fixed in 7c1e0b4.',
@@ -132,28 +102,6 @@ export function sessionsWorld(emit: FakeBridge['emit']): FakeHandlers {
     emit('changed', { topic: 'sessions', sessionId: CART });
     emit('changed', { topic: 'overview', sessionId: CART });
   };
-  const say = (threadId: number, author: 'you' | 'agent', body: string): Thread => {
-    threads = threads.map((thread) =>
-      thread.id === threadId
-        ? { ...thread, messages: [...thread.messages, message(threadId, author, body)] }
-        : thread,
-    );
-    emit('changed', { topic: 'changes', sessionId: CART });
-    return threads.find(({ id }) => id === threadId)!;
-  };
-  const comment = (threadId: number, body: string): Thread => {
-    setTimeout(
-      () =>
-        say(
-          threadId,
-          'agent',
-          'This answer is part of the demo. In your own session, the agent changes the code or answers here.',
-        ),
-      ANSWER_MS,
-    );
-    return say(threadId, 'you', body);
-  };
-
   return {
     'config.get': defaultConfig,
     'install.status': () => [],
@@ -177,7 +125,7 @@ export function sessionsWorld(emit: FakeBridge['emit']): FakeHandlers {
     // The demo terminal takes no input.
     'terminals.write': () => null,
     'files.locate': () => [],
-    'changes.get': () => ({ sessionId: CART, workspaces: [workspace], threads }),
+    'changes.get': () => ({ sessionId: CART, workspaces: [workspace], threads: threads.list() }),
     'files.setReviewed': ({ path, reviewed }) => {
       const mark = (file: ChangeFile) => (file.path === path ? { ...file, reviewed } : file);
       workspace = {
@@ -218,18 +166,6 @@ export function sessionsWorld(emit: FakeBridge['emit']): FakeHandlers {
       }, ANSWER_MS);
       return true;
     },
-    'threads.create': ({ root, path, fromLine, toLine, body }) => {
-      const thread = newThread({ root, path, fromLine, toLine, createdAt: Date.now() });
-      threads = [...threads, thread];
-      return comment(thread.id, body);
-    },
-    'threads.reply': ({ threadId, body }) => comment(threadId, body),
-    'threads.resolve': ({ threadId, resolved }) => {
-      threads = threads.map((thread) =>
-        thread.id === threadId ? { ...thread, resolved } : thread,
-      );
-      emit('changed', { topic: 'changes', sessionId: CART });
-      return threads.find(({ id }) => id === threadId)!;
-    },
+    ...threads.handlers,
   };
 }

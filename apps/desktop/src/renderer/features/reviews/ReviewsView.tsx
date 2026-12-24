@@ -95,7 +95,7 @@ export function ReviewsView({
   });
   return (
     <ReviewContext value={state}>
-      <div className={styles.reviews}>
+      <div className={styles.reviews} data-tour="session-reviews">
         <div
           ref={body}
           className={styles.split}
@@ -149,6 +149,7 @@ export function ReviewsView({
           <div
             ref={pane}
             className={styles.pane}
+            data-tour="reviews-entry"
             tabIndex={-1}
             data-main-scroller
             data-part-column

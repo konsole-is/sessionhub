@@ -580,7 +580,7 @@ export function ReviewView({
           <FileSourceContext value={fileSource}>
             <CreateThreadContext value={createThread}>
               <SetReviewedContext value={setReviewed}>
-                <div className={styles.review}>
+                <div className={styles.review} data-tour="review-changes">
                   <ReviewHeader view={view} />
                   <div
                     ref={body}
@@ -631,6 +631,7 @@ export function ReviewView({
                     <div
                       ref={mainScroller}
                       className={changesStyles.main}
+                      data-tour="review-file"
                       tabIndex={-1}
                       data-main-scroller
                       data-part-column

@@ -1,5 +1,5 @@
-import type { Change, ChangeFile, Workspace } from '@sessionhub/protocol';
-import { demoFile } from './diff.ts';
+import type { Workspace } from '@sessionhub/protocol';
+import { change, demoFile, file } from './diff.ts';
 import { CART, PULL_REQUEST, STOREFRONT } from './story.ts';
 
 const files = [
@@ -81,28 +81,6 @@ const files = [
 
 /** The content of each changed file, by its path. */
 export const cartFiles = new Map(files.map(({ diff, content }) => [diff.path, content]));
-
-const file = (path: string, patch: Partial<ChangeFile> = {}): ChangeFile => ({
-  path,
-  role: 'core',
-  foldReason: null,
-  readOrder: null,
-  note: null,
-  noteBy: null,
-  tests: [],
-  uncovered: null,
-  reviewed: false,
-  ...patch,
-});
-
-const change = (id: string, title: string, summary: string, files: ChangeFile[]): Change => ({
-  id,
-  title,
-  summary,
-  kind: 'explained',
-  tooBig: false,
-  files,
-});
 
 export const cartWorkspace: Workspace = {
   sessionId: CART,
