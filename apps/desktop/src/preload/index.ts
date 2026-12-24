@@ -86,6 +86,8 @@ const bridge: Bridge = {
   },
   daemonInfo: () => ipcRenderer.invoke(channels.daemonInfo),
   restartDaemon: () => ipcRenderer.invoke(channels.restartDaemon),
+  lookAgain: () => ipcRenderer.invoke(channels.lookAgain),
+  pickFolder: () => ipcRenderer.invoke(channels.pickFolder),
   clipboard: {
     readText: () => ipcRenderer.invoke(channels.clipboardRead),
     writeText: (text) => ipcRenderer.invoke(channels.clipboardWrite, text),

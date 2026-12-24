@@ -116,6 +116,20 @@ describe('review sessions', manyGitCommands, () => {
     expect(listed.find((each) => each.id === session.id)!.review).toMatchObject({ number: 1 });
   });
 
+  it('keeps the daemon from stopping as idle while the pull request is read', async () => {
+    const read = Promise.withResolvers<void>();
+    const readPullRequest = host.pullRequestForReview.bind(host);
+    vi.spyOn(host, 'pullRequestForReview').mockImplementationOnce(async (...params) => {
+      await read.promise;
+      return readPullRequest(...params);
+    });
+    const review = start();
+    review.catch(() => {});
+    expect(await client.request('daemon.stopIfIdle', {})).toBe(false);
+    read.resolve();
+    expect((await review).title).toBe('#1 Faster export');
+  });
+
   it('shows the changes of a pull request that a merge commit put on the base branch', async () => {
     const url = 'https://github.com/acme/widgets/pull/1';
     const other = join(repo.home, 'other');
