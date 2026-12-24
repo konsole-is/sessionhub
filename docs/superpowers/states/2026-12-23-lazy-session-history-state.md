@@ -37,3 +37,5 @@ The second review confirmed those fixes. It also found that a bell could expose 
 The third review confirmed the terminal fixes. A delayed owner message could change the count of duplicate messages during a jump. The overview and Activity now track insertion order separately from timestamps so the desktop can cancel the jump and wait for the refreshed list.
 
 The fourth review confirmed the delayed-message fix and asked for a closer look at character sets and resizing. Reopening a session now preserves national character sets and later shifts. When a snapshot exceeds the pane's scrollback limit, widening the pane no longer joins older pages across the discarded rows.
+
+The fifth review asked for validation with xterm 6 in Electron. A Playwright test now compares every visible row before and after reopening a live PTY on the normal and alternate screens. It checks typing and the top row after narrowing the pane, then checks the reading position again after a terminal reset. The test uses a Unix PTY because Windows ConPTY translates the control sequences.

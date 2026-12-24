@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 import {
   gitRepo,
@@ -6,6 +7,87 @@ import {
   waitFor,
 } from '../../../test/e2e/harness.ts';
 import { launchApp, type TestApp } from './app.ts';
+
+test('reopen both terminal screens and keep the reading position through a resize and reset', async () => {
+  test.skip(process.platform === 'win32', 'ConPTY translates the raw terminal control sequences.');
+  const echo = fileURLToPath(new URL('../../../test/e2e/terminal-echo.mjs', import.meta.url));
+  const daemon = await startTestDaemon(echo);
+  let app: TestApp | undefined;
+  try {
+    const { client } = daemon;
+    const { id: sessionId } = await startScriptSession(daemon, { cwd: gitRepo(daemon, 'screens') });
+    const terminals = await client.request('terminals.list', { sessionId });
+    const terminalId = terminals.find((term) => term.kind === 'agent')!.id;
+    const write = (data: string) => client.request('terminals.write', { terminalId, data });
+    const columns = async () => {
+      const { cols } = await client.request('terminals.attach', { terminalId, latest: true });
+      await client.request('terminals.detach', { terminalId });
+      return cols!;
+    };
+    app = await launchApp(daemon);
+    const page = app.window;
+    const terminal = page.getByRole('region', { name: 'Agent terminal' });
+    const rows = terminal.locator('.xterm-rows');
+    const lines = rows.locator(':scope > div');
+    const visible = () => lines.allTextContents();
+    const reopen = async () => {
+      const before = await visible();
+      await page.reload();
+      await expect.poll(visible).toEqual(before);
+    };
+    const reset = async (name: string, charset = '') => {
+      const cols = await columns();
+      const output = Array.from(
+        { length: 510 },
+        (_, i) => (name + '-' + i).padEnd(cols - 1, '.') + '!\r\n',
+      );
+      await write('\x1bc' + name + ' start\r\n' + output.join('') + name + ' prompt>' + charset);
+      await expect(rows).toContainText(name + ' prompt>');
+    };
+    const resizeWhileReading = async (name: string) => {
+      const screen = terminal.locator('.xterm-screen');
+      await screen.click();
+      await expect(async () => {
+        await page.keyboard.press('Shift+PageUp');
+        await expect(rows).toContainText(name + ' start', { timeout: 100 });
+      }).toPass({ intervals: [100], timeout: 15_000 });
+      await page.keyboard.press('Shift+PageDown');
+      const first = lines.first();
+      await expect(first).toContainText(name + '-');
+      const anchor = (await first.innerText()).split('.')[0]!;
+      const initial = await columns();
+      const handle = page.getByRole('separator', { name: 'Agent terminal width' });
+      await handle.press('Shift+ArrowLeft');
+      await expect.poll(columns).toBeLessThan(initial);
+      await expect(lines.nth(1)).toHaveText(/^\.*!$/);
+      await expect(first).toContainText(anchor + '.');
+    };
+
+    await expect(rows).toContainText('fake agent ready');
+    await reset('shell', '\x1b(A');
+    await reopen();
+    await write('#\x1b(B');
+    await expect(rows).toContainText('shell prompt>£');
+    const shell = await visible();
+    await write('\x1b[?1049h\x1b[Heditor\x1b[4;3Hdraft:');
+    await expect(rows).toContainText('draft:');
+    await reopen();
+    await write('live');
+    await expect(rows).toContainText('draft:live');
+    await write('\x1b[?1049l');
+    await expect.poll(visible).toEqual(shell);
+    await resizeWhileReading('shell');
+    await terminal.locator('.xterm-screen').click();
+    await page.keyboard.type('more');
+    await expect(rows).toContainText('shell prompt>£more');
+    await reopen();
+    await reset('reset');
+    await resizeWhileReading('reset');
+  } finally {
+    await app?.close();
+    await daemon.stop();
+  }
+});
 
 test('read older terminal output and Activity without losing the live prompt', async () => {
   const daemon = await startTestDaemon();
