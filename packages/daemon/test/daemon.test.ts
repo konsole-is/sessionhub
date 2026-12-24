@@ -7266,6 +7266,32 @@ describe('daemon over its socket', () => {
     );
   });
 
+  it('does not stop as idle while a session is live', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    expect(await client.request('daemon.stopIfIdle', {})).toBe(false);
+    expect((await client.request('sessions.reopen', { sessionId: session.id })).id).toBe(
+      session.id,
+    );
+  });
+
+  it('does not stop as idle while a session that is not in the list yet starts', async () => {
+    const start = client.request('sessions.create', { cwd: repo });
+    const stop = client.request('daemon.stopIfIdle', {});
+    expect(await stop).toBe(false);
+    expect((await start).state).toBe('starting');
+  });
+
+  it('stops as idle, and refuses a session that asks to start right after', async () => {
+    const session = await client.request('sessions.create', { cwd: repo });
+    await client.request('sessions.stop', { sessionId: session.id });
+    const stop = client.request('daemon.stopIfIdle', {});
+    const late = client.request('sessions.create', { cwd: repo });
+    late.catch(() => {});
+    expect(await stop).toBe(true);
+    await expect(late).rejects.toThrow('sessionhub is stopping');
+    await daemon.stopped;
+  });
+
   it('opens no terminal while the daemon stops, and leaves the session for the next start', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     await client.request('sessions.stop', { sessionId: session.id });

@@ -225,7 +225,7 @@ lookAgain(): Promise<boolean>;
 - [x] Implement it. The suggestions are `code`, `Code`, `src`, `dev`, `Developer`, `projects`, `Projects`, `repos`, `git`, `workspace`, `work` and `source/repos`, below the home folder.
 - [x] Test `githubReady()` with the fake `gh` of `github-host.test.ts`: exit 0 is `ready`, and no `gh` is `missing`. "gh auth login" in the error is `signed_out`. Any other failure, or a timeout of 15 seconds, is `unreachable`. Implement it with `gh api user --jq .login` and `unavailableReason`.
 - [x] Register both methods, add them to `RENDERER_METHODS`, and add the feature name.
-- [x] Test `lookAgain` with a fake daemon: it reads `PATH` before it restarts, and does not restart while `restart.status` lists a live session. Implement it. On Windows it reads no `PATH`.
+- [x] Test `lookAgain`: it reads `PATH` before it restarts. Test `daemon.stopIfIdle`: the daemon does not stop while a session is live or starts. Implement both. On Windows it reads no `PATH`, so the step tells the user to close and open sessionhub first.
 - [x] Add `pickFolder` with `showOpenDialog` and `openDirectory`. Run all checks and open a PR.
 
 ## Step 5. Agree on setup

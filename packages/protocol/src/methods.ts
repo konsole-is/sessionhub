@@ -614,6 +614,11 @@ export interface Methods {
   'theme.answer': { params: { proposalId: string; answer: ThemeAnswer }; result: null };
   'mcp.call': { params: McpCallParams; result: { text: string } };
   'daemon.stop': { params: Record<string, never>; result: null };
+  /**
+   * Stops the daemon unless a session is live or starts, and answers whether it stops. From that
+   * answer on, the daemon refuses new sessions.
+   */
+  'daemon.stopIfIdle': { params: Record<string, never>; result: boolean };
 }
 
 export type MethodName = keyof Methods;

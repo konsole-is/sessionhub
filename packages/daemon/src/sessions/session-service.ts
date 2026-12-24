@@ -13,6 +13,7 @@ import type {
   Session,
   Terminal,
   TerminalHistory,
+  SessionState,
 } from '@sessionhub/protocol';
 import {
   agentInstructionsText,
@@ -307,6 +308,9 @@ export const SUBMIT_DELAY_MS = 300;
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref());
 
 type StopScan = 'closing' | 'skipped' | 'failed';
+
+const isLive = ({ state }: { state: SessionState }) =>
+  ['starting', 'working', 'needs_you', 'idle', 'waiting'].includes(state);
 
 /** Starts, stops and reopens sessions, and runs their terminals. */
 export class SessionService {
@@ -1747,6 +1751,16 @@ export class SessionService {
     this.mcpCallers.clear();
   }
 
+  /** beginStop, unless a session is live or starts. Returns whether the stop began. */
+  beginStopIfIdle(): boolean {
+    // A start stores its session only after it has a folder.
+    if (this.placings.size > 0) return false;
+    if (this.store.listSessions().some((session) => !session.outside && isLive(session)))
+      return false;
+    this.beginStop();
+    return true;
+  }
+
   /** After beginStop, wait up to `limitMs` for starts and stops. Restart handles unfinished registrations. */
   async settleStarts(limitMs = SETTLE_STARTS_MS): Promise<void> {
     if (this.startsClosed) return;
@@ -2381,9 +2395,7 @@ export class SessionService {
   async restartStatus(): Promise<RestartStatus> {
     const records = this.store.listSessions().filter((session) => !session.outside);
     const sessions = records.map(publicSession);
-    const live = sessions.filter((session) =>
-      ['starting', 'working', 'needs_you', 'idle', 'waiting'].includes(session.state),
-    );
+    const live = sessions.filter(isLive);
     // A session that waits on a question that it asked with end_turn, or whose wait on
     // outside work ran out, ended its turn.
     const betweenTurns = (session: Session) =>

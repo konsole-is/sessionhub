@@ -107,7 +107,8 @@ export interface Bridge {
   restartDaemon(): Promise<boolean>;
   /**
    * Lets the daemon find a program that the user installed while the app runs. Restarts the daemon,
-   * unless a session is live. Resolves whether the daemon restarts.
+   * unless a session is live. Resolves whether the daemon restarts. On Windows, the user must first
+   * close and open the app, because a running app keeps the PATH of its start there.
    */
   lookAgain(): Promise<boolean>;
   /** Asks the owner for a folder. Resolves its path, or null when the owner cancels. */

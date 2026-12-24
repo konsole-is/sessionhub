@@ -37,7 +37,7 @@ import { installMenu } from './menu.ts';
 import { openInEditor, openTarget, projectReference } from './open-path.ts';
 import { checkRendererMethod } from './renderer-methods.ts';
 import { lookAgain } from './look-again.ts';
-import { restartDaemon, type Restartable } from './restart-daemon.ts';
+import { restartDaemon } from './restart-daemon.ts';
 import { confirmCommands } from './confirm-commands.ts';
 import { saveConfig } from './save-config.ts';
 import { ThemeTrials } from './theme-trial.ts';
@@ -95,7 +95,7 @@ function cli(): CliCommand {
  * runs `claude`, `git` and `gh`. It settles when PATH is ready.
  */
 async function takeLoginShellPath(): Promise<void> {
-  // Windows gives every app the full PATH of the owner.
+  // Windows gives every app the full PATH of the owner at its start.
   if (!app.isPackaged || process.platform === 'win32') return;
   const path = await loginShellPath();
   if (path) process.env.PATH = path;
@@ -338,11 +338,7 @@ function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inb
   });
   handle(channels.connectionState, () => connection.state);
   handle(channels.daemonInfo, () => connection.daemonInfo);
-  const restartable = (page: Electron.WebContents): Restartable => ({
-    restartStatus: () => connection.request('restart.status', {}, page.id),
-    restartDaemon: () => connection.restartDaemon(),
-  });
-  handle(channels.lookAgain, (event) => lookAgain(restartable(event.sender), takeLoginShellPath));
+  handle(channels.lookAgain, () => lookAgain(() => connection.restartIfIdle(), takeLoginShellPath));
   handle(channels.pickFolder, async (event) => {
     const window = BrowserWindow.fromWebContents(event.sender);
     if (!window) return null;
@@ -354,21 +350,27 @@ function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inb
     return filePaths[0] ?? null;
   });
   handle(channels.restartDaemon, (event) =>
-    restartDaemon(restartable(event.sender), async (reason) => {
-      const window = BrowserWindow.fromWebContents(event.sender);
-      const options = {
-        type: 'warning' as const,
-        buttons: ['Cancel', 'Restart anyway'],
-        defaultId: 0,
-        cancelId: 0,
-        message: 'Restart the daemon anyway?',
-        detail: `${reason} A restart now cuts them off.`,
-      };
-      const { response } = window
-        ? await dialog.showMessageBox(window, options)
-        : await dialog.showMessageBox(options);
-      return response === 1;
-    }),
+    restartDaemon(
+      {
+        restartStatus: () => connection.request('restart.status', {}, event.sender.id),
+        restartDaemon: () => connection.restartDaemon(),
+      },
+      async (reason) => {
+        const window = BrowserWindow.fromWebContents(event.sender);
+        const options = {
+          type: 'warning' as const,
+          buttons: ['Cancel', 'Restart anyway'],
+          defaultId: 0,
+          cancelId: 0,
+          message: 'Restart the daemon anyway?',
+          detail: `${reason} A restart now cuts them off.`,
+        };
+        const { response } = window
+          ? await dialog.showMessageBox(window, options)
+          : await dialog.showMessageBox(options);
+        return response === 1;
+      },
+    ),
   );
   // The window may not call config.set. A changed command runs a program, so only the owner
   // approves one, in a dialog that the page cannot draw or press.

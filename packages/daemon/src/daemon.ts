@@ -1126,6 +1126,11 @@ export class Daemon {
         setImmediate(() => void this.stop());
         return null;
       },
+      'daemon.stopIfIdle': () => {
+        const stops = this.sessions.beginStopIfIdle();
+        if (stops) setImmediate(() => void this.stop());
+        return stops;
+      },
     };
   }
 

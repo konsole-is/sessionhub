@@ -57,6 +57,25 @@ async function fakeDaemon(
   });
 }
 
+/** Connects to a daemon that gives every request after hello to `stop`. */
+async function daemonThatAnswersStop(stop: (socket: Socket, id: number) => void) {
+  const methods: string[] = [];
+  server = await listenAsDaemon(resolvePaths(), (socket) => {
+    socket.setEncoding('utf8');
+    socket.on('data', (chunk: string) => {
+      const { id, method } = JSON.parse(chunk) as { id: number; method: string };
+      methods.push(method);
+      if (method === 'hello')
+        socket.write(JSON.stringify({ id, result: { version: '0.1.0', pid: 1 } }) + '\n');
+      else stop(socket, id);
+    });
+  });
+  connection = new DaemonConnection({ cli: fakeCli() });
+  connection.connect();
+  await vi.waitFor(() => expect(connection!.state).toBe('connected'));
+  return { methods };
+}
+
 beforeEach(() => {
   work = mkdtempSync(join(tmpdir(), 'sessionhub-desktop-'));
   log = join(work, 'starts.log');
@@ -131,6 +150,30 @@ describe('DaemonConnection', () => {
     connection.connect();
     await vi.waitFor(() => expect(connection!.state).toBe('connected'));
     expect(connection.daemonInfo.features).toEqual(['archive-keeps-running']);
+  });
+
+  it('restarts an idle daemon, also when the daemon ends before it answers', async () => {
+    for (const answer of [true, false, null]) {
+      const daemon = await daemonThatAnswersStop((socket, id) =>
+        answer === null
+          ? socket.destroy()
+          : socket.write(JSON.stringify({ id, result: answer }) + '\n'),
+      );
+      expect(await connection!.restartIfIdle()).toBe(answer ?? true);
+      expect(daemon.methods).toEqual(['hello', 'daemon.stopIfIdle']);
+      connection!.close();
+      server!.close();
+    }
+  });
+
+  it('does not stop a daemon that cannot tell whether it is idle', async () => {
+    const daemon = await daemonThatAnswersStop((socket, id) =>
+      socket.write(
+        JSON.stringify({ id, error: { message: 'unknown method', code: 'unknown_method' } }) + '\n',
+      ),
+    );
+    await expect(connection!.restartIfIdle()).rejects.toThrow('unknown method');
+    expect(daemon.methods).toEqual(['hello', 'daemon.stopIfIdle']);
   });
 
   it('does not detach a terminal for a pane whose attach is still on its way', async () => {
