@@ -38,12 +38,14 @@ interface Launch {
   matches: () => boolean;
   marker?: string;
   generation: number;
+  turnRevision: number;
   status?: GeminiStatus;
   activitySinceIdle?: boolean;
   instructed?: boolean;
   turn?: {
     reminded: boolean;
     hooksSeen: boolean;
+    statusStartRevision?: number;
     recordedInput?: string;
     sawIdle?: boolean;
     done?: DoneReport;
@@ -57,6 +59,7 @@ export function injectGeminiInstructions(text: string) {
 }
 
 export class GeminiAdapter {
+  private revision = 0;
   private readonly launches = new Map<string, Launch>();
   private readonly store: Store;
   private readonly sessions: SessionService;
@@ -77,16 +80,17 @@ export class GeminiAdapter {
     foreground: () => number | null,
     shell: string,
   ) {
+    const turnRevision = ++this.revision;
     if (state) {
       const file = resolve(state);
       const matches = () => readRegularFile(file, 16)?.bytes.toString() === 'gemini';
-      this.launches.set(terminalId, { sessionId, generation: 0, matches });
+      this.launches.set(terminalId, { sessionId, generation: 0, turnRevision, matches });
       return 'printf gemini >| ' + shellQuote(file.replaceAll('\\', '/')) + ' && ' + command;
     }
     makePrivateDir(dir);
     const marker = resolve(dir, terminalId + '.gemini.pid');
     const matches = () => Number(readRegularFile(marker, 16)?.bytes.toString()) === foreground();
-    this.launches.set(terminalId, { sessionId, generation: 0, matches, marker });
+    this.launches.set(terminalId, { sessionId, generation: 0, turnRevision, matches, marker });
     const fish = shell === 'fish';
     const script = 'set -C; /bin/ps -o pgid= -p $$ > "$0"' + (fish ? ' && echo ready' : '');
     const record = '/bin/sh -c ' + shellQuote(script) + ' ' + shellQuote(marker);
@@ -156,7 +160,12 @@ export class GeminiAdapter {
     const { sessionId: _id, launchId: _launchId, ...status } = parsed.data;
     if (launch.status?.conversationId !== status.conversationId) delete launch.status;
     await this.sessions.refreshAgents();
-    if (generation !== launch.generation || !this.live(launchId, id)) return null;
+    if (
+      this.launches.get(launchId) !== launch ||
+      generation !== launch.generation ||
+      !this.live(launchId, id)
+    )
+      return null;
     const session = this.store.getSession(id)!;
     launch.status = status;
     const { conversationId, transcriptPath, toolConfirmationPending, agentState } = status;
@@ -175,6 +184,7 @@ export class GeminiAdapter {
     }
     const working = agentState === 'working' || agentState === 'tool_use';
     const active = working || toolConfirmationPending;
+    const firstStatus = launch.activitySinceIdle === undefined;
     const newWork = active && !launch.turn && !launch.activitySinceIdle;
     if (active) launch.activitySinceIdle = true;
     else if (agentState === 'idle') {
@@ -183,6 +193,7 @@ export class GeminiAdapter {
     }
     if (newWork) {
       launch.turn = { reminded: false, hooksSeen: false };
+      if (!firstStatus) launch.turn.statusStartRevision = ++this.revision;
       resetTurn(id, Date.now());
       patch.done = null;
     }
@@ -255,6 +266,11 @@ export class GeminiAdapter {
     overviewChanged(this.notifier, this.store, id);
   }
 
+  private advanceTurn(launch: Launch) {
+    launch.turnRevision = ++this.revision;
+    launch.generation++;
+  }
+
   async handle(event: HookEventParams, turns: TurnReports, resetTurn: ResetTurn) {
     const { payload, at } = event;
     if (payload.hookEventName !== event.event) return;
@@ -265,13 +281,15 @@ export class GeminiAdapter {
       rootConversationId !== conversationId
     )
       return;
+    const revision = this.revision;
     let launch = await this.waitFor(rootConversationId, conversationId);
     if (!launch && event.event === 'Stop') {
       const original = this.store.findSessionByAgentId('gemini', rootConversationId);
       if (original) launch = this.running(original.id);
       if (!launch?.turn) return;
     }
-    if (!launch) return;
+    if (!launch || launch.turnRevision > revision) return;
+    if (event.event === 'Stop' && (launch.turn?.statusStartRevision ?? 0) > revision) return;
     const id = launch.sessionId;
     const patch: Partial<SessionRecord> = { hooksSeen: true };
     const invocation = event.event === 'PreInvocation';
@@ -299,7 +317,7 @@ export class GeminiAdapter {
           Number(payload.executionNum ?? 0) === 0;
         if (!launch.turn || newPrompt) {
           if (!launch.turn && event.event === 'PostToolUse') return;
-          launch.generation++;
+          this.advanceTurn(launch);
           launch.activitySinceIdle = true;
           launch.turn = { reminded: false, hooksSeen: true };
           resetTurn(id, at);
@@ -327,7 +345,7 @@ export class GeminiAdapter {
         if (!canceled && payload.fullyIdle !== true) return;
         if (canceled) {
           resetTurn(id, 'canceled');
-          launch.generation++;
+          this.advanceTurn(launch);
           delete launch.turn;
           patch.state = 'idle';
           patch.done = null;
@@ -368,7 +386,7 @@ export class GeminiAdapter {
       patch.attention = said.waitingOn.slice(0, 160);
       patch.attentionKind = null;
     }
-    launch.generation++;
+    this.advanceTurn(launch);
     delete launch.turn;
     this.update(id, patch);
   }

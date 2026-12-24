@@ -1270,3 +1270,83 @@ it.each(['USER_CANCELED', 'NO_TOOL_CALL'])(
     expect(a.session().attentionKind).toBe('permission');
   },
 );
+
+it.each(['USER_CANCELED', 'NO_TOOL_CALL'])(
+  'ignores a delayed %s Stop after a new prompt',
+  async (terminationReason) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await delayHook(
+      () => stop('a', { terminationReason }),
+      async () => {
+        await hook('a', 'PreInvocation', { lastUserInput: 'Second request', invocationNum: 0 });
+        await call('a', 'end_turn', { waiting_for: 'answer', question: 'Continue?' });
+      },
+    );
+    expect(a.session()).toMatchObject({ state: 'working', attention: null });
+    await stop('a');
+    expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Continue?' });
+  },
+);
+
+it('ignores a delayed tool hook after cancellation', async () => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  await delayHook(
+    () => hook('a', 'PreToolUse', { toolCall: { name: 'stale_tool' } }),
+    () => stop('a', { terminationReason: 'USER_CANCELED' }),
+  );
+  expect(a.session().state).toBe('idle');
+  expect(daemon.sessions.gemini.activeTurn(a.id)).toBeUndefined();
+  expect(daemon.store.activityOf([a.id]).some((item) => item.text === 'stale_tool')).toBe(false);
+});
+
+it('ignores a delayed Stop when a later status starts new work', async () => {
+  const a = await start();
+  await a.status('a');
+  await delayHook(
+    () => stop('a', { terminationReason: 'USER_CANCELED' }),
+    () => a.status('a', { agent_state: 'working' }),
+  );
+  expect(a.session().state).toBe('working');
+});
+
+it('accepts a delayed Stop across a status update for the same turn', async () => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  await call('a', 'end_turn', { waiting_for: 'answer', question: 'Continue?' });
+  await delayHook(
+    () => stop('a'),
+    () => a.status('a'),
+  );
+  expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Continue?' });
+});
+
+it('accepts a startup invocation while the first status reports work', async () => {
+  const a = await start();
+  const result = await delayHook(
+    () => invoke('a'),
+    () => a.status('a', { agent_state: 'working' }),
+  );
+  expect(result?.stdout).toContain('Act in this session.');
+  expect(daemon.store.activityOf([a.id]).some((item) => item.text === 'Inspect this folder')).toBe(
+    true,
+  );
+});
+
+async function delayHook<T>(send: () => Promise<T>, during: () => Promise<unknown>) {
+  const pending = Promise.withResolvers<void>();
+  const refresh = vi.spyOn(daemon.sessions, 'refreshAgents').mockReturnValueOnce(pending.promise);
+  const old = send();
+  try {
+    await waitFor(() => refresh.mock.calls.length > 0);
+    await during();
+  } finally {
+    refresh.mockRestore();
+    pending.resolve();
+  }
+  return old;
+}
