@@ -29,7 +29,12 @@ export const midnight: Theme = {
   sections: {
     'title-bar': { background: '#09090a' },
     sidebar: { background: '#151518', panel: '#0e0e10' },
-    dialogs: { background: '#151518', panel: '#0e0e10' },
+    dialogs: {
+      background: '#151518',
+      panel: '#0e0e10',
+      shadow: { color: '#000000', strength: 0.5 },
+    },
+    'floating-panel': { background: '#151518', panel: '#0e0e10' },
   },
   states: {
     working: '#8fb4ff',
@@ -74,6 +79,7 @@ export const daylight: Theme = {
     private: '#7a4fd6',
   },
   sections: {
+    'floating-panel': { background: '#ffffff', panel: '#f4f6fa' },
     'title-bar': { background: '#e4e9f2' },
     sidebar: { background: { angle: 180, stops: ['#eaeff8', '#f3eff8'] }, panel: '#ffffff' },
     dialogs: { background: '#ffffff', panel: '#f1f4f9' },
@@ -144,6 +150,10 @@ export const neon: Theme = {
     private: '#b79bff',
   },
   sections: {
+    'floating-panel': {
+      background: { angle: 135, stops: ['#23124a', '#171038'] },
+      panel: { angle: 160, stops: ['#150a2b', '#0b0a20'] },
+    },
     'title-bar': { background: { angle: 90, stops: ['#3b0f6e', '#0e2a55'] } },
     sidebar: {
       background: { angle: 175, stops: ['#43107a', '#22104f', '#0a2748'] },
@@ -223,6 +233,7 @@ export const phosphor: Theme = {
     interfaceFont: MONO,
   },
   sections: {
+    'floating-panel': { background: '#07120b', panel: '#030805' },
     'title-bar': { background: '#0a2314' },
     sidebar: { background: '#050d08', panel: '#030805' },
     dialogs: {
@@ -296,6 +307,7 @@ export const ember: Theme = {
     private: '#e0a6d0',
   },
   sections: {
+    'floating-panel': { background: '#291b17', panel: '#1b1210' },
     'title-bar': { background: '#120b09' },
     sidebar: {
       background: { angle: 170, stops: ['#4a2415', '#2a1812', '#1e1311'] },

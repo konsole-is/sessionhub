@@ -32,6 +32,10 @@ export const christmas: Theme = {
     agent: '#ffb38a',
   },
   sections: {
+    'floating-panel': {
+      background: '#12241f',
+      panel: { angle: 180, stops: ['#0b1a1c', '#0a1512'] },
+    },
     'title-bar': { background: { angle: 90, stops: ['#5a1020', '#3a0c18', '#123021'] } },
     sidebar: {
       background: { angle: 180, stops: ['#12301f', '#0c2024', '#0a1a22'] },

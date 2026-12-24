@@ -1015,7 +1015,7 @@
   height: 17px;
   border-radius: 50%;
   background: var(--text);
-  box-shadow: 0 1px 3px color-mix(in srgb, var(--shadow) 35%, transparent);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--popup-shadow) 35%, transparent);
 }
 
 .switch[aria-checked='true'] .knob {

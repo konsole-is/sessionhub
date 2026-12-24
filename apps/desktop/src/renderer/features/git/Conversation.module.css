@@ -35,13 +35,19 @@
 }
 .conversation article {
   --tone: var(--text-muted);
+  --tone-text: var(--text-muted);
+  --tone-tint: color-mix(in srgb, var(--tone) 6%, transparent);
   border-top: var(--border-width) var(--border-style) var(--border);
 }
 .conversation article[data-tone='fix'] {
   --tone: var(--accent);
+  --tone-text: var(--accent-text);
+  --tone-tint: var(--accent-tint);
 }
 .conversation article[data-tone='wait'] {
   --tone: var(--attention);
+  --tone-text: var(--attention-text);
+  --tone-tint: var(--attention-tint);
 }
 .row,
 .meta button {
@@ -74,7 +80,7 @@
   align-items: center;
   padding: 10px 16px;
   gap: 8px;
-  background: color-mix(in srgb, var(--tone) 6%, transparent);
+  background: var(--tone-tint);
 }
 .threadHeader .row[aria-expanded='true'] {
   display: flex;
@@ -88,7 +94,7 @@
   font-size: var(--text-md);
 }
 .threadStatus {
-  color: var(--tone);
+  color: var(--tone-text);
   font-size: var(--text-sm);
 }
 .threadHeader .row:hover .kind {
@@ -98,7 +104,7 @@
   margin-left: auto;
 }
 .row[aria-expanded='true'] {
-  background: color-mix(in srgb, var(--tone) 6%, transparent);
+  background: var(--tone-tint);
 }
 .row[aria-expanded='true'],
 .detail {
@@ -142,10 +148,11 @@
   font-size: var(--text-sm);
 }
 .action b {
-  color: var(--tone);
+  color: var(--tone-text);
   border-radius: var(--radius-sm);
   padding: 2px 7px;
-  background: color-mix(in srgb, var(--tone) 11%, transparent);
+  /* Its text is readable on one tint, so the tint of an open row stays out. */
+  background: linear-gradient(var(--tone-tint), var(--tone-tint)), var(--surface-fill);
 }
 .detail {
   padding-block: 4px 14px;

@@ -120,7 +120,7 @@
   background: var(--surface-fill);
   color: var(--text);
   box-shadow:
-    0 6px 20px color-mix(in srgb, var(--shadow) 53%, transparent),
+    0 6px 20px color-mix(in srgb, var(--popup-shadow) 53%, transparent),
     var(--glow);
   pointer-events: none;
 }
@@ -179,7 +179,7 @@
   border: var(--border-width) var(--border-style) var(--border-strong);
   border-radius: calc(var(--radius-lg) * 0.8);
   box-shadow:
-    0 6px 20px color-mix(in srgb, var(--shadow) 53%, transparent),
+    0 6px 20px color-mix(in srgb, var(--popup-shadow) 53%, transparent),
     var(--glow);
 }
 .sideMenu button {

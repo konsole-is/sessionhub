@@ -46,10 +46,10 @@ describe('themeCss', () => {
       expect(line).toMatch(/^@media \(prefers-reduced-motion: no-preference\)/);
   });
 
-  it('leaves out a drawing that it does not have', () => {
+  it.each(['gone', 'constructor'])('leaves out a drawing called %s', (drawing) => {
     const theme: Theme = {
       ...midnight,
-      scenes: [{ sections: ['git'], place: 'fill', drawing: 'gone', opacity: 1 }],
+      scenes: [{ sections: ['git'], place: 'fill', drawing, opacity: 1 }],
     };
     expect(themeCss(theme)).toBe(themeCss(midnight));
   });

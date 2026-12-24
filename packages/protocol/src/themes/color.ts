@@ -30,7 +30,7 @@ export const rgba = (color: Rgb, alpha: number) =>
 export const blend = (over: Rgb, under: Rgb, amount: number): Rgb =>
   over.map((part, index) => Math.round(part * amount + under[index]! * (1 - amount))) as Rgb;
 
-function luminance(color: Rgb): number {
+export function luminance(color: Rgb): number {
   const [r, g, b] = color.map((part) => {
     const value = part / 255;
     return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
