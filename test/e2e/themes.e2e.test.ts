@@ -18,12 +18,16 @@ it('stores a look that an agent proposes only when the owner keeps it', async ({
       title: 'Restyle',
     });
     let press: ThemeAnswer = 'change-back';
+    let beforePress = async () => {};
     const proposals: ThemeProposal[] = [];
     client.on('theme.proposed', (proposal) => {
       proposals.push(proposal);
       const answer = (value: ThemeAnswer) =>
         client.request('theme.answer', { proposalId: proposal.id, answer: value });
-      void answer('shown').then(() => answer(press));
+      void answer('shown')
+        .then(() => beforePress())
+        .then(() => answer(press))
+        .catch(() => {});
     });
     const used = async () => (await client.request('config.get', {})).theme.use;
     const agent = await agentScript(daemon, session.id);
@@ -58,6 +62,21 @@ it('stores a look that an agent proposes only when the owner keeps it', async ({
       press = 'change-back';
       await agent.call('propose_theme', { ...update, changes: { base: { corners: 3 } } });
       expect((await client.request('config.get', {})).theme.saved).toEqual(theme.saved);
+
+      press = 'keep';
+      beforePress = async () => {
+        const now = await client.request('config.get', {});
+        await client.request('config.set', {
+          config: { ...now, theme: { ...now.theme, use: 'midnight', saved: [] } },
+        });
+      };
+      await expect(agent.call('propose_theme', update)).rejects.toThrow(
+        'The owner deleted the saved theme.',
+      );
+      expect((await client.request('config.get', {})).theme).toMatchObject({
+        use: 'midnight',
+        saved: [],
+      });
     } finally {
       await agent.close();
     }
