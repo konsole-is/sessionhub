@@ -56,8 +56,11 @@ export interface OwnTheme {
   shown: Theme;
 }
 
+/** Gives the values that a stored theme lacks, for one from another version or edited by hand. */
+const missing: Theme = { ...midnight, name: 'My theme', description: '', sections: {} };
+
 function ownTheme(stored: Record<string, unknown>, id: string): OwnTheme {
-  const theme = { ...readTheme(stored, { ...midnight, sections: {} }).theme, id };
+  const theme = { ...readTheme(stored, missing).theme, id };
   return { theme, shown: usableTheme(theme) };
 }
 

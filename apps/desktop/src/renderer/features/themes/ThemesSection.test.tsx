@@ -1,0 +1,269 @@
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { defaultConfig, type Config } from '@sessionhub/protocol';
+import {
+  builtInThemes,
+  midnight,
+  themeSettingsSchema,
+  type Look,
+  type Theme,
+} from '@sessionhub/protocol/themes';
+import { installBridge } from '../../test/bridge.ts';
+import { renderWithQueries } from '../../test/render.tsx';
+import { SettingsView } from '../settings/SettingsView.tsx';
+import { AppTheme } from './AppTheme.tsx';
+
+const withTheme = (theme: Record<string, unknown>): Config => ({
+  ...defaultConfig(),
+  theme: themeSettingsSchema.parse(theme),
+});
+
+const own = (id: string, base: Partial<Look> = {}): Theme => ({
+  ...midnight,
+  id,
+  name: id,
+  base: { ...midnight.base, ...base },
+});
+
+const accent = () => getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+const midnightAccent = '#8fb4ff';
+
+beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+});
+
+const setup = (config: Config) => {
+  const bridge = installBridge({ 'config.get': () => config });
+  const view = renderWithQueries(
+    <>
+      <AppTheme />
+      <SettingsView onClose={() => {}} initialSection="themes" />
+    </>,
+  );
+  const stored = () => bridge.saveConfig.mock.lastCall![0].theme;
+  const press = async (name: string) =>
+    userEvent.click(await screen.findByRole('button', { name }));
+  return { ...bridge, ...view, stored, press, user: userEvent.setup() };
+};
+
+describe('the Themes page', () => {
+  it('changes the app at once, marks the theme in use and keeps the focus', async () => {
+    const { user, saveConfig } = setup(withTheme({ animations: false }));
+    const apply = await screen.findByRole('button', { name: 'Apply Neon' });
+    expect(screen.getByRole('button', { name: 'Midnight is in use' })).toBeVisible();
+    await user.click(apply);
+    await waitFor(() => expect(accent()).not.toBe(midnightAccent));
+    expect(saveConfig.mock.lastCall![0].theme).toMatchObject({ use: 'neon', animations: false });
+    expect(screen.getByRole('button', { name: 'Neon is in use' })).toHaveFocus();
+  });
+
+  it('turns the animations off and keeps the theme', async () => {
+    const { user, saveConfig } = setup(withTheme({ use: 'christmas' }));
+    await user.click(await screen.findByRole('switch', { name: 'Animate themes' }));
+    expect(saveConfig.mock.lastCall![0].theme).toMatchObject({
+      use: 'christmas',
+      animations: false,
+    });
+  });
+
+  it('says what to do when the daemon is older than the app', async () => {
+    const older = withTheme({});
+    Reflect.deleteProperty(older, 'theme');
+    setup(older);
+    expect(await screen.findByText('Restart the sessionhub daemon to use themes.')).toBeVisible();
+  });
+
+  it('lists the saved themes with their name and applies one', async () => {
+    const { press, stored } = setup(withTheme({ saved: [own('ocean', { accent: '#5cc8ff' })] }));
+    await press('Apply ocean');
+    expect(stored().use).toBe('ocean');
+    await waitFor(() => expect(accent()).toBe('#5cc8ff'));
+  });
+
+  it('deletes a theme only after a question, and goes back to Midnight from it', async () => {
+    const { press, stored, saveConfig } = setup(
+      withTheme({ use: 'ocean', saved: [own('ocean'), own('paper')] }),
+    );
+    await press('Delete ocean');
+    const dialog = await screen.findByRole('dialog', { name: 'Delete “ocean”?' });
+    expect(within(dialog).getByText(/The app goes back to Midnight/)).toBeVisible();
+    expect(saveConfig).not.toHaveBeenCalled();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    expect(stored()).toMatchObject({ use: 'midnight', saved: [{ id: 'paper' }] });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('says that a saved theme shows in other colors when no text is readable in it', async () => {
+    const saved = [own('clash', { panel: '#ffffff' }), own('good')];
+    setup(withTheme({ saved }));
+    expect(await screen.findAllByText(/Text is not readable in a part of this theme/)).toHaveLength(
+      1,
+    );
+  });
+});
+
+describe('a look that the owner kept from an agent', () => {
+  const kept = { ...builtInThemes[1]!, name: 'Deep water' };
+
+  it('is saved as it is while the app uses it', async () => {
+    const { stored } = setup(withTheme({ use: 'kept', kept }));
+    const banner = await screen.findByRole('region', { name: 'Look that is not saved' });
+    expect(within(banner).getByText('Deep water')).toBeVisible();
+    expect(within(banner).queryByRole('button', { name: 'Save and apply' })).toBeNull();
+    await userEvent.click(within(banner).getByRole('button', { name: 'Save' }));
+    const { use, saved } = stored();
+    expect(stored().kept).toBeNull();
+    expect(saved).toMatchObject([{ id: use, name: 'Deep water', base: kept.base }]);
+    await waitFor(() => expect(banner).not.toBeInTheDocument());
+  });
+
+  it('stays on the page after the owner applies another theme, and can be saved then', async () => {
+    const { press, stored } = setup(withTheme({ use: 'kept', kept }));
+    await press('Apply Neon');
+    expect(stored()).toMatchObject({ use: 'neon', kept: { name: 'Deep water' } });
+    await press('Save');
+    expect(stored()).toMatchObject({ use: 'neon', kept: null, saved: [{ name: 'Deep water' }] });
+  });
+
+  it('can be deleted', async () => {
+    const { press, stored } = setup(withTheme({ use: 'kept', kept }));
+    await press('Delete Deep water');
+    await press('Delete');
+    expect(stored()).toMatchObject({ use: 'midnight', kept: null, saved: [] });
+  });
+});
+
+describe('the theme editor', () => {
+  const setColor = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+  it('saves a copy of a built-in theme and leaves the app as it is', async () => {
+    const { press, stored } = setup(withTheme({}));
+    await press('Customize Neon');
+    const name = screen.getByRole('textbox', { name: 'Name' });
+    expect(name).toHaveFocus();
+    expect(name).toHaveValue('My Neon');
+    await press('Sidebar');
+    setColor('Accent', '#00ff00');
+    await press('Save');
+    const [saved] = stored().saved as unknown as Theme[];
+    expect(stored().use).toBe('midnight');
+    expect(saved).toMatchObject({ name: 'My Neon', sections: { sidebar: { accent: '#00ff00' } } });
+    expect(saved).not.toHaveProperty('seasonal');
+    expect(accent()).toBe(midnightAccent);
+    expect(await screen.findByRole('button', { name: 'Apply My Neon' })).toHaveFocus();
+  });
+
+  it('saves and applies', async () => {
+    const { press, stored } = setup(withTheme({}));
+    await press('Customize Midnight');
+    setColor('Accent', '#00ff00');
+    await press('Save and apply');
+    expect(stored().use).toBe(stored().saved[0]!.id);
+    await waitFor(() => expect(accent()).toBe('#00ff00'));
+  });
+
+  it('changes and renames a saved theme in its place', async () => {
+    const { press, stored, user } = setup(withTheme({ saved: [own('ocean'), own('paper')] }));
+    await press('Edit ocean');
+    const name = screen.getByRole('textbox', { name: 'Name' });
+    await user.clear(name);
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await user.type(name, 'Lake ');
+    await press('Save');
+    expect(stored().saved).toMatchObject([{ id: 'ocean', name: 'Lake' }, { id: 'paper' }]);
+  });
+
+  it('saves a changed theme in use with a change of the app, or as a new theme', async () => {
+    const { press, stored } = setup(withTheme({ use: 'ocean', saved: [own('ocean')] }));
+    await press('Edit ocean');
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    setColor('Accent', '#00ff00');
+    await press('Save as a new theme');
+    expect(stored()).toMatchObject({
+      use: 'ocean',
+      saved: [
+        { id: 'ocean', base: { accent: midnightAccent } },
+        { name: 'ocean 2', base: { accent: '#00ff00' } },
+      ],
+    });
+  });
+
+  it('asks which theme a sixth one replaces, and does not offer the one in use', async () => {
+    const saved = ['a', 'b', 'c', 'd', 'e'].map((id) => own(id));
+    const { press, stored, saveConfig } = setup(withTheme({ use: 'a', saved }));
+    await press('Customize Neon');
+    await press('Save');
+    const dialog = await screen.findByRole('dialog', { name: 'Replace a saved theme?' });
+    expect(within(dialog).getAllByRole('radio')).toHaveLength(4);
+    expect(within(dialog).queryByRole('radio', { name: 'a' })).toBeNull();
+    expect(saveConfig).not.toHaveBeenCalled();
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'c' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Replace' }));
+    expect(stored().use).toBe('a');
+    const names = stored().saved.map((theme) => theme.name);
+    expect(names).toEqual(['a', 'b', 'My Neon', 'd', 'e']);
+  });
+
+  it('shows the shade that text gets, and does not save a theme without a readable one', async () => {
+    const { press } = setup(withTheme({}));
+    await press('Customize Midnight');
+    setColor('Accent', '#202060');
+    expect(screen.getByText(/shows these colors in a shade that reads better/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+    setColor('Panels', '#ffffff');
+    expect(screen.getByRole('alert')).toHaveTextContent('Whole app: no text color is readable');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save and apply' })).toBeDisabled();
+  });
+
+  it('gives a section the value of the whole app back', async () => {
+    const { press, stored } = setup(withTheme({}));
+    await press('Customize Midnight');
+    await press('Overview');
+    setColor('Accent', '#00ff00');
+    await press('Accent: use the value of the whole app');
+    await press('Save');
+    expect(stored().saved[0]!.sections).toEqual(midnight.sections);
+  });
+
+  it('takes the name of another font, and ignores one that is not a font name', async () => {
+    const { press, stored, user } = setup(withTheme({}));
+    await press('Customize Midnight');
+    await user.selectOptions(screen.getByLabelText('Code font'), 'Another font');
+    const font = screen.getByLabelText('Code font, name');
+    await user.clear(font);
+    await user.type(font, 'Fira Code, monospace');
+    await user.type(font, '; color: red');
+    expect(font).toBeInvalid();
+    await press('Save');
+    expect(stored().saved[0]).toMatchObject({
+      base: { codeFont: "'Fira Code', monospace" },
+    });
+  });
+
+  it('keeps the edits while another page shows, and asks before it drops them', async () => {
+    const config = withTheme({});
+    const first = setup(config);
+    await first.press('Customize Midnight');
+    setColor('Accent', '#00ff00');
+    first.unmount();
+    const { press, saveConfig } = setup(config);
+    expect(await screen.findByLabelText('Accent')).toHaveValue('#00ff00');
+    await press('Cancel');
+    await press('Discard');
+    expect(await screen.findByRole('button', { name: 'Apply Neon' })).toBeVisible();
+    expect(saveConfig).not.toHaveBeenCalled();
+  });
+
+  it('stays open with the reason when the theme cannot be saved', async () => {
+    const { press, saveConfig } = setup(withTheme({}));
+    saveConfig.mockResolvedValue({ saved: false, config: null, error: 'The disk is full.' });
+    await press('Customize Midnight');
+    await press('Save');
+    expect(await screen.findByText('The disk is full.')).toBeVisible();
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('My Midnight');
+  });
+});

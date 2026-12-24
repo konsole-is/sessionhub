@@ -18,6 +18,7 @@ export type GroupId =
   | 'launcher'
   | 'apps'
   | 'built-in-themes'
+  | 'your-themes'
   | 'theme-animations'
   | 'claude'
   | 'codex'
@@ -90,6 +91,12 @@ export const settingsTabs: readonly SettingsTab[] = [
         title: 'Built in',
         description: 'Apply a theme to change the whole app at once.',
         words: ['theme', 'color', 'dark', 'light', 'look', 'style'],
+      },
+      {
+        id: 'your-themes',
+        title: 'Your themes',
+        description: 'Themes that you make by hand or with an agent.',
+        words: ['theme', 'color', 'custom', 'editor', 'save', 'agent'],
       },
       { id: 'theme-animations', title: 'Animations' },
     ],

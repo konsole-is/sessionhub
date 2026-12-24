@@ -1,6 +1,6 @@
 import { useId, useMemo, type CSSProperties } from 'react';
 import type { SessionState } from '@sessionhub/protocol';
-import type { SectionId, Theme } from '@sessionhub/protocol/themes';
+import { sectionIds, type Place, type SectionId, type Theme } from '@sessionhub/protocol/themes';
 import { Badge } from '../../components/Badge.tsx';
 import { StateDot } from '../../components/StateDot.tsx';
 import { themeCss } from './css.ts';
@@ -25,17 +25,40 @@ const xtermColors = {
   '--xterm-10': '#23d18b',
 } as CSSProperties;
 
-/** A small picture of the app in a theme, whatever the theme of the page is. */
-export function ThemeSample({ theme }: { theme: Theme }) {
+/**
+ * A small picture of the app in a theme, whatever the theme of the page is. With `onPick`, a click
+ * on a section calls it, and the section `picked` has an outline.
+ */
+export function ThemeSample({
+  theme,
+  picked,
+  onPick,
+}: {
+  theme: Theme;
+  picked?: Place;
+  onPick?: (section: SectionId) => void;
+}) {
   const scope = useId();
   // The attribute counts twice, so these values win over those of the page.
   const css = useMemo(
     () => themeCss(theme, `[data-theme-scope='${scope}'][data-theme-scope]`),
     [theme, scope],
   );
-  const mark = (id: SectionId) => ({ 'data-section': id });
+  const mark = (id: SectionId) => ({
+    'data-section': id,
+    'data-picked': picked === id || undefined,
+  });
   return (
-    <div aria-hidden="true" data-theme-scope={scope} className={styles.sample}>
+    <div
+      aria-hidden="true"
+      data-theme-scope={scope}
+      className={`${styles.sample} ${onPick ? styles.pickable : ''}`}
+      onClick={(event) => {
+        const section = (event.target as Element).closest<HTMLElement>('[data-section]')?.dataset
+          .section as SectionId | undefined;
+        if (section && sectionIds.includes(section)) onPick?.(section);
+      }}
+    >
       <style>{css}</style>
       <div {...mark('title-bar')} className={styles.titleBar}>
         sessionhub

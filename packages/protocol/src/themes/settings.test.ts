@@ -128,12 +128,14 @@ describe('the saved themes', () => {
     expect(themeInUse({ ...settings, saved: [] })).toBe(midnight);
   });
 
-  it('keep the colors of the owner beside what the app shows for them', () => {
+  it('keep the values of the owner beside what the app shows for them', () => {
     const [saved] = savedThemes(
       read({ saved: [own('clash', { background: '#ffffff', panel: '#000000' })] }),
     );
     expect(saved!.theme.base.background).toBe('#ffffff');
     expect(saved!.shown.base).toEqual(midnight.base);
+    const [bare] = savedThemes(read({ saved: [{ base: { corners: 0 } }] }));
+    expect(bare!.theme).toMatchObject({ name: 'My theme', description: '', base: { corners: 0 } });
     const [good] = savedThemes(read({ saved: [own('good')] }));
     expect(good!.shown).toBe(good!.theme);
   });

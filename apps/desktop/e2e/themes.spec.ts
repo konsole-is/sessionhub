@@ -44,6 +44,55 @@ test('a theme stays after a restart, and one command brings the default look bac
   }
 });
 
+test('a theme that the owner makes stays after a restart, and an agent can update it', async () => {
+  const daemon = await startTestDaemon();
+  let app: TestApp | undefined;
+  try {
+    const profile = mkdtempSync(join(daemon.home, 'profile-'));
+    const session = await startScriptSession(daemon, {
+      cwd: gitRepo(daemon, 'widgets'),
+      title: 'Restyle',
+    });
+    app = await launchApp(daemon, profile);
+    let page = app.window;
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('button', { name: 'Themes', exact: true }).click();
+    await page.getByRole('button', { name: 'Customize Midnight' }).click();
+    await page.getByLabel('Name', { exact: true }).fill('Deep water');
+    await page.getByLabel('Background, as text').fill('#061826');
+    await page.getByLabel('Panels, as text').fill('#0a2236');
+    expect(await background(page)).toBe('#0e0e10');
+    await page.getByRole('button', { name: 'Save and apply' }).click();
+    await expect(page.getByRole('button', { name: 'Deep water is in use' })).toBeVisible();
+    await app.close();
+    app = undefined;
+
+    app = await launchApp(daemon, profile);
+    page = app.window;
+    await expect.poll(() => background(page)).toBe('#061826');
+
+    const agent = await agentScript(daemon, session.id);
+    try {
+      const { in_use } = JSON.parse(await agent.call('read_theme', {}));
+      const opened = page.context().waitForEvent('page');
+      const outcome = agent.call('propose_theme', {
+        changes: { base: { background: '#0a1f12', panel: '#0f2a19' } },
+        update: in_use.id,
+      });
+      const ask = await opened;
+      await expect(ask.getByRole('heading', { name: 'Update “Deep water”?' })).toBeVisible();
+      await ask.getByRole('button', { name: 'Keep', exact: true }).click();
+      expect(await outcome).toContain('the saved theme "Deep water" has it');
+      await expect.poll(() => background(page)).toBe('#0a1f12');
+    } finally {
+      await agent.close();
+    }
+  } finally {
+    await app?.close();
+    await daemon.stop();
+  }
+});
+
 test('a look of an agent goes away by itself, and stays after Keep', async () => {
   const daemon = await startTestDaemon();
   let app: TestApp | undefined;

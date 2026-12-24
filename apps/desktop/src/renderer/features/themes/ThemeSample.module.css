@@ -14,6 +14,26 @@
   zoom: 0.5;
 }
 
+.pickable {
+  width: 100%;
+  zoom: 0.7;
+  pointer-events: auto;
+}
+
+.pickable [data-section] {
+  cursor: pointer;
+}
+
+.pickable [data-section]:hover:not(:has([data-section]:hover)) {
+  outline: 1px dashed var(--accent);
+  outline-offset: -1px;
+}
+
+.pickable [data-picked] {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 .titleBar {
   flex: none;
   padding: 5px 12px;

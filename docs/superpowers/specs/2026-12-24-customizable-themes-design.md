@@ -183,9 +183,9 @@ Rules for this flow:
 - One proposal can wait at a time. A second one is refused.
 - If the main window is closed or minimized, the proposal is refused, because nobody can see it. (call)
 - A proposal can update a saved theme, so that the owner can work on one theme with an agent in many small rounds. The window then says which theme changes, for example "Update Deep water". "Keep" writes the new look into that theme and uses it. In every other case the saved theme stays as it was.
-- A proposal that names no saved theme never changes one. A kept look then shows on the Themes page as "Not saved", with "Save and apply" and "Save". The next proposal continues from that look, because it is the theme in use. (call)
+- A proposal that names no saved theme never changes one. A kept look then shows on the Themes page as "Not saved". While the app uses it, "Save" is enough. Later, the page offers "Save and apply" and "Save". The next proposal continues from that look, because it is the theme in use. (call)
 - An agent cannot update a built-in theme, and it cannot add or delete a saved theme. (call)
-- If the owner applies another theme while a look is not saved, the page asks first. (call)
+- If the owner applies another theme while a look is not saved, the look stays on the page until the owner saves it, deletes it, or keeps the next one. (call)
 
 ## Constraints
 
