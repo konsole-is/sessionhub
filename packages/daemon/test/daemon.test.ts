@@ -3830,7 +3830,7 @@ describe('daemon over its socket', () => {
         await expectParentMessage(id);
       });
 
-      const failServerStart = (holdStderr = false) => {
+      const failServerStart = ({ holdStderr = false, exitCode = 1 } = {}) => {
         const windows = process.platform === 'win32';
         const launcher = join(home, windows ? 'agy.cmd' : 'agy');
         const original = readFileSync(launcher);
@@ -3848,7 +3848,7 @@ describe('daemon over its socket', () => {
               }).unref();
             }
             console.error('could not bind');
-            process.exitCode = 1;
+            process.exitCode = ${exitCode};
           } else process.exitCode = 2;
           `,
         );
@@ -3861,18 +3861,20 @@ describe('daemon over its socket', () => {
         return () => writeFileSync(launcher, original);
       };
 
-      it('reports a failed start while a helper still holds stderr open', async () => {
-        await useGemini();
-        failServerStart(true);
-        await expect(daemon.sessions.create({ cwd: repo })).rejects.toMatchObject({
-          code: 'gemini_server_failed',
-          message: expect.stringContaining('could not bind'),
-        });
-        const released = () => existsSync(join(home, 'released'));
-        const hadToWait = released();
-        await waitFor(released);
-        expect(hadToWait).toBe(false);
-      });
+      it.each([0, 1])(
+        'reports a failed start while a helper holds stderr open (exit %i)',
+        async (exitCode) => {
+          await useGemini();
+          failServerStart({ holdStderr: true, exitCode });
+          const start = daemon.sessions.create({ cwd: repo });
+          await expect(start).rejects.toThrow('could not bind');
+          await expect(start).rejects.toMatchObject({ code: 'gemini_server_failed' });
+          const released = () => existsSync(join(home, 'released'));
+          const hadToWait = released();
+          await waitFor(released);
+          expect(hadToWait).toBe(false);
+        },
+      );
 
       it('reports server failure before creating a worktree and permits retry', async () => {
         await useGemini();
@@ -3883,10 +3885,9 @@ describe('daemon over its socket', () => {
           },
         });
         const restore = failServerStart();
-        await expect(client.request('sessions.create', { cwd: repo })).rejects.toMatchObject({
-          code: 'gemini_server_failed',
-          message: expect.stringContaining('could not bind'),
-        });
+        const start = client.request('sessions.create', { cwd: repo });
+        await expect(start).rejects.toThrow('could not bind');
+        await expect(start).rejects.toMatchObject({ code: 'gemini_server_failed' });
         expect(daemon.sessions.list()).toHaveLength(0);
         expect(readdirSync(home).filter((name) => name.startsWith('repo-'))).toEqual([]);
         restore();
