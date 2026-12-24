@@ -19,7 +19,7 @@ The owner approved autonomous work, issues and PRs. Review locally until satisfi
 ## Phases
 
 - Foundation covers #430, #431 and #432.
-- Delivery and lifecycle cover #433 and #434 after the binding is available.
+- The standalone sender in #433 can run against the native CLI. Its queue and #434 use the binding from #432.
 
 ## PRs / worktrees
 
@@ -28,8 +28,8 @@ The owner approved autonomous work, issues and PRs. Review locally until satisfi
 | #430  | feat/gemini-antigravity--launch-models       | ../gemini-antigravity--launch-models       |                               | in-progress |
 | #431  | feat/gemini-antigravity--connect-agent       | ../gemini-antigravity--connect-agent       |                               | in-progress |
 | #432  | feat/gemini-antigravity--route-conversations | ../gemini-antigravity--route-conversations |                               | in-progress |
-| #433  |                                              |                                            |                               | not-started |
-| #434  |                                              |                                            |                               | not-started |
+| #433  | feat/gemini-antigravity--deliver-messages    | ../gemini-antigravity--deliver-messages    |                               | in-progress |
+| #434  | feat/gemini-antigravity--recover-sessions    | ../gemini-antigravity--recover-sessions    |                               | in-progress |
 
 ## Contracts
 
@@ -42,19 +42,22 @@ The owner approved autonomous work, issues and PRs. Review locally until satisfi
 
 ## Bubble-up log
 
-No concerns raised.
+- #432 reserves native Gemini delivery to prevent the terminal typing fallback. #433 supplies the sender after binding.
+- The sender in #433 delivered three labelled requests in sequence on Antigravity 1.6.3. The visible client kept its draft.
+- #430 and #432 both guard automatic delivery. On assembly, keep the direct agy guard behind the native conversation path and detach the visible binding when the shell reports an exit.
+- #434 checks the original conversation before stopping. Its restart tests cover a turn still running, a missing response and an explicit cancellation. The native CLI omits zero task counts and false confirmation flags.
 
 ## Local review
 
-Rounds so far: 0
+The setup branch passed its fourth review. Six rounds on launch and routing covered migration, shell safety, missing hooks and stale status. Check the revised launch branch before opening it alongside setup. Reconcile routing with the launch guard once #430 lands and review that combined change before opening #432.
 
 No declined findings.
 
 ## Pending snapshot
 
-1. Verify and locally review each foundation branch using the local review loop.
-2. Open PRs to the feature branch and request Copilot. Wait for Sessionhub checks and review events. Resolve feedback before merging each branch.
-3. Review progress, then implement delivery and recovery. Apply the same gates to the integration PR to main.
+1. Review the launch and setup PRs against the feature branch. Request Copilot and wait for Sessionhub checks and review events. Resolve feedback before merging each branch.
+2. Update the routing branch with the launch changes. Keep the native guard before the custom command guard and detach the visible client on both exit markers. Verify both together and complete the same review process for routing.
+3. Review progress, then bring the verified delivery and recovery changes onto their branches. The local verification checkout combines these with the foundation branches. Recheck the combined tests, including the onboarding queue and server restart. Apply the same gates to the integration PR to main.
 
 ## Resume checklist
 
