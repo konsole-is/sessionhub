@@ -220,6 +220,7 @@ export function ThemesSection({ config, save, errors }: SectionProps) {
   if (draft && searching)
     return (
       <>
+        <ErrorText error={error} />
         <SettingsGroup id="your-themes" card={false} names={[draft.theme.name]}>
           <p className={styles.description}>
             The editor holds “{draft.theme.name}”. Clear the search to go on with it.

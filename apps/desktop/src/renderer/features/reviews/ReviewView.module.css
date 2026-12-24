@@ -85,6 +85,7 @@
   --text: var(--text-dim);
   --text-soft: var(--text-dim);
   --text-muted: var(--text-dim);
+  color: var(--text);
   border-color: var(--border-strong);
 }
 

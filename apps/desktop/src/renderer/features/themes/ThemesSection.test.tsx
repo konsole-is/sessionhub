@@ -68,6 +68,19 @@ describe('the Themes page', () => {
     });
   });
 
+  it.each(['the themes', 'the open editor'])(
+    'says why a setting was not saved during a search in %s',
+    async (place) => {
+      const { press, user, saveConfig } = setup(withTheme({}));
+      saveConfig.mockResolvedValue({ saved: false, config: null, error: 'The disk is full.' });
+      await screen.findByRole('button', { name: 'Customize Midnight' });
+      if (place === 'the open editor') await press('Customize Midnight');
+      await user.type(screen.getByRole('searchbox', { name: 'Search settings' }), 'animate');
+      await user.click(screen.getByRole('switch', { name: 'Animate themes' }));
+      expect(await screen.findByText('The disk is full.')).toBeVisible();
+    },
+  );
+
   it('shows the saved themes for a search of one of their names', async () => {
     const { user } = setup(withTheme({ saved: [own('ocean')] }));
     await screen.findByRole('button', { name: 'Apply ocean' });
