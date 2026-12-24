@@ -2,7 +2,7 @@ import { reviewRequest } from './agents/design-tools.ts';
 import { isUtf8 } from 'node:buffer';
 import { realPathOrSame } from './fs/folders.ts';
 import { installGitHooks } from './worktrees/hooks.ts';
-import { existsSync, unwatchFile, watchFile } from 'node:fs';
+import { accessSync, constants, existsSync, statSync, unwatchFile, watchFile } from 'node:fs';
 import { readRegularFileAsync } from './fs/regular-file.ts';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import type {
@@ -1196,7 +1196,16 @@ export class Daemon {
 
   private geminiProfile(command: string) {
     const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
-    const agy = agyCommand(command, this.sessions.shellName(), variable);
+    const agy = agyCommand(command, this.sessions.shellName(), variable, (target) => {
+      const file = nativeShellPath(target);
+      if (!isAbsolute(file)) return false;
+      try {
+        accessSync(file, constants.X_OK);
+        return statSync(file).isFile();
+      } catch {
+        return false;
+      }
+    });
     if (!agy) return undefined;
     const home =
       agy.home === undefined

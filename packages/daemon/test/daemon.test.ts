@@ -1749,6 +1749,11 @@ describe('daemon over its socket', () => {
         afterSubshell: { command: `(echo /work) | read ${variable}; agy --server`, resume: null },
         debugTrap: { command: `trap '${variable}=/other' DEBUG; agy`, resume: null },
         append: { command: `declare -n ref=${variable}; export ref+=/work; agy`, resume: null },
+        successful: {
+          command: `exec "${process.execPath.replaceAll('\\', '/')}" -v; agy`,
+          resume: null,
+        },
+        fallback: { command: `exec /missing; ${variable}="${work}" agy --server`, resume: null },
         replaced: {
           command: `${variable}="${work}" exec agy; ${variable}=/wrong agy`,
           resume: null,
@@ -1808,6 +1813,10 @@ describe('daemon over its socket', () => {
         { agent: 'gemini', configDir: '', problem: expect.stringContaining('--config-dir') },
       ]);
     }
+    expect(await check('successful')).toEqual([]);
+    expect(await check('fallback')).toMatchObject([
+      { agent: 'gemini', configDir: join(work, '.gemini', 'config') },
+    ]);
     expect(await check('replaced')).toMatchObject([
       { agent: 'gemini', configDir: join(work, '.gemini', 'config') },
     ]);

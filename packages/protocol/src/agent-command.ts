@@ -135,16 +135,18 @@ export function agyCommand(
   command: string,
   shell = 'bash',
   variable: 'HOME' | 'USERPROFILE' = 'HOME',
+  canExec: (target: string) => boolean = () => false,
 ): (AgyLaunch & { searchPath?: string | null }) | undefined {
-  const launch = scanAgy(command, shell, variable);
+  const profile = { interactive: true, canExec };
+  const launch = scanAgy(command, shell, variable, profile);
   if (!launch || launch.home === null) return launch;
   if (
     variable === 'USERPROFILE' &&
     launch.home?.startsWith('~') &&
-    scanAgy(command, shell, 'HOME')?.home !== undefined
+    scanAgy(command, shell, 'HOME', profile)?.home !== undefined
   )
     return { ...launch, home: null };
-  const path = scanAgy(command, shell, 'PATH');
+  const path = scanAgy(command, shell, 'PATH', profile);
   return { ...launch, searchPath: path ? path.home : null };
 }
 
@@ -155,10 +157,14 @@ function scanAgy(
   {
     singleInput,
     unknownHome,
+    interactive = false,
+    canExec,
     includeExecFallback = false,
   }: {
     singleInput?: boolean;
     unknownHome?: boolean;
+    interactive?: boolean;
+    canExec?: (target: string) => boolean;
     includeExecFallback?: boolean;
   } = {},
 ): AgyLaunch | undefined {
@@ -174,6 +180,7 @@ function scanAgy(
     lastpipe: boolean | null;
     jobControlOff?: boolean;
     debugTrap?: boolean;
+    interactive?: boolean;
     execfail?: boolean;
     home: Home;
     attributed?: boolean;
@@ -552,6 +559,7 @@ function scanAgy(
             lastpipe: scope.lastpipe,
             jobControlOff: scope.jobControlOff,
             debugTrap: scope.debugTrap,
+            interactive: !body.subshell && scope.interactive,
             execfail: scope.execfail,
           };
           if (!body.subshell) child.parent = scope;
@@ -624,13 +632,15 @@ function scanAgy(
       program === 'exit' &&
       (words.length === index + 1 ||
         (words.length === index + 2 && integerLiteral.test(words[index + 1]!)));
+    const target = shell === 'bash' && program === 'exec' && execTarget(words, index + 1);
     const replacesShell =
-      shell === 'bash' &&
-      program === 'exec' &&
+      target &&
       !includeExecFallback &&
       !scope.execfail &&
       parsed.separator !== '||' &&
-      execTarget(words, index + 1);
+      (!scope.interactive ||
+        isAgyExecutableName(target.split(/[\\/]/).at(-1)!) ||
+        canExec?.(target));
     if (unconditional && (exits || replacesShell)) {
       for (let frame: Scope | undefined = scope; frame; frame = frame.parent)
         frame.returned = 'always';
@@ -911,6 +921,7 @@ function scanAgy(
     nameRefs: new Set(),
     referrers: new Map(),
     associative: new Set(),
+    interactive,
     home: unknownHome ? null : undefined,
     lastpipe: false,
   };
@@ -1248,7 +1259,7 @@ function execTarget(words: string[], index: number) {
   }
   if (words[index] === '--') index++;
   const target = words[index];
-  return !!target && !target.startsWith('-') && !/[$`*?]/.test(target);
+  return target && !target.startsWith('-') && !/[$`*?]/.test(target) ? target : undefined;
 }
 
 function functionRemoval(shell: string, words: string[], index: number) {

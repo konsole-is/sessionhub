@@ -932,10 +932,26 @@ it.each([
   expect(agyCommand(step + '; HOME=/right agy')?.home).toBe('/right');
 });
 
+it('finds the fallback after a failed interactive Bash exec', () => {
+  const script = 'exec /missing; HOME=/work agy --server';
+  expect(agyCommand(script)?.home).toBe('/work');
+  expect(agyCommand('shopt -u execfail; ' + script)?.home).toBe('/work');
+  expect(agyCommand('run() { builtin exec /missing; }; run; PATH=/bin agy')?.searchPath).toBe(
+    '/bin',
+  );
+  expect(agyCommand('exec /missing; USERPROFILE=/work agy', 'bash', 'USERPROFILE')?.home).toBe(
+    '/work',
+  );
+  expect(agyCommand("bash -c '" + script + "'")).toBeUndefined();
+  expect(agyCommand('(' + script + ')')).toBeUndefined();
+});
+
 it('uses the Gemini launch reached before Bash replaces the shell', () => {
   expect(agyCommand('HOME=/work exec agy; HOME=/wrong agy')?.home).toBe('/work');
-  expect(agyCommand('exec /bin/true; agy')).toBeUndefined();
-  expect(agyCommand('stop() { builtin exec /bin/true; }; stop; agy')).toBeUndefined();
+  const scan = (command: string) =>
+    agyCommand(command, 'bash', 'HOME', (target) => target === '/bin/true');
+  expect(scan('exec /bin/true; agy')).toBeUndefined();
+  expect(scan('stop() { builtin exec /bin/true; }; stop; agy')).toBeUndefined();
   expect(agyCommand('(exec /bin/true; HOME=/wrong agy); HOME=/right agy')?.home).toBe('/right');
   expect(agyCommand('exec >/dev/null; agy')).toBeDefined();
   expect(agyCommand('false && exec /bin/true; agy')).toBeDefined();
@@ -943,7 +959,7 @@ it('uses the Gemini launch reached before Bash replaces the shell', () => {
   expect(agyCommand('shopt -s execfail; exec missing; agy')).toBeDefined();
   expect(agyCommand("bash -O execfail -c 'exec missing; agy'")).toBeDefined();
   expect(agyCommand("bash -ic 'exec missing; agy'")).toBeDefined();
-  expect(agyCommand('exec -a helper /bin/true; agy')).toBeUndefined();
+  expect(scan('exec -a helper /bin/true; agy')).toBeUndefined();
   expect(agyCommand('exec -a helper; agy')).toBeDefined();
   expect(isAgyCommand('exec missing; agy')).toBe(true);
   expect(isAgyCommand("bash -ic 'exec missing; agy'")).toBe(true);
