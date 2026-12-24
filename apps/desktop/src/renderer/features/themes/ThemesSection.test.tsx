@@ -202,6 +202,19 @@ describe('a look that the owner kept from an agent', () => {
     expect(stored().saved.map((theme) => theme.name)).toEqual(names);
   });
 
+  it('keeps the look in use when it came into use while its save waited', async () => {
+    const { press, saveConfig, stored, user } = setup(withTheme({ use: 'neon', kept }));
+    const end = holdSave(saveConfig);
+    await press('Notifications');
+    await user.click(await screen.findByRole('switch', { name: 'Play a sound' }));
+    await press('Themes');
+    await press('Save');
+    end({ saved: true, config: withTheme({ use: 'kept', kept }) });
+    await waitFor(() => expect(saveConfig).toHaveBeenCalledTimes(2));
+    const { saved, use } = stored();
+    expect(saved).toMatchObject([{ id: use, name: 'Deep water' }]);
+  });
+
   it('does not bring an older look into use when the theme it replaces came into use', async () => {
     const saved = ['a', 'b', 'c', 'd', 'e'].map((id) => own(id));
     const { press, saveConfig, user } = setup(withTheme({ use: 'kept', kept, saved }));
