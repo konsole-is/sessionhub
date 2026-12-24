@@ -708,6 +708,17 @@ it('reads Gemini home changes in a split environment', () => {
   expect(agyCommand("HOME=/work env -iS'/opt/agy --server'")).toEqual({ home: null });
 });
 
+it('decodes control escapes in env split strings without splitting the Gemini home', () => {
+  expect(agyCommand("env -S 'HOME=/one\\ftwo\\nthree\\rfour\\tfive\\vsix agy'")).toEqual({
+    home: '/one\ftwo\nthree\rfour\tfive\vsix',
+  });
+  expect(agyCommand('env --split-string=\'HOME="/work\\ttools" agy\'')).toEqual({
+    home: '/work\ttools',
+  });
+  expect(agyCommand("env -S 'HOME=/work\\\\ttools agy'")).toEqual({ home: '/work\\ttools' });
+  expect(agyCommand('env -S "HOME=\'/work\\ttools\' agy"')).toEqual({ home: '/work\\ttools' });
+});
+
 it('does not assume a cleared home or expand a quoted tilde', () => {
   expect(agyCommand('HOME=/work exec -c agy')).toEqual({ home: null });
   expect(agyCommand('exec -cl env HOME=/other agy')).toEqual({ home: '/other' });

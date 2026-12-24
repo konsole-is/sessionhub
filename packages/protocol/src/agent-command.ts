@@ -23,6 +23,14 @@ function endsCommand(line: string, i: number): boolean {
   return ';|&\n'.includes(line[i]!);
 }
 
+const envEscapes: Record<string, string> = {
+  f: '\f',
+  n: '\n',
+  r: '\r',
+  t: '\t',
+  v: '\v',
+};
+
 function splitWords(text: string, mode: 'template' | 'env'): string[] {
   const words: string[] = [];
   let word: string | null = null;
@@ -35,7 +43,7 @@ function splitWords(text: string, mode: 'template' | 'env'): string[] {
         const escape = text[++i]!;
         if (escape === 'c') break;
         if (escape !== '_') {
-          word = (word ?? '') + escape;
+          word = (word ?? '') + (envEscapes[escape] ?? escape);
           continue;
         }
         char = ' ';
@@ -397,11 +405,7 @@ const ansiEscapes: Record<string, string> = {
   b: '\b',
   e: '\x1b',
   E: '\x1b',
-  f: '\f',
-  n: '\n',
-  r: '\r',
-  t: '\t',
-  v: '\v',
+  ...envEscapes,
 };
 
 function ansiQuote(line: string, start: number) {

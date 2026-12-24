@@ -1681,6 +1681,24 @@ describe('daemon over its socket', () => {
     }
   });
 
+  it.skipIf(process.platform === 'win32')(
+    'connects Gemini in the home decoded by env -S',
+    async () => {
+      await restartDaemon(undefined, { env: { ...daemonEnv(), PATH: home } });
+      await setConfig({
+        agents: {
+          work: { command: `env -S 'HOME="${home}/work\\ttools" agy --server'`, resume: null },
+        },
+      });
+      const [status] = await client.request('install.status', { profile: 'work' });
+      const configDir = join(home, 'work\ttools', '.gemini', 'config');
+      expect(status).toMatchObject({ agent: 'gemini', configDir });
+      await client.request('install.run', { agent: 'gemini', configDir: status!.configDir });
+      expect(existsSync(join(configDir, 'hooks.json'))).toBe(true);
+      expect(existsSync(join(home, 'workttools'))).toBe(false);
+    },
+  );
+
   it('keeps Gemini callbacks on the running daemon when the profile changes home', async () => {
     const work = join(home, 'work home');
     const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
