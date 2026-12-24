@@ -1,5 +1,6 @@
 import type { Message, Thread } from '@sessionhub/protocol';
 import type { FakeBridge, FakeHandlers } from '../../../demo/fake-bridge.ts';
+import { isAbout } from '../../reviews/review.ts';
 
 /** How long the agent takes for an answer. */
 export const ANSWER_MS = 1_000;
@@ -80,6 +81,8 @@ export function demoThreads({
     message,
     handlers: {
       'threads.create': ({ path, fromLine, toLine, body, about }) => {
+        const discussion = about && threads.find((each) => isAbout(each, about));
+        if (discussion) return ask(discussion.id, body);
         const created = thread({ path, fromLine, toLine, ...(about && { about }) });
         threads = [...threads, created];
         return ask(created.id, body);

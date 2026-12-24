@@ -25,7 +25,7 @@ status: in-progress
 | #438  | 4          | feat/setup-requests        | ../sessionhub-0c0ab331 | #462 | merged    |
 | #439  | 5, 6       | feat/setup-screens         | ../sessionhub-0c0ab331 | #470 | merged    |
 | #440  | 7          | docs/connect-agents        | ../sessionhub-0c0ab331 | #477 | merged    |
-| #441  | 8, 9       | feat/reviews-tour          | ../sessionhub-0c0ab331 |      | in review |
+| #441  | 8, 9       | feat/reviews-tour          | ../sessionhub-0c0ab331 | #481 | in review |
 | #442  | 10, 11     |                            |                        |      | on hold   |
 
 The PR of #436 and #437 also carries the design, the plan and this file.

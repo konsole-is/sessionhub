@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { reviewsTour } from './reviews-tour.tsx';
-import { layer, part, showTour, withTourLayout } from './tour-test.tsx';
+import { found, layer, part, showTour, withTourLayout } from './tour-test.tsx';
 
 // jsdom has no canvas, so xterm.js cannot draw.
 vi.mock('@xterm/xterm', () => ({
@@ -69,6 +69,34 @@ describe('the reviews tour', () => {
     );
     expect(refused).toEqual([]);
   });
+
+  it('keeps a follow-up question in the discussion of its suggestion', async () => {
+    const user = userEvent.setup();
+    const { refused } = show('suggestions');
+    await found();
+    await user.click((await entry().findAllByRole('button', { name: 'Discuss' }))[0]!);
+    const discussion = within(entry().getByRole('region', { name: 'Discussion with Claude' }));
+    for (const question of ['Is this a real risk?', 'And with two cards?']) {
+      await user.type(discussion.getByRole('textbox'), question);
+      await user.click(discussion.getByRole('button', { name: 'Send' }));
+      expect(await discussion.findByText(question)).toBeInTheDocument();
+    }
+    await waitFor(
+      () => expect(discussion.getAllByText(/^This answer is part of the demo/)).toHaveLength(2),
+      { timeout: 3_000 },
+    );
+    expect(refused).toEqual([]);
+  });
+
+  it.each(['suggestions', 'answers'])(
+    'has no way out of the Reviews tab at the stop %s',
+    async (id) => {
+      show(id);
+      await found();
+      await waitFor(() => expect(entry().getAllByRole('article')).not.toHaveLength(0));
+      expect(entry().queryByRole('button', { name: 'Open in Changes' })).toBeNull();
+    },
+  );
 
   it('counts each decision on a suggestion', async () => {
     const user = userEvent.setup();

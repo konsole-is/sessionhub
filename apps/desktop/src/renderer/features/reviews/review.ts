@@ -51,13 +51,13 @@ export function afterSubmit(now: ReviewView, sent: ReviewView): ReviewView {
   };
 }
 
+export const isAbout = ({ about: other }: Pick<Thread, 'about'>, about: ThreadAbout): boolean =>
+  other?.kind === about.kind &&
+  ('id' in other ? other.id : null) === ('id' in about ? about.id : null);
+
 /** The private discussion about `about`, once the owner started it. */
 export const discussionOf = (view: ReviewView, about: ThreadAbout): Thread | undefined =>
-  view.threads.find(
-    ({ about: other }) =>
-      other?.kind === about.kind &&
-      ('id' in other ? other.id : null) === ('id' in about ? about.id : null),
-  );
+  view.threads.find((thread) => isAbout(thread, about));
 
 /** The private threads on lines and files, without the discussions about a comment. */
 export const codeThreads = (view: ReviewView) => view.threads.filter((thread) => !thread.about);
