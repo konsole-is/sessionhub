@@ -542,3 +542,50 @@ it('keeps the last native Gemini message after the session ends', async () => {
   await daemon.sessions.stop(a.id);
   expect(daemon.overview(a.id).lastMessage).toBe('Gemini reply');
 });
+
+it('settles a working session when the first status comes after the invocation timed out', async () => {
+  const a = await start();
+  expect(await invoke('a')).toBeNull();
+  await a.status('a', { agent_state: 'working' });
+  expect(a.session().state).toBe('working');
+  await stop('a', { fullyIdle: false });
+  expect(a.session().state).toBe('working');
+  expect(await stop('a')).toBeNull();
+  expect(a.session()).toMatchObject({ state: 'idle', done: null, attention: null });
+});
+
+it('does not replay the previous question when a turn has only status updates', async () => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  await call('a', 'end_turn', { waiting_for: 'answer', question: 'Previous question?' });
+  await stop('a');
+  expect(a.session().attention).toBe('Previous question?');
+  await a.status('a', { agent_state: 'tool_use', tool_confirmation_pending: true });
+  await a.status('a', { agent_state: 'working' });
+  expect(a.session().state).toBe('working');
+  expect(await stop('a')).toBeNull();
+  expect(a.session()).toMatchObject({ state: 'idle', attention: null });
+});
+
+it('requires a state to bind a conversation but accepts omitted idle fields', async () => {
+  const a = await start();
+  await a.rawStatus('{"conversation_id":"unknown"}');
+  expect(daemon.sessions.geminiStatus(a.id)).toBeUndefined();
+  expect(a.session()).toMatchObject({ state: 'starting', agentSessionId: null });
+  await a.rawStatus('{"conversation_id":"a","agent_state":"idle"}');
+  expect(daemon.sessions.geminiStatus(a.id)).toMatchObject({
+    conversationId: 'a',
+    taskCount: 0,
+    toolConfirmationPending: false,
+  });
+  expect(a.session().state).toBe('idle');
+});
+
+it('keeps a permission request while a blank state makes the binding unavailable', async () => {
+  const a = await start();
+  await a.status('a', { agent_state: 'tool_use', tool_confirmation_pending: true });
+  await a.status('a', { agent_state: ' ' });
+  expect(a.session()).toMatchObject({ state: 'needs_you', attentionKind: 'permission' });
+  expect(daemon.sessions.geminiStatus(a.id)).toBeUndefined();
+});

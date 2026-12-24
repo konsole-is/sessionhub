@@ -25,7 +25,7 @@ const launchSchema = z.object({
 const statusSchema = launchSchema.extend({
   conversationId: z.string(),
   transcriptPath: z.string().refine(isAbsolute).nullable(),
-  agentState: z.string(),
+  agentState: z.string().trim().min(1),
   taskCount: z.number().int().nonnegative(),
   toolConfirmationPending: z.boolean(),
   searchPath: z.string(),
@@ -37,6 +37,7 @@ interface Launch {
   marker?: string;
   status?: GeminiStatus;
   instructed?: boolean;
+  statusOnly?: boolean;
   turn?: { reminded: boolean; done?: DoneReport };
 }
 
@@ -85,6 +86,7 @@ export class GeminiAdapter {
     if (!launch) return;
     launch.matches = () => false;
     delete launch.status;
+    delete launch.statusOnly;
     delete launch.turn;
   }
 
@@ -165,6 +167,8 @@ export class GeminiAdapter {
     } else if (session.state === 'starting' || session.attentionKind === 'permission') {
       patch.state =
         launch.turn || agentState === 'working' || agentState === 'tool_use' ? 'working' : 'idle';
+      launch.statusOnly = !launch.turn && patch.state === 'working';
+      if (launch.statusOnly) patch.done = null;
       patch.attention = null;
     }
     if (Object.keys(patch).length) this.update(id, patch);
@@ -236,7 +240,7 @@ export class GeminiAdapter {
     if (!launch && event.event === 'Stop') {
       const original = this.store.findSessionByAgentId('gemini', rootConversationId);
       if (original) launch = this.running(original.id);
-      if (!launch?.turn) return;
+      if (!launch?.turn && !launch?.statusOnly) return;
     }
     if (!launch) return;
     const id = launch.sessionId;
@@ -252,6 +256,7 @@ export class GeminiAdapter {
       case 'PostToolUse': {
         if (!launch.turn) {
           if (event.event === 'PostToolUse') return;
+          delete launch.statusOnly;
           launch.turn = { reminded: false };
           newTurn(id);
           void turns.start(id, at);
@@ -282,9 +287,11 @@ export class GeminiAdapter {
         const canceled =
           payload.terminationReason === 'USER_CANCELED' || payload.terminationReason === 'ERROR';
         if (!canceled && payload.fullyIdle !== true) return;
-        if (canceled) {
+        if (canceled || launch.statusOnly) {
           newTurn(id);
           turns.forget(id);
+        }
+        if (canceled) {
           delete launch.turn;
           patch.state = 'idle';
           patch.done = null;
@@ -295,7 +302,10 @@ export class GeminiAdapter {
             'info',
             at,
           );
+        } else if (launch.statusOnly) {
+          launch.turn = { reminded: false };
         } else if (!launch.turn) return;
+        delete launch.statusOnly;
         break;
       }
       default:
