@@ -73,6 +73,15 @@ export function focusFirstPart(view: HTMLElement): boolean {
   return focusFirstOf(columnsOf(view).flatMap(partsOf));
 }
 
+const headerOf = (view: HTMLElement) =>
+  [...view.querySelectorAll<HTMLElement>('[data-part-header]')].find(shown);
+
+/** Focuses the header of a view, as useParts reads it. False when it has none. */
+export function focusHeader(view: HTMLElement | null): boolean {
+  const header = view && headerOf(view);
+  return !!header && focusPart(header);
+}
+
 /**
  * Lets Shift and an arrow move between the parts of a view, the element of ref. The columns
  * of the view are its `data-part-column` elements, or the view itself when it has none. The
@@ -85,12 +94,24 @@ export function focusFirstPart(view: HTMLElement): boolean {
  * column that takes the focus itself and holds parts, goes to the part after or before the
  * focus. A move from outside every column, or past the first or the last part in its
  * direction, goes on to the zones of the window.
+ * An element above the columns, marked `data-part` and `data-part-header`, is a header. Up from
+ * the first part of a column goes to it, and Down from it goes to the first column. Left and
+ * Right step through its controls.
  */
 export function useParts(ref: RefObject<HTMLElement | null>) {
   useOwnMoves(ref, (move: Move, target: HTMLElement) => {
     const view = ref.current;
     if (!view) return false;
     const columns = columnsOf(view);
+    const header = headerOf(view);
+    if (header?.contains(target)) {
+      if (move === 'down') return focusFirstPart(view);
+      if (move === 'up') return false;
+      const controls = own(header, focusable);
+      const next = controls[controls.indexOf(target) + (move === 'right' ? 1 : -1)];
+      next?.focus();
+      return !!next;
+    }
     const column = columns.find((item) => item.contains(target));
     if (!column) return false;
     const parts = partsOf(column);
@@ -99,7 +120,7 @@ export function useParts(ref: RefObject<HTMLElement | null>) {
     const after = (part: HTMLElement) =>
       !!(target.compareDocumentPosition(part) & Node.DOCUMENT_POSITION_FOLLOWING);
     const before = index === -1 ? parts.filter((part) => !after(part)) : parts.slice(0, index);
-    if (move === 'up') return focusFirstOf(before.reverse());
+    if (move === 'up') return focusFirstOf(before.reverse()) || focusHeader(view);
     if (move === 'down')
       return focusFirstOf(index === -1 ? parts.filter(after) : parts.slice(index + 1));
     const next = columns[columns.indexOf(column) + (move === 'right' ? 1 : -1)];

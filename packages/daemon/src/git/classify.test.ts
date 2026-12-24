@@ -55,9 +55,17 @@ describe('classifyFile', () => {
   });
 
   it('folds a pure rename', () => {
-    expect(
-      classifyFile(file('b.go', { status: 'renamed', oldPath: 'a.go' }), null, false, noMoves).role,
-    ).toBe('mechanical');
+    const moved = file('b.go', { status: 'renamed', oldPath: 'a.go', additions: 0 });
+    expect(classifyFile(moved, null, false, noMoves).role).toBe('mechanical');
+  });
+
+  it.each([
+    ['with counted lines', { additions: 3, tooLarge: true }],
+    ['with lines that nobody counted', { additions: 0, tooLarge: true }],
+    ['with counted lines and no size mark', { additions: 0, deletions: 2 }],
+  ])('does not fold a changed rename without hunks, %s', (_name, patch) => {
+    const moved = file('b.go', { status: 'renamed', oldPath: 'a.go', ...patch });
+    expect(classifyFile(moved, null, false, noMoves)).toEqual({ role: 'core', reason: null });
   });
 
   it('folds a file whose only change follows files that the diff moved', () => {

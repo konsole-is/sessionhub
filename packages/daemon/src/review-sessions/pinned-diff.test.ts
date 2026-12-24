@@ -38,6 +38,49 @@ describe('pinnedDiff', manyGitCommands, () => {
     expect(byPath.get('image.bin')).toMatchObject({ binary: true });
   });
 
+  it('counts the lines of a file whose diff is too large to show', async () => {
+    const repo = fetchedRepo();
+    repo.git(repo.dir, 'checkout', '-q', '--detach', repo.head);
+    const commit = (name: string) => {
+      repo.git(repo.dir, 'add', '.');
+      repo.git(repo.dir, 'commit', '-q', '-m', name);
+      return repo.git(repo.dir, 'rev-parse', 'HEAD');
+    };
+    writeFileSync(join(repo.dir, 'lines.txt'), 'old\n'.repeat(3));
+    writeFileSync(join(repo.dir, 'long.txt'), 'old\n');
+    const base = commit('base');
+    writeFileSync(join(repo.dir, 'lines.txt'), 'new line of text\n'.repeat(600_000));
+    writeFileSync(join(repo.dir, 'long.txt'), `${'+'.repeat(25 * 1024 * 1024)}\nlast\n`);
+    const files = await pinnedDiff(repo.dir, base, commit('head'));
+    expect(files).toMatchObject([
+      { path: 'lines.txt', tooLarge: true, hunks: [], additions: 600_000, deletions: 3 },
+      { path: 'long.txt', tooLarge: true, hunks: [], additions: 2, deletions: 1 },
+    ]);
+  });
+
+  it('does not call a rename too large when the diff as a whole is at its limit', async () => {
+    const repo = fetchedRepo();
+    repo.git(repo.dir, 'checkout', '-q', '--detach', repo.head);
+    const write = (index: number, length: number) =>
+      writeFileSync(join(repo.dir, `a${index}.txt`), `${'x'.repeat(length)}\n`);
+    const commit = (...args: string[]) => {
+      repo.git(repo.dir, 'add', '.');
+      repo.git(repo.dir, 'commit', '-q', '-m', 'more', ...args);
+      return repo.git(repo.dir, 'rev-parse', 'HEAD');
+    };
+    writeFileSync(join(repo.dir, 'y.txt'), 'moved\n');
+    const base = commit();
+    for (let index = 0; index < 8; index++) write(index, 8_000_000);
+    write(8, 1_000_000);
+    const { text } = await diffCommitsText(repo.dir, base, commit());
+    write(8, 1_000_000 + 64 * 1024 * 1024 - text.length);
+    repo.git(repo.dir, 'mv', 'y.txt', 'z.txt');
+    const files = await pinnedDiff(repo.dir, base, commit('--amend'));
+    expect(files).toHaveLength(10);
+    expect(files.filter((file) => file.tooLarge)).toEqual([]);
+    expect(files.at(-1)).toMatchObject({ path: 'z.txt', status: 'renamed' });
+  });
+
   it('ignores uncommitted edits and new commits in the worktree', async () => {
     const repo = fetchedRepo();
     const before = await pinnedDiff(repo.dir, repo.mergeBase, repo.head);

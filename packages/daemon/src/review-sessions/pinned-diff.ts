@@ -15,7 +15,8 @@ export async function pinnedDiff(
 ): Promise<DiffFile[]> {
   const { text, tooLarge } = await diffCommitsText(mainCheckout, base, head);
   const files = parseDiff(text);
-  for (const index of tooLarge) files[index]!.tooLarge = true;
+  for (const { index, ...lines } of tooLarge)
+    Object.assign(files[index]!, lines, { tooLarge: true });
   return files;
 }
 

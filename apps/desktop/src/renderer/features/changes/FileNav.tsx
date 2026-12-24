@@ -48,6 +48,8 @@ interface FileNavProps {
   byPullRequest?: boolean;
   /** True when the list is a column of its own among the parts of the view. */
   column?: boolean;
+  /** A new number opens the groups that hold the selected file and scrolls to its row. */
+  reveal?: number;
 }
 
 const folded = (file: ChangeFile) => file.role === 'generated' || file.role === 'mechanical';
@@ -55,6 +57,19 @@ const folded = (file: ChangeFile) => file.role === 'generated' || file.role === 
 /** The first file of a group that is not reviewed, or its first file when all are. */
 export function firstToReview(change: Change): ChangeFile | undefined {
   return change.files.find((file) => !file.reviewed) ?? change.files[0];
+}
+
+/**
+ * The file to read next in a folder: its first file that is not reviewed, without the files that
+ * the base branch already has. Its first file when nothing waits for a review.
+ */
+export function nextInFolder(workspace: Workspace): ChangeFile | undefined {
+  return (
+    workspace.changes
+      .filter((change) => change.kind !== 'landed')
+      .flatMap((change) => change.files)
+      .find((file) => !file.reviewed) ?? workspace.changes[0]?.files[0]
+  );
 }
 
 /** A merged folder whose files main has: nothing in it waits for a review. */
@@ -192,13 +207,14 @@ function BranchLine({ workspace, showName }: { workspace: Workspace; showName: b
  * path of the file on screen when the group holds it. Each new number in `reveal` opens the
  * group again if it holds that file, and so does a mount with a number above 0.
  */
-function useGroupOpen(startsOpen: boolean, done: boolean, held: string | null, reveal = 0) {
+function useGroupOpen(startsOpen: boolean, done: boolean, held: string | null, reveal: number) {
   const [open, setOpen] = useState<boolean | null>(reveal > 0 && held !== null ? true : null);
   const [seen, setSeen] = useState({ done, held, reveal });
   if (seen.done !== done || seen.held !== held || seen.reveal !== reveal) {
     setSeen({ done, held, reveal });
-    if (done && !seen.done) setOpen(null);
-    else if (held !== null && (held !== seen.held || reveal !== seen.reveal)) setOpen(true);
+    if (held !== null && reveal !== seen.reveal) setOpen(true);
+    else if (done && !seen.done) setOpen(null);
+    else if (held !== null && held !== seen.held) setOpen(true);
   }
   return [open ?? (startsOpen && !done), setOpen] as const;
 }
@@ -271,8 +287,6 @@ interface GroupProps {
   workspace: Workspace;
   /** The groups sit under a heading that names the branch and the pull request. */
   underHeading?: boolean;
-  /** Counts how often the heading asked its groups to show the file on screen. */
-  reveal?: number;
   showName: boolean;
   diffs: Map<string, DiffFile>;
   openThreads: Map<string, number>;
@@ -282,6 +296,8 @@ interface GroupProps {
   /** Opens a file and moves the focus to its row. */
   onEnter: (file: FileRef) => void;
   fileBadge?: (file: FileRef) => ReactNode;
+  /** A new number asks the groups to show the file on screen. */
+  reveal: number;
 }
 
 /**
@@ -424,7 +440,7 @@ function MergedGroup(props: GroupProps) {
   const { workspace, showName, selected, onSelect } = props;
   const files = workspace.changes.flatMap((change) => change.files);
   const held = heldPath(selected, workspace, files);
-  const [open, setOpen] = useGroupOpen(false, false, held);
+  const [open, setOpen] = useGroupOpen(false, false, held, props.reveal);
   const onTitle = () => {
     if (open) return setOpen(false);
     setOpen(true);
@@ -463,10 +479,10 @@ function PullRequestSection(props: GroupProps) {
   const reviewedCount = toReview.filter((file) => file.reviewed).length;
   const done = toReview.length > 0 && reviewedCount === toReview.length;
   const held = heldPath(selected, workspace, files);
-  const [open, setOpen] = useGroupOpen(toReview.length > 0, done, held);
+  const [open, setOpen] = useGroupOpen(toReview.length > 0, done, held, props.reveal);
   const [reveal, setReveal] = useState(open ? 0 : 1);
   if (!open && reveal === 0) setReveal(1);
-  const next = toReview.find((file) => !file.reviewed) ?? files[0];
+  const next = nextInFolder(workspace);
   const onTitle = () => {
     if (open) return setOpen(false);
     setOpen(true);
@@ -500,7 +516,13 @@ function PullRequestSection(props: GroupProps) {
     content = (
       <ul>
         {workspace.changes.map((change) => (
-          <ChangeGroup key={change.id} change={change} {...props} underHeading reveal={reveal} />
+          <ChangeGroup
+            key={change.id}
+            change={change}
+            {...props}
+            underHeading
+            reveal={props.reveal + reveal}
+          />
         ))}
       </ul>
     );
@@ -609,6 +631,7 @@ export function FileNav({
   fileBadge,
   byPullRequest = false,
   column = false,
+  reveal = 0,
 }: FileNavProps) {
   const open = useMemo(() => {
     const ready: Thread[] = [];
@@ -651,6 +674,14 @@ export function FileNav({
     row.focus();
     focusRow.current = null;
   });
+  const revealed = useRef(reveal);
+  useEffect(() => {
+    if (revealed.current === reveal) return;
+    revealed.current = reveal;
+    nav.current
+      ?.querySelector('[data-file-key][aria-current="true"]')
+      ?.scrollIntoView({ block: 'nearest' });
+  }, [reveal]);
   const onEnter = (file: FileRef) => {
     focusRow.current = fileKey(file.root, file.path);
     onSelect(file);
@@ -713,6 +744,7 @@ export function FileNav({
             selected,
             onSelect,
             onEnter,
+            reveal,
             ...(fileBadge ? { fileBadge } : {}),
           };
           if (headings) return <PullRequestSection key={workspace.root} {...group} />;
