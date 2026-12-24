@@ -104,10 +104,15 @@ describe('DrawingStore', () => {
     expect(() => store.keepOnly('')).not.toThrow();
     mkdirSync(join(dir, 'store'));
     writeFileSync(join(dir, 'store', 'notes.txt'), '');
-    const [used, unused] = [read(svg('<g/>')), read(svg('<b/>'))];
-    store.add(used);
-    store.add(unused);
-    store.keepOnly(JSON.stringify({ scenes: [{ drawing: used.name }] }));
-    expect(readdirSync(join(dir, 'store')).sort()).toEqual([`${used.name}.svg`, 'notes.txt']);
+    const drawings = ['<g/>', '<b/>', '<a/>'].map((content) => read(svg(content)));
+    for (const drawing of drawings) store.add(drawing);
+    const [used, escaped] = drawings.map(({ name }) => name);
+    const json = JSON.stringify({ scenes: [{ drawing: used }, { drawing: escaped }] });
+    store.keepOnly(
+      json.replace(escaped!, escaped!.replace('d', '\\u0064').replace('-', '\\u002D')),
+    );
+    expect(readdirSync(join(dir, 'store')).sort()).toEqual(
+      [`${used}.svg`, `${escaped}.svg`, 'notes.txt'].sort(),
+    );
   });
 });

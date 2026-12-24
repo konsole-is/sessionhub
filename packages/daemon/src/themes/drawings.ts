@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { SaxesParser } from 'saxes';
 import { writeAtomically } from '../fs/atomic-write.ts';
+import { readRegularFile } from '../fs/regular-file.ts';
 
 /** The largest SVG file that a theme can hold. */
 export const MAX_DRAWING_BYTES = 256 * 1024;
@@ -59,13 +60,12 @@ function xmlProblem(svg: string): string | null {
 
 /** Reads an SVG file. Throws with the reason for one that cannot be a drawing. */
 export function readDrawing(path: string): Drawing {
-  const file = statSync(path, { throwIfNoEntry: false });
-  if (!file?.isFile()) throw new Error(`there is no file ${path}`);
-  if (file.size > MAX_DRAWING_BYTES)
-    throw new Error(`${path} is larger than ${MAX_DRAWING_BYTES / 1024} KiB`);
+  const file = readRegularFile(path, MAX_DRAWING_BYTES, { followSymlinks: true });
+  if (!file) throw new Error(`there is no file ${path} that sessionhub can read`);
+  if (file.truncated) throw new Error(`${path} is larger than ${MAX_DRAWING_BYTES / 1024} KiB`);
   let text: string;
   try {
-    text = new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(path));
+    text = new TextDecoder('utf-8', { fatal: true }).decode(file.bytes);
   } catch {
     throw new Error(`${path} is not a text in UTF-8`);
   }
@@ -99,8 +99,11 @@ export class DrawingStore {
     writeAtomically(this.path(name), svg);
   }
 
-  /** Deletes each drawing whose name is not in `text`, such as the text of the configuration file. */
-  keepOnly(text: string): void {
+  /** Deletes each drawing that `json` does not name. The text can be JSON that does not parse. */
+  keepOnly(json: string): void {
+    const text = json.replace(/\\u([0-9a-f]{4})/gi, (_, code: string) =>
+      String.fromCharCode(parseInt(code, 16)),
+    );
     let files: string[];
     try {
       files = readdirSync(this.dir);
