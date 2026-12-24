@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, test, type Page } from '@playwright/test';
+import { resolvePaths } from '@sessionhub/protocol/node';
 import {
   agentScript,
   cliBin,
@@ -55,6 +56,18 @@ test('a theme stays after a restart, and one command brings the default look bac
     expect(atStart).toMatchObject({ use: 'daylight' });
 
     expect(await beside(app)).toBe(daylight);
+    await app.close();
+    app = undefined;
+
+    // The daemon keeps its configuration while the file is broken, and both colors follow it.
+    const { config: file } = resolvePaths(daemon.env);
+    const saved = readFileSync(file, 'utf8');
+    writeFileSync(file, '{"theme":');
+    app = await launchApp(daemon, profile);
+    page = app.window;
+    await expect.poll(() => background(page)).toBe(daylight);
+    await expect.poll(() => beside(app!)).toBe(daylight);
+    writeFileSync(file, saved);
 
     await promisify(execFile)(process.execPath, [cliBin, 'theme', 'reset'], { env: daemon.env });
     await expect.poll(() => background(page)).toBe('#0e0e10');
