@@ -69,6 +69,13 @@ describe('The search of Settings', () => {
     expect(tabButton('Agents')).toHaveAccessibleDescription('1 match');
   });
 
+  it('finds a built-in theme by its name', async () => {
+    const { user } = await openSettings('general');
+    await user.type(searchBox(), 'phosphor');
+    expect(screen.getByRole('button', { name: 'Apply Phosphor' })).toBeVisible();
+    expect(tabButton('Themes')).toHaveAccessibleDescription('1 match');
+  });
+
   it('shows a setting again when an edit of the search matches it', async () => {
     const { user } = await openSettings('general');
     await user.type(searchBox(), 'focused windox');

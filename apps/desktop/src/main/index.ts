@@ -27,6 +27,7 @@ import {
 import { Inbox, isCurrentPopup } from './inbox.ts';
 import { AlertNavigation, presentAlert } from './alerts.ts';
 import { resolvePaths, type CliCommand } from '@sessionhub/protocol/node';
+import { themeSettingsSchema, type ThemeSettings } from '@sessionhub/protocol/themes';
 import { channels } from '../shared/bridge.ts';
 import { DaemonConnection, workspaceCli } from './daemon-connection.ts';
 import { onPageEnd } from './terminal-attachments.ts';
@@ -41,7 +42,7 @@ import { needsX11Restart, readX11Setting, X11_SWITCH } from './x11-setting.ts';
 import { createMainWindow, createPanelWindow, isAppPage } from './windows.ts';
 import { toggleMaximize } from './window-frame.ts';
 import { MinimizeToPanel } from './minimize-to-panel.ts';
-import { readSetting } from './settings.ts';
+import { readSetting, readThemeSettings, windowBackground } from './settings.ts';
 import { panelPosition, readPanelPosition, savePanelPosition } from './panel-position.ts';
 import { deleteModel, ensureModel, listModels } from './speech/download.ts';
 import { allowCheck, allowRequest } from './speech/permissions.ts';
@@ -97,6 +98,12 @@ async function takeLoginShellPath(): Promise<void> {
 
 let mainWindow: BrowserWindow | null = null;
 let panelWindow: BrowserWindow | null = null;
+/**
+ * The theme settings that the daemon answered last, or null before it did. The daemon keeps its
+ * configuration while the file is broken, so the file can differ.
+ */
+let daemonTheme: ThemeSettings | null = null;
+const themeSettings = () => daemonTheme ?? readThemeSettings();
 
 function broadcast(channel: string, ...args: unknown[]): void {
   for (const window of BrowserWindow.getAllWindows()) window.webContents.send(channel, ...args);
@@ -104,7 +111,7 @@ function broadcast(channel: string, ...args: unknown[]): void {
 
 function openMain(): BrowserWindow {
   if (!mainWindow || mainWindow.isDestroyed()) {
-    mainWindow = createMainWindow();
+    mainWindow = createMainWindow(windowBackground(themeSettings()));
     mainWindow.on('closed', () => {
       mainWindow = null;
       // A hidden panel would keep the app running with no window to see.
@@ -353,6 +360,9 @@ function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inb
       (changes) => confirmCommands(BrowserWindow.fromWebContents(event.sender), changes),
     ),
   );
+  ipcMain.on(channels.startTheme, (event) => {
+    event.returnValue = isAppPage(event.senderFrame?.url ?? '') ? themeSettings() : null;
+  });
   handle(channels.clipboardRead, () => clipboard.readText());
   handle(channels.clipboardWrite, (_event, text: string) => clipboard.writeText(text));
   handle(
@@ -504,9 +514,22 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
           // The next connection or change of a review retries unread notices.
         });
     };
+    const syncBackground = () => {
+      void connection
+        .request('config.get', {}, 0)
+        .then(({ theme }) => {
+          daemonTheme = themeSettingsSchema.parse(theme);
+          // The color shows beside the page while the window grows.
+          mainWindow?.setBackgroundColor(windowBackground(daemonTheme));
+        })
+        .catch(() => {
+          // The next connection or change of the configuration asks again.
+        });
+    };
     connection.on('state', (state) => {
       broadcast(channels.connection, state);
       if (state === 'connected') {
+        syncBackground();
         syncGit();
         syncReviews();
       }
@@ -514,9 +537,11 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
     connection.on('notification', (name, params) => {
       broadcast(channels.notification, name, params);
       if (name === 'changed') {
-        const { topic } = params as Notifications['changed'];
+        const { topic, sessionId } = params as Notifications['changed'];
         if (topic === 'git') syncGit();
         if (topic === 'reviews') syncReviews();
+        // A changed configuration arrives as this notice.
+        if (topic === 'sessions' && !sessionId) syncBackground();
       }
       if (name === 'git.alert' || name === 'session.alert')
         void showAlert(connection, params as GitAlert | SessionAlert, inbox);

@@ -1,0 +1,64 @@
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: var(--border-width) var(--border-style) var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-fill);
+  box-shadow: var(--panel-shadow);
+}
+
+.card[data-in-use] {
+  border-color: var(--accent);
+}
+
+.picture {
+  height: 196px;
+  overflow: hidden;
+  border-bottom: var(--border-width) var(--border-style) var(--border);
+}
+
+.about {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px 14px;
+}
+
+.nameRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.name {
+  margin: 0;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.description {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.cardButtons {
+  display: flex;
+  flex: none;
+  gap: var(--space-2);
+  margin-top: auto;
+  padding-top: 4px;
+}

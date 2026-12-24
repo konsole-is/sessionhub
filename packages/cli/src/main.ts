@@ -17,6 +17,7 @@ Usage:
   sessionhub install [--agent claude|codex|both] [--config-dir <folder>] [--status]
   sessionhub uninstall [--agent claude|codex|both] [--config-dir <folder>]
   sessionhub daemon start|stop|status|run
+  sessionhub theme reset              (back to the default look)
   sessionhub hook <agent> <event>     (run by agent hooks)
   sessionhub mcp                      (run by agents as an MCP server)
 
@@ -240,6 +241,20 @@ async function run(argv: string[]): Promise<number> {
     }
     case 'daemon':
       return daemonCommand(rest[0]);
+    case 'theme': {
+      if (rest[0] !== 'reset' || rest.length > 1) {
+        process.stderr.write(usage);
+        return 2;
+      }
+      const { midnight } = await import('@sessionhub/protocol/themes');
+      await withDaemon(async (client) => {
+        const config = await client.request('config.get', {});
+        const theme = { ...config.theme, use: midnight.id };
+        await client.request('config.set', { config: { ...config, theme } });
+      });
+      process.stdout.write(`sessionhub uses the theme ${midnight.name} again.\n`);
+      return 0;
+    }
     case 'open': {
       const { values, positionals } = parseArgs({
         args: rest,
