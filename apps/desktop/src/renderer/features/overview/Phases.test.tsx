@@ -343,6 +343,20 @@ describe('Phases with the steps of a project plan', () => {
     expect(row('Wire the click')).not.toHaveTextContent('Step 1');
   });
 
+  it('keeps a choice with the project step when phases with one title change places', async () => {
+    const build = (stepId: string): Phase => ({
+      title: 'Build',
+      state: 'done',
+      stepId,
+      items: [{ title: `Part of ${stepId}`, state: 'done' }],
+    });
+    const { rerender } = render(<Phases compact phases={[build('a'), build('b')]} />);
+    await userEvent.setup().click(screen.getAllByRole('button', { name: /Build/ })[0]!);
+    rerender(<Phases compact phases={[build('b'), build('a')]} />);
+    expect(screen.getByText('Part of a')).toBeVisible();
+    expect(screen.queryByText('Part of b')).toBeNull();
+  });
+
   it('dims nothing without a lit step', () => {
     render(<Phases compact phases={[linked, mixed]} stepTag={stepTag} />);
     expect(row('Add the button')).not.toHaveAttribute('data-dimmed');

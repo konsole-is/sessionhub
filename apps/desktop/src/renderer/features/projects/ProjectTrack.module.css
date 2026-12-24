@@ -18,12 +18,22 @@
   font-size: var(--text-sm);
 }
 
-.head > * {
+/* The place changes with the pointer. If the line wrapped, the track would move away from it. */
+.head > *,
+.place > :first-child {
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.head > span {
-  text-align: right;
+.place {
+  display: flex;
+}
+
+.place > :last-child {
+  flex: none;
+  white-space: pre;
 }
 
 .head button,

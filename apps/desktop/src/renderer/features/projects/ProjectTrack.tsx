@@ -18,7 +18,7 @@ export interface TrackStop {
   number: number;
   /** The phase of the project that holds the step, or undefined for a step in none. */
   phase: DesignPhase | undefined;
-  /** Whether the session holds the step, or reported work for it. */
+  /** Whether the session holds the step, or reported work for a step that no session holds. */
   mine: boolean;
 }
 
@@ -39,7 +39,8 @@ export function trackStops(view: ProjectView, sessionId: string, reported: Phase
       step,
       phase,
       number: index + 1,
-      mine: step.sessionId === sessionId || worksOn.has(step.id),
+      // The last report of a session can still name a step that another session holds now.
+      mine: step.sessionId === sessionId || (step.sessionId === null && worksOn.has(step.id)),
     }));
 }
 
@@ -60,8 +61,8 @@ export function StepNumber({ stop, lit }: { stop: TrackStop; lit: boolean }) {
 
 /**
  * The plan of the project as a line with one stop for each step. The steps of this session
- * show their number, and a click on one lights it. The line below names the stop that the
- * pointer or the focus is on, else the lit one, else the step that the session is at.
+ * show their number, and a click on one lights it. The line below names the stop under the
+ * pointer, else the one with the focus, else the lit one, else the step that the session is at.
  */
 export function ProjectTrack({
   view,
@@ -80,21 +81,22 @@ export function ProjectTrack({
   sessionTitles: ReadonlyMap<string, string>;
   onOpenProject?: ((projectId: string) => void) | undefined;
 }) {
-  const [pointed, setPointed] = useState<string | null>(null);
+  const [hovered, setHovered] = useState<string | null>(null);
+  const [focused, setFocused] = useState<string | null>(null);
   const track = useRef<HTMLDivElement>(null);
   useArrowList(track, { items: '[data-stop]', orientation: 'horizontal' });
   const byId = (id: string | null) => stops.find((stop) => stop.step.id === id);
   const at = currentStop(stops);
-  const named = byId(pointed) ?? byId(lit) ?? at;
+  const named = byId(hovered) ?? byId(focused) ?? byId(lit) ?? at;
   const holderOf = ({ step, mine }: TrackStop) => {
     if (mine) return 'This session';
     if (step.sessionId === null) return 'No session';
     return sessionTitles.get(step.sessionId) ?? 'Another session';
   };
   const point = (stop: TrackStop) => ({
-    onMouseEnter: () => setPointed(stop.step.id),
-    onFocus: () => setPointed(stop.step.id),
-    onBlur: () => setPointed(null),
+    onMouseEnter: () => setHovered(stop.step.id),
+    onFocus: () => setFocused(stop.step.id),
+    onBlur: () => setFocused(null),
   });
   return (
     <section className={styles.area} aria-label="This session in the project">
@@ -106,7 +108,7 @@ export function ProjectTrack({
         ) : (
           <strong>{view.project.name}</strong>
         )}
-        {named && <span>{placeOf(named, view, stops.length)}</span>}
+        {named && <PlaceInPlan stop={named} view={view} steps={stops.length} />}
       </div>
       {stops.length > 0 && (
         <div
@@ -114,7 +116,7 @@ export function ProjectTrack({
           className={styles.track}
           role="group"
           aria-label="Steps of the project"
-          onMouseLeave={() => setPointed(null)}
+          onMouseLeave={() => setHovered(null)}
         >
           {stops.map((stop, index) => {
             const { step, number, mine, phase } = stop;
@@ -178,8 +180,21 @@ function currentStop(stops: TrackStop[]): TrackStop | undefined {
   return first('waiting') ?? first('doing') ?? first('next') ?? mine.at(-1);
 }
 
-function placeOf({ phase, number }: TrackStop, view: ProjectView, steps: number): string {
-  if (!phase) return `Step ${number} of ${steps}`;
+function PlaceInPlan({
+  stop: { phase, number },
+  view,
+  steps,
+}: {
+  stop: TrackStop;
+  view: ProjectView;
+  steps: number;
+}) {
+  if (!phase) return <span className={styles.place}>{`Step ${number} of ${steps}`}</span>;
   const plan = view.design!.phases;
-  return `${phase.title}, phase ${plan.indexOf(phase) + 1} of ${plan.length}`;
+  return (
+    <span className={styles.place} title={phase.title}>
+      <span>{phase.title}</span>
+      <span>{`, phase ${plan.indexOf(phase) + 1} of ${plan.length}`}</span>
+    </span>
+  );
 }

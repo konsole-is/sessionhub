@@ -227,14 +227,19 @@
   white-space: nowrap;
 }
 
-.phase,
-.phaseItem {
-  transition: opacity 140ms;
-}
-
+/* One gray for all the colors in the row. Opacity makes the text and the links too faint to read. */
 .phase[data-dimmed],
 .phaseItem[data-dimmed] {
-  opacity: 0.35;
+  --text: var(--text-dim);
+  --text-soft: var(--text-dim);
+  --text-muted: var(--text-dim);
+  --accent: var(--text-dim);
+  --accent-hover: var(--text-dim);
+  --attention: var(--text-dim);
+  --done: var(--text-dim);
+  --danger: var(--text-dim);
+  --private: var(--text-dim);
+  color: var(--text-dim);
 }
 
 .phaseItems {

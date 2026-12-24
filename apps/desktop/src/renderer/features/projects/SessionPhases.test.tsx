@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -127,6 +127,14 @@ describe('SessionPhases', () => {
     expect(await own('Release notes')).toBeVisible();
   });
 
+  it('names the new session of a step after a move, also while the old session reports it', async () => {
+    setup([{ title: 'Old work', state: 'done', stepId: 'format' }, drawButton]);
+    await waitFor(async () =>
+      expect((await stopNames())[0]).toBe('Step 1, File format, Done, Export CLI'),
+    );
+    expect(within(await track()).queryByRole('button', { name: /File format/ })).toBeNull();
+  });
+
   it.each([
     { case: 'one that waits', states: ['doing', 'waiting', 'next'], named: 'B' },
     { case: 'one that runs', states: ['done', 'next', 'doing'], named: 'C' },
@@ -154,6 +162,17 @@ describe('SessionPhases', () => {
     await user.tab();
     expect(await area()).not.toHaveTextContent('Release notes');
     expect(await area()).toHaveTextContent('Export button');
+  });
+
+  it('names the step under the focus again when the pointer leaves another step', async () => {
+    setup([drawButton]);
+    const user = userEvent.setup();
+    const guideStop = await own('Write the guide');
+    act(() => guideStop.focus());
+    await user.hover(within(await track()).getByRole('img', { name: /Release notes/ }));
+    expect(await area()).toHaveTextContent('Release notes');
+    await user.unhover(await track());
+    expect(await area()).toHaveTextContent('Write the guide');
   });
 
   it('dims the work for other steps after a click on a step, until the next click', async () => {
