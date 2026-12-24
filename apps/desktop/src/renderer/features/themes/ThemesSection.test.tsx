@@ -309,6 +309,24 @@ describe('the theme editor', () => {
     expect(stored().saved.map((theme) => theme.name)).toEqual(['My Neon', 'b', 'c', 'd', 'e']);
   });
 
+  it('does not replace a theme that came into use while the save waited', async () => {
+    const saved = ['a', 'b', 'c', 'd', 'e'].map((id) => own(id));
+    const { press, saveConfig, user } = setup(withTheme({ use: 'a', saved }));
+    const end = holdSave(saveConfig);
+    await press('Notifications');
+    await user.click(await screen.findByRole('switch', { name: 'Play a sound' }));
+    await press('Themes');
+    await press('Customize Neon');
+    await press('Save');
+    const dialog = await screen.findByRole('dialog', { name: 'Replace a saved theme?' });
+    await user.click(within(dialog).getByRole('radio', { name: 'c' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Replace' }));
+    end({ saved: true, config: withTheme({ use: 'c', saved }) });
+    expect(await within(dialog).findByText(/The app uses “c” now/)).toBeVisible();
+    expect(within(dialog).queryByRole('radio', { name: 'c' })).toBeNull();
+    expect(saveConfig).toHaveBeenCalledTimes(1);
+  });
+
   it('shows the shade that code gets in Changes', async () => {
     const { press } = setup(withTheme({}));
     await press('Customize Midnight');
