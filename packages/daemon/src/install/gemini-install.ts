@@ -165,7 +165,8 @@ export function geminiSetup(
     if (data.sessionhub !== undefined && !Object.keys(owned.hooks).length)
       throw new Error('The sessionhub hook group already exists.');
     let current = true;
-    let changed = false;
+    let changed =
+      action === 'remove' && data.sessionhub !== undefined && !Object.keys(entries).length;
     const prefix = action === 'remove' ? '' : hookPrefix(cli, platform);
     for (const [event, wanted] of Object.entries(hooksFor(prefix))) {
       const entry = entries[event];

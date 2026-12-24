@@ -233,6 +233,31 @@ it('checks higher-priority skills beside the selected Gemini profile', () => {
   expect(geminiSetup(config, cli, 'install').skills).toBe(true);
 });
 
+it('removes an empty hook group left by a partial installation so Connect can run again', () => {
+  geminiSetup(config, cli, 'install');
+  const other = { tool: { Stop: [{ type: 'command', command: 'other' }] } };
+  writeFileSync(hooks, JSON.stringify({ ...other, sessionhub: {} }));
+  unlinkSync(mcp);
+  unlinkSync(skill());
+  expect(geminiSetup(config, cli, 'remove')).toMatchObject({ managed: false });
+  expect(json(hooks)).toEqual(other);
+  expect(existsSync(join(config, '.sessionhub.json'))).toBe(false);
+  expect(geminiSetup(config, cli, 'install')).toMatchObject({
+    hooks: true,
+    mcp: true,
+    skills: true,
+  });
+});
+
+it('preserves an empty hook group without an ownership record', () => {
+  mkdirSync(config, { recursive: true });
+  const original = '{"sessionhub":{}}';
+  writeFileSync(hooks, original);
+  expect(geminiSetup(config, cli, 'install').problem).toContain('already exists');
+  geminiSetup(config, cli, 'remove');
+  expect(read(hooks)).toBe(original);
+});
+
 it('reports a disabled hook group and removes only the owned events', () => {
   geminiSetup(config, cli, 'install');
   const current = json(hooks);

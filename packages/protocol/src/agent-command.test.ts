@@ -221,6 +221,36 @@ it('keeps global declarations separate from a temporary home', () => {
   });
 });
 
+it.each([
+  'if test -n "$WORK"; then declare -x HOME=/work; fi; agy',
+  'test -n "$WORK" && declare -gx HOME=/work; agy',
+  'setup() { declare -gx HOME=/work; }; test -z "$WORK" || setup; agy',
+  'run() { if test -n "$WORK"; then local HOME=/work; fi; agy; }; run',
+  'case "$MODE" in work) declare -x HOME=/work ;; esac; agy',
+  'test -n "$WORK" && { echo ready; declare -gx HOME=/work; }; agy',
+  'if test -n "$WORK"; then builtin export HOME=/work; fi; agy',
+  'test -n "$WORK" && command declare -gx HOME=/work; agy',
+  'while test -n "$WORK"; do declare -x HOME=/work; break; done; agy',
+])('does not assume a conditional home in %s', (profile) => {
+  expect(agyCommand(profile)).toEqual({ home: null });
+});
+
+it('uses a literal launch override even after a conditional home change', () => {
+  expect(agyCommand('test -n "$WORK" && declare -x HOME=/work; HOME=/fixed agy')).toEqual({
+    home: '/fixed',
+  });
+  expect(agyCommand('declare -x HOME=/work && agy')).toEqual({ home: '/work' });
+  expect(agyCommand('run() { local HOME=/work; agy; }; test -n "$WORK" && run')).toEqual({
+    home: '/work',
+  });
+  expect(agyCommand('test -n "$WORK" && command -v declare HOME=/work; agy')).toEqual({
+    home: undefined,
+  });
+  expect(agyCommand('if true; then echo ready; fi; declare -x HOME=/work; agy')).toEqual({
+    home: '/work',
+  });
+});
+
 it('checks every assignment before choosing the Gemini home', () => {
   expect(agyCommand('A=1 HOME=/work; agy')).toEqual({ home: null });
   expect(agyCommand('A=1 HOME="$WORK_HOME" && agy')).toEqual({ home: null });
