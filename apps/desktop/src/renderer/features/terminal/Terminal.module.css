@@ -235,7 +235,11 @@
     var(--accent) 5px,
     transparent 5px
   );
-  outline: none;
+}
+
+.resizer:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 
 .resizer[aria-orientation='horizontal'] {
