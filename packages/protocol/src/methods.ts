@@ -7,6 +7,7 @@ import type {
   FileLocation,
   GitAlert,
   GitView,
+  GithubReady,
   InstallStatus,
   LauncherEntry,
   Overview,
@@ -24,6 +25,7 @@ import type {
   ReviewView,
   Session,
   SessionAlert,
+  SetupFolder,
   Terminal,
   Thread,
   ReviewReplyTarget,
@@ -585,6 +587,13 @@ export interface Methods {
    * repository with an entry in `worktrees.repositories`, sorted by path.
    */
   'repositories.list': { params: Record<string, never>; result: RepositoryRow[] };
+  /**
+   * The folders of `roots`, then the common folders in the home folder that hold a repository. A
+   * daemon that does not name the feature 'setup-checks' has no `setup` methods.
+   */
+  'setup.folders': { params: Record<string, never>; result: SetupFolder[] };
+  /** Asks GitHub, so it can take some seconds. */
+  'setup.github': { params: Record<string, never>; result: GithubReady };
   'agents.models': {
     params: { agent: 'claude' | 'codex' };
     result: Array<{ value: string; label: string }>;

@@ -66,6 +66,8 @@ export function installBridge(handlers: Handlers = {}) {
     onConnection: () => () => {},
     daemonInfo: async () => ({ app: '0.0.0', daemon: '0.0.0', features: [...FEATURES] }),
     restartDaemon: vi.fn(async () => true),
+    lookAgain: async () => false,
+    pickFolder: async () => null,
     clipboard: {
       readText: async () => '',
       writeText: async () => {},

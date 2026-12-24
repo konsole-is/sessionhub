@@ -36,7 +36,8 @@ import { loginShellPath } from './login-shell.ts';
 import { installMenu } from './menu.ts';
 import { openInEditor, openTarget, projectReference } from './open-path.ts';
 import { checkRendererMethod } from './renderer-methods.ts';
-import { restartDaemon } from './restart-daemon.ts';
+import { lookAgain } from './look-again.ts';
+import { restartDaemon, type Restartable } from './restart-daemon.ts';
 import { confirmCommands } from './confirm-commands.ts';
 import { saveConfig } from './save-config.ts';
 import { ThemeTrials } from './theme-trial.ts';
@@ -337,28 +338,37 @@ function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inb
   });
   handle(channels.connectionState, () => connection.state);
   handle(channels.daemonInfo, () => connection.daemonInfo);
+  const restartable = (page: Electron.WebContents): Restartable => ({
+    restartStatus: () => connection.request('restart.status', {}, page.id),
+    restartDaemon: () => connection.restartDaemon(),
+  });
+  handle(channels.lookAgain, (event) => lookAgain(restartable(event.sender), takeLoginShellPath));
+  handle(channels.pickFolder, async (event) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    if (!window) return null;
+    const { filePaths } = await dialog.showOpenDialog(window, {
+      title: 'Choose a folder with repositories',
+      buttonLabel: 'Choose folder',
+      properties: ['openDirectory'],
+    });
+    return filePaths[0] ?? null;
+  });
   handle(channels.restartDaemon, (event) =>
-    restartDaemon(
-      {
-        restartStatus: () => connection.request('restart.status', {}, event.sender.id),
-        restartDaemon: () => connection.restartDaemon(),
-      },
-      async (reason) => {
-        const window = BrowserWindow.fromWebContents(event.sender);
-        const options = {
-          type: 'warning' as const,
-          buttons: ['Cancel', 'Restart anyway'],
-          defaultId: 0,
-          cancelId: 0,
-          message: 'Restart the daemon anyway?',
-          detail: `${reason} A restart now cuts them off.`,
-        };
-        const { response } = window
-          ? await dialog.showMessageBox(window, options)
-          : await dialog.showMessageBox(options);
-        return response === 1;
-      },
-    ),
+    restartDaemon(restartable(event.sender), async (reason) => {
+      const window = BrowserWindow.fromWebContents(event.sender);
+      const options = {
+        type: 'warning' as const,
+        buttons: ['Cancel', 'Restart anyway'],
+        defaultId: 0,
+        cancelId: 0,
+        message: 'Restart the daemon anyway?',
+        detail: `${reason} A restart now cuts them off.`,
+      };
+      const { response } = window
+        ? await dialog.showMessageBox(window, options)
+        : await dialog.showMessageBox(options);
+      return response === 1;
+    }),
   );
   // The window may not call config.set. A changed command runs a program, so only the owner
   // approves one, in a dialog that the page cannot draw or press.
