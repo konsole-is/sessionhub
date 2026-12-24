@@ -171,7 +171,8 @@ export class GeminiAdapter {
     const { conversationId, transcriptPath, toolConfirmationPending, agentState } = status;
     if (
       !/^\w[\w-]*$/.test(conversationId) ||
-      (session.agentSessionId && session.agentSessionId !== conversationId)
+      (session.agentSessionId && session.agentSessionId !== conversationId) ||
+      this.soleClaim(conversationId) !== launch
     )
       return null;
     const known = this.store.findSessionByAgentId('gemini', conversationId);
@@ -212,9 +213,7 @@ export class GeminiAdapter {
     return null;
   }
 
-  /** Only a single live, visible client can claim a conversation. */
-  find(conversationId: unknown) {
-    if (typeof conversationId !== 'string' || !conversationId) return;
+  private soleClaim(conversationId: string) {
     let found: Launch | undefined;
     for (const [terminalId, launch] of this.launches) {
       if (
@@ -225,6 +224,13 @@ export class GeminiAdapter {
       if (found) return;
       found = launch;
     }
+    return found;
+  }
+
+  /** Only a single live, visible client can claim a conversation. */
+  find(conversationId: unknown) {
+    if (typeof conversationId !== 'string' || !conversationId) return;
+    const found = this.soleClaim(conversationId);
     if (found && this.store.getSession(found.sessionId)?.agentSessionId === conversationId)
       return found;
   }

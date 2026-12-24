@@ -614,6 +614,64 @@ it.each(['', '{', 'null'])(
   },
 );
 
+it.each([{ agent_state: 'working' }, { agent_state: 'tool_use', tool_confirmation_pending: true }])(
+  'ignores $agent_state updates while two terminals claim a completed conversation',
+  async (sample) => {
+    const owner = await start();
+    const other = await start();
+    await owner.status('original');
+    await other.status('other');
+    await invoke('original');
+    await call('original', 'end_turn', {
+      waiting_for: 'done',
+      summary: 'Finished',
+      delivered: [{ item: 'A', delivered: 'B' }],
+    });
+    await stop('original');
+    await owner.status('original');
+    const { done, transcriptPath } = owner.session();
+    expect(done?.summary).toBe('Finished');
+
+    await other.status('original', sample);
+    await owner.status('original', {
+      ...sample,
+      transcript_path: resolve(home, 'ambiguous.jsonl'),
+    });
+    expect(daemon.sessions.geminiStatus(owner.id)).toBeUndefined();
+    expect(owner.session()).toMatchObject({ state: 'idle', attention: null, done, transcriptPath });
+    expect(other.session()).toMatchObject({
+      state: 'idle',
+      attention: null,
+      agentSessionId: 'other',
+    });
+    expect(daemon.sessions.gemini.activeTurn(owner.id)).toBeUndefined();
+
+    await other.status('other');
+    await owner.status('original', sample);
+    expect(owner.session()).toMatchObject({
+      state: sample.tool_confirmation_pending ? 'needs_you' : 'working',
+      done: null,
+    });
+  },
+);
+
+it('ignores idle updates during a duplicate claim until the owner reports idle alone', async () => {
+  const owner = await start();
+  const other = await start();
+  await owner.status('original');
+  await invoke('original');
+  await call('original', 'end_turn', { waiting_for: 'answer', question: 'Continue?' });
+  await stop('original');
+  await other.status('original');
+  await owner.status('original');
+  await other.status('other');
+  await owner.status('original', { agent_state: 'working' });
+  expect(owner.session()).toMatchObject({ state: 'needs_you', attention: 'Continue?' });
+  await owner.status('original');
+  await owner.status('original', { agent_state: 'working' });
+  expect(owner.session()).toMatchObject({ state: 'working', attention: null });
+});
+
 it('discards a canceled turn while another client shows the same conversation', async () => {
   const a = await start();
   const b = await start();
