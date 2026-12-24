@@ -144,6 +144,7 @@ export class Daemon {
   private readonly paths: Paths;
   private readonly env: NodeJS.ProcessEnv;
   private readonly cliCommand: CliCommand;
+  private readonly geminiCallback: CliCommand;
   private readonly pollHosts: boolean;
   private readonly spoolDrainMs: number;
   private readonly reminderTimeoutMs: number;
@@ -169,6 +170,15 @@ export class Daemon {
     this.paths = options.paths;
     this.env = options.env ?? process.env;
     this.cliCommand = options.cliCommand ?? { command: 'sessionhub', args: [] };
+    this.geminiCallback = {
+      ...this.cliCommand,
+      env: {
+        ...this.cliCommand.env,
+        SESSIONHUB_RUNTIME_DIR: this.paths.runtimeDir,
+        SESSIONHUB_CONFIG_DIR: this.paths.configDir,
+        SESSIONHUB_STATE_DIR: this.paths.stateDir,
+      },
+    };
     this.pollHosts = options.pollHosts ?? true;
     this.spoolDrainMs = options.spoolDrainMs ?? SPOOL_DRAIN_MS;
     this.reminderTimeoutMs = options.reminderTimeoutMs ?? REMINDER_TIMEOUT_MS;
@@ -1089,14 +1099,14 @@ export class Daemon {
       },
       'install.run': ({ configDir, agent }) => {
         if (agent === 'gemini')
-          return geminiSetup(configDir, this.cliCommand, 'install', { env: this.env });
+          return geminiSetup(configDir, this.geminiCallback, 'install', { env: this.env });
         return agent === 'codex'
           ? installCodex(expandHome(configDir, this.env.HOME), this.cliCommand, this.env.HOME)
           : install(configDir, this.cliCommand);
       },
       'install.remove': async ({ configDir, agent }) => {
         if (agent === 'gemini')
-          return geminiSetup(configDir, this.cliCommand, 'remove', { env: this.env });
+          return geminiSetup(configDir, this.geminiCallback, 'remove', { env: this.env });
         if (agent === 'codex')
           return uninstallCodex(
             expandHome(configDir, this.env.HOME),
@@ -1154,7 +1164,7 @@ export class Daemon {
       .filter((env) => env !== undefined);
     const folders = new Map<string, { status: InstallStatus; env: NodeJS.ProcessEnv }>();
     const add = (env: NodeJS.ProcessEnv, managedOnly = false) => {
-      const status = geminiSetup('~/.gemini/config', this.cliCommand, 'status', { env });
+      const status = geminiSetup('~/.gemini/config', this.geminiCallback, 'status', { env });
       if (managedOnly && !status.managed) return;
       const key = realPathOrSame(status.configDir);
       if (!folders.has(key)) folders.set(key, { status, env });
@@ -1175,7 +1185,7 @@ export class Daemon {
     const availability = await geminiAvailability(env);
     return [
       {
-        ...geminiSetup(dir, this.cliCommand, 'status', { env }),
+        ...geminiSetup(dir, this.geminiCallback, 'status', { env }),
         ...availability,
       },
     ];

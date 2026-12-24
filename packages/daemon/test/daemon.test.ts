@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import {
   chmodSync,
   cpSync,
@@ -1515,6 +1515,53 @@ describe('daemon over its socket', () => {
       expect(await check(name)).toMatchObject([
         { agent: 'gemini', configDir: '', problem: expect.stringContaining('--config-dir') },
       ]);
+    }
+  });
+
+  it('keeps Gemini callbacks on the running daemon when the profile changes home', async () => {
+    const work = join(home, 'work home');
+    const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
+    const probe = join(home, 'callback.cjs');
+    writeFileSync(probe, 'console.log(JSON.stringify(process.env))');
+    await restartDaemon(undefined, {
+      env: { ...daemonEnv(), PATH: home },
+      cliCommand: { command: process.execPath, args: [probe], env: { ELECTRON_RUN_AS_NODE: '1' } },
+    });
+    await setConfig({
+      agents: { work: { command: `${variable}="${work}" agy --server`, resume: null } },
+    });
+    const target = { agent: 'gemini', configDir: join(work, '.gemini', 'config') } as const;
+    const ready = { ...target, hooks: true, mcp: true };
+    expect(await client.request('install.run', target)).toMatchObject(ready);
+    expect(await client.request('install.status', { profile: 'work' })).toMatchObject([ready]);
+    expect(await client.request('install.status', { agent: 'gemini' })).toContainEqual(
+      expect.objectContaining(ready),
+    );
+    const read = (file: string) => JSON.parse(readFileSync(join(target.configDir, file), 'utf8'));
+    const hook = read('hooks.json').sessionhub.SessionStart[0].command;
+    const mcp = read('mcp_config.json').mcpServers.sessionhub;
+    const env = { HOME: work, USERPROFILE: work, SystemRoot: process.env.SystemRoot };
+    const outputs = [
+      execSync(hook, { env, encoding: 'utf8', timeout: 10000 }),
+      execFileSync(mcp.command, mcp.args, {
+        env: { ...env, ...mcp.env },
+        encoding: 'utf8',
+        timeout: 10000,
+      }),
+    ];
+    for (const output of outputs) {
+      const callback = JSON.parse(output);
+      expect(callback).toMatchObject({ ELECTRON_RUN_AS_NODE: '1', [variable]: work });
+      const resolved = resolvePaths(callback);
+      expect(resolved.socket).toBe(paths.socket);
+      expect(resolved.config).toBe(paths.config);
+      expect(resolved.spool).toBe(paths.spool);
+      const connection = await connectToDaemon(resolved, 2000);
+      try {
+        expect(await connection.request('install.status', target)).toMatchObject([ready]);
+      } finally {
+        connection.close();
+      }
     }
   });
 
