@@ -21,6 +21,31 @@ export interface AgentLaunch {
 }
 
 /**
+ * The message queue of the Codex conversation `threadId` of `session`. Undefined when the launch
+ * command does not name the Codex program.
+ */
+export function codexInbox(
+  session: SessionRecord,
+  launch: AgentLaunch,
+  threadId: string,
+  { searchPath, configDir }: { searchPath: string; configDir: string | null },
+  env: NodeJS.ProcessEnv,
+): CodexInbox | undefined {
+  const { program } = codexCommand(launch.command, launch.shell);
+  if (!program) return undefined;
+  return new CodexInbox({
+    program: nativeShellPath(expandHome(program, env.HOME)),
+    threadId,
+    cwd: session.cwd,
+    env: {
+      ...childEnv(env),
+      PATH: searchPath,
+      ...(configDir ? { CODEX_HOME: configDir } : {}),
+    },
+  });
+}
+
+/**
  * Where the agent that sent `event` takes messages. `launch` tells how the agent of
  * `session` was started, and `env` the environment of the daemon. Null when the agent can hold a
  * message now, and undefined when the event does not tell.
@@ -33,19 +58,15 @@ export function inboxOf(
   env: NodeJS.ProcessEnv,
 ): AgentInbox | null | undefined {
   if (event.agent === 'codex') {
-    const { program } = codexCommand(launch.command, launch.shell);
-    if (!program || !hook.session_id || !event.searchPath) return undefined;
-    const home = event.configDir ?? session.configDir;
-    return new CodexInbox({
-      program: nativeShellPath(expandHome(program, env.HOME)),
-      threadId: hook.session_id,
-      cwd: session.cwd,
-      env: {
-        ...childEnv(env),
-        PATH: event.searchPath,
-        ...(home ? { CODEX_HOME: home } : {}),
-      },
-    });
+    if (!hook.session_id || !event.searchPath) return undefined;
+    const configDir = event.configDir ?? session.configDir;
+    return codexInbox(
+      session,
+      launch,
+      hook.session_id,
+      { searchPath: event.searchPath, configDir },
+      env,
+    );
   }
   // A Claude that another agent started has the session id of that agent in its environment.
   if (!claudeCommand(launch.command, launch.shell).matches || !hook.permission_mode)

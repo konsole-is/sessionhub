@@ -28,7 +28,7 @@ import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
 import { codexLaunchPrompt } from '../agents/codex-events.ts';
 import { terminalHistoryOf } from '../agents/terminal-history.ts';
 import { preparerFor } from '../agents/worktree-preparers.ts';
-import type { AgentLaunch } from '../agents/inbox-of.ts';
+import { codexInbox, type AgentLaunch } from '../agents/inbox-of.ts';
 import { instructionsFor, isDirectClaude } from '../agents/launch-instructions.ts';
 import { PROJECT_LAUNCH_RULE } from '../agents/project-skill.ts';
 import { checkedModel, modelArgs } from '../agents/model-args.ts';
@@ -73,6 +73,7 @@ import {
   type HostedLaunch,
   type McpLaunch,
 } from '../agents/mcp-launch.ts';
+import { CodexInbox } from '../agents/codex-inbox.ts';
 import { codexLaunchArgs } from '../agents/codex-launch.ts';
 import { labelled, messageRule, type MessageLabel } from '../agents/message-label.ts';
 import {
@@ -145,6 +146,8 @@ const SETTLE_STARTS_MS = 4000;
 const PROCESSES_FRESH_MS = 2000;
 
 const pendingLaunchKey = (id: string) => `pendingSiblingLaunch:${id}`;
+/** The PATH that the hooks of the last Codex in the session gave. */
+const codexPathKey = (id: string) => `codexPath:${id}`;
 const siblingCheckoutKey = (id: string) => `pendingSiblingCheckout:${id}`;
 const pendingTrustKey = (id: string) => `pendingWorktreeTrust:${id}`;
 const untrustedWorktreeKey = (path: string) => `untrustedWorktree:${path}`;
@@ -303,6 +306,10 @@ function siblingIdentity(cwd: string, worktrees: string[]) {
 
 /** How long sendToAgent waits after the text before it presses Enter, and after the Enter. */
 export const SUBMIT_DELAY_MS = 300;
+
+/** How often, and how many times, a reopen looks whether the resumed Codex runs. */
+const RESUME_CHECK_MS = 200;
+const RESUME_CHECKS = 100;
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref());
 
@@ -1704,6 +1711,19 @@ export class SessionService {
       if (terminal && terminal.id !== agentTerminal?.id)
         this.continuations.set(terminal.id, { conversation: interrupted, queued: false });
     }
+    const resumed = this.agentTerminal(sessionId);
+    if (
+      codex &&
+      agentSessionId &&
+      agentConfig?.resume?.includes('{id}') &&
+      resumed &&
+      resumed.id !== agentTerminal?.id
+    )
+      void this.openResumedQueue(sessionId, resumed.id, agentSessionId).catch((error: Error) => {
+        process.stderr.write(
+          `could not open the queue of session ${sessionId}: ${error.message}\n`,
+        );
+      });
     this.store.addActivity(sessionId, 'Reopened');
     this.notifier.changed('sessions');
     terminalsChanged(this.notifier, this.store, sessionId);
@@ -1979,11 +1999,23 @@ export class SessionService {
     return literalFolder(home ?? (this.env.CODEX_HOME || '~/.codex'), this.env.HOME);
   }
 
+  /** True when a resumed Codex takes messages in its queue, though it ran no hook yet. */
+  queueOpen(sessionId: string): boolean {
+    const session = this.store.getSession(sessionId);
+    return (
+      !!session &&
+      !session.hooksSeen &&
+      this.isCodexSession(session) &&
+      this.inboxes.has(this.agentTerminal(sessionId)?.id ?? '')
+    );
+  }
+
   /** True when the agent of the session reports the start and end of each turn. */
   tracksTurns(sessionId: string): boolean {
     const session = this.store.getSession(sessionId);
     const command = session && this.agentConfig(session.agent)?.command;
-    if (session && this.isCodexSession(session)) return session.hooksSeen;
+    if (session && this.isCodexSession(session))
+      return session.hooksSeen || this.queueOpen(sessionId);
     return !!command && (instructionsFor(command, this.shellName())?.tracksTurns ?? false);
   }
 
@@ -2042,6 +2074,46 @@ export class SessionService {
     if (inbox) this.inboxes.set(terminal.id, inbox);
     else this.inboxes.delete(terminal.id);
     if (inbox) this.draftGone(sessionId, terminal.id);
+    if (inbox instanceof CodexInbox && inbox.searchPath) {
+      const key = codexPathKey(sessionId);
+      if (this.store.value(key) !== inbox.searchPath) this.store.setValue(key, inbox.searchPath);
+    }
+  }
+
+  /**
+   * Opens the message queue of the Codex that resumed the conversation `threadId` in the terminal
+   * `terminalId`, once it runs. Codex runs its first hook when a turn starts, so without the queue
+   * a message for an idle Codex would wait for a hook that only a message can cause.
+   */
+  private async openResumedQueue(
+    sessionId: string,
+    terminalId: string,
+    threadId: string,
+  ): Promise<void> {
+    const searchPath = this.store.value(codexPathKey(sessionId));
+    if (!searchPath) return;
+    for (let check = 0; check < RESUME_CHECKS; check++) {
+      await this.refreshAgents();
+      if (this.stopping) return;
+      const session = this.store.getSession(sessionId);
+      if (!session || session.hooksSeen || this.agentTerminal(sessionId)?.id !== terminalId) return;
+      if (!this.agentRunning(sessionId)) {
+        await pause(RESUME_CHECK_MS);
+        continue;
+      }
+      const launch = this.launches.get(terminalId);
+      const { configDir } = session;
+      const inbox =
+        launch && codexInbox(session, launch, threadId, { searchPath, configDir }, this.env);
+      if (!inbox) return;
+      this.inboxes.set(terminalId, inbox);
+      if (session.state === 'starting')
+        this.store.updateSession(sessionId, { state: 'idle', attention: null });
+      this.notifier.changed('sessions');
+      const pending = this.continuations.get(terminalId);
+      if (pending && !pending.queued) await this.sendContinuation(sessionId, terminalId, pending);
+      return;
+    }
   }
 
   /** Writes what the owner types in the app into a terminal. */
@@ -2219,7 +2291,9 @@ export class SessionService {
         if (this.stopping) return false;
       }
       failed = inbox;
-      const waits = () => this.drafts.has(terminalId) || this.dialogOpen(sessionId);
+      // Before the first hook, a login or trust dialog can be open that no event tells of.
+      const waits = () =>
+        this.drafts.has(terminalId) || this.dialogOpen(sessionId) || this.queueOpen(sessionId);
       if (waits()) {
         if (this.drafts.has(terminalId)) this.noteWait(sessionId, terminalId, label.purpose);
         await this.nextChange();
@@ -2534,23 +2608,30 @@ export class SessionService {
       this.continuations.delete(terminal.id);
       return;
     }
-    if (pending.queued) return;
+    if (!pending.queued) await this.sendContinuation(session.id, terminal.id, pending);
+  }
+
+  private async sendContinuation(
+    sessionId: string,
+    terminalId: string,
+    pending: { conversation: string; queued: boolean },
+  ): Promise<void> {
     pending.queued = true;
     const ready = () => {
-      const current = this.store.getSession(session.id);
+      const current = this.store.getSession(sessionId);
       return (
         !this.stopping &&
-        this.continuations.get(terminal.id) === pending &&
+        this.continuations.get(terminalId) === pending &&
         current?.state === 'idle' &&
         current.agentSessionId === pending.conversation &&
-        this.agentTerminal(session.id)?.id === terminal.id
+        this.agentTerminal(sessionId)?.id === terminalId
       );
     };
     try {
       await this.refreshAgents();
       if (ready())
         await this.deliverToAgent(
-          session.id,
+          sessionId,
           '[sessionhub restart] Sessionhub restarted and interrupted your turn. Check what already finished, then continue where you left off. Ask the owner if you need approval.',
           {
             label: { from: 'sessionhub', purpose: 'resume interrupted work' },
@@ -2559,7 +2640,7 @@ export class SessionService {
           },
         );
     } finally {
-      this.continuations.delete(terminal.id);
+      this.continuations.delete(terminalId);
     }
   }
 
