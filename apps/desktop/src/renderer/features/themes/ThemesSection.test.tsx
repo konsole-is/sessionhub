@@ -258,6 +258,24 @@ describe('the theme editor', () => {
     expect(saveConfig).not.toHaveBeenCalled();
   });
 
+  it('names the session states whose dot is hard to see', async () => {
+    const { press } = setup(withTheme({}));
+    await press('Customize Midnight');
+    await press('Session states');
+    setColor('Working, as text', '#151518');
+    expect(screen.getByText(/hard to see in the sidebar: Working/)).toBeVisible();
+  });
+
+  it('gives its place to the search, and comes back after it', async () => {
+    const { press, user } = setup(withTheme({}));
+    await press('Customize Midnight');
+    const search = screen.getByRole('searchbox', { name: 'Search settings' });
+    await user.type(search, 'theme');
+    expect(screen.getByText(/The editor holds “My Midnight”/)).toBeVisible();
+    await user.clear(search);
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('My Midnight');
+  });
+
   it('stays open with the reason when the theme cannot be saved', async () => {
     const { press, saveConfig } = setup(withTheme({}));
     saveConfig.mockResolvedValue({ saved: false, config: null, error: 'The disk is full.' });
