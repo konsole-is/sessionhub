@@ -22,8 +22,8 @@ status: in-progress
 | ----- | ---------- | -------------------------- | ---------------------- | ---- | ----------- |
 | #436  | 1          | feat/first-run-walkthrough | ../sessionhub-0c0ab331 | #455 | merged      |
 | #437  | 2, 3       | feat/first-run-walkthrough | ../sessionhub-0c0ab331 | #455 | merged      |
-| #438  | 4          | feat/setup-requests        | ../sessionhub-0c0ab331 |      | in progress |
-| #439  | 5, 6       |                            |                        |      | not-started |
+| #438  | 4          | feat/setup-requests        | ../sessionhub-0c0ab331 | #462 | merged      |
+| #439  | 5, 6       | feat/setup-screens         | ../sessionhub-0c0ab331 |      | in progress |
 | #440  | 7          |                            |                        |      | not-started |
 | #441  | 8, 9       |                            |                        |      | not-started |
 | #442  | 10, 11     |                            |                        |      | on hold     |
@@ -33,8 +33,9 @@ The PR of #436 and #437 also carries the design, the plan and this file.
 ## Pending snapshot
 
 1. The sessions tour (#436, #437) merged in #455 on 2026-12-24.
-2. The branch `feat/setup-requests` holds step 4 and ships #438.
-3. Next: the stories of setup (#439, step 5), which the owner approves in Storybook before step 6.
+2. The requests of setup (#438) merged in #462 on 2026-12-24.
+3. The branch `feat/setup-screens` holds steps 5 and 6 and ships #439. The stories of setup wait for the approval of the owner. Step 6 starts after that.
+4. The owner approves each merge.
 
 ## Local review
 

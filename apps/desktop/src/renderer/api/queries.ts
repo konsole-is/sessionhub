@@ -39,6 +39,8 @@ export const keys = {
   config: ['config'] as const,
   launcher: (query: string) => ['launcher', query] as const,
   repositories: ['repositories'] as const,
+  setupFolders: ['setup', 'folders'] as const,
+  setupGithub: ['setup', 'github'] as const,
   speechModels: ['speechModels'] as const,
   review: (sessionId: string) => ['reviews', sessionId] as const,
   // Under `projects`, so that the notice of that topic marks the list and each project stale.
@@ -360,6 +362,22 @@ export const useRepositories = () =>
     queryKey: keys.repositories,
     queryFn: () => request('repositories.list', {}),
     // The daemon sends no notice when a repository appears on disk.
+    staleTime: 0,
+  });
+
+export const useSetupFolders = () =>
+  useQuery({
+    queryKey: keys.setupFolders,
+    queryFn: () => request('setup.folders', {}),
+    // The daemon sends no notice when a repository appears on disk.
+    staleTime: 0,
+  });
+
+export const useSetupGithub = () =>
+  useQuery({
+    queryKey: keys.setupGithub,
+    queryFn: () => request('setup.github', {}),
+    // The user signs in with a command outside the app.
     staleTime: 0,
   });
 

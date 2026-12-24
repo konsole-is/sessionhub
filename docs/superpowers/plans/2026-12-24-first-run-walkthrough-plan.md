@@ -232,8 +232,8 @@ lookAgain(): Promise<boolean>;
 
 **Files:** in `features/setup/`: `SetupPage.tsx`, `SetupPage.module.css`, `Welcome.tsx`, `AgentsStep.tsx`, `FoldersStep.tsx`, `RecommendedStep.tsx`, `SetupDone.tsx`, `SetupPage.stories.tsx`
 
-- [ ] Build the screens on story data with the types of step 4. `SetupPage({ onClose, onOpenLauncher, onStartTour })` owns the current step. Reuse `useInstallStatus`, `useIntegrationChanges` and `useSave`. Move `useSave` out of `SettingsView.tsx` to `settings/useSave.ts`.
-- [ ] Add stories of the welcome screen, and of the last screen with one tour and with two. For agents: none found, only Codex, both, and Codex as default. For folders: repositories found, none found, and a missing folder. For the settings: GitHub ready, GitHub signed out, and auto-fix on. Each text that the spec asks for shows in one of them, such as `/hooks` for Codex and the access question of macOS.
+- [x] Build the screens on story data with the types of step 4. `SetupPage({ onClose, onOpenLauncher, onStartTour })` owns the current step. Reuse `useInstallStatus`, `useIntegrationChanges` and `useSave`. Move `useSave` out of `SettingsView.tsx` to `settings/useSave.ts`.
+- [x] Add stories of the welcome screen, and of the last screen with one tour and with two. For agents: none found, only Codex, both, and Codex as default. For folders: repositories found, none found, and a missing folder. For the settings: GitHub ready, GitHub signed out, and auto-fix on. Each text that the spec asks for shows in one of them, such as `/hooks` for Codex and the access question of macOS.
 - [ ] Give the owner the links and change the stories until the owner approves.
 
 ## Step 6. Ship setup

@@ -1,18 +1,9 @@
 import { useNavigationDetail } from '../../navigation.ts';
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type KeyboardEvent,
-} from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { Config } from '@sessionhub/protocol';
 import { DEFAULT_AGENT_INSTRUCTIONS } from '@sessionhub/protocol/agent-instructions';
-import type { SaveConfigResult } from '../../../shared/bridge.ts';
 import { bridge } from '../../api/bridge.ts';
-import { keys, useConfig } from '../../api/queries.ts';
+import { useConfig } from '../../api/queries.ts';
 import { AgentIcon } from '../../components/AgentIcon.tsx';
 import { Button } from '../../components/Button.tsx';
 import { dialogOrInboxOpen } from '../../components/Dialog.tsx';
@@ -27,7 +18,6 @@ import {
   SelectSetting,
   TextAreaSetting,
   TextSetting,
-  type SaveOutcome,
 } from './fields.tsx';
 import { FolderList } from './FolderList.tsx';
 import { IntegrationsSection } from './IntegrationsSection.tsx';
@@ -44,51 +34,13 @@ import { SettingsGroup } from './SettingsGroup.tsx';
 import { SpeechSection } from './SpeechSection.tsx';
 import { ThemesSection } from '../themes/ThemesSection.tsx';
 import { settingsTabs, type SectionId } from './tabs.ts';
+import { useSave } from './useSave.ts';
 import { WalkthroughGroup } from './WalkthroughGroup.tsx';
 import styles from './Settings.module.css';
 
 export type { SectionId };
 
 const sections = settingsTabs;
-
-/**
- * Saves a change to the configuration through the main process, which asks the owner before a
- * changed command is saved. A change applies to the configuration that the last save left, and
- * the saves run one at a time, so a quick second change does not undo the first. `field` names
- * the control that the error of a refused save belongs to.
- */
-function useSave() {
-  const client = useQueryClient();
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const queue = useRef<Promise<unknown>>(Promise.resolve());
-  const save = useCallback(
-    (field: string, change: (config: Config) => Config): Promise<SaveOutcome> => {
-      const run = async (): Promise<SaveOutcome> => {
-        const current = client.getQueryData<Config>(keys.config);
-        if (!current) return 'refused';
-        let result: SaveConfigResult;
-        try {
-          result = await bridge().saveConfig(change(current), current);
-        } catch (error) {
-          result = { saved: false, config: null, error: (error as Error).message };
-        }
-        if (result.config) client.setQueryData(keys.config, result.config);
-        setErrors((all) => {
-          const next = { ...all };
-          delete next[field];
-          if (result.error) next[field] = result.error;
-          return next;
-        });
-        return result.saved ? 'saved' : result.error ? 'refused' : 'cancelled';
-      };
-      const outcome = queue.current.then(run);
-      queue.current = outcome.catch(() => {});
-      return outcome;
-    },
-    [client],
-  );
-  return { save, errors };
-}
 
 type Save = ReturnType<typeof useSave>['save'];
 export interface SectionProps {
