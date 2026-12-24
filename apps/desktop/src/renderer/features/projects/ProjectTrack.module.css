@@ -30,6 +30,7 @@
 
 .place {
   display: flex;
+  max-width: 65%;
 }
 
 .place > :last-child {
@@ -80,6 +81,7 @@
 
 .stop {
   flex: none;
+  min-width: 24px;
   padding: 0 1px;
   border: 0;
   background: none;
@@ -114,7 +116,7 @@
 }
 
 .dot[data-state='done']::after {
-  --mark: color-mix(in srgb, var(--done) 60%, var(--bg));
+  --mark: var(--done);
 }
 
 .dot[data-state='waiting']::after {

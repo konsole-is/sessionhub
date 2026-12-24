@@ -58,7 +58,7 @@ export function StepNumber({ stop, lit }: { stop: TrackStop; lit: boolean }) {
 /**
  * The plan of the project as a line with one stop for each step. The steps of this session
  * show their number, and a click on one lights it. The line below names the stop that the
- * pointer or the focus moved to last, else the lit one, else the step that the session is at.
+ * pointer or the focus moved to last, else the step that the session is at.
  */
 export function ProjectTrack({
   view,
@@ -84,7 +84,7 @@ export function ProjectTrack({
   useArrowList(track, { items: '[data-stop]', orientation: 'horizontal' });
   const byId = (id: string | null) => stops.find((stop) => stop.step.id === id);
   const at = currentStop(stops);
-  const named = byId(hovered) ?? byId(focused) ?? byId(lit) ?? at;
+  const named = byId(hovered) ?? byId(focused) ?? at;
   const atId = at?.step.id;
   // All that decides where each stop is in the track.
   const layout = JSON.stringify(stops.map(({ step, mine, phase }) => [step.id, mine, phase?.id]));
@@ -102,7 +102,7 @@ export function ProjectTrack({
   // A narrow panel can scroll the track. It then starts with the step of the session in view.
   useEffect(() => {
     const element = track.current;
-    if (!element || atId === undefined) return;
+    if (!element) return;
     const observer = new ResizeObserver(() => {
       const stop =
         element.querySelector<HTMLElement>('[data-stop]:focus') ??
@@ -121,6 +121,7 @@ export function ProjectTrack({
   const point = (stop: TrackStop) => ({
     // Not onMouseEnter: after a focus, a move within the same stop must name it again.
     onMouseMove: () => setHovered(stop.step.id),
+    onMouseLeave: () => setHovered(null),
     onFocus: () => {
       setHovered(null);
       setFocused(stop.step.id);
@@ -155,7 +156,6 @@ export function ProjectTrack({
           className={styles.track}
           role="group"
           aria-label="Steps of the project"
-          onMouseLeave={() => setHovered(null)}
           onKeyDown={() => setHovered(null)}
         >
           {stops.map((stop, index) => {

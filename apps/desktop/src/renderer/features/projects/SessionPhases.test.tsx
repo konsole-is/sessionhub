@@ -67,13 +67,16 @@ const own = async (title: string) =>
 const row = (title: string) => screen.getByText(title).closest('li')!;
 
 describe('SessionPhases', () => {
+  let resize = () => {};
   beforeEach(() => {
+    resize = () => {};
     vi.stubGlobal(
       'ResizeObserver',
       class {
         private readonly resized: () => void;
         constructor(resized: () => void) {
           this.resized = resized;
+          resize = resized;
         }
         observe() {
           this.resized();
@@ -185,6 +188,14 @@ describe('SessionPhases', () => {
         expect(await own('Write the guide')).toHaveAttribute('aria-current'),
       );
       expect((await track()).scrollLeft).toBe(160);
+    });
+
+    it('keeps the step with the focus in the middle in a session that does no step', async () => {
+      setup([], { view: withSteps(format, notes) });
+      const free = await screen.findByRole('img', { name: /Release notes/ });
+      act(() => free.focus());
+      act(() => resize());
+      expect((await track()).scrollLeft).toBe(60);
     });
 
     it('goes back to the step with the focus when another step becomes one of this session', async () => {
@@ -335,6 +346,31 @@ describe('SessionPhases', () => {
     expect(here).toHaveAttribute('aria-pressed', 'true');
     expect(await area()).toHaveTextContent('Export button');
     expect(await area()).not.toHaveTextContent('Release notes');
+  });
+
+  it('names the current step again when the pointer leaves a step for an empty part of the track', async () => {
+    setup([drawButton]);
+    const user = userEvent.setup();
+    const later = await own('Write the guide');
+    await user.hover(later);
+    expect(await area()).toHaveTextContent('Write the guide');
+    // user-event does not say where the pointer goes, which React takes for a move off the page.
+    fireEvent.mouseOut(later, { relatedTarget: await track() });
+    expect(await area()).toHaveTextContent('Export button');
+    expect(await area()).not.toHaveTextContent('Write the guide');
+  });
+
+  it('names the current step again after a click on another one, while the other work stays dimmed', async () => {
+    setup([drawButton, loose]);
+    const user = userEvent.setup();
+    const later = await own('Write the guide');
+    await user.click(later);
+    await user.unhover(later);
+    act(() => later.blur());
+    expect(later).toHaveAttribute('aria-pressed', 'true');
+    expect(row('Fix a flaky test')).toHaveAttribute('data-dimmed');
+    expect(await area()).toHaveTextContent('Export button');
+    expect(await area()).not.toHaveTextContent('Write the guide');
   });
 
   it('dims the work for other steps after a click on a step, until the next click', async () => {
