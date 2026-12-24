@@ -183,6 +183,16 @@ describe('SessionPhases', () => {
       );
       expect((await track()).scrollLeft).toBe(160);
     });
+
+    it('keeps the step with the focus in the middle when the steps change their order', async () => {
+      const { client } = setup([drawButton]);
+      const free = await screen.findByRole('img', { name: /Release notes/ });
+      act(() => free.focus());
+      const reordered = withSteps(format, button, guide, notes);
+      act(() => client.setQueryData(keys.project('p1'), reordered));
+      await screen.findByRole('img', { name: /^Step 4, Release notes/ });
+      expect((await track()).scrollLeft).toBe(260);
+    });
   });
 
   it('keeps the focus on a step when the plan gives it to this session or takes it away', async () => {
@@ -333,13 +343,16 @@ describe('SessionPhases', () => {
     expect(row('Describe the button')).not.toHaveAttribute('data-dimmed');
   });
 
-  it('dims nothing once the session no longer has the clicked step', async () => {
+  it('dims nothing once the session loses the clicked step, also when the step comes back', async () => {
     const { client } = setup([drawButton, loose]);
     await userEvent.setup().click(await own('Export button'));
     expect(row('Fix a flaky test')).toHaveAttribute('data-dimmed');
     const freed = withSteps(format, { ...button, sessionId: null }, notes, guide);
     act(() => client.setQueryData(keys.project('p1'), freed));
     await waitFor(() => expect(row('Fix a flaky test')).not.toHaveAttribute('data-dimmed'));
+    act(() => client.setQueryData(keys.project('p1'), plan));
+    expect(await own('Export button')).toHaveAttribute('aria-pressed', 'false');
+    expect(row('Fix a flaky test')).not.toHaveAttribute('data-dimmed');
   });
 
   it('puts the number of its step behind a phase, and none behind work for no step', async () => {
