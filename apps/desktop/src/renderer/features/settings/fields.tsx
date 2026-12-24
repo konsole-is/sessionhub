@@ -27,6 +27,7 @@ export function SettingRow({
   label,
   labelFor,
   labelId,
+  searchTerms = [],
   hint,
   error,
   hintId,
@@ -39,6 +40,7 @@ export function SettingRow({
   label: string;
   labelFor?: string;
   labelId?: string;
+  searchTerms?: string[];
   hint?: ReactNode;
   error?: string;
   hintId: string;
@@ -48,7 +50,7 @@ export function SettingRow({
   faded?: boolean;
   children: ReactNode;
 }) {
-  const hidden = useHiddenBySearch(label, hint);
+  const hidden = useHiddenBySearch(label, hint, ...searchTerms);
   const className = [styles.row, wide && styles.wide, faded && styles.faded]
     .filter(Boolean)
     .join(' ');
@@ -434,7 +436,7 @@ export function RadioSetting<T extends string | number>({
 }: {
   label: string;
   value: T;
-  options: Array<{ value: T; label: string }>;
+  options: Array<{ value: T; label: string; description?: string }>;
   onSave: (value: T) => Promise<SaveOutcome>;
   hint?: ReactNode;
   error?: string;
@@ -444,6 +446,7 @@ export function RadioSetting<T extends string | number>({
   const labelId = useId();
   const description = useDescription(hint, error);
   const buttons = useRef<Array<HTMLButtonElement | null>>([]);
+  const showCards = cards || options.some((option) => option.description);
   const selected = options.findIndex((option) => option.value === value);
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const step = arrowSteps[event.key];
@@ -460,14 +463,15 @@ export function RadioSetting<T extends string | number>({
       hint={hint}
       error={error}
       faded={faded}
-      wide={cards}
+      wide={showCards}
+      searchTerms={options.flatMap(({ label, description }) => [label, description ?? ''])}
       {...description}
     >
       <div
         role="radiogroup"
         aria-labelledby={labelId}
         aria-describedby={description.describedBy}
-        className={cards ? styles.choiceCards : styles.segmented}
+        className={showCards ? styles.choiceCards : styles.segmented}
       >
         {options.map((option, index) => (
           <button
@@ -477,16 +481,23 @@ export function RadioSetting<T extends string | number>({
             }}
             type="button"
             role="radio"
+            aria-label={option.description ? option.label : undefined}
+            aria-describedby={option.description ? `${labelId}-option-${index}` : undefined}
             aria-checked={index === selected}
             tabIndex={index === (selected < 0 ? 0 : selected) ? 0 : -1}
-            className={cards ? styles.choiceCard : styles.segment}
+            className={showCards ? styles.choiceCard : styles.segment}
             onClick={() => {
               if (index !== selected) void onSave(option.value);
             }}
             onKeyDown={(event) => onKeyDown(event, index)}
           >
-            {cards && <span className={styles.ring} aria-hidden="true" />}
+            {showCards && <span className={styles.ring} aria-hidden="true" />}
             {option.label}
+            {option.description && (
+              <span className={styles.choiceDescription} id={`${labelId}-option-${index}`}>
+                {option.description}
+              </span>
+            )}
           </button>
         ))}
       </div>

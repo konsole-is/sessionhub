@@ -298,29 +298,54 @@
 }
 
 .choiceCards {
-  display: flex;
-  flex-direction: column;
+  display: grid;
   gap: var(--space-2);
 }
 
-.choiceCard {
-  display: flex;
-  align-items: center;
+.choiceCards:has(.choiceDescription) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
   gap: var(--space-3);
+}
+
+.choiceCard {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-content: start;
+  align-items: center;
+  gap: var(--space-1) 10px;
   padding: 12px 14px;
-  border: var(--border-width) var(--border-style) var(--border);
+  border: var(--border-width) var(--border-style) var(--border-strong);
   border-radius: var(--radius-lg);
-  background: var(--bg);
+  background: var(--surface-raised);
   color: var(--text);
   font: inherit;
   font-size: 13.5px;
+  font-weight: 500;
   text-align: left;
   cursor: pointer;
 }
 
+.choiceDescription {
+  grid-column: 2;
+  text-wrap: pretty;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+
+.choiceCard:hover {
+  border-color: var(--text-faint);
+  background: var(--surface-hover);
+}
+
 .choiceCard[aria-checked='true'] {
-  border-color: var(--accent-line);
+  border-color: color-mix(in srgb, var(--accent) 65%, transparent);
   background: var(--accent-tint);
+  color: var(--accent-hover);
+}
+
+.choiceCard[aria-checked='true'] .choiceDescription {
+  color: var(--text-soft);
 }
 
 .choiceCard:focus-visible {
@@ -336,15 +361,20 @@
   box-sizing: border-box;
   width: 16px;
   height: 16px;
-  border: 1.5px solid var(--border-strong);
+  border: 1.5px solid var(--text-faint);
   border-radius: 50%;
 }
 
 .choiceCard[aria-checked='true'] .ring {
-  border-color: var(--accent);
-  box-shadow:
-    inset 0 0 0 3px var(--accent-tint),
-    inset 0 0 0 8px var(--accent);
+  border: 2px solid var(--accent);
+}
+
+.choiceCard[aria-checked='true'] .ring::after {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  content: '';
 }
 
 .label {
@@ -748,33 +778,61 @@
 }
 
 .preview {
-  max-width: 480px;
   margin: 0;
-  padding: var(--space-2);
+  padding: 12px 14px;
   overflow-x: auto;
-  border: var(--border-width) var(--border-style) var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-sunken);
-  color: var(--text-dim);
+  border-left: 2px solid var(--border-strong);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  background: var(--bg);
+  color: var(--text-muted);
   font-family: var(--font-mono);
   font-size: var(--text-sm);
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* One saved prompt: its name, its text, and the buttons that move or delete it. */
+.group:has(.prompt) {
+  container-type: inline-size;
+}
+
 .prompt {
   display: grid;
-  grid-template-columns: minmax(0, 200px) minmax(0, 1fr) auto;
+  grid-template-columns: 26% minmax(0, 1fr) auto;
   align-items: start;
   gap: var(--space-3);
   padding-top: var(--space-3);
   border-top: var(--border-width) var(--border-style) var(--border);
 }
 
+.prompt .row {
+  gap: var(--space-2);
+  padding: 0;
+}
+
+.prompt .input {
+  width: 100%;
+  font-family: var(--font-sans);
+}
+
 .promptButtons {
   display: flex;
   gap: var(--space-1);
-  padding-top: 22px;
+  padding-top: 30px;
+}
+
+@container (max-width: 560px) {
+  .prompt {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .prompt .row:has(textarea) {
+    grid-column: 1 / -1;
+  }
+
+  .promptButtons {
+    grid-area: 1 / 2;
+  }
 }
 
 /* One setting: its text on the left and its control on the right, or under it when wide. */
@@ -818,8 +876,8 @@
 }
 
 /* A setting whose switch is off: it still works, so only its look changes. */
-.faded {
-  opacity: 0.45;
+.faded:not(:hover, :focus-within) {
+  opacity: 0.78;
 }
 
 .controlRow {
@@ -889,58 +947,97 @@
   margin-left: auto;
 }
 
-.select:focus-visible,
-.textarea:focus {
+.select:focus-visible {
   border-color: var(--accent-line);
   outline: none;
 }
 
 .textarea {
   width: 100%;
-  box-sizing: border-box;
-  padding: 10px 12px;
-  border: var(--border-width) var(--border-style) var(--border);
+  field-sizing: content;
+  min-height: calc(attr(rows type(<number>), 3) * 1lh + 26px);
+  max-height: 18lh;
+  padding: 12px 14px;
+  border: var(--border-width) var(--border-style) var(--border-strong);
   border-radius: 8px;
-  background: var(--bg-sunken);
-  color: var(--text-soft);
-  font-family: var(--font-mono);
-  font-size: 12.5px;
+  background: var(--bg);
+  color: var(--text);
+  caret-color: var(--accent);
+  font-size: 13.5px;
   line-height: 1.6;
+  overflow-wrap: anywhere;
   resize: vertical;
+}
+
+.textarea:hover {
+  border-color: var(--text-faint);
+}
+
+.textarea:focus {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-tint);
 }
 
 .textarea[aria-invalid='true'] {
   border-color: var(--danger);
+  box-shadow: 0 0 0 3px var(--danger-tint);
 }
 
 .switch {
   display: flex;
   flex: none;
-  justify-content: flex-start;
-  box-sizing: border-box;
-  width: 34px;
-  height: 20px;
+  align-items: center;
+  width: 40px;
+  height: 23px;
   padding: 3px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--border-strong);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 12%, transparent);
   cursor: pointer;
 }
 
+.switch:hover {
+  background: var(--text-faint);
+}
+
 .switch[aria-checked='true'] {
-  justify-content: flex-end;
   background: var(--accent);
 }
 
+.switch[aria-checked='true']:hover {
+  background: var(--accent-hover);
+}
+
 .knob {
-  width: 14px;
-  height: 14px;
+  width: 17px;
+  height: 17px;
   border-radius: 50%;
-  background: var(--text-soft);
+  background: var(--text);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--shadow) 35%, transparent);
 }
 
 .switch[aria-checked='true'] .knob {
-  background: var(--bg);
+  transform: translateX(100%);
+  background: var(--surface);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .knob {
+    transition:
+      transform 160ms ease,
+      background-color 160ms ease;
+  }
+
+  .switch,
+  .choiceCard,
+  .textarea {
+    transition:
+      background-color 140ms ease,
+      border-color 140ms ease,
+      box-shadow 140ms ease;
+  }
 }
 
 .switch:focus-visible,

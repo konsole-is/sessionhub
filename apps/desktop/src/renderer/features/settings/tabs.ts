@@ -212,13 +212,13 @@ export const settingsTabs: readonly SettingsTab[] = [
     id: 'autofix',
     label: 'Auto-fix',
     description:
-      'sessionhub sends what a pull request needs to the session that owns it, so that its agent fixes it and answers.',
+      'Choose which updates the agent receives from tracked pull requests and issues and how it responds.',
     groups: [
       {
         id: 'review-feedback',
         title: 'Review feedback',
         description:
-          'The comments, reviews and threads that wait for you on a pull request of a session.',
+          'Auto-fix can send comments, reviews, threads and merge conflicts. Choose which to send under Git → What waits for you. CI checks have their own switch under CI results.',
       },
       {
         id: 'ci-results',
