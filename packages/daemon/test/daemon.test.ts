@@ -7281,6 +7281,22 @@ describe('daemon over its socket', () => {
     expect((await start).state).toBe('starting');
   });
 
+  it('does not stop as idle while an ended session reopens', async () => {
+    const { id: sessionId } = await client.request('sessions.create', { cwd: repo });
+    await client.request('sessions.stop', { sessionId });
+    const reopen = client.request('sessions.reopen', { sessionId });
+    const stop = client.request('daemon.stopIfIdle', {});
+    reopen.catch(() => {});
+    expect(await stop).toBe(false);
+    expect((await reopen).state).toBe('starting');
+  });
+
+  it('stops as idle after a reopen failed', async () => {
+    await expect(client.request('sessions.reopen', { sessionId: 'none' })).rejects.toThrow();
+    expect(await client.request('daemon.stopIfIdle', {})).toBe(true);
+    await daemon.stopped;
+  });
+
   it('stops as idle, and refuses a session that asks to start right after', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     await client.request('sessions.stop', { sessionId: session.id });

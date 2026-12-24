@@ -366,6 +366,8 @@ export class SessionService {
   private readonly reopening = new Map<string, string>();
   /** The starts that have not launched their agent, failed or given up yet. */
   private readonly placings = new Set<Promise<unknown>>();
+  /** The reopens that did not launch their agent or fail yet. Until then, a session can show as ended. */
+  private pendingReopens = 0;
   /** Reopening a session waits for its first launch, including worktree placement. */
   private readonly starts = new Map<string, Promise<void>>();
   private readonly startingSiblings = new Map<string, StartingSibling>();
@@ -1560,6 +1562,15 @@ export class SessionService {
    * exceed the independent session limit or need a model the agent can no longer pass.
    */
   async reopen(sessionId: string, interrupted?: string): Promise<Session> {
+    this.pendingReopens++;
+    try {
+      return await this.reopenInTurn(sessionId, interrupted);
+    } finally {
+      this.pendingReopens--;
+    }
+  }
+
+  private async reopenInTurn(sessionId: string, interrupted?: string): Promise<Session> {
     if (this.archiving.has(sessionId))
       throw new RpcError('the session is being archived', 'invalid');
     const starting = this.starts.get(sessionId);
@@ -1754,7 +1765,7 @@ export class SessionService {
   /** beginStop, unless a session is live or starts. Returns whether the stop began. */
   beginStopIfIdle(): boolean {
     // A start stores its session only after it has a folder.
-    if (this.placings.size > 0) return false;
+    if (this.placings.size > 0 || this.pendingReopens > 0) return false;
     if (this.store.listSessions().some((session) => !session.outside && isLive(session)))
       return false;
     this.beginStop();
