@@ -1,6 +1,9 @@
 import type { ThemeAnswer, ThemeProposal } from '@sessionhub/protocol';
 import type { Theme } from '@sessionhub/protocol/themes';
 
+/** How long the daemon has to take an answer of the owner. */
+const ANSWER_MS = 3000;
+
 /** The window that asks the owner to keep a look. */
 export interface TrialWindow {
   /** Resolves true once the owner can see the window, and false when it cannot open. */
@@ -35,8 +38,7 @@ export class ThemeTrials {
   async propose(proposal: ThemeProposal): Promise<void> {
     const { canShow, open, look } = this.options;
     const { id, theme, seconds } = proposal;
-    const send = (answer: ThemeAnswer) => this.options.send(id, answer);
-    if (this.current || !canShow()) return void (await send('hidden').catch(() => {}));
+    if (this.current || !canShow()) return void (await this.answer(id, 'hidden'));
 
     const cancelled = Promise.withResolvers<null>();
     this.current = { id, cancel: () => cancelled.resolve(null) };
@@ -51,7 +53,7 @@ export class ThemeTrials {
         const late = new Promise<ThemeAnswer>((resolve) => {
           timer = setTimeout(() => resolve('no-answer'), seconds * 1000);
         });
-        const told = send('shown').then(
+        const told = this.options.send(id, 'shown').then(
           () => new Promise<never>(() => {}),
           () => null,
         );
@@ -62,17 +64,27 @@ export class ThemeTrials {
       clearTimeout(timer);
       window?.close();
       if (answer === 'keep') {
-        const kept = await send('keep').then(
-          () => true,
-          () => false,
-        );
-        look(null, kept);
+        // A look that the daemon stores after this time still shows, as a change of the configuration.
+        look(null, await this.answer(id, 'keep'));
       } else {
         look(null, false);
-        if (answer) await send(answer).catch(() => {});
+        if (answer) await this.answer(id, answer);
       }
       this.current = null;
     }
+  }
+
+  /** Whether the daemon took the answer in time. */
+  private async answer(id: string, answer: ThemeAnswer): Promise<boolean> {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), ANSWER_MS);
+    });
+    const taken = this.options.send(id, answer).then(
+      () => true,
+      () => false,
+    );
+    return Promise.race([taken, late]).finally(() => clearTimeout(timer));
   }
 
   /** Ends the trial that waits: the one of `proposalId`, or any when the daemon is gone. */
