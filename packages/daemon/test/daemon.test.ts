@@ -1459,6 +1459,53 @@ describe('daemon over its socket', () => {
     }
   });
 
+  it('lists distinct Gemini profile folders and targets repair and removal to one folder', async () => {
+    await restartDaemon(undefined, { env: { ...daemonEnv(), PATH: home } });
+    const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
+    const work = join(home, 'work');
+    const other = join(home, 'other');
+    const profile = (folder: string) => ({
+      command: `${variable}="${folder}" agy --server`,
+      resume: null,
+    });
+    await setConfig({
+      agents: {
+        work: profile(work),
+        alias: profile(work + '/.'),
+        other: profile(other),
+        dynamic: profile('$WORK_HOME'),
+        codex: { command: 'agy() { echo no; }; codex', resume: null },
+        claude: {
+          command: 'case "$MODE" in local) echo ok ;; agy) echo no ;; esac; claude',
+          resume: null,
+        },
+      },
+    });
+    const target = (folder: string) =>
+      ({ agent: 'gemini', configDir: join(folder, '.gemini', 'config') }) as const;
+    const list = () => client.request('install.status', { agent: 'gemini' });
+    const selected = target(work);
+    await client.request('install.run', selected);
+    const all = await list();
+    expect(all).toHaveLength(2);
+    expect(all).toContainEqual(expect.objectContaining({ ...selected, hooks: true }));
+    expect(all).toContainEqual(expect.objectContaining({ ...target(other), managed: false }));
+    expect(await client.request('install.status', target(home))).toMatchObject([
+      { ...target(home), managed: false },
+    ]);
+    await client.request('install.run', target(home));
+    expect(await list()).toHaveLength(3);
+    rmSync(join(selected.configDir, 'hooks.json'));
+    expect((await list()).find((status) => status.configDir === selected.configDir)?.hooks).toBe(
+      false,
+    );
+    expect((await client.request('install.run', selected)).hooks).toBe(true);
+    expect((await client.request('install.remove', selected)).managed).toBe(false);
+    expect(await client.request('install.status', target(home))).toMatchObject([
+      { ...target(home), hooks: true },
+    ]);
+  });
+
   it('checks the chosen profile before launch without guessing a dynamic home', async () => {
     const dir = join(home, 'work');
     await setConfig({

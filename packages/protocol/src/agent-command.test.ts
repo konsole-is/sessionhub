@@ -92,6 +92,25 @@ it.each([
   expect(isAgyCommand(command)).toBe(false);
 });
 
+it.each([
+  'case "$MODE" in local) echo ready ;; agy) echo unavailable ;; esac',
+  'case "$MODE" in\n  (local|agy) codex ;;\n  *) claude ;;\nesac',
+  'case "$MODE" in local) case "$X" in agy) echo no ;; esac ;; agy) codex ;; esac',
+  'agy() { echo unavailable; }; codex',
+  'agy ( ) { echo unavailable; }; claude',
+])('ignores shell syntax names in %s', (command) => {
+  expect(isAgyCommand(command)).toBe(false);
+});
+
+it.each([
+  'case "$MODE" in local) echo ready ;; other) agy --server ;; esac',
+  'case "$MODE" in local) (agy) ;; esac',
+  'case "$MODE" in agy) codex ;; esac; agy --server',
+  'helper() { echo ready; }; agy --server',
+])('recognizes a launch alongside shell syntax in %s', (command) => {
+  expect(isAgyCommand(command)).toBe(true);
+});
+
 it.each(['-v', '-V', '-pv', '-p -V'])('ignores a command %s lookup of agy', (flags) => {
   expect(isAgyCommand('command ' + flags + ' agy >/dev/null && codex')).toBe(false);
   expect(isAgyCommand('command ' + flags + ' agy && command -p agy --server')).toBe(true);

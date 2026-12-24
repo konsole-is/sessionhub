@@ -1049,7 +1049,8 @@ export class Daemon {
       },
       'install.status': ({ configDir, agent, profile }) => {
         if (profile !== undefined) return this.profileStatus(profile || this.config.defaultAgent);
-        if (agent === 'gemini') return this.geminiStatus(configDir);
+        if (agent === 'gemini')
+          return configDir === undefined ? this.geminiStatuses() : this.geminiStatus(configDir);
         const dirs = configDir ? [configDir] : this.knownConfigDirs();
         const statuses =
           agent === 'codex' ? [] : dirs.map((dir) => installStatus(dir, this.cliCommand));
@@ -1138,6 +1139,38 @@ export class Daemon {
     return literalFolder(home ?? (this.env.CLAUDE_CONFIG_DIR || '~/.claude'), this.env.HOME);
   }
 
+  private geminiEnvironment(command: string): NodeJS.ProcessEnv | null | undefined {
+    const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
+    const agy = agyCommand(command, this.sessions.shellName(), variable);
+    if (!agy) return undefined;
+    if (agy.home === undefined) return this.env;
+    const home = agy.home && literalFolder(agy.home, this.env.HOME);
+    return home ? { ...this.env, [variable]: home } : null;
+  }
+
+  private async geminiStatuses(): Promise<InstallStatus[]> {
+    const profiles = Object.values(this.config.agents)
+      .map(({ command }) => this.geminiEnvironment(command))
+      .filter((env) => env !== undefined);
+    const folders = new Map<string, { status: InstallStatus; env: NodeJS.ProcessEnv }>();
+    const add = (env: NodeJS.ProcessEnv, managedOnly = false) => {
+      const status = geminiSetup('~/.gemini/config', this.cliCommand, 'status', { env });
+      if (managedOnly && !status.managed) return;
+      const key = realPathOrSame(status.configDir);
+      if (!folders.has(key)) folders.set(key, { status, env });
+    };
+    add(this.env, profiles.length > 0 && !profiles.includes(this.env));
+    for (const env of profiles) {
+      if (env && env !== this.env) add(env);
+    }
+    return Promise.all(
+      Array.from(folders.values(), async ({ status, env }) => ({
+        ...status,
+        ...(await geminiAvailability(env)),
+      })),
+    );
+  }
+
   private async geminiStatus(dir = '~/.gemini/config', env = this.env): Promise<InstallStatus[]> {
     const availability = await geminiAvailability(env);
     return [
@@ -1166,14 +1199,9 @@ export class Daemon {
   private async profileStatus(profile: string): Promise<InstallStatus[]> {
     const agents = this.config.agents;
     if (!Object.hasOwn(agents, profile)) return [];
-    const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
-    const agy = agyCommand(agents[profile]!.command, this.sessions.shellName(), variable);
-    if (agy) {
-      if (agy.home === undefined) return this.geminiStatus();
-      const home = agy.home && literalFolder(agy.home, this.env.HOME);
-      if (!home) return this.unknownConfigDir('gemini');
-      return this.geminiStatus(undefined, { ...this.env, [variable]: home });
-    }
+    const gemini = this.geminiEnvironment(agents[profile]!.command);
+    if (gemini === null) return this.unknownConfigDir('gemini');
+    if (gemini) return this.geminiStatus(undefined, gemini);
     const codex = this.sessions.isCodex(profile);
     const claude = claudeCommand(agents[profile]!.command, this.sessions.shellName());
     if (!codex && !claude.matches && profile !== 'claude') return [];

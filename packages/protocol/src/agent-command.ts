@@ -254,6 +254,7 @@ interface Heredoc {
 
 function* shellCommands(command: string, shell: string, mode: 'simple' | 'compound' = 'simple') {
   const pending: Heredoc[] = [];
+  const cases: ('pattern' | 'body')[] = [];
   let start = 0;
   while (start < command.length) {
     const parsed = shellWords(command, shell, undefined, start, mode);
@@ -261,7 +262,23 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
     const end = command[stop] === '#' ? command.indexOf('\n', stop) : stop;
     const pair = command.slice(end, end + 2);
     const separator = pair === '||' || pair === '&&' ? pair : (command[end] ?? '');
-    if (words.length) yield { parsed, separator };
+    let executable = words.length > 0;
+    if (mode === 'compound' && shell !== 'fish') {
+      const first = parsed.spans[0];
+      const keyword = first && command.slice(first.start, first.end);
+      if (keyword === 'esac') cases.pop();
+      else if (keyword === 'case' && words.length > 1 && cases.at(-1) !== 'pattern')
+        cases.push('pattern');
+      if (cases.at(-1) === 'pattern') {
+        executable = false;
+        if (separator === ')') cases[cases.length - 1] = 'body';
+      } else if (cases.length && (pair === ';;' || pair === ';&')) {
+        cases[cases.length - 1] = 'pattern';
+      }
+      if (words.length === 1 && separator === '(' && /^\([ \t]*\)/.test(command.slice(end)))
+        executable = false;
+    }
+    if (executable) yield { parsed, separator };
     if (end === -1) break;
     start = end + separator.length;
     pending.push(...parsed.heredocs);
