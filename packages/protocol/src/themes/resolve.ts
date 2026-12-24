@@ -238,13 +238,15 @@ function resolveLook(theme: Theme, look: Look, place: Place) {
     bg: hex(lower),
     surface: hex(upper),
     'surface-fill': fillCss(groundOf[place] === 'surface' ? look.background : look.panel),
+    'panel-fill': fillCss(look.panel),
     'bg-sunken': hex(sunken),
     'surface-raised': hex(raised),
     'surface-hover': hex(hover),
     border: look.border.color,
-    'border-strong': shades
-      ? shades.borderStrong
-      : hex(blend(strongest, rgb(look.border.color), 0.14)),
+    'border-strong':
+      shades && look.border.color === lookOf(midnight, place).border.color
+        ? shades.borderStrong
+        : hex(blend(strongest, rgb(look.border.color), 0.14)),
     'border-width': `${look.border.width}px`,
     'border-style': look.border.style,
     'radius-sm': radius(4),

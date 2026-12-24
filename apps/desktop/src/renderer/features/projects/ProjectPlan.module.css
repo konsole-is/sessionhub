@@ -93,8 +93,8 @@
 .actions select:focus-visible,
 .add input:focus-visible,
 .rename:focus-visible {
-  border-color: var(--accent-line);
-  outline: none;
+  outline: 1px solid var(--focus);
+  outline-offset: -1px;
 }
 
 .add {
