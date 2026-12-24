@@ -211,6 +211,27 @@
   border-top: var(--border-width) var(--border-style) var(--border);
 }
 
+.page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 14px 18px;
+}
+
+.page h4 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.page > .card,
+.page > .code {
+  align-self: stretch;
+}
+
 .card {
   padding: 9px 12px 11px;
   border: var(--border-width) var(--border-style) var(--border);
@@ -293,6 +314,17 @@
   box-shadow:
     0 10px 28px color-mix(in srgb, var(--popup-shadow) 45%, transparent),
     var(--glow);
+}
+
+.panel {
+  position: absolute;
+  right: 14px;
+  bottom: 12px;
+  width: 200px;
+  padding: 6px;
+  border: var(--border-width) var(--border-style) var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--panel-shadow);
 }
 
 .button {

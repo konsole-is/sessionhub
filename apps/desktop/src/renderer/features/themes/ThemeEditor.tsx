@@ -156,8 +156,9 @@ export function ThemeEditor({
     </div>
   );
 
+  // The end of a save closes the editor, so an edit during the save would be lost.
   return (
-    <div className={styles.editor}>
+    <fieldset className={styles.editor} disabled={busy}>
       <div className={styles.editorTop}>
         <div className={styles.editorHead}>
           <label className={styles.nameField}>
@@ -425,6 +426,6 @@ export function ThemeEditor({
           )}
         </div>
       </div>
-    </div>
+    </fieldset>
   );
 }
