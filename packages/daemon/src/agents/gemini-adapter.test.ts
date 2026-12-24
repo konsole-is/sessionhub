@@ -1493,6 +1493,45 @@ it('ignores a delayed tool hook after cancellation', async () => {
   expect(daemon.store.activityOf([a.id]).some((item) => item.text === 'stale_tool')).toBe(false);
 });
 
+it.each(['PreToolUse', 'PostToolUse'])(
+  'ignores a delayed %s when a later status starts new work',
+  async (event) => {
+    const a = await start();
+    await a.status('a');
+    await delayRefresh(
+      () => hook('a', event, { lastUserInput: 'Old request', toolCall: { name: 'stale_tool' } }),
+      () => a.status('a', { agent_state: 'working' }),
+    );
+    const activity = daemon.store.activityOf([a.id]).map((row) => row.text);
+    expect(activity).not.toContain('stale_tool');
+    expect(activity).not.toContain('Old request');
+    await invoke('a');
+    expect(daemon.store.activityOf([a.id]).map((row) => row.text)).toContain('Inspect this folder');
+  },
+);
+
+it.each(['startup', 'same turn'])(
+  'keeps a delayed PreToolUse across a working status during %s',
+  async (phase) => {
+    const a = await start();
+    if (phase === 'same turn') {
+      await a.status('a');
+      await invoke('a');
+    }
+    await delayRefresh(
+      () =>
+        hook('a', 'PreToolUse', {
+          lastUserInput: 'Inspect this folder',
+          toolCall: { name: 'current_tool' },
+        }),
+      () => a.status('a', { agent_state: 'working' }),
+    );
+    const activity = daemon.store.activityOf([a.id]).map((row) => row.text);
+    expect(activity).toContain('current_tool');
+    expect(activity.filter((text) => text === 'Inspect this folder')).toHaveLength(1);
+  },
+);
+
 it('ignores a delayed Stop when a later status starts new work', async () => {
   const a = await start();
   await a.status('a');
