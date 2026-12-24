@@ -1221,6 +1221,58 @@ it('applies errexit inside Bash functions unless the caller tests their status',
   expect(agyCommand('set -e; run() { false; }; run || HOME=/right agy')?.home).toBe('/right');
 });
 
+it('checks each operand reached in chained conditions', () => {
+  for (const chain of [
+    'true && false &&',
+    'false || true ||',
+    ': && ! true &&',
+    'false && skip || false &&',
+    'test -n "$RUN" && false &&',
+  ]) {
+    expect(agyCommand(chain + ' agy --server; codex'), chain).toBeUndefined();
+    expect(agyCommand(chain + ' HOME=/wrong agy; HOME=/right agy')?.home, chain).toBe('/right');
+  }
+  for (const chain of [
+    'true && false ||',
+    'test -n "$RUN" && true ||',
+    'test -n "$RUN" || false &&',
+    'true && false | cat &&',
+    'false() { :; }; true && false &&',
+  ]) {
+    expect(agyCommand(chain + ' agy --server'), chain).toBeDefined();
+  }
+});
+
+it('skips unreachable loop bodies but checks the condition and later launches', () => {
+  for (const header of [
+    'while false',
+    'until true',
+    'until :',
+    'while ! true',
+    'for item in',
+    'for HOME in',
+    'while true && false',
+  ]) {
+    const loop = header + '; do\nHOME=/wrong agy --server; done; ';
+    expect(agyCommand(loop + 'codex'), header).toBeUndefined();
+    expect(agyCommand(loop + 'agy'), header).toEqual({ home: undefined });
+  }
+  expect(agyCommand('while HOME=/check agy; false; do HOME=/wrong agy; done')?.home).toBe('/check');
+  expect(agyCommand('while false; do declare -gx HOME=/wrong; done; agy')).toEqual({
+    home: undefined,
+  });
+  for (const header of [
+    'while false || true',
+    'while false | cat',
+    'while test -n "$RUN"',
+    'false() { :; }; while false',
+    "for item in ''",
+    'for item in "$@"',
+  ]) {
+    expect(agyCommand(header + '; do agy; break; done'), header).toBeDefined();
+  }
+});
+
 it('skips the branch that a literal Bash condition rules out', () => {
   expect(agyCommand('false && agy; codex')).toBeUndefined();
   expect(agyCommand('true || agy; codex')).toBeUndefined();

@@ -393,18 +393,15 @@ function scanAgy(
         if (!/[$`]/.test(word)) return true;
         return /^"[^"@]*"/.test(raw);
       });
-    if (!name || scope.functions.has(name) || aliases.has(name) || !group.calls[1]?.loopBodies)
-      return false;
-    return (
-      (header.loopTest === 'while' && (name === 'true' || name === ':')) ||
-      (header.loopTest === 'until' && name === 'false')
-    );
+    if (!header.loopTest || group.bodyStart !== 1) return false;
+    return literalCondition(header, scope, aliases) === (header.loopTest === 'while');
   };
   const literalCondition = (call: ShellCall, scope: Scope, aliases: Aliases) => {
     const name = call.words[0];
     if (
       !name ||
       call.words.length !== 1 ||
+      call.pipeline ||
       call.redirects.length ||
       scope.traps.has('DEBUG') ||
       scope.functions.has(name) ||
@@ -419,11 +416,22 @@ function scanAgy(
     scope: Scope,
     conditionalCall = false,
     initial?: Aliases,
-    loop = false,
+    loop: boolean | ShellGroup = false,
     inBranch = false,
   ): number | 'exit' | 'return' | undefined => {
     let aliases = initial ?? visibleAliases(scope);
+    let status: boolean | undefined;
+    const header = typeof loop === 'object' ? calls[0] : undefined;
+    if (header?.words[0] === 'for' && header.words[2] === 'in' && header.words.length === 3) return;
     for (let i = 0; i < calls.length;) {
+      if (
+        header?.loopTest &&
+        typeof loop === 'object' &&
+        i === loop.bodyStart &&
+        status !== undefined &&
+        status !== (header.loopTest === 'while')
+      )
+        return;
       if (!initial && i && calls[i - 1]!.separator === '\n') aliases = visibleAliases(scope);
       const first = i;
       let end = i;
@@ -435,26 +443,20 @@ function scanAgy(
       const background = calls[end]!.separator === '&';
       const job = background ? fork(scope, true) : scope;
       if (background) visited.clear();
-      const prior = calls[first]!;
-      const test =
-        prior.separator === '&&' || prior.separator === '||'
-          ? literalCondition(prior, job, aliases)
-          : undefined;
       let conditionalPipeline = false;
       let pipelineEnd = first - 1;
       let pipelineTest = false;
       for (; i <= end; i++) {
         if (scope === root) visited.clear();
         let call = calls[i]!;
-        if (
-          i === first + 1 &&
-          !prior.conditional &&
-          test !== undefined &&
-          test === (prior.separator === '&&')
-        )
+        const operator = i === first ? undefined : calls[i - 1]!.separator;
+        const runOn = operator === '&&' ? true : operator === '||' ? false : undefined;
+        const reached = i === first || (runOn !== undefined && status === runOn);
+        if (i !== first && reached && !calls[first]!.conditional)
           call = { ...call, conditional: false };
+        const test = literalCondition(call, job, aliases);
         const guarded = conditionalCall || conditionalPipeline || job.returned === 'possibly';
-        const direct = loop && i === first && !background;
+        const direct = !!loop && reached && !background;
         if (i > pipelineEnd) {
           pipelineEnd = i;
           while (pipelineEnd < end && ['|', '|&'].includes(calls[pipelineEnd]!.separator ?? ''))
@@ -471,7 +473,7 @@ function scanAgy(
         if (
           inBranch &&
           (control === 'exit' || control === 'return') &&
-          i === first &&
+          reached &&
           !background &&
           !call.pipeline
         )
@@ -481,14 +483,10 @@ function scanAgy(
           i = end + 1;
           break;
         }
-        const result =
-          control === 'failed-exec'
-            ? call.negated
-            : i === first && shell === 'bash'
-              ? test
-              : undefined;
-        if (result !== undefined) {
-          const skip = result ? '||' : '&&';
+        status = control === 'failed-exec' ? call.negated : test;
+        if (!reached && status === runOn) status = undefined;
+        if (status !== undefined && (shell === 'bash' || control === 'failed-exec')) {
+          const skip = status ? '||' : '&&';
           while (i < end && [skip, '|', '|&'].includes(calls[i]!.separator ?? '')) i++;
         }
         conditionalPipeline =
@@ -496,7 +494,10 @@ function scanAgy(
           (call.separator === '|' || call.separator === '|&') &&
           (conditionalPipeline || !!call.conditional);
       }
-      if (background) visited.clear();
+      if (background) {
+        visited.clear();
+        status = undefined;
+      }
     }
   };
   const visit = (
@@ -555,7 +556,7 @@ function scanAgy(
           else scope.returned = 'always';
         }
       } else {
-        levels = visitList(group.calls, scope, guarded, aliases, loop || loopStep);
+        levels = visitList(group.calls, scope, guarded, aliases, loop ? group : loopStep);
       }
       if (uncertainRedirect) {
         if (scope.home !== previous) scope.home = null;
@@ -1444,6 +1445,7 @@ type GroupEnd = 'fi' | 'done' | 'esac' | '}' | 'end';
 interface ShellGroup {
   name?: string;
   mayFailRedirect?: boolean;
+  bodyStart?: number;
   arms?: { start: number; kind: 'then' | 'else' | 'elif' | 'case' }[];
   statusTested?: boolean;
   inCondition?: boolean;
@@ -1619,7 +1621,10 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
           parsed.groupEnds.push('fi');
         if (startsCase) parsed.groupEnds.push('esac');
         const parent = groups.at(-1);
-        if (parent?.end === 'done' && cases.at(-1) !== 'pattern') parent.depth += parsed.loopBodies;
+        if (parent?.end === 'done' && parsed.loopBodies && cases.at(-1) !== 'pattern') {
+          parent.bodyStart = parent.calls.length;
+          parent.depth += parsed.loopBodies;
+        }
         if (parent?.end === 'fi' && parsed.branch)
           (parent.arms ??= []).push({ start: parent.calls.length, kind: parsed.branch });
         for (const end of parsed.groupEnds) {
@@ -1787,6 +1792,7 @@ function shellWords(
   let branchStarts = 0;
   let branch: 'then' | 'elif' | 'else' | undefined;
   let loopBodies = 0;
+  let loopTest: 'while' | 'until' | undefined;
   const groupEnds: GroupEnd[] = [];
   let previousPrefix = '';
   let negated = false;
@@ -1896,6 +1902,7 @@ function shellWords(
           if ((word === 'while' || word === 'until') && (blockShells.has(shell) || shell === 'zsh'))
             groupEnds.push('done');
           if (word === 'do') loopBodies++;
+          if (raw === 'while' || raw === 'until') loopTest = raw;
           if (raw === '!') negated = !negated;
           previousPrefix = word;
           continue;
@@ -1931,7 +1938,7 @@ function shellWords(
       : ['then', 'else', 'do'].includes(previousPrefix)
         ? false
         : undefined,
-    loopTest: previousPrefix === 'while' || previousPrefix === 'until' ? previousPrefix : undefined,
+    loopTest,
     negated,
     groupEnds,
   };

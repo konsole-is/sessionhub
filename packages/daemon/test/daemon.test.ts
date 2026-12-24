@@ -1773,6 +1773,21 @@ describe('daemon over its socket', () => {
     ]);
   });
 
+  it('keeps Codex setup for unreachable loop bodies and chained conditions', async () => {
+    await restartDaemon(undefined, { env: { ...daemonEnv(), SHELL: '/bin/bash' } });
+    for (const command of [
+      'while false; do agy --server; done; codex',
+      'until true; do agy; done; codex',
+      'for item in; do agy; done; codex',
+      'true && false && agy --server; codex',
+    ]) {
+      await setConfig({ agents: { codex: { command, resume: null } } });
+      expect(await client.request('install.status', { profile: 'codex' }), command).toMatchObject([
+        { agent: 'codex' },
+      ]);
+    }
+  });
+
   it('limits Gemini setup to the shell scope of the launch', async () => {
     if (process.platform === 'win32') writeFileSync(join(home, 'agy.cmd'), '@exit /b 0\r\n');
     else writeProgram(home, 'agy', 'exit 0');
