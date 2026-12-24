@@ -28,11 +28,12 @@ const xtermColors = {
 /** A small picture of the app in a theme, whatever the theme of the page is. */
 export function ThemeSample({ theme }: { theme: Theme }) {
   const scope = useId();
-  // The attribute counts twice, so these values win over those of the page.
-  const css = useMemo(
-    () => themeCss(theme, `[data-theme-scope='${scope}'][data-theme-scope]`),
-    [theme, scope],
-  );
+  const css = useMemo(() => {
+    // The attribute counts twice, so these values win over those of the page.
+    const selector = `[data-theme-scope='${scope}'][data-theme-scope]`;
+    // The first rule keeps the drawings of the page out.
+    return `${selector} [data-section]{background:var(--ground)}\n${themeCss(theme, selector)}`;
+  }, [theme, scope]);
   const mark = (id: SectionId) => ({ 'data-section': id });
   return (
     <div aria-hidden="true" data-theme-scope={scope} className={styles.sample}>
