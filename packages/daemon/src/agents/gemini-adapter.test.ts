@@ -86,6 +86,10 @@ afterEach(async () => {
 
 async function start() {
   const { id } = await rpc.request('sessions.create', { cwd: cwd() });
+  return waitForLaunch(id);
+}
+
+async function waitForLaunch(id: string) {
   const terminal = daemon.sessions.agentTerminal(id)!;
   const args = await waitForAgentArgs(() => daemon.host.buffer(terminal.id));
   expect(args).toContain('--settings');
@@ -226,6 +230,34 @@ it('waits briefly for status and gives instructions once to the first confirmed 
   );
   await hook('child', 'Stop', { rootConversationId: 'a', fullyIdle: true });
   expect(a.session().state).toBe('working');
+});
+
+it('rejects the old status command when Gemini reconnects to its saved conversation', async () => {
+  if (process.platform === 'darwin') shellEnv.SHELL = '/bin/zsh';
+  const first = await start();
+  await first.status('original');
+  expect(first.session().agentSessionId).toBe('original');
+
+  await daemon.sessions.stop(first.id);
+  await daemon.sessions.reopen(first.id);
+  const resumed = await waitForLaunch(first.id);
+  expect(resumed.terminal.id).not.toBe(first.terminal.id);
+  expect(resumed.args).toContain('--conversation');
+  expect(resumed.args[resumed.args.indexOf('--conversation') + 1]).toBe('original');
+
+  const pending = { agent_state: 'tool_use', tool_confirmation_pending: true };
+  await first.status('original', pending);
+  expect(daemon.sessions.geminiStatus(first.id)).toBeUndefined();
+  await resumed.status('original', pending);
+  expect(resumed.session().attentionKind).toBe('permission');
+  await first.status('original');
+  expect(daemon.sessions.geminiStatus(first.id)?.toolConfirmationPending).toBe(true);
+  expect(resumed.session().attentionKind).toBe('permission');
+
+  await resumed.status('original');
+  expect(resumed.session().attention).toBeNull();
+  await call('original', 'report_status', { summary: 'Reconnected' });
+  expect(daemon.store.getStatus(first.id)?.summary).toBe('Reconnected');
 });
 
 it('ignores stale launches, forks, unknown conversations and duplicate claims', async () => {
