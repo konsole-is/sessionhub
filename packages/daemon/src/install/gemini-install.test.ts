@@ -16,7 +16,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { writeProgram } from '../../test/fake-program.ts';
 import { waitingFifo } from '../../test/helpers.ts';
 import { installCodex } from './codex-install.ts';
-import { geminiAvailability, geminiSetup } from './gemini-install.ts';
+import { geminiAvailability, geminiSearchPath, geminiSetup } from './gemini-install.ts';
 
 const cli = { command: 'sessionhub', args: [] };
 let home: string;
@@ -348,6 +348,17 @@ it.each([
   }
 });
 
+it('distinguishes Git Bash paths with literal semicolons from native Windows lists', () => {
+  const expected = '"C:\\Program; Files\\bin";D:\\tools';
+  expect(geminiSearchPath('/c/Program; Files/bin:/d/tools', 'win32')).toBe(expected);
+  expect(geminiSearchPath('"/c/Program; Files/bin":/d/tools', 'win32')).toBe(expected);
+  expect(geminiSearchPath('"/c":/d/tools', 'win32')).toBe('C:\\;D:\\tools');
+  expect(geminiSearchPath('C:\\bin;D:\\tools', 'win32')).toBe('C:\\bin;D:\\tools');
+  expect(geminiSearchPath(expected, 'win32')).toBe(expected);
+  expect(geminiSearchPath('/c/Program; Files/bin', 'win32')).toBe('"C:\\Program; Files\\bin"');
+  expect(geminiSearchPath('/c/tools:$PATH', 'win32')).toBeNull();
+});
+
 it('checks sign-in through a PATH folder containing a semicolon and a space', async () => {
   const dir = join(home, 'Antigravity; CLI');
   mkdirSync(dir);
@@ -371,6 +382,14 @@ it('checks sign-in through a PATH folder containing a semicolon and a space', as
   expect(await geminiAvailability({ ...env, PATH: home }, undefined, 'agy', path)).toMatchObject(
     expected,
   );
+  if (windows) {
+    const gitPath = [dir, home]
+      .map((folder) => folder.replaceAll('\\', '/').replace(/^([a-z]):/i, '/$1'))
+      .join(':');
+    expect(
+      await geminiAvailability({ ...env, PATH: home }, undefined, 'agy', gitPath),
+    ).toMatchObject(expected);
+  }
 });
 
 it('distinguishes missing Antigravity from the old Gemini CLI', async () => {

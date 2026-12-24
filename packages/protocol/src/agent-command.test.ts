@@ -1382,6 +1382,30 @@ it('checks the shell HOME before expanding a Windows profile tilde', () => {
   expect(profile('HOME=/work; agy')).toBeUndefined();
 });
 
+it('tracks chained Bash name references regardless of declaration order', () => {
+  for (const definitions of [
+    'declare -n outer=inner; declare -n inner=HOME',
+    'declare -n inner=HOME outer=inner',
+    'declare -n outer=middle middle=inner inner=HOME',
+  ]) {
+    expect(agyCommand(definitions + '; outer=/work; agy')?.home).toBeNull();
+    expect(agyCommand(definitions + '; printf -v outer /work; agy')?.home).toBeNull();
+    expect(agyCommand(definitions + '; echo "$outer"; agy')?.home).toBeUndefined();
+  }
+  expect(agyCommand('declare -n a=b b=PATH; a=/tools; agy')?.searchPath).toBeNull();
+  expect(
+    agyCommand('declare -n a=b b=USERPROFILE; a=/work; agy', 'bash', 'USERPROFILE')?.home,
+  ).toBeNull();
+  expect(agyCommand('declare -n a=b; (declare -n b=HOME); a=/work; agy')?.home).toBeUndefined();
+  expect(
+    agyCommand('declare -n a=b; setup() { local -n b=HOME; }; setup; a=/work; agy')?.home,
+  ).toBeUndefined();
+  expect(
+    agyCommand('declare -n a=b; setup() { declare -gn b=HOME; }; setup; a=/work; agy')?.home,
+  ).toBeNull();
+  expect(agyCommand('declare -n a=b b=a; a=/work; agy')?.home).toBeUndefined();
+});
+
 it('leaves the Gemini folder unknown for Bash writes through variable references', () => {
   for (const setup of [
     'declare -n ref=HOME; declare -gx HOME=/work; printf -v ref /other',

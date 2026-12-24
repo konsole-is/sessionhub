@@ -1490,6 +1490,16 @@ describe('daemon over its socket', () => {
     ).toMatchObject([{ auth: 'signed-in' }]);
   });
 
+  it('keeps Gemini setup away from the default home after a chained reference write', async () => {
+    const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
+    await restartDaemon(undefined, { env: { ...daemonEnv(), SHELL: '/bin/bash' } });
+    const command = `declare -n outer=inner inner=${variable}; outer=/work; agy --server`;
+    await setConfig({ agents: { gemini: { command, resume: null } } });
+    expect(await client.request('install.status', { profile: 'gemini' })).toMatchObject([
+      { agent: 'gemini', configDir: '', problem: expect.stringContaining('--config-dir') },
+    ]);
+  });
+
   it('checks Gemini sign-in using the platform casing rules for an explicit folder', async () => {
     const windows = process.platform === 'win32';
     const work = join(home, 'other');

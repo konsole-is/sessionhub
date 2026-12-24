@@ -1,6 +1,6 @@
 import { lstatSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, delimiter, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { isAgyExecutableName, type InstallStatus } from '@sessionhub/protocol';
 import { availableAgents, shellQuote, type CliCommand } from '@sessionhub/protocol/node';
@@ -290,6 +290,28 @@ export function geminiSetup(
   return status;
 }
 
+export function geminiSearchPath(
+  searchPath: string,
+  platform: NodeJS.Platform = process.platform,
+): string | null {
+  if (!searchPath) return '';
+  const windows = platform === 'win32';
+  const nativeList =
+    /^"?[a-z]:[\\/]/i.test(searchPath) ||
+    (searchPath.includes(';') && !/^"?\/(?!\/)/.test(searchPath));
+  const dirs = windows
+    ? windowsPathEntries(searchPath, nativeList ? ';' : ':')
+    : searchPath.split(':');
+  if (dirs.some((dir) => dir.startsWith('~') || !literalFolder(dir, undefined, platform)))
+    return null;
+  return dirs
+    .map((dir) => {
+      const native = nativeShellPath(dir, platform);
+      return windows && native.includes(';') ? '"' + native + '"' : native;
+    })
+    .join(windows ? ';' : ':');
+}
+
 /** A missing executable has no login status. A failed check leaves the login status unknown. */
 export async function geminiAvailability(
   env: NodeJS.ProcessEnv,
@@ -300,22 +322,11 @@ export async function geminiAvailability(
   if (executable === null || searchPath === null) return {};
   let loginCommand = executable === 'agy' ? undefined : shellQuote(executable);
   if (searchPath !== undefined) {
-    const windows = process.platform === 'win32';
-    const nativeList = searchPath.includes(';') || /^"?[a-z]:[\\/]/i.test(searchPath);
     if (searchPath === '' && isAgyExecutableName(executable))
       return { available: false, ...(loginCommand && { loginCommand }) };
-    const dirs =
-      searchPath === ''
-        ? []
-        : windows
-          ? windowsPathEntries(searchPath, nativeList ? ';' : ':')
-          : searchPath.split(':');
-    if (dirs.some((dir) => dir.startsWith('~') || !literalFolder(dir))) return {};
-    const path = dirs.map((dir) => {
-      const native = nativeShellPath(dir);
-      return windows && native.includes(';') ? '"' + native + '"' : native;
-    });
-    env = { ...env, PATH: path.join(delimiter) };
+    const path = geminiSearchPath(searchPath);
+    if (path === null) return {};
+    env = { ...env, PATH: path };
     loginCommand = `env PATH=${shellQuote(searchPath)} ${shellQuote(executable)}`;
   }
   const command = loginCommand ? { loginCommand } : {};

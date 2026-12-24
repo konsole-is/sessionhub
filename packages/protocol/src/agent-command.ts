@@ -170,6 +170,7 @@ function scanAgy(
     integerScopes: Map<string, boolean>[];
     arithmeticRefs: Set<string>;
     nameRefs: Set<string>;
+    referrers: Map<string, readonly string[]>;
     associative: Set<string>;
     inFunction?: boolean;
     returned?: 'possibly' | 'always';
@@ -253,8 +254,26 @@ function scanAgy(
         for (const item of value.matchAll(/"(?:[^"\\]|\\.)*"|'[^']*'|(?:\(|\s)\[([^\]]+)\]\+?=/g))
           if (item[1] && writesInArithmetic(scope, item[1])) scope.home = null;
       }
-      if (reference && (equals < 0 || mayAssign(value, variable) || scope.nameRefs.has(value))) {
-        scope.nameRefs.add(key);
+      if (reference) {
+        const target =
+          equals < 0 || mayAssign(value, variable) ? variable : value.split('[', 1)[0]!;
+        for (
+          let frame: Scope | undefined = scope;
+          frame;
+          frame = global ? frame.parent : undefined
+        ) {
+          const names = frame.referrers.get(target) ?? [];
+          if (names.includes(key)) continue;
+          frame.referrers.set(target, [...names, key]);
+          visited.clear();
+          if (target !== variable && !frame.nameRefs.has(target)) continue;
+          const pending = new Set([key]);
+          for (const ref of pending) {
+            if (frame.nameRefs.has(ref)) continue;
+            frame.nameRefs.add(ref);
+            for (const next of frame.referrers.get(ref) ?? []) pending.add(next);
+          }
+        }
         continue;
       }
       if (scope.nameRefs.has(key) || /[$`]/.test(key)) scope.home = null;
@@ -270,6 +289,7 @@ function scanAgy(
     integerScopes: scope.integerScopes.map((frame) => new Map(frame)),
     arithmeticRefs: new Set(scope.arithmeticRefs),
     nameRefs: new Set(scope.nameRefs),
+    referrers: new Map(scope.referrers),
     associative: new Set(scope.associative),
     attributed: scope.attributed,
     inFunction: scope.inFunction,
@@ -485,7 +505,8 @@ function scanAgy(
               ? scope.integerScopes.map((frame) => new Map(frame))
               : [...scope.integerScopes, new Map()],
             arithmeticRefs: body.subshell ? new Set(scope.arithmeticRefs) : scope.arithmeticRefs,
-            nameRefs: body.subshell ? new Set(scope.nameRefs) : scope.nameRefs,
+            nameRefs: new Set(scope.nameRefs),
+            referrers: new Map(scope.referrers),
             associative: new Set(scope.associative),
             inFunction: !!body.name || scope.inFunction,
             posix: scope.posix,
@@ -804,6 +825,7 @@ function scanAgy(
     integerScopes: [new Map()],
     arithmeticRefs: new Set(),
     nameRefs: new Set(),
+    referrers: new Map(),
     associative: new Set(),
     home: unknownHome ? null : undefined,
     lastpipe: false,
