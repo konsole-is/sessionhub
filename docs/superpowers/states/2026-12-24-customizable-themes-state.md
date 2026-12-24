@@ -20,8 +20,8 @@ status: foundational-wave
 | Issue | Branch                   | Worktree               | PR      | Status    |
 | ----- | ------------------------ | ---------------------- | ------- | --------- |
 | #448  | feat/customizable-themes | ../sessionhub-d8bab823 | #453    | in-review |
-| #449  | feat/pick-a-theme        | ../sessionhub-d8bab823 | pending | planned   |
-| #450  | feat/agent-themes        | ../sessionhub-d8bab823 | pending | planned   |
+| #449  | feat/pick-a-theme        | ../sessionhub-d8bab823 | pending | built     |
+| #450  | feat/agent-themes        | ../sessionhub-d8bab823 | pending | built     |
 | #451  | feat/theme-editor        | ../sessionhub-d8bab823 | pending | planned   |
 | #452  | feat/agent-drawings      | ../sessionhub-d8bab823 | pending | planned   |
 
