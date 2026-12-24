@@ -427,7 +427,8 @@ export type Database = DatabaseSync;
 
 /**
  * Opens the database and brings its schema up to date. Throws when a newer version
- * of sessionhub wrote the database.
+ * of sessionhub wrote the database. A power cut or a crash of the system can lose the last
+ * saves, but it leaves the database intact. A crash of the daemon alone loses no save.
  */
 export function openDatabase(file: string): Database {
   if (file !== ':memory:') makePrivateDir(dirname(file));
@@ -436,6 +437,9 @@ export function openDatabase(file: string): Database {
   // covers such files that an older version left with a wider mode.
   if (file !== ':memory:') chmodSync(file, 0o600);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 2000;');
+  // The default flushes the disk at each save. On a slow disk, one flush can block the only
+  // thread of the daemon for seconds, and a hook then gives up before it gets its answer.
+  db.exec('PRAGMA synchronous = NORMAL;');
   db.function('is_from_owner', { deterministic: true }, (text) =>
     Number(isFromOwner(String(text))),
   );
