@@ -71,7 +71,7 @@ export function Phases({
 }) {
   const local = useState<Map<string, boolean>>(new Map());
   const [chosen, setChosen] = useContext(PhaseChoices) ?? local;
-  const keys = phaseKeys(phases).map((key) => JSON.stringify([scope, key]));
+  const keys = usePhaseKeys(phases).map((key) => JSON.stringify([scope, key]));
   const list = useRef<HTMLOListElement>(null);
   useArrowList(list, { items: '[data-phase-control]' });
   const revealed = useRef<typeof revealStep>(undefined);
@@ -120,18 +120,41 @@ export function Phases({
   );
 }
 
+interface KeyedPhase {
+  key: string;
+  title: string;
+  stepId: string | null;
+}
+
 /**
- * A key for each phase that stays with it across reports, also when phases are added or
- * removed above it. Phases with one title stay apart by their project step, and then by their
- * order.
+ * A key for each phase that stays with it across the reports that the component shows, also
+ * when other phases come or go, or when the phase gets another project step.
  */
-function phaseKeys(phases: Phase[]): string[] {
-  const byTitle = Map.groupBy(phases, (phase) => phase.title);
-  return occurrenceKeys(
-    phases.map(({ title, stepId }) =>
-      byTitle.get(title)!.length > 1 ? JSON.stringify([stepId ?? null, title]) : title,
-    ),
-  );
+function usePhaseKeys(phases: Phase[]): string[] {
+  const [known, setKnown] = useState<KeyedPhase[]>([]);
+  const next = keyPhases(phases, known);
+  if (JSON.stringify(next) !== JSON.stringify(known)) setKnown(next);
+  return next.map(({ key }) => key);
+}
+
+function keyPhases(phases: Phase[], known: KeyedPhase[]): KeyedPhase[] {
+  const left = [...known];
+  const next = phases.map(({ title, stepId = null }) => {
+    const index = left.findIndex((old) => old.title === title && old.stepId === stepId);
+    return { title, stepId, key: index < 0 ? null : left.splice(index, 1)[0]!.key };
+  });
+  const used = new Set(next.map(({ key }) => key));
+  return next.map((phase) => {
+    if (phase.key !== null) return { ...phase, key: phase.key };
+    const { title, stepId } = phase;
+    const before = left.filter((old) => old.title === title);
+    const alone = next.filter((other) => other.key === null && other.title === title).length === 1;
+    let key = alone && before.length === 1 ? before[0]!.key : null;
+    for (let count = 0; key === null || used.has(key); count++)
+      key = `${count}:${JSON.stringify([stepId, title])}`;
+    used.add(key);
+    return { title, stepId, key };
+  });
 }
 
 function occurrenceKeys(names: string[]) {

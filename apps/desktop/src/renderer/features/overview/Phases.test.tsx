@@ -95,15 +95,6 @@ describe('Phases', () => {
     expect(screen.getByText('Hook timing')).toBeInTheDocument();
   });
 
-  it('keeps the choice of the owner when a later report links the phase to a project step', async () => {
-    const { rerender } = render(<Phases phases={[tests]} />);
-    await userEvent.setup().click(screen.getByRole('button', { name: /Fix the flaky tests/ }));
-    rerender(<Phases phases={[{ ...tests, stepId: 'hooks' }]} />);
-    expect(screen.getByText('Hook timing')).toBeInTheDocument();
-    rerender(<Phases phases={[tests]} />);
-    expect(screen.getByText('Hook timing')).toBeInTheDocument();
-  });
-
   it('points the toggle at the steps only while they show', async () => {
     render(<Phases phases={[tests]} />);
     const toggle = screen.getByRole('button', { name: /Fix the flaky tests/ });
@@ -352,18 +343,52 @@ describe('Phases with the steps of a project plan', () => {
     expect(row('Wire the click')).not.toHaveTextContent('Step 1');
   });
 
-  it('keeps a choice with the project step when phases with one title change places', async () => {
-    const build = (stepId: string): Phase => ({
+  describe('with a new report', () => {
+    const build = (stepId?: string): Phase => ({
       title: 'Build',
       state: 'done',
-      stepId,
-      items: [{ title: `Part of ${stepId}`, state: 'done' }],
+      ...(stepId ? { stepId } : {}),
+      items: [{ title: `Part of ${stepId ?? 'none'}`, state: 'done' }],
     });
-    const { rerender } = render(<Phases compact phases={[build('a'), build('b')]} />);
-    await userEvent.setup().click(screen.getAllByRole('button', { name: /Build/ })[0]!);
-    rerender(<Phases compact phases={[build('b'), build('a')]} />);
-    expect(screen.getByText('Part of a')).toBeVisible();
-    expect(screen.queryByText('Part of b')).toBeNull();
+    const toggles = () => screen.getAllByRole('button', { name: /Build/ });
+    const opened = () => toggles().map((toggle) => toggle.getAttribute('aria-expanded') === 'true');
+
+    it('keeps a choice with the project step when phases with one title change places', async () => {
+      const { rerender } = render(<Phases compact phases={[build('a'), build('b')]} />);
+      await userEvent.setup().click(toggles()[0]!);
+      rerender(<Phases compact phases={[build('b'), build('a')]} />);
+      expect(screen.getByText('Part of a')).toBeVisible();
+      expect(screen.queryByText('Part of b')).toBeNull();
+    });
+
+    it('keeps the choice and the focus when another phase with the title comes and goes', async () => {
+      const { rerender } = render(<Phases compact phases={[build('b')]} />);
+      await userEvent.setup().click(toggles()[0]!);
+      rerender(<Phases compact phases={[build('a'), build('b')]} />);
+      expect(opened()).toEqual([false, true]);
+      expect(toggles()[1]).toHaveFocus();
+      rerender(<Phases compact phases={[build('b')]} />);
+      expect(opened()).toEqual([true]);
+      expect(toggles()[0]).toHaveFocus();
+    });
+
+    it('keeps the choice and the focus when a phase gets a project step or loses it', async () => {
+      const { rerender } = render(<Phases compact phases={[build()]} />);
+      await userEvent.setup().click(toggles()[0]!);
+      for (const phase of [build('a'), build()]) {
+        rerender(<Phases compact phases={[phase]} />);
+        expect(opened()).toEqual([true]);
+        expect(toggles()[0]).toHaveFocus();
+      }
+    });
+
+    it('gives a new phase no choice of the phase that had its title and step before', async () => {
+      const { rerender } = render(<Phases compact phases={[build()]} />);
+      await userEvent.setup().click(toggles()[0]!);
+      rerender(<Phases compact phases={[build('a')]} />);
+      rerender(<Phases compact phases={[build(), build('a')]} />);
+      expect(opened()).toEqual([false, true]);
+    });
   });
 
   it('dims nothing without a lit step', () => {
