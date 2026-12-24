@@ -308,6 +308,22 @@ it('points named Codex profiles without events to hook approval', async () => {
 });
 
 describe('TerminalView header', () => {
+  it('retries a failed Gemini attachment by reopening the same session', async () => {
+    const { request } = installBridge({
+      'config.get': () => defaultConfig(),
+      'terminals.list': () => [terminal({ title: 'gemini', geminiFailed: true })],
+      'terminals.attach': () => ({ buffer: '', end: 0 }),
+      'terminals.detach': () => null,
+      'terminals.resize': () => null,
+      'sessions.reopen': () => session({ agent: 'gemini' }),
+    });
+    renderWithQueries(<Harness profile="gemini" state="starting" />);
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    expect(screen.getByRole('alert')).toHaveTextContent(/Antigravity/);
+    await userEvent.click(retry);
+    expect(request).toHaveBeenCalledWith('sessions.reopen', { sessionId: 's1' });
+  });
+
   it('shows the logo of the agent beside its name and folder', () => {
     setup(0);
     const bar = within(agentRegion()).getByText('/work/widgets-api').parentElement!;

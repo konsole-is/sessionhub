@@ -657,6 +657,20 @@ export function TerminalView({
             <header ref={agentBar} className={styles.bar}>
               <AgentIcon agent={session.agent} command={command} />
               <span>{session.agent}</span>
+              {agent?.geminiFailed && (
+                <>
+                  <ErrorText error={action.error ?? 'Antigravity exited with an error.'} />
+                  <Button
+                    size="sm"
+                    disabled={action.busy}
+                    onClick={() =>
+                      void action.run(() => request('sessions.reopen', { sessionId: session.id }))
+                    }
+                  >
+                    Retry
+                  </Button>
+                </>
+              )}
               {agent && !session.hooksSeen && usesCodex && (
                 <span role="status">No hook events yet. Check /hooks.</span>
               )}

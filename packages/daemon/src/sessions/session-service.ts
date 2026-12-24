@@ -26,13 +26,14 @@ import {
   WAIT_MS,
 } from '@sessionhub/protocol';
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
-import { GeminiServer } from '../agents/gemini-server.ts';
 import { codexLaunchPrompt } from '../agents/codex-events.ts';
 import { terminalHistoryOf } from '../agents/terminal-history.ts';
 import { preparerFor } from '../agents/worktree-preparers.ts';
 import type { AgentLaunch } from '../agents/inbox-of.ts';
 import { instructionsFor, isDirectClaude } from '../agents/launch-instructions.ts';
 import { PROJECT_LAUNCH_RULE } from '../agents/project-skill.ts';
+import { GeminiServer } from '../agents/gemini-server.ts';
+import { watchGeminiExit } from '../agents/gemini-exit.ts';
 import { checkedModel, modelArgs } from '../agents/model-args.ts';
 import { removeAllCiLogs } from '../review/ci-logs.ts';
 import { expandHome, fillTemplate, literalFolder } from '../config.ts';
@@ -336,6 +337,7 @@ export class SessionService {
   private readonly histories = new Map<string, TerminalHistory>();
   private readonly repositories: RepositoryNames;
   private readonly geminiServer = new GeminiServer();
+  private readonly geminiExits = new Map<string, ReturnType<typeof watchGeminiExit>>();
   private readonly recordPermissionAnswer: NonNullable<
     SessionServiceOptions['recordPermissionAnswer']
   >;
@@ -1841,6 +1843,7 @@ export class SessionService {
       return {
         ...terminal,
         alive: this.host.isAlive(terminal.id),
+        ...(this.geminiExits.get(terminal.id)?.failed && { geminiFailed: true }),
         ...(launch && { usesClaude: claudeCommand(launch.command, launch.shell).matches }),
         ...(history && { history }),
       };
@@ -2932,8 +2935,14 @@ export class SessionService {
       shell,
     );
     const flags = codexLaunchArgs(assembled, shell);
+    const gemini =
+      session.agent === 'gemini' &&
+      (command === 'agy --server' ||
+        (session.agentSessionId &&
+          command === 'agy --server --conversation ' + shellQuote(session.agentSessionId)));
     return {
       command: addAgentArguments(assembled, words(flags), shell),
+      gemini: !!gemini,
       hosted,
     };
   }
@@ -3052,7 +3061,7 @@ export class SessionService {
 
   private async startAgentTerminal(
     session: SessionRecord,
-    launch: { command: string; hosted: HostedLaunch | undefined },
+    launch: { command: string; hosted: HostedLaunch | undefined; gemini: boolean },
     extraEnv: Record<string, string> = {},
     mayStart = () => this.mayLaunch(session.id),
     trust?: SessionWorktree['trust'],
@@ -3110,7 +3119,11 @@ export class SessionService {
 
   private async launchInShell(
     record: TerminalRecord,
-    { command, hosted }: { command: string; hosted: HostedLaunch | undefined },
+    {
+      command,
+      hosted,
+      gemini,
+    }: { command: string; hosted: HostedLaunch | undefined; gemini: boolean },
     extraEnv: Record<string, string>,
     mayStart: () => boolean,
     trust?: SessionWorktree['trust'],
@@ -3206,6 +3219,14 @@ export class SessionService {
         }
       }
       try {
+        if (gemini) {
+          rejectControlCharacters(this.shellStateDir, 'runtime folder');
+          const exit = watchGeminiExit(this.shellStateDir, record.id, () => {
+            this.notifier.changed('terminals', record.sessionId);
+          });
+          this.geminiExits.set(record.id, exit);
+          input += exit.suffix;
+        }
         this.host.write(record.id, input + '\r');
       } catch (error) {
         undoClaim?.();
@@ -3240,6 +3261,8 @@ export class SessionService {
         launch.remove();
         this.mcpCallers.delete(token);
       }
+    this.geminiExits.get(terminalId)?.close();
+    this.geminiExits.delete(terminalId);
     this.histories.delete(terminalId);
     this.launches.delete(terminalId);
     this.continuations.delete(terminalId);

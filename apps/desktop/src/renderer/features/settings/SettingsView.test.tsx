@@ -212,12 +212,17 @@ describe('SettingsView', () => {
   });
 
   it('shows each agent on one closed line with its start command', async () => {
-    const { user } = setup();
+    const current = config();
+    current.agents.local = { command: 'my-agent', resume: null };
+    const { user } = setup(current);
     await openSection(user, 'Agents');
     const claude = screen.getByRole('button', { name: 'claude' });
     expect(claude).toHaveAttribute('aria-expanded', 'false');
     expect(claude).toHaveAccessibleDescription(/Default.*claude/);
     expect(screen.getByRole('button', { name: 'gemini' })).toHaveAccessibleDescription(
+      'agy --server',
+    );
+    expect(screen.getByRole('button', { name: 'local' })).toHaveAccessibleDescription(
       /cannot resume/,
     );
     expect(screen.queryByRole('textbox', { name: 'Start command' })).not.toBeInTheDocument();

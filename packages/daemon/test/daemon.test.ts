@@ -3599,7 +3599,9 @@ describe('daemon over its socket', () => {
               printf 'Status: running\\nMode: local\\nVersion: 1.6.3\\nAuth: ok\\n' > "$HOME/status"
               if test -f "$HOME/race"; then exit 1; fi ;;
             models) printf 'gemini-pro\\tPro\\n' ;;
-            *--server*) exec ${fakeAgentCommand} "$@" ;;
+            *--server*)
+              if test -f "$HOME/attach-fail"; then echo 'connection refused' >&2; exit 1; fi
+              exec ${fakeAgentCommand} "$@" ;;
             *) echo "$*" >> "$HOME/unexpected"; exit 1 ;;
           esac
         `,
@@ -3692,6 +3694,33 @@ describe('daemon over its socket', () => {
           expect(existsSync(join(home, 'unexpected'))).toBe(false);
         },
       );
+
+      it('keeps the original shell available after a normal Gemini exit', async () => {
+        await useGemini();
+        const { id } = await daemon.sessions.create({ cwd: repo });
+        expect(await launchArgs(id)).toEqual(['--server']);
+        const [agent] = daemon.sessions.terminals(id);
+        daemon.host.write(agent!.id, 'quit\r');
+        await waitFor(() => !daemon.sessions.agentProcessRunning(id));
+        daemon.host.write(agent!.id, "echo 'shell-'ready\r");
+        await waitFor(() => daemon.host.buffer(agent!.id).includes('shell-ready'));
+        expect(daemon.sessions.terminals(id)[0]?.geminiFailed).toBeFalsy();
+      });
+
+      it('offers Retry when attachment fails after preflight and never replays the prompt', async () => {
+        await useGemini('gemini-pro');
+        const fail = join(home, 'attach-fail');
+        writeFileSync(fail, '');
+        const { id } = await daemon.sessions.create({ cwd: repo, prompt: 'Check the import.' });
+        const [agent] = daemon.sessions.terminals(id);
+        await waitFor(() => daemon.host.buffer(agent!.id).includes('connection refused'));
+        await waitFor(() => !!daemon.sessions.terminals(id)[0]?.geminiFailed);
+        expect(daemon.host.isAlive(agent!.id)).toBe(true);
+        rmSync(fail);
+        await client.request('sessions.reopen', { sessionId: id });
+        expect(await launchArgs(id)).toEqual(['--server', '--model', 'gemini-pro']);
+        expect(daemon.sessions.terminals(id)[0]?.geminiFailed).toBeFalsy();
+      });
 
       it('refuses to attach when the server rejects the client', async () => {
         await useGemini();
