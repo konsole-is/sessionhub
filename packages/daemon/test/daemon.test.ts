@@ -1657,6 +1657,7 @@ describe('daemon over its socket', () => {
           command: `true | while true; do export ${variable}="${work}"; break; done; agy`,
           resume: null,
         },
+        afterSubshell: { command: `(echo /work) | read ${variable}; agy --server`, resume: null },
         insideLoop: { command: `echo work | while read ${variable}; do agy; done`, resume: null },
         claude: { command: 'agents=(agy); (( agy + 1 )); claude', resume: null },
         background: { command: `declare -gx ${variable}="${work}" & wait; agy`, resume: null },
@@ -1697,6 +1698,9 @@ describe('daemon over its socket', () => {
       { agent: 'gemini', configDir: join(home, '.gemini', 'config'), hooks: false },
     ]);
     expect(await check('afterLoop')).toMatchObject([
+      { agent: 'gemini', configDir: join(home, '.gemini', 'config'), hooks: false },
+    ]);
+    expect(await check('afterSubshell')).toMatchObject([
       { agent: 'gemini', configDir: join(home, '.gemini', 'config'), hooks: false },
     ]);
     expect(await check('insideLoop')).toMatchObject([

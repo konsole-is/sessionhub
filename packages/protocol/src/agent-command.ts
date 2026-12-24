@@ -901,9 +901,9 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
           });
           afterPipe = false;
         }
-        if (words.length || separator === '(') {
-          const pattern = startsCase || (cases.at(-1) === 'pattern' && keyword !== 'esac');
-          const pipe = !pattern && (separator === '|' || separator === '|&');
+        const pattern = startsCase || (cases.at(-1) === 'pattern' && keyword !== 'esac');
+        const pipe = !pattern && (separator === '|' || separator === '|&');
+        if (words.length || separator === '(' || pipe) {
           parsed.pipeline = afterPipe || pipe;
           // Zsh runs the last pipeline stage in the current shell.
           afterPipe = (shell === 'bash' || bourneShells.has(shell)) && pipe;

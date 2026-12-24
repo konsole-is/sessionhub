@@ -331,6 +331,19 @@ it.each(['bash', 'zsh'])('checks the home visible after eval in %s', (shell) => 
   expect(scan("eval 'export HOME=/work' | cat; agy")).toEqual({ home: undefined });
 });
 
+it.each(['bash', 'sh', 'dash', 'zsh'])('scopes read after a piped subshell in %s', (shell) => {
+  const expected = { home: shell === 'zsh' ? null : undefined };
+  for (const command of [
+    '(echo /work) | read HOME; agy',
+    '(echo /work) 2>/dev/null | { read -r HOME; }; agy',
+    '(echo /work) |\nread HOME; agy',
+  ])
+    expect(agyCommand(command, shell)).toEqual(expected);
+  if (shell === 'bash' || shell === 'zsh')
+    expect(agyCommand('(echo /work) |& read HOME; agy', shell)).toEqual(expected);
+  expect(agyCommand('(echo /work); read HOME; agy', shell)).toEqual({ home: null });
+});
+
 it('keeps only the final Zsh pipeline stage in the calling shell', () => {
   const zsh = (command: string) => agyCommand(command, 'zsh');
   const inherited = { home: undefined };
