@@ -18,22 +18,22 @@ status: in-progress
 
 ## PRs / worktrees
 
-| Issue | Plan steps | Branch                     | Worktree               | PR  | Status      |
-| ----- | ---------- | -------------------------- | ---------------------- | --- | ----------- |
-| #436  | 1          | feat/first-run-walkthrough | ../sessionhub-0c0ab331 |     | in progress |
-| #437  | 2, 3       | feat/first-run-walkthrough | ../sessionhub-0c0ab331 |     | in progress |
-| #438  | 4          |                            |                        |     | not-started |
-| #439  | 5, 6       |                            |                        |     | not-started |
-| #440  | 7          |                            |                        |     | not-started |
-| #441  | 8, 9       |                            |                        |     | not-started |
-| #442  | 10, 11     |                            |                        |     | on hold     |
+| Issue | Plan steps | Branch                     | Worktree               | PR   | Status      |
+| ----- | ---------- | -------------------------- | ---------------------- | ---- | ----------- |
+| #436  | 1          | feat/first-run-walkthrough | ../sessionhub-0c0ab331 | #455 | in review   |
+| #437  | 2, 3       | feat/first-run-walkthrough | ../sessionhub-0c0ab331 | #455 | in review   |
+| #438  | 4          |                            |                        |      | not-started |
+| #439  | 5, 6       |                            |                        |      | not-started |
+| #440  | 7          |                            |                        |      | not-started |
+| #441  | 8, 9       |                            |                        |      | not-started |
+| #442  | 10, 11     |                            |                        |      | on hold     |
 
 The PR of #436 and #437 also carries the design, the plan and this file.
 
 ## Pending snapshot
 
 1. The owner approved the sessions tour in Storybook on 2026-12-24.
-2. The branch `feat/first-run-walkthrough` holds steps 1 to 3 and ships #436 and #437 in one PR. The owner approves the merge.
+2. The branch `feat/first-run-walkthrough` holds steps 1 to 3 and ships #436 and #437 in #455. The owner approves the merge.
 3. After the merge: #438 (setup requests) and the stories of #439 (setup) can start at the same time.
 
 ## Local review
