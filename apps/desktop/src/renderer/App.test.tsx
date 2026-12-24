@@ -323,6 +323,21 @@ describe('App setup', () => {
     expect(localStorage.getItem('sessionhub.lastSession')).toBeNull();
   });
 
+  it('stays unfinished when the owner opened Settings before the projects loaded', async () => {
+    let answer = (_projects: never[]) => {};
+    firstLaunch([outside], {
+      'projects.list': () => new Promise((resolve) => void (answer = resolve)),
+    });
+    await screen.findByText('Terminal work');
+    fireEvent.keyDown(window, { key: ',', code: 'Comma', ctrlKey: true });
+    await screen.findByRole('heading', { name: 'General', level: 2 });
+    await act(async () => answer([]));
+    await button('Back to setup');
+    fireEvent.keyDown(window, { key: 'Backspace', code: 'Backspace', shiftKey: true });
+    await act(async () => {});
+    expect(localStorage.getItem('sessionhub.lastSession')).toBeNull();
+  });
+
   it('does not come back when the projects load after the owner skipped it', async () => {
     let answer = (_projects: never[]) => {};
     const { user } = firstLaunch(

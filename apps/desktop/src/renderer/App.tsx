@@ -289,8 +289,8 @@ export function App({
     leaveSettings,
   } = useNavigation({
     view,
-    // The app can pick the session behind a waiting setup. A return must not open it.
-    sessionId: setupAt !== null && view !== 'session' ? selectedId : currentId,
+    // Around setup the app can pick a session that the user did not open. A return must not open it.
+    sessionId: decidingLaunch || (setupAt !== null && view !== 'session') ? selectedId : currentId,
     projectId: view === 'project' ? projectId : null,
     tab,
     visibleTab: shownTabOf(tab, Boolean(selected?.review)),
