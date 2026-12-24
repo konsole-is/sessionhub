@@ -382,6 +382,15 @@ describe('Phases with the steps of a project plan', () => {
       }
     });
 
+    it('gives no choice or focus to two new phases when either can be the one before', async () => {
+      const { rerender } = render(<Phases compact phases={[build('a')]} />);
+      await userEvent.setup().click(toggles()[0]!);
+      rerender(<Phases compact phases={[build('b')]} />);
+      rerender(<Phases compact phases={[build('a'), build('c')]} />);
+      expect(opened()).toEqual([false, false]);
+      for (const toggle of toggles()) expect(toggle).not.toHaveFocus();
+    });
+
     it('gives a new phase no choice of the phase that had its title and step before', async () => {
       const { rerender } = render(<Phases compact phases={[build()]} />);
       await userEvent.setup().click(toggles()[0]!);

@@ -143,15 +143,17 @@ function keyPhases(phases: Phase[], known: KeyedPhase[]): KeyedPhase[] {
     const index = left.findIndex((old) => old.title === title && old.stepId === stepId);
     return { title, stepId, key: index < 0 ? null : left.splice(index, 1)[0]!.key };
   });
-  const used = new Set(next.map(({ key }) => key));
+  const used = new Set(known.map(({ key }) => key));
   return next.map((phase) => {
     if (phase.key !== null) return { ...phase, key: phase.key };
     const { title, stepId } = phase;
     const before = left.filter((old) => old.title === title);
     const alone = next.filter((other) => other.key === null && other.title === title).length === 1;
-    let key = alone && before.length === 1 ? before[0]!.key : null;
-    for (let count = 0; key === null || used.has(key); count++)
-      key = `${count}:${JSON.stringify([stepId, title])}`;
+    if (alone && before.length === 1) return { title, stepId, key: before[0]!.key };
+    const name = JSON.stringify([stepId, title]);
+    let count = 0;
+    while (used.has(`${count}:${name}`)) count++;
+    const key = `${count}:${name}`;
     used.add(key);
     return { title, stepId, key };
   });
