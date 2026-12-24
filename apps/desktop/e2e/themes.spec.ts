@@ -171,6 +171,9 @@ test('a look of an agent goes away by itself, and stays after Keep', async () =>
     try {
       const ignored = await propose();
       await expect(ignored.ask.getByText('8 seconds')).toBeVisible();
+      // A page that starts during the trial shows the look too.
+      await page.reload();
+      await expect.poll(() => background(page)).toBe('#061826');
       expect(await ignored.outcome).toContain('did not press "Keep"');
       await expect.poll(() => background(page)).toBe('#0e0e10');
 
