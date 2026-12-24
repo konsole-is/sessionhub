@@ -1086,19 +1086,58 @@ it('waits for the same visible launch before using its instructions', async () =
   expect(await invoke('a')).toBeNull();
 });
 
+const completionReport = {
+  waiting_for: 'done',
+  summary: 'Finished',
+  delivered: [{ item: 'A', delivered: 'B' }],
+};
+
+it('withdraws the earlier completion when a second check fails during the same turn', async () => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  await call('a', 'end_turn', completionReport);
+  const own = vi.spyOn(daemon.changes, 'ownRoots').mockRejectedValueOnce(new Error('Git failed'));
+  try {
+    await expect(call('a', 'end_turn', completionReport)).rejects.toThrow('Git failed');
+  } finally {
+    own.mockRestore();
+  }
+  await stop('a', { continuationActive: true });
+  expect(a.session()).toMatchObject({ state: 'idle', done: null });
+});
+
+it('keeps the finalized report when Stop overtakes a second completion check', async () => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  await call('a', 'end_turn', completionReport);
+  const pending = Promise.withResolvers<void>();
+  const own = vi.spyOn(daemon.changes, 'ownRoots').mockImplementationOnce(async (session) => {
+    await pending.promise;
+    return { session, roots: [] };
+  });
+  const second = call('a', 'end_turn', { ...completionReport, summary: 'Later report' });
+  try {
+    await waitFor(() => own.mock.calls.length > 0);
+    await stop('a');
+    expect(a.session().done?.summary).toBe('Finished');
+  } finally {
+    own.mockRestore();
+    pending.resolve();
+  }
+  await expect(second).rejects.toMatchObject({ code: 'invalid' });
+  expect(a.session().done?.summary).toBe('Finished');
+});
+
 it('keeps a completed report when another end_turn arrives after Stop', async () => {
   const a = await start();
   await a.status('a');
   await invoke('a');
-  const report = {
-    waiting_for: 'done',
-    summary: 'Finished',
-    delivered: [{ item: 'A', delivered: 'B' }],
-  };
-  await call('a', 'end_turn', report);
+  await call('a', 'end_turn', completionReport);
   await stop('a');
   expect(a.session().done?.summary).toBe('Finished');
-  for (const late of [{ waiting_for: 'nothing' }, report]) {
+  for (const late of [{ waiting_for: 'nothing' }, completionReport]) {
     await expect(call('a', 'end_turn', late)).rejects.toMatchObject({ code: 'invalid' });
     expect(a.session().done?.summary).toBe('Finished');
   }
