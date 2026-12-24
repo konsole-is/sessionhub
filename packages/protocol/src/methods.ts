@@ -603,6 +603,8 @@ export interface Methods {
   'hooks.event': { params: HookEventParams; result: HookAnswer | null };
   /** What the app says about the look of a proposal. Rejects for a proposal that ended. */
   'theme.answer': { params: { proposalId: string; answer: ThemeAnswer }; result: null };
+  /** The SVG text of a drawing that a theme names, or null when it is gone. */
+  'theme.drawing': { params: { name: string }; result: { svg: string | null } };
   'mcp.call': { params: McpCallParams; result: { text: string } };
   'daemon.stop': { params: Record<string, never>; result: null };
 }

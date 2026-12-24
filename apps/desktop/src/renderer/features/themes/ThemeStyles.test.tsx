@@ -2,6 +2,7 @@ import { act, render } from '@testing-library/react';
 import { builtInThemes, midnight, resolveTheme, type Theme } from '@sessionhub/protocol/themes';
 import { describe, expect, it } from 'vitest';
 import { token } from '../../styles/tokens.ts';
+import { renderWithQueries } from '../../test/render.tsx';
 import { themeCss } from './css.ts';
 import { ThemeSample } from './ThemeSample.tsx';
 import { onThemeChange, ThemeStyles } from './ThemeStyles.tsx';
@@ -63,7 +64,7 @@ describe('themeCss', () => {
   });
 
   it('keeps the colors of the page out of a picture of another theme', () => {
-    render(
+    renderWithQueries(
       <>
         <ThemeStyles theme={neon} />
         <ThemeSample theme={midnight} />

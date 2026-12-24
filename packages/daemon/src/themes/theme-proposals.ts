@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { resolve } from 'node:path';
 import {
   RpcError,
   type Notifications,
@@ -8,6 +9,7 @@ import {
 import {
   builtInThemes,
   KEPT_THEME,
+  MAX_SCENES,
   readTheme,
   resolveTheme,
   savedThemes,
@@ -18,6 +20,7 @@ import {
   type Theme,
   type ThemeSettings,
 } from '@sessionhub/protocol/themes';
+import { readDrawing, type Drawing, type DrawingStore } from './drawings.ts';
 
 /** How long the owner has to keep a look, from the moment that they see it. */
 export const TRIAL_SECONDS = 10;
@@ -29,6 +32,8 @@ export interface ThemeProposalsOptions {
    * updates, or `KEPT_THEME`. Throws when that fails.
    */
   keep(theme: Theme): void;
+  /** The drawings of the looks that the owner kept. */
+  drawings: Pick<DrawingStore, 'get' | 'add'>;
   send<N extends 'theme.proposed' | 'theme.ended'>(name: N, params: Notifications[N]): void;
   seconds?: number;
   /** How long the app has to show a look. Default 5 s. */
@@ -42,6 +47,8 @@ type Outcome = 'keep' | 'change-back' | 'no-answer' | 'hidden' | { failed: strin
 interface Waiting {
   id: string;
   theme: Theme;
+  /** The drawings that the agent brought for this look. */
+  drawings: Drawing[];
   shown: boolean;
   timer: NodeJS.Timeout;
   end(outcome: Outcome): void;
@@ -57,6 +64,12 @@ const outcomes = {
 
 const HIDDEN =
   'Nobody can see a new look now, so nothing changed. The main window of sessionhub is closed or minimized, or the app is older than the daemon. Ask the owner to open or update it.';
+
+const refusal = (problems: string[]) =>
+  new RpcError(
+    `Nothing changed. Correct these values:\n${problems.map((line) => `- ${line}`).join('\n')}`,
+    'invalid',
+  );
 
 /** One line for each color, with the places that it changes in. */
 function shiftText(shifts: Shift[]): string {
@@ -101,7 +114,7 @@ export class ThemeProposals {
    * screen, for a look that sessionhub refuses, when nobody can see it, and while another one waits.
    */
   async propose(
-    sessionTitle: string,
+    session: { title: string; cwd: string },
     {
       changes,
       start_from,
@@ -109,7 +122,8 @@ export class ThemeProposals {
     }: { changes: Record<string, unknown>; start_from?: string; update?: string },
   ): Promise<string> {
     const updated = this.toUpdate(update);
-    const theme = this.build(changes, start_from, updated);
+    const { scenes, drawings } = this.readFiles(changes.scenes, session.cwd);
+    const theme = this.build({ ...changes, scenes }, start_from, updated, drawings);
     const { shifts, clashes } = resolveTheme(theme);
     if (clashes.length)
       throw new RpcError(
@@ -121,7 +135,7 @@ export class ThemeProposals {
       );
     if (this.waiting)
       throw new RpcError('Another look waits for the owner. Try again when it ends.', 'conflict');
-    const outcome = await this.show(sessionTitle, theme, updated?.name ?? null);
+    const outcome = await this.show(session.title, theme, drawings, updated?.name ?? null);
     if (outcome === 'hidden') throw new RpcError(HIDDEN, 'invalid');
     if (typeof outcome === 'object')
       throw new RpcError(`The old look is on screen again: ${outcome.failed}`, 'internal');
@@ -149,6 +163,7 @@ export class ThemeProposals {
     if (answer === 'keep') {
       if (!waiting.shown) throw new RpcError('The owner did not see this look.', 'invalid');
       try {
+        for (const drawing of waiting.drawings) this.options.drawings.add(drawing);
         this.options.keep(waiting.theme);
       } catch (error) {
         waiting.end({ failed: (error as Error).message });
@@ -156,6 +171,12 @@ export class ThemeProposals {
       }
     }
     waiting.end(answer);
+  }
+
+  /** The SVG text of a drawing of the look that waits or of a stored theme, or null when it is gone. */
+  drawing(name: string): string | null {
+    const waiting = this.waiting?.drawings.find((drawing) => drawing.name === name);
+    return waiting?.svg ?? this.options.drawings.get(name);
   }
 
   /** Ends the look that waits, for a daemon that stops. */
@@ -184,10 +205,34 @@ export class ThemeProposals {
     );
   }
 
+  /** Reads each SVG file that the scenes of an agent name, and puts the name of the drawing there. */
+  private readFiles(scenes: unknown, cwd: string): { scenes: unknown; drawings: Drawing[] } {
+    if (!Array.isArray(scenes) || scenes.length > MAX_SCENES) return { scenes, drawings: [] };
+    const drawings: Drawing[] = [];
+    const problems: string[] = [];
+    const read = scenes.map((scene: unknown, index) => {
+      if (typeof scene !== 'object' || scene === null || !('file' in scene)) return scene;
+      const { file, ...rest } = scene;
+      try {
+        if (typeof file !== 'string') throw new Error('must be the path of an SVG file');
+        if ('drawing' in rest) throw new Error('cannot be together with a drawing');
+        const drawing = readDrawing(resolve(cwd, file));
+        drawings.push(drawing);
+        return { ...rest, drawing: drawing.name };
+      } catch (error) {
+        problems.push(`scenes.${index}.file: ${(error as Error).message}`);
+        return scene;
+      }
+    });
+    if (problems.length) throw refusal(problems);
+    return { scenes: read, drawings };
+  }
+
   private build(
     changes: Record<string, unknown>,
     from: string | undefined,
     updated: Theme | null,
+    drawings: Drawing[],
   ): Theme {
     const used = this.inUse();
     const unsaved = keptTheme(this.options.settings());
@@ -213,26 +258,32 @@ export class ThemeProposals {
       name: named.name,
       description: named.description,
     });
-    const drawings = new Set(
-      builtInThemes.flatMap(({ scenes = [] }) => scenes.map(({ drawing }) => drawing)),
-    );
-    for (const { drawing } of theme.scenes ?? [])
-      if (!drawings.has(drawing)) problems.push(`scenes: there is no drawing called ${drawing}`);
-    if (problems.length)
-      throw new RpcError(
-        `Nothing changed. Correct these values:\n${problems.map((line) => `- ${line}`).join('\n')}`,
-        'invalid',
-      );
+    const known = new Set([
+      ...builtInThemes.flatMap(({ scenes = [] }) => scenes.map(({ drawing }) => drawing)),
+      ...drawings.map(({ name }) => name),
+    ]);
+    // A drawing that the theme already lost does not stop a change of something else.
+    if (changes.scenes !== undefined)
+      for (const { drawing } of theme.scenes ?? [])
+        if (!known.has(drawing) && this.options.drawings.get(drawing) === null)
+          problems.push(`scenes: there is no drawing called ${drawing}`);
+    if (problems.length) throw refusal(problems);
     return { ...theme, id: updated?.id ?? KEPT_THEME };
   }
 
-  private show(session: string, theme: Theme, updates: string | null): Promise<Outcome> {
+  private show(
+    session: string,
+    theme: Theme,
+    drawings: Drawing[],
+    updates: string | null,
+  ): Promise<Outcome> {
     const { send, seconds = TRIAL_SECONDS, showMs = 5000 } = this.options;
     const proposal: ThemeProposal = { id: randomUUID(), session, theme, updates, seconds };
     return new Promise((resolve) => {
       const waiting: Waiting = {
         id: proposal.id,
         theme,
+        drawings,
         shown: false,
         timer: setTimeout(() => waiting.end('hidden'), showMs),
         end: (outcome) => {

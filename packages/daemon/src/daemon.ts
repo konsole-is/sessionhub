@@ -2,7 +2,7 @@ import { reviewRequest } from './agents/design-tools.ts';
 import { isUtf8 } from 'node:buffer';
 import { realPathOrSame } from './fs/folders.ts';
 import { installGitHooks } from './worktrees/hooks.ts';
-import { existsSync, unwatchFile, watchFile } from 'node:fs';
+import { existsSync, readFileSync, unwatchFile, watchFile } from 'node:fs';
 import { readRegularFileAsync } from './fs/regular-file.ts';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import type {
@@ -23,6 +23,7 @@ import {
   type InstallStatus,
 } from '@sessionhub/protocol';
 import { KEPT_THEME, saveTheme } from '@sessionhub/protocol/themes';
+import { DrawingStore } from './themes/drawings.ts';
 import { ThemeProposals } from './themes/theme-proposals.ts';
 import { ClaudeAdapter, collectTranscriptReplies } from './agents/claude-adapter.ts';
 import { inboxOf } from './agents/inbox-of.ts';
@@ -276,7 +277,11 @@ export class Daemon {
       mirrors,
       (session, ownOnly) => this.worktrees.claim(session, ownOnly),
     );
+    const drawings = new DrawingStore(join(this.paths.stateDir, 'drawings'));
+    // The text also names the drawings of a theme that this version cannot read.
+    if (existsSync(this.paths.config)) drawings.keepOnly(readFileSync(this.paths.config, 'utf8'));
     this.themes = new ThemeProposals({
+      drawings,
       settings: () => this.config.theme,
       keep: (theme) => {
         const settings = this.config.theme;
@@ -1069,6 +1074,7 @@ export class Daemon {
       'config.get': () => this.config,
       'config.set': ({ config }) => this.setConfig(config),
       'theme.answer': (params) => (this.themes.answer(params), null),
+      'theme.drawing': ({ name }) => ({ svg: this.themes.drawing(name) }),
       'install.status': ({ configDir, agent, profile }) => {
         if (profile !== undefined) return this.profileStatus(profile || this.config.defaultAgent);
         const dirs = configDir ? [configDir] : this.knownConfigDirs();

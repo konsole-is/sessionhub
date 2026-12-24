@@ -9,7 +9,7 @@ import { builtInDrawings } from './drawings.ts';
 
 /** An SVG that is shown as an image runs no scripts and loads no files. */
 const image = (svg: string, opacity: number) =>
-  `url("data:image/svg+xml,${encodeURIComponent(svg.replace('<svg ', `<svg opacity="${opacity}" `))}")`;
+  `url("data:image/svg+xml,${encodeURIComponent(svg.replace('<svg', `<svg opacity="${opacity}"`))}")`;
 
 /** The arrow of a select. An image takes no color from the page, so each place has its own. */
 const arrow = (color: string) =>
@@ -18,9 +18,13 @@ const arrow = (color: string) =>
     1,
   );
 
-function layer({ place, drawing, opacity, height = 100, offset = 0 }: Scene): string[] {
-  if (!Object.hasOwn(builtInDrawings, drawing)) return [];
-  const svg = builtInDrawings[drawing]!;
+function layer(
+  { place, drawing, opacity, height = 100, offset = 0 }: Scene,
+  drawings: Record<string, string>,
+): string[] {
+  const from = [builtInDrawings, drawings].find((some) => Object.hasOwn(some, drawing));
+  if (!from) return [];
+  const svg = from[drawing]!;
   const shown = image(svg, opacity);
   if (place === 'fill') return [`${shown} 0 0 repeat`];
   if (place === 'top') return [`${shown} 0 0 repeat-x`];
@@ -28,13 +32,13 @@ function layer({ place, drawing, opacity, height = 100, offset = 0 }: Scene): st
 }
 
 /** The drawings of a theme. Nothing shows for a person who asks the system for less motion. */
-function sceneCss(theme: Theme, scope: string): string[] {
+function sceneCss(theme: Theme, scope: string, drawings: Record<string, string>): string[] {
   const order = ['top', 'bottom', 'fill'];
   return sectionIds.flatMap((id) => {
     const layers = (theme.scenes ?? [])
       .filter((scene) => scene.sections.includes(id))
       .sort((a, b) => order.indexOf(a.place) - order.indexOf(b.place))
-      .flatMap(layer);
+      .flatMap((scene) => layer(scene, drawings));
     if (!layers.length) return [];
     return [
       `@media (prefers-reduced-motion: no-preference){${scope} [data-section='${id}']{background:${[...layers, 'var(--ground)'].join(',')}}}`,
@@ -44,9 +48,14 @@ function sceneCss(theme: Theme, scope: string): string[] {
 
 /**
  * The style sheet of a theme. `scope` is the selector of the element that shows the theme, and
- * each `data-section` element in it takes the values of its section.
+ * each `data-section` element in it takes the values of its section. `drawings` holds the SVG text of
+ * the drawings that are not built in. A drawing without a text does not show.
  */
-export function themeCss(theme: Theme, scope = ':root'): string {
+export function themeCss(
+  theme: Theme,
+  scope = ':root',
+  drawings: Record<string, string> = {},
+): string {
   const { values } = resolveTheme(theme);
   const block = (selector: string, place: Place) =>
     `${selector}{${Object.entries({
@@ -58,6 +67,6 @@ export function themeCss(theme: Theme, scope = ':root'): string {
   return [
     block(scope, 'base'),
     ...sectionIds.map((id) => block(`${scope} [data-section='${id}']`, id)),
-    ...sceneCss(theme, scope),
+    ...sceneCss(theme, scope, drawings),
   ].join('\n');
 }

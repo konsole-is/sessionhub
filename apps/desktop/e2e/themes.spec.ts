@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, test, type Page } from '@playwright/test';
@@ -130,6 +130,55 @@ test('a look of an agent goes away by itself, and stays after Keep', async () =>
     } finally {
       await agent.close();
     }
+  } finally {
+    await app?.close();
+    await daemon.stop();
+  }
+});
+
+test('a drawing of an agent moves in the app, also after a restart without its file', async () => {
+  const daemon = await startTestDaemon();
+  let app: TestApp | undefined;
+  try {
+    const profile = mkdtempSync(join(daemon.home, 'profile-'));
+    const cwd = gitRepo(daemon, 'widgets');
+    const session = await startScriptSession(daemon, { cwd, title: 'Restyle' });
+    app = await launchApp(daemon, profile);
+    let page = app.window;
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await expect(page.getByRole('heading', { name: 'Restyle' })).toBeVisible();
+    const sidebar = () =>
+      page
+        .locator('[data-section="sidebar"]')
+        .first()
+        .evaluate((element) => decodeURIComponent(getComputedStyle(element).backgroundImage));
+    const file = join(cwd, 'rain.svg');
+    writeFileSync(
+      file,
+      '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><title>rain</title></svg>',
+    );
+    const agent = await agentScript(daemon, session.id);
+    try {
+      const opened = page.context().waitForEvent('page');
+      const scene = { sections: ['sidebar'], place: 'fill', file: 'rain.svg', opacity: 0.4 };
+      const outcome = agent.call('propose_theme', { changes: { scenes: [scene] } });
+      const ask = await opened;
+      await expect.poll(sidebar).toContain('<title>rain</title>');
+      await ask.getByRole('button', { name: 'Keep', exact: true }).click();
+      expect(await outcome).toContain('kept the look');
+    } finally {
+      await agent.close();
+    }
+    rmSync(file);
+    await app.close();
+    app = undefined;
+
+    app = await launchApp(daemon, profile);
+    page = app.window;
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await expect.poll(sidebar).toContain('<title>rain</title>');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect.poll(sidebar).not.toContain('<title>rain</title>');
   } finally {
     await app?.close();
     await daemon.stop();

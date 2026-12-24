@@ -4,6 +4,7 @@ import { sectionIds, type Place, type SectionId, type Theme } from '@sessionhub/
 import { Badge } from '../../components/Badge.tsx';
 import { StateDot } from '../../components/StateDot.tsx';
 import { themeCss } from './css.ts';
+import { useDrawings } from './drawings.ts';
 import styles from './ThemeSample.module.css';
 
 const rows: Array<{ title: string; meta: string; state: SessionState; done?: boolean }> = [
@@ -39,10 +40,11 @@ export function ThemeSample({
   onPick?: (section: SectionId) => void;
 }) {
   const scope = useId();
+  const drawings = useDrawings(theme);
   // The attribute counts twice, so these values win over those of the page.
   const css = useMemo(
-    () => themeCss(theme, `[data-theme-scope='${scope}'][data-theme-scope]`),
-    [theme, scope],
+    () => themeCss(theme, `[data-theme-scope='${scope}'][data-theme-scope]`, drawings),
+    [theme, scope, drawings],
   );
   const mark = (id: SectionId) => ({
     'data-section': id,

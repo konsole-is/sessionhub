@@ -8,6 +8,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { bridge } from '../../api/bridge.ts';
 import { configQuery, useConfig } from '../../api/queries.ts';
+import { useDrawings } from './drawings.ts';
 import { ThemeStyles } from './ThemeStyles.tsx';
 
 const LAST = 'sessionhub.theme';
@@ -49,5 +50,5 @@ export function AppTheme() {
   useEffect(() => {
     if (config) localStorage.setItem(LAST, JSON.stringify(settings ?? {}));
   }, [config, settings]);
-  return <ThemeStyles theme={theme} />;
+  return <ThemeStyles theme={theme} drawings={useDrawings(theme)} />;
 }

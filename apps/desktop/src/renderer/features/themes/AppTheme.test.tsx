@@ -1,7 +1,7 @@
 import { act, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultConfig, type Config } from '@sessionhub/protocol';
-import { builtInThemes } from '@sessionhub/protocol/themes';
+import { builtInThemes, midnight } from '@sessionhub/protocol/themes';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { AppTheme } from './AppTheme.tsx';
@@ -82,5 +82,39 @@ describe('a look to try', () => {
       ),
     );
     expect(document.head.innerHTML + document.body.innerHTML).not.toContain('background:url(');
+  });
+});
+
+describe('a drawing that an agent made', () => {
+  const rain = '<svg xmlns="http://www.w3.org/2000/svg"><title>rain</title></svg>';
+  const drawn = (drawing: string) => ({
+    ...midnight,
+    scenes: [{ sections: ['git' as const], place: 'fill' as const, drawing, opacity: 0.5 }],
+  });
+  const css = () => decodeURIComponent(document.querySelector('style')!.textContent);
+
+  it('shows in a look to try, with the opacity of the theme', async () => {
+    const drawing = vi.fn((_: { name: string }) => ({ svg: rain }));
+    const { tryTheme } = installBridge({
+      'config.get': () => withTheme({}),
+      'theme.drawing': drawing,
+    });
+    renderWithQueries(<AppTheme />);
+    act(() => tryTheme(drawn('drawing-rain'), false));
+    await waitFor(() => expect(css()).toContain('<svg opacity="0.5" xmlns='));
+    expect(css()).toContain('<title>rain</title>');
+    expect(drawing).toHaveBeenCalledExactlyOnceWith({ name: 'drawing-rain' });
+  });
+
+  it('leaves the rest of the theme in place when the drawing is gone', async () => {
+    const drawing = vi.fn(() => ({ svg: null }));
+    installBridge({
+      'config.get': () => withTheme({ use: 'kept', kept: { ...drawn('drawing-gone') } }),
+      'theme.drawing': drawing,
+    });
+    renderWithQueries(<AppTheme />);
+    await waitFor(() => expect(drawing).toHaveBeenCalled());
+    expect(accent()).toBe(midnightAccent);
+    expect(css()).not.toContain('<svg opacity="0.5"');
   });
 });

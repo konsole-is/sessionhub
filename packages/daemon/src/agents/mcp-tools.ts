@@ -615,7 +615,7 @@ export class McpTools {
       case 'read_theme':
         return this.themes.read();
       case 'propose_theme':
-        return this.themes.propose(session.title, args);
+        return this.themes.propose(session, args);
       case 'end_turn':
         return this.endTurn(session, args);
     }
