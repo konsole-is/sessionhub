@@ -65,6 +65,7 @@ function setup(options: Pick<McpToolsOptions, 'pullRequestStates'> = {}, stateDi
     changes: new ChangesService(store, () => false),
     notifier,
     projects,
+    themes: { read: () => 'the look', propose: async (title) => `asked for ${title}` },
     ...options,
   });
   return { store, tools, notifier, sessions, projects, host };

@@ -1,0 +1,150 @@
+.layer {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  --dim: color-mix(in srgb, var(--backdrop) 71%, var(--ground));
+  pointer-events: none;
+}
+
+/* The title bar stays clear, so the window can still move and close. */
+.area {
+  position: absolute;
+  overflow: hidden;
+}
+
+.shield {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+}
+
+.light {
+  position: absolute;
+  box-shadow:
+    0 0 0 1px var(--accent-line),
+    0 0 0 200vmax var(--dim);
+}
+
+.dark {
+  position: absolute;
+  inset: 0;
+  background: var(--dim);
+}
+
+.notice {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  margin: 0;
+  padding: 1px var(--space-3);
+  border: var(--border-width) var(--border-style) var(--attention-line);
+  border-radius: 999px;
+  background: var(--attention-tint);
+  color: var(--attention-text);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.card {
+  position: absolute;
+  width: 360px;
+  max-width: calc(100vw - 32px);
+  padding: var(--space-4) var(--space-5) var(--space-4);
+  border: var(--border-width) var(--border-style) var(--border-strong);
+  border-radius: var(--radius-lg);
+  outline: 0;
+  background: var(--surface-raised);
+  box-shadow:
+    0 24px 64px color-mix(in srgb, var(--popup-shadow) 60%, transparent),
+    var(--glow);
+  pointer-events: auto;
+}
+
+.layer[data-tour-layer='searching'] .card {
+  opacity: 0;
+}
+
+.count {
+  margin: 0 0 var(--space-1);
+  color: var(--text-dim);
+  font-size: var(--text-sm);
+}
+
+.title {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-xl);
+  font-weight: 600;
+}
+
+.text {
+  color: var(--text-soft);
+  font-size: var(--text-lg);
+  line-height: 1.5;
+}
+
+.text p {
+  margin: 0;
+}
+
+.legend {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  gap: var(--space-1) var(--space-3);
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  font-size: var(--text-md);
+  list-style: none;
+}
+
+.legend li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+
+.mark {
+  display: inline-grid;
+  place-items: center;
+  height: 1.5em;
+}
+
+.label {
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.text .tryIt {
+  margin-top: var(--space-3);
+  color: var(--accent-text);
+}
+
+.action {
+  margin-top: var(--space-3);
+}
+
+.buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-5);
+}
+
+.leave {
+  margin-right: auto;
+  margin-left: calc(-1 * var(--space-3));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .light {
+    transition:
+      left 180ms ease-out,
+      top 180ms ease-out,
+      width 180ms ease-out,
+      height 180ms ease-out;
+  }
+
+  .card {
+    transition: opacity 120ms ease-out;
+  }
+}

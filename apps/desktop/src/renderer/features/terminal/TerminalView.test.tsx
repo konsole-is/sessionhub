@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { createRef, useState, type Ref } from 'react';
+import { createRef, useState, type ReactNode, type Ref } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   defaultConfig,
@@ -22,6 +22,9 @@ import { installBridge } from '../../test/bridge.ts';
 import { session } from '../../test/fixtures.ts';
 import { artifact } from '../../stories/fixtures.ts';
 import { renderWithQueries } from '../../test/render.tsx';
+import { reviewView } from '../../test/reviews.ts';
+import { SubmitBar } from '../reviews/SubmitBar.tsx';
+import { MoreMenu } from '../session/MoreMenu.tsx';
 import type { Placement } from './placement.ts';
 import type { SideChoice } from './side.ts';
 import { SpeechContext } from '../speech/useSpeech.tsx';
@@ -160,6 +163,17 @@ function Harness({
         visible={visible}
       />
     </FocusZonesProvider>
+  );
+}
+
+function MenuHarness() {
+  const [open, setOpen] = useState(false);
+  return (
+    <MoreMenu
+      items={[{ id: 'rename', label: 'Rename', keys: '', onSelect: () => {} }]}
+      open={open}
+      onOpenChange={setOpen}
+    />
   );
 }
 
@@ -653,6 +667,110 @@ describe('TerminalView side column', () => {
     expect(await sideTab(/^Shells 2$/)).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByRole('region', { name: 'Phases' })).toBeNull();
     expect(visibleTextarea((await rows())[1]!)).toHaveFocus();
+  });
+
+  describe('a terminal that starts while the focus is elsewhere', () => {
+    /** Renders the view beside `other`. `list` sets the terminals that the daemon reports. */
+    const setupBeside = async (other: ReactNode) => {
+      let open: Terminal[] = [];
+      installBridge({
+        ...withPhases(twoPhases),
+        'config.get': () => defaultConfig(),
+        'terminals.list': () => open,
+        'terminals.attach': () => ({ buffer: '', end: 0 }),
+        'terminals.detach': () => null,
+        'terminals.resize': () => null,
+      });
+      const { client } = renderWithQueries(
+        <>
+          {other}
+          <Harness />
+        </>,
+      );
+      // With a side tab chosen, a new shell also changes the side column and then takes the focus.
+      await userEvent.click(await sideTab(/^Phases$/));
+      return {
+        list: async (terminals: Terminal[]) => {
+          open = terminals;
+          await act(() => client.invalidateQueries({ queryKey: ['terminals'] }));
+          await waitFor(() =>
+            expect(document.querySelectorAll('.xterm-helper-textarea')).toHaveLength(
+              terminals.length,
+            ),
+          );
+        },
+      };
+    };
+    const setupBesideMenu = async () => ({
+      ...(await setupBeside(<MenuHarness />)),
+      more: screen.getByRole('button', { name: 'More' }),
+    });
+
+    it('takes the focus as a new shell from the list of hidden side tabs, which closes', async () => {
+      fitSideTabs(1);
+      const { list } = await setupBeside(null);
+      await list([terminal({})]);
+      const more = screen.getByRole('button', { name: 'More tabs' });
+      await userEvent.click(more);
+      await list([terminal({}), shell(1)]);
+      expect(await sideTab(/Shells/)).toHaveAttribute('aria-selected', 'true');
+      expect(more).toHaveAttribute('aria-expanded', 'false');
+      expect(visibleTextarea((await rows())[0]!)).toHaveFocus();
+    });
+
+    it('takes the focus from a button', async () => {
+      const { more, list } = await setupBesideMenu();
+      act(() => more.focus());
+      await list([terminal({})]);
+      expect(visibleTextarea(agentRegion())).toHaveFocus();
+    });
+
+    it.each([
+      ['the agent terminal', [terminal({})]],
+      ['a new shell', [terminal({}), shell(1)]],
+    ])('leaves a menu open and in use when %s starts', async (_, started) => {
+      const { more, list } = await setupBesideMenu();
+      await list(started.slice(0, -1));
+      await userEvent.click(more);
+      await list(started);
+      expect(screen.getByRole('menuitem', { name: 'Rename' })).toHaveFocus();
+      await userEvent.keyboard('{Escape}');
+      expect(screen.queryByRole('menu')).toBeNull();
+      expect(more).toHaveFocus();
+    });
+
+    it('leaves a menu open when the focus is on its button', async () => {
+      const { more, list } = await setupBesideMenu();
+      await userEvent.click(more);
+      act(() => more.focus());
+      await list([terminal({})]);
+      expect(screen.getByRole('menu')).toBeInTheDocument();
+      expect(more).toHaveFocus();
+    });
+
+    it('leaves the submit menu of a review open while the focus is on its text', async () => {
+      const { list } = await setupBeside(<SubmitBar view={reviewView()} />);
+      await userEvent.click(screen.getByRole('button', { name: 'Submit review…' }));
+      const text = screen.getByRole('region', { name: 'Overall comment to send' });
+      act(() => text.focus());
+      await list([terminal({})]);
+      expect(text).toHaveFocus();
+    });
+
+    it.each([
+      ['an item', /Activity/],
+      ['its button', 'More tabs'],
+    ])('leaves the list of hidden side tabs open while the focus is on %s', async (_, name) => {
+      fitSideTabs(1);
+      const { list } = await setupBeside(null);
+      const more = screen.getByRole('button', { name: 'More tabs' });
+      await userEvent.click(more);
+      const focused = screen.getByRole('button', { name });
+      act(() => focused.focus());
+      await list([terminal({})]);
+      expect(focused).toHaveFocus();
+      expect(more).toHaveAttribute('aria-expanded', 'true');
+    });
   });
 
   it('shows the phases again when the last shell closes', async () => {
@@ -1735,13 +1853,15 @@ describe('TerminalView side column', () => {
       return { ...bridge, ...renderWithQueries(<Harness projectId="p1" />) };
     };
 
-    it('shows the project plan in the Phases column before the session reports phases', async () => {
+    it('shows the steps of the project before the session reports phases', async () => {
       setupProject(0);
-      const plan = await within(await phasesRegion()).findByRole('list', { name: 'Project plan' });
-      expect(plan).toHaveTextContent('Agree on the format');
+      const track = await within(await phasesRegion()).findByRole('group', {
+        name: 'Steps of the project',
+      });
+      expect(within(track).getByRole('img', { name: /Agree on the format/ })).toBeVisible();
     });
 
-    it('opens at This session once the phases of a project session load', async () => {
+    it('shows the phases below the steps once the phases of a project session load', async () => {
       const overview = Promise.withResolvers<void>();
       const { request } = setupProject(0, twoPhases, overview.promise);
       // The agent terminal attaches once the list of terminals loads, before the overview.
@@ -1750,8 +1870,31 @@ describe('TerminalView side column', () => {
       );
       overview.resolve();
       const region = await phasesRegion();
-      expect(within(region).getByRole('radio', { name: 'This session' })).toBeChecked();
+      expect(
+        await within(region).findByRole('group', { name: 'Steps of the project' }),
+      ).toBeVisible();
       expect(within(region).getByText('Plan the change')).toBeInTheDocument();
+    });
+
+    it('starts a phase closed after a report without phases', async () => {
+      const build = (stepId: string): Phase[] => [
+        {
+          title: 'Build',
+          state: 'next',
+          stepId,
+          items: [{ title: `Part of ${stepId}`, state: 'next' }],
+        },
+      ];
+      const { client } = setupProject(0, build('a'));
+      const toggle = () => screen.findByRole('button', { name: /Build/ });
+      await userEvent.click(await toggle());
+      expect(await toggle()).toHaveAttribute('aria-expanded', 'true');
+      const report = (phases: Phase[]) =>
+        act(() => client.setQueryData(keys.overview('s1'), withPhases(phases)['overview.get']()));
+      report([]);
+      expect(await screen.findByText('This session reported no phases yet.')).toBeVisible();
+      report(build('b'));
+      expect(await toggle()).toHaveAttribute('aria-expanded', 'false');
     });
 
     it('offers a Phases tab beside the shells before the session reports phases', async () => {

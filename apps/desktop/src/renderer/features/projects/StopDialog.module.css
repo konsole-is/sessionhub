@@ -32,9 +32,9 @@
 .reason {
   min-height: 56px;
   padding: 8px 12px;
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius);
-  background: var(--bg);
+  background: var(--panel-fill);
   color: var(--text);
   font: inherit;
   font-size: var(--text-md);
@@ -42,6 +42,6 @@
 }
 
 .reason:focus-visible {
-  border-color: var(--accent-line);
-  outline: none;
+  outline: 1px solid var(--focus);
+  outline-offset: -1px;
 }

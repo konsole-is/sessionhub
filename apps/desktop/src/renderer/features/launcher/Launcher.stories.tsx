@@ -37,6 +37,22 @@ type Story = StoryObj<typeof meta>;
 
 export const WithProjects: Story = {};
 
+export const LongProjectNames: Story = {
+  parameters: {
+    bridge: {
+      handlers: {
+        'launcher.search': () => entries,
+        'config.get': () => defaultConfig(),
+        'projects.list': () => [
+          project('p1', 'Export'),
+          project('p2', 'Move the nightly backups of every customer to the new storage region'),
+          ...Array.from({ length: 24 }, (_, index) => project(`m${index}`, `Project ${index + 1}`)),
+        ],
+      },
+    },
+  },
+};
+
 export const NoProjects: Story = {
   parameters: {
     bridge: {

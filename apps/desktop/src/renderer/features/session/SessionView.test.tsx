@@ -65,6 +65,27 @@ describe('SessionView', () => {
     );
   });
 
+  it('keeps the terminals in their own look while the Overview tab shows', async () => {
+    installBridge({
+      'terminals.list': () => [],
+      'overview.get': () => ({
+        session: session(),
+        status: null,
+        lastMessage: null,
+        children: [],
+        artifacts: [],
+        activity: [],
+      }),
+    });
+    const { container } = renderWithQueries(view('overview'));
+    const section = (element: Element) =>
+      element.closest('[data-section]')!.getAttribute('data-section');
+    expect(section(await screen.findByText('The agent is not running.'))).toBe('terminals');
+    await waitFor(() =>
+      expect(section(container.querySelector('[data-main-scroller]')!)).toBe('overview'),
+    );
+  });
+
   it('names the panel of each tab, and opens a tab on a click', async () => {
     bridge();
     const onTab = vi.fn();

@@ -4,6 +4,7 @@ import { bridge, request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
 import { useRestartStatus } from '../../api/queries.ts';
 import { restartLabel } from '../restart/label.ts';
+import { AlphaBadge } from '../../components/AlphaBadge.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { StateDot } from '../../components/StateDot.tsx';
@@ -183,6 +184,7 @@ function ProjectRow({
       {onDelete && (
         <div
           ref={menu}
+          data-section="dialogs"
           className={styles.projectMenu}
           popover="auto"
           onBlur={(event) => {
@@ -426,7 +428,13 @@ export function Sidebar({
     );
 
   return (
-    <nav ref={nav} className={styles.sidebar} style={{ width }} aria-label="Sessions">
+    <nav
+      ref={nav}
+      data-section="sidebar"
+      className={styles.sidebar}
+      style={{ width }}
+      aria-label="Sessions"
+    >
       <div className={styles.brand}>
         <img className={styles.logo} src={logoUrl} alt="" />
         <span className={styles.name}>sessionhub</span>
@@ -453,13 +461,16 @@ export function Sidebar({
       <div ref={zone} className={styles.zone}>
         <div
           className={styles.list}
+          data-tour="sidebar-sessions"
           onBlur={(event) => {
             if (!event.currentTarget.contains(event.relatedTarget)) setFocusedId(null);
           }}
         >
           {projectsSupported && (
             <div className={styles.sectionHeader}>
-              <div className={styles.section}>Projects</div>
+              <div className={styles.section}>
+                Projects <AlphaBadge small />
+              </div>
               <button
                 type="button"
                 className={styles.add}

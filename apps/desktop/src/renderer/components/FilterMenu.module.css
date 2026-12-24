@@ -14,9 +14,9 @@
   width: 100%;
   height: 30px;
   padding: 0 var(--space-2);
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius);
-  background: var(--surface);
+  background: var(--surface-fill);
   color: var(--text-soft);
   font: inherit;
   font-size: var(--text-sm);
@@ -32,7 +32,7 @@
 .button[aria-expanded='true'] {
   border-color: var(--accent-line);
   background: var(--accent-tint);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .buttonLabel {
@@ -61,10 +61,12 @@
   gap: 2px;
   width: 220px;
   padding: var(--space-1);
-  border: 1px solid var(--border-strong);
+  border: var(--border-width) var(--border-style) var(--border-strong);
   border-radius: var(--radius);
   background: var(--surface-raised);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  box-shadow:
+    0 8px 24px color-mix(in srgb, var(--popup-shadow) 50%, transparent),
+    var(--glow);
 }
 
 .title {
@@ -92,14 +94,18 @@
 
 .option:hover,
 .option:focus-visible {
-  outline: 0;
   background: var(--surface-hover);
+}
+
+.option:focus-visible {
+  outline: 1px solid var(--focus);
+  outline-offset: -1px;
 }
 
 .check {
   flex: none;
   width: 12px;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .optionLabel {

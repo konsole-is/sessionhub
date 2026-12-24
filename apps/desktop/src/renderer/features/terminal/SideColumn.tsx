@@ -1,4 +1,5 @@
 import {
+  useId,
   useRef,
   useState,
   useLayoutEffect,
@@ -15,7 +16,7 @@ import { useWorktrees } from '../../api/queries.ts';
 import { Worktrees } from '../overview/Worktrees.tsx';
 import { useArtifactOpener, Artifacts, type ArtifactFocus } from '../overview/Artifacts.tsx';
 import type { PhaseLinkContext } from '../overview/Phases.tsx';
-import { SessionPhases } from '../projects/ProjectPhases.tsx';
+import { SessionPhases } from '../projects/SessionPhases.tsx';
 import type { Side } from './side.ts';
 import { repositoryRequestCount } from './repositoryItems.ts';
 import { Repositories } from './Repositories.tsx';
@@ -50,8 +51,8 @@ function focusContents(body: HTMLElement | null) {
     first(`[data-agent-request] ${activityActions}`) ??
     first('[data-agent-request]') ??
     first('[data-asked="true"] a') ??
-    first('[tabindex="0"]:not(:disabled, [aria-pressed], [role="radio"])') ??
-    first(':is(button, a[href]):not([tabindex="-1"], :disabled, [aria-pressed], [role="radio"])');
+    first('[tabindex="0"]:not(:disabled, [aria-pressed], [data-stop])') ??
+    first(':is(button, a[href]):not([tabindex="-1"], :disabled, [aria-pressed], [data-stop])');
   (item ?? body).focus();
 }
 
@@ -67,6 +68,7 @@ export function SideColumn({
   hasQuestions = false,
   gitArtifacts = [],
   onShowSession,
+  onOpenProject,
   links,
   sides,
   side,
@@ -88,6 +90,7 @@ export function SideColumn({
   hasQuestions?: boolean;
   gitArtifacts?: Artifact[];
   onShowSession?: ((id: string) => void) | undefined;
+  onOpenProject?: ((projectId: string) => void) | undefined;
   /** Undefined while it loads. */
   overview: Pick<Overview, 'status' | 'artifacts' | 'artifactRequest' | 'activity'> | undefined;
   links: PhaseLinkContext;
@@ -168,7 +171,12 @@ export function SideColumn({
     >
       {side !== 'shells' &&
         (side === 'phases' ? (
-          <SessionPhases session={session} phases={overview?.status?.phases ?? []} links={links} />
+          <SessionPhases
+            session={session}
+            phases={overview?.status?.phases ?? []}
+            links={links}
+            onOpenProject={onOpenProject}
+          />
         ) : side === 'repositories' ? (
           <Repositories
             items={gitItems}
@@ -298,6 +306,7 @@ function SideTabs<T extends Panel>({
   const list = useRef<HTMLDivElement>(null);
   const more = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
+  const menuId = useId();
   const focusTab = useRef(false);
   const previousSide = useRef(side);
   const [open, setOpen] = useState(false);
@@ -355,15 +364,16 @@ function SideTabs<T extends Panel>({
     }
   }, [side, open]);
   useLayoutEffect(() => {
+    if (!expanded || menu.current?.contains(document.activeElement)) return;
+    menu.current?.querySelector('button')?.focus();
+  }, [expanded, overflow]);
+  // Last, because the list is still on the page while it closes and can take the focus above.
+  useLayoutEffect(() => {
     if (focusTab.current) {
       list.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
       focusTab.current = false;
     }
   });
-  useLayoutEffect(() => {
-    if (!expanded || menu.current?.contains(document.activeElement)) return;
-    menu.current?.querySelector('button')?.focus();
-  }, [expanded, overflow]);
 
   function select(item: T) {
     focusTab.current = true;
@@ -432,13 +442,14 @@ function SideTabs<T extends Panel>({
             askedInMenu ? `More tabs, the agent asks you to review ${askedInMenu}` : 'More tabs'
           }
           aria-expanded={expanded}
+          aria-controls={expanded ? menuId : undefined}
           onClick={() => setOpen(!expanded)}
         >
           •••
           {askedInMenu && <AskedDot />}
         </button>
         {expanded && (
-          <div ref={menu} className={styles.sideMenu}>
+          <div ref={menu} id={menuId} data-section="dialogs" className={styles.sideMenu}>
             {hidden.map((item) => (
               <button type="button" key={item} onClick={() => select(item)}>
                 {label(item)}

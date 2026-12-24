@@ -1,0 +1,142 @@
+import { builtInThemes, themeSettingsSchema } from '@sessionhub/protocol/themes';
+import { act, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, expect, it, vi } from 'vitest';
+import type { Bridge } from '../../../shared/bridge.ts';
+import { createFakeBridge } from '../../demo/fake-bridge.ts';
+import { loadPage } from '../../load-page.ts';
+import { sessionsTour } from './sessions-tour.tsx';
+import { startTour } from './start-tour.ts';
+
+// jsdom has no canvas, so xterm.js cannot draw.
+vi.mock('@xterm/xterm', () => ({
+  Terminal: class {
+    options = {};
+    buffer = { active: { type: 'normal' }, onBufferChange() {} };
+    loadAddon() {}
+    open() {}
+    attachCustomKeyEventHandler() {}
+    registerLinkProvider() {
+      return { dispose() {} };
+    }
+    onData() {}
+    onResize() {}
+    focus() {}
+    hasSelection() {
+      return false;
+    }
+    write() {}
+    dispose() {}
+  },
+}));
+vi.mock('@xterm/addon-fit', () => ({
+  FitAddon: class {
+    fit() {}
+  },
+}));
+vi.mock('@xterm/xterm/css/xterm.css', () => ({}));
+// jsdom cannot load a page.
+vi.mock('../../load-page.ts', () => ({ loadPage: vi.fn() }));
+
+/** A live bridge that keeps the path of every call, and the listeners that the page gave it. */
+function liveBridge() {
+  const calls: string[] = [];
+  const listeners: Record<string, (...values: unknown[]) => void> = {};
+  const record = (target: object, path: string): object =>
+    new Proxy(target, {
+      get(from, key) {
+        const value = Reflect.get(from, key) as unknown;
+        const name = path + String(key);
+        if (typeof value === 'function')
+          return (...args: unknown[]) => {
+            calls.push(name);
+            if (typeof args[0] === 'function') listeners[name] = args[0] as () => void;
+            return (value as (...args: unknown[]) => unknown)(...args);
+          };
+        const isGroup = typeof value === 'object' && value && !Array.isArray(value);
+        return isGroup ? record(value, `${name}.`) : value;
+      },
+    });
+  return { bridge: record(createFakeBridge().bridge, '') as Bridge, calls, listeners };
+}
+
+const theme = (id: string) => builtInThemes.find((known) => known.id === id)!;
+const accent = () => getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+
+const card = (stop: number) =>
+  screen.findByRole('dialog', { name: sessionsTour.stops[stop]!.title });
+
+beforeEach(() =>
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  ),
+);
+
+// One run for all checks, because a page starts one tour in its life.
+it('runs the tour apart from the live app, and leaves for a place in it', async () => {
+  const user = userEvent.setup();
+  const storage = window.localStorage;
+  storage.clear();
+  storage.setItem('sessionhub.lastSession', 'live-session');
+  document.body.innerHTML = '<div id="root"></div>';
+  const live = liveBridge();
+  live.bridge.startTheme = themeSettingsSchema.parse({ use: 'phosphor' });
+
+  await act(() => {
+    const started = startTour('sessions', live.bridge);
+    // The user can click a notification before the tour loaded.
+    expect(live.calls).toEqual(['onShowSession', 'onLeaveTour']);
+    return started;
+  });
+  for (let stop = 0; stop < sessionsTour.stops.length - 1; stop++)
+    await user.click(within(await card(stop)).getByRole('button', { name: 'Next' }));
+  const last = await card(sessionsTour.stops.length - 1);
+
+  // The page has the theme of the user, also after the demo gave its configuration.
+  expect(accent()).toBe(theme('phosphor').base.accent);
+  // A look that an agent proposes shows in the tour too, and stays when the user keeps it.
+  act(() => live.listeners.onThemeTrial!(theme('neon'), false));
+  expect(accent()).toBe(theme('neon').base.accent);
+  act(() => live.listeners.onThemeTrial!(null, false));
+  expect(accent()).toBe(theme('phosphor').base.accent);
+  act(() => live.listeners.onThemeTrial!(theme('neon'), false));
+  await act(async () => live.listeners.onThemeTrial!(null, true));
+  expect(accent()).toBe(theme('neon').base.accent);
+  // The kept look is also the one that returns when the user declines the next.
+  act(() => live.listeners.onThemeTrial!(theme('daylight'), false));
+  expect(accent()).toBe(theme('daylight').base.accent);
+  act(() => live.listeners.onThemeTrial!(null, false));
+  expect(accent()).toBe(theme('neon').base.accent);
+  // The app of the tour stored the demo session that it shows, and the live storage kept its own.
+  await waitFor(() =>
+    expect(window.localStorage.getItem('sessionhub.lastSession')).toMatch(/^demo-/),
+  );
+  expect({ ...storage }).toEqual({ 'sessionhub.lastSession': 'live-session' });
+  expect(new Set(live.calls)).toEqual(
+    new Set([
+      'alerts.setShownSession',
+      'alerts.onPlaySound',
+      'appWindow.onMaximized',
+      'onShowSession',
+      'onLeaveTour',
+      'onThemeTrial',
+    ]),
+  );
+
+  expect(loadPage).not.toHaveBeenCalled();
+  await user.click(within(last).getByRole('button', { name: 'Open this setting' }));
+  expect(loadPage).toHaveBeenLastCalledWith({ page: 'main', settings: 'autofix' });
+  await user.click(within(last).getByRole('button', { name: 'Back to sessionhub' }));
+  expect(loadPage).toHaveBeenLastCalledWith({ page: 'main' });
+  // A click on a session in the floating panel, and one on a notification.
+  live.listeners.onShowSession!('s7');
+  expect(loadPage).toHaveBeenLastCalledWith({ page: 'main', session: 's7' });
+  live.listeners.onLeaveTour!();
+  expect(loadPage).toHaveBeenCalledTimes(4);
+  expect(loadPage).toHaveBeenLastCalledWith({ page: 'main' });
+});

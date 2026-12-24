@@ -5,7 +5,7 @@ import type { SessionService } from '../sessions/session-service.ts';
 import { AUTO_FIX_PURPOSE, type ThreadService } from '../sessions/thread-service.ts';
 import type { Store } from '../store/store.ts';
 import type { ReviewService } from './review-service.ts';
-import { awaitingAgent, expectsTurnHooks, takesInput, withOpenQuestion } from './takes-input.ts';
+import { awaitingAgent, awaitsFirstHook, takesInput, withOpenQuestion } from './takes-input.ts';
 
 /**
  * Whether auto-fix can reach the agent of the session `sessionId`, now or when its turn ends,
@@ -107,7 +107,7 @@ export class AutoFix {
       if (!pending.has(sessionId) || !session || !takesAutoFix(store, sessions, sessionId))
         continue;
       if (
-        awaitingAgent(session, expectsTurnHooks(sessions, session)) ||
+        awaitingAgent(session, awaitsFirstHook(sessions, session)) ||
         !takesInput(session, settings.sendWhen)
       )
         continue;

@@ -220,6 +220,12 @@ describe('Sidebar projects', () => {
     expect(screen.getByRole('button', { name: 'Unfold Session export' })).toHaveFocus();
   });
 
+  it('marks the Projects section as alpha', () => {
+    installBridge();
+    show([]);
+    expect(screen.getByText('Projects')).toContainElement(screen.getByText('Alpha'));
+  });
+
   it('shows no Projects section for a daemon without projects', () => {
     installBridge();
     renderWithQueries(

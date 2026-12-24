@@ -8,7 +8,8 @@
     "./node": "./src/node.ts",
     "./windows": "./src/windows.ts",
     "./auto-fix": "./src/auto-fix-messages.ts",
-    "./agent-instructions": "./src/agent-instructions.ts"
+    "./agent-instructions": "./src/agent-instructions.ts",
+    "./themes": "./src/themes/index.ts"
   },
   "scripts": {
     "typecheck": "tsc"

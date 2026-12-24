@@ -17,6 +17,7 @@ import {
 } from 'electron';
 import {
   RpcError,
+  type ThemeProposal,
   speechModelIds,
   type GitAlert,
   type Notifications,
@@ -27,6 +28,7 @@ import {
 import { Inbox, isCurrentPopup } from './inbox.ts';
 import { AlertNavigation, presentAlert } from './alerts.ts';
 import { resolvePaths, type CliCommand } from '@sessionhub/protocol/node';
+import { themeSettingsSchema, type Theme, type ThemeSettings } from '@sessionhub/protocol/themes';
 import { channels } from '../shared/bridge.ts';
 import { DaemonConnection, workspaceCli } from './daemon-connection.ts';
 import { onPageEnd } from './terminal-attachments.ts';
@@ -34,14 +36,18 @@ import { loginShellPath } from './login-shell.ts';
 import { installMenu } from './menu.ts';
 import { openInEditor, openTarget, projectReference } from './open-path.ts';
 import { checkRendererMethod } from './renderer-methods.ts';
+import { lookAgain } from './look-again.ts';
 import { restartDaemon } from './restart-daemon.ts';
 import { confirmCommands } from './confirm-commands.ts';
 import { saveConfig } from './save-config.ts';
+import { ThemeTrials } from './theme-trial.ts';
+import { openThemeWindow } from './theme-window.ts';
 import { needsX11Restart, readX11Setting, X11_SWITCH } from './x11-setting.ts';
 import { createMainWindow, createPanelWindow, isAppPage } from './windows.ts';
+import { isTourUrl } from './page-url.ts';
 import { toggleMaximize } from './window-frame.ts';
 import { MinimizeToPanel } from './minimize-to-panel.ts';
-import { readSetting } from './settings.ts';
+import { readSetting, readThemeSettings, windowBackground } from './settings.ts';
 import { panelPosition, readPanelPosition, savePanelPosition } from './panel-position.ts';
 import { deleteModel, ensureModel, listModels } from './speech/download.ts';
 import { allowCheck, allowRequest } from './speech/permissions.ts';
@@ -89,7 +95,7 @@ function cli(): CliCommand {
  * runs `claude`, `git` and `gh`. It settles when PATH is ready.
  */
 async function takeLoginShellPath(): Promise<void> {
-  // Windows gives every app the full PATH of the owner.
+  // Windows gives every app the full PATH of the owner at its start.
   if (!app.isPackaged || process.platform === 'win32') return;
   const path = await loginShellPath();
   if (path) process.env.PATH = path;
@@ -97,6 +103,14 @@ async function takeLoginShellPath(): Promise<void> {
 
 let mainWindow: BrowserWindow | null = null;
 let panelWindow: BrowserWindow | null = null;
+/**
+ * The theme settings that the daemon answered last, or null before it did. The daemon keeps its
+ * configuration while the file is broken, so the file can differ.
+ */
+let daemonTheme: ThemeSettings | null = null;
+const themeSettings = () => daemonTheme ?? readThemeSettings();
+/** The look that the owner tries now. */
+let triedTheme: Theme | null = null;
 
 function broadcast(channel: string, ...args: unknown[]): void {
   for (const window of BrowserWindow.getAllWindows()) window.webContents.send(channel, ...args);
@@ -104,7 +118,7 @@ function broadcast(channel: string, ...args: unknown[]): void {
 
 function openMain(): BrowserWindow {
   if (!mainWindow || mainWindow.isDestroyed()) {
-    mainWindow = createMainWindow();
+    mainWindow = createMainWindow(windowBackground(themeSettings()));
     mainWindow.on('closed', () => {
       mainWindow = null;
       // A hidden panel would keep the app running with no window to see.
@@ -225,6 +239,7 @@ async function showAlert(
       alertNavigation.open(target.id, () => {
         target.send(channels.alertOpen, current.source, id);
       });
+      leaveTour(target);
     },
   });
 }
@@ -235,6 +250,11 @@ function showMain(): BrowserWindow {
   window.show();
   window.focus();
   return window;
+}
+
+/** Ends a tour in `page`. The normal page that loads next opens what AlertNavigation holds. */
+function leaveTour(page: Electron.WebContents): void {
+  if (isTourUrl(page.getURL())) page.send(channels.leaveTour);
 }
 
 /** Handles an IPC channel for the app's own page only. */
@@ -318,6 +338,17 @@ function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inb
   });
   handle(channels.connectionState, () => connection.state);
   handle(channels.daemonInfo, () => connection.daemonInfo);
+  handle(channels.lookAgain, () => lookAgain(() => connection.restartIfIdle(), takeLoginShellPath));
+  handle(channels.pickFolder, async (event) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    if (!window) return null;
+    const { filePaths } = await dialog.showOpenDialog(window, {
+      title: 'Choose a folder with repositories',
+      buttonLabel: 'Choose folder',
+      properties: ['openDirectory'],
+    });
+    return filePaths[0] ?? null;
+  });
   handle(channels.restartDaemon, (event) =>
     restartDaemon(
       {
@@ -343,16 +374,25 @@ function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inb
   );
   // The window may not call config.set. A changed command runs a program, so only the owner
   // approves one, in a dialog that the page cannot draw or press.
-  handle(channels.saveConfig, (event, next: unknown) =>
+  handle(channels.saveConfig, (event, next: unknown, base: unknown) =>
     saveConfig(
       {
         getConfig: () => connection.request('config.get', {}, event.sender.id),
-        setConfig: (config) => connection.request('config.set', { config }, event.sender.id),
+        setConfig: (config, base) =>
+          connection.request('config.set', { config, base }, event.sender.id),
       },
       next,
+      base,
       (changes) => confirmCommands(BrowserWindow.fromWebContents(event.sender), changes),
     ),
   );
+  ipcMain.on(channels.startTheme, (event) => {
+    event.returnValue = isAppPage(event.senderFrame?.url ?? '') ? themeSettings() : null;
+  });
+  ipcMain.on(channels.themeTrial, (event) => {
+    if (triedTheme && isAppPage(event.senderFrame?.url ?? ''))
+      event.reply(channels.themeTrial, triedTheme, false);
+  });
   handle(channels.clipboardRead, () => clipboard.readText());
   handle(channels.clipboardWrite, (_event, text: string) => clipboard.writeText(text));
   handle(
@@ -404,6 +444,7 @@ function registerIpc(connection: DaemonConnection, pathReady: Promise<void>, inb
     if (event.sender !== panelWindow?.webContents || !inboxWindow(event.sender)) return;
     const target = showMain().webContents;
     inboxNavigation.open(target.id, () => target.send(channels.inbox, inbox.list(), true));
+    leaveTour(target);
   });
   ipcMain.on(channels.inbox, (event) => {
     if (!inboxWindow(event.sender)) return;
@@ -504,19 +545,48 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
           // The next connection or change of a review retries unread notices.
         });
     };
+    const syncBackground = () => {
+      void connection
+        .request('config.get', {}, 0)
+        .then(({ theme }) => {
+          daemonTheme = themeSettingsSchema.parse(theme);
+          // The color shows beside the page while the window grows.
+          mainWindow?.setBackgroundColor(windowBackground(daemonTheme));
+        })
+        .catch(() => {
+          // The next connection or change of the configuration asks again.
+        });
+    };
+    const trials = new ThemeTrials({
+      canShow: () => !!mainWindow?.isVisible() && !mainWindow.isMinimized(),
+      open: (proposal) => openThemeWindow(mainWindow!, proposal),
+      look: (theme, kept) => {
+        triedTheme = theme;
+        broadcast(channels.themeTrial, theme, kept);
+        if (kept) syncBackground();
+      },
+      send: (proposalId, answer) => connection.request('theme.answer', { proposalId, answer }, 0),
+    });
     connection.on('state', (state) => {
       broadcast(channels.connection, state);
+      if (state !== 'connected') trials.end();
       if (state === 'connected') {
+        syncBackground();
         syncGit();
         syncReviews();
       }
     });
     connection.on('notification', (name, params) => {
+      if (name === 'theme.proposed') return void trials.propose(params as ThemeProposal);
+      if (name === 'theme.ended')
+        return trials.end((params as Notifications['theme.ended']).proposalId);
       broadcast(channels.notification, name, params);
       if (name === 'changed') {
-        const { topic } = params as Notifications['changed'];
+        const { topic, sessionId } = params as Notifications['changed'];
         if (topic === 'git') syncGit();
         if (topic === 'reviews') syncReviews();
+        // A changed configuration arrives as this notice.
+        if (topic === 'sessions' && !sessionId) syncBackground();
       }
       if (name === 'git.alert' || name === 'session.alert')
         void showAlert(connection, params as GitAlert | SessionAlert, inbox);

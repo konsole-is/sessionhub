@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultConfig, type LauncherEntry, type Project } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
 import { Launcher } from './Launcher.tsx';
@@ -20,6 +20,13 @@ const show = (queries: QueryClient, onStart = vi.fn()) =>
       <Launcher onClose={vi.fn()} onStart={onStart} />
     </QueryClientProvider>,
   );
+
+// jsdom has no showPicker.
+const showPicker = vi.fn<(this: HTMLSelectElement) => void>();
+beforeEach(() => {
+  showPicker.mockReset();
+  HTMLSelectElement.prototype.showPicker = showPicker;
+});
 
 const searches = (request: ReturnType<typeof installBridge>['request']) =>
   request.mock.calls.filter(([method]) => method === 'launcher.search').length;
@@ -175,7 +182,7 @@ describe('Launcher', () => {
     const field = screen.getByRole('combobox', { name: 'Project' });
     expect(field).toHaveFocus();
     await user.selectOptions(field, 'No project');
-    await user.tab();
+    await user.click(screen.getByRole('combobox', { name: 'Repo name or path' }));
     await user.keyboard('{Enter}');
     await waitFor(() =>
       expect(onStart).toHaveBeenCalledWith({ cwd: '/work/widgets-api', name: 'widgets-api' }),
@@ -187,6 +194,59 @@ describe('Launcher', () => {
     show(client());
     await screen.findByText('widgets-api');
     expect(screen.queryByRole('combobox', { name: 'Project' })).not.toBeInTheDocument();
+  });
+
+  it('opens the list of projects on Alt+J, from the repo field and from the Project field', async () => {
+    installBridge({ 'launcher.search': () => entries, 'projects.list': () => [project] });
+    show(client());
+    const field = await screen.findByRole('combobox', { name: 'Project' });
+    const user = userEvent.setup();
+    await user.keyboard('{Alt>}j{/Alt}');
+    expect(field).toHaveFocus();
+    expect(showPicker.mock.contexts).toEqual([field]);
+    await user.keyboard('{Alt>}j{/Alt}');
+    expect(showPicker).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves the focus in an open list when Alt+J comes again', async () => {
+    installBridge({ 'launcher.search': () => entries, 'projects.list': () => [project] });
+    show(client());
+    const field = await screen.findByRole('combobox', { name: 'Project' });
+    await userEvent.setup().keyboard('{Alt>}j{/Alt}');
+    const focus = vi.spyOn(field, 'focus');
+    const option = screen.getByRole('option', { name: 'No project' });
+    fireEvent.keyDown(option, { key: 'j', code: 'KeyJ', altKey: true });
+    expect(focus).not.toHaveBeenCalled();
+    expect(showPicker).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns to the repo field when the list closes, so the owner can type the repo name', async () => {
+    installBridge({ 'launcher.search': () => entries, 'projects.list': () => [project] });
+    show(client());
+    const field = await screen.findByRole('combobox', { name: 'Project' });
+    await userEvent.setup().keyboard('{Alt>}j{/Alt}');
+    // The browser moves the focus from the option to the field when it closes the list.
+    const option = screen.getByRole('option', { name: 'No project' });
+    fireEvent.focusIn(field, { relatedTarget: option });
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', { name: 'Repo name or path' })).toHaveFocus(),
+    );
+  });
+
+  it('closes only the list on Escape, and the launcher on the next Escape', async () => {
+    installBridge({ 'launcher.search': () => entries, 'projects.list': () => [project] });
+    const onClose = vi.fn();
+    render(
+      <QueryClientProvider client={client()}>
+        <Launcher onClose={onClose} onStart={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    const field = await screen.findByRole('combobox', { name: 'Project' });
+    // The browser sends the keys of an open list from the option that has the focus.
+    fireEvent.keyDown(screen.getByRole('option', { name: 'No project' }), { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('moves the focus to the Project field on Alt+J, while Tab still picks the agent', async () => {

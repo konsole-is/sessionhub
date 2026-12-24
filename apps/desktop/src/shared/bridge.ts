@@ -9,6 +9,7 @@ import type {
   SessionAlert,
   SpeechModelId,
 } from '@sessionhub/protocol';
+import type { Theme, ThemeSettings } from '@sessionhub/protocol/themes';
 
 export type NoticeSource =
   | ({ kind: 'git' } & Pick<GitAlert, 'sessionId' | 'key' | 'entry' | 'entries'>)
@@ -104,6 +105,14 @@ export interface Bridge {
    * the owner first. Resolves whether the daemon restarts.
    */
   restartDaemon(): Promise<boolean>;
+  /**
+   * Lets the daemon find a program that the user installed while the app runs. Restarts the daemon,
+   * unless a session or a terminal is live. Resolves whether the daemon restarts. On Windows, the
+   * user must first close and open the app, because a running app keeps the PATH of its start there.
+   */
+  lookAgain(): Promise<boolean>;
+  /** Asks the owner for a folder. Resolves its path, or null when the owner cancels. */
+  pickFolder(): Promise<string | null>;
   clipboard: {
     readText(): Promise<string>;
     writeText(text: string): Promise<void>;
@@ -127,14 +136,24 @@ export interface Bridge {
     onMaximized(listener: (maximized: boolean) => void): () => void;
   };
   /**
-   * Saves the whole configuration. The window cannot call `config.set`: this goes through the
-   * main process, which asks the owner in a native dialog first when a command setting changed.
+   * Saves the settings of `config` that differ from `base`, the configuration that the page read.
+   * The window cannot call `config.set`: this goes through the main process, which asks the owner
+   * in a native dialog first when a command setting changed.
    */
-  saveConfig(config: Config): Promise<SaveConfigResult>;
+  saveConfig(config: Config, base: Config): Promise<SaveConfigResult>;
+  /** The theme settings that the app knew when the page started, or null when unknown. */
+  startTheme: ThemeSettings | null;
   /** Brings the main window forward and shows a session in it. */
   showSession(sessionId: string): Promise<void>;
   onShowSession(listener: (sessionId: string) => void): () => void;
+  /** The owner clicked a notification during a tour, whose page cannot show it. */
+  onLeaveTour(listener: () => void): () => void;
   speech: SpeechBridge;
+  /**
+   * Gives the look that the owner tries, also one from before the call, and null when the trial
+   * ends. `kept` tells that the look is in the configuration now.
+   */
+  onThemeTrial(listener: (theme: Theme | null, kept: boolean) => void): () => void;
   alerts: {
     showInbox(): void;
     onInbox(listener: (items: Notice[], open?: boolean) => void): () => void;
@@ -158,6 +177,8 @@ export const channels = {
   connectionState: 'sessionhub:connection-state',
   daemonInfo: 'sessionhub:daemon-info',
   restartDaemon: 'sessionhub:restart-daemon',
+  lookAgain: 'sessionhub:look-again',
+  pickFolder: 'sessionhub:pick-folder',
   clipboardRead: 'sessionhub:clipboard-read',
   clipboardWrite: 'sessionhub:clipboard-write',
   clipboardOnlyImage: 'sessionhub:clipboard-only-image',
@@ -172,10 +193,14 @@ export const channels = {
   /** The main process tells a window that it was maximized (true) or restored (false). */
   windowMaximized: 'sessionhub:window-maximized',
   saveConfig: 'sessionhub:save-config',
+  /** The page asks for the theme settings before it draws. The answer is synchronous. */
+  startTheme: 'sessionhub:start-theme',
   /** The renderer asks the main process to show a session. */
   requestShowSession: 'sessionhub:request-show-session',
   /** The main process tells the main window to show a session. */
   showSession: 'sessionhub:show-session',
+  /** The main process tells the main window to end its tour. */
+  leaveTour: 'sessionhub:leave-tour',
   speechStart: 'sessionhub:speech-start',
   speechCancel: 'sessionhub:speech-cancel',
   /** The main process sends a speech event to the page that started the run. */
@@ -196,4 +221,6 @@ export const channels = {
   alertOpen: 'sessionhub:alert-open',
   /** The main process asks a window to play the sound of a notification. */
   alertPlaySound: 'sessionhub:alert-play-sound',
+  /** The main process gives every window the look that the owner tries. A new page asks for it. */
+  themeTrial: 'sessionhub:theme-trial',
 } as const;

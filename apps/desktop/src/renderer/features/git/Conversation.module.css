@@ -25,23 +25,29 @@
   font-weight: 600;
 }
 .count[data-filter='waiting'] {
-  color: var(--attention);
+  color: var(--attention-text);
 }
 .count[data-filter='autoFixed'] {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .bar button:hover {
   color: var(--text);
 }
 .conversation article {
   --tone: var(--text-muted);
-  border-top: 1px solid var(--border);
+  --tone-text: var(--text-muted);
+  --tone-tint: color-mix(in srgb, var(--tone) 6%, transparent);
+  border-top: var(--border-width) var(--border-style) var(--border);
 }
 .conversation article[data-tone='fix'] {
   --tone: var(--accent);
+  --tone-text: var(--accent-text);
+  --tone-tint: var(--accent-tint);
 }
 .conversation article[data-tone='wait'] {
   --tone: var(--attention);
+  --tone-text: var(--attention-text);
+  --tone-tint: var(--attention-tint);
 }
 .row,
 .meta button {
@@ -64,8 +70,8 @@
 }
 .conversation article:has(> .detail:not([hidden])) {
   margin-block: 4px;
-  border-bottom: 1px solid var(--border-strong);
-  background: var(--surface);
+  border-bottom: var(--border-width) var(--border-style) var(--border-strong);
+  background: var(--surface-fill);
   box-shadow: inset 2px 0 var(--tone);
 }
 .threadHeader {
@@ -74,7 +80,7 @@
   align-items: center;
   padding: 10px 16px;
   gap: 8px;
-  background: color-mix(in srgb, var(--tone) 6%, transparent);
+  background: var(--tone-tint);
 }
 .threadHeader .row[aria-expanded='true'] {
   display: flex;
@@ -88,17 +94,17 @@
   font-size: var(--text-md);
 }
 .threadStatus {
-  color: var(--tone);
+  color: var(--tone-text);
   font-size: var(--text-sm);
 }
 .threadHeader .row:hover .kind {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .decisions {
   margin-left: auto;
 }
 .row[aria-expanded='true'] {
-  background: color-mix(in srgb, var(--tone) 6%, transparent);
+  background: var(--tone-tint);
 }
 .row[aria-expanded='true'],
 .detail {
@@ -142,10 +148,11 @@
   font-size: var(--text-sm);
 }
 .action b {
-  color: var(--tone);
+  color: var(--tone-text);
   border-radius: var(--radius-sm);
   padding: 2px 7px;
-  background: color-mix(in srgb, var(--tone) 11%, transparent);
+  /* Its text is readable on one tint, so the tint of an open row stays out. */
+  background: linear-gradient(var(--tone-tint), var(--tone-tint)), var(--surface-fill);
 }
 .detail {
   padding-block: 4px 14px;
@@ -159,7 +166,7 @@
   margin: 8px 0 16px;
 }
 .meta button {
-  color: var(--accent);
+  color: var(--accent-text);
   padding: 0;
 }
 .meta code {
@@ -194,7 +201,7 @@
 .sides {
   margin-top: 18px;
   padding-top: 8px;
-  border-top: 1px solid var(--border-strong);
+  border-top: var(--border-width) var(--border-style) var(--border-strong);
 }
 .composer p {
   max-width: 96ch;
@@ -245,7 +252,7 @@
   top: 33px;
   left: -21px;
   width: 16px;
-  border-top: 1px solid var(--border-strong);
+  border-top: var(--border-width) var(--border-style) var(--border-strong);
 }
 @container (max-width:680px) {
   .threads {

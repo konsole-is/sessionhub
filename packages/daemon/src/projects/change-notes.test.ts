@@ -24,6 +24,7 @@ describe('change notes', () => {
   /** Whether a note reaches the agent. */
   let reached: boolean;
 
+  let queues: Set<string>;
   let delayTyping: boolean;
   let beforeSubmit: (() => void) | undefined;
   let pendingTyping: Array<() => void>;
@@ -42,12 +43,14 @@ describe('change notes', () => {
     typed = [];
     tracking = new Set(['a', 'b']);
     drafting = new Set();
+    queues = new Set();
     reached = true;
     const sessions = {
       tracksTurns: (id: string) => tracking.has(id),
       agentRunning: () => true,
       refreshAgents: async () => {},
       takesMessage: (id: string) => !drafting.has(id),
+      queueOpen: (id: string) => queues.has(id),
       deliverToAgent: async (
         id: string,
         text: string,
@@ -247,6 +250,18 @@ describe('change notes', () => {
       await flush();
       expect(typed).toEqual([['b', PROJECT_CHANGED_NOTE]]);
       expect(projects.changedSince('b')).toBe(false);
+    });
+
+    it('sends the note to a session without a hook only when its queue is open', async () => {
+      notes.start();
+      setState('b', { state: 'idle', hooksSeen: false });
+      changeByA();
+      await flush();
+      expect(typed).toEqual([]);
+      queues.add('b');
+      notifier.changed('sessions', 'b');
+      await flush();
+      expect(typed).toEqual([['b', PROJECT_CHANGED_NOTE]]);
     });
 
     it('keeps the note due when it does not reach the agent', async () => {

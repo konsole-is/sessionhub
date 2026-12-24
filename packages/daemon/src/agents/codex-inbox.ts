@@ -24,6 +24,11 @@ export class CodexInbox implements AgentInbox {
     this.options = options;
   }
 
+  /** The PATH that finds the Codex program of the session. */
+  get searchPath(): string | undefined {
+    return this.options.env.PATH;
+  }
+
   async open(): Promise<OpenInbox> {
     return { send: (text) => this.send(text), close: () => {} };
   }
