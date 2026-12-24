@@ -178,7 +178,7 @@ async function workingFiles(root: string, base: Base): Promise<DiffFile[]> {
       Object.assign(files[index]!, lines, { tooLarge: true });
   }
   for (const path of await untrackedFiles(root)) {
-    const content = untrackedContent(join(root, path));
+    const content = await untrackedContent(join(root, path));
     if (content !== undefined) files.push(untrackedFileDiff(path, content));
   }
   return files;

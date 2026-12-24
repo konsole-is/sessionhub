@@ -16,6 +16,7 @@ import * as processes from '../processes/stop-tree.ts';
 import { MARKER_FILE } from '../worktrees/hooks.ts';
 import { testRepo } from '../worktrees/test-repo.ts';
 import { ChangesService, workspaceDiff } from './changes-service.ts';
+import { untrackedContent } from './file-summaries.ts';
 
 function repo() {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-changes-')));
@@ -581,6 +582,20 @@ describe('loading a Changes list before opening a file', () => {
         ['open.txt', 100_001, false, true],
       ]);
     }
+  });
+
+  it('lets other work run while it counts the lines of a large untracked file', async () => {
+    const { dir } = repo();
+    const path = join(dir, 'large.txt');
+    writeFileSync(path, '\n'.repeat(8 * 1024 * 1024));
+    let turns = 0;
+    const other = setInterval(() => turns++, 0);
+    try {
+      expect(await untrackedContent(path)).toEqual({ additions: 8 * 1024 * 1024 });
+    } finally {
+      clearInterval(other);
+    }
+    expect(turns).toBeGreaterThan(0);
   });
 
   it('keeps review context while computing import folds, landed edits and coverage in the background', async () => {

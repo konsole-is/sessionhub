@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readlinkSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { RpcError, type ChangeFile, type DiffFile } from '@sessionhub/protocol';
 import { toRanges } from '../coverage/parse.ts';
-import { readRegularFile } from '../fs/regular-file.ts';
+import { readRegularFile, readRegularFileAsync } from '../fs/regular-file.ts';
 import {
   classifyFile,
   fileMoves,
@@ -36,9 +37,15 @@ import type { CoverageRecord } from '../store/store.ts';
 
 const MAX_UNTRACKED_BYTES = 1_000_000;
 
-function countLines(bytes: Buffer): number {
+const COUNT_STEP = 1024 * 1024;
+
+/** Lets the daemon handle other requests between two steps. */
+async function countLines(bytes: Buffer): Promise<number> {
   let lines = bytes.at(-1) === 10 ? 0 : 1;
-  for (let at = bytes.indexOf(10); at !== -1; at = bytes.indexOf(10, at + 1)) lines++;
+  for (let start = 0; start < bytes.length; start += COUNT_STEP) {
+    for (const byte of bytes.subarray(start, start + COUNT_STEP)) if (byte === 10) lines++;
+    await setImmediate();
+  }
   return lines;
 }
 
@@ -46,7 +53,7 @@ function countLines(bytes: Buffer): number {
  * An untracked file as `git add` would store it: the target path of a symlink, or the content
  * of a regular file. Undefined for anything else, such as a FIFO, which git cannot add.
  */
-export function untrackedContent(full: string): UntrackedContent | undefined {
+export async function untrackedContent(full: string): Promise<UntrackedContent | undefined> {
   let stat;
   try {
     stat = lstatSync(full);
@@ -62,11 +69,11 @@ export function untrackedContent(full: string): UntrackedContent | undefined {
   }
   if (!stat.isFile()) return undefined;
   const countable = stat.size > MAX_UNTRACKED_BYTES && stat.size <= MAX_FILE_DIFF;
-  const start = readRegularFile(full, countable ? MAX_FILE_DIFF : MAX_UNTRACKED_BYTES);
+  const start = await readRegularFileAsync(full, countable ? MAX_FILE_DIFF : MAX_UNTRACKED_BYTES);
   if (!start) return undefined;
   if (start.bytes.includes(0)) return null;
   if (start.truncated) return { additions: 0 };
-  if (countable) return { additions: countLines(start.bytes) };
+  if (countable) return { additions: await countLines(start.bytes) };
   return start.bytes.toString('utf8');
 }
 
@@ -177,8 +184,8 @@ function* batches<
   if (batch.length) yield batch;
 }
 
-function countUntracked(full: string): Cached['counts'] | null {
-  const content = untrackedContent(full);
+async function countUntracked(full: string): Promise<Cached['counts'] | null> {
+  const content = await untrackedContent(full);
   if (content === undefined) return null;
   if (content !== null && typeof content === 'object')
     return { binary: false, deletions: 0, tooLarge: true, ...content };
@@ -341,7 +348,7 @@ export class FileSummaries {
       const patches = await trackedPatches(root, base.commit!, pathsFor([file]));
       result = patches.get(path);
     } else {
-      const content = untrackedContent(full);
+      const content = await untrackedContent(full);
       if (content !== undefined) result = untrackedFileDiff(path, content);
     }
     if (!result || result.oldPath !== file.oldPath || stamp(full)?.id !== file.state?.id)
@@ -368,7 +375,7 @@ export class FileSummaries {
     const rows = new Map<string, SummaryRow>();
     for (const entry of entries) {
       if (!entry.cached && !entry.raw) {
-        const counts = countUntracked(join(root, entry.path));
+        const counts = await countUntracked(join(root, entry.path));
         if (counts) entry.cached = { counts };
       }
       if (!entry.cached) continue;
