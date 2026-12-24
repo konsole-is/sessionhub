@@ -154,6 +154,8 @@ describe('daemon over its socket', () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const [terminal] = await client.request('terminals.list', { sessionId: session.id });
     await waitFor(() => daemon.host.buffer(terminal!.id).includes('fake agent ready'));
+    // Without this read, macOS answers agentRunning from a timer that ticks once a second.
+    await daemon.sessions.refreshAgents();
     await waitFor(() => daemon.sessions.agentRunning(session.id));
     return { session, terminal: terminal! };
   };
