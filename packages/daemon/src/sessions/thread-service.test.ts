@@ -569,6 +569,79 @@ describe('SessionService with a draft or an inbox', () => {
     expect(host.written.map(([, data]) => data)).toEqual(['one', '1', '\r']);
   });
 
+  it('cancels a typed message during a permission prompt and frees the inbox before cleanup', async () => {
+    const { host, store, notifier, sessionService } = running();
+    const controller = new AbortController();
+    const submitted = vi.fn();
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      const first = sessionService.deliverToAgent('A', 'one\nmore', {
+        label,
+        signal: controller.signal,
+        onSubmitted: submitted,
+      });
+      sessionService.ownerTypes('term-A', 'mine');
+      store.updateSession('A', dialog);
+      await vi.advanceTimersByTimeAsync(SUBMIT_DELAY_MS);
+      const { state, inbox } = fakeInbox();
+      sessionService.setInbox('A', inbox);
+      const second = sessionService.deliverToAgent('A', 'two', { label });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(state.got).toEqual([]);
+      controller.abort();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await Promise.race([first, 'pending'])).toBe(false);
+      expect(await Promise.race([second, 'pending'])).toBe(true);
+      expect(state.got.map((text) => text.split('\n')[0])).toEqual(['two']);
+      sessionService.ownerTypes('term-A', '2');
+      expect(host.written.map(([, data]) => data)).toEqual(['one\x1b\rmore', '2']);
+      store.updateSession('A', { state: 'working' });
+      notifier.changed('sessions', 'A');
+      await vi.advanceTimersByTimeAsync(SUBMIT_DELAY_MS);
+      expect(submitted).not.toHaveBeenCalled();
+      expect(host.written.map(([, data]) => data)).toEqual([
+        'one\x1b\rmore',
+        '2',
+        '\x15\x7f\x15',
+        'mine',
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('lets a later message use an inbox that opens while a cancelled paste awaits cleanup', async () => {
+    const { host, store, notifier, sessionService } = running();
+    const controller = new AbortController();
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      const first = sessionService.deliverToAgent('A', 'one', { label, signal: controller.signal });
+      store.updateSession('A', dialog);
+      controller.abort();
+      await vi.advanceTimersByTimeAsync(SUBMIT_DELAY_MS);
+      expect(await Promise.race([first, 'pending'])).toBe(false);
+      const second = sessionService.deliverToAgent('A', 'two', { label });
+      await vi.advanceTimersByTimeAsync(0);
+      const { inbox, state } = fakeInbox();
+      sessionService.setInbox('A', inbox);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await Promise.race([second, 'pending'])).toBe(true);
+      expect(state.got).toHaveLength(1);
+      expect(host.written).toEqual([['term-A', 'one']]);
+      store.updateSession('A', { state: 'working' });
+      notifier.changed('sessions', 'A');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(host.written.at(-1)).toEqual(['term-A', '\x15']);
+      sessionService.setInbox('A', null);
+      const third = sessionService.deliverToAgent('A', 'three', { label });
+      await vi.advanceTimersByTimeAsync(SUBMIT_DELAY_MS * 2);
+      expect(await Promise.race([third, 'pending'])).toBe(true);
+      expect(host.written.map(([, data]) => data)).toEqual(['one', '\x15', 'three', '\r']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('presses no Enter into a permission prompt that opens during the last look at the agent', async () => {
     const { host, store, notifier, sessionService } = running();
     const sent = sessionService.deliverToAgent('A', 'one', { label });

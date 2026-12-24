@@ -68,7 +68,7 @@ import type { SpawnOptions, TerminalHost } from '../pty/terminal-host.ts';
 import type { SessionRecord, Store, TerminalRecord } from '../store/store.ts';
 import { childEnv, spawnDetached } from './child-process.ts';
 import { RepositoryNames } from './repository-names.ts';
-import { ANY_CONTROL_CHARACTER, SUBMIT, toInputText } from './terminal-input.ts';
+import { ANY_CONTROL_CHARACTER, SOFT_NEWLINE, SUBMIT, toInputText } from './terminal-input.ts';
 import { DraftTracker } from './draft-tracker.ts';
 import { takesInput } from '../review/takes-input.ts';
 import type { AgentInbox } from '../agents/agent-inbox.ts';
@@ -2072,7 +2072,10 @@ export class SessionService {
     if (!terminal) return;
     if (inbox) this.inboxes.set(terminal.id, inbox);
     else this.inboxes.delete(terminal.id);
-    if (inbox) this.draftGone(sessionId, terminal.id);
+    if (inbox) {
+      this.draftGone(sessionId, terminal.id);
+      if (this.dialogOpen(sessionId)) this.notifier.changed('sessions', sessionId);
+    }
   }
 
   /** Writes what the owner types in the app into a terminal. */
@@ -2327,6 +2330,7 @@ export class SessionService {
         () => !signal?.aborted && (canSubmit?.() ?? true),
         beforeSubmit,
         onSubmitted,
+        signal,
       );
       if (!held) return typed === true;
     }
@@ -2354,12 +2358,14 @@ export class SessionService {
     canSubmit?: () => boolean,
     beforeSubmit?: () => void,
     onSubmitted?: () => void,
+    signal?: AbortSignal,
   ): Promise<boolean> | null {
     if (!this.agentRunning(sessionId)) {
       this.noteUnreadableGroups(sessionId);
       return null;
     }
     const id = this.agentTerminal(sessionId)!.id;
+    const cancelled = signal && Promise.withResolvers<boolean>();
     const checkJob = ready && this.launches.has(id);
     const canWrite = async () => {
       if (checkJob) {
@@ -2391,10 +2397,12 @@ export class SessionService {
         }
         // No wait can come between this look and the Enter, which would answer a dialog.
         if (!ready || !this.dialogOpen(sessionId)) break;
-        await this.nextChange();
+        if (signal?.aborted) cancelled?.resolve(false);
+        await this.nextChange(signal?.aborted ? undefined : signal);
       }
       if (canSubmit && !canSubmit()) {
-        this.host.write(id, '\x15');
+        const breaks = signal?.aborted ? input.split(SOFT_NEWLINE).length - 1 : 0;
+        this.host.write(id, '\x15' + '\x7f\x15'.repeat(breaks));
         return false;
       }
       try {
@@ -2421,7 +2429,8 @@ export class SessionService {
       if (this.typing.get(id) === released) this.typing.delete(id);
     };
     void released.then(done, done);
-    return typed.catch(() => false);
+    const result = typed.catch(() => false);
+    return cancelled ? Promise.race([result, cancelled.promise]) : result;
   }
 
   /**
