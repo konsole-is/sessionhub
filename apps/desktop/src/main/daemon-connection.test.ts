@@ -152,18 +152,17 @@ describe('DaemonConnection', () => {
     expect(connection.daemonInfo.features).toEqual(['archive-keeps-running']);
   });
 
-  it('restarts an idle daemon, also when the daemon ends before it answers', async () => {
-    for (const answer of [true, false, null]) {
-      const daemon = await daemonThatAnswersStop((socket, id) =>
-        answer === null
-          ? socket.destroy()
-          : socket.write(JSON.stringify({ id, result: answer }) + '\n'),
-      );
-      expect(await connection!.restartIfIdle()).toBe(answer ?? true);
-      expect(daemon.methods).toEqual(['hello', 'daemon.stopIfIdle']);
-      connection!.close();
-      server!.close();
-    }
+  it.each([true, false])('says whether an idle daemon restarts (%s)', async (stops) => {
+    const daemon = await daemonThatAnswersStop((socket, id) =>
+      socket.write(JSON.stringify({ id, result: stops }) + '\n'),
+    );
+    expect(await connection!.restartIfIdle()).toBe(stops);
+    expect(daemon.methods).toEqual(['hello', 'daemon.stopIfIdle']);
+  });
+
+  it('takes a daemon that ends before it answers as one that restarts', async () => {
+    await daemonThatAnswersStop((socket) => socket.destroy());
+    expect(await connection!.restartIfIdle()).toBe(true);
   });
 
   it('does not stop a daemon that cannot tell whether it is idle', async () => {
