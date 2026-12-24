@@ -1,3 +1,4 @@
+import { execSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -43,8 +44,12 @@ it('leaves status read-only and registers native hooks, stdio and personal skill
   expect(existsSync(config)).toBe(false);
   const ready = { managed: true, hooks: true, mcp: true, skills: true };
   expect(geminiSetup(config, cli, 'install')).toMatchObject(ready);
+  const prefix =
+    process.platform === 'win32'
+      ? 'set "NoDefaultCurrentDirectoryInExePath=1" && "sessionhub"'
+      : 'sessionhub';
   const command = (event: string) => [
-    { type: 'command', command: 'sessionhub hook gemini ' + event },
+    { type: 'command', command: prefix + ' hook gemini ' + event },
   ];
   expect(json(hooks)).toEqual({
     sessionhub: {
@@ -100,7 +105,9 @@ it('accepts a zero-byte MCP file and repairs missing components and stale CLI pa
     args: ['/cli.js', 'mcp', '--agent', 'gemini'],
   });
   expect(json(hooks).sessionhub.Stop[0].command).toContain(
-    "'/app with spaces/cli' /cli.js hook gemini Stop",
+    process.platform === 'win32'
+      ? '"/app with spaces/cli" "/cli.js" hook gemini Stop'
+      : "ELECTRON_RUN_AS_NODE=1 '/app with spaces/cli' /cli.js hook gemini Stop",
   );
   const current = json(hooks);
   delete current.sessionhub.Stop;
@@ -108,6 +115,58 @@ it('accepts a zero-byte MCP file and repairs missing components and stale CLI pa
   expect(geminiSetup(config, app, 'status').hooks).toBe(false);
   expect(geminiSetup(config, app, 'install').hooks).toBe(true);
 });
+
+it('repairs POSIX hooks on Windows and leaves the MCP arguments intact', () => {
+  const app = {
+    command: "C:\\Program Files (x86)\\O'Brien & Co\\Sessionhub.exe",
+    args: ['C:\\Program Files (x86)\\Sessionhub\\cli.js'],
+    env: { ELECTRON_RUN_AS_NODE: '1' },
+  };
+  expect(geminiSetup(config, app, 'install', 'linux').hooks).toBe(true);
+  const originalMcp = read(mcp);
+  expect(geminiSetup(config, app, 'status', 'win32').hooks).toBe(false);
+  expect(geminiSetup(config, app, 'install', 'win32').hooks).toBe(true);
+  const installed = json(hooks).sessionhub;
+  for (const event of ['SessionStart', 'PreInvocation', 'PreToolUse', 'PostToolUse', 'Stop']) {
+    const entry = installed[event][0];
+    expect((entry.hooks?.[0] ?? entry).command).toBe(
+      'set "NoDefaultCurrentDirectoryInExePath=1" && set "ELECTRON_RUN_AS_NODE=1" && ' +
+        `"${app.command}" "${app.args[0]}" hook gemini ${event}`,
+    );
+  }
+  expect(read(mcp)).toBe(originalMcp);
+  expect(geminiSetup(config, app, 'status', 'win32').hooks).toBe(true);
+});
+
+it.each(['bad" & echo extra', 'two\nlines', '%PATH%'])(
+  'reports a setup error when cmd.exe cannot safely quote %j',
+  (value) => {
+    const result = geminiSetup(config, { ...cli, args: [value] }, 'install', 'win32');
+    expect(result.hooks).toBe(false);
+    expect(result.problem).toContain('cmd.exe');
+    expect(existsSync(hooks)).toBe(false);
+  },
+);
+
+it.skipIf(process.platform !== 'win32')(
+  'passes hook input, arguments and environment through cmd.exe',
+  () => {
+    const script = join(home, "O'Brien & Co (test).cjs");
+    writeFileSync(
+      script,
+      `const input = require('node:fs').readFileSync(0, 'utf8');
+       console.log(JSON.stringify([process.env.ELECTRON_RUN_AS_NODE, process.argv.slice(2), input]));`,
+    );
+    const app = { command: process.execPath, args: [script], env: { ELECTRON_RUN_AS_NODE: '1' } };
+    expect(geminiSetup(config, app, 'install').hooks).toBe(true);
+    const output = execSync(json(hooks).sessionhub.Stop[0].command, {
+      input: '{}',
+      encoding: 'utf8',
+      timeout: 10000,
+    });
+    expect(JSON.parse(output)).toEqual(['1', ['hook', 'gemini', 'Stop'], '{}']);
+  },
+);
 
 it('keeps unrelated hooks, servers and edited skills on repair and removal', () => {
   mkdirSync(config, { recursive: true });

@@ -48,19 +48,34 @@ function parseSettings(raw: string): Record<string, unknown> {
   return object(data);
 }
 
-function hooksFor(cli: CliCommand) {
-  const variables = Object.entries(cli.env ?? {}).map(([name, value]) => {
+function hookPrefix(cli: CliCommand, platform: NodeJS.Platform) {
+  const env = Object.entries(cli.env ?? {});
+  for (const [name] of env) {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))
       throw new Error('Invalid CLI environment variable name.');
-    return name + '=' + shellQuote(value);
-  });
-  const prefix = [
-    ...variables,
-    ...[cli.command, ...cli.args].map(shellQuote),
-    'hook',
-    'gemini',
+  }
+  const argv = [cli.command, ...cli.args];
+  if (platform === 'win32') {
+    for (const value of [...argv, ...Object.values(cli.env ?? {})]) {
+      if (/["%!\r\n\0]/.test(value))
+        throw new Error(
+          'cmd.exe cannot safely quote this CLI path, argument or environment value.',
+        );
+    }
+    const assignments = env.map(([name, value]) => 'set "' + name + '=' + value + '"');
+    const command = argv.map((arg) => '"' + arg.replace(/(\\+)$/, '$1$1') + '"').join(' ');
+    return ['set "NoDefaultCurrentDirectoryInExePath=1"', ...assignments, command].join(' && ');
+  }
+  return [
+    ...env.map(([name, value]) => name + '=' + shellQuote(value)),
+    ...argv.map(shellQuote),
   ].join(' ');
-  const command = (event: string) => [{ type: 'command', command: prefix + ' ' + event }];
+}
+
+function hooksFor(prefix: string) {
+  const command = (event: string) => [
+    { type: 'command', command: prefix + ' hook gemini ' + event },
+  ];
   return {
     SessionStart: command('SessionStart'),
     PreInvocation: command('PreInvocation'),
@@ -77,6 +92,7 @@ export function geminiSetup(
   configDir: string,
   cli: CliCommand,
   action: 'install' | 'status' | 'remove',
+  platform: NodeJS.Platform = process.platform,
 ): InstallStatus {
   configDir = resolve(configDir);
   const status: InstallStatus = {
@@ -142,7 +158,8 @@ export function geminiSetup(
       throw new Error('The sessionhub hook group already exists.');
     let current = true;
     let changed = false;
-    for (const [event, wanted] of Object.entries(hooksFor(cli))) {
+    const prefix = action === 'remove' ? '' : hookPrefix(cli, platform);
+    for (const [event, wanted] of Object.entries(hooksFor(prefix))) {
       const entry = entries[event];
       if (entry !== undefined && !isDeepStrictEqual(entry, owned.hooks[event])) {
         problems.push(hooks + ': ' + event + ' conflicts or was edited.');
@@ -226,7 +243,7 @@ export function geminiSetup(
             problems.push('Could not restore ' + file);
           }
         }
-        return { ...geminiSetup(configDir, cli, 'status'), problem: problems.join('\n') };
+        return { ...geminiSetup(configDir, cli, 'status', platform), problem: problems.join('\n') };
       }
     }
   }
