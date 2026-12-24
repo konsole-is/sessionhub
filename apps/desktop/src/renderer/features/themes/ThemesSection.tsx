@@ -83,17 +83,22 @@ function ThemeCard({
   );
 }
 
+/** The look that the owner kept from an agent, as the settings hold it. */
+type Kept = ThemeSettings['kept'];
+
+const sameLook = (one: Kept, other: Kept) => JSON.stringify(one) === JSON.stringify(other);
+
 interface Saving {
   theme: Theme;
   apply: boolean;
-  /** Set for the look that the owner kept from an agent, which is then saved. */
-  kept?: boolean;
+  /** Set when `theme` is a copy of this kept look, which then leaves the settings. */
+  kept?: Kept;
 }
 
 /** What the owner has to answer before the page goes on. */
 type Question =
   | { ask: 'replace'; saving: Saving; replace: string }
-  | { ask: 'delete'; theme: Theme }
+  | { ask: 'delete'; theme: Theme; kept?: Kept }
   | { ask: 'discard' };
 
 /** The Themes page: the built-in themes, the saved ones, and the editor in their place. */
@@ -123,9 +128,15 @@ export function ThemesSection({ config, save, errors }: SectionProps) {
     setClosed(theme);
   };
   const store = async ({ theme, apply, kept }: Saving, replace?: string) => {
-    const outcome = await change((current) =>
-      saveTheme(kept ? { ...current, kept: null } : current, theme, { apply, replace }),
-    );
+    const outcome = await change((current) => {
+      if (!kept) return saveTheme(current, theme, { apply, replace });
+      // The owner can keep a newer look before this save runs. The app then goes on with that one.
+      const newest = sameLook(kept, current.kept);
+      return saveTheme(newest ? { ...current, kept: null } : current, theme, {
+        apply: apply && newest,
+        replace,
+      });
+    });
     if (outcome !== 'saved') return;
     setQuestion(null);
     // The editor can hold another theme by now, when the look that was saved is the kept one.
@@ -141,6 +152,15 @@ export function ThemesSection({ config, save, errors }: SectionProps) {
     else setQuestion({ ask: 'replace', saving, replace: places(saving.apply)[0]!.id });
   };
   const edit = (theme: Theme, from: string) => setDraft({ theme, start: theme, from });
+
+  // Every kept look has the same id, so a question about one must not go on with a newer one.
+  const asked =
+    question?.ask === 'replace'
+      ? question.saving.kept
+      : question?.ask === 'delete'
+        ? question.kept
+        : null;
+  if (asked && !sameLook(asked, settings.kept)) setQuestion(null);
 
   const offered = question?.ask === 'replace' ? places(question.saving.apply) : [];
   // Another window can apply or delete the chosen theme while the question shows.
@@ -180,9 +200,11 @@ export function ThemesSection({ config, save, errors }: SectionProps) {
           error={error}
           onClose={() => setQuestion(null)}
           onConfirm={() =>
-            void change((current) => deleteTheme(current, question.theme.id)).then(
-              (outcome) => outcome === 'saved' && setQuestion(null),
-            )
+            void change((current) =>
+              question.kept && !sameLook(question.kept, current.kept)
+                ? current
+                : deleteTheme(current, question.theme.id),
+            ).then((outcome) => outcome === 'saved' && setQuestion(null))
           }
         >
           <p>
@@ -283,7 +305,7 @@ export function ThemesSection({ config, save, errors }: SectionProps) {
     askOrStore({
       theme: copyOf(kept.shown, kept.theme.name, kept.theme.description),
       apply,
-      kept: true,
+      kept: settings.kept,
     });
   return (
     <>
@@ -322,7 +344,7 @@ export function ThemesSection({ config, save, errors }: SectionProps) {
               variant="danger"
               disabled={busy}
               aria-label={`Delete ${kept.theme.name}`}
-              onClick={() => setQuestion({ ask: 'delete', theme: kept.theme })}
+              onClick={() => setQuestion({ ask: 'delete', theme: kept.theme, kept: settings.kept })}
             >
               Delete
             </Button>

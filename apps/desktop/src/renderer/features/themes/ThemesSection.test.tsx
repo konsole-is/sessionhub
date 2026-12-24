@@ -169,6 +169,39 @@ describe('a look that the owner kept from an agent', () => {
     expect(resolveTheme(saved as unknown as Theme).clashes).toEqual([]);
   });
 
+  it.each([
+    ['Save', 'Replace a saved theme?'],
+    ['Delete Deep water', 'Delete “Deep water”?'],
+  ])('takes back the question after %s when the owner keeps a newer look', async (button, name) => {
+    const saved = ['a', 'b', 'c', 'd', 'e'].map((id) => own(id));
+    const { client, press, saveConfig } = setup(withTheme({ use: 'kept', kept, saved }));
+    await press(button);
+    expect(await screen.findByRole('dialog', { name })).toBeVisible();
+    const newer = withTheme({ use: 'kept', kept: { ...kept, name: 'Forest' }, saved });
+    act(() => client.setQueryData(keys.config, newer));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const banner = screen.getByRole('region', { name: 'Look that is not saved' });
+    expect(within(banner).getByText('Forest')).toBeVisible();
+    expect(saveConfig).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['Save', ['Deep water']],
+    ['Delete Deep water', []],
+  ])('leaves a newer look alone that came while %s waited', async (button, names) => {
+    const { press, saveConfig, stored, user } = setup(withTheme({ use: 'kept', kept }));
+    const end = holdSave(saveConfig);
+    await press('Notifications');
+    await user.click(await screen.findByRole('switch', { name: 'Play a sound' }));
+    await press('Themes');
+    await press(button);
+    if (button !== 'Save') await press('Delete');
+    end({ saved: true, config: withTheme({ use: 'kept', kept: { ...kept, name: 'Forest' } }) });
+    await waitFor(() => expect(saveConfig).toHaveBeenCalledTimes(2));
+    expect(stored()).toMatchObject({ use: 'kept', kept: { name: 'Forest' } });
+    expect(stored().saved.map((theme) => theme.name)).toEqual(names);
+  });
+
   it('leaves an editor open that the owner opened while the look was saved', async () => {
     const { press, saveConfig, stored } = setup(withTheme({ use: 'kept', kept }));
     const end = holdSave(saveConfig);
