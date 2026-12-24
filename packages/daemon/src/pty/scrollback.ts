@@ -61,7 +61,6 @@ export class Scrollback {
   private packing?: Promise<number>;
   private size = 0;
   private readonly cut = new TerminalModes();
-  private cutEscape = '';
   private readonly resizes: ReplaySize[] = [];
   private cols: number;
   private rows: number;
@@ -173,11 +172,7 @@ export class Scrollback {
 
   private trackScreen(data: string): void {
     if (!data) return;
-    // xterm finishes OSC and DCS at ESC. Legacy replay still needs the command
-    // when the retained text starts with the terminator's backslash.
-    const raw = this.cutEscape + data;
-    this.cutEscape = raw.endsWith('\x1b') ? '\x1b' : '';
-    const input = this.cut.update(this.cutEscape ? raw.slice(0, -1) : raw);
+    const input = this.cut.update(data);
     if (!input) return;
     // Switching to the alternate screen inherits the cursor from the normal buffer.
     this.screen ??= new TerminalScreen(this.cols, this.rows);
@@ -251,7 +246,7 @@ export class Scrollback {
 
   async latest(parsed = 0) {
     const { cols, rows } = this.currentSize;
-    const modes = this.modes.prefix();
+    const modes = this.modes.prefix('screen');
     const {
       width,
       content,
@@ -295,7 +290,7 @@ export class Scrollback {
     // contain shell history and links that a screen alone cannot reproduce.
     const blocks = this.blocks.map((block) => block.data);
     const skip = this.skip;
-    const modes = this.cut.prefix() + this.cutEscape;
+    const modes = this.cut.prefix('replay');
     const size = this.size;
     const snapshot = (prefix: string) => ({
       pages: replayPages(prefix, blocks, skip),
@@ -374,6 +369,7 @@ const modeGroup = new Map([
   [2004, 'paste'],
 ]);
 const XTERM_PARAM_LIMIT = 32;
+const MAX_PENDING_SEQUENCE = 8192;
 // eslint-disable-next-line no-control-regex
 const controlsAfterEsc = /\x1b[\x00-\x17\x19\x1c-\x1f\x7f]+(?=\[|$)/g;
 const csiWithControls =
@@ -383,7 +379,23 @@ const csiWithControls =
 const modeSequence = /\x1bc|(?:\x1b\[|\x9b)(?:!p|\?([0-9;]+)([hl]))/g;
 const partialSequence =
   // eslint-disable-next-line no-control-regex
-  /(?:(\x1b\]|\x9d)[^\x07\x18\x1a\x1b\x80-\x9f]*|(\x1b[P^_X]|[\x90\x98\x9e\x9f])[^\x18\x1a\x1b\x80-\x9f]*|(?:\x1b\[|\x9b)[ -?]*|\x1b[ -/]*)$/;
+  /(?:(\x1b\]|\x9d)[^\x07\x18\x1a\x1b\x80-\x9f]*\x1b?|(\x1b[P^_X]|[\x90\x98\x9e\x9f])[^\x18\x1a\x1b\x80-\x9f]*\x1b?|(?:\x1b\[|\x9b)[ -?]*|\x1b[ -/]*)$/;
+
+function compactString(introducer: string, body: string): string {
+  const osc = introducer === '\x1b]' || introducer === '\x9d';
+  // xterm ignores C0 padding in OSC and in a DCS header, but keeps it in the DCS payload.
+  const final = osc ? -1 : body.search(/[@-~]/);
+  const end = final === -1 ? body.length : final;
+  const header = body
+    .slice(0, end)
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\x00-\x1f]/g, '')
+    .replace(/^0+(?=\d)/, '');
+  const compact = introducer + header + body.slice(end);
+  if (compact.length <= MAX_PENDING_SEQUENCE) return compact;
+  // BEL ends only OSC. An invalid DCS parameter keeps xterm ignoring other strings until ST.
+  return osc ? '\x1b]99999;' : '\x1bP0?';
+}
 
 function compactCsi(sequence: string): string {
   const prefix = sequence[2]! >= '<' ? 3 : 2;
@@ -445,28 +457,33 @@ class TerminalModes {
       }
     }
     const [partial = '', osc, otherString] = partialSequence.exec(data) ?? [];
+    const introducer = osc || otherString;
+    const escape = partial.endsWith('\x1b') ? '\x1b' : '';
     let pending = partial;
-    if (partial.length > 8192) {
-      // BEL ends only OSC. An invalid DCS parameter keeps xterm ignoring other strings until ST.
-      if (osc) pending = '\x1b]99999;';
-      else if (otherString) pending = '\x1bP0?';
-      else if (partial[0] === '\x9b') pending = compactCsi('\x1b[' + partial.slice(1));
+    if (partial.length - escape.length > MAX_PENDING_SEQUENCE) {
+      if (introducer) {
+        const body = partial.slice(introducer.length, partial.length - escape.length);
+        pending = compactString(introducer, body) + escape;
+      } else if (partial[0] === '\x9b') pending = compactCsi('\x1b[' + partial.slice(1));
       else if (partial[1] === '[') pending = compactCsi(partial);
       else pending = '\x1b' + partial.slice(-3);
     }
     this.partial = pending;
     // Hold string payloads until the terminator so xterm never buffers a discarded payload.
-    this.heldString = !!(osc || otherString);
+    this.heldString = !!introducer && !escape;
     return this.heldString ? input.slice(0, -partial.length) : input;
   }
 
-  prefix(): string {
+  prefix(source: 'screen' | 'replay'): string {
+    // At ESC, xterm already applied the color or produced the reply. A screen
+    // includes that effect. Replay still needs the command before the backslash.
+    const pending = source === 'screen' && this.partial.endsWith('\x1b') ? '\x1b' : this.partial;
     return (
       Array.from(this.modes, ([group, mode]) =>
         this.modes.has('screen') && (group === 'screen' || group === 'wrap')
           ? ''
           : `\x1b[?${mode}${group === 'cursor' || group === 'wrap' ? 'l' : 'h'}`,
-      ).join('') + this.partial
+      ).join('') + pending
     );
   }
 }

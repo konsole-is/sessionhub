@@ -260,13 +260,16 @@ describe('Scrollback', () => {
   );
 
   it.each([
-    ['\x1b]', '\x1bP'],
-    ['\x9d', '\x90'],
-  ])(
+    ['\x1b]', '\x1bP', ''],
+    ['\x9d', '\x90', ''],
+    ['\x1b]', '\x1bP', '0'.repeat(9000)],
+    ['\x9d', '\x90', '\x00'.repeat(9000)],
+  ] as const)(
     'restores the color and answers once when a string terminator splits (case %#)',
-    async (osc, dcs) => {
+    async (osc, dcs, padding) => {
       const history = new Scrollback();
-      history.append(osc + '11;#112233');
+      history.append(osc + padding + '11;#112233');
+      expect((await history.latest()).buffer.length).toBeLessThan(1024);
       history.append('\x1b');
       const restored = new Scrollback();
       restored.append((await history.latest()).buffer + '\\' + osc + '11;?\x07');
@@ -274,7 +277,8 @@ describe('Scrollback', () => {
         '\x1b]11;rgb:1111/2222/3333\x1b\\',
       ]);
 
-      history.append('\\' + dcs + '$qm\x1b');
+      history.append('\\' + dcs + padding + '$qm');
+      history.append('\x1b');
       const snapshot = await history.latest();
       expect(snapshot.pendingReplies).toEqual(['\x1bP1$r0m\x1b\\']);
       const parsed = history.end;
@@ -287,6 +291,25 @@ describe('Scrollback', () => {
       expect(reply).not.toHaveBeenCalled();
       expect(term.buffer.normal.getLine(0)?.translateToString(true)).toBe('ok');
       term.dispose();
+    },
+  );
+
+  it.each(['\x1b]', '\x9d', '\x1bP', '\x90'])(
+    'keeps the trailing ESC when compaction splits a string terminator (case %#)',
+    async (start) => {
+      const history = new Scrollback(3);
+      const color = start === '\x1b]' || start === '\x9d';
+      const command = start + '0\x00'.repeat(4500) + (color ? '11;#112233' : '$qm');
+      history.append(command + '\x1b');
+      history.append('\\ok');
+      const { buffer } = await history.replay();
+      expect(buffer.length).toBeLessThan(1024);
+      expect(buffer.endsWith('\x1b\\ok')).toBe(true);
+      const restored = new Scrollback();
+      restored.append(buffer + (color ? '\x1b]11;?\x07' : ''));
+      expect((await restored.latest()).pendingReplies).toEqual([
+        color ? '\x1b]11;rgb:1111/2222/3333\x1b\\' : '\x1bP1$r0m\x1b\\',
+      ]);
     },
   );
 
