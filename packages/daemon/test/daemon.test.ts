@@ -1523,6 +1523,7 @@ describe('daemon over its socket', () => {
           command: '(codex() { agy; }); [[ -n "$MODE" && agy == "$MODE" ]]; codex',
           resume: null,
         },
+        aliased: { command: `alias agy='${variable}="${work}" agy'\nagy --server`, resume: null },
         sourced: { command: 'source ./profile && agy --server', resume: null },
         formatted: { command: `printf -v ${variable} '%s' "${work}"; agy --server`, resume: null },
         afterCase: {
@@ -1559,6 +1560,9 @@ describe('daemon over its socket', () => {
     ]);
     expect(await check('pipeline')).toMatchObject([
       { agent: 'gemini', configDir: join(home, '.gemini', 'config') },
+    ]);
+    expect(await check('aliased')).toMatchObject([
+      { agent: 'gemini', configDir: '', problem: expect.stringContaining('--config-dir') },
     ]);
     expect(await check('sourced')).toMatchObject([
       { agent: 'gemini', configDir: '', problem: expect.stringContaining('--config-dir') },

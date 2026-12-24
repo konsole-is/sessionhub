@@ -105,6 +105,7 @@ export function agyCommand(
   type Binding = ShellGroup | 'external';
   type Scope = {
     functions: Map<string, Binding[]>;
+    aliases: Map<string, string>;
     home: Home;
     attributed?: boolean;
     saved?: Home;
@@ -117,15 +118,20 @@ export function agyCommand(
     home: scope.home,
     attributed: scope.attributed,
     functions: new Map(scope.functions),
+    aliases: new Map(scope.aliases),
   });
   const active = new Set<ShellGroup>();
   const visited = new Map<ShellGroup, Map<Home, Home>>();
   let launch: { home: Home } | undefined;
   const parse = (source: string) =>
     Array.from(shellCommands(source, shell, 'compound'), ({ parsed }) => parsed);
+  const expanding = new Set<string>();
+  let expansions = 0;
   let evalDepth = 0;
   const visitList = (calls: ShellCall[], scope: Scope, conditionalCall = false) => {
+    let aliases = new Map(scope.aliases);
     for (let i = 0; i < calls.length;) {
+      if (i && calls[i - 1]!.separator === '\n') aliases = new Map(scope.aliases);
       let end = i;
       while (
         end + 1 < calls.length &&
@@ -137,16 +143,21 @@ export function agyCommand(
       if (background) visited.clear();
       for (; i <= end; i++) {
         if (scope === root) visited.clear();
-        visit(calls[i]!, job, conditionalCall);
+        visit(calls[i]!, job, conditionalCall, aliases);
       }
       if (background) visited.clear();
     }
   };
-  const visit = (parsed: ShellCall, scope: Scope, conditionalCall = false) => {
+  const visit = (
+    parsed: ShellCall,
+    scope: Scope,
+    conditionalCall: boolean,
+    aliases: ReadonlyMap<string, string>,
+  ) => {
     const { words, group, command } = parsed;
     if (parsed.pipeline) {
       visited.clear();
-      visit({ ...parsed, pipeline: false }, fork(scope), conditionalCall);
+      visit({ ...parsed, pipeline: false }, fork(scope), conditionalCall, aliases);
       visited.clear();
       return;
     }
@@ -192,6 +203,19 @@ export function agyCommand(
     }
     if (shell === 'zsh') while (zshPrefixes.has(words[index] ?? '')) index++;
     const name = words[index];
+    const span = parsed.spans[index];
+    const alias = span && aliases.get(command.slice(span.start, span.end));
+    if (span && name && alias !== undefined && !expanding.has(name)) {
+      const previous = scope.home;
+      if (++expansions <= 64) {
+        const prefix = command.slice(parsed.spans[0]!.start, span.start);
+        const args = command.slice(span.end, parsed.end);
+        expanding.add(name);
+        visitList(parse(prefix + alias + args), scope, true);
+        expanding.delete(name);
+      } else scope.home = null;
+      if (scope.home !== previous) scope.home = null;
+    }
     const bodies = group ? [group] : name && scope.functions.get(name);
     if (bodies) {
       const start = assigned === undefined ? scope.home : assigned;
@@ -206,6 +230,7 @@ export function agyCommand(
             home: start,
             attributed: scope.attributed,
             functions: body.subshell ? new Map(scope.functions) : scope.functions,
+            aliases: body.subshell ? new Map(scope.aliases) : scope.aliases,
           };
           if (!body.subshell) child.parent = scope;
           if (assigned !== undefined) child.saved = scope.home;
@@ -234,6 +259,20 @@ export function agyCommand(
     const program = words[index];
     if (program === undefined) {
       if (assigned !== undefined) scope.home = null;
+      return;
+    }
+    if (shell === 'bash' && (program === 'alias' || program === 'unalias')) {
+      for (const word of words.slice(index + 1)) {
+        if (program === 'unalias') {
+          if (conditionalCall || parsed.conditional) continue;
+          if (word === '-a') scope.aliases.clear();
+          else scope.aliases.delete(word);
+        } else {
+          const equals = word.indexOf('=');
+          if (equals > 0) scope.aliases.set(word.slice(0, equals), word.slice(equals + 1));
+        }
+      }
+      visited.clear();
       return;
     }
     if (program === 'source' || program === '.') {
@@ -335,7 +374,7 @@ export function agyCommand(
       scope.home = home;
     }
   };
-  const root: Scope = { functions: new Map(), home: undefined };
+  const root: Scope = { functions: new Map(), aliases: new Map(), home: undefined };
   visitList(parse(command), root);
   return launch;
 }

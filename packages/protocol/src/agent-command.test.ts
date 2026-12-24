@@ -638,6 +638,44 @@ it('treats the Windows profile folder as unknown after sourcing a script', () =>
   expect(agyCommand('command . ./profile; agy', 'bash', 'USERPROFILE')).toEqual({ home: null });
 });
 
+it('avoids guessing the home when a Bash alias can override the launch', () => {
+  const alias = "alias agy='HOME=/work agy'";
+  expect(agyCommand(alias + '\nagy --server')).toEqual({ home: null });
+  expect(agyCommand(alias + '\nHOME=/other agy')).toEqual({ home: null });
+  expect(agyCommand(alias + "; eval 'agy --server'")).toEqual({ home: null });
+  expect(agyCommand("alias work='export HOME=/work'\nwork && agy")).toEqual({ home: null });
+  expect(agyCommand("alias work='HOME=/work agy'\nwork --server")).toEqual({ home: '/work' });
+  expect(agyCommand("alias agy='USERPROFILE=/work agy'\nagy", 'bash', 'USERPROFILE')).toEqual({
+    home: null,
+  });
+});
+
+it('keeps the original home when Bash does not expand the alias or it leaves HOME alone', () => {
+  const alias = "alias agy='HOME=/work agy'";
+  const inherited = { home: undefined };
+  expect(agyCommand(alias + '; agy')).toEqual(inherited);
+  expect(agyCommand(alias + '\ncommand agy')).toEqual(inherited);
+  expect(agyCommand(alias + '\n"agy"')).toEqual(inherited);
+  expect(agyCommand(alias + '\nunalias agy\nagy')).toEqual(inherited);
+  expect(agyCommand('(' + alias + ')\nagy')).toEqual(inherited);
+  expect(agyCommand("alias work='export HOME=/work'\nagy")).toEqual(inherited);
+  expect(agyCommand(alias + '\ncodex')).toBeUndefined();
+  expect(agyCommand("alias ll='ls -l'\nll; agy")).toEqual(inherited);
+  expect(agyCommand("alias agy='agy --server'\nagy")).toEqual(inherited);
+});
+
+it('follows a chain of Bash aliases to a literal Gemini home', () => {
+  expect(agyCommand("alias work='HOME=/work agy'\nalias start=work\nstart")).toEqual({
+    home: '/work',
+  });
+});
+
+it('includes the command after a Bash alias and keeps declarations in the same shell', () => {
+  expect(agyCommand("alias work='HOME=/work'\nwork agy --server")).toEqual({ home: '/work' });
+  expect(agyCommand("alias work='env HOME=/work'\nwork agy")).toEqual({ home: '/work' });
+  expect(agyCommand("alias setup='declare -x HOME=/other'\nsetup\nagy")).toEqual({ home: null });
+});
+
 it('distinguishes Bash builtin command launches from lookups', () => {
   expect(isAgyCommand('builtin command agy --server')).toBe(true);
   expect(isAgyCommand('builtin command -v agy && codex')).toBe(false);
