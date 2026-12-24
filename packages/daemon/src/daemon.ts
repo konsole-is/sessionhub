@@ -545,7 +545,7 @@ export class Daemon {
     return this.stopping;
   }
 
-  overview(sessionId: string): Overview {
+  overview(sessionId: string, pagedActivity = false): Overview {
     const session = this.sessions.get(sessionId);
     const children = this.store.childrenOf(sessionId);
     const below = this.store.descendantsOf(sessionId).map((child) => child.id);
@@ -561,8 +561,9 @@ export class Daemon {
       artifacts,
       artifactRequest?.artifactIds ?? [],
     );
+    const shown = this.shown([publicSession(session)])[0]!;
     return {
-      session: this.shown([publicSession(session)])[0]!,
+      session: shown,
       canAnswerPermission: !session.outside && !this.sessions.isCodexSession(session),
       status,
       lastMessage:
@@ -575,7 +576,9 @@ export class Daemon {
       children: this.shown(children.map(publicSession)),
       artifacts,
       artifactRequest,
-      activity: this.store.activityShown(sessionId, below),
+      ...(pagedActivity
+        ? { activity: [], activitySummary: this.store.activitySummary(sessionId, shown.attention) }
+        : { activity: this.store.activityShown(sessionId, below) }),
     };
   }
 
@@ -894,11 +897,16 @@ export class Daemon {
       'terminals.list': ({ sessionId }) => this.sessions.terminals(sessionId),
       'terminals.openShell': ({ sessionId }) => this.sessions.openShell(sessionId),
       'terminals.close': ({ terminalId }) => (this.sessions.closeTerminal(terminalId), null),
-      'terminals.attach': ({ terminalId, paged }, connection) => {
-        const snapshot = this.host.snapshot(terminalId, paged ? connection.replays : undefined);
+      'terminals.attach': ({ terminalId, paged, latest }, connection) => {
+        const snapshot = this.host.snapshot(
+          terminalId,
+          paged ? connection.replays : undefined,
+          latest,
+        );
         connection.attached.add(terminalId);
         return snapshot;
       },
+      'terminals.older': ({ terminalId, before }) => this.host.older(terminalId, before),
       'terminals.replay': ({ terminalId, replayId, cancel }, connection) =>
         connection.replays.read(terminalId, replayId, cancel),
       'terminals.detach': ({ terminalId }, connection) => (
@@ -923,7 +931,13 @@ export class Daemon {
         await this.sessions.openInEditor(sessionId),
         null
       ),
-      'overview.get': ({ sessionId }) => this.overview(sessionId),
+      'overview.get': ({ sessionId, pagedActivity }) => this.overview(sessionId, pagedActivity),
+      'activity.list': ({ sessionId, filter, before }) => {
+        this.sessions.get(sessionId);
+        const below =
+          filter === 'mine' ? [] : this.store.descendantsOf(sessionId).map((child) => child.id);
+        return this.store.activityPage(sessionId, below, filter, before);
+      },
       'worktrees.list': ({ sessionId }) => this.worktrees.list(this.sessions.get(sessionId)),
       'worktrees.openInEditor': async ({ sessionId, path }) => (
         await this.sessions.withFolderInUse(path, () =>

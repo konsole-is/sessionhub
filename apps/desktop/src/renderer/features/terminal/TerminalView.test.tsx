@@ -871,6 +871,31 @@ describe('TerminalView side column', () => {
     },
   );
 
+  it('recognizes a repeated question even when Activity is on another page', async () => {
+    const { client } = setup(0, undefined, twoPhases);
+    await phasesRegion();
+    const ask = (attentionAt: number) =>
+      act(() => {
+        client.setQueryData(keys.overview('s1'), {
+          ...withPhases(twoPhases)['overview.get'](),
+          session: session({
+            state: 'needs_you',
+            attention: 'Continue?',
+            attentionKind: 'question',
+            updatedAt: 100,
+          }),
+          activity: [],
+          activitySummary: { attentionAt, latestOwnerMessageId: null },
+        });
+      });
+    ask(10);
+    expect(await screen.findByText('Continue?')).toBeVisible();
+    await userEvent.click(await sideTab(/Phases/));
+    act(() => visibleTextarea(agentRegion()).focus());
+    ask(20);
+    expect(await screen.findByText('Continue?')).toBeVisible();
+  });
+
   it('marks Activity for a Git question while an artifact also needs attention', async () => {
     const { client } = setup(0, undefined, twoPhases);
     await phasesRegion();
@@ -1352,6 +1377,96 @@ describe('TerminalView side column', () => {
     };
     const message = { name: /Fix the restore/ };
     const back = { name: 'Back to the latest' };
+
+    it('jumps to the older occurrence across Activity pages until a new message arrives', async () => {
+      agentScreen.type = 'normal';
+      agentScreen.rows = ['❯ Fix the restore', '', 'A', 'B', 'C', '', '❯ Fix the restore', ''];
+      const data = withPhases(twoPhases);
+      const before = data['overview.get']();
+      const overview = {
+        ...before,
+        activity: [],
+        activitySummary: { attentionAt: null, latestOwnerMessageId: 2 },
+      };
+      const { request } = installBridge({
+        ...data,
+        'overview.get': ({ pagedActivity }) => (pagedActivity ? overview : before),
+        'activity.list': ({ before: cursor }) => ({
+          entries: [{ ...before.activity[0]!, id: cursor ? 1 : 2 }],
+          hasOlder: !cursor,
+        }),
+        'config.get': () => defaultConfig(),
+        'terminals.list': () => [terminal({ history: { ...history, scrollback: true } })],
+        'terminals.attach': () => ({ buffer: '', end: 0 }),
+        'terminals.detach': () => null,
+      });
+      const { client } = renderWithQueries(<Harness />);
+      await phasesRegion();
+      expect(request).not.toHaveBeenCalledWith('activity.list', expect.anything());
+      await userEvent.click(await sideTab(/^Activity$/));
+      await userEvent.click(await screen.findByRole('button', { name: 'Show older' }));
+      const matches = screen.getAllByRole('button', message);
+      await userEvent.click(matches[1]!);
+      await screen.findByRole('button', back);
+      expect(agentScreen.scrollToLine).toHaveBeenCalledWith(0);
+      act(() => {
+        client.setQueryData(keys.overview('s1'), {
+          ...overview,
+          activitySummary: { attentionAt: null, latestOwnerMessageId: 3 },
+        });
+      });
+      await waitFor(() => expect(screen.queryByRole('button', back)).toBeNull());
+      expect(screen.getAllByRole('button', message)[1]).toBeDisabled();
+    });
+
+    it('stops a jump when a delayed copy arrives between two messages', async () => {
+      agentScreen.rows = ['Welcome', 'Nothing here'];
+      const data = withPhases(twoPhases);
+      const original = data['overview.get']();
+      const first = original.activity[0]!;
+      const newest = { ...first, id: 2, at: 3000, text: 'Another question' };
+      const delayed = { ...first, id: 3, at: 2000 };
+      const overview = (ownerMessageMaxId: number) => ({
+        ...original,
+        activity: [],
+        activitySummary: { attentionAt: null, latestOwnerMessageId: newest.id, ownerMessageMaxId },
+      });
+      const sent: string[] = [];
+      installBridge({
+        ...data,
+        'overview.get': () => overview(newest.id),
+        'activity.list': () => ({
+          entries: [newest, first],
+          hasOlder: false,
+          ownerMessageMaxId: newest.id,
+        }),
+        'config.get': () => defaultConfig(),
+        'terminals.list': () => [terminal({ history })],
+        'terminals.attach': () => ({ buffer: '', end: 0 }),
+        'terminals.detach': () => null,
+        'terminals.write': ({ data }) => {
+          sent.push(data);
+          return null;
+        },
+      });
+      const { client } = renderWithQueries(<Harness />);
+      await userEvent.click(await sideTab(/^Activity$/));
+      await userEvent.click(await screen.findByRole('button', message));
+      expect(sent).toEqual(['END']);
+      act(() => client.setQueryData(keys.overview('s1'), overview(delayed.id)));
+      await waitFor(() => expect(sent).toEqual(['END', 'END']));
+      expect(screen.getByRole('button', message)).toBeDisabled();
+      act(() =>
+        client.setQueryData([...keys.overview('s1'), 'activity', 'all'], {
+          entries: [newest, delayed, first],
+          hasOlder: false,
+          ownerMessageMaxId: delayed.id,
+        }),
+      );
+      await waitFor(() => expect(screen.getAllByRole('button', message)).toHaveLength(2));
+      expect(screen.getAllByRole('button', message)[1]).toBeEnabled();
+      expect(screen.queryByRole('button', back)).toBeNull();
+    });
 
     it('marks the message that the terminal shows, until the owner goes back to the latest', async () => {
       agentScreen.rows = ['Welcome', '❯ Fix the restore', '', 'Done.'];

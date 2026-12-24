@@ -73,7 +73,7 @@ export const useProject = (projectId: string) =>
 export const useOverview = (sessionId: string) =>
   useQuery({
     queryKey: keys.overview(sessionId),
-    queryFn: () => request('overview.get', { sessionId }),
+    queryFn: () => request('overview.get', { sessionId, pagedActivity: true }),
   });
 
 const gitQuery = (sessionId: string) => ({
@@ -389,12 +389,24 @@ export const useSetupGithub = () =>
     staleTime: 0,
   });
 
+// Invalidation alone reuses a pending first read. A stale overview or first
+// Activity page would keep jumps disabled until the next notice.
+function cancelOpeningOverview(client: QueryClient, sessionId?: string | null) {
+  void client.cancelQueries({
+    queryKey: sessionId ? keys.overview(sessionId) : ['overview'],
+    fetchStatus: 'fetching',
+    predicate: ({ state }) => state.data === undefined,
+  });
+}
+
 /** Marks the queries of a topic stale when the daemon says that its data changed. */
 export function invalidateTopic(
   client: QueryClient,
   topic: Topic,
   sessionId?: string | null,
 ): void {
+  if (topic === 'overview' || (topic === 'sessions' && !sessionId))
+    cancelOpeningOverview(client, sessionId);
   if (topic === 'sessions') {
     void client.invalidateQueries({ queryKey: keys.sessions });
     void client.invalidateQueries({ queryKey: keys.restart });
@@ -431,7 +443,10 @@ export function connectQueries(client: QueryClient): () => void {
     invalidateTopic(client, topic, sessionId),
   );
   const offConnection = bridge().onConnection((state) => {
-    if (state === 'connected') void client.invalidateQueries();
+    if (state === 'connected') {
+      cancelOpeningOverview(client);
+      void client.invalidateQueries();
+    }
   });
   return () => {
     offChanged();

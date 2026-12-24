@@ -1,6 +1,7 @@
 import xterm from '@xterm/headless';
 import { describe, expect, it, vi } from 'vitest';
 import { Scrollback, stripAnsi } from './scrollback.ts';
+import { boundLinkMarkers } from './screen-links.ts';
 
 const { UnicodeGraphemesAddon } = await import('@xterm/addon-unicode-graphemes');
 
@@ -20,6 +21,711 @@ async function replay(scrollback: Scrollback, cols = 10, extra = '') {
 }
 
 describe('Scrollback', () => {
+  it('keeps the scroll region and pending wrap on a same-size resize with deep history', async () => {
+    const history = new Scrollback();
+    history.resize(10, 5);
+    const output = 'a'.repeat(21_000) + '\r\n\x1b[2;4r\x1b[4;1H1234567890';
+    history.append(output);
+    const before = await history.latest();
+    history.resize(10, 5);
+    const after = await history.latest();
+    history.append('!');
+    for (const data of [
+      output + '!',
+      before.buffer + '!',
+      after.buffer + '!',
+      (await history.latest()).buffer,
+    ]) {
+      const term = new xterm.Terminal({
+        cols: 10,
+        rows: 5,
+        scrollback: 4096,
+        allowProposedApi: true,
+      });
+      await new Promise<void>((done) => term.write(data, done));
+      const screen = term.buffer.normal;
+      expect(screen.getLine(screen.baseY + 2)?.translateToString(true)).toBe('1234567890');
+      expect(screen.getLine(screen.baseY + 3)?.translateToString(true)).toBe('!');
+      expect(screen.cursorX).toBe(1);
+      term.dispose();
+    }
+  });
+
+  it('keeps every line when a resize expands the recent rows past the buffer limit', async () => {
+    const history = new Scrollback();
+    history.resize(240, 32);
+    const labels = Array.from({ length: 349 }, (_, i) => 'row' + i.toString().padStart(3, '0'));
+    history.append(labels.map((label) => label.padEnd(230, '.') + '\r\n').join('') + 'prompt');
+    history.resize(10, 32);
+    let { buffer, older } = await history.latest();
+    while (older) {
+      const page = history.older(older);
+      buffer = page.buffer + buffer;
+      older = page.older;
+    }
+    expect(buffer.match(/row\d{3}/g)).toEqual(labels);
+  });
+
+  it('disposes hyperlink markers before a terminal reset replaces their buffer', async () => {
+    const term = new xterm.Terminal({ allowProposedApi: true });
+    boundLinkMarkers(term);
+    const write = (value: string) => new Promise<void>((done) => term.write(value, done));
+    await write('\x1b]8;;https://example.com/\x07link\x1b]8;;\x07');
+    const marker = term.markers[0]!;
+    expect(marker.isDisposed).toBe(false);
+    await write('\x1bc');
+    expect(marker.isDisposed).toBe(true);
+    term.dispose();
+  });
+
+  it.each(['\x9c', '\x18', '\x1a'])('keeps output after a title ends (case %#)', async (end) => {
+    const history = new Scrollback();
+    history.append('\x1b]0;title' + end + 'line\r\n'.repeat(1600) + 'prompt');
+    expect((await history.latest()).buffer).toContain('prompt');
+  });
+
+  it.each([
+    [10, 90, 457],
+    [24, 150, 383],
+  ])(
+    'keeps the prompt on the bottom row when a pane grows from %i to %i rows after archiving',
+    async (initialRows, rows, lines) => {
+      const history = new Scrollback();
+      history.resize(120, initialRows);
+      history.append('line\r\n'.repeat(lines) + 'prompt');
+      const initial = await history.latest();
+      expect(initial.older).toBeDefined();
+      history.resize(120, rows);
+      const { buffer } = await history.latest();
+      const term = new xterm.Terminal({ cols: 120, rows, allowProposedApi: true });
+      await new Promise<void>((done) => term.write(buffer, done));
+      expect(term.buffer.normal.cursorY).toBe(rows - 1);
+      expect(
+        term.buffer.normal.getLine(term.buffer.normal.baseY + rows - 1)?.translateToString(true),
+      ).toBe('prompt');
+      term.dispose();
+    },
+  );
+
+  it.each(['', '?'])('continues after an erase at the bottom right (case %#)', async (prefix) => {
+    const history = new Scrollback();
+    history.resize(12, 5);
+    history.append('first\x1b[5;12H!\x1b[' + prefix + '1J');
+    history.append('\x1b[Hnext');
+    const { buffer } = await history.latest();
+    expect(buffer).toContain('next');
+    expect(buffer).not.toContain('first');
+  });
+
+  it('keeps the normal scroll region when leaving a full-screen application', async () => {
+    const history = new Scrollback();
+    history.resize(12, 5);
+    history.append('\x1b[5;1Hfooter\x1b[1;4r\x1b[4;1Hprompt\x1b[?1049h\x1b[Happ');
+    const { buffer } = await history.latest();
+    const term = new xterm.Terminal({ cols: 12, rows: 5, allowProposedApi: true });
+    await new Promise<void>((done) => term.write(buffer + '\x1b[?1049l\r\nnext', done));
+    const { normal } = term.buffer;
+    expect(normal.getLine(normal.baseY + 4)?.translateToString(true)).toBe('footer');
+    expect(normal.getLine(normal.baseY + 3)?.translateToString(true)).toBe('next');
+    term.dispose();
+  });
+
+  it('discards older rows on a private erase-scrollback command', async () => {
+    const history = new Scrollback();
+    history.append('secret\r\n'.repeat(388));
+    const { older } = await history.latest();
+    expect(older).toBeDefined();
+    history.append('\x1b[?3J');
+    expect((await history.latest()).older).toBeUndefined();
+    expect(history.older(older!).expired).toBe(true);
+  });
+
+  it('keeps shell rows under a full-screen application after shrinking', async () => {
+    const history = new Scrollback();
+    history.resize(20, 5);
+    history.append('1234567890123456789\r\nrun now\r\n\x1b[?1049h\x1b[Happ');
+    history.resize(10, 5);
+    const { buffer, sizes } = await history.latest();
+    const term = new xterm.Terminal({ cols: 10, rows: 5, allowProposedApi: true });
+    const write = (value: string) => new Promise<void>((done) => term.write(value, done));
+    let start = 0;
+    for (const { offset, cols, rows } of sizes ?? []) {
+      await write(buffer.slice(start, offset));
+      term.resize(cols, rows);
+      start = offset;
+    }
+    await write(buffer.slice(start) + '\x1b[?1049l$ ');
+    expect(
+      Array.from({ length: 4 }, (_, n) => term.buffer.normal.getLine(n)?.translateToString(true)),
+    ).toEqual(['1234567890', '123456789', 'run now', '$ ']);
+    term.dispose();
+  });
+
+  it('fills a wider pane when many recent rows unwrap', async () => {
+    const history = new Scrollback();
+    history.resize(20, 5);
+    for (let i = 0; i < 82; i++) history.append('LINE ' + i + ' ' + '.'.repeat(70) + '\r\n');
+    history.append('$ ');
+    const snapshot = await history.latest();
+    const term = new xterm.Terminal({ cols: 20, rows: 5, allowProposedApi: true });
+    await new Promise<void>((done) => term.write(snapshot.buffer, done));
+    term.resize(140, 32);
+    expect(term.buffer.normal.cursorY).toBe(31);
+    expect(term.buffer.normal.getLine(term.buffer.normal.baseY)?.translateToString(true)).toMatch(
+      /^LINE 51 /,
+    );
+    term.dispose();
+  });
+
+  it.each([
+    ['\x1b(', '0x\x1b(B', '│'],
+    ['\x1b(0', 'x\x1b(B', '│'],
+    ['\x1bP$q', 'm\x1b\\ok', 'ok'],
+  ])('continues a control sequence after attach (case %#)', async (before, after, expected) => {
+    const history = new Scrollback();
+    history.append('prompt' + before);
+    const { buffer } = await history.latest();
+    const term = new xterm.Terminal({ cols: 120, rows: 32, allowProposedApi: true });
+    await new Promise<void>((done) => term.write(buffer + after, done));
+    expect(term.buffer.normal.getLine(0)?.translateToString(true)).toBe('prompt' + expected);
+    term.dispose();
+  });
+
+  it('keeps an open link active across the join to live output', async () => {
+    const history = new Scrollback();
+    const open = '\x1b]8;;https://example.com/\x07';
+    history.append(open);
+    const { buffer } = await history.latest();
+    expect(buffer.endsWith(open)).toBe(true);
+  });
+
+  it.each([
+    ['\x9d0;', 'hidden\x07right'],
+    ['\x90q', '\x07hidden\x9cright'],
+    ['\x9f', '\x07hidden\x1b\\right'],
+    ['\x9e', '\x07hidden\x9cright'],
+    ['\x98', '\x07hidden\x1b\\right'],
+    ['x\x1b\x08]0;', 'hidden\x07right'],
+    ['x\x1b\x08Pq', '\x07hidden\x1b\\right'],
+    ['x\x1b\x08_', '\x07hidden\x9cright'],
+    ['x\x1b\x08^', '\x07hidden\x9cright'],
+    ['x\x1b\x08X', '\x07hidden\x1b\\right'],
+  ] as const)(
+    'keeps an unfinished control string hidden across attach and eviction (case %#)',
+    async (start, tail) => {
+      for (const size of [5, 9000]) {
+        const history = new Scrollback(tail.length);
+        const prefix = 'left' + start + 'x'.repeat(size);
+        history.append(prefix);
+        history.append('more');
+        const { buffer } = await history.latest();
+        expect(buffer.length).toBeLessThan(1024);
+        history.append(tail);
+        for (const data of [
+          prefix + 'more' + tail,
+          buffer + tail,
+          (await history.latest()).buffer,
+        ]) {
+          const term = new xterm.Terminal({ cols: 120, rows: 32, allowProposedApi: true });
+          await new Promise<void>((done) => term.write(data, done));
+          expect(term.buffer.normal.getLine(0)?.translateToString(true)).toBe('leftright');
+          expect(term.buffer.normal.cursorX).toBe(9);
+          term.dispose();
+        }
+        const legacy = await replay(history, 120);
+        expect(legacy.buffer.normal.getLine(0)?.translateToString(true)).toBe('    right');
+        legacy.dispose();
+      }
+    },
+  );
+
+  it.each(['\x1b[', '\x9b'])(
+    'applies embedded controls once while CSI is unfinished (case %#)',
+    async (csi) => {
+      for (const zeros of [0, 9000]) {
+        const history = new Scrollback(2);
+        history.append('abcd' + csi + '0'.repeat(zeros) + '\x08\x07');
+        history.append('2\x7f');
+        const { buffer } = await history.latest();
+        expect(buffer.length).toBeLessThan(1024);
+        const term = new xterm.Terminal({ cols: 120, rows: 32, allowProposedApi: true });
+        const bell = vi.fn();
+        term.onBell(bell);
+        const write = (value: string) => new Promise<void>((done) => term.write(value, done));
+        await write(buffer);
+        expect(bell).not.toHaveBeenCalled();
+        expect(term.buffer.normal.cursorX).toBe(3);
+        await write('D!');
+        expect(term.buffer.normal.getLine(0)?.translateToString(true)).toBe('a!cd');
+        term.reset();
+        history.append('D!');
+        await write((await history.latest()).buffer);
+        expect(term.buffer.normal.getLine(0)?.translateToString(true)).toBe('a!cd');
+        term.dispose();
+        const legacy = await replay(history, 120);
+        expect(legacy.buffer.normal.getLine(0)?.translateToString(true)).toBe(' !');
+        legacy.dispose();
+      }
+    },
+  );
+
+  it.each([
+    ['\x1b]', '\x1bP', ''],
+    ['\x9d', '\x90', ''],
+    ['\x1b]', '\x1bP', '0'.repeat(9000)],
+    ['\x1b\x08]', '\x1b\x08P', '0'.repeat(9000)],
+    ['\x9d', '\x90', '\x00'.repeat(9000)],
+  ] as const)(
+    'restores the color and answers once when a string terminator splits (case %#)',
+    async (osc, dcs, padding) => {
+      const history = new Scrollback();
+      history.append(osc + padding + '11;#112233');
+      expect((await history.latest()).buffer.length).toBeLessThan(1024);
+      history.append('\x1b');
+      const restored = new Scrollback();
+      restored.append((await history.latest()).buffer + '\\' + osc + '11;?\x07');
+      expect((await restored.latest()).pendingReplies).toEqual([
+        '\x1b]11;rgb:1111/2222/3333\x1b\\',
+      ]);
+
+      history.append('\\' + dcs + padding + '$qm');
+      history.append('\x1b');
+      const snapshot = await history.latest();
+      expect(snapshot.pendingReplies).toEqual(['\x1bP1$r0m\x1b\\']);
+      const parsed = history.end;
+      history.append('\\ok');
+      expect((await history.latest(parsed)).pendingReplies).toEqual([]);
+      const term = new xterm.Terminal({ cols: 120, rows: 32, allowProposedApi: true });
+      const reply = vi.fn();
+      term.onData(reply);
+      await new Promise<void>((done) => term.write(snapshot.buffer + '\\ok', done));
+      expect(reply).not.toHaveBeenCalled();
+      expect(term.buffer.normal.getLine(0)?.translateToString(true)).toBe('ok');
+      term.dispose();
+    },
+  );
+
+  it.each(['\x1b]', '\x9d', '\x1bP', '\x90'])(
+    'keeps the trailing ESC when compaction splits a string terminator (case %#)',
+    async (start) => {
+      const history = new Scrollback(3);
+      const color = start === '\x1b]' || start === '\x9d';
+      const command = start + '0\x00'.repeat(4500) + (color ? '11;#112233' : '$qm');
+      history.append(command + '\x1b');
+      history.append('\\ok');
+      const { buffer } = await history.replay();
+      expect(buffer.length).toBeLessThan(1024);
+      expect(buffer.endsWith('\x1b\\ok')).toBe(true);
+      const restored = new Scrollback();
+      restored.append(buffer + (color ? '\x1b]11;?\x07' : ''));
+      expect((await restored.latest()).pendingReplies).toEqual([
+        color ? '\x1b]11;rgb:1111/2222/3333\x1b\\' : '\x1bP1$r0m\x1b\\',
+      ]);
+    },
+  );
+
+  it.each(['\x1b]11;#112233', '\x9d11;#112233', '\x1bP$qm', '\x90$qm'])(
+    'keeps the command in the saved prefix when eviction splits a string terminator (case %#)',
+    async (command) => {
+      const history = new Scrollback(3);
+      history.append(command);
+      history.append('\x1b');
+      history.append('\\ok');
+      const { pages, prefixLength } = await history.pagedReplay();
+      const buffer = Array.from(pages).join('');
+      expect(buffer.slice(0, prefixLength)).toBe(command + '\x1b');
+      expect(buffer.slice(prefixLength)).toBe('\\ok');
+      history.append('!');
+      const term = await replay(history, 120);
+      expect(term.buffer.normal.getLine(0)?.translateToString(true)).toBe('  !');
+      term.dispose();
+    },
+  );
+
+  it('finishes a C1 color query only when its terminator arrives', async () => {
+    const history = new Scrollback();
+    history.append('\x9d11;#112233\x9c\x9d11;?');
+    const { buffer, pendingReplies } = await history.latest();
+    expect(pendingReplies).toEqual([]);
+    history.append('\x9c');
+    expect((await history.latest()).pendingReplies).toEqual(['\x1b]11;rgb:1111/2222/3333\x1b\\']);
+    const restored = new Scrollback();
+    restored.append(buffer + '\x9c');
+    expect((await restored.latest()).pendingReplies).toEqual(['\x1b]11;rgb:1111/2222/3333\x1b\\']);
+  });
+
+  it.each(['Pq', '_', '^', 'X'])(
+    'ignores BEL inside an oversized ESC %s string across attach',
+    async (command) => {
+      const history = new Scrollback();
+      history.append('left\x1b' + command + 'x'.repeat(9000));
+      const { buffer } = await history.latest();
+      expect(buffer.length).toBeLessThan(1024);
+      const tail = '\x07hidden\x1b\\right';
+      history.append(tail);
+      for (const restored of [buffer + tail, (await history.latest()).buffer]) {
+        const term = new xterm.Terminal({ cols: 120, rows: 32, allowProposedApi: true });
+        await new Promise<void>((done) => term.write(restored, done));
+        expect(term.buffer.normal.getLine(0)?.translateToString(true)).toBe('leftright');
+        expect(term.buffer.normal.cursorX).toBe(9);
+        term.dispose();
+      }
+    },
+  );
+
+  it.each([
+    ['\x1b[?7l\x9b?', '7h', true],
+    ['\x1b[?7l\x9b?', '7\x07h', true],
+    ['\x1b[?' + '0'.repeat(9000), '7l', false],
+    ['\x1b[?' + ';'.repeat(9000), '7l', true],
+  ] as const)(
+    'matches live wrapping after a split mode change (case %#)',
+    async (prefix, tail, wrap) => {
+      const history = new Scrollback();
+      history.append(prefix);
+      const { buffer } = await history.latest();
+      history.append(tail);
+      for (const data of [prefix + tail, buffer + tail, (await history.latest()).buffer]) {
+        const term = new xterm.Terminal({ cols: 120, rows: 32, allowProposedApi: true });
+        await new Promise<void>((done) => term.write(data, done));
+        expect(term.modes.wraparoundMode).toBe(wrap);
+        term.dispose();
+      }
+    },
+  );
+
+  it.each([
+    ['\x1b[' + '0'.repeat(9000), '2D!', 'ab!d', 3],
+    ['\x9b' + '0'.repeat(9000), '2D!', 'ab!d', 3],
+    ['\x9b2', 'D!', 'ab!d', 3],
+    ['\x9d0;title\x1b[2\x08', 'D!', 'a!cd', 2],
+    ['\x1b\x08[2', 'D!', 'a!cd', 2],
+    ['\x1b\x08(', '0x\x1b(B', 'abc│', 4],
+    ['\x1b(\x08', '0x\x1b(B', 'abc│', 4],
+    ['\x9b2\x18', 'D!', 'abcdD!', 6],
+    ['\x1b[2\x1a', 'D!', 'abcdD!', 6],
+    ['\x1b[' + '0'.repeat(9000) + '1', 'D!', 'abc!', 4],
+    ['\x1b[?' + '0'.repeat(9000), '2D!', 'abcd!', 5],
+    ['\x1b[' + '9'.repeat(9000), 'D!', '!bcd', 1],
+    ['\x1b[2' + ' '.repeat(9000), 'D!', 'abcd!', 5],
+    ['\x1b[2' + ' '.repeat(9000) + '0', 'D!', 'abcd!', 5],
+    ['\x1b[2;' + ';'.repeat(9000), '5D!', 'ab!d', 3],
+    ['\x1b[2' + ':'.repeat(9000), 'D!', 'ab!d', 3],
+    ['\x1b[0?' + '0'.repeat(9000), '2D!', 'abcd!', 5],
+    ['\x1b' + ' '.repeat(9000), 'A!', 'abcd!', 5],
+  ] as const)(
+    'continues a split escape without printing its final byte (case %#)',
+    async (prefix, tail, text, col) => {
+      const history = new Scrollback();
+      history.append('abcd' + prefix);
+      const { buffer } = await history.latest();
+      expect(buffer.length).toBeLessThan(1024);
+      history.append(tail);
+      for (const data of ['abcd' + prefix + tail, buffer + tail, (await history.latest()).buffer]) {
+        const term = new xterm.Terminal({ cols: 120, rows: 32, allowProposedApi: true });
+        await new Promise<void>((done) => term.write(data, done));
+        expect(term.buffer.normal.getLine(0)?.translateToString(true)).toBe(text);
+        expect(term.buffer.normal.cursorX).toBe(col);
+        term.dispose();
+      }
+    },
+  );
+
+  it.each([
+    ['', 0, -1],
+    ['\x1b[4m', 1, -1],
+    ['\x1b[4:3;58;5;17m', 3, 17],
+    ['\x1b[21;58;2;1;2;3m', 2, 0x010203],
+  ] as const)(
+    'keeps the original underline after a restored link closes (case %#)',
+    async (style, expected, color) => {
+      const history = new Scrollback();
+      history.append(style + '\x1b]8;;https://example.com/\x07x');
+      const { buffer } = await history.latest();
+      const term = new xterm.Terminal({ cols: 120, rows: 32, allowProposedApi: true });
+      await new Promise<void>((done) => term.write(buffer + 'y\x1b]8;;\x07z', done));
+      const line = term.buffer.normal.getLine(0)!;
+      expect(line.translateToString(true)).toBe('xyz');
+      const after = line.getCell(2) as xterm.IBufferCell & {
+        getUnderlineStyle(): number;
+        getUnderlineColor(): number;
+      };
+      expect(after.getUnderlineStyle()).toBe(expected);
+      expect(after.getUnderlineColor()).toBe(color);
+      term.dispose();
+    },
+  );
+
+  it('keeps link targets on the latest screen and older pages', async () => {
+    const history = new Scrollback();
+    const link = '\x1b]8;;file:///repo/name.ts\x07open file\x1b]8;;\x07';
+    history.append(link + '\r\n' + 'text\r\n'.repeat(410) + link);
+    const snapshot = await history.latest();
+    expect(snapshot.buffer).toContain(link);
+    expect(history.older(snapshot.older!).buffer).toContain(link);
+  });
+
+  it('preserves a saved cursor and a pending wrap in the current screen', async () => {
+    const history = new Scrollback();
+    history.resize(10, 5);
+    history.append('text\r\n'.repeat(400) + '\x1b[2;3H\x1b7\x1b[4;1H12345678你');
+    const snapshot = await history.latest();
+    const terminal = new xterm.Terminal({ cols: 10, rows: 5, allowProposedApi: true });
+    await new Promise<void>((done) => terminal.write(snapshot.buffer + '!\x1b8*', done));
+    const normal = terminal.buffer.normal;
+    expect(normal.getLine(normal.baseY + 3)?.translateToString(true)).toBe('12345678你');
+    expect(normal.getLine(normal.baseY + 4)?.translateToString(true)).toBe('!');
+    expect(
+      normal
+        .getLine(normal.baseY + 1)
+        ?.getCell(2)
+        ?.getChars(),
+    ).toBe('*');
+    terminal.dispose();
+  });
+
+  it('expires older pages after the retained output rolls over, even on the alternate screen', async () => {
+    const history = new Scrollback(4000);
+    history.append('a\r\n'.repeat(400));
+    const { older } = await history.latest();
+    expect(older).toBeDefined();
+    history.append('\x1b[?1049h' + '\x1b[Habcd'.repeat(1000));
+    await history.latest();
+    expect(history.older(older!).expired).toBe(true);
+  });
+
+  it.each(['', '\x1b[?1049h'])(
+    'restores a saved cursor color and charset (case %#)',
+    async (screen) => {
+      const history = new Scrollback();
+      history.append(screen + '\x1b[2;1H\x1b[31m\x1b(0\x1b7\x1b(B\x1b[32m\x1b[H');
+      const { buffer } = await history.latest();
+      const term = new xterm.Terminal({ cols: 120, rows: 32, allowProposedApi: true });
+      await new Promise<void>((done) => term.write(buffer + 'x\x1b8x', done));
+      const current = term.buffer.active.getLine(0)?.getCell(0);
+      const saved = term.buffer.active.getLine(1)?.getCell(0);
+      expect(current?.getChars()).toBe('x');
+      expect(current?.getFgColor()).toBe(2);
+      expect(saved?.getChars()).toBe('│');
+      expect(saved?.getFgColor()).toBe(1);
+      term.dispose();
+    },
+  );
+
+  it.each([
+    ['\x1b[?1049h\x1b(0x\x1b[?1049l', 'x'],
+    ['\x1b(0\x1b7\x1b(B\x1b8', '│'],
+  ])('uses the charset restored before attach (case %#)', async (output, expected) => {
+    const history = new Scrollback();
+    history.append(output);
+    const { buffer } = await history.latest();
+    const term = new xterm.Terminal({ cols: 120, rows: 32, allowProposedApi: true });
+    await new Promise<void>((done) => term.write(buffer + 'x', done));
+    expect(term.buffer.normal.getLine(0)?.translateToString(true)).toBe(expected);
+    term.dispose();
+  });
+
+  it('starts the next live line at column zero in automatic newline mode', async () => {
+    const history = new Scrollback();
+    history.append('\x1b[20habc');
+    const { buffer } = await history.latest();
+    const term = new xterm.Terminal({ cols: 120, rows: 32, allowProposedApi: true });
+    await new Promise<void>((done) => term.write(buffer + '\ndef', done));
+    expect(term.buffer.normal.getLine(1)?.translateToString(true)).toBe('def');
+    term.dispose();
+  });
+
+  it('keeps a link in the final column when restoring a pending wrap', async () => {
+    const history = new Scrollback();
+    const restored = new Scrollback();
+    const link = '\x1b]8;;https://example.com/\x07x\x1b]8;;\x07';
+    history.append(' '.repeat(119) + link);
+    restored.append((await history.latest()).buffer);
+    restored.append('!');
+    expect((await restored.latest()).buffer).toContain(link);
+  });
+
+  it('expires recent scrollback while a full-screen application keeps the shell hidden', async () => {
+    const history = new Scrollback(4000);
+    history.append('secret\r\n' + 'text\r\n'.repeat(60) + 'shell');
+    expect((await history.latest()).buffer).toContain('secret');
+    history.append('\x1b[?1049h' + '\x1b[Habcd'.repeat(1000));
+    const snapshot = await history.latest();
+    expect(snapshot.buffer).toContain('shell');
+    expect(snapshot.buffer).not.toContain('secret');
+    history.append('\x1b[?1049l' + 'new\r\n'.repeat(388));
+    const { older } = await history.latest();
+    expect(history.older(older!).buffer).not.toContain('secret');
+  });
+
+  it('keeps the preceding character available for a split repeat command', async () => {
+    const history = new Scrollback();
+    history.append('abc\x1b[3');
+    expect((await history.latest()).precedingJoinState).toBeGreaterThan(0);
+  });
+
+  it.each(['', '\x1b[?1049h'])('restores custom tab stops (case %#)', async (screen) => {
+    const history = new Scrollback();
+    history.resize(20, 5);
+    history.append('\x1b[3gA' + screen + (screen ? '\x1b[3g\x1b[5G\x1bH\rA' : ''));
+    const { buffer } = await history.latest();
+    const term = new xterm.Terminal({ cols: 20, rows: 5, allowProposedApi: true });
+    const write = (value: string) => new Promise<void>((done) => term.write(value, done));
+    await write(buffer);
+    if (screen) {
+      await write('\tB');
+      expect(term.buffer.active.getLine(0)?.translateToString(true)).toBe('A   B');
+      await write('\x1b[?1049l');
+    }
+    await write('\tB');
+    expect(term.buffer.normal.getLine(0)?.translateToString(true)).toBe('A' + ' '.repeat(18) + 'B');
+    term.dispose();
+  });
+
+  it('expires the same logical lines after unwrapping hidden rows', async () => {
+    const history = new Scrollback(4000);
+    history.resize(20, 5);
+    history.append(('A'.repeat(39) + '\r\n').repeat(30));
+    history.append(('B'.repeat(39) + '\r\n').repeat(20));
+    history.append('\x1b[?1049h');
+    history.resize(40, 5);
+    history.append('\x1b[Habc'.repeat(360));
+    const { buffer } = await history.latest();
+    expect(buffer.match(/A{39}/g)).toHaveLength(2);
+    expect(buffer.match(/B{39}/g)).toHaveLength(20);
+  });
+
+  it('does not renew the age of a line when the shell gets narrower', async () => {
+    const history = new Scrollback(6000);
+    history.resize(40, 5);
+    history.append(('A'.repeat(39) + '\r\n').repeat(100));
+    history.append('\x1b[?1049h' + '\x1b[Habc'.repeat(270));
+    history.resize(20, 5);
+    history.append('\x1b[Habc'.repeat(100));
+    const { buffer } = await history.latest();
+    expect(buffer.match(/A{39}/g)?.length ?? 0).toBeLessThanOrEqual(4);
+  });
+
+  it('counts ignored clipboard data toward the history limit', async () => {
+    const history = new Scrollback(4000);
+    history.append('text\r\n'.repeat(388) + 'shell');
+    const { older } = await history.latest();
+    expect(older).toBeDefined();
+    history.append('\x1b]52;c;' + 'A'.repeat(10000));
+    history.append('\x07');
+    expect((await history.latest()).older).toBeUndefined();
+    expect(history.older(older!).expired).toBe(true);
+  });
+
+  it('keeps the editor cursor shape and the blink setting it overrides', async () => {
+    const history = new Scrollback();
+    history.append('\x1b[?1049h\x1b[?12l\x1b[5 qinsert');
+    const { buffer } = await history.latest();
+    expect(buffer).toContain('\x1b[?12l');
+    expect(buffer).toContain('\x1b[5 q');
+    history.append('\x1b[0 q');
+    const reset = await history.latest();
+    expect(reset.buffer).not.toContain('\x1b[5 q');
+    expect(reset.buffer).toContain('\x1b[?12l');
+  });
+
+  it('keeps the background when a program restores the indexed palette', async () => {
+    const history = new Scrollback();
+    history.append('\x1b]4;1;#ff0000\x07\x1b]11;#112233\x07\x1b]104\x07\x1b]11;?\x07');
+    const snapshot = await history.latest();
+    expect(snapshot.buffer).toContain('\x1b]11;#112233');
+    expect(snapshot.buffer).not.toContain('#ff0000');
+    expect(snapshot.pendingReplies).toEqual(['\x1b]11;rgb:1111/2222/3333\x1b\\']);
+  });
+
+  it('switches back from drawing box characters after opening a session', async () => {
+    const history = new Scrollback();
+    history.append('\x1b)0\x0ex');
+    const term = new xterm.Terminal({ cols: 120, rows: 32, allowProposedApi: true });
+    const { buffer } = await history.latest();
+    await new Promise<void>((done) => term.write(buffer + '\x0fx\x0ex', done));
+    expect(term.buffer.normal.getLine(0)?.translateToString(true)).toBe('│x│');
+    term.dispose();
+  });
+
+  it.each([
+    ['\x1b(A', '#', '£'],
+    ['\x1b)K\x1b*R\x1b+Z', '\x0e@\x1bn@\x1bo[', '§à¡'],
+    ['\x1b(A\x1b7\x1b(B', '\x1b8#', '£'],
+    ['\x1b(0\x1b7\x1b(B\x1b8', 'x\x0e\x0fx', '│x'],
+    ['\x1b)0\x0e\x1b7\x1b)B\x1b8', 'x\x0f\x0ex', '│x'],
+    ['\x1b(A\x1b[?1049h\x1b(B', '\x1b[?1049l#', '£'],
+  ])(
+    'matches live character set switches after attach (case %#)',
+    async (before, live, expected) => {
+      const history = new Scrollback();
+      history.append(before);
+      const { buffer } = await history.latest();
+      for (const prefix of [before, buffer]) {
+        const term = new xterm.Terminal({ cols: 120, rows: 32, allowProposedApi: true });
+        await new Promise<void>((done) => term.write(prefix + live, done));
+        expect(term.buffer.normal.getLine(0)?.translateToString(true)).toBe(expected);
+        term.dispose();
+      }
+    },
+  );
+
+  it('keeps the next shift separate from the character set inherited by a full-screen app', async () => {
+    const history = new Scrollback();
+    history.append('\x1b(A\x1b7\x1b(0\x1b8\x1b[?1049h');
+    const snapshot = await history.latest();
+    const term = new xterm.Terminal({ cols: 120, rows: 32, allowProposedApi: true });
+    await new Promise<void>((done) => term.write(snapshot.buffer + '#', done));
+    expect(term.buffer.active.getLine(0)?.translateToString(true)).toBe('£');
+    expect(snapshot.shiftCharset).toBe('0');
+    term.dispose();
+  });
+
+  it('keeps the background of erased cells throughout an older page', async () => {
+    const history = new Scrollback();
+    history.append('\x1b[41m' + 'a\x1b[K\r\n'.repeat(410));
+    const { older } = await history.latest();
+    const page = history.older(older!);
+    const term = new xterm.Terminal({
+      cols: page.cols,
+      rows: page.rows + 1,
+      allowProposedApi: true,
+    });
+    await new Promise<void>((done) => term.write(page.buffer, done));
+    for (let i = 0; i < page.rows; i++)
+      expect(term.buffer.normal.getLine(i)?.getCell(1)?.getBgColor()).toBe(1);
+    term.dispose();
+  });
+
+  it.each([47, 1047, 1049])(
+    'preserves the shell cursor saved before switching screens with mode %i',
+    async (mode) => {
+      const history = new Scrollback();
+      history.append('abc\x1b7\r\ncmd\x1b[?' + mode + 'h\x1b[Happ');
+      const term = new xterm.Terminal({ cols: 120, rows: 32, allowProposedApi: true });
+      const { buffer } = await history.latest();
+      await new Promise<void>((done) => term.write(buffer + '\x1b[?' + mode + 'l\x1b8!', done));
+      const normal = term.buffer.normal;
+      expect(normal.getLine(0)?.translateToString(true)).toBe(mode === 1049 ? 'abc' : 'abc!');
+      expect(normal.getLine(1)?.translateToString(true)).toBe(mode === 1049 ? 'cmd!' : 'cmd');
+      term.dispose();
+    },
+  );
+
+  it('fills a wide screen when the shell unwraps three rows into one', async () => {
+    const history = new Scrollback();
+    history.resize(60, 24);
+    history.append(('x'.repeat(180) + '\r\n').repeat(93) + 'prompt');
+    history.resize(180, 64);
+    const { buffer } = await history.latest();
+    const term = new xterm.Terminal({ cols: 180, rows: 64, allowProposedApi: true });
+    await new Promise<void>((done) => term.write(buffer, done));
+    const { normal } = term.buffer;
+    expect(normal.cursorY).toBe(63);
+    expect(normal.getLine(normal.baseY + 63)?.translateToString(true)).toBe('prompt');
+    term.dispose();
+  });
+
   it('compresses older output losslessly and keeps the original cuts on eviction', async () => {
     const scrollback = new Scrollback(210_000);
     const first = '\x1b[?1049h' + '𐐷'.repeat(20_000);

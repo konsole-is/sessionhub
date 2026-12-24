@@ -49,6 +49,89 @@ const { TerminalReplays } = await import('./terminal-replays.ts');
 describe('TerminalHost', () => {
   afterEach(() => void vi.restoreAllMocks());
 
+  it('opens at the prompt and lets two panes read earlier rows independently', async () => {
+    const host = new TerminalHost();
+    host.spawn({ id: 'shell', shell: '/bin/sh', args: [], cwd: '/', env: {} });
+    const child = ptys.at(-1)!;
+    const lines = Array.from({ length: 3600 }, (_, i) => 'row ' + i + ' ' + 'x'.repeat(60));
+    const text = lines.join('\r\n') + '\r\nshell> ';
+    child.output(text);
+    const opening = host.snapshot('shell', undefined, true);
+    child.output('typed');
+    const screen = await opening;
+    expect(screen.end).toBe(text.length);
+    expect(screen.buffer).toContain('shell> ');
+    expect(screen.buffer).not.toContain('typed');
+    expect(screen.buffer.length).toBeLessThan(32_000);
+    expect(screen.replayId).toBeUndefined();
+    expect(screen.older).toBeDefined();
+    const second = await host.snapshot('shell', undefined, true);
+    expect(second.buffer).toContain('shell> typed');
+    const firstPage = host.older('shell', screen.older!);
+    expect(host.older('shell', second.older!)).toEqual(firstPage);
+    let rows: string[] = screen.buffer.match(/row \d+ x+/g)!;
+    let before = screen.older;
+    while (before) {
+      const page = host.older('shell', before);
+      expect(page.rows).toBeLessThanOrEqual(256);
+      rows = [...page.buffer.match(/row \d+ x+/g)!, ...rows];
+      before = page.older;
+    }
+    expect(rows).toEqual(lines);
+    child.output('\x1b[3J');
+    expect((await host.snapshot('shell', undefined, true)).older).toBeUndefined();
+    expect(host.older('shell', screen.older!).expired).toBe(true);
+  });
+
+  it('restores a full-screen prompt, partial escape and underlying shell after redraws', async () => {
+    const host = new TerminalHost();
+    host.spawn({ id: 'shell', shell: '/bin/sh', args: [], cwd: '/', env: {} });
+    const child = ptys.at(-1)!;
+    child.output('shell> run\r\n\x1b[?1049h\x1b[?1003h\x1b[?1006h');
+    host.resize('shell', 80, 20);
+    child.output('\x1b[20;1Hdraft' + '\x1b[Hworking'.repeat(12000) + '\x1b[20;');
+    const screen = await host.snapshot('shell', undefined, true);
+    expect(screen.buffer.length).toBeLessThan(4096);
+    expect(screen.older).toBeUndefined();
+    const term = new xterm.Terminal({ cols: 80, rows: 20, allowProposedApi: true });
+    const write = (value: string) => new Promise<void>((done) => term.write(value, done));
+    await write(screen.buffer + '6H!');
+    expect(term.buffer.active.type).toBe('alternate');
+    expect(term.buffer.active.getLine(19)?.translateToString(true)).toBe('draft!');
+    expect(term.modes.mouseTrackingMode).toBe('any');
+    await write('\x1b[?1049lshell> ');
+    expect(term.buffer.active.getLine(0)?.translateToString(true)).toBe('shell> run');
+    expect(term.buffer.active.getLine(1)?.translateToString(true)).toBe('shell> ');
+    term.dispose();
+  });
+
+  it('keeps only unanswered queries when opening at the latest screen', async () => {
+    const host = new TerminalHost();
+    host.spawn({ id: 'shell', shell: '/bin/sh', args: [], cwd: '/', env: {} });
+    const child = ptys.at(-1)!;
+    child.output('old\x1b[6n');
+    const first = await host.snapshot('shell', undefined, true);
+    expect(first.pendingReplies).toEqual(['\x1b[1;4R']);
+    host.acknowledge('shell', { generation: first.generation!, end: first.end! });
+    child.output('row\r\n'.repeat(3000) + '\x1b[Hnew\x1b[6');
+    const partial = await host.snapshot('shell', undefined, true);
+    expect(partial.pendingReplies).toEqual([]);
+    host.acknowledge('shell', { generation: first.generation!, end: partial.end! });
+    child.output('n\x1b]10;#ff0000;?\x07\x1b[5ntext');
+    const opening = host.snapshot('shell', undefined, true);
+    child.output('\x1b[6n');
+    const next = await opening;
+    expect(next.pendingReplies).toEqual(['\x1b[1;4R', null, '\x1b[0n']);
+    expect(next.buffer).toContain('\x1b]11;?');
+    expect(next.buffer).toContain('\x1b]10;#ff0000');
+    expect(next.buffer.length).toBeLessThan(4000);
+    host.acknowledge('shell', { generation: first.generation!, end: next.end! });
+    const last = await host.snapshot('shell', undefined, true);
+    expect(last.pendingReplies).toEqual(['\x1b[1;8R']);
+    expect(last.buffer).not.toContain('\x1b]11;?');
+    expect(last.buffer).toContain('\x1b]10;#ff0000');
+  });
+
   it('requires a shell response even when the terminal echoes the readiness command', async () => {
     const host = new TerminalHost();
     host.spawn({ id: 'shell', shell: '/bin/sh', args: [], cwd: '/', env: {} });
