@@ -82,4 +82,21 @@ describe('themeInUse', () => {
     expect(shown.base).toEqual(midnight.base);
     expect(resolveTheme(shown).clashes).toEqual([]);
   });
+
+  it('uses the base of Midnight when a section without its own look needs it', () => {
+    // Text is readable on this base, but not in a sidebar, which has its own shade under the pointer.
+    const base = { ...neon.base, background: '#787878', panel: '#848484' };
+    const sidebar = { background: '#ffffff', panel: '#000000' };
+    const sections = { sidebar, git: { background: '#102030', panel: '#102030' } };
+    expect(resolveTheme({ ...neon, base }).clashes).not.toContainEqual(
+      expect.objectContaining({ place: 'base' }),
+    );
+    const shown = themeInUse({
+      use: KEPT_THEME,
+      animations: true,
+      kept: { ...neon, base, sections },
+    });
+    expect(resolveTheme(shown).clashes).toEqual([]);
+    expect(shown.sections).toEqual({ git: sections.git });
+  });
 });
