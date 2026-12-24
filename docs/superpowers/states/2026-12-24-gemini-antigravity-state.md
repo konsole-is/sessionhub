@@ -27,7 +27,7 @@ The owner approved autonomous work, issues and PRs. Review locally until satisfi
 | ----- | -------------------------------------------- | ------------------------------------------ | ----------------------------- | ----------- |
 | #430  | feat/gemini-antigravity--launch-models       | ../gemini-antigravity--launch-models       | #445                          | self-merged |
 | #431  | feat/gemini-antigravity--connect-agent       | ../gemini-antigravity--connect-agent       | #446                          | in-progress |
-| #432  | feat/gemini-antigravity--route-conversations | ../gemini-antigravity--route-conversations |                               | in-progress |
+| #432  | feat/gemini-antigravity--route-conversations | ../gemini-antigravity--route-conversations | #475                          | in-progress |
 | #433  | feat/gemini-antigravity--deliver-messages    | ../gemini-antigravity--deliver-messages    |                               | in-progress |
 | #434  | feat/gemini-antigravity--recover-sessions    | ../gemini-antigravity--recover-sessions    |                               | in-progress |
 
@@ -53,12 +53,16 @@ The launch PR merged at d668c32b after Copilot reported no open issues and all 1
 
 On the setup branch, signed-in and signed-out profiles selected the expected configuration folders. Native hooks ran under Bash, Zsh, Fish and Dash on Linux. Native Antigravity validation on Windows and macOS remains open. After merging the launch changes into setup, 767 selected tests passed. A preliminary check such as `agy models` no longer determines which home a later interactive session uses.
 
-No declined findings.
+The routing branch includes the launch changes. On Linux, two Antigravity 1.6.4 sessions in one folder received separate prompts, transcripts and reports. Reopening one restored its conversation and left the other attached. I checked the Windows status command and profile selection with generated inputs. Live Windows and macOS checks remain open.
+
+On detach during an approval, the shared server may still be waiting for the owner. In #434 show Reconnect for the detached client, clear the stale permission alert and keep the worktree protected. Test the exit marker while the shell stays open. Preserve settled questions, waits and completion reports.
+
+The answer buttons need the sender from #433. Verify delivery to the original conversation and refusal on a fork before integration.
 
 ## Pending snapshot
 
-1. Wait for a clean Copilot review and green checks on the updated #446 before merging setup into the feature branch.
-2. Update the routing branch with the launch changes. Keep the native guard before the custom command guard and detach the visible client on both exit markers. Verify both together and complete the same review process for routing.
+1. Wait for Copilot and all checks on #446 at 7d9019a7 and #475 at d4289606. Merge each into the feature branch only after the latest review is clean and its checks pass. Close #431 and #432 when their PRs merge.
+2. During assembly share the command quoting and home selection in gemini-command.ts with Gemini setup. Keep the delivery callbacks and cancellation behavior from #445 when wiring the separate sender.
 3. Review progress, then bring the verified delivery and recovery changes onto their branches. The local verification checkout combines these with the foundation branches. Recheck the combined tests, including the onboarding queue and server restart. Apply the same gates to the integration PR to main.
 
 ## Resume checklist
