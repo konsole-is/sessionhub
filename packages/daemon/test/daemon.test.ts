@@ -1387,13 +1387,20 @@ describe('daemon over its socket', () => {
     await setConfig({
       agents: {
         gemini: { command: 'agy --server', resume: null },
+        model: { command: 'agy --server --model gemini-pro', resume: null },
+        absolute: { command: '"/opt/my tools/agy" --server', resume: null },
+        setup: { command: 'export NO_COLOR=1 && agy --server', resume: null },
+        argument: { command: 'echo "agy --server"', resume: null },
         other: { command: 'gemini', resume: null },
       },
     });
     const target = { agent: 'gemini', configDir: join(home, '.gemini', 'config') } as const;
-    expect(await client.request('install.status', { profile: 'gemini' })).toMatchObject([
-      { ...target, available: false, hooks: false },
-    ]);
+    for (const profile of ['gemini', 'model', 'absolute', 'setup']) {
+      expect(await client.request('install.status', { profile })).toMatchObject([
+        { ...target, available: false, hooks: false },
+      ]);
+    }
+    expect(await client.request('install.status', { profile: 'argument' })).toEqual([]);
     expect(await client.request('install.status', { profile: 'other' })).toEqual([]);
     expect(await client.request('install.status', { agent: 'both' })).not.toContainEqual(
       expect.objectContaining({ agent: 'gemini' }),

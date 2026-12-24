@@ -1,9 +1,11 @@
 import { lstatSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { InstallStatus } from '@sessionhub/protocol';
 import { availableAgents, shellQuote, type CliCommand } from '@sessionhub/protocol/node';
 import { z } from 'zod';
+import { expandHome } from '../config.ts';
 import { run } from '../processes/command.ts';
 import { hash, read, skills, update } from './install-files.ts';
 
@@ -92,9 +94,13 @@ export function geminiSetup(
   configDir: string,
   cli: CliCommand,
   action: 'install' | 'status' | 'remove',
-  platform: NodeJS.Platform = process.platform,
+  {
+    env = process.env,
+    platform = process.platform,
+  }: { env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform } = {},
 ): InstallStatus {
-  configDir = resolve(configDir);
+  const home = (platform === 'win32' && env.USERPROFILE) || env.HOME || homedir();
+  configDir = resolve(expandHome(configDir, home));
   const status: InstallStatus = {
     agent: 'gemini',
     configDir,
@@ -154,6 +160,8 @@ export function geminiSetup(
   status.hooks = inspect(hooks, (raw) => {
     const data = parseSettings(raw ?? '{}');
     const entries = data.sessionhub === undefined ? {} : object(data.sessionhub);
+    if (action !== 'remove' && entries.enabled === false)
+      throw new Error('The sessionhub hook group is disabled. Set enabled to true to use it.');
     if (data.sessionhub !== undefined && !Object.keys(owned.hooks).length)
       throw new Error('The sessionhub hook group already exists.');
     let current = true;
@@ -219,6 +227,19 @@ export function geminiSetup(
     });
   });
   status.skills = installed.every(Boolean);
+  if (action !== 'remove') {
+    for (const folder of ['antigravity-cli/skills', 'skills']) {
+      for (const [name, markdown] of skills) {
+        const file = join(home, '.gemini', folder, name, 'SKILL.md');
+        const compatible = inspect(file, (raw) => {
+          if (raw !== undefined && raw !== markdown)
+            throw new Error('Antigravity loads this skill instead of the Sessionhub copy.');
+          return true;
+        });
+        if (!compatible) status.skills = false;
+      }
+    }
+  }
 
   if (action !== 'status') {
     changes.push({
@@ -243,7 +264,10 @@ export function geminiSetup(
             problems.push('Could not restore ' + file);
           }
         }
-        return { ...geminiSetup(configDir, cli, 'status', platform), problem: problems.join('\n') };
+        return {
+          ...geminiSetup(configDir, cli, 'status', { env, platform }),
+          problem: problems.join('\n'),
+        };
       }
     }
   }

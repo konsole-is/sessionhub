@@ -17,6 +17,7 @@ import { availableAgents, type CliCommand, type Paths } from '@sessionhub/protoc
 import { closeOwnFolders } from './private-dir.ts';
 import {
   claudeCommand,
+  isAgyCommand,
   FEATURES,
   RpcError,
   VERSION,
@@ -1087,14 +1088,14 @@ export class Daemon {
       },
       'install.run': ({ configDir, agent }) => {
         if (agent === 'gemini')
-          return geminiSetup(expandHome(configDir, this.env.HOME), this.cliCommand, 'install');
+          return geminiSetup(configDir, this.cliCommand, 'install', { env: this.env });
         return agent === 'codex'
           ? installCodex(expandHome(configDir, this.env.HOME), this.cliCommand, this.env.HOME)
           : install(configDir, this.cliCommand);
       },
       'install.remove': async ({ configDir, agent }) => {
         if (agent === 'gemini')
-          return geminiSetup(expandHome(configDir, this.env.HOME), this.cliCommand, 'remove');
+          return geminiSetup(configDir, this.cliCommand, 'remove', { env: this.env });
         if (agent === 'codex')
           return uninstallCodex(
             expandHome(configDir, this.env.HOME),
@@ -1141,7 +1142,7 @@ export class Daemon {
     const availability = await geminiAvailability(this.env);
     return [
       {
-        ...geminiSetup(expandHome(dir, this.env.HOME), this.cliCommand, 'status'),
+        ...geminiSetup(dir, this.cliCommand, 'status', { env: this.env }),
         ...availability,
       },
     ];
@@ -1150,7 +1151,8 @@ export class Daemon {
   private async profileStatus(profile: string): Promise<InstallStatus[]> {
     const agents = this.config.agents;
     if (!Object.hasOwn(agents, profile)) return [];
-    if (agents[profile]!.command === 'agy --server') return this.geminiStatus();
+    if (isAgyCommand(agents[profile]!.command, this.sessions.shellName()))
+      return this.geminiStatus();
     const codex = this.sessions.isCodex(profile);
     const claude = claudeCommand(agents[profile]!.command, this.sessions.shellName());
     if (!codex && !claude.matches && profile !== 'claude') return [];

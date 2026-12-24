@@ -12,7 +12,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { writeProgram } from '../../test/fake-program.ts';
 import { waitingFifo } from '../../test/helpers.ts';
 import { installCodex } from './codex-install.ts';
@@ -29,9 +29,15 @@ const json = (file: string) => JSON.parse(read(file));
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'gemini-'));
+  vi.stubEnv('HOME', home);
+  vi.stubEnv('USERPROFILE', home);
   config = join(home, '.gemini', 'config');
   hooks = join(config, 'hooks.json');
   mcp = join(config, 'mcp_config.json');
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 it('leaves status read-only and registers native hooks, stdio and personal skills once', () => {
@@ -122,10 +128,10 @@ it('repairs POSIX hooks on Windows and leaves the MCP arguments intact', () => {
     args: ['C:\\Program Files (x86)\\Sessionhub\\cli.js'],
     env: { ELECTRON_RUN_AS_NODE: '1' },
   };
-  expect(geminiSetup(config, app, 'install', 'linux').hooks).toBe(true);
+  expect(geminiSetup(config, app, 'install', { platform: 'linux' }).hooks).toBe(true);
   const originalMcp = read(mcp);
-  expect(geminiSetup(config, app, 'status', 'win32').hooks).toBe(false);
-  expect(geminiSetup(config, app, 'install', 'win32').hooks).toBe(true);
+  expect(geminiSetup(config, app, 'status', { platform: 'win32' }).hooks).toBe(false);
+  expect(geminiSetup(config, app, 'install', { platform: 'win32' }).hooks).toBe(true);
   const installed = json(hooks).sessionhub;
   for (const event of ['SessionStart', 'PreInvocation', 'PreToolUse', 'PostToolUse', 'Stop']) {
     const entry = installed[event][0];
@@ -135,13 +141,13 @@ it('repairs POSIX hooks on Windows and leaves the MCP arguments intact', () => {
     );
   }
   expect(read(mcp)).toBe(originalMcp);
-  expect(geminiSetup(config, app, 'status', 'win32').hooks).toBe(true);
+  expect(geminiSetup(config, app, 'status', { platform: 'win32' }).hooks).toBe(true);
 });
 
 it.each(['bad" & echo extra', 'two\nlines', '%PATH%'])(
   'reports a setup error when cmd.exe cannot safely quote %j',
   (value) => {
-    const result = geminiSetup(config, { ...cli, args: [value] }, 'install', 'win32');
+    const result = geminiSetup(config, { ...cli, args: [value] }, 'install', { platform: 'win32' });
     expect(result.hooks).toBe(false);
     expect(result.problem).toContain('cmd.exe');
     expect(existsSync(hooks)).toBe(false);
@@ -196,6 +202,62 @@ it('never takes ownership of a matching entry already in place', () => {
   expect(geminiSetup(config, cli, 'install').problem).toContain('mcp_config.json');
   geminiSetup(config, cli, 'remove');
   expect(read(mcp)).toBe(original);
+});
+
+it('uses the Windows profile for Gemini setup and leaves explicit paths alone', () => {
+  const options = {
+    platform: 'win32',
+    env: { HOME: join(home, 'git'), USERPROFILE: home },
+  } as const;
+  const dir = '~/.gemini/config';
+  expect(geminiSetup(dir, cli, 'status', options).configDir).toBe(config);
+  expect(geminiSetup(dir, cli, 'install', options).hooks).toBe(true);
+  expect(geminiSetup(config, cli, 'status', options).hooks).toBe(true);
+  const explicit = join(options.env.HOME, 'custom');
+  expect(geminiSetup(explicit, cli, 'install', options).configDir).toBe(explicit);
+  expect(geminiSetup(dir, cli, 'remove', options).managed).toBe(false);
+  expect(json(hooks).sessionhub).toBeUndefined();
+  expect(json(join(explicit, 'hooks.json')).sessionhub).toBeDefined();
+});
+
+it('reports a disabled hook group and removes only the owned events', () => {
+  geminiSetup(config, cli, 'install');
+  const current = json(hooks);
+  current.sessionhub.enabled = false;
+  writeFileSync(hooks, JSON.stringify(current));
+  for (const action of ['status', 'install'] as const) {
+    const status = geminiSetup(config, cli, action);
+    expect(status.hooks).toBe(false);
+    expect(status.problem).toContain('disabled');
+    expect(json(hooks)).toEqual(current);
+  }
+  expect(geminiSetup(config, cli, 'remove').problem).toBeUndefined();
+  expect(json(hooks)).toEqual({ sessionhub: { enabled: false } });
+});
+
+it.each([
+  ['antigravity-cli/skills', 'sessionhub'],
+  ['skills', 'sessionhub-project'],
+  ['skills', 'sessionhub-review'],
+])('reports a conflicting skill in %s/%s without changing it', (folder, name) => {
+  geminiSetup(config, cli, 'install');
+  const dir = join(home, '.gemini', folder, name);
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, 'SKILL.md');
+  const original = read(skill(name));
+  writeFileSync(file, original);
+  expect(geminiSetup(config, cli, 'status').skills).toBe(true);
+  const edited = original + '\nMy changes\n';
+  writeFileSync(file, edited);
+  for (const action of ['status', 'install'] as const) {
+    const result = geminiSetup(config, cli, action);
+    expect(result.skills).toBe(false);
+    expect(result.problem).toContain(file);
+    expect(read(file)).toBe(edited);
+  }
+  expect(geminiSetup(config, cli, 'remove').problem).toBeUndefined();
+  expect(read(file)).toBe(edited);
+  expect(existsSync(skill(name))).toBe(false);
 });
 
 it('preserves edits to the Sessionhub server and hook commands', () => {
