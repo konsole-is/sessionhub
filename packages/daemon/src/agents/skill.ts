@@ -235,6 +235,10 @@ new look at once, and the old one comes back after 10 seconds unless the owner p
 "Keep". Tell the owner that they have 10 seconds before you call it. Make one round of
 changes at a time, and use what the owner says about it in the next round.
 
+You can also draw your own animations, such as rain in the sidebar. Write each one as an SVG
+file, and give its path in \`scenes\`. \`read_theme\` says what such a file can hold. Keep the
+motion calm, and leave the parts behind text dark or faint enough to read.
+
 A look that the owner keeps is not saved yet. The owner saves it in Settings, under Themes.
 When the owner asks you to change a theme that they saved, give its id as \`update\`.
 "Keep" then writes the look into that theme. \`read_theme\` lists the saved themes.

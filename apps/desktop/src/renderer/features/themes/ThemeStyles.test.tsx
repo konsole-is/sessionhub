@@ -1,7 +1,15 @@
 import { act, render } from '@testing-library/react';
-import { builtInThemes, midnight, resolveTheme, type Theme } from '@sessionhub/protocol/themes';
+import {
+  builtInThemes,
+  midnight,
+  resolveTheme,
+  sectionIds,
+  type SectionId,
+  type Theme,
+} from '@sessionhub/protocol/themes';
 import { describe, expect, it } from 'vitest';
 import { token } from '../../styles/tokens.ts';
+import { renderWithQueries } from '../../test/render.tsx';
 import { themeCss } from './css.ts';
 import { ThemeSample } from './ThemeSample.tsx';
 import { onThemeChange, ThemeStyles } from './ThemeStyles.tsx';
@@ -47,6 +55,32 @@ describe('themeCss', () => {
       expect(line).toMatch(/^@media \(prefers-reduced-motion: no-preference\)/);
   });
 
+  it('holds a drawing one time for all sections that show the same drawings', () => {
+    const drawn = (title: string) =>
+      `<svg xmlns="http://www.w3.org/2000/svg"><title>${title}</title></svg>`;
+    const scene = (drawing: string, sections: SectionId[]) => ({
+      sections,
+      place: 'fill' as const,
+      drawing,
+      opacity: 0.5,
+    });
+    const scenes = [scene('rain', [...sectionIds]), scene('fog', ['git', 'sidebar'])];
+    const rules = themeCss({ ...midnight, scenes }, '#a', {
+      rain: drawn('rain'),
+      fog: drawn('fog'),
+    })
+      .split('\n')
+      .filter((line) => line.startsWith('@media'))
+      .map((line) => ({
+        sections: [...line.matchAll(/#a \[data-section='([^']+)'\]/g)].map(([, id]) => id),
+        titles: [...decodeURIComponent(line).matchAll(/<title>(\w+)/g)].map(([, title]) => title),
+      }));
+    expect(rules).toEqual([
+      { sections: sectionIds.filter((id) => !['git', 'sidebar'].includes(id)), titles: ['rain'] },
+      { sections: ['sidebar', 'git'], titles: ['rain', 'fog'] },
+    ]);
+  });
+
   it('draws the arrow of a select in a text color of each place', () => {
     const { values } = resolveTheme(daylight);
     const css = themeCss(daylight);
@@ -72,7 +106,7 @@ describe('themeCss', () => {
   });
 
   it('keeps the colors of the page out of a picture of another theme', () => {
-    render(
+    renderWithQueries(
       <>
         <ThemeStyles theme={neon} />
         <ThemeSample theme={midnight} />
@@ -85,7 +119,7 @@ describe('themeCss', () => {
   });
 
   it('shows each of the 16 terminal colors in a picture of a theme', () => {
-    const { container } = render(<ThemeSample theme={neon} />);
+    const { container } = renderWithQueries(<ThemeSample theme={neon} />);
     const terminal = container.querySelector('[data-section="terminals"]')!;
     const grounds = [...terminal.querySelectorAll<HTMLElement>('[style*="background"]')].map(
       (part) => /--terminal-\d+/.exec(part.style.background)![0] as `--${string}`,

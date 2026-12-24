@@ -91,6 +91,7 @@ export const RENDERER_METHODS: ReadonlySet<string> = new Set<MethodName>([
   'reviews.useProposedOverall',
   'reviews.submit',
   'config.get',
+  'theme.drawing',
   'agents.models',
   'install.status',
   'install.run',

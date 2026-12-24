@@ -429,6 +429,18 @@ describe('the theme editor', () => {
     expect(screen.getByRole('button', { name: 'Save and apply' })).toBeDisabled();
   });
 
+  it('takes the moving drawings out of a theme that has them', async () => {
+    const { user, press, stored } = setup(withTheme({}));
+    await press('Customize Midnight');
+    expect(screen.queryByText('Moving drawings')).toBeNull();
+    await press('Cancel');
+    await press('Customize Christmas');
+    await user.click(screen.getByRole('button', { name: 'Remove the moving drawings' }));
+    expect(screen.queryByText('Moving drawings')).toBeNull();
+    await press('Save');
+    expect(stored().saved[0]).toMatchObject({ scenes: [] });
+  });
+
   it('gives a section the value of the whole app back', async () => {
     const { press, stored } = setup(withTheme({}));
     await press('Customize Midnight');
