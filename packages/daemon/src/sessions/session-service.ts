@@ -3391,6 +3391,7 @@ export class SessionService {
         this.shellStateDir,
         shell.stateFile,
         () => this.host.foregroundGroup(record.id),
+        basename(shell.shell),
       );
     this.host.spawn({
       family: this.family(record.sessionId),

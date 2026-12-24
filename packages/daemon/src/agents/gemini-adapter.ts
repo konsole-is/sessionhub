@@ -75,6 +75,7 @@ export class GeminiAdapter {
     dir: string,
     state: string | undefined,
     foreground: () => number | null,
+    shell: string,
   ) {
     if (state) {
       const file = resolve(state);
@@ -86,9 +87,13 @@ export class GeminiAdapter {
     const marker = resolve(dir, terminalId + '.gemini.pid');
     const matches = () => Number(readRegularFile(marker, 16)?.bytes.toString()) === foreground();
     this.launches.set(terminalId, { sessionId, generation: 0, matches, marker });
-    // exec keeps the process group leader's PID. The next job in this shell gets a different one.
-    const wrapper = 'set -C; printf %s "$$" > "$0" && exec "$@"';
-    return '/bin/sh -c ' + shellQuote(wrapper) + ' ' + shellQuote(marker) + ' ' + command;
+    const fish = shell === 'fish';
+    const script = 'set -C; /bin/ps -o pgid= -p $$ > "$0"' + (fish ? ' && echo ready' : '');
+    const record = '/bin/sh -c ' + shellQuote(script) + ' ' + shellQuote(marker);
+    // Fish shares a job across a pipeline. Only the block should read the pipe.
+    if (fish)
+      return record + ' | begin; read -l sessionhub_ready; and ' + command + ' </dev/tty; end';
+    return '( ' + record + ' && ' + command + ' )';
   }
 
   detach(terminalId: string) {

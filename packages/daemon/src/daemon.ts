@@ -230,7 +230,10 @@ export class Daemon {
       config,
       hosts,
       fetchBase: (root, branch, slug) => fetchBranch(root, branch, mirrors, slug),
-      getsCiResults: (id) => this.sessions.agentRunning(id) && this.sessions.tracksTurns(id),
+      getsCiResults: (id) =>
+        this.sessions.agentRunning(id) &&
+        this.sessions.tracksTurns(id) &&
+        !this.sessions.gemini.ownsSession(id),
       // Without turn reports, nothing tells when the agent takes a message, so the owner must
       // see what waits.
       getsAutoFix: (id) =>

@@ -1,5 +1,5 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +9,8 @@ import type { RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon } from '@sessionhub/protocol/node';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { slashed } from '../../../../test/platform.ts';
+import { FakeCodeHost, prRead } from '../../test/fake-code-host.ts';
+import { HostRegistry } from '../hosts/registry.ts';
 import { writeProgram } from '../../test/fake-program.ts';
 import { fakeAgentCommand, testDaemonPaths } from '../../test/helpers.ts';
 import { waitFor, waitForAgentArgs } from '../../test/review-daemon.ts';
@@ -18,6 +20,8 @@ import { Daemon } from '../daemon.ts';
 
 let home: string;
 let daemon: Daemon;
+let host: FakeCodeHost;
+let shellEnv: NodeJS.ProcessEnv;
 let rpc: RpcClient;
 let paths: ReturnType<typeof testDaemonPaths>;
 const cli = slashed(fileURLToPath(new URL('../../../cli/bin/sessionhub.js', import.meta.url)));
@@ -59,10 +63,14 @@ exec ${fakeAgentCommand} "$@"`,
       hosts: { github: { enabled: false } },
     }),
   );
+  host = new FakeCodeHost();
+  host.login = null;
+  shellEnv = { ...env(), SHELL: '/bin/sh' };
   daemon = new Daemon({
+    hosts: new HostRegistry([host]),
     paths,
     pollHosts: false,
-    env: { ...env(), SHELL: '/bin/sh' },
+    env: shellEnv,
     cliCommand: { command: slashed(process.execPath), args: [cli] },
   });
   await daemon.start();
@@ -110,6 +118,7 @@ async function start() {
     );
   return {
     id,
+    args,
     status,
     rawStatus,
     terminal,
@@ -382,6 +391,73 @@ it('rejects events from a shared process without conversation metadata', async (
     }),
   ).rejects.toMatchObject({ code: 'unknown_session' });
 });
+
+it('alerts the owner about a failed check after Gemini hooks start tracking turns', async () => {
+  const config = await rpc.request('config.get', {});
+  await rpc.request('config.set', {
+    config: {
+      ...config,
+      hosts: { github: { ...config.hosts.github, enabled: true } },
+      reviews: { ...config.reviews, ciResults: true },
+    },
+  });
+  const a = await start();
+  await a.status('a');
+  await hook('a', 'SessionStart');
+  expect(daemon.sessions.tracksTurns(a.id)).toBe(true);
+  daemon.store.addArtifact(a.id, {
+    kind: 'pr',
+    title: '#5',
+    url: 'https://github.com/acme/widgets/pull/5',
+  });
+  const initial = prRead({ body: '' });
+  initial.status.checks = { total: 1, passed: 1, running: 0, failed: 0, failing: [] };
+  initial.detail.checks = [{ name: 'test', state: 'passed', url: null }];
+  host.answer = () => initial;
+  await daemon.reviews.poll(true);
+  expect(a.session().state).toBe('idle');
+  host.answer = () => prRead({ body: '' });
+  await daemon.reviews.poll(true);
+  expect(a.session()).toMatchObject({
+    state: 'needs_you',
+    attentionKind: 'review',
+    attention: 'widgets #5: test failed',
+  });
+});
+
+for (const [shell, rc, setup] of [
+  ['bash', '.bashrc', 'PATH=/bin:/usr/bin\nagy() { "$HOME/agy" --account local "$@"; }'],
+  ['bash', '.bashrc', "alias agy='command agy --account local'"],
+  ['zsh', '.zshrc', "alias agy='command agy --account local'"],
+  ['fish', '.config/fish/config.fish', 'function agy; command agy --account local $argv; end'],
+  ['tcsh', '.tcshrc', "alias agy 'agy --account local'"],
+  ['bsd-csh', '.cshrc', "alias agy 'agy --account local'"],
+] as const) {
+  const path = process.env.PATH?.split(delimiter)
+    .map((dir) => join(dir, shell))
+    .find(existsSync);
+  it.skipIf(process.platform === 'win32' || !path)(
+    'tracks the foreground job through a shell-local ' +
+      shell +
+      (setup.startsWith('alias') ? ' alias' : ' function'),
+    async () => {
+      shellEnv.SHELL = path;
+      shellEnv.TERM = 'dumb';
+      if (shell === 'fish') mkdirSync(join(home, '.config/fish'), { recursive: true });
+      writeFileSync(join(home, rc), setup + '\n');
+      const a = await start();
+      expect(a.args.slice(0, 3)).toEqual(['--account', 'local', '--server']);
+      await a.status('a');
+      expect(daemon.sessions.geminiStatus(a.id)?.conversationId).toBe('a');
+      daemon.host.write(a.terminal.id, 'quit\r');
+      await waitFor(() => !daemon.sessions.agentRunning(a.id));
+      daemon.host.write(a.terminal.id, 'cat\r');
+      await waitFor(() => daemon.sessions.agentRunning(a.id));
+      await a.status('a');
+      expect(daemon.sessions.geminiStatus(a.id)).toBeUndefined();
+    },
+  );
+}
 
 it('leaves automatic messages out of the visible terminal', async () => {
   const a = await start();
@@ -792,6 +868,7 @@ it.each([true, false])(
       dir,
       state,
       () => null,
+      'sh',
     );
     try {
       const job = spawnSync('sh', ['-c', command], { cwd: child });
