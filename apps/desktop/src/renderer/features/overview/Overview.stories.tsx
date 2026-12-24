@@ -79,6 +79,27 @@ export const Starting: Story = {
   }),
 };
 
+/** A review session whose agent still reads the pull request, before its first report. */
+export const ReviewLoading: Story = {
+  parameters: preview({
+    session: session({
+      state: 'working',
+      title: '#6505 Add shared backup health verification',
+      review: {
+        slug: 'acme/widgets-api',
+        number: 6505,
+        title: 'Add shared backup health verification',
+        author: 'sam',
+      },
+    }),
+    status: null,
+    lastMessage: null,
+    children: [],
+    artifacts: [],
+    activity: [],
+  }),
+};
+
 /** A review session: a short summary, then the briefing that leads into the code. */
 export const Review: Story = {
   parameters: preview({

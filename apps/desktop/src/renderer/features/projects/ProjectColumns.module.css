@@ -12,7 +12,7 @@
   padding-right: var(--space-5);
 }
 .side {
-  border-left: 1px solid var(--border);
+  border-left: var(--border-width) var(--border-style) var(--border);
 }
 .bar {
   flex-shrink: 0;
@@ -29,7 +29,7 @@
   }
   .columns > aside {
     border-left: 0;
-    border-top: 1px solid var(--border);
+    border-top: var(--border-width) var(--border-style) var(--border);
   }
   .columns .bar {
     padding-inline: 4px;

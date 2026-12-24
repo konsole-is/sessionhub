@@ -8,8 +8,9 @@ import { afterDialogs, dialogOrInboxOpen } from '../../components/Dialog.tsx';
 import type { Zone } from '../../keys/focus-map.ts';
 import { useFocusZone } from '../../keys/FocusZones.tsx';
 import { platform } from '../../platform.ts';
-import { isTextField } from '../../shortcuts.ts';
+import { isInOpenPopup, isTextField } from '../../shortcuts.ts';
 import { token } from '../../styles/tokens.ts';
+import { onThemeChange } from '../themes/ThemeStyles.tsx';
 import { countCellsAsAgents } from './cell-widths.ts';
 import { claudeGap } from './claude-gap.ts';
 import { cellText } from './file-links.ts';
@@ -31,7 +32,7 @@ export interface TerminalPaneProps {
   rightClick: 'paste' | 'menu';
   /** Changes when the app reconnects to the daemon, so the pane attaches again. */
   connectionEpoch: number;
-  /** Focuses the terminal on open or reattach without interrupting typing or a dialog. */
+  /** Focuses the terminal on open or reattach without interrupting typing, a popup or a dialog. */
   autoFocus?: boolean;
   /** Keeps short conversations at the bottom, including Claude's full-screen view. */
   alignBottom?: 'claude' | 'codex';
@@ -176,6 +177,43 @@ function ignoreSavedQueries({ parser }: Terminal) {
   return () => handlers.forEach((handler) => handler.dispose());
 }
 
+const paletteNames = [
+  'black',
+  'red',
+  'green',
+  'yellow',
+  'blue',
+  'magenta',
+  'cyan',
+  'white',
+  'brightBlack',
+  'brightRed',
+  'brightGreen',
+  'brightYellow',
+  'brightBlue',
+  'brightMagenta',
+  'brightCyan',
+  'brightWhite',
+] as const;
+
+/** The colors of xterm.js for a terminal in `element`, from the theme of the app. */
+function terminalLook(element: Element) {
+  const palette = paletteNames.flatMap((name, index) => {
+    const color = token(`--terminal-${index}`, element);
+    return color ? [[name, color] as const] : [];
+  });
+  return {
+    minimumContrastRatio: Number(token('--terminal-contrast', element)) || 1,
+    theme: {
+      background: token('--bg', element),
+      foreground: token('--text', element),
+      cursor: token('--terminal-cursor', element) || token('--text', element),
+      selectionBackground: token('--text-selection', element),
+      ...Object.fromEntries(palette),
+    },
+  };
+}
+
 /** One terminal of the daemon, shown with xterm.js. */
 export function TerminalPane({
   terminalId,
@@ -286,15 +324,10 @@ export function TerminalPane({
       },
     };
     const term = new Terminal({
-      fontFamily: token('--font-mono'),
+      fontFamily: token('--font-mono', element),
       fontSize,
       scrollback,
-      theme: {
-        background: token('--bg'),
-        foreground: token('--text'),
-        cursor: token('--text'),
-        selectionBackground: token('--text-selection'),
-      },
+      ...terminalLook(element),
       cursorBlink: true,
       macOptionClickForcesSelection: true,
       // The cell widths are set through an API that xterm.js marks as proposed.
@@ -609,6 +642,14 @@ export function TerminalPane({
     term.onResize(resizeShell);
     const observer = new ResizeObserver(fitPane);
     observer.observe(element);
+    const stopFollowing = onThemeChange(() => {
+      Object.assign(term.options, terminalLook(element));
+      const font = token('--font-mono', element);
+      if (term.options.fontFamily === font) return;
+      term.options.fontFamily = font;
+      // Another font has cells of another size, and the pane keeps its own size.
+      fitPane();
+    });
     const active = document.activeElement;
     let cancelFocus: (() => void) | undefined;
     if (focusOnOpen.current) {
@@ -616,13 +657,14 @@ export function TerminalPane({
         cancelFocus = afterDialogs(() => {
           if (focusOnOpen.current && document.activeElement === document.body) term.focus();
         });
-      } else if (!isTextField(active)) {
+      } else if (!isTextField(active) && !isInOpenPopup(active)) {
         term.focus();
       }
     }
 
     return () => {
       cancelFocus?.();
+      stopFollowing();
       disposed = true;
       stopJump();
       setTip(null);
@@ -645,7 +687,12 @@ export function TerminalPane({
     <div ref={pane} className={styles.pane}>
       <div ref={host} className={styles.host} />
       {tip && (
-        <div className={styles.linkTip} role="tooltip" style={{ left: tip.x, top: tip.y }}>
+        <div
+          data-section="dialogs"
+          className={styles.linkTip}
+          role="tooltip"
+          style={{ left: tip.x, top: tip.y }}
+        >
           {tip.text}
         </div>
       )}

@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 100" preserveAspectRatio="xMidYMax slice">
+<style>
+@keyframes walk { from { transform: translateX(-130px) } to { transform: translateX(300px) } }
+@keyframes bob { from { transform: translateY(0) } to { transform: translateY(-1.8px) } }
+@keyframes step { from { transform: rotate(-24deg) } to { transform: rotate(24deg) } }
+@keyframes twinkle { from { opacity: .35 } to { opacity: 1 } }
+.walk { animation: walk 22s linear -8s infinite }
+.bob { animation: bob .35s ease-in-out infinite alternate }
+.leg { animation: step .7s ease-in-out infinite alternate }
+.back { animation-delay: -.7s }
+.star { animation: twinkle 1.6s ease-in-out infinite alternate }
+</style>
+<path d="M0 84Q50 74 105 83T205 81T280 82V100H0Z" fill="#a9c9c4"/>
+<g transform="translate(34 86) scale(0.92)"><path d="M-2.5 0h5v6h-5z" fill="#5b3a24"/><path d="M0 -44L12 -24H6L16 -11H8L19 1H-19L-8 -11H-16L-6 -24H-12Z" fill="#1f6b45"/><path d="M0 -44L5 -35Q0 -32 -5 -35ZM-9 -20Q0 -15 9 -20L6 -24H-6ZM-12 -7Q0 -1 12 -7L8 -11H-8Z" fill="#eaf4f0"/><path d="M0 -51l1.8 4 4.2.4-3.2 2.8 1 4.2L0 -42l-3.8 2.4 1-4.2L-6 -46.600l4.200-.4z" fill="#ffd24a"/></g><g transform="translate(238 86) scale(1.05)"><path d="M-2.5 0h5v6h-5z" fill="#5b3a24"/><path d="M0 -44L12 -24H6L16 -11H8L19 1H-19L-8 -11H-16L-6 -24H-12Z" fill="#1f6b45"/><path d="M0 -44L5 -35Q0 -32 -5 -35ZM-9 -20Q0 -15 9 -20L6 -24H-6ZM-12 -7Q0 -1 12 -7L8 -11H-8Z" fill="#eaf4f0"/><path d="M0 -51l1.8 4 4.2.4-3.2 2.8 1 4.2L0 -42l-3.8 2.4 1-4.2L-6 -46.600l4.200-.4z" fill="#ffd24a"/></g><g transform="translate(212 86) scale(0.62)"><path d="M-2.5 0h5v6h-5z" fill="#5b3a24"/><path d="M0 -44L12 -24H6L16 -11H8L19 1H-19L-8 -11H-16L-6 -24H-12Z" fill="#1f6b45"/><path d="M0 -44L5 -35Q0 -32 -5 -35ZM-9 -20Q0 -15 9 -20L6 -24H-6ZM-12 -7Q0 -1 12 -7L8 -11H-8Z" fill="#eaf4f0"/><path d="M0 -51l1.8 4 4.2.4-3.2 2.8 1 4.2L0 -42l-3.8 2.4 1-4.2L-6 -46.600l4.200-.4z" fill="#ffd24a"/></g>
+<g class="walk">
+  <!-- The sleigh, on its rope. -->
+  <path d="M46 74Q62 78 76 66" fill="none" stroke="#c99a55" stroke-width="1.3"/>
+  <g>
+    <rect x="8" y="55" width="13" height="13" rx="1" fill="#3f8fd6"/><path d="M13.500 55h2v13h-2z" fill="#fff"/>
+    <rect x="22" y="50" width="14" height="18" rx="1" fill="#ffd24a"/><path d="M28 50h2v18h-2zM22 57h14v2H22z" fill="#c8283c"/>
+    <path d="M29 50q-6 -6 -6 -1.500t6 1.500q6 -6 6 -1.500t-6 1.500" fill="#c8283c"/>
+    <path d="M2 58Q4 66 12 66H36Q44 66 46 58Q50 78 38 80H12Q2 80 2 58Z" fill="#b3202f"/>
+    <path d="M6 73Q24 77 43 72" fill="none" stroke="#ffd24a" stroke-width="1.600"/>
+    <path d="M12 80v6M36 80v6M2 87H44Q52 87 51 79" fill="none" stroke="#e0b060" stroke-width="2.200" stroke-linecap="round"/>
+  </g>
+  <!-- Santa. -->
+  <g>
+    <g class="leg back" style="transform-origin:88px 73px"><path d="M85 72h6v11h-6z" fill="#8f1826"/><path d="M84.500 82h9q2.500 0 2.500 5h-11.500z" fill="#15110f"/></g>
+    <g class="leg" style="transform-origin:91px 73px"><path d="M88 72h6v11h-6z" fill="#b3202f"/><path d="M87.500 82h9q2.500 0 2.500 5h-11.500z" fill="#201915"/></g>
+    <g class="bob">
+      <path d="M79 74Q76 50 90 48Q104 50 101 74Z" fill="#d42a3c"/>
+      <path d="M78 71h24.500v5.500H78z" fill="#f6f8f8"/>
+      <path d="M78.300 63.500h23.500v4H78z" fill="#201915"/><path d="M90.500 62.500h6v6h-6z" fill="none" stroke="#ffd24a" stroke-width="1.500"/>
+      <path d="M88 54Q80 58 77 66" fill="none" stroke="#b3202f" stroke-width="6" stroke-linecap="round"/><circle cx="76.500" cy="67" r="3.200" fill="#f6f8f8"/>
+      <circle cx="92" cy="41" r="8" fill="#f3c3a0"/>
+      <path d="M84.500 42Q84 56 95 57Q103 54 100.500 43Q98 47 94 45.500Q89 47 84.500 42Z" fill="#fff"/>
+      <circle cx="95.500" cy="39.500" r="1.100" fill="#201915"/><circle cx="100" cy="42" r="1.900" fill="#e8916f"/>
+      <path d="M84 36Q86 22 96 26Q101 29 100 36Z" fill="#d42a3c"/><path d="M88 28Q78 26 76 36" fill="none" stroke="#d42a3c" stroke-width="5" stroke-linecap="round"/>
+      <circle cx="76" cy="38" r="3.300" fill="#fff"/><path d="M83 34.500h18.500q2 2.500 0 4.500H83q-2 -2 0 -4.500z" fill="#fff"/>
+    </g>
+  </g>
+</g>
+<path d="M0 90Q70 84 140 90T280 89V100H0Z" fill="#eaf4f0"/>
+<g fill="#ffe9a8"><circle class="star" cx="80" cy="14" r="1.200"/><circle class="star" style="animation-delay:-.8s" cx="138" cy="24" r="1"/><circle class="star" style="animation-delay:-1.200s" cx="186" cy="10" r="1.300"/></g>
+</svg>

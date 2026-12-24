@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { keys } from './api/queries.ts';
 import { App } from './App.tsx';
+import { loadPage } from './load-page.ts';
 import { installBridge } from './test/bridge.ts';
 import { change, changeFile, changesView, fileContent, thread, workspace } from './test/changes.ts';
 import { projectStep, projectView, session } from './test/fixtures.ts';
@@ -53,6 +54,8 @@ vi.mock('@xterm/addon-fit', () => ({
   },
 }));
 vi.mock('@xterm/xterm/css/xterm.css', () => ({}));
+// jsdom cannot load a page.
+vi.mock('./load-page.ts', () => ({ loadPage: vi.fn() }));
 // jsdom has no microphone. No test records real audio. The fake gives one block of audio at once.
 vi.mock('./features/speech/recorder.ts', () => ({
   openRecorder: vi.fn(
@@ -64,7 +67,11 @@ vi.mock('./features/speech/recorder.ts', () => ({
   ),
 }));
 
-const setup = (sessions: Session[], handlers: Parameters<typeof installBridge>[0] = {}) => {
+const setup = (
+  sessions: Session[],
+  handlers: Parameters<typeof installBridge>[0] = {},
+  app = <App />,
+) => {
   const bridge = installBridge({
     'sessions.list': () => sessions,
     'terminals.list': () => [],
@@ -74,7 +81,7 @@ const setup = (sessions: Session[], handlers: Parameters<typeof installBridge>[0
     },
     ...handlers,
   });
-  const { client } = renderWithQueries(<App />);
+  const { client } = renderWithQueries(app);
   return { ...bridge, client };
 };
 
@@ -159,6 +166,34 @@ describe('App shortcuts', () => {
     await screen.findByText(/Shell: No shell is configured/);
     await userEvent.setup().click(screen.getByRole('button', { name: /Fix login/ }));
     expect(screen.queryByText(/Shell: No shell is configured/)).not.toBeInTheDocument();
+  });
+});
+
+describe('App after a tour', () => {
+  beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+  const sessions = [session({ id: 's1' }), session({ id: 's2', title: 'Fix login' })];
+
+  it('opens at the session of its address', async () => {
+    setup(sessions, {}, <App openAt={{ session: 's2' }} />);
+    expect(await screen.findByRole('heading', { name: 'Fix login' })).toBeInTheDocument();
+  });
+
+  it('opens Settings at the tab of its address, with the last session behind it', async () => {
+    setup(sessions, { 'config.get': defaultConfig }, <App openAt={{ settings: 'autofix' }} />);
+    expect(await screen.findByRole('heading', { name: 'Auto-fix', level: 2 })).toBeInTheDocument();
+    await userEvent
+      .setup()
+      .click(await screen.findByRole('button', { name: 'Back to the session' }));
+    expect(await screen.findByRole('heading', { name: 'Add retries' })).toBeInTheDocument();
+  });
+
+  it('offers the sessions tour while no session is open', async () => {
+    localStorage.removeItem('sessionhub.lastSession');
+    setup([]);
+    await userEvent
+      .setup()
+      .click(await screen.findByRole('button', { name: 'Take the sessions tour' }));
+    expect(loadPage).toHaveBeenCalledExactlyOnceWith({ page: 'tour', tour: 'sessions' });
   });
 });
 
@@ -2266,6 +2301,10 @@ describe('App alerts', () => {
       }),
     );
     await screen.findByRole('heading', { name: 'Saved plan' });
+    expect(screen.getByRole('main', { name: 'File reader' })).toHaveAttribute(
+      'data-section',
+      'overview',
+    );
     act(() => alerts.open(source, 'reading'));
     await waitFor(() => expect(screen.getByText(reply.body)).toBeVisible());
     expect(screen.queryByRole('main', { name: 'File reader' })).toBeNull();
@@ -6260,7 +6299,13 @@ describe('Back from a phase or review', () => {
 });
 
 describe('Back in filtered views', () => {
-  beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
+  beforeEach(() => {
+    localStorage.setItem('sessionhub.lastSession', 's1');
+    globalThis.ResizeObserver = class {
+      observe() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+  });
   it('restores a Settings search after opening the already selected section', async () => {
     setup([session()], { 'config.get': () => defaultConfig() });
     const user = userEvent.setup();
@@ -6272,7 +6317,6 @@ describe('Back in filtered views', () => {
     expect(screen.getByRole('searchbox')).toHaveValue('font');
   });
   it('keeps expansion independent for same-named phases on different project steps', async () => {
-    localStorage.setItem('phases.side.s1', 'project');
     const steps = ['a', 'b'].map((id) => projectStep({ id, sessionId: 's1' }));
     setup([session({ projectId: 'p1' })], {
       'projects.list': () => [projectView().project],
@@ -6296,6 +6340,40 @@ describe('Back in filtered views', () => {
     await userEvent.setup().click(toggles[0]!);
     expect(toggles[0]).toHaveAttribute('aria-expanded', 'true');
     expect(toggles[1]).toHaveAttribute('aria-expanded', 'false');
+  });
+  it('goes from the Phases tab to the phases with Shift+Down, past a track with no own step', async () => {
+    setup([session({ projectId: 'p1' })], {
+      'projects.list': () => [projectView().project],
+      'projects.get': () => projectView({ sessionIds: ['s1'], steps: [projectStep({ id: 'a' })] }),
+      'overview.get': () =>
+        overviewOf({
+          status: {
+            summary: 'Working',
+            diagram: null,
+            at: 1,
+            phases: [{ title: 'Build', state: 'done', items: [{ title: 'Test', state: 'done' }] }],
+          },
+        }),
+    });
+    await screen.findByRole('group', { name: 'Steps of the project' });
+    act(() => screen.getByRole('tab', { name: 'Phases' }).focus());
+    await userEvent.setup().keyboard('{Shift>}{ArrowDown}{/Shift}');
+    expect(screen.getByRole('button', { name: /Build/ })).toHaveFocus();
+  });
+  it('opens the project from the Phases side, and comes back to the session', async () => {
+    setup([session({ projectId: 'p1' })], {
+      'projects.list': () => [projectView().project],
+      'projects.get': () => projectView({ sessionIds: ['s1'] }),
+    });
+    const user = userEvent.setup();
+    const side = await screen.findByRole('region', { name: 'This session in the project' });
+    await user.click(within(side).getByRole('button', { name: 'Session export' }));
+    expect(await screen.findByRole('heading', { name: 'Session export' })).toBeVisible();
+    press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+    const again = await screen.findByRole('region', { name: 'This session in the project' });
+    await waitFor(() =>
+      expect(within(again).getByRole('button', { name: 'Session export' })).toHaveFocus(),
+    );
   });
 });
 

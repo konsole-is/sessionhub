@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { app, BrowserWindow, shell } from 'electron';
 import { channels } from '../shared/bridge.ts';
+import { addressHash, type PageAddress } from '../shared/page-address.ts';
 import { isPageUrl } from './page-url.ts';
 import { mainFrame, panelFrame } from './window-frame.ts';
 
@@ -15,7 +16,8 @@ export function isAppPage(url: string): boolean {
   return isPageUrl(url, page, devUrl);
 }
 
-function load(window: BrowserWindow, hash: string): void {
+function load(window: BrowserWindow, address: PageAddress): void {
+  const hash = addressHash(address);
   if (devUrl) void window.loadURL(`${devUrl}#${hash}`);
   else void window.loadFile(page, { hash });
 }
@@ -33,13 +35,13 @@ function guard(window: BrowserWindow): void {
 
 const webPreferences = { preload, contextIsolation: true, sandbox: true, nodeIntegration: false };
 
-export function createMainWindow(): BrowserWindow {
+export function createMainWindow(backgroundColor: string): BrowserWindow {
   const window = new BrowserWindow({
     width: 1440,
     height: 900,
     minWidth: 960,
     minHeight: 600,
-    backgroundColor: '#0e0e10',
+    backgroundColor,
     title: 'sessionhub',
     autoHideMenuBar: true,
     ...mainFrame(process.platform),
@@ -49,7 +51,7 @@ export function createMainWindow(): BrowserWindow {
   window.on('maximize', () => window.webContents.send(channels.windowMaximized, true));
   window.on('unmaximize', () => window.webContents.send(channels.windowMaximized, false));
   guard(window);
-  load(window, 'main');
+  load(window, { page: 'main' });
   return window;
 }
 
@@ -74,6 +76,6 @@ export function createPanelWindow(position: { x: number; y: number }): BrowserWi
   window.setAlwaysOnTop(true, 'floating');
   if (process.platform === 'darwin') window.setVisibleOnAllWorkspaces(true);
   guard(window);
-  load(window, 'panel');
+  load(window, { page: 'panel' });
   return window;
 }

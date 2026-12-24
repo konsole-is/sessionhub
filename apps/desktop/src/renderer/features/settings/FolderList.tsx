@@ -6,7 +6,7 @@ import styles from './Settings.module.css';
 
 /**
  * A list of folders with a Remove button on each and a field with an Add button below. Each
- * change saves the whole list. A folder that the list has already is not added twice.
+ * change is saved at once. A folder that the list has already is not added twice.
  */
 export function FolderList({
   label,
@@ -17,7 +17,8 @@ export function FolderList({
 }: {
   label: string;
   folders: string[];
-  onSave: (folders: string[]) => Promise<SaveOutcome>;
+  /** Saves what `edit` makes of the newest list. */
+  onSave: (edit: (folders: string[]) => string[]) => Promise<SaveOutcome>;
   hint?: string;
   error?: string;
 }) {
@@ -31,7 +32,7 @@ export function FolderList({
       setDraft('');
       return;
     }
-    void onSave([...folders, folder]).then((outcome) => {
+    void onSave((newest) => [...new Set([...newest, folder])]).then((outcome) => {
       if (outcome === 'saved') setDraft('');
     });
   };
@@ -52,7 +53,7 @@ export function FolderList({
             <span className={styles.path}>{folder}</span>
             <IconButton
               label={`Remove ${folder}`}
-              onClick={() => void onSave(folders.filter((item) => item !== folder))}
+              onClick={() => void onSave((newest) => newest.filter((item) => item !== folder))}
             >
               <Icon name="close" size={12} />
             </IconButton>

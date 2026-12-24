@@ -11,6 +11,7 @@ import {
 } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { Artifact } from '@sessionhub/protocol';
+import type { SectionId } from '@sessionhub/protocol/themes';
 import { bridge, request } from '../../api/bridge.ts';
 import { Button } from '../../components/Button.tsx';
 import { basename } from '../../components/format.ts';
@@ -176,10 +177,21 @@ export function FilePage({
     gcTime: 0,
     staleTime: Infinity,
   });
-  return <FileReader name={name} path={path} data={data} error={error} onClose={onClose} />;
+  return (
+    <FileReader
+      section="overview"
+      name={name}
+      path={path}
+      data={data}
+      error={error}
+      onClose={onClose}
+    />
+  );
 }
 
+/** Without `section`, the reader has the look of the section that it opens in. */
 export function FileReader({
+  section,
   name,
   path,
   data,
@@ -188,6 +200,7 @@ export function FileReader({
   children,
   scrollRef,
 }: {
+  section?: SectionId;
   name: string;
   path?: string;
   data: string | null | undefined;
@@ -207,7 +220,7 @@ export function FileReader({
     if (article.current) setSections(indexHeadings(article.current));
   }, [data]);
   return (
-    <main className={styles.reader} aria-label="File reader">
+    <main data-section={section} className={styles.reader} aria-label="File reader">
       <header className={styles.bar}>
         <div title={path}>{name}</div>
         {path && (

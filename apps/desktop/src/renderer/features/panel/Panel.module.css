@@ -4,9 +4,10 @@
   flex-direction: column;
   height: 100%;
   overflow: hidden;
-  border: 1px solid var(--border);
+  border: var(--border-width) var(--border-style) var(--border);
   border-radius: var(--radius-lg);
-  background: var(--surface);
+  background: var(--surface-fill);
+  box-shadow: var(--panel-shadow);
 }
 
 .header {
@@ -15,7 +16,7 @@
   align-items: center;
   gap: var(--space-2);
   padding: 6px 6px 6px var(--space-3);
-  border-bottom: 1px solid var(--border);
+  border-bottom: var(--border-width) var(--border-style) var(--border);
   user-select: none;
   -webkit-app-region: drag;
 }

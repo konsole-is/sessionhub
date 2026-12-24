@@ -1,6 +1,9 @@
+import { builtInThemes } from '@sessionhub/protocol/themes';
+
 /** The tabs of Settings, in the order of the sidebar. */
 export type SectionId =
   | 'general'
+  | 'themes'
   | 'agents'
   | 'terminal'
   | 'speech'
@@ -15,7 +18,11 @@ export type SectionId =
 
 export type GroupId =
   | 'launcher'
+  | 'walkthrough'
   | 'apps'
+  | 'built-in-themes'
+  | 'your-themes'
+  | 'theme-animations'
   | 'claude'
   | 'codex'
   | 'providers'
@@ -75,6 +82,40 @@ export const settingsTabs: readonly SettingsTab[] = [
         title: 'Apps',
         description: 'The commands that open a session outside sessionhub.',
       },
+      {
+        id: 'walkthrough',
+        title: 'Walkthrough',
+        description: 'A tour shows the app with demo data. It changes nothing of yours.',
+        words: ['tour', 'demo', 'help', 'learn', 'introduction'],
+      },
+    ],
+  },
+  {
+    id: 'themes',
+    label: 'Themes',
+    description: 'How sessionhub looks. A theme changes colors and styles, and never the layout.',
+    groups: [
+      {
+        id: 'built-in-themes',
+        title: 'Built in',
+        description: 'Apply a theme to change the whole app at once.',
+        words: [
+          'theme',
+          'color',
+          'dark',
+          'light',
+          'look',
+          'style',
+          ...builtInThemes.map(({ name }) => name),
+        ],
+      },
+      {
+        id: 'your-themes',
+        title: 'Your themes',
+        description: 'Themes that you make by hand or with an agent.',
+        words: ['theme', 'color', 'custom', 'editor', 'save', 'agent'],
+      },
+      { id: 'theme-animations', title: 'Animations' },
     ],
   },
   {
@@ -192,13 +233,13 @@ export const settingsTabs: readonly SettingsTab[] = [
     id: 'autofix',
     label: 'Auto-fix',
     description:
-      'sessionhub sends what a pull request needs to the session that owns it, so that its agent fixes it and answers.',
+      'Choose which updates the agent receives from tracked pull requests and issues and how it responds.',
     groups: [
       {
         id: 'review-feedback',
         title: 'Review feedback',
         description:
-          'The comments, reviews and threads that wait for you on a pull request of a session.',
+          'Auto-fix can send comments, reviews, threads and merge conflicts. Choose which to send under Git → What waits for you. CI checks have their own switch under CI results.',
       },
       {
         id: 'ci-results',
