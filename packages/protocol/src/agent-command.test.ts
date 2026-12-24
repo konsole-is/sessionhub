@@ -932,6 +932,53 @@ it.each([
   expect(agyCommand(step + '; HOME=/right agy')?.home).toBe('/right');
 });
 
+it('follows alias exits only when the alias runs in the current shell', () => {
+  const quit = 'alias quit=exit\n';
+  for (const step of [
+    'quit',
+    'quit 1',
+    'quit 2>/dev/null',
+    'alias stop=quit\nstop',
+    'run() { quit; }; run',
+  ]) {
+    expect(agyCommand(quit + step + '; agy'), step).toBeUndefined();
+  }
+  for (const step of ['false && quit', '(quit)', 'quit | cat', 'quit & wait', 'quit </missing']) {
+    expect(agyCommand(quit + step + '; HOME=/right agy')?.home, step).toBe('/right');
+  }
+  expect(agyCommand('alias stop=:\nfalse && alias stop=exit\nstop; agy')).toBeDefined();
+  expect(agyCommand('alias stop=exit\nfalse && alias stop=:\nstop; agy')).toBeDefined();
+});
+
+it('limits setup to launches reachable before or after shell replacement', () => {
+  const scan = (script: string) =>
+    agyCommand(script, 'bash', 'HOME', (file) => file !== '/missing');
+  for (const step of [
+    'alias jump=exec\njump other',
+    "alias jump='exec other'\njump",
+    'true && exec other',
+    'false || exec other',
+    'exec other 2>/dev/null',
+    'exec other 2>&1',
+    'alias jump=exec\njump other 2>/dev/null',
+  ]) {
+    expect(scan(step + '; agy'), step).toBeUndefined();
+  }
+  for (const shell of ['sh', 'dash']) {
+    expect(scan(shell + " -c 'exec other; agy'")).toBeUndefined();
+    expect(scan(shell + " -c 'exec other; agy'; HOME=/right agy")?.home).toBe('/right');
+  }
+  expect(scan("alias start='HOME=/work exec agy'\nstart; HOME=/wrong agy")?.home).toBe('/work');
+  expect(scan('alias jump=exec\njump /missing && agy || HOME=/right agy')?.home).toBe('/right');
+  expect(scan('exec other </missing; HOME=/right agy')?.home).toBe('/right');
+  expect(scan('exec other </missing 2>/dev/null; HOME=/right agy')?.home).toBe('/right');
+  expect(scan('alias jump=exec\njump other </missing; HOME=/right agy')?.home).toBe('/right');
+  expect(scan('false && exec other; HOME=/right agy')?.home).toBe('/right');
+  expect(isAgyCommand('alias jump=exec\njump other; agy')).toBe(true);
+  expect(scan('exec 1>&-; exit 2>&1; HOME=/right agy')?.home).toBe('/right');
+  expect(isAgyCommand('exit 2>&1; agy')).toBe(true);
+});
+
 it('skips unreachable commands after unconditional loop control', () => {
   for (const step of ['break', 'continue', 'builtin break', 'command continue 1', '{ break; }']) {
     const loop = `for x in a b; do ${step}; HOME=/wrong agy; done; `;

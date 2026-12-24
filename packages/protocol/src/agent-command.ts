@@ -191,6 +191,7 @@ function scanAgy(
   } = {},
 ): AgyLaunch | undefined {
   const unsetPath = Symbol('unset PATH');
+  const mayCloseDescriptor = /[<>]&\s*\d*-/.test(command);
   type Home = AgyLaunch['home'] | typeof unsetPath;
   type Binding = ShellGroup | 'external';
   type Alias = { value: string; global: boolean };
@@ -424,7 +425,7 @@ function scanAgy(
       for (; i <= end; i++) {
         if (scope === root) visited.clear();
         let call = calls[i]!;
-        if (job.errexit && i === first + 1 && job.functions.has(call.words[0] ?? '')) {
+        if (i === first + 1) {
           const prior = calls[first]!;
           const name = prior.words[0];
           if (
@@ -583,11 +584,21 @@ function scanAgy(
       : undefined;
     const key = span && command.slice(span.start, span.end);
     const alias = key && aliases.get(key);
+    const uncertainRedirect =
+      parsed.mayFailRedirect ||
+      (parsed.redirects.length > 0 && (includeExecFallback || mayCloseDescriptor));
     let unbound = false;
     if (span && key && alias) {
       const previous = scope.home;
       const argument = parsed.aliasArguments?.get(span.start);
       unbound = alias.conditional;
+      const guarded =
+        conditionalCall ||
+        !!parsed.conditional ||
+        unbound ||
+        alias.choices.length > 1 ||
+        uncertainRedirect;
+      let control: ReturnType<typeof visit>;
       for (const { value, global } of alias.choices) {
         if (!global && !argument && (!allowAlias || span !== parsed.spans[index])) {
           unbound = true;
@@ -618,7 +629,9 @@ function scanAgy(
           for (const call of calls) call.aliasArguments = positions;
         }
         if (!argument) expanding.add(key);
-        visitList(calls, scope, true, aliases);
+        if (calls.length === 1 && calls[0]!.separator !== '&')
+          control = visit(calls[0]!, scope, guarded, aliases, directLoopStep && !guarded);
+        else visitList(calls, scope, guarded, aliases);
         if (!argument) expanding.delete(key);
         if (scope.home !== previous) scope.home = null;
         const originalHome = assigned === undefined ? previous : assigned;
@@ -630,7 +643,7 @@ function scanAgy(
         )
           launch.home = null;
       }
-      if (!unbound && expansions <= 64) return;
+      if (!unbound && expansions <= 64) return control;
     }
     const bodies = group ? [group] : name && scope.functions.get(name);
     if (bodies) {
@@ -738,7 +751,7 @@ function scanAgy(
           ? null
           : assigned;
     const unconditionalHere =
-      !parsed.conditional && !bodies && !parsed.redirects.length && !scope.debugTrap;
+      !parsed.conditional && !bodies && !uncertainRedirect && !scope.debugTrap;
     const unconditional = unconditionalHere && !conditionalCall;
     if (
       scope.errexit &&
@@ -772,7 +785,10 @@ function scanAgy(
         (words.length === index + 2 && /^[1-9]\d*$/.test(words[index + 1]!)))
     )
       return Number(words[index + 1] ?? 1);
-    const target = shell === 'bash' && program === 'exec' && execTarget(parsed, index + 1);
+    const target =
+      program === 'exec' &&
+      (blockShells.has(shell) || shell === 'zsh') &&
+      execTarget(parsed, index + 1);
     const canContinue = !scope.subshell && (scope.interactive || scope.execfail);
     const inheritedPath = scope.home === unsetPath ? '' : scope.home;
     const runnable =
@@ -1700,6 +1716,7 @@ function shellWords(
   const subscripts: string[] = [];
   const parameterWrites: ParameterWrite[] = [];
   const redirects: string[] = [];
+  let mayFailRedirect = false;
   let hereString: string | undefined;
   let fd = '';
   const heredocs: Heredoc[] = [];
@@ -1770,6 +1787,11 @@ function shellWords(
     const descriptor =
       /^\d+$/.test(command.slice(start, end)) && startsRedirect(command, end, shell);
     if (descriptor) fd = word;
+    if (target) {
+      const nullDevice = word === '/dev/null' && ['<', '>', '>>', '&>', '&>>'].includes(target);
+      const output = target === '>&' && (word === '1' || word === '2');
+      if (!nullDevice && !output) mayFailRedirect = true;
+    }
     if (target === '<<<') hereString = word;
     if (mode === 'compound' && (target === '<<' || target === '<<-'))
       heredocs.push({ delimiter: word, stripTabs: target === '<<-' });
@@ -1816,6 +1838,7 @@ function shellWords(
     end: insertion,
     stop: i,
     redirects,
+    mayFailRedirect: mayFailRedirect || !!target,
     hereString,
     heredocs,
     depth,

@@ -1799,6 +1799,11 @@ describe('daemon over its socket', () => {
           resume: null,
         },
         afterSubshell: { command: `(echo /work) | read ${variable}; agy --server`, resume: null },
+        aliasExit: { command: 'alias quit=exit\nquit; agy', resume: null },
+        aliasExec: {
+          command: `alias start='${variable}="${work}" exec agy'\nstart; ${variable}=/wrong agy`,
+          resume: null,
+        },
         failedFunction: {
           command: `bash -ec 'run() { false; ${variable}="/unused" agy; }; run'`,
           resume: null,
@@ -1883,6 +1888,10 @@ describe('daemon over its socket', () => {
     ]);
     expect(await check('afterSubshell')).toMatchObject([
       { agent: 'gemini', configDir: join(home, '.gemini', 'config'), hooks: false },
+    ]);
+    expect(await check('aliasExit')).toEqual([]);
+    expect(await check('aliasExec')).toMatchObject([
+      { agent: 'gemini', configDir: join(work, '.gemini', 'config') },
     ]);
     expect(await check('failedFunction')).toEqual([]);
     expect(await check('quotedItems')).toMatchObject([
