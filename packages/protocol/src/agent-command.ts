@@ -125,7 +125,7 @@ export function isAgyExecutableName(name: string): boolean {
 
 /** Recognizes possible agy terminal launches in shell branches and groups, excluding known checks. */
 export function isAgyCommand(command: string, shell = 'bash'): boolean {
-  return scanAgy(command, shell, 'HOME', false) !== undefined;
+  return scanAgy(command, shell, 'HOME', { includeExecFallback: true }) !== undefined;
 }
 
 type AgyLaunch = { home: string | null | undefined; executable: string | null | undefined };
@@ -136,15 +136,15 @@ export function agyCommand(
   shell = 'bash',
   variable: 'HOME' | 'USERPROFILE' = 'HOME',
 ): (AgyLaunch & { searchPath?: string | null }) | undefined {
-  const launch = scanAgy(command, shell, variable, false);
+  const launch = scanAgy(command, shell, variable);
   if (!launch || launch.home === null) return launch;
   if (
     variable === 'USERPROFILE' &&
     launch.home?.startsWith('~') &&
-    scanAgy(command, shell, 'HOME', false)?.home !== undefined
+    scanAgy(command, shell, 'HOME')?.home !== undefined
   )
     return { ...launch, home: null };
-  const path = scanAgy(command, shell, 'PATH', false);
+  const path = scanAgy(command, shell, 'PATH');
   return { ...launch, searchPath: path ? path.home : null };
 }
 
@@ -152,8 +152,15 @@ function scanAgy(
   command: string,
   shell: string,
   variable: 'HOME' | 'USERPROFILE' | 'PATH',
-  singleInput: boolean,
-  unknownHome = false,
+  {
+    singleInput,
+    unknownHome,
+    includeExecFallback = false,
+  }: {
+    singleInput?: boolean;
+    unknownHome?: boolean;
+    includeExecFallback?: boolean;
+  } = {},
 ): AgyLaunch | undefined {
   const unsetPath = Symbol('unset PATH');
   type Home = AgyLaunch['home'] | typeof unsetPath;
@@ -166,6 +173,8 @@ function scanAgy(
     expandAliases?: boolean | null;
     lastpipe: boolean | null;
     jobControlOff?: boolean;
+    debugTrap?: boolean;
+    execfail?: boolean;
     home: Home;
     attributed?: boolean;
     integerScopes: Map<string, boolean>[];
@@ -287,7 +296,7 @@ function scanAgy(
         }
         continue;
       }
-      if (scope.nameRefs.has(key) || /[$`]/.test(key)) scope.home = null;
+      if (scope.nameRefs.has(name) || /[$`]/.test(key)) scope.home = null;
       if (equals < 0) continue;
       if (writesInArithmetic(scope, value)) {
         scope.arithmeticRefs.add(key);
@@ -310,6 +319,8 @@ function scanAgy(
     expandAliases: scope.expandAliases,
     lastpipe: scope.lastpipe,
     jobControlOff: scope.jobControlOff,
+    debugTrap: scope.debugTrap,
+    execfail: scope.execfail,
   });
   const active = new Set<ShellGroup>();
   const visited = new Map<ShellGroup, Map<Home, Home>>();
@@ -400,6 +411,7 @@ function scanAgy(
       return;
     }
     if (
+      scope.debugTrap ||
       parsed.arithmetic.some((expression) => writesInArithmetic(scope, expression)) ||
       parsed.subscripts.some((word) => indexWrites(scope, word))
     )
@@ -539,6 +551,8 @@ function scanAgy(
             expandAliases: scope.expandAliases,
             lastpipe: scope.lastpipe,
             jobControlOff: scope.jobControlOff,
+            debugTrap: scope.debugTrap,
+            execfail: scope.execfail,
           };
           if (!body.subshell) child.parent = scope;
           if (assigned !== undefined) child.saved = scope.home;
@@ -554,6 +568,8 @@ function scanAgy(
             scope.expandAliases = child.expandAliases;
             scope.lastpipe = child.lastpipe;
             scope.jobControlOff = child.jobControlOff;
+            scope.execfail = child.execfail;
+            if (child.debugTrap) scope.debugTrap = true;
             if (scope.posix !== child.posix) {
               scope.posix = child.posix;
               visited.clear();
@@ -598,28 +614,44 @@ function scanAgy(
         conditionalCall || parsed.conditional || (variable !== 'PATH' && scope.home === null)
           ? null
           : assigned;
-    if (
-      program === 'exit' &&
+    const unconditional =
       !parsed.conditional &&
       !conditionalCall &&
       !bodies &&
       !parsed.redirects.length &&
+      !scope.debugTrap;
+    const exits =
+      program === 'exit' &&
       (words.length === index + 1 ||
-        (words.length === index + 2 && integerLiteral.test(words[index + 1]!)))
-    ) {
+        (words.length === index + 2 && integerLiteral.test(words[index + 1]!)));
+    const replacesShell =
+      shell === 'bash' &&
+      program === 'exec' &&
+      !includeExecFallback &&
+      !scope.execfail &&
+      parsed.separator !== '||' &&
+      execTarget(words, index + 1);
+    if (unconditional && (exits || replacesShell)) {
       for (let frame: Scope | undefined = scope; frame; frame = frame.parent)
         frame.returned = 'always';
-      return;
+      if (exits) return;
     }
     if (program === 'return' && scope.inFunction) {
-      scope.returned =
-        parsed.conditional || conditionalCall || bodies || parsed.redirects.length
-          ? 'possibly'
-          : 'always';
+      scope.returned = unconditional ? 'always' : 'possibly';
       return;
     }
     const previousMode = scope.posix;
     const option = words[index + 1];
+    if (shell === 'bash' && program === 'trap') {
+      const action = index + (option === '--' ? 2 : 1);
+      const handler = words[action];
+      if (handler !== '-p' && handler !== '-l' && words.slice(action + 1).includes('DEBUG')) {
+        if (handler && handler !== '-') scope.debugTrap = true;
+        else if (!conditionalCall && !parsed.conditional) scope.debugTrap = false;
+        visited.clear();
+      }
+      return;
+    }
     if (
       shell === 'bash' &&
       program === 'set' &&
@@ -650,6 +682,8 @@ function scanAgy(
     if (shell === 'bash' && program === 'shopt' && (option === '-u' || option === '-s')) {
       const options = words.slice(index + 2);
       const conditional = conditionalCall || parsed.conditional;
+      if (options.includes('execfail') && (!conditional || option === '-s'))
+        scope.execfail = option === '-s';
       if (options.includes('expand_aliases'))
         scope.expandAliases = conditional ? null : option === '-s';
       if (options.includes('lastpipe')) {
@@ -764,6 +798,7 @@ function scanAgy(
       assigned,
       posix: scope.posix,
       unknownHome: scope.home === null,
+      includeExecFallback,
     });
     if (result.matches) {
       let home = result.home === undefined ? scope.home : result.home;
@@ -791,6 +826,16 @@ function scanAgy(
         (word, i) => i > index && (word === variable || word.startsWith(variable + '=')),
       );
       if (key < 0) return;
+      if (
+        scope.nameRefs.size &&
+        words.slice(key + 1).some((word) => {
+          const name = assignmentUpdate.exec(word)?.[1] ?? word.split('=', 1)[0]!;
+          return scope.nameRefs.has(name);
+        })
+      ) {
+        scope.home = null;
+        return;
+      }
       if (
         variable === 'PATH' &&
         program === 'unset' &&
@@ -1197,6 +1242,15 @@ function readAssigns(
   return words.slice(index).some(target);
 }
 
+function execTarget(words: string[], index: number) {
+  while (/^-[cl]*a?$/.test(words[index] ?? '')) {
+    if (words[index++]!.endsWith('a')) index++;
+  }
+  if (words[index] === '--') index++;
+  const target = words[index];
+  return !!target && !target.startsWith('-') && !/[$`*?]/.test(target);
+}
+
 function functionRemoval(shell: string, words: string[], index: number) {
   if (shell === 'fish')
     return words[index] === 'functions' && ['-e', '--erase'].includes(words[index + 1] ?? '')
@@ -1563,6 +1617,7 @@ function shellScript(shell: string, words: string[], index: number) {
   let interactive = false;
   let monitor: boolean | undefined;
   let lastpipe = false;
+  let execfail = false;
   let posix = false;
   let noexec = false;
   while (
@@ -1583,6 +1638,7 @@ function shellScript(shell: string, words: string[], index: number) {
         if (flag === 'o' || flag === 'O') {
           const name = words[index++];
           if (flag === 'O' && name === 'expand_aliases') expandAliases = enabled;
+          if (flag === 'O' && name === 'execfail') execfail = enabled;
           if (flag === 'O' && name === 'lastpipe') lastpipe = enabled;
           if (flag === 'o' && name === 'monitor') monitor = enabled;
           if (flag === 'o' && name === 'posix') posix = enabled;
@@ -1614,6 +1670,7 @@ function shellScript(shell: string, words: string[], index: number) {
     if (noexec) return;
     if (posix) scripts.push('set -o posix');
     if (shell === 'bash' && !(monitor ?? interactive)) scripts.push('set +m');
+    if (execfail || interactive) scripts.push('shopt -s execfail');
     if (lastpipe) scripts.push('shopt -s lastpipe');
     if (shell === 'bash' && !(expandAliases ?? (interactive || posix)))
       scripts.push('shopt -u expand_aliases');
@@ -1653,6 +1710,7 @@ function agentCommand(
     assigned: string | null | undefined;
     posix?: boolean | null;
     unknownHome: boolean;
+    includeExecFallback: boolean;
   },
 ) {
   const { posix = false, unknownHome = false, prefixEnd = 0 } = prefix ?? {};
@@ -1733,7 +1791,13 @@ function agentCommand(
     if (wrapper) {
       const script = shellScript(program, words, index + 1);
       const unknown = home === undefined ? unknownHome : home === null;
-      const inner = script && scanAgy(script, program, variable, program === 'zsh', unknown);
+      const inner =
+        script &&
+        scanAgy(script, program, variable, {
+          singleInput: program === 'zsh',
+          unknownHome: unknown,
+          includeExecFallback: prefix?.includeExecFallback ?? false,
+        });
       if (!inner) break;
       executable = inner.executable === undefined ? 'agy' : inner.executable;
       if (inner.home !== undefined)

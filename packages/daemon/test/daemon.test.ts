@@ -1747,6 +1747,12 @@ describe('daemon over its socket', () => {
           resume: null,
         },
         afterSubshell: { command: `(echo /work) | read ${variable}; agy --server`, resume: null },
+        debugTrap: { command: `trap '${variable}=/other' DEBUG; agy`, resume: null },
+        append: { command: `declare -n ref=${variable}; export ref+=/work; agy`, resume: null },
+        replaced: {
+          command: `${variable}="${work}" exec agy; ${variable}=/wrong agy`,
+          resume: null,
+        },
         afterArithmetic: { command: `( ((${variable}=42)) ); agy --server`, resume: null },
         insideLoop: { command: `echo work | while read ${variable}; do agy; done`, resume: null },
         claude: { command: 'agents=(agy); (( agy + 1 )); claude', resume: null },
@@ -1796,6 +1802,14 @@ describe('daemon over its socket', () => {
     ]);
     expect(await check('afterSubshell')).toMatchObject([
       { agent: 'gemini', configDir: join(home, '.gemini', 'config'), hooks: false },
+    ]);
+    for (const profile of ['debugTrap', 'append']) {
+      expect(await check(profile)).toMatchObject([
+        { agent: 'gemini', configDir: '', problem: expect.stringContaining('--config-dir') },
+      ]);
+    }
+    expect(await check('replaced')).toMatchObject([
+      { agent: 'gemini', configDir: join(work, '.gemini', 'config') },
     ]);
     expect(await check('afterArithmetic')).toMatchObject([
       { agent: 'gemini', configDir: join(home, '.gemini', 'config'), hooks: false },

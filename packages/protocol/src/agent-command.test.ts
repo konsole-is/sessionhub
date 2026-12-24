@@ -932,6 +932,39 @@ it.each([
   expect(agyCommand(step + '; HOME=/right agy')?.home).toBe('/right');
 });
 
+it('uses the Gemini launch reached before Bash replaces the shell', () => {
+  expect(agyCommand('HOME=/work exec agy; HOME=/wrong agy')?.home).toBe('/work');
+  expect(agyCommand('exec /bin/true; agy')).toBeUndefined();
+  expect(agyCommand('stop() { builtin exec /bin/true; }; stop; agy')).toBeUndefined();
+  expect(agyCommand('(exec /bin/true; HOME=/wrong agy); HOME=/right agy')?.home).toBe('/right');
+  expect(agyCommand('exec >/dev/null; agy')).toBeDefined();
+  expect(agyCommand('false && exec /bin/true; agy')).toBeDefined();
+  expect(agyCommand('exec missing || agy')).toBeDefined();
+  expect(agyCommand('shopt -s execfail; exec missing; agy')).toBeDefined();
+  expect(agyCommand("bash -O execfail -c 'exec missing; agy'")).toBeDefined();
+  expect(agyCommand("bash -ic 'exec missing; agy'")).toBeDefined();
+  expect(agyCommand('exec -a helper /bin/true; agy')).toBeUndefined();
+  expect(agyCommand('exec -a helper; agy')).toBeDefined();
+  expect(isAgyCommand('exec missing; agy')).toBe(true);
+  expect(isAgyCommand("bash -ic 'exec missing; agy'")).toBe(true);
+});
+
+it('accounts for Bash DEBUG traps before launch and exit', () => {
+  expect(agyCommand("setup() { trap 'HOME=/other' DEBUG; }; setup; agy")?.home).toBeNull();
+  expect(agyCommand("trap 'HOME=/other' DEBUG; agy")?.home).toBeNull();
+  expect(agyCommand("trap 'HOME=/other' DEBUG; declare -gx HOME=/work; agy")?.home).toBeNull();
+  expect(agyCommand("trap 'HOME=/other' DEBUG; HOME=/fixed agy")?.home).toBe('/fixed');
+  expect(
+    agyCommand("trap 'HOME=/other' DEBUG; trap - DEBUG; declare -gx HOME=/work; agy")?.home,
+  ).toBe('/work');
+  expect(agyCommand("trap 'HOME=/other' EXIT; agy")?.home).toBeUndefined();
+  expect(agyCommand('trap -p DEBUG; agy')?.home).toBeUndefined();
+  expect(agyCommand("(trap 'HOME=/other' DEBUG); agy")?.home).toBeUndefined();
+  expect(
+    isAgyCommand("shopt -s extdebug; trap '[[ $BASH_COMMAND != exit ]]' DEBUG; exit; agy"),
+  ).toBe(true);
+});
+
 it('keeps changes made before a function returns and resumes its caller', () => {
   const helper = 'setup() { declare -gx HOME=/work; return; declare -gx HOME=/wrong; }; ';
   expect(agyCommand(helper + 'run() { setup; agy; }; run')?.home).toBe('/work');
@@ -1462,6 +1495,15 @@ it('tracks chained Bash name references regardless of declaration order', () => 
     agyCommand('declare -n a=b; setup() { declare -gn b=HOME; }; setup; a=/work; agy')?.home,
   ).toBeNull();
   expect(agyCommand('declare -n a=b b=a; a=/work; agy')?.home).toBeUndefined();
+});
+
+it('respects the order of writes through Bash name references', () => {
+  const scan = (setup: string) => agyCommand('declare -n ref=HOME; ' + setup + '; agy')?.home;
+  expect(scan('export ref+=/work')).toBeNull();
+  expect(scan('readonly ref+=/work')).toBeNull();
+  expect(scan('declare -gx HOME=/one ref=/two')).toBeNull();
+  expect(scan('declare -gx ref=/two HOME=/one')).toBe('/one');
+  expect(agyCommand('declare -n ref=PATH; export ref+=:/tools; agy')?.searchPath).toBeNull();
 });
 
 it('leaves the Gemini folder unknown for Bash writes through variable references', () => {
