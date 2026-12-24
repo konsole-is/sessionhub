@@ -3697,6 +3697,8 @@ describe('daemon over its socket', () => {
         'launch() { agy --server; }; time -p launch',
         'agy() { codex; }; builtin unset -f agy; agy --server',
         'agy() { codex; }; command unset -f agy; agy --server',
+        'if false; then agy() { codex; }; fi; agy --server',
+        'launch() { agy --server; }; false && launch() { codex; }; launch',
       ];
       const zshCommands =
         process.platform !== 'win32' && zsh
@@ -3787,6 +3789,7 @@ describe('daemon over its socket', () => {
         'command -v agy >/dev/null && codex',
         'agy() { echo unavailable; }; codex',
         'launch() { agy --server; }; codex',
+        'if false; then launch() { agy --server; }; fi; codex',
         'case local in local) echo ready ;; agy) echo unavailable ;; esac; codex',
       ])('delivers messages to Codex when %s mentions agy', async (command) => {
         writeProgram(home, 'agy', 'exit 1');

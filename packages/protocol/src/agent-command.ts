@@ -91,35 +91,47 @@ const fishPrefixes = new Set(['if', 'else', 'while', 'and', 'or', 'not', 'time']
 
 /** Recognizes literal agy launches in shell branches and groups, including through env, command or exec. */
 export function isAgyCommand(command: string, shell = 'bash'): boolean {
-  const functions = new Map<string, ShellGroup>();
+  type Binding = ShellGroup | 'external';
+  type Functions = Map<string, Binding[]>;
+  const functions: Functions = new Map();
   const active = new Set<ShellGroup>();
   const visited = new Set<ShellGroup>();
-  const visit = (parsed: ShellCall, scope: Map<string, ShellGroup>): boolean => {
+  const visit = (parsed: ShellCall, scope: Functions, conditionalCall = false): boolean => {
     const { words, group } = parsed;
-    if (group?.name) {
-      scope.set(group.name, group);
+    const conditional = conditionalCall || parsed.conditional;
+    const define = (name: string, body: Binding) => {
+      const previous = conditional ? (scope.get(name) ?? ['external']) : [];
+      if (previous.includes(body)) return;
+      scope.set(name, [...previous, body]);
       visited.clear();
+    };
+    if (group?.name) {
+      define(group.name, group);
       return false;
     }
     const index = words.findIndex(
       (word) => !assignment.test(word) && !(shell === 'zsh' && zshPrefixes.has(word)),
     );
     const program = words[index];
-    const body = group ?? (program && scope.get(program));
-    if (body) {
-      if (active.has(body) || visited.has(body)) return false;
-      active.add(body);
-      visited.add(body);
-      const child = body.subshell ? new Map(scope) : scope;
-      const matches = body.calls.some((call) => visit(call, child));
-      active.delete(body);
-      if (body.subshell) visited.clear();
-      return matches;
+    const bodies = group ? [group] : program && scope.get(program);
+    if (bodies) {
+      for (const body of bodies) {
+        if (body === 'external' || active.has(body) || visited.has(body)) continue;
+        active.add(body);
+        visited.add(body);
+        const child = body.subshell ? new Map(scope) : scope;
+        const matches = body.calls.some((call) =>
+          visit(call, child, conditional || bodies.length > 1),
+        );
+        active.delete(body);
+        if (body.subshell) visited.clear();
+        if (matches) return true;
+      }
+      if (!bodies.includes('external')) return false;
     }
     const removed = removedFunctions(words, index, shell);
     if (removed) {
-      for (const name of removed) scope.delete(name);
-      visited.clear();
+      for (const name of removed) define(name, 'external');
       return false;
     }
     return agentCommand(command, 'agy', parsed).matches;
@@ -276,9 +288,10 @@ interface Heredoc {
   stripTabs: boolean;
 }
 
-type ShellCall = ReturnType<typeof shellWords> & { group?: ShellGroup };
+type ShellCall = ReturnType<typeof shellWords> & { group?: ShellGroup; conditional?: boolean };
 interface ShellGroup {
   name?: string;
+  conditional?: boolean;
   calls: ShellCall[];
   subshell: boolean;
   depth: number;
@@ -310,9 +323,12 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
   const groups: ShellGroup[] = [];
   const pending: Heredoc[] = [];
   const cases: ('pattern' | 'body')[] = [];
+  let branches = 0;
+  let shortCircuit = false;
+  let guardedBraces = 0;
   let start = 0;
   while (start < command.length) {
-    const parsed = shellWords(command, shell, undefined, start, mode);
+    const parsed: ShellCall = shellWords(command, shell, undefined, start, mode);
     const { words, stop } = parsed;
     const end = command[stop] === '#' ? command.indexOf('\n', stop) : stop;
     const pair = command.slice(end, end + 2);
@@ -322,8 +338,23 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
       const fish = shell === 'fish';
       const first = parsed.spans[0];
       const keyword = first && command.slice(first.start, first.end);
+      const fishBlock = fish && keyword && ['for', 'begin', 'switch'].includes(keyword);
+      if (fish) {
+        if (parsed.branchStarts) shortCircuit = true;
+        branches += parsed.depth + (fishBlock ? 1 : 0);
+        if (keyword === 'end' && groups.at(-1)?.depth !== 1) branches = Math.max(0, branches - 1);
+      } else {
+        branches += parsed.branchStarts;
+        if (keyword === 'fi' || keyword === 'done') branches = Math.max(0, branches - 1);
+        if (shortCircuit || guardedBraces) guardedBraces += parsed.depth;
+        if (keyword === '}' && guardedBraces && groups.at(-1)?.depth !== 1) guardedBraces--;
+      }
+      const conditional = shortCircuit || guardedBraces > 0 || branches > 0 || cases.length > 0;
+      parsed.conditional = conditional;
+      if (words.length || parsed.depth) shortCircuit = false;
+      if (separator === '&&' || separator === '||') shortCircuit = true;
       if (fish && keyword === 'function' && words[1] && !words[1].startsWith('-')) {
-        groups.push({ name: words[1], calls: [], subshell: false, depth: 1 });
+        groups.push({ name: words[1], conditional, calls: [], subshell: false, depth: 1 });
         executable = false;
       }
       if (!fish && first && cases.at(-1) !== 'pattern') {
@@ -331,6 +362,7 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
         if (header) {
           groups.push({
             name: header[1] ?? header[2]!,
+            conditional,
             calls: [],
             subshell: header[3] === '(',
             depth: 1,
@@ -356,11 +388,11 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
         const closes = keyword === (fish ? 'end' : '}');
         if (executable && !closes) group.calls.push(parsed);
         group.depth += parsed.depth;
-        if (fish && keyword && ['for', 'begin', 'switch'].includes(keyword)) group.depth++;
+        if (fishBlock) group.depth++;
         if (closes) group.depth--;
         if (group.subshell ? separator === ')' && !casePattern : !group.depth) {
           groups.pop();
-          const block = { ...parsed, words: [], spans: [], group };
+          const block = { ...parsed, words: [], spans: [], group, conditional: group.conditional };
           const parent = groups.at(-1);
           if (parent) parent.calls.push(block);
           else yield { parsed: block, separator };
@@ -402,6 +434,7 @@ function shellWords(
 ) {
   const prefixes = shell === 'fish' ? fishPrefixes : shellPrefixes;
   let depth = 0;
+  let branchStarts = 0;
   let previousPrefix = '';
   const words: string[] = [];
   const spans: Span[] = [];
@@ -454,6 +487,8 @@ function shellWords(
             (shell === 'fish' && (word === 'while' || (word === 'if' && previousPrefix !== 'else')))
           )
             depth++;
+          if (shell === 'fish' ? word === 'and' || word === 'or' : word === 'if' || word === 'do')
+            branchStarts++;
           previousPrefix = word;
           continue;
         }
@@ -465,7 +500,7 @@ function shellWords(
     insertion = end;
     target = undefined;
   }
-  return { shell, words, spans, end: insertion, stop: i, redirects, heredocs, depth };
+  return { shell, words, spans, end: insertion, stop: i, redirects, heredocs, depth, branchStarts };
 }
 
 function agentCommand(

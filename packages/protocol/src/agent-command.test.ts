@@ -229,6 +229,38 @@ it('only scans a Fish function when the profile calls it', () => {
   expect(isAgyCommand('function --help; agy --server', 'fish')).toBe(true);
 });
 
+it.each([
+  'if false; then agy() { codex; }; fi; agy --server',
+  'false && agy() { codex; }; agy --server',
+  'true || { echo skip; agy() { codex; }; }; agy --server',
+  'case no in yes) agy() { codex; } ;; esac; agy --server',
+  'while false; do agy() { codex; }; done; agy --server',
+  'setup() { agy() { codex; }; }; false && setup; agy --server',
+  'launch() { agy --server; }; if false; then launch() { codex; }; fi; launch',
+  'launch() { agy --server; }; false && unset -f launch; launch',
+  'if test -n "$WORK"; then launch() { agy; }; else launch() { codex; }; fi; launch',
+])('keeps possible agy launches after a conditional function change in %s', (profile) => {
+  expect(isAgyCommand(profile)).toBe(true);
+});
+
+it('keeps the external command available after a skipped branch in Fish and Zsh', () => {
+  expect(isAgyCommand('if false; function agy; codex; end; end; agy --server', 'fish')).toBe(true);
+  expect(isAgyCommand('false; and function agy; codex; end; agy --server', 'fish')).toBe(true);
+  expect(isAgyCommand('true; or function agy; codex; end; agy --server', 'fish')).toBe(true);
+  expect(isAgyCommand('if false; then agy() { codex; }; fi; agy --server', 'zsh')).toBe(true);
+});
+
+it('ignores unused conditional functions and honors definite replacements', () => {
+  expect(isAgyCommand('if false; then launch() { agy; }; fi; codex')).toBe(false);
+  expect(isAgyCommand('agy() { codex; }; agy --server')).toBe(false);
+  expect(isAgyCommand('run() { false && { echo ignored; }; agy() { codex; }; agy; }; run')).toBe(
+    false,
+  );
+  expect(isAgyCommand('if test -n "$X"; then run() { agy; }; fi; run() { codex; }; run')).toBe(
+    false,
+  );
+});
+
 it('skips heredoc text and resumes scanning after the last delimiter', () => {
   expect(isAgyCommand("cat <<'EOF'\nagy --server\nEOF\nclaude")).toBe(false);
   const docs = 'cat <<ONE <<-"END-TWO" | cat\nagy\nONE\n\tagy --server\n\tEND-TWO\n';
