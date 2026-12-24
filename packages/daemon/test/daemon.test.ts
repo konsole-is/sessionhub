@@ -1519,7 +1519,15 @@ describe('daemon over its socket', () => {
     });
     await setConfig({
       agents: {
-        codex: { command: '(codex() { agy; }); codex', resume: null },
+        codex: {
+          command: '(codex() { agy; }); [[ -n "$MODE" && agy == "$MODE" ]]; codex',
+          resume: null,
+        },
+        afterLoop: {
+          command: `true | while true; do export ${variable}="${work}"; break; done; agy`,
+          resume: null,
+        },
+        insideLoop: { command: `echo work | while read ${variable}; do agy; done`, resume: null },
         claude: { command: 'agents=(agy); (( agy + 1 )); claude', resume: null },
         background: { command: `declare -gx ${variable}="${work}" & wait; agy`, resume: null },
         pipeline: { command: `declare -gx ${variable}="${work}" | cat; agy`, resume: null },
@@ -1545,6 +1553,12 @@ describe('daemon over its socket', () => {
     ]);
     expect(await check('pipeline')).toMatchObject([
       { agent: 'gemini', configDir: join(home, '.gemini', 'config') },
+    ]);
+    expect(await check('afterLoop')).toMatchObject([
+      { agent: 'gemini', configDir: join(home, '.gemini', 'config'), hooks: false },
+    ]);
+    expect(await check('insideLoop')).toMatchObject([
+      { agent: 'gemini', configDir: '', problem: expect.stringContaining('--config-dir') },
     ]);
     expect(await check('loop')).toMatchObject([
       { agent: 'gemini', configDir: join(home, '.gemini', 'config'), hooks: false },

@@ -236,6 +236,32 @@ it('keeps Bash pipeline changes in the stage that made them', () => {
   expect(agyCommand('{ declare -gx HOME=/work; }; agy')).toEqual({ home: '/work' });
 });
 
+it('distinguishes Bash conditional operands from agent launches', () => {
+  expect(isAgyCommand('[[ -n "$HOME" && agy == "$MODE" ]]; codex')).toBe(false);
+  expect(isAgyCommand('if [[ "$MODE" == local || agy ]]; then claude; fi')).toBe(false);
+  expect(isAgyCommand('[[ " ]] " && ( agy == "$MODE" ) ]]; codex')).toBe(false);
+  expect(agyCommand('[[ ( agy == "$MODE" ) ]] && HOME=/bar agy')).toEqual({ home: '/bar' });
+  expect(agyCommand('if [[ "$MODE" == agy ]]; then agy; fi')).toEqual({ home: undefined });
+  expect(isAgyCommand('echo [[ && agy')).toBe(true);
+});
+
+it('keeps Bash loop conditions, branches and bodies in the same pipeline stage', () => {
+  const inherited = { home: undefined };
+  expect(agyCommand('true | while true; do export HOME=/work; break; done; agy')).toEqual(
+    inherited,
+  );
+  expect(agyCommand('until false; do HOME=/work; break; done | cat; agy')).toEqual(inherited);
+  expect(agyCommand('true | if true; then export HOME=/work; fi; agy')).toEqual(inherited);
+  expect(agyCommand('echo /work | while read HOME; do agy; done')).toEqual({ home: null });
+  expect(agyCommand('while read HOME; do agy; done | cat')).toEqual({ home: null });
+  expect(
+    agyCommand('true | while true; do if true; then { HOME=/fixed agy; }; fi; break; done'),
+  ).toEqual({ home: '/fixed' });
+  expect(agyCommand('true | for HOME in /work; do while false; do :; done; done; agy')).toEqual(
+    inherited,
+  );
+});
+
 it('keeps complete Bash loops in their pipeline stage', () => {
   const inherited = { home: undefined };
   expect(agyCommand('true | for HOME in /work; do :; done; agy')).toEqual(inherited);

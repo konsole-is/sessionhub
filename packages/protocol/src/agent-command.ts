@@ -371,11 +371,21 @@ function startsRedirect(line: string, i: number, shell: string) {
 }
 
 /** A shell word with outer quotes removed and nested expansions left unevaluated. */
-function shellWord(line: string, start: number, shell: string, splitGroups: boolean) {
+function shellWord(
+  line: string,
+  start: number,
+  shell: string,
+  mode: 'simple' | 'command' | 'argument',
+) {
   const closers: string[] = [];
   let word = '';
   let position: 'command' | 'argument' | 'inside' = 'command';
   let i = start;
+  if (mode === 'command' && shell === 'bash' && /^\[\[(?=\s)/.test(line.slice(start))) {
+    closers.push(']]');
+    word = '[[';
+    i += 2;
+  }
   for (; i < line.length; i++) {
     const c = line[i]!;
     const next = line[i + 1];
@@ -385,7 +395,15 @@ function shellWord(line: string, start: number, shell: string, splitGroups: bool
       if (next !== ')') return { word: '', end: start };
       return { word: word + '))', end: i + 2 };
     }
-    if (!close && splitGroups && (c === '(' || c === ')')) {
+    if (
+      close === ']]' &&
+      c === ']' &&
+      next === ']' &&
+      /[\s)]/.test(line[i - 1]!) &&
+      /^(?:[\s;&|)<>]|$)/.test(line.slice(i + 2))
+    )
+      return { word: word + ']]', end: i + 2 };
+    if (!close && mode !== 'simple' && (c === '(' || c === ')')) {
       if (shell === 'bash' && i === start && c === '(' && next === '(') {
         closers.push('))');
         word += '((';
@@ -483,7 +501,7 @@ type ShellCall = ReturnType<typeof shellWords> & {
 };
 interface ShellGroup {
   name?: string;
-  loop?: boolean;
+  end?: 'fi' | 'done' | '}';
   pipeline?: boolean;
   conditional?: boolean;
   calls: ShellCall[];
@@ -593,9 +611,17 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
       if (separator === '&&' || separator === '||') shortCircuit = true;
       if (pipelineGroups) {
         const parent = groups.at(-1);
-        if (parent?.loop && cases.at(-1) !== 'pattern') parent.depth += parsed.loopBodies;
-        for (let i = 0; i < parsed.depth; i++) {
-          groups.push({ conditional, pipeline: afterPipe, calls: [], subshell: false, depth: 1 });
+        if (parent?.end === 'done' && cases.at(-1) !== 'pattern') parent.depth += parsed.loopBodies;
+        for (const end of parsed.groupEnds) {
+          if (cases.at(-1) === 'pattern') break;
+          groups.push({
+            conditional,
+            end,
+            pipeline: afterPipe,
+            calls: [],
+            subshell: false,
+            depth: end === 'done' ? 0 : 1,
+          });
           afterPipe = false;
         }
         if (words.length || separator === '(') {
@@ -647,7 +673,7 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
       ) {
         groups.push({
           conditional,
-          loop: true,
+          end: 'done',
           pipeline: parsed.pipeline,
           calls: [],
           subshell: false,
@@ -657,7 +683,7 @@ function* shellCommands(command: string, shell: string, mode: 'simple' | 'compou
       }
       const group = groups.at(-1);
       if (group) {
-        const closes = !casePattern && keyword === (fish ? 'end' : group.loop ? 'done' : '}');
+        const closes = !casePattern && keyword === (fish ? 'end' : (group.end ?? '}'));
         if (executable && !closes) group.calls.push(parsed);
         if (!pipelineGroups) group.depth += parsed.depth;
         if (fishBlock) group.depth++;
@@ -715,6 +741,7 @@ function shellWords(
   let depth = 0;
   let branchStarts = 0;
   let loopBodies = 0;
+  const groupEnds: ('fi' | 'done' | '}')[] = [];
   let previousPrefix = '';
   const words: string[] = [];
   const spans: Span[] = [];
@@ -746,7 +773,12 @@ function shellWords(
       continue;
     }
     const start = i;
-    const { word, end } = shellWord(command, start, shell, mode === 'compound');
+    const { word, end } = shellWord(
+      command,
+      start,
+      shell,
+      mode === 'simple' ? 'simple' : words.length || target ? 'argument' : 'command',
+    );
     if (end === start) break;
     i = end;
     const descriptor =
@@ -769,6 +801,9 @@ function shellWords(
             depth++;
           if (shell === 'fish' ? word === 'and' || word === 'or' : word === 'if' || word === 'do')
             branchStarts++;
+          if (word === '{') groupEnds.push('}');
+          if (shell === 'bash' && word === 'if') groupEnds.push('fi');
+          if (shell === 'bash' && (word === 'while' || word === 'until')) groupEnds.push('done');
           if (word === 'do') loopBodies++;
           previousPrefix = word;
           continue;
@@ -792,6 +827,7 @@ function shellWords(
     depth,
     branchStarts,
     loopBodies,
+    groupEnds,
   };
 }
 
