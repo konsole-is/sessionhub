@@ -1434,6 +1434,55 @@ describe('daemon over its socket', () => {
     }
   });
 
+  it.skipIf(process.platform === 'win32')(
+    'keeps Fish lookups and unused helpers out of Gemini setup',
+    async () => {
+      await restartDaemon(undefined, { env: { ...daemonEnv(), PATH: home, SHELL: '/bin/fish' } });
+      await setConfig({
+        agents: {
+          codex: { command: 'command -q agy; and codex', resume: null },
+          claude: { command: 'function helper; agy; end; claude', resume: null },
+        },
+      });
+      for (const profile of ['codex', 'claude']) {
+        expect(await client.request('install.status', { profile })).toMatchObject([
+          { agent: profile },
+        ]);
+      }
+    },
+  );
+
+  it('checks Gemini sign-in in the same home for profile, list and folder requests', async () => {
+    const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
+    const work = join(home, 'work home');
+    mkdirSync(work);
+    writeProgram(
+      home,
+      'agy',
+      `[ "$*" = "login --status" ] || exit 2
+      case "$${variable}" in *"work home") exit 1 ;; *) exit 0 ;; esac`,
+    );
+    await restartDaemon(undefined, {
+      env: { ...daemonEnv(), USERPROFILE: home, PATH: home + delimiter + process.env.PATH },
+    });
+    await setConfig({
+      agents: {
+        gemini: { command: 'agy --server', resume: null },
+        work: { command: `${variable}="${work}" agy --server`, resume: null },
+      },
+    });
+    const target = { agent: 'gemini', configDir: join(work, '.gemini', 'config') } as const;
+    const expected = { ...target, auth: 'signed-out' };
+    expect(await client.request('install.status', { profile: 'work' })).toMatchObject([expected]);
+    expect(await client.request('install.status', { agent: 'gemini' })).toContainEqual(
+      expect.objectContaining(expected),
+    );
+    expect(await client.request('install.status', target)).toMatchObject([expected]);
+    expect(
+      await client.request('install.status', { agent: 'gemini', configDir: '~/.gemini/config' }),
+    ).toMatchObject([{ auth: 'signed-in' }]);
+  });
+
   it('chooses Gemini setup only when the profile calls its shell function', async () => {
     const variable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
     const work = join(home, 'work');

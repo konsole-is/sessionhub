@@ -87,6 +87,11 @@ function hooksFor(prefix: string) {
   };
 }
 
+function geminiRoot(configDir: string) {
+  if (basename(configDir) === 'config' && basename(dirname(configDir)) === '.gemini')
+    return dirname(configDir);
+}
+
 const format = (data: unknown) => JSON.stringify(data, null, 2) + '\n';
 
 /** Repairs or removes only entries that still match the last install. Conflicts appear in problem. */
@@ -229,10 +234,7 @@ export function geminiSetup(
   });
   status.skills = installed.every(Boolean);
   if (action !== 'remove') {
-    const root =
-      basename(configDir) === 'config' && basename(dirname(configDir)) === '.gemini'
-        ? dirname(configDir)
-        : join(home, '.gemini');
+    const root = geminiRoot(configDir) ?? join(home, '.gemini');
     for (const folder of ['antigravity-cli/skills', 'skills']) {
       for (const [name, markdown] of skills) {
         const file = join(root, folder, name, 'SKILL.md');
@@ -284,7 +286,11 @@ export function geminiSetup(
 /** A missing executable has no login status. A failed check leaves the login status unknown. */
 export async function geminiAvailability(
   env: NodeJS.ProcessEnv,
+  configDir?: string,
 ): Promise<Pick<InstallStatus, 'available' | 'auth'>> {
+  const root = configDir && geminiRoot(configDir);
+  if (root)
+    env = { ...env, [process.platform === 'win32' ? 'USERPROFILE' : 'HOME']: dirname(root) };
   if (!availableAgents(env).includes('gemini')) return { available: false };
   try {
     await run('agy', ['login', '--status'], { env, timeout: 3000, killSignal: 'SIGKILL' });

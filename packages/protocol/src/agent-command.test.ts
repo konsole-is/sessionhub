@@ -133,6 +133,42 @@ it.each(['-v', '-V', '-pv', '-p -V'])('ignores a command %s lookup of agy', (fla
   expect(isAgyCommand('command ' + flags + ' agy && command -p agy --server')).toBe(true);
 });
 
+it.each(['-q', '-s', '-a', '-v', '-sq', '-vq', '--query', '--quiet', '--search', '--all'])(
+  'distinguishes a Fish command %s lookup from a later launch',
+  (flag) => {
+    const lookup = 'command ' + flag + ' agy; and ';
+    expect(isAgyCommand(lookup + 'codex', 'fish')).toBe(false);
+    expect(isAgyCommand(lookup + 'command agy --server', 'fish')).toBe(true);
+  },
+);
+
+it('keeps command -p launches in Bash and plain command launches in Fish', () => {
+  expect(isAgyCommand('command -p agy --server', 'bash')).toBe(true);
+  expect(isAgyCommand('command agy --server', 'fish')).toBe(true);
+});
+
+it('only scans a Fish function when the profile calls it', () => {
+  const definition = 'function launch; if true; echo ready; end; agy --server; end; ';
+  expect(isAgyCommand(definition + 'codex', 'fish')).toBe(false);
+  expect(isAgyCommand(definition + 'launch', 'fish')).toBe(true);
+  expect(isAgyCommand(definition + 'functions -e launch; launch', 'fish')).toBe(false);
+  expect(isAgyCommand(definition + 'agy --server', 'fish')).toBe(true);
+  expect(isAgyCommand('function --help; agy --server', 'fish')).toBe(true);
+});
+
+it('resolves shell-specific Gemini launches and home changes', () => {
+  expect(agyCommand('launch() { agy; }; HOME=/work noglob launch', 'zsh')).toEqual({
+    home: '/work',
+  });
+  expect(agyCommand('builtin export HOME=/work; agy', 'zsh')).toEqual({ home: null });
+  expect(agyCommand('launch() { agy; }; time -p launch')).toEqual({ home: undefined });
+  for (const shell of ['csh', 'tcsh']) {
+    expect(agyCommand('setenv HOME "/work home"; agy', shell)).toEqual({ home: '/work home' });
+    expect(agyCommand('setenv HOME "~/work"; agy', shell)).toEqual({ home: null });
+    expect(agyCommand('unsetenv HOME; agy', shell)).toEqual({ home: null });
+  }
+});
+
 it('distinguishes explicit, inherited and uncertain Antigravity homes', () => {
   expect(agyCommand('env HOME="/work home" agy --server')).toEqual({ home: '/work home' });
   expect(agyCommand('agy --server')).toEqual({ home: undefined });

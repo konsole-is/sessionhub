@@ -1162,33 +1162,28 @@ export class Daemon {
     const profiles = Object.values(this.config.agents)
       .map(({ command }) => this.geminiEnvironment(command))
       .filter((env) => env !== undefined);
-    const folders = new Map<string, { status: InstallStatus; env: NodeJS.ProcessEnv }>();
+    const folders = new Map<string, InstallStatus>();
     const add = (env: NodeJS.ProcessEnv, managedOnly = false) => {
       const status = geminiSetup('~/.gemini/config', this.geminiCallback, 'status', { env });
       if (managedOnly && !status.managed) return;
       const key = realPathOrSame(status.configDir);
-      if (!folders.has(key)) folders.set(key, { status, env });
+      if (!folders.has(key)) folders.set(key, status);
     };
     add(this.env, profiles.length > 0 && !profiles.includes(this.env));
     for (const env of profiles) {
       if (env && env !== this.env) add(env);
     }
     return Promise.all(
-      Array.from(folders.values(), async ({ status, env }) => ({
+      Array.from(folders.values(), async (status) => ({
         ...status,
-        ...(await geminiAvailability(env)),
+        ...(await geminiAvailability(this.env, status.configDir)),
       })),
     );
   }
 
   private async geminiStatus(dir = '~/.gemini/config', env = this.env): Promise<InstallStatus[]> {
-    const availability = await geminiAvailability(env);
-    return [
-      {
-        ...geminiSetup(dir, this.geminiCallback, 'status', { env }),
-        ...availability,
-      },
-    ];
+    const status = geminiSetup(dir, this.geminiCallback, 'status', { env });
+    return [{ ...status, ...(await geminiAvailability(this.env, status.configDir)) }];
   }
 
   private unknownConfigDir(agent: NonNullable<InstallStatus['agent']>): InstallStatus[] {
