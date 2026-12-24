@@ -20,6 +20,7 @@ import {
   claudeCommand,
   codexCommand,
   DEFAULT_AGENTS,
+  isAgyCommand,
   modelTemplate,
   RpcError,
   resolveWorktreeSettings,
@@ -30,11 +31,7 @@ import { codexLaunchPrompt } from '../agents/codex-events.ts';
 import { terminalHistoryOf } from '../agents/terminal-history.ts';
 import { preparerFor } from '../agents/worktree-preparers.ts';
 import type { AgentLaunch } from '../agents/inbox-of.ts';
-import {
-  instructionsFor,
-  isDirectClaude,
-  programName as agentProgramName,
-} from '../agents/launch-instructions.ts';
+import { instructionsFor, isDirectClaude } from '../agents/launch-instructions.ts';
 import { PROJECT_LAUNCH_RULE } from '../agents/project-skill.ts';
 import { GeminiServer } from '../agents/gemini-server.ts';
 import { watchGeminiExit } from '../agents/gemini-exit.ts';
@@ -2178,7 +2175,8 @@ export class SessionService {
       return null;
     }
     const id = this.agentTerminal(sessionId)!.id;
-    if (agentProgramName(this.launches.get(id)?.command ?? '').toLowerCase() === 'agy') return null;
+    const launch = this.launches.get(id);
+    if (launch && isAgyCommand(launch.command, launch.shell)) return null;
     const before = this.messages.get(id);
     const mustWait =
       before || this.typing.has(id) || this.drafts.has(id) || this.dialogOpen(sessionId);

@@ -3671,6 +3671,9 @@ describe('daemon over its socket', () => {
       it.each([
         'agy --server',
         'agy  --server',
+        'NO_COLOR=1 agy --server',
+        'env NO_COLOR=1 agy --server',
+        'command agy --server',
         '"$HOME/agy" --server',
         '"$HOME/tools dir/agy.exe" --server',
       ])('never types an automatic message into %s during onboarding', async (command) => {
@@ -3694,10 +3697,7 @@ describe('daemon over its socket', () => {
         expect(existsSync(join(home, 'starts'))).toBe(command === 'agy --server');
       });
 
-      it('delivers messages to a custom Gemini profile running another program', async () => {
-        await useGemini();
-        await setConfig({ agents: { gemini: { command: fakeAgentCommand, resume: null } } });
-        const { id } = await daemon.sessions.create({ cwd: repo });
+      const expectParentMessage = async (id: string) => {
         await launchArgs(id);
         await daemon.sessions.refreshAgents();
         const sent = await daemon.sessions.deliverToAgent(id, 'message from a parent', {
@@ -3706,6 +3706,23 @@ describe('daemon over its socket', () => {
         expect(sent).toBe(true);
         const [agent] = daemon.sessions.terminals(id);
         await waitFor(() => daemon.host.buffer(agent!.id).includes('got: message from a parent'));
+      };
+
+      it('delivers messages to a custom Gemini profile running another program', async () => {
+        await useGemini();
+        await setConfig({ agents: { gemini: { command: fakeAgentCommand, resume: null } } });
+        const { id } = await daemon.sessions.create({ cwd: repo });
+        await expectParentMessage(id);
+      });
+
+      it('delivers messages to Codex when its home folder is named agy', async () => {
+        writeProgram(home, 'codex', `exec ${fakeAgentCommand} "$@"`);
+        await restartDaemon(undefined, {
+          env: { ...daemonEnv(), PATH: home + delimiter + process.env.PATH },
+        });
+        await setConfig({ agents: { codex: { command: 'CODEX_HOME=~/agy codex', resume: null } } });
+        const { id } = await daemon.sessions.create({ cwd: repo, agent: 'codex' });
+        await expectParentMessage(id);
       });
 
       it('reports a failed start while a helper still holds stderr open', async () => {

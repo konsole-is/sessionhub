@@ -34,7 +34,7 @@ const BY_PROGRAM: ReadonlyMap<string, AgentInstructions> = new Map([
 
 /** The name of the program that a command line runs: the file name of its first word, without `.exe`. */
 export function programName(command: string): string {
-  const first = /^\s*("[^"]*"|'[^']*'|\S+)(?=\s|$)/.exec(command)?.[1] ?? '';
+  const first = command.trim().split(/\s+/)[0] ?? '';
   return basename(first.replaceAll(/^["']|["']$/g, '')).replace(/\.(exe|cmd)$/i, '');
 }
 

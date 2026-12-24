@@ -47,7 +47,7 @@ function templateWords(template: string): string[] {
 
 /** Recognizes Codex and literal CODEX_HOME assignments in a profile's launch command. */
 export function codexCommand(command: string, shell = 'bash') {
-  return agentCommand(command, 'codex', 'CODEX_HOME', shell);
+  return agentCommand(command, 'codex', shell, 'CODEX_HOME');
 }
 
 /** Codex arguments before a shell separator, comment or `--`, or null for another program. */
@@ -58,7 +58,12 @@ export function codexArguments(command: string, shell = 'bash'): string[] | null
 }
 
 export function claudeCommand(command: string, shell = 'bash') {
-  return agentCommand(command, 'claude', 'CLAUDE_CONFIG_DIR', shell);
+  return agentCommand(command, 'claude', shell, 'CLAUDE_CONFIG_DIR');
+}
+
+/** Includes custom launches through env, command or exec. */
+export function isAgyCommand(command: string, shell = 'bash'): boolean {
+  return agentCommand(command, 'agy', shell).matches;
 }
 
 /**
@@ -255,7 +260,7 @@ function shellWords(command: string, shell: string, argumentsAt?: number, start?
   return { words, spans, end: insertion, stop: i, redirects };
 }
 
-function agentCommand(command: string, agent: string, variable: string, shell: string) {
+function agentCommand(command: string, agent: string, shell: string, variable?: string) {
   const { words, spans } = shellWords(command, shell);
   let foreground: string | undefined;
   let home: string | undefined;
@@ -267,17 +272,18 @@ function agentCommand(command: string, agent: string, variable: string, shell: s
     if (env && (word === '-u' || word === '--unset')) {
       const key = words[++index];
       if (key === 'HOME') changesHome = true;
-      if (key === variable) home = `~/.${agent}`;
+      if (variable && key === variable) home = `~/.${agent}`;
       continue;
     }
     if (
+      variable &&
       env &&
       ['-i', '--ignore-environment', '-', `--unset=${variable}`, `-u${variable}`].includes(word)
     )
       home = `~/.${agent}`;
     if (word.startsWith('HOME=') || (env && ['-uHOME', '--unset=HOME'].includes(word)))
       changesHome = true;
-    if (word.startsWith(variable + '=')) home = word.slice(variable.length + 1);
+    if (variable && word.startsWith(variable + '=')) home = word.slice(variable.length + 1);
     if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) continue;
     if (
       (exec && /^-[cl]*a$/.test(word)) ||
@@ -291,7 +297,7 @@ function agentCommand(command: string, agent: string, variable: string, shell: s
       .split(/[\\/]/)
       .at(-1)!
       .replace(/\.(exe|cmd)$/i, '');
-    if (program === agent)
+    if (program === agent || (agent === 'agy' && program.toLowerCase() === agent))
       return {
         matches: true,
         program: word,

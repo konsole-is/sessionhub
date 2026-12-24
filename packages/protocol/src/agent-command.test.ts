@@ -1,5 +1,11 @@
 import { expect, it } from 'vitest';
-import { addAgentArguments, bashCommands, claudeCommand, codexCommand } from './agent-command.ts';
+import {
+  addAgentArguments,
+  bashCommands,
+  claudeCommand,
+  codexCommand,
+  isAgyCommand,
+} from './agent-command.ts';
 
 it('keeps shell separators in arguments and skips comments between commands', () => {
   expect(
@@ -42,6 +48,13 @@ it('reads an escaped space in an assigned Codex home', () => {
     exec: false,
     home: '/tmp/work profile',
   });
+});
+
+it('recognizes agy after Fish assignments and skips the name passed to exec', () => {
+  expect(isAgyCommand('LABEL="work`copy" exec "/opt/work tools/AGY.exe" --server', 'fish')).toBe(
+    true,
+  );
+  expect(isAgyCommand('exec -a agy codex')).toBe(false);
 });
 
 it('stops at the program that env runs', () => {
