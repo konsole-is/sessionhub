@@ -200,6 +200,16 @@ function scanAgy(
       !!writesInArithmetic(scope, index[2]!)
     );
   };
+  const integerTarget = (scope: Scope, word: string) => {
+    const names = new Set([word.split('[', 1)[0]!]);
+    for (const name of names) {
+      if (scope.integerScopes.findLast((frame) => frame.has(name))?.get(name)) return true;
+      for (const [target, refs] of scope.referrers) {
+        if (refs.includes(name)) names.add(target);
+      }
+    }
+    return false;
+  };
   const bashAssignments = (
     scope: Scope,
     { words, spans, command }: ShellCall,
@@ -691,8 +701,10 @@ function scanAgy(
       if (words.slice(index + 1).some((arg) => writesInArithmetic(scope, arg))) scope.home = null;
       return;
     }
-    const assigns = (word: string) =>
-      targets((key) => mayAssign(word, key)) || indexWrites(scope, word);
+    const assigns = (word: string, numeric: boolean) =>
+      targets((key) => mayAssign(word, key)) ||
+      indexWrites(scope, word) ||
+      (shell === 'bash' && !numeric && integerTarget(scope, word));
     if (
       shell === 'bash' &&
       (program === 'test' || program === '[') &&
@@ -705,7 +717,7 @@ function scanAgy(
       return;
     }
     if (program === 'read') {
-      if (readAssigns(words, index + 1, shell, assigns)) scope.home = null;
+      if (readAssigns(parsed, index + 1, assigns)) scope.home = null;
       return;
     }
     const removal = functionRemoval(shell, words, index);
@@ -1087,11 +1099,13 @@ function mayAssign(name: string, variable: string): boolean {
   return name === variable || name.startsWith(variable + '[') || /[$`]/.test(name);
 }
 
+const integerLiteral = /^[+-]?\d+$/;
+
 function printfAssigns(
   words: string[],
   index: number,
   shell: string,
-  assigns: (word: string) => boolean,
+  assigns: (word: string, numeric: boolean) => boolean,
 ): boolean {
   let target: string | undefined;
   while (index < words.length) {
@@ -1101,16 +1115,26 @@ function printfAssigns(
     else break;
     index++;
   }
-  return !!target && index < words.length && assigns(target);
+  if (words[index] === '--') index++;
+  if (!target || index >= words.length) return false;
+  const format = words[index]!;
+  const numeric =
+    integerLiteral.test(format) ||
+    /^%[diu]$/.test(format) ||
+    (format === '%s' && words.slice(index + 1).every((arg) => integerLiteral.test(arg)));
+  return assigns(target, numeric);
 }
 
 function readAssigns(
-  words: string[],
+  { words, shell, redirects, hereString }: ShellCall,
   index: number,
-  shell: string,
-  assigns: (word: string) => boolean,
+  assigns: (word: string, numeric: boolean) => boolean,
 ): boolean {
-  const target = (word: string) => assigns(shell === 'zsh' ? word.split('?', 1)[0]! : word);
+  let array: string | undefined;
+  let numeric =
+    redirects.length === 1 && redirects[0] === '<<<' && integerLiteral.test(hereString ?? '');
+  const target = (word: string) =>
+    assigns(shell === 'zsh' ? word.split('?', 1)[0]! : word, numeric);
   while (words[index]?.startsWith('-')) {
     const option = words[index++]!;
     if (option === '--') break;
@@ -1119,9 +1143,12 @@ function readAssigns(
       const arg = /^-[eErs]*([adinNptu])(.*)$/.exec(option);
       if (!arg) continue;
       const value = arg[2] || words[index++];
-      if (arg[1] === 'a') return !!value && target(value);
+      if (arg[1] === 'u') numeric = false;
+      if (arg[1] === 'a') array = value;
     }
   }
+  if (array) return target(array);
+  if (shell === 'bash' && index >= words.length) return target('REPLY');
   return words.slice(index).some(target);
 }
 
@@ -1349,6 +1376,7 @@ function shellWords(
   const arithmetic: string[] = [];
   const subscripts: string[] = [];
   const redirects: string[] = [];
+  let hereString: string | undefined;
   let fd = '';
   const heredocs: Heredoc[] = [];
   let target: string | undefined;
@@ -1413,6 +1441,7 @@ function shellWords(
     const descriptor =
       /^\d+$/.test(command.slice(start, end)) && startsRedirect(command, end, shell);
     if (descriptor) fd = word;
+    if (target === '<<<') hereString = word;
     if (mode === 'compound' && (target === '<<' || target === '<<-'))
       heredocs.push({ delimiter: word, stripTabs: target === '<<-' });
     if (!target && !descriptor) {
@@ -1456,6 +1485,7 @@ function shellWords(
     end: insertion,
     stop: i,
     redirects,
+    hereString,
     heredocs,
     depth,
     branchStarts,

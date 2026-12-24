@@ -1432,6 +1432,36 @@ it('leaves the Gemini folder unknown for Bash writes through variable references
 });
 
 it.each([
+  "declare -i n; printf -v n %s 'HOME=42'",
+  "declare -i n; printf -vn 'HOME=%d' 42",
+  "declare -i n; printf -v 'n[1]' %s 'HOME=42'",
+  "declare -i n; read -r n <<< 'HOME=42'",
+  "declare -i n; read -a n <<< 'HOME=42'",
+  "declare -i REPLY; read -r <<< 'HOME=42'",
+  'declare -i n; read n < input',
+  'declare -i n; read -a n -u 3 <<< 42',
+  'run() { local -i n; printf -v n %s "$value"; }; run',
+  'declare -i n; declare -n ref=n; printf -v ref %s HOME=42',
+])('avoids guessing the Gemini home after a Bash builtin writes an integer in %s', (setup) => {
+  expect(agyCommand(setup + '; agy')?.home).toBeNull();
+});
+
+it.each([
+  "printf -v n %s 'HOME=42'",
+  "read n <<< 'HOME=42'",
+  'declare -i n; printf -v n %d 42',
+  'declare -i n; printf -v n -- %s 42',
+  'declare -i n; printf -v n 42',
+  'declare -i n; read -r n <<< 42',
+  "declare -i n; (read n <<< 'HOME=42')",
+  "declare -i n; run() { local n; printf -v n %s 'HOME=42'; }; run",
+  "declare -i n; declare +i n; read n <<< 'HOME=42'",
+  "declare -i n; printf 'HOME=42' | read n",
+])('keeps the inherited Gemini home for a safe Bash builtin write in %s', (setup) => {
+  expect(agyCommand(setup + '; agy')).toEqual({ home: undefined });
+});
+
+it.each([
   "declare -i count=0; count='HOME=42'",
   'typeset -ix count; export count="HOME=42"',
   'declare -i count; count+="HOME=42"',

@@ -1914,6 +1914,14 @@ describe('daemon over its socket', () => {
           command: `bash -c 'declare -i count=0; count="${variable}=42"; agy --server'`,
           resume: null,
         },
+        formattedInteger: {
+          command: `bash -c 'declare -i n; printf -v n %s "${variable}=42"; agy --server'`,
+          resume: null,
+        },
+        readInteger: {
+          command: `bash -c 'declare -i n; read n <<< "${variable}=42"; agy --server'`,
+          resume: null,
+        },
         selection: {
           command: `ksh93 -c 'select ${variable} in /one /two; do agy --server; done'`,
           resume: null,
@@ -1944,6 +1952,8 @@ describe('daemon over its socket', () => {
       'nested',
       'arithmetic',
       'integer',
+      'formattedInteger',
+      'readInteger',
       'reference',
       'selection',
       'exported',
