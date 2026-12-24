@@ -22,7 +22,8 @@ test('reopen both terminal screens and keep the reading position through a resiz
     const columns = async () => {
       const { cols } = await client.request('terminals.attach', { terminalId, latest: true });
       await client.request('terminals.detach', { terminalId });
-      return cols!;
+      if (!cols || cols < 1) throw new Error('The active terminal has no width.');
+      return cols;
     };
     app = await launchApp(daemon);
     const page = app.window;
@@ -30,19 +31,36 @@ test('reopen both terminal screens and keep the reading position through a resiz
     const rows = terminal.locator('.xterm-rows');
     const lines = rows.locator(':scope > div');
     const visible = () => lines.allTextContents();
-    const reopen = async () => {
+    const reopen = async (history?: string[]) => {
       const before = await visible();
+      const originalCols = await columns();
       await page.reload();
-      await expect.poll(visible).toEqual(before);
+      await expect(async () => {
+        const cols = await columns();
+        const after = await visible();
+        if (!history || cols === originalCols) {
+          expect(after).toEqual(before);
+          return;
+        }
+        // Fitting the saved pane can change its width by one cell. The prompt stays on the last row.
+        const wrapped: string[] = [];
+        for (const line of history) {
+          for (let x = 0; x < line.length; x += cols) wrapped.push(line.slice(x, x + cols));
+        }
+        expect(after).toEqual([...wrapped, before.at(-1)!].slice(-before.length));
+      }).toPass({ timeout: 10_000 });
     };
     const reset = async (name: string, charset = '') => {
       const cols = await columns();
       const output = Array.from(
         { length: 510 },
-        (_, i) => (name + '-' + i).padEnd(cols - 1, '.') + '!\r\n',
+        (_, i) => (name + '-' + i).padEnd(cols - 1, '.') + '!',
       );
-      await write('\x1bc' + name + ' start\r\n' + output.join('') + name + ' prompt>' + charset);
+      await write(
+        '\x1bc' + name + ' start\r\n' + output.join('\r\n') + '\r\n' + name + ' prompt>' + charset,
+      );
       await expect(rows).toContainText(name + ' prompt>');
+      return output;
     };
     const resizeWhileReading = async (name: string) => {
       const screen = terminal.locator('.xterm-screen');
@@ -64,8 +82,8 @@ test('reopen both terminal screens and keep the reading position through a resiz
     };
 
     await expect(rows).toContainText('fake agent ready');
-    await reset('shell', '\x1b(A');
-    await reopen();
+    const history = await reset('shell', '\x1b(A');
+    await reopen(history);
     await write('#\x1b(B');
     await expect(rows).toContainText('shell prompt>£');
     const shell = await visible();
@@ -80,7 +98,7 @@ test('reopen both terminal screens and keep the reading position through a resiz
     await terminal.locator('.xterm-screen').click();
     await page.keyboard.type('more');
     await expect(rows).toContainText('shell prompt>£more');
-    await reopen();
+    await reopen(history);
     await reset('reset');
     await resizeWhileReading('reset');
   } finally {
