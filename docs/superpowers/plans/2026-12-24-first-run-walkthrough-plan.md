@@ -248,7 +248,7 @@ lookAgain(): Promise<boolean>;
 ## Step 7. Test and document the walkthrough
 
 - [x] Add `apps/desktop/e2e/walkthrough.spec.ts` on a test daemon with no session. The welcome screen shows. The test adds a folder with one repository and sees the count 1. It turns auto-fix on and reads it from the configuration. `sessions-tour.spec.ts` already takes the tour itself. A restart of the app shows no welcome screen. It came with step 6.
-- [ ] Rewrite the start of the README section on connecting agents: open the app and follow setup. Keep the commands for people who prefer a terminal. The README and `docs/development.md` already describe the tour. Steps 9 and 11 extend them.
+- [x] Rewrite the start of the README section on connecting agents: open the app and follow setup. Keep the commands for people who prefer a terminal. The README and `docs/development.md` already describe the tour. Steps 9 and 11 extend them.
 - [ ] Run `make check` and `make e2e-app`. Open a PR.
 
 ## Step 8. Agree on the reviews tour

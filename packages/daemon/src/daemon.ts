@@ -97,9 +97,9 @@ const HANDLED_HOOKS_KEPT = 1000;
 const REMINDER_TIMEOUT_MS = 1800;
 
 /**
- * How long the answer to the first hook event of a session waits for the first snapshot of
- * its main checkout. It must stay below HOOK_ANSWER_MS of the CLI hook, which gives up on
- * the answer of an event other than Stop.
+ * How long after its arrival the first hook event of a session can wait for the first snapshot
+ * of its main checkout. The start of a session in a new worktree waits as long. It must stay
+ * below HOOK_ANSWER_MS of the CLI hook, which gives up on the answer of an event other than Stop.
  */
 export const FIRST_SNAPSHOT_WAIT_MS = 1200;
 
@@ -618,6 +618,7 @@ export class Daemon {
    * going with a reminder.
    */
   private async answerHook(params: unknown): Promise<HookAnswer | null> {
+    const arrivedAt = performance.now();
     const parsed = hookEventSchema.safeParse(params);
     if (!parsed.success)
       throw new RpcError('the hook event does not have the expected form', 'invalid');
@@ -651,10 +652,13 @@ export class Daemon {
         if (!current) return null;
       }
       const run = event.event === 'PostToolUse' ? agentRun() : undefined;
+      // The hook gives up at a fixed time after it sent the event. The work above counts too: on
+      // a slow disk, one write to the database can take longer than the whole wait.
+      const left = Math.max(0, arrivedAt + FIRST_SNAPSHOT_WAIT_MS - performance.now());
       // An edit that the agent makes before the first snapshot would not warn.
       await Promise.race([
         this.checkoutWatch.see(session),
-        new Promise<null>((done) => setTimeout(done, FIRST_SNAPSHOT_WAIT_MS, null).unref()),
+        new Promise<null>((done) => setTimeout(done, left, null).unref()),
       ]);
       if (event.agent === 'codex' && event.event === 'SessionStart') {
         const additionalContext = this.sessions.launchInstructions(
