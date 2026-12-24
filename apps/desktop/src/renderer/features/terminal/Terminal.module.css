@@ -207,6 +207,12 @@
   padding: var(--space-3);
 }
 
+/* The text under the track of a project changes with the pointer. A scrollbar that comes and
+   goes with it would resize the track and move the stop away from the pointer. */
+.sideBody:has([data-stop]) {
+  scrollbar-gutter: stable;
+}
+
 /* A 1 px line between two panes, with a wider area to grab. */
 .resizer {
   position: relative;

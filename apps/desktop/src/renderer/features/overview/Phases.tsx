@@ -29,8 +29,17 @@ import { SharedFileContext } from './FilePage.tsx';
 import styles from './Overview.module.css';
 import { basename } from '../../components/format.ts';
 
+/**
+ * The phases that the owner opened or closed, and the keys that these choices are saved
+ * under, for each scope. Both have to last equally long.
+ */
 export const PhaseChoices = createContext<
-  [Map<string, boolean>, (choices: Map<string, boolean>) => void] | null
+  | [
+      chosen: Map<string, boolean>,
+      setChosen: (choices: Map<string, boolean>) => void,
+      keys: Map<string, KeyedPhase[]>,
+    ]
+  | null
 >(null);
 
 const phaseLabel: Record<Phase['state'], string> = {
@@ -70,8 +79,8 @@ export function Phases({
   links?: PhaseLinkContext;
 }) {
   const local = useState<Map<string, boolean>>(new Map());
-  const [chosen, setChosen] = useContext(PhaseChoices) ?? local;
-  const keys = usePhaseKeys(phases).map((key) => JSON.stringify([scope, key]));
+  const [chosen, setChosen, saved] = useContext(PhaseChoices) ?? local;
+  const keys = usePhaseKeys(phases, saved, scope).map((key) => JSON.stringify([scope, key]));
   const list = useRef<HTMLOListElement>(null);
   useArrowList(list, { items: '[data-phase-control]' });
   const revealed = useRef<typeof revealStep>(undefined);
@@ -120,43 +129,81 @@ export function Phases({
   );
 }
 
-interface KeyedPhase {
+export interface KeyedPhase {
   key: string;
   title: string;
-  stepId: string | null;
+  /** The project steps that the phase works on. */
+  steps: string[];
+  /** Set when the last report does not have the phase. */
+  gone?: true;
 }
 
 /**
- * A key for each phase that stays with it across the reports that the component shows, also
- * when other phases come or go, or when the phase gets another project step.
+ * A key for each phase that stays with it across reports, also when it gets another project
+ * step, and that no other phase ever gets. With `saved`, the keys last as long as that map.
  */
-function usePhaseKeys(phases: Phase[]): string[] {
-  const [known, setKnown] = useState<KeyedPhase[]>([]);
+function usePhaseKeys(
+  phases: Phase[],
+  saved: Map<string, KeyedPhase[]> | undefined,
+  scope: string,
+): string[] {
+  const [known, setKnown] = useState<KeyedPhase[]>(() => saved?.get(scope) ?? []);
   const next = keyPhases(phases, known);
   if (JSON.stringify(next) !== JSON.stringify(known)) setKnown(next);
-  return next.map(({ key }) => key);
+  useEffect(() => void saved?.set(scope, known), [saved, scope, known]);
+  return next.slice(0, phases.length).map(({ key }) => key);
 }
 
+/** The phases in their order, and then the ones that are gone. */
 function keyPhases(phases: Phase[], known: KeyedPhase[]): KeyedPhase[] {
-  const left = [...known];
-  const next = phases.map(({ title, stepId = null }) => {
-    const index = left.findIndex((old) => old.title === title && old.stepId === stepId);
-    return { title, stepId, key: index < 0 ? null : left.splice(index, 1)[0]!.key };
-  });
+  const left = new Set(known);
+  const next = phases.map((phase) => ({
+    key: null as string | null,
+    title: phase.title,
+    steps: stepsOf(phase),
+  }));
+  for (const phase of next) {
+    const before = [...left].find(
+      (old) => old.title === phase.title && String(old.steps) === String(phase.steps),
+    );
+    if (!before) continue;
+    phase.key = before.key;
+    left.delete(before);
+  }
+  // A phase whose steps changed: the one that shares a step, else the one with the title.
+  for (const sharesStep of [true, false]) {
+    const fits = (old: KeyedPhase, phase: (typeof next)[number]) =>
+      old.title === phase.title &&
+      (!sharesStep || old.steps.some((step) => phase.steps.includes(step)));
+    for (const phase of next.filter(({ key }) => key === null)) {
+      const [before, ...others] = [...left].filter((old) => !old.gone && fits(old, phase));
+      if (!before || others.length > 0) continue;
+      if (next.some((other) => other !== phase && other.key === null && fits(before, other)))
+        continue;
+      phase.key = before.key;
+      left.delete(before);
+    }
+  }
   const used = new Set(known.map(({ key }) => key));
-  return next.map((phase) => {
-    if (phase.key !== null) return { ...phase, key: phase.key };
-    const { title, stepId } = phase;
-    const before = left.filter((old) => old.title === title);
-    const alone = next.filter((other) => other.key === null && other.title === title).length === 1;
-    if (alone && before.length === 1) return { title, stepId, key: before[0]!.key };
-    const name = JSON.stringify([stepId, title]);
+  const freshKey = (name: string) => {
     let count = 0;
     while (used.has(`${count}:${name}`)) count++;
-    const key = `${count}:${name}`;
-    used.add(key);
-    return { title, stepId, key };
-  });
+    used.add(`${count}:${name}`);
+    return `${count}:${name}`;
+  };
+  return [
+    ...next.map(({ key, title, steps }) => ({
+      key: key ?? freshKey(JSON.stringify([steps, title])),
+      title,
+      steps,
+    })),
+    ...[...left].map((old) => ({ ...old, gone: true as const })),
+  ];
+}
+
+function stepsOf(phase: Phase): string[] {
+  if (phase.stepId) return [phase.stepId];
+  return [...new Set((phase.items ?? []).flatMap(({ stepId }) => stepId ?? []))].sort();
 }
 
 function occurrenceKeys(names: string[]) {

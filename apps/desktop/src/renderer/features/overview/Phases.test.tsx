@@ -1,9 +1,10 @@
+import { useState } from 'react';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { Artifact, Phase } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
-import { itemCount, Phases } from './Phases.tsx';
+import { itemCount, PhaseChoices, Phases, type KeyedPhase } from './Phases.tsx';
 
 const tests: Phase = {
   title: 'Fix the flaky tests',
@@ -396,6 +397,62 @@ describe('Phases with the steps of a project plan', () => {
       await userEvent.setup().click(toggles()[0]!);
       rerender(<Phases compact phases={[build('a')]} />);
       rerender(<Phases compact phases={[build(), build('a')]} />);
+      expect(opened()).toEqual([false, true]);
+    });
+
+    const buildItems = (...stepIds: string[]): Phase => ({
+      title: 'Build',
+      state: 'done',
+      items: stepIds.map((stepId) => ({ title: `Part of ${stepId}`, state: 'done', stepId })),
+    });
+
+    it('keeps a choice with the project steps of the items when phases change places', async () => {
+      const { rerender } = render(<Phases compact phases={[buildItems('a'), buildItems('b')]} />);
+      await userEvent.setup().click(toggles()[0]!);
+      rerender(<Phases compact phases={[buildItems('b'), buildItems('a')]} />);
+      expect(opened()).toEqual([false, true]);
+    });
+
+    it('keeps a choice when phases with one title change places and get more items', async () => {
+      const { rerender } = render(<Phases compact phases={[buildItems('a'), buildItems('b')]} />);
+      await userEvent.setup().click(toggles()[0]!);
+      rerender(<Phases compact phases={[buildItems('b', 'c'), buildItems('a', 'd')]} />);
+      expect(opened()).toEqual([false, true]);
+    });
+
+    it('gives a new phase no choice of a phase that left after it changed its step', async () => {
+      const { rerender } = render(<Phases compact phases={[build('a'), tests]} />);
+      await userEvent.setup().click(toggles()[0]!);
+      rerender(<Phases compact phases={[build('b'), tests]} />);
+      rerender(<Phases compact phases={[tests]} />);
+      rerender(<Phases compact phases={[build('a'), tests]} />);
+      expect(opened()).toEqual([false]);
+    });
+
+    it('keeps the choice of a phase that leaves and comes back', async () => {
+      const { rerender } = render(<Phases compact phases={[build('a')]} />);
+      await userEvent.setup().click(toggles()[0]!);
+      rerender(<Phases compact phases={[build('b')]} />);
+      rerender(<Phases compact phases={[]} />);
+      rerender(<Phases compact phases={[build('b')]} />);
+      expect(opened()).toEqual([true]);
+    });
+
+    it('keeps each choice with its phase when the list closes and opens again', async () => {
+      function Side({ phases }: { phases: Phase[] | null }) {
+        const choices = useState(new Map<string, boolean>());
+        const [keys] = useState(() => new Map<string, KeyedPhase[]>());
+        return (
+          <PhaseChoices value={[...choices, keys]}>
+            {phases && <Phases compact phases={phases} />}
+          </PhaseChoices>
+        );
+      }
+      const { rerender } = render(<Side phases={[build('a')]} />);
+      await userEvent.setup().click(toggles()[0]!);
+      rerender(<Side phases={[build('b')]} />);
+      rerender(<Side phases={null} />);
+      rerender(<Side phases={[build('a'), build('b')]} />);
       expect(opened()).toEqual([false, true]);
     });
   });

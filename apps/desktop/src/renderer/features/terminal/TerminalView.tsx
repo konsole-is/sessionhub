@@ -30,7 +30,7 @@ import type { ArtifactFocus } from '../overview/Artifacts.tsx';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { isTextField, shellTabStep } from '../../shortcuts.ts';
 import { newerAlike, type MessageJump } from '../overview/Activity.tsx';
-import { PhaseChoices, phaseLinkContext } from '../overview/Phases.tsx';
+import { PhaseChoices, phaseLinkContext, type KeyedPhase } from '../overview/Phases.tsx';
 import { PromptBar, PromptButton } from '../prompts/PromptBar.tsx';
 import { SpeechControls } from '../speech/SpeechControls.tsx';
 import { placeShells, selectShell, type Placement } from './placement.ts';
@@ -394,6 +394,7 @@ export function TerminalView({
   const [artifactId, setArtifactId] = useState<number | null>(null);
   const repositories = useState<RepositorySelection>({ filter: 'all', expanded: [] });
   const choices = useState<Map<string, boolean>>(new Map());
+  const [phaseKeys] = useState(() => new Map<string, KeyedPhase[]>());
   const selectRepository = (next: RepositorySelection) => {
     if (next.filter !== repositories[0].filter && !artifactFocus) setArtifactId(null);
     repositories[1](next);
@@ -827,7 +828,7 @@ export function TerminalView({
     </div>
   );
   return (
-    <PhaseChoices value={choices}>
+    <PhaseChoices value={[...choices, phaseKeys]}>
       <RepositoryChoices value={[repositories[0], selectRepository]}>{workspace}</RepositoryChoices>
     </PhaseChoices>
   );
