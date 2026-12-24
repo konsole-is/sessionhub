@@ -112,6 +112,24 @@ it.each(['the daemon ends it', 'the daemon is gone'])(
   },
 );
 
+it('shows the next look when it comes right after the end of the one before', async () => {
+  const { trials, log } = setup();
+  void trials.propose(proposal);
+  await settle();
+  trials.end('p1');
+  void trials.propose({ ...proposal, id: 'p2' });
+  await settle();
+  expect(log.slice(2)).toEqual(['window closed', 'old look', 'new look', 'answer shown']);
+});
+
+it('refuses a second look while one waits for the owner', async () => {
+  const { trials, log } = setup();
+  void trials.propose(proposal);
+  await settle();
+  await trials.propose({ ...proposal, id: 'p2' });
+  expect(log).toEqual(['new look', 'answer shown', 'answer hidden']);
+});
+
 it('changes nothing when the main window is hidden', async () => {
   const { trials, log } = setup({ visible: false });
   await trials.propose(proposal);
