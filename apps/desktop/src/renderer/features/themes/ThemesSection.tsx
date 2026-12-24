@@ -19,7 +19,7 @@ import { CheckSetting } from '../settings/fields.tsx';
 import { useSettingsSearch } from '../settings/search.ts';
 import { SettingsGroup } from '../settings/SettingsGroup.tsx';
 import type { SectionProps } from '../settings/SettingsView.tsx';
-import { useThemeDraft, useThemeSaving } from './draft.ts';
+import { useThemeDraft, useThemeSaving, whileSaving } from './draft.ts';
 import { ThemeEditor } from './ThemeEditor.tsx';
 import { ThemeSample } from './ThemeSample.tsx';
 import styles from './Themes.module.css';
@@ -101,7 +101,7 @@ export function ThemesSection({ config, save, errors }: SectionProps) {
   const settings: ThemeSettings | undefined = config.theme;
   const [draft, setDraft] = useThemeDraft();
   const [question, setQuestion] = useState<Question | null>(null);
-  const [busy, setBusy] = useThemeSaving();
+  const busy = useThemeSaving();
   const [closed, setClosed] = useState<string | null>(null);
   const searching = useSettingsSearch().query.trim() !== '';
   const saved = useMemo(() => (settings?.saved ? savedThemes(settings) : []), [settings]);
@@ -116,12 +116,8 @@ export function ThemesSection({ config, save, errors }: SectionProps) {
   const used = themeInUse(settings).id;
   const error = errors.theme ?? null;
 
-  const change = async (next: (theme: ThemeSettings) => ThemeSettings) => {
-    setBusy(true);
-    const outcome = await save('theme', (current) => ({ ...current, theme: next(current.theme) }));
-    setBusy(false);
-    return outcome;
-  };
+  const change = (next: (theme: ThemeSettings) => ThemeSettings) =>
+    whileSaving(save('theme', (current) => ({ ...current, theme: next(current.theme) })));
   const closeEditor = (theme: string) => {
     setDraft(null);
     setClosed(theme);
